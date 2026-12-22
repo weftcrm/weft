@@ -112,6 +112,7 @@ const SHIPPED = [
   "0103_personal_accounts",
   "0104_ai_provider_consent",
   "0105_connector_responses",
+  "0106_google_calendar",
 ];
 
 const databases: TestDatabase[] = [];

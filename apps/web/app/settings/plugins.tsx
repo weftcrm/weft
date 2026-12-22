@@ -165,6 +165,13 @@ export function PluginsSection({
         </button>
       </form>
       <PrivatePluginForm locale={locale} />
+      {!plugins.some((p) => p.plugin_id === "com.weft.google-calendar") && (
+        <form action={submitPluginAction}>
+          <button type="submit" className="button" name="operation" value="google-calendar">
+            {locale === "it" ? "Installa Google Calendar" : "Install Google Calendar"}
+          </button>
+        </form>
+      )}
       {plugins.some((plugin) => plugin.plugin_id === AFTER_SALES) ? null : (
         <form action={submitPluginAction}>
           <button type="submit" className="button" name="operation" value="after-sales">

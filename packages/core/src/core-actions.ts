@@ -2153,6 +2153,17 @@ const CORE = createActionRegistry([
     },
   },
   {
+    id: "core.plugin.calendar.settings",
+    version: 1,
+    target: "user",
+    allow: { system: [], grant: { resource: "user", operation: "read", fields: ["name"] } },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "The owner can save a new calendar policy." },
+    async run() {
+      throw new Error("Use calendar settings");
+    },
+  },
+  {
     id: "core.plugin.after_sales.changed",
     version: 1,
     target: "contact",

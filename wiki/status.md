@@ -2,6 +2,16 @@
 
 As of 2026-12-16, the public install pages name the upgrade span through S47. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
+## Personal Google Calendar
+
+Apply [0106](../packages/core/migrations/0106_google_calendar.sql) and refresh the Linux barrier report. The optional official plugin uses a personal vault entry and a 15-minute jobs loop. [Setup and permissions](../docs/site/content/docs/crm/google-calendar.mdx) cover account changes and private events. The [database scenario](../packages/core/test/db/activities.db.test.ts) injects a fake Google transport. The sealed [browser scenario](../apps/web/test/browser/owner.browser.test.ts) disconnects and reconnects across viewport sizes. Neither needs Google credentials.
+
+Cancellation remains visible in contact history. Restoring an appointment recalculates pending reminders from the saved step and audits expired steps. The database scenario covers OAuth state, access loss, retries, revocation and concurrent edits with synthetic data.
+
+Migration 0106 extends the stored definitions of notification, call and sequence functions. It replaces every matching predicate and aborts on a missing match. When replacing these functions in future migrations, preserve the cancellation checks and rerun the activity database tests. Keep `weft.activity_live` free of session settings so PostgreSQL can inline the column check. The test verifies this with `EXPLAIN`.
+
+For personal data requests, include `calendar_accounts` (person, identity hash, encrypted credential, cursor, private titles, times, event links, conflict choices and sync status), `calendar_history` (person, operation, item, time and policy), `activities` (neutral linked meetings and cancellation state), `conversation_sequence_enrollments` (pause state), `after_sales.history` and the owner’s `core.plugin.calendar.settings` audit facts. The sealed consent cookie lasts ten minutes. Disconnect clears credentials, cursors and private events. Identity hashes, links and history remain for reconnection. The worker retries failed revocation using only an encrypted credential envelope in `calendar_revocations` with scheduling metadata for up to three days.
+
 ## Owner-only company records
 
 [Migration 0101](../packages/core/migrations/0101_company_record_access.sql) lets a company-scoped plugin type add `access: "owner"`. Active owners use web sessions and the existing owner import flow. The database checks each resource on mixed cards and protects retained rows across upgrades, rollback and reinstall. Refresh the runner report. See [records without subjects](../docs/site/content/docs/developers/plugins.mdx#records-without-subjects).

@@ -1,0 +1,19 @@
+{
+  "format": 2,
+  "id": "com.weft.google-calendar",
+  "version": "0.1.0",
+  "publisher": "weft",
+  "engines": {
+    "weft": ">=0.1.0 <1.0.0"
+  },
+  "requiresCapabilities": {},
+  "providesCapabilities": {},
+  "data": {
+    "grants": [],
+    "export": false,
+    "search": []
+  },
+  "actions": [],
+  "ui": [],
+  "connectors": []
+}

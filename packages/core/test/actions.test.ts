@@ -357,6 +357,7 @@ describe("action registry", () => {
       "core.plugin.anchor.changed@1",
       "core.plugin.automation_changed@1",
       "core.plugin.bound@1",
+      "core.plugin.calendar.settings@1",
       "core.plugin.company_record.created@1",
       "core.plugin.company_record.updated@1",
       "core.plugin.connector_changed@1",

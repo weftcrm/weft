@@ -11,7 +11,9 @@ import {
   ActivityInputError,
   addContactActivity,
   BUSINESS_ROLE,
+  CONVERSATIONS_ID,
   changeContactTask,
+  changeConversationEnrollment,
   changePlugin,
   closeImportSession,
   configureAgenda,
@@ -19,6 +21,7 @@ import {
   createOwner,
   createPerson,
   createSite,
+  ensureDefaultConversationChannels,
   importAgenda,
   importStatusChange,
   installOfficialPlugin,
@@ -36,9 +39,13 @@ import {
   readContactRelations,
   readContactStatus,
   readContactStatuses,
+  readNotifications,
   readRecordHistory,
   readRoles,
+  readUnreadNotificationCount,
+  runConversationSequences,
   runOnce,
+  saveConversationSequence,
   setContactStatus,
   setPersonRoles,
   setPersonSites,
@@ -143,6 +150,457 @@ const call = { kind: "call", title: "Richiamare Anna", localTime: LOCAL, assigne
 const activities = (viewer: WebActor, contact: string) =>
   readContactActivities(business, company, viewer, contact);
 const agenda = (viewer: WebActor, day = DAY) => readAgenda(business, company, viewer, day);
+
+it("syncs a personal calendar twice without resurrecting cancelled meetings", {
+  timeout: 30000,
+}, async () => {
+  const { calendarView, calendarAction, calendarConsent, calendarComplete, calendarTick } =
+    await import("../../src/calendar.ts");
+  const { vi } = await import("vitest");
+  const jobs = new pg.Pool({ connectionString: database.urlFor(JOBS_ROLE) });
+  const ctx = { business, companyId: company, actor: giulia };
+  const plugin = "com.weft.google-calendar";
+  const remote = new Map<string, Record<string, unknown>>();
+  let inserts = 0;
+  let revokes = 0,
+    failRevocation = false,
+    revoked = false,
+    failSave = true,
+    conflicts = 0;
+  let failure = 0;
+  let duringList: (() => Promise<void>) | undefined;
+  const removed: string[] = [];
+  const posts: Record<string, unknown>[] = [];
+  const occurrence = {
+    id: "series_1",
+    recurringEventId: "series",
+    etag: "one",
+    summary: "Private title",
+    start: { dateTime: new Date(Date.now() + 86400000).toISOString() },
+    end: { dateTime: new Date(Date.now() + 90000000).toISOString() },
+  };
+  let cancelled = false;
+  const send: typeof fetch = async (url, init) => {
+    const path = new URL(String(url));
+    if (path.href === "https://oauth2.googleapis.com/revoke") {
+      revokes++;
+      if (init?.method !== "POST" || String(init.body) !== "token=fixture")
+        return new Response(null, { status: 400 });
+      if (failRevocation) throw new Error("fixture");
+      return new Response(null, { status: 200 });
+    }
+    if (revoked) return Response.json({ error: "invalid_grant" }, { status: 400 });
+    if (path.hostname === "oauth2.googleapis.com")
+      return Response.json({
+        access_token: "fixture",
+        refresh_token: "fixture",
+        scope: "https://www.googleapis.com/auth/calendar.events.owned",
+      });
+    if (path.hostname === "openidconnect.googleapis.com") return Response.json({ sub: "example" });
+    if (init?.method === "POST") {
+      const row = JSON.parse(String(init.body));
+      posts.push(row);
+      if (remote.has(row.id)) {
+        conflicts++;
+        return new Response(null, { status: 409 });
+      }
+      inserts++;
+      remote.set(row.id, { ...row, etag: "1" });
+      if (failSave) {
+        failSave = false;
+        throw new Error("disconnected after write");
+      }
+      return Response.json(remote.get(row.id));
+    }
+    if (path.search) {
+      await duringList?.();
+      if (failure)
+        return Response.json(
+          { error: { errors: [{ reason: "rateLimitExceeded" }] } },
+          { status: failure, headers: failure === 429 ? { "Retry-After": "3700" } : {} },
+        );
+      return Response.json({
+        items: [
+          cancelled ? { ...occurrence, status: "cancelled" } : occurrence,
+          { ...occurrence, id: "series_2" },
+        ],
+        nextSyncToken: "next",
+      });
+    }
+    const key = path.pathname.split("/").at(-1) ?? "";
+    if (init?.method === "DELETE") {
+      removed.push(key);
+      remote.delete(key);
+      return new Response(null, { status: 204 });
+    }
+    if (!remote.has(key)) return new Response(null, { status: 404 });
+    return Response.json(remote.get(key));
+  };
+  try {
+    vi.stubEnv("WEFT_CALENDAR_CLIENT_ID", "fixture");
+    vi.stubEnv("WEFT_CALENDAR_CLIENT_SECRET", "fixture");
+    vi.stubEnv("WEFT_VAULT_KEY", "ab".repeat(32));
+    vi.stubEnv("WEFT_BASE_URL", "https://example.test");
+    await installOfficialPlugin(business, company, owner, CONVERSATIONS_ID);
+    await ensureDefaultConversationChannels(business, company, owner);
+    const reminder = async (slug: string) =>
+      saveConversationSequence(business, company, owner, {
+        slug,
+        name: "Reminder",
+        triggerKind: "before_appointment",
+        channelKind: "simulated",
+        lineKey: "sales",
+        steps: [
+          { delayMinutes: -1440, body: "Day before" },
+          { delayMinutes: -30, body: "Half hour" },
+        ],
+      });
+    await reminder("calendar_before");
+    await installOfficialPlugin(business, company, owner, plugin);
+    await changePlugin(business, company, owner, "enable", plugin);
+    const settings = {
+      minutes: { call: 30, meeting: 60, ticket: 60, delivery: 60 },
+      type: true,
+      place: false,
+      contact: false,
+    };
+    await expect(calendarAction(ctx, "settings", settings)).rejects.toThrow();
+    expect(await calendarAction({ ...ctx, actor: owner }, "settings", settings)).toBe(true);
+    expect(
+      (
+        await admin.query(
+          "select from weft.audit_facts where company_id=$1 and action_id='core.plugin.calendar.settings'",
+          [company],
+        )
+      ).rowCount,
+    ).toBe(1);
+    const contact = await createContact(business, company, giulia, {
+      kind: "person",
+      name: "Calendar example",
+      siteId: milano,
+    });
+    await addContactActivity(business, company, giulia, contact, {
+      ...call,
+      kind: "meeting",
+      localTime: "2035-02-01T10:00",
+    });
+    const meeting = (await agenda(giulia, "2035-02-01")).rows[0]?.id;
+    if (!meeting) throw new Error("Missing agenda row");
+    const connect = async () => {
+      const { ticket, url } = await calendarConsent(ctx);
+      expect(
+        await calendarComplete(
+          ctx,
+          ticket,
+          new URL(url).searchParams.get("state") ?? "",
+          "example",
+          send,
+        ),
+      ).toBe(true);
+    };
+    const proof = await calendarConsent(ctx);
+    const state = new URL(proof.url).searchParams.get("state") ?? "";
+    const forbidden = vi.fn(send);
+    expect(await calendarComplete(ctx, proof.ticket, "wrong", "code", forbidden)).toBe(false);
+    expect(
+      await calendarComplete({ ...ctx, actor: luca }, proof.ticket, state, "code", forbidden),
+    ).toBe(false);
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 610000);
+    try {
+      expect(await calendarComplete(ctx, proof.ticket, state, "code", forbidden)).toBe(false);
+    } finally {
+      now.mockRestore();
+    }
+    expect(forbidden).not.toHaveBeenCalled();
+    await connect();
+    let concurrent: boolean | undefined;
+    duringList = async () => {
+      concurrent = await calendarTick(jobs, company, send);
+    };
+    expect(await calendarTick(jobs, company, send)).toBe(true);
+    duringList = undefined;
+    expect(concurrent).toBe(false);
+    expect(posts.length).toBeGreaterThan(0);
+    for (const post of posts) {
+      expect(Object.keys(post).sort()).toEqual(["end", "id", "location", "start", "summary"]);
+      expect(post.location).toBe("");
+      expect(["meeting", "call"]).toContain(post.summary);
+    }
+    expect((await calendarView(ctx))?.privateEvents.series_1?.summary).toBe("Private title");
+    for (const actor of [luca, owner])
+      expect((await calendarView({ ...ctx, actor }))?.privateEvents).toBeNull();
+    cancelled = true;
+    const sync = async () => {
+      const state = await calendarView(ctx);
+      await calendarAction(ctx, "sync", { version: state?.version });
+      if (state?.errorSince) {
+        expect(await calendarTick(jobs, company, send)).toBe(false);
+        await admin.query("update weft.calendar_accounts set due=now() where person=$1", [
+          giulia.id,
+        ]);
+      }
+      await calendarTick(jobs, company, send);
+      return await calendarView(ctx);
+    };
+    const view = await sync();
+    const count = inserts;
+    expect(conflicts).toBe(1);
+    expect(Object.keys(view?.privateEvents ?? {})).toEqual(["series_2"]);
+    expect(inserts).toBe(count);
+    const pair = Object.entries(view?.links ?? {}).find(([, b]) => b.item === meeting);
+    if (!pair) throw new Error("Missing meeting");
+    const [id, b] = pair;
+    remote.set(id, {
+      id,
+      etag: "2",
+      start: { dateTime: new Date(b.start + 3600000).toISOString() },
+      end: { dateTime: new Date(b.end + 3600000).toISOString() },
+    });
+    expect((await sync())?.items[meeting]?.start).toBe(b.start + 3600000);
+    const queue = async () => (await admin.query("select * from weft.calendar_revocations")).rows;
+    await calendarAction(ctx, "disconnect", {}, send);
+    expect(revokes).toBe(1);
+    expect(await queue()).toHaveLength(0);
+    await connect();
+    await sync();
+    expect(inserts).toBe(count);
+    remote.delete(id); // Lost tombstone: a direct 404 is a deletion.
+    const enrollment = async () =>
+      (
+        await admin.query(
+          "select * from weft.conversation_sequence_enrollments where activity_id=$1 order by enrolled_at",
+          [meeting],
+        )
+      ).rows;
+    expect((await enrollment())[0]?.state).toBe("active");
+    const pending = await sync();
+    expect(pending?.links[id]?.state).toBe("confirm");
+    await calendarAction(ctx, "cancel", { event: id, version: pending?.version });
+    await sync();
+    await sync();
+    expect(inserts).toBe(count);
+    expect((await agenda(giulia, "2035-02-01")).rows.some((x) => x.id === meeting)).toBe(false);
+    expect((await calendarView({ ...ctx, actor: luca }))?.connected).toBe(false);
+    expect(
+      (await readContactActivities(business, company, giulia, contact))?.rows[0]?.cancelled,
+    ).toBe(true);
+    const [stopped] = await enrollment();
+    expect(stopped).toMatchObject({
+      state: "stopped_activity",
+      stop_reason: "activity_cancelled",
+      next_due_at: null,
+    });
+    expect(
+      await changeConversationEnrollment(business, company, giulia, {
+        enrollmentId: stopped.id,
+        expectedRevision: stopped.revision,
+        op: "resume",
+      }),
+    ).toMatchObject({ changed: false, reason: "cannot_resume" });
+    // Simulate stale enrollments independently of the cancellation trigger.
+    // A stopped row alone would exercise only the generic state check.
+    const stale = async (state: "paused" | "active") => {
+      await admin.query(
+        "update weft.conversation_sequence_enrollments set state=$2,stop_reason=null,next_due_at=now() where id=$1",
+        [stopped.id, state],
+      );
+    };
+    await stale("paused");
+    expect(
+      await changeConversationEnrollment(business, company, giulia, {
+        enrollmentId: stopped.id,
+        expectedRevision: stopped.revision,
+        op: "resume",
+      }),
+    ).toMatchObject({ changed: false, reason: "cannot_resume" });
+    await reminder("calendar_added_later");
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      const plan = await admin.query(
+        "explain (costs off) select id from weft.activities a where weft.activity_live(a)",
+      );
+      expect(JSON.stringify(plan.rows)).toContain("calendar_cancelled");
+      expect(JSON.stringify(plan.rows)).not.toContain("activity_live");
+      const enroll = await admin.query(
+        "select weft.conversation_auto_enroll('before_appointment',contact_id,scheduled_at,time_zone,id,null) as n from weft.activities where id=$1",
+        [meeting],
+      );
+      expect(enroll.rows[0].n).toBe(0);
+      const recalculate = await admin.query(
+        "select weft.conversation_recalculate_anchor(id,null,scheduled_at,time_zone) as n from weft.activities where id=$1",
+        [meeting],
+      );
+      expect(recalculate.rows[0].n).toBe(0);
+      // The task transition normally calls stop_anchor directly. It exposes
+      // the trigger guard even if enrollment and recalculation also guard.
+      await admin.query("update weft.activities set kind='task' where id=$1", [meeting]);
+      expect((await enrollment())[0].state).toBe("paused");
+    } finally {
+      await admin.query("rollback");
+    }
+    await stale("active");
+    const run = await runConversationSequences(
+      jobs,
+      company,
+      new Date(b.start + 3600000 - 86400000).toISOString(),
+    );
+    expect(run).toMatchObject({ sent: 0, stoppedActivity: 1 });
+    expect((await enrollment())[0]).toMatchObject({
+      state: "stopped_activity",
+      stop_reason: "activity_cancelled",
+    });
+
+    // Only tasks generate assignment notifications. Use an actual assignment
+    // and mark it cancelled to test the shared visibility predicate in isolation.
+    await addContactActivity(business, company, owner, contact, {
+      kind: "task",
+      title: "Notification example",
+      localTime: "2035-02-02T10:00",
+      assignee: giulia.id,
+    });
+    const notifications = () => readNotifications(business, company, giulia);
+    const unread = () => readUnreadNotificationCount(business, company, giulia);
+    expect((await notifications()).rows).toMatchObject([{ kind: "task_assigned" }]);
+    expect(await unread()).toBe(1);
+    await enableCalls();
+    const calls = async () =>
+      (await readCallsToday(business, company, giulia)).rows.filter((row) => row.id === contact);
+    const today = (await readAgenda(business, company, giulia)).day;
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      await admin.query(
+        "update weft.activities set calendar_cancelled=true where contact_id=$1 and kind='task'",
+        [contact],
+      );
+      await admin.query(
+        "update weft.activities set kind='call',scheduled_local=$2::date,scheduled_at=$2::date::timestamp at time zone time_zone where id=$1",
+        [meeting, today],
+      );
+      expect(await enrollment()).toHaveLength(1);
+      await admin.query("commit");
+    } catch (error) {
+      await admin.query("rollback");
+      throw error;
+    }
+    expect((await notifications()).rows).toEqual([]);
+    expect(await unread()).toBe(0);
+
+    expect(await calls()).toEqual([]);
+    const callback = (await readContactStatuses(business, company, owner)).find(
+      (s) => s.readyKey === "in_contact",
+    );
+    if (!callback) throw new Error("Missing callback status");
+    await setContactStatus(business, company, giulia, contact, callback.id);
+    expect(await calls()).toMatchObject([{ reason: "callback" }]);
+    await changePlugin(business, company, owner, "disable", ACTIVE_CUSTOMERS);
+
+    const move = async () => {
+      await admin.query(
+        "update weft.activities set scheduled_at=date_trunc('minute',now())+interval '2 hours',scheduled_local=date_trunc('minute',now() at time zone time_zone)+interval '2 hours',kind='call' where id=$1",
+        [meeting],
+      );
+    };
+    await move();
+    expect(await enrollment()).toHaveLength(1);
+    await calendarAction(ctx, "undo", { event: id, version: (await calendarView(ctx))?.version });
+    expect((await enrollment()).map((e) => [e.state, e.current_step])).toEqual([
+      ["active", 2],
+      ["active", 2],
+    ]);
+    await sync();
+    const activeId = Object.entries((await calendarView(ctx))?.links ?? {}).find(
+      ([, link]) => link.item === meeting && !link.state,
+    )?.[0];
+    expect(activeId).toBeTruthy();
+    const account = async () =>
+      (
+        await admin.query(
+          "select *,extract(epoch from due-now())::int as delay from weft.calendar_accounts where person=$1",
+          [giulia.id],
+        )
+      ).rows[0];
+    for (const [status, seconds] of [
+      [500, 900],
+      [403, 1800],
+      [429, 3700],
+    ] as const) {
+      failure = status;
+      expect((await sync())?.errorSince).toBeTruthy();
+      expect((await account()).delay).toBeGreaterThanOrEqual(seconds - 3);
+    }
+    failure = 0;
+    expect((await sync())?.errorSince).toBeNull();
+    duringList = async () => {
+      await admin.query("update weft.activities set assignee=$1,created_by=$1 where id=$2", [
+        luca.id,
+        meeting,
+      ]);
+    };
+    expect((await sync())?.errorSince).toBeTruthy();
+    duringList = undefined;
+    await sync();
+    expect(removed).toContain(activeId);
+    await admin.query("update weft.activities set assignee=$1,created_by=$1 where id=$2", [
+      giulia.id,
+      meeting,
+    ]);
+    await sync();
+    const previous = removed.length;
+    await setPersonSites(business, company, owner, giulia.id, [torino]);
+    await sync();
+    expect(removed.length).toBeGreaterThan(previous);
+    await setPersonSites(business, company, owner, giulia.id, [milano]);
+    revoked = true;
+    expect(await sync()).toMatchObject({ connected: false, revoked: true, privateEvents: null });
+    revoked = false;
+    await connect();
+    failRevocation = true;
+    const log = vi.spyOn(console, "error");
+    try {
+      await calendarAction(ctx, "disconnect", {}, send);
+      expect(await account()).toMatchObject({ sealed: null, checkpoint: null, private_events: {} });
+      expect(await queue()).toHaveLength(1);
+      expect((await queue())[0].sealed.toString()).not.toContain("fixture");
+      expect(JSON.stringify(log.mock.calls)).not.toContain("fixture");
+      failRevocation = false;
+      await admin.query("update weft.calendar_revocations set due=now()");
+      await calendarTick(jobs, company, send);
+      expect(await queue()).toHaveLength(0);
+      expect(revokes).toBe(3);
+    } finally {
+      log.mockRestore();
+    }
+    await connect();
+    await admin.query("update weft_auth.users set deactivated_at=now() where id=$1", [giulia.id]);
+    expect(
+      (await admin.query("select from weft.user_roles where user_id=$1", [giulia.id])).rowCount,
+    ).toBeGreaterThan(0);
+    await calendarTick(jobs, company, send);
+    expect((await account()).sealed).toBeNull();
+    expect(await queue()).toHaveLength(1);
+    await admin.query("update weft_auth.users set deactivated_at=null where id=$1", [giulia.id]);
+    await calendarTick(jobs, company, send);
+    await connect();
+    await admin.query("delete from weft.user_roles where user_id=$1", [giulia.id]);
+    await calendarTick(jobs, company, send);
+    expect((await account()).sealed).toBeNull();
+    await setPersonRoles(business, company, owner, giulia.id, [salesRole]);
+    await calendarTick(jobs, company, send);
+    await connect();
+    await changePlugin(business, company, owner, "disable", plugin);
+    expect((await account()).sealed).toBeNull();
+    expect(await queue()).toHaveLength(1);
+    const beforeDisable = revokes;
+    await calendarTick(jobs, company, send);
+    expect(revokes).toBe(beforeDisable + 1);
+    expect(await queue()).toHaveLength(0);
+  } finally {
+    vi.unstubAllEnvs();
+    await jobs.end();
+  }
+});
 
 it("hides activities and assigned tasks from a reader at the other site", async () => {
   await addContactActivity(business, company, giulia, anna, call);

@@ -43,6 +43,16 @@ export const OFFICIAL_RELEASE = [
     }
   },
   {
+    "id": "com.weft.google-calendar",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "google-calendar",
+    "digest": "4a6233c0ff9bfd1b8d1263b4d431e1f9f82a9727532fd74c4ba5648ade3faaf3",
+    "files": {
+      "manifest.json": "ad2d5cafd07691043b821bb46cc13bf6eed683fb97a9dd2c6aabca0b5e6b53bf"
+    }
+  },
+  {
     "id": "com.weft.orbio",
     "publisher": "weft",
     "version": "0.1.0",
