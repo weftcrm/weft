@@ -1100,3 +1100,9 @@ The workspace pins `undici@7.30.5` in [`pnpm-workspace.yaml`](../pnpm-workspace.
 The host requires agreement between extension, MIME type and file signature or parsed geometry for GLB, OBJ, PLY, STL, PDF, PNG and JPEG. It rejects ambiguous files. When a block has no fixed asset, the [contact viewer](../apps/web/lib/model-assets.ts) offers matching private models newest first by original import timestamp or receipt time. The [geometry route](../apps/web/app/files/model/route.ts) repeats the plugin integrity and view checks. The [manifest](../packages/plugin-manifest/src/validate.ts) rejects model blocks in menu views.
 
 **Reason:** A reply can arrive after consent or access changes. Rechecking the original authorization prevents a stale reply from creating a readable file.
+
+## Personal Google Calendar synchronization (0106_google_calendar)
+
+**2026-12-22.** The [callback](../apps/web/app/api/calendar/callback/route.ts) requires a signed-in person and a consent cookie. The [core](../packages/core/src/calendar.ts) checks the person-bound ticket, state and expiry before exchanging the code. It seals the refresh token for that person and calendar account. The [plugin](../plugins/google-calendar/src/sync.ts) tracks linked appointments separately from private events. [Migration 0106](../packages/core/migrations/0106_google_calendar.sql) clears the credential, cursor and private events on disconnect but retains the links.
+
+**Reason:** Consent is personal. Keeping links separate lets the same account reconnect without creating duplicate appointments.
