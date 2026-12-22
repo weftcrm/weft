@@ -11,6 +11,7 @@ export const RPC_METHODS = [
   "records.write",
   "connectors.call",
   "connectors.status",
+  "consent.declared",
   "numbers.assign",
   "numbers.read",
   "actions.call",

@@ -78,6 +78,8 @@ async function oauth(request: IncomingMessage, response: ServerResponse) {
 }
 
 createServer((request, response) => {
+  // Overwrite any caller-supplied value, including on local, edge-free installs.
+  request.headers["x-weft-peer"] = request.socket.remoteAddress;
   const pathname = (request.url ?? "").split("?", 1)[0] ?? "";
   if (
     /^\/oauth\/(token|revoke|register)$/.test(pathname) ||

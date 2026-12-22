@@ -650,6 +650,45 @@ await client.writeRecord("sample.state", "bindAsset", {
 
 Binding pins both versions without editing either record. The first binding fixes the purpose. A different purpose is refused. Every binding invalidates previous download links. Any edit or link change on either record invalidates its binding. A revoked decision cannot be reopened. A new valid decision requires a fresh binding. Disabled installations and merged file subjects fail closed. Link issuance and each download chunk check all subjects again. Rotating a link or letting it expire interrupts an active download at the next chunk.
 
+### One-touch requests
+
+Add `data.consentRequests` beside `data.consentEvidence`. Each key must be a declared purpose. The proof type must be immutable. The host renders plain text and optional SVG path data in a 1000 × 293 wide viewBox and an optional 700 × 350 narrow viewBox. Each path uses a theme tone (highlight or accent), opacity from 0 to 1 and width from 1 to 3. A path can use only absolute M, L, Q, C and Z commands with numbers and separators. Never put contact details, markup, URLs or placeholders for personal data in the copy.
+
+```ts
+const self = {
+  question: "Possiamo suggerirti corsi in base alle tue preferenze?",
+  explanation: "Usiamo solo gli argomenti che scegli. Puoi cambiare idea quando vuoi.",
+  decline: "Se scegli No, puoi vedere tutti i corsi.",
+  detail: "La scuola usa le preferenze solo per questi suggerimenti.",
+  yes: "Hai scelto Sì.",
+  no: "Hai scelto No."
+};
+const consentRequests = {
+  archive: {
+    version: "1",
+    self,
+    parent: { ...self, question: "Possiamo usare le preferenze di tuo figlio?", explanation: "Confermi anche l’accordo dell’altro genitore." },
+    soleParent: { ...self, explanation: "Dichiari di essere l’unico genitore che decide." },
+    renew: { ...self, explanation: "Ora decidi tu." },
+    declared: { ...self, explanation: "Abbiamo già le tue preferenze." },
+    guardian: { ...self, question: "Rispondi come tutore per i suggerimenti?" },
+    illustration: {
+      wide: [{ d: "M0 180 Q500 20 1000 180", tone: "highlight", width: 2.6, opacity: 1 }],
+      narrow: [{ d: "M0 220 Q350 40 700 220", tone: "accent", width: 2, opacity: 0.9 }]
+    },
+    internalDeclaration: true
+  }
+};
+```
+
+Change the version whenever the copy changes. A version cannot be reused with different content, including after reinstallation. The optional renew and declared variants replace self copy at majority and for a historical declaration. On a parent or sole-parent page, the host prefixes the question with the child’s given name. Use the shared contact text field `given_name` for a compound given name such as Maria Chiara. This field is shown to the parent only when the operator can read it. Keep surnames and other details out of it. Otherwise the host uses the first word of the display name. Verify the given name comes first before issuing a link. A change to the displayed name invalidates the request. On an assigned contact, choose an adult or a verified family member. The guardian variant requires a manager or owner. The family link and the date of majority are checked again on submission. The operator must verify who is present. A tap does not establish identity.
+
+Handing over a tablet ends the operator session. Use a dedicated browser profile without other open tabs or saved passwords and use device kiosk mode to restrict access outside Weft. A tablet ticket expires after ten minutes. The shared screen clears five seconds after an answer and issues no review ticket. Expired tickets are swept by the worker. Links and QR codes expire after 24 hours. Issuing another request for the same purpose replaces the first. **Revoke link** cancels the outstanding ticket. A choice can be reviewed using a fresh ticket. Only a personal link or QR confirmation after a yes offers an immediate review, within the original deadline. A no revokes live states and suppresses further prompts. A change back to yes creates a new pair.
+
+The host API `consentOptions` returns the installation, purpose, current status and any live receipt references for the web viewer. Use the proof and state UUIDs as record keys with version 1. `consentFile` reads the verified UTF-8 JSON bytes. The owner can download the verified file from the contact page. The responder’s assignee can also read evidence within the site boundaries. Service confirmation stays disabled. A trusted message adapter can use `issueConsent` with channel `message` to obtain a request ID without a bearer token. Pass that ID to `answerConsent(pool, company, requestId, { messageId, reply: "SÌ" })` (or reply `"NO"`) after matching the sender and request. The public page cannot answer message tickets.
+
+Only imported contacts qualify for `declareHistoricalConsent`. It requires an owner web session with second factor, a reason and optionally the original open import session credentials. The declaration is audited. With explicit `internalDeclaration`, the host displays `declared` to the assigned web viewer. The SDK method `client.hasInternalDeclaration(purpose)` reads this flag for the current contact only in a direct web records session. After that call the runner permits only display reads. A new decision or withdrawal closes the declaration with date and reason and keeps its history. This status has no record key, file or consent binding. There is no declaration API for assistants, connectors, outbound messages or third-party exports.
+
 ## Signed upgrades and record bindings
 
 Weft checks `engines.weft` against the plugin contract version `0.1.0` on installation, update and restoration. An upgrade requires a higher three-part version, the same plugin and publisher identity, a trusted signing key for that publisher, fresh company approval and explicit permission consent. Keep existing record types, granted record fields, line definitions, capabilities provided and versioned record bindings stable. Keep existing `data.companySchemas` entries unchanged except for adding `"access": "owner"` to company-scoped types. Preserve any existing `data.consentEvidence` declaration.

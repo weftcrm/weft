@@ -10,6 +10,7 @@ import {
   dispatchResponse,
 } from "../../src/connectors/responses.ts";
 import { vaultKeys } from "../../src/connectors/vault.ts";
+import { internalDeclaration } from "../../src/plugin-context.ts";
 
 vi.mock("node:dns/promises", () => ({ resolve4: vi.fn() }));
 vi.mock("node:https", () => ({ request: vi.fn() }));
@@ -31,23 +32,28 @@ import { asViewer } from "../../src/contacts.ts";
 import {
   AFTER_SALES,
   afterSalesDay,
+  answerConsent,
   BUSINESS_ROLE,
   CONVERSATIONS_ID,
   changeAfterSales,
   changePlugin,
   checkIncomingDuplicates,
   closeImportSession,
+  consentFile,
+  consentOptions,
   contactIdFromSeed,
   createContact,
   createOwner,
   createPerson,
   createPrivatePluginPackage,
   createSite,
+  declareHistoricalConsent,
   downloadSalesCopy,
   encodePrivateTrustConfig,
   hashImportToken,
   importAfterSales,
   importAsset,
+  importContact,
   importConversation,
   importPayment,
   importSalesRevision,
@@ -57,6 +63,7 @@ import {
   installPlugin,
   installPrivatePlugin,
   issueAssetLink,
+  issueConsent,
   issueInstallCode,
   issuePluginContext,
   JOBS_ROLE,
@@ -70,6 +77,7 @@ import {
   MIGRATOR_ROLE,
   mergeContacts,
   openAssetDownload,
+  openConsent,
   openImportSession,
   openPrivateModelAsset,
   type PluginContextTarget,
@@ -80,9 +88,11 @@ import {
   projectPluginContact,
   projectPluginEvent,
   projectPluginEventForDispatch,
+  publishContactFields,
   RUNTIME_ROLE,
   readAfterSales,
   readContact,
+  readContactCustomFields,
   readConversationThread,
   readPayments,
   readPluginRecord,
@@ -95,6 +105,7 @@ import {
   revokeAsset,
   searchAuditActor,
   setAssetImportLimit,
+  setContactCustomValue,
   setPersonRoles,
   setPersonSites,
   sweepPlugins,
@@ -123,6 +134,7 @@ import type { WebActor } from "../../src/testing.ts";
 import {
   createTestDatabase,
   openFullSession,
+  sampleConsentCard,
   sampleSalesRevision,
   type TestDatabase,
 } from "../../src/testing.ts";
@@ -2665,6 +2677,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0106_google_calendar.sql",
     "packages/core/migrations/0107_person_rights.sql",
     "packages/core/migrations/0108_ai_provider_events.sql",
+    "packages/core/migrations/0109_consent_requests.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6533,6 +6546,12 @@ it("inventories personal stores and the reason for each exclusion", async () => 
       "Item history exported and erased, account and company settings belong to staff",
     "weft.calendar_revocations":
       "Encrypted provider revocation queue with no subject or event data",
+    "weft.consent_requests": "Ticket metadata exported and removed on hold or erasure",
+    "weft.consent_receipts":
+      "Personal evidence and state exported and erased, shared evidence reviewed",
+    "weft.consent_declarations": "History exported and reason redacted on erasure",
+    "weft.consent_refusals": "Exported with minimal suppression retained",
+    "weft.consent_versions": "Plugin identifier, purpose, version and copy digest only",
     "weft.companies": "Company settings and budgets",
     "weft.company_themes": "Company settings and budgets",
     "weft.connector_effects":
@@ -7190,4 +7209,675 @@ it("rejects row locks before the team lock in guarded writers", async () => {
       )
       .map((r) => r.proname),
   ).toEqual([]);
+});
+
+it("records one consent answer and rejects stale links and declarations as evidence", {
+  timeout: 30000,
+}, async () => {
+  const card = sampleConsentCard();
+  const siteId = await createSite(business, company, owner, "Courses");
+  await setPersonSites(business, company, owner, sales.id, [siteId]);
+  const subject = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Private sample",
+    siteId,
+  });
+  const copy = card.data.consentRequests.suggestions;
+  for (const invalid of [
+    { illustration: ['M0 0" onclick="alert(1)'] },
+    ...[{ d: 'M0 0" onclick="alert(1)' }, { tone: "url(test)" }, { width: 4 }, { opacity: -1 }].map(
+      (change) => ({ illustration: { wide: [{ ...copy.illustration.wide[0], ...change }] } }),
+    ),
+    { version: "" },
+    { self: { ...copy.self, question: "<script>" } },
+    { parent: null },
+    { soleParent: undefined },
+  ]) {
+    const bad = structuredClone(card);
+    Object.assign(bad.data.consentRequests.suggestions, invalid);
+    expect(checkManifestJson(JSON.stringify(bad)).ok).toBe(false);
+  }
+  expect(await installPlugin(business, company, owner, JSON.stringify(card))).toEqual({
+    answer: "installed",
+  });
+  const options = async (id = subject) =>
+    (await consentOptions(business, company, owner, id)).find((o) => o.pluginId === card.id);
+  const plugin = (await options())?.plugin;
+  if (!plugin) throw Error("missing question");
+  const target = { plugin, subject, purpose: "suggestions" };
+  const issue = async (
+    review = false,
+    channel: "link" | "tablet" | "message" | "cancel" = "link",
+    id = subject,
+  ) =>
+    issueConsent(business, company, owner, {
+      ...target,
+      subject: id,
+      channel,
+      role: "self",
+      review,
+    });
+  const token = async (...args: Parameters<typeof issue>) => {
+    const value = await issue(...args);
+    if (!value?.token) throw Error("missing request");
+    return value.token;
+  };
+  const read = (key: string) => openConsent(business, company, key);
+  const answer = (key: string, choice: "yes" | "no") =>
+    answerConsent(business, company, key, { choice });
+  await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+  const changeCard = async (version: string, patch: object) => {
+    const updated = { ...copy, ...patch, version };
+    await admin.query(
+      "update weft.plugins set manifest=jsonb_set(manifest,'{data,consentRequests,suggestions}',$1::jsonb) where id=$2",
+      [updated, plugin],
+    );
+  };
+  // Direct database updates must enforce the same requirement as the schema.
+  await expect(changeCard("incomplete", { soleParent: undefined })).rejects.toThrow(
+    "invalid consent request",
+  );
+  const replaced = await token();
+  await changeCard("2", { self: { ...copy.self, question: "Different?" } });
+  expect(await read(replaced)).toBeNull();
+  await changeCard("1", {});
+  expect(await declareHistoricalConsent(business, company, owner, target, "New contact")).toBe(
+    false,
+  );
+  const first = await token();
+  expect(await read(first)).toMatchObject({ text: copy.self, previous: null });
+  expect(JSON.stringify(await read(first))).not.toContain(subject);
+  expect(await openConsent(business, other, first)).toBeNull();
+  expect(await read("x".repeat(43))).toBeNull();
+  expect(await consentOptions(business, company, sales, subject)).toEqual([]);
+  const saved = await admin.query("select token_hash from weft.consent_requests where subject=$1", [
+    subject,
+  ]);
+  expect(saved.rows[0].token_hash).toEqual(createHash("sha256").update(first).digest());
+  expect(await issue(false, "cancel")).toEqual({ cancelled: true });
+  expect(await read(first)).toBeNull();
+  const stale = await token();
+  await admin.query("update weft.consent_requests set expires_at=now() where subject=$1", [
+    subject,
+  ]);
+  // A concurrent lock makes the expired ticket invisible to SKIP LOCKED cleanup.
+  await admin.query("begin");
+  try {
+    await admin.query("select from weft.consent_requests where subject=$1 for update", [subject]);
+    const expired = answer(stale, "yes");
+    const watcher = await db.connect("admin");
+    await expect
+      .poll(
+        async () =>
+          (
+            await watcher.query(
+              "select count(*)::int n from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query like 'select weft.consent_answer%'",
+            )
+          ).rows[0].n,
+      )
+      .toBe(1);
+    await admin.query("commit");
+    expect(await expired).toBeNull();
+  } finally {
+    await admin.query("rollback");
+  }
+  expect(await answer(stale, "yes")).toBeNull();
+  const stored = async (id = subject) =>
+    (
+      await admin.query(
+        "select *,extract(epoch from expires_at-clock_timestamp())::integer as remaining from weft.consent_requests where subject=$1",
+        [id],
+      )
+    ).rows[0];
+  expect(await stored()).toBeUndefined();
+  await token();
+  const expire = async () =>
+    admin.query("update weft.consent_requests set expires_at=now() where subject=$1", [subject]);
+  await expire();
+  await sweepPlugins(jobs, company);
+  expect(await stored()).toBeUndefined();
+  const current = await token(false, "tablet");
+  expect((await stored()).remaining).toBeLessThanOrEqual(600);
+  expect((await stored()).remaining).toBeGreaterThan(550);
+  const contender = await db.connect("admin");
+  await admin.query("begin");
+  try {
+    await admin.query("select weft.consent_answer($1,null,null,null)", [
+      createHash("sha256").update(current).digest(),
+    ]);
+    for (const sql of [
+      "select from weft.consent_requests where subject=$1",
+      "select from weft.contacts where id=$1",
+    ]) {
+      await expect(contender.query(sql + " for update nowait", [subject])).rejects.toMatchObject({
+        code: "55P03",
+      });
+    }
+  } finally {
+    await admin.query("rollback");
+  }
+  await admin.query("update weft_auth.users set deactivated_at=now() where id=$1", [owner.id]);
+  expect(await read(current)).toBeNull();
+  await admin.query("update weft_auth.users set deactivated_at=null where id=$1", [owner.id]);
+  await admin.query(
+    "alter table weft.consent_receipts add constraint test_abort check(false) not valid",
+  );
+  await expect(answer(current, "yes")).rejects.toThrow("test_abort");
+  expect((await options())?.status).toBe("none");
+  await admin.query("alter table weft.consent_receipts drop constraint test_abort");
+  await admin.query("begin");
+  await admin.query("select from weft.contacts where id=$1 for update", [subject]);
+  const race = Promise.all([answer(current, "yes"), answer(current, "yes")]);
+  try {
+    await expect
+      .poll(
+        async () =>
+          (
+            await contender.query(
+              "select count(*)::int n from pg_stat_activity where datname=current_database() and wait_event_type='Lock' and query like 'select weft.consent_answer%'",
+            )
+          ).rows[0].n,
+      )
+      .toBe(2);
+  } finally {
+    await admin.query("commit");
+  }
+  const answers = await race;
+  expect(answers.filter(Boolean)).toHaveLength(1);
+  expect(await read(current)).toBeNull();
+  expect(answers.find(Boolean)).toEqual({ tablet: true, confirmation: copy.self.yes });
+  expect(await stored()).toBeUndefined();
+  const personal = await token(true);
+  const deadline = (await stored()).expires_at;
+  const review = (await answer(personal, "yes"))?.review;
+  expect((await stored()).expires_at).toEqual(deadline);
+  if (!review) throw Error("missing review");
+  expect(await read(review)).toMatchObject({ previous: "yes" });
+  const receipts = async (id = subject) =>
+    (await admin.query("select * from weft.consent_receipts where subject=$1", [id])).rows;
+  expect(await receipts()).toHaveLength(1);
+  const [row] = await receipts();
+  expect(row.digest).toEqual(createHash("sha256").update(row.body).digest());
+  expect(JSON.parse(row.body.toString())).toMatchObject({
+    answer: "yes",
+    text: copy.self,
+    version: "1",
+    channel: "tablet",
+    subject,
+    role: "self",
+    site: siteId,
+    operator: owner.id,
+  });
+  expect(row.service_confirmation).toBe("disabled");
+  expect(await consentFile(business, company, owner, row.id)).toEqual(row.body);
+  expect(await consentFile(business, company, sales, row.id)).toBeNull();
+  expect((await options())?.receipt?.sha256).toBe(row.digest.toString("hex"));
+  await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+  const valid = async (record: typeof row, id = subject) =>
+    (
+      await admin.query("select weft.valid_evidence($1,'suggestions',$2) valid", [
+        id,
+        { proof: record.proof, state: record.state, version: 1, proofVersion: 1 },
+      ])
+    ).rows[0].valid;
+  expect(await valid(row)).toBe(true);
+  expect(await answer(review, "no")).toEqual({ confirmation: copy.self.no });
+  expect(await valid(row)).toBe(false);
+  expect((await receipts())[0].service_confirmation).toBe("cancelled");
+  expect((await options())?.status).toBe("no");
+  expect(await issue()).toBeNull();
+  expect(
+    (
+      await admin.query(
+        "select from weft.audit_facts where action_id='core.consent.revoked' and target_id=$1",
+        [subject],
+      )
+    ).rowCount,
+  ).toBe(1);
+  const invitation = await issue(true, "message");
+  const message = invitation?.requestId;
+  if (!message) throw Error("missing message request id");
+  expect(invitation).toEqual({ requestId: (await stored()).id });
+  expect(await read(message)).toBeNull();
+  expect(
+    (
+      await admin.query("select weft.consent_answer($1,true,null,null) result", [
+        (await stored()).token_hash,
+      ])
+    ).rows[0].result,
+  ).toBeNull();
+  expect(await answer(message, "yes")).toBeNull();
+  expect(
+    await answerConsent(business, company, message, { messageId: "in-1", reply: "SÌ" }),
+  ).toEqual({ confirmation: copy.self.yes });
+  expect((await options())?.status).toBe("yes");
+  expect(await valid(row)).toBe(false);
+  expect(
+    (await admin.query("select from weft.consent_refusals where subject=$1", [subject])).rowCount,
+  ).toBe(0);
+  await expect(
+    admin.query(
+      "update weft.plugins set manifest=jsonb_set(manifest,'{data,consentRequests,suggestions,self,question}',to_jsonb('changed'::text)) where id=$1",
+      [plugin],
+    ),
+  ).rejects.toThrow("consent version reused");
+  const moved = await token(true);
+  const second = await createSite(business, company, owner, "Courses South");
+  await admin.query("update weft.contacts set site_id=$1 where id=$2", [second, subject]);
+  expect(await read(moved)).toBeNull();
+  const child = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Alex Private",
+    siteId,
+  });
+  const minor = (
+    role: "parent" | "soleParent" | "guardian" = "parent",
+    actor = owner,
+    review = false,
+    channel: "qr" | "message" = "qr",
+  ) =>
+    issueConsent(business, company, actor, {
+      ...target,
+      subject: child,
+      role,
+      birth: new Date().getFullYear() - 10 + "-02-01",
+      channel,
+      responder: subject,
+      review,
+    });
+  expect(await minor()).toBeNull();
+  await admin.query(
+    "insert into weft.contact_relations(company_id,first_id,second_id,type) values($1,least($2::uuid,$3::uuid),greatest($2,$3),'family')",
+    [company, child, subject],
+  );
+  const sole = (await minor("soleParent"))?.token ?? "";
+  expect((await read(sole))?.text).toEqual({
+    ...copy.soleParent,
+    question: "Alex · " + copy.soleParent.question,
+  });
+  // A surname change invalidates an issued link even when the displayed word stays the same.
+  await admin.query("update weft.contacts set name='Alex Example' where id=$1", [child]);
+  expect(await read(sole)).toBeNull();
+  await publishContactFields(
+    business,
+    company,
+    owner,
+    JSON.stringify({
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: { given_name: { type: "string" } },
+      additionalProperties: false,
+    }),
+    "team",
+  );
+  const field = (await readContactCustomFields(business, company, owner, child))?.fields.find(
+    (f) => f.key === "given_name",
+  );
+  if (!field) throw Error("missing given name");
+  const setGiven = (name: string | null) =>
+    setContactCustomValue(
+      business,
+      company,
+      owner,
+      child,
+      field.id,
+      field.access,
+      name && JSON.stringify(name),
+    );
+  await setGiven("Maria Chiara");
+  const compound = (await minor("soleParent"))?.token ?? "";
+  expect((await read(compound))?.text.question).toBe("Maria Chiara · " + copy.soleParent.question);
+  // The message adapter sees the published wording without either form of the child's name.
+  const parentMessage = (await minor("parent", owner, false, "message"))?.requestId;
+  if (!parentMessage) throw Error("missing parent message request");
+  const preview = await admin.query(
+    "select weft.consent_answer($1,null,'in-2',null)->'text' as copy",
+    [createHash("sha256").update(parentMessage).digest()],
+  );
+  expect(preview.rows[0].copy).toEqual(copy.parent);
+  const guardian = (await minor("guardian"))?.token ?? "";
+  expect((await read(guardian))?.text).toEqual(copy.guardian);
+  const edited = (await minor())?.token ?? "";
+  expect((await read(edited))?.text.question).toBe("Maria Chiara · " + copy.parent.question);
+  await setGiven(null);
+  expect(await answer(edited, "yes")).toBeNull();
+  await changeCard("3", { guardian: undefined });
+  expect(await minor("guardian")).toBeNull();
+  await changeCard("1", {});
+  const assign = async (id: string, user: string) =>
+    admin.query("update weft.contacts set assignee=$1 where id=$2", [user, id]);
+  await setPersonSites(business, company, owner, sales.id, [siteId, second]);
+  await setGiven("Maria Chiara");
+  await assign(child, sales.id);
+  await assign(subject, sales.id);
+  const givenForSales = async () =>
+    (
+      await admin.query(
+        "select weft.consent_given_name($1,c) as given from weft.contacts c where c.id=$2",
+        [sales.id, child],
+      )
+    ).rows[0].given;
+  expect(await givenForSales()).toBe("Maria Chiara");
+  await admin.query("begin");
+  try {
+    await admin.query(
+      `update weft.role_grants g set fields=array_remove(g.fields,'custom_fields')
+        from weft.roles r where r.id=g.role_id and r.company_id=$1 and r.ready_key='sales'
+          and g.resource='contact' and g.operation='read'`,
+      [company],
+    );
+    expect(await givenForSales()).toBe("Alex");
+  } finally {
+    await admin.query("rollback");
+  }
+  expect(await minor("guardian", sales)).toBeNull();
+  // Simulate an already-issued ticket for a role without a name prefix. Keep
+  // its text digest valid so the role and age guards are tested independently.
+  const simulateRole = (role: "self" | "guardian") =>
+    admin.query(
+      `update weft.consent_requests r set role=$2,card_hash=sha256(convert_to(p.manifest::text,'UTF8'))
+         from weft.plugins p where r.subject=$1 and p.id=r.plugin and p.company_id=r.company_id`,
+      [child, role],
+    );
+  const staleGuardian = (await minor("parent", sales))?.token ?? "";
+  await simulateRole("guardian");
+  expect(await read(staleGuardian)).toBeNull();
+  const lost = (await minor("parent", sales))?.token ?? "";
+  expect(await read(lost)).not.toBeNull();
+  await setPersonSites(business, company, owner, sales.id, [second]);
+  expect(await read(lost)).toBeNull();
+  await setPersonSites(business, company, owner, sales.id, [siteId, second]);
+  await assign(child, owner.id);
+  await assign(subject, owner.id);
+  await setGiven(null);
+  const family = (await minor())?.token ?? "";
+  await admin.query(
+    "update weft.contact_relations set revision=gen_random_uuid() where first_id=$1 or second_id=$1",
+    [child],
+  );
+  expect(await read(family)).toBeNull();
+  const parent = (await minor())?.token ?? "";
+  expect(await read(parent)).toMatchObject({
+    text: { ...copy.parent, question: "Alex · " + copy.parent.question },
+  });
+  await admin.query("update weft.consent_requests set majority=current_date where subject=$1", [
+    child,
+  ]);
+  expect(await answer(parent, "yes")).toBeNull();
+  await setGiven("Maria Chiara");
+  const parentTicket = (await minor())?.token ?? "";
+  const parentReview = (await answer(parentTicket, "yes"))?.review ?? "";
+  expect(await issue(true, "link", child)).toBeNull();
+  await simulateRole("self");
+  expect(await read(parentReview)).toBeNull();
+  const [minorProof] = await receipts(child);
+  expect(await valid(minorProof, child)).toBe(true);
+  expect(JSON.parse(minorProof.body.toString()).text.question).toBe(
+    "Maria Chiara · " + copy.parent.question,
+  );
+  await assign(subject, sales.id);
+  expect(await consentFile(business, company, sales, minorProof.id)).toEqual(minorProof.body);
+  expect(await valid(minorProof, subject)).toBe(false);
+  const linkForSales = async () =>
+    (await admin.query("select weft.company_link($1,$2,false) as id", [sales.id, minorProof.proof]))
+      .rows[0].id;
+  expect(await linkForSales()).toBe(subject);
+  await setPersonSites(business, company, owner, sales.id, [second]);
+  expect(await linkForSales()).toBeNull();
+  expect(await consentFile(business, company, sales, minorProof.id)).toBeNull();
+  await setPersonSites(business, company, owner, sales.id, [siteId, second]);
+  expect(await linkForSales()).toBe(subject);
+  await setPersonSites(business, company, owner, sales.id, [siteId]);
+  expect(await linkForSales()).toBeNull();
+  expect(await consentFile(business, company, sales, minorProof.id)).toBeNull();
+  // Even an otherwise valid path through the child cannot bypass the responder's site.
+  await assign(child, sales.id);
+  expect(await linkForSales()).toBeNull();
+  expect(await consentFile(business, company, sales, minorProof.id)).toBeNull();
+  await setPersonSites(business, company, owner, sales.id, [siteId, second]);
+  expect(await linkForSales()).toBe(child);
+  await assign(child, owner.id);
+  await assign(subject, owner.id);
+
+  // A shared receipt requires review. Resolve cannot bypass that hold. Roll back
+  // each isolated request to show that only the hold blocked this valid proof.
+  const active = (await minor("parent", owner, true))?.token ?? "";
+  expect(await read(active)).not.toBeNull();
+  for (const person of [subject, child]) {
+    expect(await valid(minorProof, child)).toBe(true);
+    await admin.query("begin");
+    try {
+      await admin.query("select weft.prove_session($1)", [owner.credential.session]);
+      const request = async (op: string) =>
+        (await admin.query("select weft.person_request($1,$2) result", [person, op])).rows[0]
+          .result;
+      expect(await request("erase")).toMatchObject({ review: true });
+      expect(await valid(minorProof, child)).toBe(false);
+      expect(await receipts(child)).toHaveLength(1);
+      expect(await request("resolve")).toMatchObject({ review: true });
+      expect(await valid(minorProof, child)).toBe(false);
+      expect(
+        (await admin.query("select from weft.consent_requests where subject=$1", [child])).rowCount,
+      ).toBe(0);
+    } finally {
+      await admin.query("rollback");
+    }
+    expect(await valid(minorProof, child)).toBe(true);
+    expect(await read(active)).not.toBeNull();
+  }
+  await admin.query("update weft.consent_receipts set majority=current_date where subject=$1", [
+    child,
+  ]);
+  expect(await valid(minorProof, child)).toBe(false);
+  expect((await options(child))?.status).toBe("renew");
+
+  expect((await read(await token(false, "link", child)))?.text).toEqual(copy.renew);
+  const history = await openImportSession(business, company, owner, {
+    source: "courses",
+    adapterKind: "contacts",
+    batchKey: "batch",
+  });
+  const imported = await importContact(business, company, owner, history, {
+    sourceKey: "1",
+    sourceTable: "contacts",
+    kind: "person",
+    name: "Imported",
+    siteId,
+    createdById: owner.id,
+    assigneeId: owner.id,
+  });
+  const legacy = imported.targetId;
+  if (!legacy) throw Error("missing imported person");
+  const declare = (id: string, actor = owner) =>
+    declareHistoricalConsent(
+      business,
+      company,
+      actor,
+      { ...target, subject: id },
+      "Historical record",
+      history,
+    );
+  await expect(declare(legacy, sales)).rejects.toThrow();
+  expect(await declare(subject)).toBe(false);
+  await assign(legacy, sales.id);
+  await expect(
+    declareHistoricalConsent(business, company, sales, { ...target, subject: legacy }, "History"),
+  ).rejects.toThrow();
+  await assign(legacy, owner.id);
+  const before = await token(false, "link", legacy);
+  expect(await declare(legacy)).toBe(true);
+  expect(await read(before)).toBeNull();
+  await changeCard("4", { internalDeclaration: false });
+  expect((await options(legacy))?.status).toBe("none");
+  await changeCard("1", {});
+  expect((await read(await token(false, "link", legacy)))?.text).toEqual(copy.declared);
+  expect((await options(legacy))?.status).toBe("declared");
+  const display: PluginContextTarget = {
+    companyId: company,
+    actor: owner,
+    pluginId: card.id,
+    targetId: legacy,
+    operation: "core.plugin.records@1",
+  };
+  const contextToken = await needToken(display);
+  const flag = (target = display, purpose = "suggestions") =>
+    internalDeclaration(business, target, contextToken, purpose);
+  expect(await flag()).toBe(true);
+  const caller = { ...display, pluginId: "com.example.courses-caller" };
+  expect(
+    await installPlugin(business, company, owner, JSON.stringify({ ...card, id: caller.pluginId })),
+  ).toEqual({ answer: "installed" });
+  const delegated = await needToken(display, {
+    pluginId: caller.pluginId,
+    token: await needToken(caller),
+  });
+  expect(await internalDeclaration(business, display, delegated, "suggestions")).toBeNull();
+  expect(await flag(display, "other")).toBeNull();
+  expect(await flag({ ...display, targetId: subject })).toBeNull();
+  expect(
+    await flag({
+      ...display,
+      actor: { ...owner, credential: { kind: "assistant", token: contextToken } },
+    }),
+  ).toBeNull();
+  expect(await flag({ ...display, actor: sales })).toBeNull();
+  expect(await receipts(legacy)).toEqual([]);
+  expect(await valid(row, legacy)).toBe(false);
+  expect(
+    (
+      await admin.query(
+        "select from weft.audit_facts where action_id='core.consent.declared' and target_id=$1",
+        [legacy],
+      )
+    ).rowCount,
+  ).toBe(1);
+  await answer(await token(false, "link", legacy), "no");
+  expect(await declare(legacy)).toBe(false);
+  expect((await options(legacy))?.status).toBe("no");
+  const ended = async (id: string) =>
+    (
+      await admin.query(
+        "select ended_by from weft.consent_declarations where subject=$1 and ended_at is not null",
+        [id],
+      )
+    ).rows[0]?.ended_by;
+  expect(await ended(legacy)).toBe("no");
+  expect(await flag()).toBe(false);
+  const another = async (key: string) => {
+    const person = await importContact(business, company, owner, history, {
+      sourceKey: key,
+      sourceTable: "contacts",
+      kind: "person",
+      name: "Imported " + key,
+      siteId,
+      createdById: owner.id,
+      assigneeId: owner.id,
+    });
+    if (!person.targetId) throw Error("missing subject");
+    expect(await declare(person.targetId)).toBe(true);
+    return person.targetId;
+  };
+  const agreed = await another("2");
+  await answer(await token(false, "link", agreed), "yes");
+  expect(await ended(agreed)).toBe("yes");
+  const withdrawn = await another("3");
+  const outside = async (id: string, proof: boolean) => {
+    const state = randomUUID(),
+      ref = randomUUID();
+    await admin.query(
+      "insert into weft.plugin_company_records(company_id,id,plugin,resource,record_key,label,value) values($1,$2,$3,'courses.state',$2::uuid::text,'Example',$4)",
+      [company, state, plugin, { use: "suggestions", ref, withdrawn: false }],
+    );
+    const link = async (record: string) =>
+      admin.query(
+        "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'plugin',$2,$3,'consent','Example',true)",
+        [company, record, id],
+      );
+    await link(state);
+    if (proof) {
+      await admin.query(
+        "insert into weft.plugin_company_records(company_id,id,plugin,resource,record_key,label,value) values($1,$2,$3,'courses.proof',$2::uuid::text,'Example','{}')",
+        [company, ref, plugin],
+      );
+      await link(ref);
+    }
+    return state;
+  };
+  const external = await outside(withdrawn, false);
+  await admin.query(
+    "update weft.plugin_company_records set value=value||jsonb_build_object('withdrawn',true),version=version+1 where id=$1",
+    [external],
+  );
+  expect(await ended(withdrawn)).toBe("revoked");
+  await admin.query("delete from weft.plugin_company_records where id=$1", [external]);
+  expect((await options(withdrawn))?.status).toBe("none");
+  // Subject exports carry exact self evidence, never another person's receipt or a bearer.
+  const rights = async (id: string, operation: "export" | "erase") =>
+    asViewer(
+      business,
+      company,
+      owner,
+      async (c) =>
+        (await c.query("select weft.person_request($1,$2) result", [id, operation])).rows[0].result,
+    );
+  expect(await rights(child, "export")).toMatchObject({ review: true, consents: { receipts: [] } });
+  const parentExport = await rights(subject, "export");
+  expect(parentExport.review).toBe(true);
+  expect(parentExport.consents.receipts).toHaveLength(2);
+  expect(await rights(legacy, "export")).toMatchObject({
+    consents: { refusals: [{ version: "1" }], declarations: [{ endedBy: "no" }] },
+  });
+  const [yesFile] = await receipts(agreed);
+  const reviewKey = await token(true, "link", agreed);
+  const own = await rights(agreed, "export");
+  expect(own).toMatchObject({
+    review: false,
+    consents: {
+      declarations: [{ endedBy: "yes" }],
+      requests: [{ channel: "link" }],
+      receipts: [{ sha256: yesFile.digest.toString("hex") }],
+    },
+  });
+  expect(Buffer.from(own.consents.receipts[0].file, "base64")).toEqual(yesFile.body);
+  expect(JSON.stringify(own)).not.toContain(reviewKey);
+  expect(await rights(agreed, "erase")).toMatchObject({ review: false });
+  expect(await read(reviewKey)).toBeNull();
+  expect(await receipts(agreed)).toHaveLength(0);
+  expect(await issue(false, "link", agreed)).toBeNull();
+  expect(
+    (
+      await admin.query("select from weft.plugin_company_records where id in ($1,$2)", [
+        yesFile.proof,
+        yesFile.state,
+      ])
+    ).rowCount,
+  ).toBe(0);
+  expect(
+    (
+      await admin.query("select reason,ended_by from weft.consent_declarations where subject=$1", [
+        agreed,
+      ])
+    ).rows,
+  ).toEqual([{ reason: "—", ended_by: "yes" }]);
+  await outside(legacy, true);
+  expect((await options(legacy))?.status).toBe("yes");
+  await closeImportSession(business, company, owner, history, "completed");
+  const disappearing = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Other",
+    siteId,
+  });
+  const merged = await token(false, "link", disappearing);
+  await mergeContacts(business, company, owner, child, disappearing);
+  expect(await read(merged)).toBeNull();
+  const deleted = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Removed",
+    siteId,
+  });
+  const abandoned = await token(false, "link", deleted);
+  await admin.query("delete from weft.contacts where id=$1", [deleted]);
+  expect(await read(abandoned)).toBeNull();
+  expect(await rights(subject, "erase")).toMatchObject({ review: true });
+  expect(await receipts(child)).toHaveLength(1);
 });

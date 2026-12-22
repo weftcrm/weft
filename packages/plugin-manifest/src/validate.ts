@@ -24,6 +24,28 @@ import { freezeTree, MANIFEST_FORMAT_VERSION } from "./schema.ts";
 import { isSequenceTriggerFilter, type TemporalTrigger } from "./sequence.ts";
 import { renderCheckedSummary, type SummaryLang } from "./summary.ts";
 
+export type ConsentCopy = Readonly<
+  Record<"question" | "explanation" | "decline" | "detail" | "yes" | "no", string>
+>;
+type Strokes = readonly {
+  readonly d: string;
+  readonly tone: "highlight" | "accent";
+  readonly opacity: number;
+  readonly width: number;
+}[];
+export interface ConsentRequest {
+  readonly version: string;
+  readonly self: ConsentCopy;
+  readonly parent: ConsentCopy;
+  readonly soleParent: ConsentCopy;
+  readonly renew?: ConsentCopy;
+  readonly declared?: ConsentCopy;
+  readonly guardian?: ConsentCopy;
+  readonly internalDeclaration?: boolean;
+  /** Absolute paths, in 1000 × 293 and optional 700 × 350 viewBoxes. */
+  readonly illustration?: { readonly wide: Strokes; readonly narrow?: Strokes };
+}
+
 export interface LineKind {
   readonly key: string;
   readonly schema: string;
@@ -141,6 +163,7 @@ export interface PluginManifest {
         }
       >
     >;
+    readonly consentRequests?: Readonly<Record<string, ConsentRequest>>;
     readonly consentEvidence?: {
       readonly ai?: {
         readonly health: string;
@@ -443,6 +466,13 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
       (revokedAt !== undefined && fields[revokedAt] !== "timestamp")
     )
       return { code: "reference", path: "manifest.data.consentEvidence" };
+  }
+  for (const purpose of Object.keys(manifest.data.consentRequests ?? {})) {
+    if (
+      !evidence?.purposes.includes(purpose) ||
+      companySchemas?.[evidence.proof]?.immutable !== true
+    )
+      return { code: "reference", path: "manifest.data.consentRequests" };
   }
   const readable = new Set(manifest.data.adds.recordTypes);
   for (const [index, grant] of manifest.data.grants.entries()) {

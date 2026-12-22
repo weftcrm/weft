@@ -434,6 +434,19 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
     const list = joinList(adds, lang);
     sentences.push(lang === "it" ? `Aggiunge ${list}.` : `Adds ${list}.`);
   }
+  for (const [purpose, request] of Object.entries(manifest.data.consentRequests ?? {})) {
+    sentences.push(
+      lang === "it"
+        ? `Chiede il consenso per ${declared(purpose)}.`
+        : `Requests consent for ${declared(purpose)}.`,
+    );
+    if (request.internalDeclaration)
+      sentences.push(
+        lang === "it"
+          ? "Mostra internamente le dichiarazioni senza prova del titolare."
+          : "Displays owner declarations without evidence internally.",
+      );
+  }
   if (manifest.data.consentEvidence) {
     const ai = manifest.data.consentEvidence.ai;
     if (ai) {

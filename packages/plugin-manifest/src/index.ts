@@ -46,6 +46,8 @@ export {
 export { SUMMARY_LANGS, type SummaryLang, summarize } from "./summary.ts";
 export {
   type CheckResult,
+  type ConsentCopy,
+  type ConsentRequest,
   checkManifest,
   checkManifestView,
   checkStoredManifest,
