@@ -11,6 +11,7 @@ import {
   installPlugin,
   ORBIO,
   restorePlugin,
+  SURPLUS,
   setPluginRead,
   setPluginWrite,
   VENDITE_ID,
@@ -93,6 +94,8 @@ export async function submitPluginAction(form: FormData): Promise<void> {
         answer = (await installOfficialPlugin(business, companyId, person, AFTER_SALES)).answer;
       } else if (action === "orbio") {
         answer = (await installOfficialPlugin(business, companyId, person, ORBIO)).answer;
+      } else if (action === "surplus") {
+        answer = (await installOfficialPlugin(business, companyId, person, SURPLUS)).answer;
       } else if (action === "active-customers") {
         answer = (await installOfficialPlugin(business, companyId, person, ACTIVE_CUSTOMERS))
           .answer;

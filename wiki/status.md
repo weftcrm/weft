@@ -16,6 +16,10 @@ For personal data requests, include `calendar_accounts` (person, identity hash, 
 
 [Migration 0101](../packages/core/migrations/0101_company_record_access.sql) lets a company-scoped plugin type add `access: "owner"`. Active owners use web sessions and the existing owner import flow. The database checks each resource on mixed cards and protects retained rows across upgrades, rollback and reinstall. Refresh the runner report. See [records without subjects](../docs/site/content/docs/developers/plugins.mdx#records-without-subjects).
 
+## Surplus Intelligence
+
+Apply [0108](../packages/core/migrations/0108_ai_provider_events.sql) and refresh the Linux barrier report. The optional official plugin uses the same vault and decision history as Orbio. A failed identity check suspends the selection and raises an owner bell notification in one transaction. See [setup and limitations](../docs/site/content/docs/team/ai-credits.mdx#surplus-intelligence). Structured health requests require a separate owner decision and two live consent bindings per subject. See the [caller contract](../docs/site/content/docs/developers/plugins.mdx#structured-health-requests). Run the plugin unit suite, the core AI database suite and the sealed owner browser suite with synthetic transport. No live service or agent tool is required.
+
 ## Orbio
 
 Apply [0104](../packages/core/migrations/0104_ai_provider_consent.sql) and refresh the Linux barrier report. The optional official plugin uses the owner’s vault key and a separate, versioned provider/model authorization at `/settings/ai`. Its connector accepts catalogue reads only. The server calls the pinned MIT Incognito SDK (0.1.0-alpha.10, SHA-512 in the lockfile) for encrypted inference. There is no account policy change, model fallback, resale or MCP tool. The owner sees the last reported token counts.

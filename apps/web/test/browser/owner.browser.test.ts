@@ -66,8 +66,10 @@ import {
   addContactActivity,
   BUSINESS_ROLE,
   changeAutomation,
+  changeConnector,
   changePlugin,
   closeImportSession,
+  configureSurplus,
   createContact,
   createOwnerWithImportedPasswordHash,
   createPerson,
@@ -88,6 +90,7 @@ import {
   issueAssetLink,
   issueInstallCode,
   JOBS_ROLE,
+  listConnectors,
   loadPrintFonts,
   mailSetup,
   openImportSession,
@@ -101,8 +104,11 @@ import {
   resetLinkKey,
   revokeAsset,
   runOnce,
+  SURPLUS,
   setPersonRoles,
   setPersonSites,
+  surplusOptions,
+  surplusTerms,
   totpCode,
   totpStep,
   withCompany,
@@ -5927,10 +5933,58 @@ async function checkPersonalAi(browser: Browser) {
   }
 }
 
+async function checkSurplusForm(page: Page) {
+  const origin = "http://127.0.0.1:3198";
+  const fixture = new URL("./surplus-transport.mjs", import.meta.url);
+  const app = await startApp(
+    3198,
+    { WEFT_BASE_URL: origin, NODE_OPTIONS: "--import=" + fixture.href },
+    { status: 200 },
+    PACKAGE,
+  );
+  try {
+    const panel = page.locator("#surplus");
+    for (const invalid of ["budget", "limit", "pair", null]) {
+      await page.goto(origin + "/settings/ai");
+      await panel.getByRole("button", { name: "Load reference prices" }).tap();
+      const pair = panel.locator("select");
+      await pair.selectOption({ index: 1 });
+      await expect(pair.locator("option:checked")).toContainText("1 / 2 / 3");
+      await panel.locator('[name="limit"]').fill(invalid === "limit" ? "0" : "0.004001");
+      for (const check of ["budget", "pin", "fallback", "accept"]) {
+        if (invalid !== check) await panel.locator('[name="' + check + '"]').check();
+      }
+      const health = panel.locator('[name="health"]');
+      await expect(health).not.toBeChecked();
+      if (!invalid) await health.check();
+      // Exercise server validation independently of native form validation.
+      if (invalid)
+        await pair.evaluate((el: HTMLSelectElement, tamper) => {
+          if (el.form) el.form.noValidate = true;
+          if (tamper)
+            el.selectedOptions[0]!.value = JSON.stringify({
+              ...JSON.parse(el.value),
+              provider: "other",
+            });
+        }, invalid === "pair");
+      await panel.getByRole("button", { name: /Authorize and run/ }).tap();
+      await expect(page).toHaveURL(invalid ? /refused=1/ : /saved=1/);
+      await expect(panel).toContainText(invalid ? "Surplus is off." : "Verified selection");
+    }
+    await expect(panel).toContainText("Health data authorized with both consents");
+    await expect(panel).toContainText("0.004001");
+    await panel.getByRole("button", { name: "Withdraw authorization", exact: true }).tap();
+    await expect(panel).toContainText("Surplus is off.");
+  } finally {
+    await stopApp(app);
+  }
+}
+
 test("shows AI spend and disables metered requests without a provider", async ({
   browser,
   baseURL,
 }) => {
+  test.setTimeout(120_000);
   const company = process.env.WEFT_COMPANY_ID,
     url = process.env.WEFT_JOBS_DATABASE_URL;
   if (!company || !url) throw new Error("Missing browser database");
@@ -5943,9 +5997,14 @@ test("shows AI spend and disables metered requests without a provider", async ({
     await page.goto("/settings/ai/personal");
     await expect(page.getByText("Orbio · Plugin non disponibile")).toBeVisible();
     await page.goto("/settings");
+    await page.getByRole("button", { name: "Installa Surplus" }).press("Enter");
+    await expectAt(page, /pluginAnswer=installed/);
     await page.getByRole("button", { name: "Installa Orbio" }).press("Enter");
+    await expect(page.getByRole("button", { name: "Installa Orbio" })).toHaveCount(0);
     await expectAt(page, /pluginAnswer=installed/);
     await page.getByRole("link", { name: "Crediti AI", exact: true }).press("Enter");
+    await expect(page.locator("#surplus")).toContainText("Aggiungi la chiave acquirente Surplus");
+    await expect(page.locator("#surplus button")).toHaveCount(0);
     await expect(page.getByText(/Aggiungi la chiave Orbio/)).toBeVisible();
     await expect(page.getByText(/Carica modelli privati/)).toHaveCount(0);
     await expect(page.getByRole("heading", { name: /AI a consumo disattivata/ })).toBeVisible();
@@ -5974,7 +6033,87 @@ test("shows AI spend and disables metered requests without a provider", async ({
     await expect(page.getByRole("heading", { name: /Metered AI off/ })).toBeVisible();
     await expect(page.getByText(/Spent 5 · Reserved 0/)).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
+    await expect(page.locator("#surplus")).toContainText("Add the Surplus buyer key");
     await expect(page.getByText(/Add the Orbio key/)).toBeVisible();
+    // Seed through the server API in this sealed worker. Only the local
+    // simulated transport sees the synthetic key and the fixed probe.
+    const session = decodeURIComponent((await sessionToken(page)) ?? "").split(".")[0];
+    const runtimeUrl = process.env.WEFT_DATABASE_URL,
+      businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+    if (!session || !runtimeUrl || !businessUrl) throw Error("Missing browser fixture");
+    const runtime = createPool(runtimeUrl),
+      business = createPool(businessUrl, { role: BUSINESS_ROLE });
+    const original = globalThis.fetch;
+    try {
+      const ownerId = await withCompany(
+        runtime,
+        company,
+        async (c) =>
+          (await c.query("select id from weft_auth.users where email=$1", [EMAIL])).rows[0].id,
+      );
+      const actor: PersonActor = {
+        kind: "user",
+        id: ownerId,
+        credential: { kind: "web", session },
+      };
+      const scope = { business, companyId: company, actor };
+      const card = (await listConnectors(scope)).find((c) => c.plugin === SURPLUS);
+      if (!card) throw Error("Missing Surplus connector");
+      expect(await changeConnector(scope, { ...card, token: "inf_synthetic" })).toBe(true);
+      const ref = (await surplusOptions(scope))?.ref;
+      if (!ref) throw Error("Missing Surplus reference");
+      let available = false;
+      globalThis.fetch = async (url) => {
+        if (String(url).endsWith("/prices"))
+          return Response.json({
+            updated_at: new Date().toISOString(),
+            models: [
+              {
+                model: "example",
+                providers: [{ provider: "sample", pricing: { input: 1, output: 2 } }],
+              },
+            ],
+          });
+        return available
+          ? Response.json(
+              { model: "example", choices: [{ message: { content: "OK" } }] },
+              { headers: { "x-si-provider-family": "sample", "x-si-served-by": "marketplace" } },
+            )
+          : new Response(null, { status: 503 });
+      };
+      const enable = async () =>
+        configureSurplus(
+          scope,
+          ref,
+          (await surplusOptions(scope))?.revision ?? null,
+          surplusTerms,
+          {
+            id: "example",
+            provider: "sample",
+            input: 1,
+            output: 2,
+            limit: 3000,
+            budget: true,
+            pin: true,
+            fallback: true,
+            accept: true,
+          },
+        );
+      expect(await enable()).toBe(false);
+      await page.reload();
+      await expect(page.locator("#surplus")).toContainText("Prices or test unavailable");
+      available = true;
+      expect(await enable()).toBe(true);
+      await page.reload();
+      await expect(page.locator("#surplus")).toContainText("Verified selection");
+      await page.getByRole("button", { name: "Withdraw authorization", exact: true }).tap();
+      await expect(page.locator("#surplus")).toContainText("Surplus is off.");
+      expect((await surplusOptions(scope))?.state?.status).toBe("withdrawn");
+    } finally {
+      globalThis.fetch = original;
+      await Promise.all([runtime.end(), business.end()]);
+    }
+    await checkSurplusForm(page);
     await page.goto("/settings/ai/personal");
     for (const name of [
       "Claude",
@@ -5989,7 +6128,10 @@ test("shows AI spend and disables metered requests without a provider", async ({
       "href",
       "/settings/ai#orbio",
     );
-    await expect(page.getByText("Surplus · Plugin unavailable")).toBeVisible();
+    await expect(page.getByRole("link", { name: "Surplus", exact: true })).toHaveAttribute(
+      "href",
+      "/settings/ai#surplus",
+    );
     await expect(page.getByText("Unavailable on this installation.", { exact: true })).toHaveCount(
       4,
     );

@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { aiSettings, configureAi, configureOrbio, orbioOptions, orbioSettings } from "@weft/core";
+
+import {
+  aiSettings,
+  configureAi,
+  configureOrbio,
+  configureSurplus,
+  orbioOptions,
+  orbioSettings,
+  surplusBudgets,
+  surplusOptions,
+  surplusPrices,
+  surplusSettings,
+  surplusTerms,
+} from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
@@ -9,6 +22,7 @@ import { businessPool } from "../../../lib/database";
 import { refuseRestricted, requirePerson } from "../../../lib/visitor";
 import { Room } from "../../../ui/room";
 import { Submit } from "../../../ui/submit";
+import { SurplusForm } from "./surplus-form";
 
 export async function generateMetadata() {
   const t = await requestTranslator();
@@ -140,6 +154,98 @@ async function renderOrbio(
   );
 }
 
+async function loadPrices() {
+  "use server";
+  const { pool, company, person } = await access();
+  return surplusPrices({ business: pool, companyId: company, actor: person }).catch(() => null);
+}
+
+async function decideSurplus(
+  ref: string,
+  revision: string | null,
+  version: string,
+  withdraw: boolean,
+  data: FormData,
+) {
+  "use server";
+  const { pool, company, person } = await access();
+  let ok = false;
+  try {
+    const amount = String(data.get("limit"));
+    const limit = /^\d{1,9}(?:\.\d{1,6})?$/.test(amount) ? Math.round(Number(amount) * 1000000) : 0;
+    const selection = withdraw
+      ? null
+      : {
+          ...JSON.parse(String(data.get("pair"))),
+          limit,
+          health: data.has("health"),
+          budget: data.has("budget"),
+          pin: data.has("pin"),
+          fallback: data.has("fallback"),
+          accept: data.has("accept"),
+        };
+    ok = await configureSurplus(
+      { business: pool, companyId: company, actor: person },
+      ref,
+      revision,
+      version,
+      selection,
+    );
+  } catch {
+    ok = false;
+  }
+  redirect(ok ? "/settings/ai?saved=1#surplus" : "/settings/ai?refused=1#surplus");
+}
+
+async function renderSurplus({ pool, company, person }: Awaited<ReturnType<typeof access>>) {
+  const options = await surplusOptions({ business: pool, companyId: company, actor: person }).catch(
+    () => null,
+  );
+  if (!options) return null;
+  const { ref, revision, state } = options;
+  const labels = surplusSettings[await requestLocale()];
+  const a = state?.approval;
+  return (
+    <section className="room__section" id="surplus">
+      <h2 className="room__heading">Surplus Intelligence</h2>
+      <p className="room__text">
+        {labels.notice}{" "}
+        <a href={surplusBudgets} rel="noreferrer">
+          {labels.link}
+        </a>
+      </p>
+      {!ref ? (
+        <p>{labels.missing}</p>
+      ) : (
+        <>
+          {state?.status === "suspended" ? (
+            <p role="alert">
+              {labels.suspended} · {a?.provider} / {state.received ?? labels.unknown}
+            </p>
+          ) : state?.status === "active" && a ? (
+            <p>
+              {labels.active} · {a.provider} · {a.id} · {labels.limit} {a.limit / 1000000} ·{" "}
+              {a.health ? labels.healthOn : labels.healthOff}
+            </p>
+          ) : (
+            <p>{a ? labels.unavailable : labels.off}</p>
+          )}
+          {a && (
+            <form action={decideSurplus.bind(null, ref, revision, surplusTerms, true)}>
+              <Submit label={labels.remove} />
+            </form>
+          )}
+          <SurplusForm
+            labels={labels}
+            loadAction={loadPrices}
+            saveAction={decideSurplus.bind(null, ref, revision, surplusTerms, false)}
+          />
+        </>
+      )}
+    </section>
+  );
+}
+
 export default async function AiPage({
   searchParams,
 }: {
@@ -218,6 +324,7 @@ export default async function AiPage({
           <Submit primary label={t("ai.save")} />
         </form>
       </section>
+      {await renderSurplus({ pool, company, person })}
       {await renderOrbio({ pool, company, person }, query.catalog === "1")}
     </Room>
   );

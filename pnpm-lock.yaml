@@ -301,6 +301,9 @@ importers:
       '@weft/plugin-sdk':
         specifier: workspace:*
         version: link:../plugin-sdk
+      '@weft/plugin-surplus':
+        specifier: workspace:*
+        version: link:../../plugins/surplus
       '@weft/theme':
         specifier: workspace:*
         version: link:../theme
@@ -489,6 +492,12 @@ importers:
       '@weft/plugin-manifest':
         specifier: workspace:*
         version: link:../../packages/plugin-manifest
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
+
+  plugins/surplus:
+    devDependencies:
       vitest:
         specifier: 5.1.2
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))

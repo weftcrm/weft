@@ -8,48 +8,24 @@ import {
   settings,
   verifiedForHealth,
 } from "@weft/plugin-orbio";
-import { cards, useConnector, type VaultScope } from "../connectors/vault.ts";
+import { useConnector, type VaultScope } from "../connectors/vault.ts";
 import { asViewer } from "../contacts.ts";
+import { providerChoice, providerConnection } from "./own-key.ts";
 import { routeAi } from "./router.ts";
 
 export { ORBIO, settings as orbioSettings };
 
-type Decision = {
-  usage: { input: number | null; output: number | null } | null;
-  revision: string | null;
-  terms: string | null;
-  provider: string | null;
-  id: string | null;
-};
 function choice(
   scope: VaultScope,
   ref: string,
   change?: { revision: string | null; pair: Pair | null },
 ) {
-  return asViewer(scope.business, scope.companyId, scope.actor, async (client) => {
-    const result = await client.query<{ decision: Decision | null }>(
-      "select weft.ai_provider_choice($1,$2,$3,$4,$5) decision",
-      [
-        ref,
-        change?.revision,
-        change ? settings.terms : null,
-        change?.pair?.provider,
-        change?.pair?.id,
-      ],
-    );
-    return result.rows[0]?.decision ?? null;
-  });
+  return providerChoice(scope, ref, change && { ...change, terms: settings.terms });
 }
-
-async function connection(scope: VaultScope) {
-  return asViewer(scope.business, scope.companyId, scope.actor, async (client) => {
-    const item = (await cards(client, null, null)).find(
-      (c) =>
-        c.plugin === ORBIO && c.row.enabled && c.spec.id === "orbio" && c.spec.baseUrl === origin,
-    );
-    return item ? { ref: item.row.reference } : null;
-  });
+function connection(scope: VaultScope) {
+  return providerConnection(scope, ORBIO, "orbio", origin);
 }
+type Decision = NonNullable<Awaited<ReturnType<typeof choice>>>;
 async function available(scope: VaultScope, ref: string, decision: Decision) {
   const pairs = await useConnector(scope, ref, (_, __, key) => catalog(key));
   if (!pairs) throw new Error("ai_policy");

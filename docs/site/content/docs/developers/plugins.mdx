@@ -764,3 +764,38 @@ A declarative view in `contact.detail.tab` may include a `model` block rendered 
 - `label`, `description` and `empty` are required translation keys present in both `en` and `it` view catalogs.
 - `assetId` is optional (canonical lowercase UUID). The core requires an active link to the current contact even for an explicit UUID. Menu views reject model blocks. Without an explicit ID, the newest authorized matching file opens first. The selector lists other matching files by original import date or receipt time. The geometry endpoint repeats the tab’s code integrity checks.
 - Every load checks `weft.asset_visible` (site membership on every subject, assignment, file grant, non-revocation and live consent evidence) and confirms the plugin is enabled. The viewer offers pointer, touch and keyboard rotation plus an accessible static SVG view, and clears loaded geometry on navigation so revoked private files never reopen. No MCP tool is exposed.
+
+## Structured health requests
+
+An enabled caller can declare `data.consentEvidence.ai` alongside its existing proof and state mappings. Set `health` to a purpose listed in `consentEvidence.healthPurposes` so withdrawal follows the health erasure rules. Map each destination in `providers` to a separate sharing purpose. All codes must be distinct and listed in `consentEvidence.purposes`. The contract recognizes `surplus` and `orbio`. Only Surplus currently accepts this input.
+
+Each entry in `actions` fixes an instruction and the complete set of necessary fields. For example, an action can declare the following schema.
+
+```json
+{
+  "describe": {
+    "instruction": "Compare the measurements.",
+    "fields": [
+      { "name": "length", "unit": "cm", "min": 1, "max": 20, "decimals": 1 },
+      { "name": "side", "values": ["left", "right"] }
+    ]
+  }
+}
+```
+
+Each numeric field requires an inclusive `min`, an inclusive `max` and a maximum number of decimal places (`decimals`). Use bounds representable at that precision. The plugin may narrow these limits. Adding another unit requires a core change.
+
+| Unit | Minimum | Maximum | Decimal places |
+| --- | ---: | ---: | ---: |
+| `cm` | 0 | 300 | 1 |
+| `mm` | 0 | 3000 | 1 |
+| `kg` | 0 | 700 | 1 |
+| `%` | 0 | 100 | 1 |
+| `deg` | -180 | 180 | 1 |
+| `mmHg` | 0 | 300 | 1 |
+| `kPa` | 0 | 100 | 2 |
+| `punti` (unitless score) | 0 | 100 | 1 |
+
+Weft checks the installed schema and rejects out-of-range or overprecise values before sending. Field names come from the manifest. These checks reduce errors but cannot identify every number entered in the wrong field.
+
+The trusted host calls `requestSurplus` with the current decision revision, `health: true` and an `input` containing the caller installation UUID, action key and one to 32 people. Each person supplies a local `subject`, two separate bindings (`health` and `provider`, each with `state`, `version`, `proof` and `proofVersion`) and `values` keyed by field name. Weft checks access and live evidence for everyone before dispatch. It builds the outbound message from the installed instruction, finite numbers with fixed units and exact category choices. Keep all identifiers, names, birth dates and contact details out of declarations and values. Never send health information through the ordinary text path. Free text can contain information about other people and is unsupported for health requests.

@@ -25,6 +25,8 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
         : null;
     let text: string;
     if (entry.kind === "ai_limit") text = t("ai.notice");
+    else if (entry.kind === "ai_suspended")
+      text = t("ai.suspended", { expected: entry.expected, received: entry.received ?? "—" });
     else if (entry.kind === "mail_blocked") text = t("mail.blocked");
     else if (entry.kind === "mail_expiring") text = t("mail.expiring");
     else if (entry.kind === "assistant_connected") {
@@ -128,7 +130,7 @@ export function NotificationItem({
               {t("mail.configure")}
               {named}
             </a>
-          ) : entry.kind === "ai_limit" ? (
+          ) : entry.kind === "ai_limit" || entry.kind === "ai_suspended" ? (
             <a className="button" href="/settings/ai">
               {t("ai.title")}
               {named}
