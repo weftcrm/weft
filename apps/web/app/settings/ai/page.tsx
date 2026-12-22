@@ -74,7 +74,7 @@ async function renderOrbio(
   const labels = orbioSettings[await requestLocale()];
   const terms = orbioSettings.terms;
   return (
-    <section className="room__section">
+    <section id="orbio" className="room__section">
       <h2 className="room__heading">Orbio · Incognito</h2>
       <p className="room__text">
         {labels.notice} ({terms})

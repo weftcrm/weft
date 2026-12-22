@@ -658,9 +658,9 @@ export {
   taskChangeInput,
 } from "./activities.ts";
 export { aiSettings, configureAi } from "./ai/budget.ts";
+export { configureOrbio, ORBIO, orbioOptions, orbioSettings, requestOrbio } from "./ai/orbio.ts";
 export { type PersonalExecutor, type PersonalRequest, personalAccount } from "./ai/personal.ts";
 export { personalPrograms, personalProviders, personalQuestionsEnabled } from "./ai/programs.ts";
-export { configureOrbio, ORBIO, orbioOptions, orbioSettings, requestOrbio } from "./ai/orbio.ts";
 export {
   APPEARANCE_MODES,
   type Appearance,

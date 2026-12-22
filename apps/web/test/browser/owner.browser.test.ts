@@ -5754,6 +5754,8 @@ test("shows AI spend and disables metered requests without a provider", async ({
     const page = await context.newPage();
     await page.setViewportSize({ width: 1440, height: 900 });
     await checkPersonalAi(browser);
+    await page.goto("/settings/ai/personal");
+    await expect(page.getByText("Orbio · Plugin non disponibile")).toBeVisible();
     await page.goto("/settings");
     await page.getByRole("button", { name: "Installa Orbio" }).press("Enter");
     await expectAt(page, /pluginAnswer=installed/);
@@ -5797,12 +5799,17 @@ test("shows AI spend and disables metered requests without a provider", async ({
       "Additional providers",
     ])
       await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
-    await expect(page.getByRole("link", { name: "Orbio", exact: true })).toHaveAttribute("href", "/settings/ai#orbio");
+    await expect(page.getByRole("link", { name: "Orbio", exact: true })).toHaveAttribute(
+      "href",
+      "/settings/ai#orbio",
+    );
     await expect(page.getByText("Surplus · Plugin unavailable")).toBeVisible();
     await expect(page.getByText("Unavailable on this installation.", { exact: true })).toHaveCount(
       4,
     );
     await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
+    await page.getByRole("link", { name: "Orbio", exact: true }).press("Enter");
+    await expect(page.locator("#orbio")).toBeVisible();
   } finally {
     await Promise.all([context.close(), jobs.end()]);
   }

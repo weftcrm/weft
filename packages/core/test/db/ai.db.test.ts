@@ -4,12 +4,12 @@ import { randomUUID } from "node:crypto";
 import * as adapter from "@weft/plugin-orbio";
 import { expect, it, vi } from "vitest";
 import { aiBudget, aiSettings, checkAiBudget, configureAi } from "../../src/ai/budget.ts";
-import { routeAi } from "../../src/ai/router.ts";
 import {
   cleanupPersonalAccounts,
   type PersonalExecutor,
   personalAccount,
 } from "../../src/ai/personal.ts";
+import { routeAi } from "../../src/ai/router.ts";
 import {
   BUSINESS_ROLE,
   changeConnector,
