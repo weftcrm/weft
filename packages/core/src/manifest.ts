@@ -571,6 +571,6 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
   {
     version: 112,
     name: "0112_whatsapp",
-    checksum: "beb8ca77ae5e7d8f3496738c6a304ca293fba033f071c9d344cf6d284a77207d",
+    checksum: "66c32d9220a4958d19179c22729d071a43aa5917261d351fa9b812eb85041420",
   },
 ]);

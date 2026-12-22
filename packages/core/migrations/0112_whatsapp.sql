@@ -72,6 +72,15 @@ create function weft.wa_related(tenant uuid,peer text) returns setof bytea langu
  on n.company_id=tenant and (n.identity_key=i.k or n.phone=i.k)
  ) select k from ids
 $$;
+-- A newer direct resume can lift an inherited stop for this recipient only.
+-- Manual objections always apply across the full set of related identities.
+create function weft.wa_opposed(tenant uuid,peer text) returns boolean language sql stable set search_path='' as $$
+ select exists(select from weft.wa_oppositions o where o.company_id=tenant
+ and o.identity_key in (select weft.wa_related(tenant,peer))
+ and (o.manual or (o.stopped and not exists(
+ select from weft.wa_oppositions direct where direct.company_id=tenant
+ and direct.identity_key=weft.wa_key(tenant,peer) and not direct.stopped and direct.changed>o.changed))))
+$$;
 create function weft.wa_enabled() returns boolean language sql stable set search_path='' as $$
  select weft.conversations_enabled() and exists(select from weft.plugins where company_id=weft.require_company()
  and plugin_id='com.weft.whatsapp-business' and manifest->>'publisher'='weft' and state='enabled')
@@ -299,7 +308,8 @@ begin
  -- Preserve the last preference even after resume so a replay cannot undo it.
  insert into weft.wa_oppositions as o(company_id,identity_key,stopped,changed)
  select tenant,k,ev->>'kind'='stop',case when (ev->>'time')::bigint>0 then (ev->>'time')::bigint else extract(epoch from now())::bigint end
- from (select weft.wa_related(tenant,principal) as k union
+ from (select weft.wa_key(tenant,principal) as k union
+ select weft.wa_related(tenant,principal) where ev->>'kind'='stop' union
  select weft.wa_key(tenant,'p:'||(ev->>'phone')) where ev->>'phone'<>'') keys
  on conflict(company_id,identity_key) do update set stopped=excluded.stopped,changed=excluded.changed
  where excluded.changed>o.changed or (excluded.changed=o.changed and excluded.stopped);
@@ -440,8 +450,7 @@ create function weft.wa_allowed(viewer uuid,t weft.conversation_threads,initiate
  where rs.company_id=t.company_id and rs.kind='plugin' and rs.ended_at is null and rs.subject_id in (select id from subjects)
  and st.resource=p.manifest#>>'{data,consentEvidence,state}'
  )
- select t.state='open' and weft.conversation_thread_visible(viewer,t) and not exists(
- select from weft.wa_oppositions where company_id=t.company_id and (manual or stopped) and identity_key in (select k from ids))
+ select t.state='open' and weft.conversation_thread_visible(viewer,t) and not weft.wa_opposed(t.company_id,t.wa_peer)
  and exists(select from weft.conversation_queues q join weft.conversation_channels c on c.company_id=q.company_id and c.id=q.channel_id
  where q.company_id=t.company_id and q.channel_id=t.channel_id and c.active and q.delegated and weft.queue_holder(t,q)=viewer
  and not exists(select from evidence where value->>(e#>>'{fields,purpose}')=q.purpose and
@@ -650,8 +659,7 @@ begin
  execute replace(projection,marker,marker||$part$
       || case when t.wa_peer is not null and 'phone'=any(fields) then jsonb_build_object(
         'whatsapp',jsonb_build_object('sender',case when t.wa_peer like 'u:%' then regexp_replace(t.wa_peer,'^u:','') else t.peer_phone end,
-          'template',m.wa_template,'opposed',exists(select from weft.wa_oppositions o where o.company_id=t.company_id
-            and (o.manual or o.stopped) and o.identity_key in (select weft.wa_related(t.company_id,t.wa_peer)))))
+          'template',m.wa_template,'opposed',weft.wa_opposed(t.company_id,t.wa_peer)))
         else '{}'::jsonb end$part$);
  execute replace(replace(eraser,'set peer_name=null','set wa_peer=null,wa_last=null,peer_name=null'),
    'mail_parent=null','wa_media=null,wa_filename=null,wa_mime=null,wa_lease=null,wa_parent=null,wa_template=null,mail_parent=null');
@@ -659,6 +667,7 @@ end $rights$;
 -- Privileges
 revoke all on function weft.wa_key(uuid,text) from public;
 revoke all on function weft.wa_related(uuid,text) from public;
+revoke all on function weft.wa_opposed(uuid,text) from public;
 revoke all on function weft.wa_enabled() from public;
 revoke all on function weft.queue_operator(uuid,weft.conversation_queues) from public;
 revoke all on function weft.queue_matches(text) from public;

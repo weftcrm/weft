@@ -2731,6 +2731,16 @@ describe("conversations on PostgreSQL (S83)", () => {
         "first",
         "second",
       ]);
+      let pageCount = 0;
+      const endless = async () => {
+        if (++pageCount > 100) throw Error("Unexpected extra request");
+        return Response.json({
+          data: [],
+          paging: { next: "more", cursors: { after: String(pageCount) } },
+        });
+      };
+      await expect(listApproved("100", scope, endless)).rejects.toThrow("exceeds 100 pages");
+      expect(pageCount).toBe(100);
       const over = "x".repeat(4194305);
       for (const key of [app, "wrong"]) {
         expect(
@@ -2777,6 +2787,7 @@ describe("conversations on PostgreSQL (S83)", () => {
       await pref("stop", 1731705720);
       expect(await opposed("p:" + identity.wa_id)).toBe(1);
       expect(await opposed("u:" + identity.user_id)).toBe(1);
+      expect(await opposed("u:" + identity.parent_user_id)).toBe(1);
       await pref("resume", 1731705721, "Automatic change");
       expect(await opposed("u:" + identity.user_id)).toBe(1);
       await pref("resume", 1731705721);
@@ -3291,9 +3302,6 @@ describe("conversations on PostgreSQL (S83)", () => {
         "update weft.plugins set manifest=manifest#-'{data,consentEvidence}' where id=$1",
         [plugin],
       );
-      await webhook({
-        messages: [{ ...event.messages[0], id: "wamid.phone", from_user_id: "opaque" }],
-      });
       await whatsappManage(scope, "save", { ...config, line: "201" });
       const bsuid = {
         ...event.messages[0],
@@ -3313,7 +3321,7 @@ describe("conversations on PostgreSQL (S83)", () => {
         expect(body.to).toBeUndefined();
         return Response.json({
           contacts: [{ user_id: "opaque" }],
-          messages: [{ id: "wamid.crossreply" }],
+          messages: [{ id: "wamid.crossreply" + randomUUID() }],
         });
       });
       const replyCross = () =>
@@ -3330,12 +3338,13 @@ describe("conversations on PostgreSQL (S83)", () => {
         { ...config, account: "102", line: "202" },
         { app, verify: randomUUID(), token: randomUUID() },
       );
-      const preference = (user_id: string, value: string, timestamp: number) =>
+      const preference = (user_id: string, value: string, timestamp: number, wa_id?: string) =>
         webhook(
           {
             user_preferences: [
               {
                 user_id,
+                wa_id,
                 category: "marketing_messages",
                 value,
                 detail: "User requested to " + value + " marketing messages",
@@ -3352,14 +3361,72 @@ describe("conversations on PostgreSQL (S83)", () => {
       await preference("different-portfolio", "stop", 100);
       expect(await opposed("u:different-portfolio")).toBe(1);
       expect(await opposed("u:opaque")).toBe(0);
-      await preference("opaque", "stop", 101);
+      await preference("opaque", "stop", 100);
       await expect(replyCross()).rejects.toThrow();
-      await preference("opaque", "resume", 102);
+      await preference("opaque", "resume", 101);
+      expect(await opposed("u:opaque")).toBe(0);
+      // The former subscriber stops before the new one reports the same number.
+      await webhook(
+        { messages: [{ ...bsuid, id: "wamid.previous", from_user_id: "previous" }] },
+        app,
+        "100",
+        "201",
+      );
+      const previous = (await listConversationThreads(business, COMPANY, giulia)).rows.find(
+        (r) => r.channelLabel === "WhatsApp 201" && r.id !== cross.id,
+      );
+      if (!previous) throw Error("Missing former subscriber");
+      await whatsappManage(asGiulia, "claim", { thread: previous.id });
+      const oldTransport = vi.fn(async () =>
+        Response.json({
+          contacts: [{ user_id: "previous" }],
+          messages: [{ id: "wamid.previousreply" }],
+        }),
+      );
+      const replyPrevious = () =>
+        sendConversationReply(business, COMPANY, giulia, {
+          threadId: previous.id,
+          clientKey: randomUUID(),
+          body: "answer",
+          whatsappTransport: oldTransport,
+        });
+      const number = "1234567";
+      await preference("previous", "stop", 101, number);
+      await webhook({
+        messages: [{ ...event.messages[0], id: "wamid.phone", from_user_id: "opaque" }],
+      });
+      await expect(replyCross()).rejects.toThrow();
+      await preference("opaque", "resume", 102, number);
+      expect(await opposed("u:previous")).toBe(1);
+      expect(await opposed("p:" + number)).toBe(0);
+      await expect(replyPrevious()).rejects.toThrow();
+      expect(oldTransport).not.toHaveBeenCalled();
+      expect((await replyCross()).deliveryStatus).toBe("sent");
+      const request = (op: string) =>
+        asViewer(
+          business,
+          COMPANY,
+          owner,
+          async (c) =>
+            (await c.query("select weft.person_request($1,$2) as result", [contact, op])).rows[0]
+              .result,
+        );
+      await admin.query("update weft.contacts set assignee=$1 where id=$2", [owner.id, contact]);
+      expect((await request("export")).messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            whatsapp: expect.objectContaining({ sender: "1234567", opposed: false }),
+          }),
+        ]),
+      );
+      await admin.query("update weft.contacts set assignee=$1 where id=$2", [giulia.id, contact]);
+      await preference("previous", "resume", 103, number);
+      expect((await replyPrevious()).deliveryStatus).toBe("sent");
       expect(await opposed("u:opaque")).toBe(0);
       await whatsappManage(asGiulia, "oppose", { thread });
-      await preference("opaque", "resume", 103);
+      await preference("opaque", "resume", 104, number);
       await expect(replyCross()).rejects.toThrow();
-      expect(reply).toHaveBeenCalledTimes(1);
+      expect(reply).toHaveBeenCalledTimes(2);
       await webhook({
         messages: [
           { ...event.messages[0], id: "wamid.no-phone", from: undefined, from_user_id: "opaque" },
@@ -3434,15 +3501,6 @@ describe("conversations on PostgreSQL (S83)", () => {
       await expect(send("whatsapp.002")).rejects.toThrow();
       expect(transport).toHaveBeenCalledTimes(1);
       await admin.query("update weft.contacts set assignee=$1 where id=$2", [owner.id, contact]);
-      const request = (op: string) =>
-        asViewer(
-          business,
-          COMPANY,
-          owner,
-          async (c) =>
-            (await c.query("select weft.person_request($1,$2) as result", [contact, op])).rows[0]
-              .result,
-        );
       expect((await request("export")).messages).toEqual(
         expect.arrayContaining([
           expect.objectContaining({

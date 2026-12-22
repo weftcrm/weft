@@ -202,6 +202,7 @@ export async function listApproved(
   const seen = new Set<string>();
   let cursor = "";
   do {
+    if (seen.size >= 100) throw Error("WhatsApp template list exceeds 100 pages");
     // Rebuild every URL locally. Graph may include credentials in paging.next.
     const response = await transport(
       graph +
