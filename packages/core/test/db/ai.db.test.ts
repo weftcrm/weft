@@ -226,10 +226,10 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       expect(await configureOrbio(scope, ref, null, terms, selection)).toBe(false);
       const revision = (await orbioOptions(scope))?.decision?.revision;
       if (!revision) throw new Error("Missing decision");
-      const req = { prompt: "fixture", revision, health: false };
-      await expect(
-        requestOrbio(scope, { ...req, health: true, authorizeHealth: async () => true }),
-      ).rejects.toThrow("ai_policy");
+      const req = { prompt: "fixture", revision, health: false } as const;
+      await expect(requestOrbio(scope, { ...req, revision: randomUUID() })).rejects.toThrow(
+        "ai_policy",
+      );
       expect(mock).not.toHaveBeenCalled();
       expect(await requestOrbio(scope, req)).toMatchObject({
         text: "answer",
@@ -237,20 +237,6 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       });
       expect((await orbioOptions(scope))?.decision?.usage).toEqual({ input: 2, output: 1 });
       expect((await aiSettings(business, company, owner)).spent).toBe(0);
-      const gate = vi.spyOn(adapter, "verifiedForHealth").mockReturnValue(true);
-      try {
-        await expect(
-          requestOrbio(scope, { ...req, health: true, authorizeHealth: async () => false }),
-        ).rejects.toThrow("ai_policy");
-        expect(mock).toHaveBeenCalledOnce();
-        const consent = vi.fn(async () => true);
-        expect(
-          await requestOrbio(scope, { ...req, health: true, authorizeHealth: consent }),
-        ).toMatchObject({ text: "answer" });
-        expect(consent).toHaveBeenCalledTimes(2);
-      } finally {
-        gate.mockRestore();
-      }
       listed = false;
       await expect(requestOrbio(scope, req)).rejects.toThrow("ai_policy");
       listed = true;
@@ -265,7 +251,7 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       await expect(
         requestOrbio(scope, { ...req, revision: again?.revision ?? "" }),
       ).rejects.toThrow("ai_policy");
-      expect(mock).toHaveBeenCalledTimes(2);
+      expect(mock).toHaveBeenCalledOnce();
     } finally {
       mock.mockRestore();
       vi.unstubAllEnvs();
@@ -410,12 +396,12 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
           consentEvidence: {
             proof,
             state,
-            purposes: ["health", "surplus"],
+            purposes: ["health", "surplus", "orbio"],
             healthPurposes: ["health"],
             fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn" },
             ai: {
               health: "health",
-              providers: { surplus: "surplus" },
+              providers: { surplus: "surplus", orbio: "orbio" },
               actions: {
                 describe: {
                   instruction: "Describe.",
@@ -440,7 +426,12 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         )
       ).rows[0].id;
       const siteId = await createSite(business, company, owner, "Example");
-      const person = async (n: number, issuer = installation, shared = false) => {
+      const person = async (
+        n: number,
+        issuer = installation,
+        shared = false,
+        destination = "surplus",
+      ) => {
         const subject = await createContact(business, company, owner, {
           kind: "person",
           name: "Example " + n,
@@ -473,7 +464,7 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
           subject,
           health,
           provider: await evidence(
-            "surplus",
+            destination,
             shared ? { id: health.proof, version: health.proofVersion } : undefined,
           ),
           values: { length: n as number | string, side: "left" },
@@ -481,6 +472,160 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       };
       const first = await person(1),
         secondPerson = await person(2);
+      const orbioRef = (await orbioOptions(scope))?.ref;
+      if (!orbioRef) throw Error("missing Orbio key");
+      const active = async () => (await orbioOptions(scope))?.decision?.revision ?? "";
+      const approve = async (health: boolean) =>
+        configureOrbio(scope, orbioRef, await active(), terms, { ...pair, accepted: true, health });
+      const people = [
+        await person(11, installation, false, "orbio"),
+        await person(12, installation, false, "orbio"),
+      ];
+      const input = { installation, action: "describe", people };
+      const send = async (data = input) =>
+        requestOrbio(scope, { revision: await active(), health: true, input: data });
+      const delivered: string[] = [];
+      let beforePost: (() => Promise<void>) | undefined;
+      const privateRequest = vi
+        .spyOn(adapter, "infer")
+        .mockImplementation(async (_, selected, prompt, authorize) => {
+          expect(selected).toEqual(pair);
+          await beforePost?.();
+          if (!(await authorize())) throw Error("ai_policy");
+          delivered.push(prompt);
+          return { text: "OK", usage: {} };
+        });
+      const models = vi.spyOn(adapter, "catalog").mockResolvedValue([pair]);
+      try {
+        expect(await approve(false)).toBe(true);
+        models.mockClear();
+        const previousTerms = orbioSettings.terms;
+        try {
+          orbioSettings.terms = "future";
+          await expect(
+            requestOrbio(scope, { revision: await active(), health: false, prompt: "stale" }),
+          ).rejects.toThrow("ai_policy");
+          expect(models).not.toHaveBeenCalled();
+        } finally {
+          orbioSettings.terms = previousTerms;
+        }
+        await expect(send()).rejects.toThrow("ai_policy");
+        models.mockRejectedValueOnce(Error("ai_unavailable"));
+        expect(await approve(true)).toBe(false);
+        expect(privateRequest).not.toHaveBeenCalled();
+        // The catalogue is readable, but the vault key changes before the probe.
+        models.mockImplementationOnce(async () => {
+          vi.stubEnv("WEFT_VAULT_KEY", "cd".repeat(32));
+          return [pair];
+        });
+        try {
+          expect(await approve(true)).toBe(false);
+          expect(privateRequest).not.toHaveBeenCalled();
+          expect((await orbioOptions(scope))?.decision?.health).toBe(false);
+        } finally {
+          vi.stubEnv("WEFT_VAULT_KEY", "ab".repeat(32));
+        }
+        privateRequest.mockRejectedValueOnce(Error("ai_unavailable"));
+        expect(await approve(true)).toBe(false);
+        await expect(send()).rejects.toThrow("ai_policy");
+        expect(privateRequest).toHaveBeenCalledOnce();
+        expect(await approve(false)).toBe(true);
+        const oldRevision = await active();
+        let pending = false;
+        beforePost = async () => {
+          beforePost = undefined;
+          pending = (await orbioOptions(scope))?.decision?.pending === true;
+          await expect(
+            requestOrbio(scope, { revision: oldRevision, health: false, prompt: "old" }),
+          ).rejects.toThrow("ai_policy");
+        };
+        expect(await approve(true)).toBe(true);
+        expect(pending).toBe(true);
+        expect(delivered).toEqual(["Synthetic example: reply OK for a length of 2 cm."]);
+        try {
+          orbioSettings.terms = "future";
+          await expect(send()).rejects.toThrow("ai_policy");
+          expect(delivered).toHaveLength(1);
+          expect((await orbioOptions(scope))?.decision?.health).toBe(false);
+        } finally {
+          orbioSettings.terms = previousTerms;
+        }
+        await expect(send()).resolves.toMatchObject({ text: "OK" });
+        expect(JSON.parse(delivered[1] ?? "")).toEqual({
+          instruction: "Describe.",
+          measurements: [11, 12].map((value) => [
+            { name: "length", unit: "cm", value },
+            { name: "side", value: "left" },
+          ]),
+        });
+        const request = {
+          revision: await active(),
+          health: true as const,
+          input,
+          prompt: "free text",
+        };
+        await expect(requestOrbio(scope, request as never)).rejects.toThrow("ai_policy");
+        await expect(requestOrbio(scope, { ...request, health: false } as never)).rejects.toThrow(
+          "ai_policy",
+        );
+        await expect(send({ ...input, people: [first, secondPerson] })).rejects.toThrow(
+          "ai_policy",
+        );
+        const last = people[1];
+        if (!last) throw Error("missing person");
+        await expect(
+          send({ ...input, people: [{ ...last, values: { length: 21, side: "left" } }] }),
+        ).rejects.toThrow("ai_policy");
+        models.mockRejectedValueOnce(Error("ai_unavailable"));
+        await expect(send()).rejects.toThrow("ai_unavailable");
+        privateRequest.mockRejectedValueOnce(Error("ai_unavailable"));
+        await expect(send()).rejects.toThrow("ai_unavailable");
+        for (const kind of ["health", "provider"] as const) {
+          const revoke = async (flag: boolean) => {
+            await evidenceDb.query(
+              "update weft.plugin_company_records set value=jsonb_set(value,'{withdrawn}',to_jsonb($2::boolean)) where id=$1",
+              [last[kind].state, flag],
+            );
+          };
+          // A withdrawal during catalogue loading must stop the router before infer.
+          models.mockImplementationOnce(async () => {
+            await revoke(true);
+            return [pair];
+          });
+          privateRequest.mockClear();
+          await expect(send()).rejects.toThrow("ai_policy");
+          expect(privateRequest).not.toHaveBeenCalled();
+          await revoke(false);
+          beforePost = () => revoke(true);
+          await expect(send()).rejects.toThrow("ai_policy");
+          beforePost = undefined;
+          await expect(send()).rejects.toThrow("ai_policy");
+          await revoke(false);
+        }
+        // Even a valid replacement instruction cannot authorize the old sealed prompt.
+        const setInstruction = async (instruction: string) => {
+          await evidenceDb.query(
+            "update weft.plugins set manifest=jsonb_set(manifest,'{data,consentEvidence,ai,actions,describe,instruction}',to_jsonb($2::text)) where id=$1",
+            [installation, instruction],
+          );
+        };
+        beforePost = () => setInstruction("Summarize.");
+        try {
+          await expect(send()).rejects.toThrow("ai_policy");
+          expect(delivered).toHaveLength(2);
+        } finally {
+          await setInstruction("Describe.");
+        }
+        beforePost = async () => {
+          expect(await configureOrbio(scope, orbioRef, await active(), terms, null)).toBe(true);
+        };
+        await expect(send()).rejects.toThrow("ai_policy");
+        expect(await approve(true)).toBe(false);
+        expect(delivered).toHaveLength(2);
+      } finally {
+        models.mockRestore();
+        privateRequest.mockRestore();
+      }
       const sendHealth = (last = secondPerson) =>
         requestSurplus(scope, {
           revision: req.revision,

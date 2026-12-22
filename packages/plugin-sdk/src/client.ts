@@ -70,6 +70,8 @@ export interface PluginClient {
     }[];
     body?: unknown;
   }): Promise<unknown>;
+  /** Only the current contact in an internal web display. Never evidence. */
+  hasInternalDeclaration(purpose: string): Promise<boolean>;
   connectorStatus(effect: string): Promise<unknown>;
   callAction(ref: string, input: Readonly<Record<string, unknown>>): Promise<unknown>;
 }
@@ -176,6 +178,9 @@ export function createPluginClient(
     },
     callConnector(input) {
       return send("connectors.call", { ...input });
+    },
+    async hasInternalDeclaration(purpose) {
+      return (await send("consent.declared", { purpose })) === true;
     },
     connectorStatus(effect) {
       return send("connectors.status", { effect });

@@ -4,10 +4,7 @@ import settings from "../views/settings.json" with { type: "json" };
 
 export { settings };
 export const ORBIO = "com.weft.orbio";
-// Only a live synthetic catalogue and attestation check can clear this release gate.
-export function verifiedForHealth(): boolean {
-  return false;
-}
+export const probe = "Synthetic example: reply OK for a length of 2 cm.";
 export const origin = "https://api.orbio.so";
 const baseURL = origin + "/api/v1";
 export interface Pair {
@@ -74,8 +71,12 @@ export async function infer(
       apiKey,
       baseURL,
       fetch: async (url, init) => {
-        if (String(url) === baseURL + "/chat/completions" && !(await authorize())) return invalid();
-        return transport(url, init);
+        const target = new URL(url instanceof Request ? url.url : String(url));
+        if (target.origin === origin && target.pathname !== "/api/v1/incognito/orbio/attestation") {
+          if (target.href !== baseURL + "/chat/completions" || !(await authorize()))
+            return invalid();
+        }
+        return transport(url, { ...init, redirect: "error" });
       },
     });
     const result = await client.request({

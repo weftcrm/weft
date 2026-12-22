@@ -28,6 +28,7 @@ import {
   type ContactDetail,
   type ContactRelations,
   type ContactStatus,
+  consentOptions,
   contactRelationCursor,
   contactRelationSearch,
   personRights,
@@ -91,6 +92,7 @@ import {
   viewer,
 } from "../read";
 import { Activities } from "./activities";
+import { ConsentControls } from "./consent";
 import { FileLinkOnce } from "./files/link";
 import { ActivityFeed, NoteForm, Upcoming } from "./overview";
 import {
@@ -767,6 +769,7 @@ export default async function ContactPage({
     firstActivities,
     loadedDeals,
     loadedQuotes,
+    consents,
   ] = await Promise.all([
     readContactStatusFor(person, contact.id),
     readContactDuplicatesFor(person, contact.id),
@@ -780,6 +783,7 @@ export default async function ContactPage({
     activityAfter ? readContactActivitiesFor(person, contact.id, null, "") : activityPage,
     dealRead,
     quoteRead,
+    pool && companyId ? consentOptions(pool, companyId, person, contact.id).catch(() => []) : [],
   ]);
   const dealBundle = loadedDeals;
   const quoteBundle = loadedQuotes;
@@ -900,6 +904,14 @@ export default async function ContactPage({
                   <Icon name="chevron-down" size={15} />
                 </a>
               ) : null}
+              {consents.map((option) => (
+                <ConsentControls
+                  key={option.plugin + option.purpose}
+                  subject={contact.id}
+                  option={option}
+                  family={firstRelations?.relations ?? []}
+                />
+              ))}
               {firstRelations ? <RelatedContacts t={t} view={firstRelations} /> : null}
               {duplicates ? (
                 <Duplicates

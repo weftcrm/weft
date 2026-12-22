@@ -103,7 +103,8 @@ export const config = {
   // download form are excluded too: the proxy copies a request body before
   // this function runs, and those routes check the edge themselves.
   // Signed webhooks also verify the edge before consuming the stream.
+  // The standalone consent route checks the edge and its own capability.
   matcher: [
-    "/((?!api/auth/|api/connectors$|api/connectors/mail$|contacts/[^/]+/files$|vendite/quotes/[^/]+/accept$|files/c/download$).*)",
+    "/((?!api/auth/|consent$|api/connectors$|api/connectors/mail$|contacts/[^/]+/files$|vendite/quotes/[^/]+/accept$|files/c/download$).*)",
   ],
 };

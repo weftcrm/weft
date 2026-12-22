@@ -84,6 +84,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0106_google_calendar.sql",
   "packages/core/migrations/0107_person_rights.sql",
   "packages/core/migrations/0108_ai_provider_events.sql",
+  "packages/core/migrations/0109_consent_requests.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",

@@ -224,6 +224,11 @@ export function checkedRequest(input: unknown): RpcRequest {
       }
       if (Object.hasOwn(params, "cursor") && !isRecordKey(params.cursor)) protocol();
       break;
+    case "consent.declared":
+      exactKeys(params, ["purpose"]);
+      if (typeof params.purpose !== "string" || !/^[a-z][a-z0-9_.-]{0,63}$/.test(params.purpose))
+        protocol();
+      break;
     case "connectors.status":
       exactKeys(params, ["effect"]);
       if (!isUuid(params.effect)) protocol();

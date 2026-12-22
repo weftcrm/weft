@@ -269,3 +269,94 @@ export function sampleSalesRevision(
   };
 }
 export { sendOnce as simulateConnectorEffect } from "./connectors/effects.ts";
+
+/** Neutral sample for exercising the same installed card in PostgreSQL and Chromium. */
+export function sampleConsentCard() {
+  const self = {
+    question: "Possiamo usare le tue preferenze per consigliarti i corsi?",
+    explanation:
+      "Usiamo gli argomenti che scegli e i tuoi orari per suggerirti corsi adatti a te. Puoi cambiare idea quando vuoi.",
+    decline: "Se scegli No, puoi comunque consultare tutti i corsi.",
+    detail:
+      "La scuola usa le preferenze solo per i suggerimenti. Puoi rivedere la scelta e revocare il consenso in qualsiasi momento.",
+    yes: "Hai scelto Sì. Useremo le tue preferenze per i suggerimenti.",
+    no: "Hai scelto No. Puoi consultare tutti i corsi.",
+  };
+  const parent = {
+    ...self,
+    question: "Possiamo usare le preferenze di tuo figlio?",
+    explanation:
+      "Scegliendo Sì dichiari di essere il genitore e di avere il consenso dell’altro genitore.",
+  };
+  function lines(width: number, height: number) {
+    return Array.from({ length: 17 }, (_, i) => {
+      const t = i / 16;
+      const d = Array.from({ length: 121 }, (_, k) => {
+        const x = k / 120;
+        const arc = (center: number, spread: number, depth: number) =>
+          depth * Math.exp(-0.5 * ((x - center) / spread) ** 2);
+        const wave =
+          arc(0.2, 0.035, 0.35) +
+          arc(0.33, 0.06, 0.86) +
+          arc(0.53, 0.075, 1) +
+          arc(0.72, 0.07, 0.42) +
+          arc(0.87, 0.05, 0.24);
+        const y = height * (0.3 + 0.62 * t + 0.34 * (1 - t) ** 1.7 * wave);
+        return (k ? "L" : "M") + (x * width).toFixed(1) + " " + y.toFixed(1);
+      }).join("");
+      return {
+        d,
+        tone: i ? "accent" : "highlight",
+        opacity: i ? Number((0.95 - 0.72 * t).toFixed(2)) : 1,
+        width: i ? 1.6 : 2.6,
+      };
+    });
+  }
+  const guardian = { ...parent, explanation: "Scegliendo Sì dichiari di essere il tutore." };
+  return {
+    format: 2,
+    id: "com.example.courses",
+    version: "1.0.0",
+    publisher: "example",
+    engines: { weft: ">=0.1.0 <2.0.0" },
+    requiresCapabilities: {},
+    providesCapabilities: {},
+    ui: [],
+    actions: [],
+    jobs: [],
+    data: {
+      adds: { companyRecordTypes: ["courses.proof", "courses.state"] },
+      grants: [],
+      export: false,
+      search: [],
+      companySchemas: {
+        "courses.proof": { immutable: true },
+        "courses.state": {
+          publicFields: { use: "text", ref: "text", withdrawn: "boolean", when: "timestamp" },
+        },
+      },
+      consentEvidence: {
+        proof: "courses.proof",
+        state: "courses.state",
+        purposes: ["suggestions"],
+        fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn", revokedAt: "when" },
+      },
+      consentRequests: {
+        suggestions: {
+          version: "1",
+          self,
+          parent,
+          guardian,
+          soleParent: {
+            ...parent,
+            explanation: "Scegliendo Sì dichiari di essere l’unico genitore che decide.",
+          },
+          renew: { ...self, explanation: "Ora decidi tu. " + self.explanation },
+          declared: { ...self, explanation: "Abbiamo già le tue preferenze. " + self.explanation },
+          internalDeclaration: true,
+          illustration: { wide: lines(1000, 293), narrow: lines(700, 350) },
+        },
+      },
+    },
+  };
+}

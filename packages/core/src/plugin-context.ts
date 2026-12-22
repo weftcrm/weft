@@ -201,6 +201,36 @@ async function project<T>(
   return value === null ? DENIED : { answer: "ok", fields: value };
 }
 
+/** A display-only flag, scoped to this web viewer and this one contact. */
+export async function internalDeclaration(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  purpose: string,
+  bounds?: PluginCallBounds,
+) {
+  const hash = tokenDigest(token);
+  if (
+    !hash ||
+    !validTarget(target) ||
+    target.operation !== PLUGIN_RECORDS ||
+    target.actor.credential.kind !== "web"
+  )
+    return null;
+  return asPluginViewer(
+    pool,
+    target,
+    async (client) =>
+      (
+        await client.query<{ declared: boolean | null }>(
+          "select weft.consent_internal($1,$2,$3,$4) declared",
+          [hash, target.pluginId, target.targetId, purpose],
+        )
+      ).rows[0]?.declared ?? null,
+    bounds,
+  );
+}
+
 /** An explicit projection. An unauthorized field refuses the whole request. */
 export async function projectPluginContact(
   pool: pg.Pool,
