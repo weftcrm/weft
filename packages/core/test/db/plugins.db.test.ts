@@ -2652,6 +2652,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/src/connectors/inbound.ts",
     "packages/core/src/connectors/effects.ts",
     "packages/core/src/connectors/responses.ts",
+    "packages/core/src/connectors/meta-webhook.ts",
     "packages/core/migrations/0084_plugin_reviews.sql",
     "packages/core/migrations/0085_consent_links.sql",
     "packages/core/migrations/0086_plugin_numbers.sql",
@@ -2678,6 +2679,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0107_person_rights.sql",
     "packages/core/migrations/0108_ai_provider_events.sql",
     "packages/core/migrations/0109_consent_requests.sql",
+    "packages/core/migrations/0110_meta_leads.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6516,6 +6518,12 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.ai_provider_decisions":
       "Company provider approvals and routing events only. No customer identifiers, consent evidence, measurements or prompts.",
     "weft.ai_provider_usage": "Aggregate token counts per provider decision",
+    "weft.meta_apps": "Encrypted company app credentials and webhook proof only",
+    "weft.meta_forms": "Company routing, staff assignment, credentials and recovery checkpoints",
+    "weft.meta_requests":
+      "metaRequests exports linked requests and erases their contents and review links. Queued requests have a contact and use the same handlers. Only a tenant digest prevents redelivery after erasure",
+    "weft.meta_quarantine":
+      "Unlinked malformed envelopes have no verified contact identity. Sealed for recovery and expire like unlinked mail",
     "weft.mailboxes": "Company addresses, site and staff delegation only",
     "weft.mail_oppositions":
       "Visible channel matches exported, suppression digest retained after erasure",

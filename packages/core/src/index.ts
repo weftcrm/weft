@@ -65,6 +65,7 @@ export {
 } from "./import/conversations.ts";
 export { importSubjectRecord, reservePluginNumber, type SubjectImport } from "./import/subjects.ts";
 export { importTeamRecord, type TeamReceipt, type TeamRecord } from "./import/team.ts";
+export { importMetaOrigin, metaAction, metaQueued, metaView, metaWebhook } from "./meta.ts";
 
 // @weft/core: what the app uses at run time. Admin operations (provisioning and
 // migrations) are in "@weft/core/admin"; the database test harness is in

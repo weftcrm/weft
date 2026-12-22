@@ -53,7 +53,7 @@
 	request_body @mail {
 		max_size {$WEFT_MAIL_BYTES}
 	}
-	@webhook path /api/connectors
+	@webhook path /api/connectors /api/connectors/meta
 	timeouts @webhook {
 		read_timeout 10s
 	}

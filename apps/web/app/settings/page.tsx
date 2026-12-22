@@ -55,6 +55,7 @@ import { AssistantPolicy, Assistants, readAssistants } from "./assistants";
 import { Calendar } from "./calendar";
 import { renderConnectors } from "./connectors";
 import { DiskSection, readDiskFor } from "./disk";
+import { Meta } from "./meta";
 import { PluginsSection, readPluginsFor } from "./plugins";
 import { PreferencesSection } from "./preferences";
 import { SectionIndex, type SettingsLink } from "./section-index";
@@ -415,6 +416,7 @@ export default async function SettingsPage({
               owner: Boolean(assistants?.owner),
               error: query.calendar === "error",
             }))}
+          {person && (await Meta(person, locale, query.meta === "error"))}
           {overview && person && plugins && (await renderConnectors(person, locale))}
           {plugins === null && person && query.pluginAnswer === "read_owner_required" ? (
             <div id="settings-plugins">

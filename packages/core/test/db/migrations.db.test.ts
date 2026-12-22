@@ -116,6 +116,7 @@ const SHIPPED = [
   "0107_person_rights",
   "0108_ai_provider_events",
   "0109_consent_requests",
+  "0110_meta_leads",
 ];
 
 const databases: TestDatabase[] = [];

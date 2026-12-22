@@ -1,0 +1,34 @@
+---
+title: Meta Lead Ads
+description: Receive and recover Facebook and Instagram instant form requests without granting marketing consent.
+---
+
+## Connect a form
+
+Apply migration `0110_meta_leads`. Give the app and worker the same vault key. In Settings, install **Meta Lead Ads**. Only an owner can link an app, change routing or recover leads.
+
+1. Choose **Connect app**. Enter the app secret and a separate verification token. Keep both out of URLs you share and out of logs.
+2. In Meta configure the Page webhook callback at `/api/connectors/meta` over HTTPS. Use the same verification token. Subscribe the app to the Page and the `leadgen` field. Weft answers the challenge directly and checks the raw body against `X-Hub-Signature-256` before parsing it. The limit is 1 MiB. HTTP 200 confirms durable receipt. It does not confirm contact creation.
+3. Choose **Add or update form** for each account, Page and form. Enter the numeric IDs, form name, access token, expiry in UTC if applicable, default site and assignee. Use the Page and ad account authorized for the form. Re-enter the credentials to replace a configuration. **Disconnect form** stops reads and removes that credential.
+4. Map exact field names. Use `name` or `first` and `last`, `email`, `phone`, `interest`, `callback`, `city` and `site`. For example, enter `{"full_name":"name","phone_number":"phone","product":"interest","branch":"site"}`. Use closed choices. In the site map, associate each exact branch answer with a site ID from the list. Unmatched answers use the default site.
+5. Remove health questions from the source form. Mark an existing question `health` to discard its answer and alert owners by form name. Weft does no text classification. Use `ignore` to discard another answer. Owners see only the field names for unmapped answers.
+
+## Review and recover
+
+The worker reads the contact from Graph. Webhooks and **Recover now** use the same lead ID. Every 15 minutes, Weft resumes from the start of the last completed scan with a 15-minute overlap. The initial scan reads all available pages. A rate limit pauses retrieval for at least 15 minutes or the longer provider estimate and keeps the current cursor. A cursor advances in the transaction that queues the page. Only an explicitly invalid cursor restarts the current window. Correct expired permissions or tokens and recover again. Signed, malformed batches enter encrypted quarantine. Valid siblings still enter the queue. An unconfigured form waits for configuration. A missing or invalid assignee puts a linked contact in **Awaiting assignment**. New contacts have a technical custodian. Weft prefers the authorizing owner, then the first active owner by ID covering all configured sites. Without one, retrieval waits and active owners get a notice without contact data. An existing contact keeps its previous assignee. A site manager or owner can assign the contact with one click in the queue. A link on the contact opens its queue entry. Owners receive one queue summary.
+
+Empty fields do not prevent delivery. Invalid mapped answers stay on the request under **Needs correction**, outside the contact fields. No value is kept for health or unmapped fields. Owners get a warning a week before expiry. Expired access, denied permissions and failed reads trigger a warning, repeated weekly until recovery. The download countdown estimates time left from the observed interruption. Reconnect to resume retrieval.
+
+Open **Settings**, then **Meta Lead Ads**, for dated requests, campaign and ad IDs and links to contacts. A unique phone or email match at the site with a compatible or missing name gets a new request. Existing fields, assignment and consents stay unchanged. Initials can replace a full word. A single given name and a full name are treated as different. A different name on a shared number creates a separate contact with the same assignee. Ambiguous matches, names alone and matches at another site stay separate. Only people who can read every involved contact see a duplicate warning. Review changes manually. The assignee gets a bell notification.
+
+Submission permits responding to the request. This plugin never sends messages, starts a promotion or grants consent. Use the channel's own consent purpose and opposition checks for outgoing messages, including shared addresses.
+
+## Personal data
+
+The person export includes linked requests under `metaRequests` with the same site, assignment and field checks. It excludes internal duplicate links, health flags and review lists. Erasure clears the request, its alerts and duplicate links. A company-scoped digest prevents the same lead ID from being imported again, including after a restore with rights replay. Queued requests are linked to a contact and follow the same rules. For a queued existing contact the owner must take assignment before exporting or erasing. The retention worker removes sealed, unlinked malformed batches after 30 days.
+
+## Provider references
+
+Checked 22 December 2026. [Meta's retrieval guide](https://developers.facebook.com/docs/marketing-api/guides/lead-ads/retrieving/) shows Graph v27.0, used here. For full ad and lead data, verify advertising access to the Page and ad account, Leads Access Manager, `leads_retrieval`, `ads_management`, `pages_show_list`, `pages_read_engagement`, `pages_manage_ads` and `pages_manage_metadata` for webhooks. See [webhook verification](https://developers.facebook.com/docs/graph-api/webhooks/getting-started/). [System user token lifetimes](https://developers.facebook.com/docs/business-management-apis/system-users/install-apps-and-generate-tokens/) include 60 days and non-expiring tokens. Check the actual credential's expiry and rotate before it expires. Revocation can stop access sooner.
+
+[Meta Business Help](https://www.facebook.com/business/help/734933888443065) gives 90 days from submission to download leads. [Expired leads](https://en-gb.facebook.com/business/help/1526849577619206) can be lost after a longer outage. Do not rely on a separate guarantee for individual Graph reads. Seed historical origins with `importMetaOrigin` and existing contact IDs before connecting. Replaying a lead ID creates no second request or alert.

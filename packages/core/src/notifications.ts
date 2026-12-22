@@ -59,6 +59,8 @@ export type NotificationEntry = BellEntry &
   (
     | { readonly kind: "ai_suspended"; readonly expected: string; readonly received: string | null }
     | { readonly kind: "ai_limit" }
+    | { readonly kind: "meta_review" | "meta_request" | "meta_queue" }
+    | { readonly kind: "meta_expiring" | "meta_blocked"; readonly days: number }
     | { readonly kind: "mail_blocked" }
     | { readonly kind: "mail_expiring" }
     | { readonly kind: "assistant_reuse" }
