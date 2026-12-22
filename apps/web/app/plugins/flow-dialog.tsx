@@ -1,0 +1,852 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+"use client";
+import "./flow.css";
+import {
+  activeFields,
+  type Decisions,
+  type FlowBlock,
+  type FlowState,
+  type FlowValues,
+  invalidField,
+  type ViewContent,
+} from "@weft/plugin-ui";
+import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { createPortal, flushSync } from "react-dom";
+import type { Locale } from "../../i18n/locale";
+import { translator } from "../../i18n/translate";
+import { BlockView, type BlockViewerContext } from "../../ui/blocks";
+
+type Phase = "open" | "calculate" | "confirm" | "internal" | "print" | "check";
+type State = FlowState & { subject?: string };
+type ErrorKey =
+  | "plugin_disabled"
+  | "plugin_invalid"
+  | "plugin_updated"
+  | "permission_lost"
+  | "consent_missing"
+  | "version_changed"
+  | "invalid"
+  | "too_many_records"
+  | "invalid_output"
+  | "unavailable";
+interface Props {
+  pluginId: string;
+  content: ViewContent;
+  generation: string | undefined;
+  target: Record<string, unknown>;
+  locale: Locale;
+  viewerContext?: BlockViewerContext;
+}
+
+export function FlowDialog(props: Props) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" className="button button--secondary" onClick={() => setOpen(true)}>
+        {props.content.title[props.locale]}
+      </button>
+      {open && (props.content.flow || props.target.slot === "archive")
+        ? createPortal(
+            <Editor
+              {...props}
+              flow={props.content.flow ?? { blocks: [] }}
+              close={() => setOpen(false)}
+            />,
+            document.body,
+          )
+        : null}
+    </>
+  );
+}
+
+function Editor({
+  pluginId,
+  generation,
+  content,
+  flow,
+  target,
+  locale,
+  viewerContext,
+  close,
+}: Props & { flow: Omit<NonNullable<ViewContent["flow"]>, "calculate">; close: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const key = useRef("");
+  const uncertain = useRef(false);
+  const lock = useRef(false);
+  const title = useId();
+  const t = translator(locale);
+  const label = (k: string) =>
+    Object.hasOwn(content.messages[locale], k) ? (content.messages[locale][k] ?? k) : k;
+  const [state, setState] = useState<State>();
+  const [error, setError] = useState<ErrorKey>();
+  const [requestSubject, setRequestSubject] = useState<string>();
+  const requestHref = (subject: string) =>
+    "/contacts/" + subject + "#consent-" + pluginId + "/" + flow.purpose;
+  const [pending, setPending] = useState(false);
+  const [dirty, setDirty] = useState(false);
+  const [compare, setCompare] = useState(false);
+  const [values, setValues] = useState<FlowValues>({});
+  const [decisions, setDecisions] = useState<Decisions>({});
+  const [step, setStep] = useState(0);
+  const [printing, setPrinting] = useState<"internal" | "print">();
+  const [sheet, setSheet] = useState<string>();
+  const [signed, setSigned] = useState(false);
+  const [approved, setApproved] = useState(false);
+  const [bad, setBad] = useState("");
+  const manual = state?.mode === "manual";
+  const blocks = flow.blocks.filter((b) => !manual || (!b.protected && b.component !== "model"));
+  const fields = activeFields(flow, manual);
+  const pages = blocks.flatMap((b, i) => (b.component === "step" ? [i] : []));
+  const results = step === pages.length;
+  const controls = blocks.slice((pages[step] ?? 0) + 1, pages[step + 1]);
+  const saved = state?.saved;
+  const output = signed ? saved?.output : state?.output;
+  const canEdit = state?.editable || target.slot === "app.menu";
+  const stop = () => {
+    if (!pending && (!dirty || window.confirm(t("plugins.flow.discard")))) close();
+  };
+  function change() {
+    key.current = "";
+    setApproved(false);
+    setDirty(true);
+    setBad("");
+    if (error !== "version_changed") setError(undefined);
+  }
+  function update(name: string, v: FlowValues[string]) {
+    change();
+    setValues({ ...values, [name]: v });
+    setDecisions({});
+  }
+  function invalid(name: string) {
+    setBad(name);
+    setError("invalid");
+    requestAnimationFrame(() =>
+      ref.current?.querySelector<HTMLElement>('[name="' + name + '"]')?.focus(),
+    );
+  }
+  async function call(phase: Phase, selected = sheet, keep = false) {
+    if (lock.current) return;
+    lock.current = true;
+    // Resolve a lost response using the original receipt before comparing versions.
+    if (uncertain.current) phase = "confirm";
+    const check = phase === "check";
+    if (!check) {
+      setPending(true);
+      setError(undefined);
+    }
+    if (phase === "confirm" && !key.current) key.current = crypto.randomUUID();
+    uncertain.current = phase === "confirm";
+    let renewing = false;
+    try {
+      const send = async (phase: Phase) => {
+        const response = await fetch("/plugins/" + encodeURIComponent(pluginId) + "/flow", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          redirect: "error",
+          signal: AbortSignal.timeout(20000),
+          body: JSON.stringify({
+            generation,
+            target: { ...target, sheet: selected || target.sheet },
+            phase,
+            ...(phase !== "open" && { mode: state?.mode, stamp: state?.stamp }),
+            ...((phase === "confirm" || phase === "calculate") && {
+              values,
+              decisions: phase === "confirm" ? decisions : {},
+            }),
+            ...(phase === "confirm" && { request: key.current }),
+          }),
+        });
+        return (await response.json()) as State & { status: ErrorKey | "ok"; field?: string };
+      };
+      let next = await send(phase);
+      if (!ref.current) return;
+      // Never replay a calculation across consent boundaries. Open a freshly
+      // authorized view and carry only an unsigned, unprotected manual draft.
+      if (state && next.status === "consent_missing" && phase !== "open") {
+        renewing = true;
+        uncertain.current = false;
+        setPending(true);
+        if (!manual) {
+          setState(undefined);
+          setValues({});
+          setDecisions({});
+          setDirty(false);
+        }
+        next = await send("open");
+        if (!ref.current) return;
+        if (next.status === "ok") {
+          setError(undefined);
+          setRequestSubject(undefined);
+          setState(next);
+          setApproved(false);
+          key.current = "";
+          setDecisions({});
+          const resume = manual && dirty && next.mode === "live" && next.editable;
+          setCompare(Boolean(resume && next.saved));
+          setSigned(!resume && Boolean(next.saved));
+          if (resume) {
+            setStep(Math.min(step, Math.max(0, pages.length - 1)));
+          } else {
+            setValues(next.saved?.values ?? {});
+            setDirty(false);
+            setStep(next.saved ? pages.length : 0);
+          }
+          return;
+        }
+      }
+      if (next.status !== "unavailable") uncertain.current = false;
+      if (next.status !== "ok") {
+        if (next.status === "consent_missing")
+          setRequestSubject(next.requestable ? next.subject : undefined);
+        if (next.status === "invalid" && next.field) {
+          invalid(next.field);
+          return;
+        }
+        if (
+          [
+            "permission_lost",
+            "consent_missing",
+            "plugin_invalid",
+            "plugin_disabled",
+            "plugin_updated",
+          ].includes(next.status)
+        ) {
+          setState(undefined);
+          setValues({});
+          setDecisions({});
+          setDirty(false);
+          setCompare(false);
+        }
+        if (!check || next.status !== "unavailable") setError(next.status);
+        return;
+      }
+      if (check) {
+        if (state && next.consent !== state.consent)
+          setState({ ...state, consent: next.consent ?? null });
+        return;
+      }
+      if (phase === "internal" || phase === "print") {
+        flushSync(() => {
+          setPrinting(phase);
+        });
+        window.addEventListener("afterprint", () => setPrinting(undefined), { once: true });
+        window.print();
+        return;
+      }
+      if (keep && next.mode !== state?.mode) {
+        setState(undefined);
+        setValues({});
+        setDecisions({});
+        setDirty(false);
+        setError("consent_missing");
+        return;
+      }
+      setState(next);
+      if (phase === "open") {
+        setSheet(selected);
+        setCompare(keep);
+        if (!keep) {
+          setValues(next.saved?.values ?? {});
+          setDecisions({});
+          setDirty(false);
+          setSigned(Boolean(next.saved));
+          setStep(next.saved ? pages.length : 0);
+        }
+      } else {
+        setSigned(phase === "confirm");
+        setStep(pages.length);
+        if (phase === "confirm") {
+          setDirty(false);
+          setValues(next.saved?.values ?? {});
+        }
+      }
+      requestAnimationFrame(() => heading.current?.focus());
+    } catch {
+      if (!check || renewing) setError("unavailable");
+    } finally {
+      lock.current = false;
+      if (!check || renewing) setPending(false);
+    }
+  }
+
+  const openDialog = useEffectEvent(() => void call("open"));
+  useEffect(() => {
+    const dialog = ref.current;
+    dialog?.showModal();
+    openDialog();
+    return () => dialog?.close();
+  }, []);
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = true;
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+  useEffect(() => {
+    if (!state && !requestSubject) return;
+    const recheck = () => {
+      if (document.visibilityState === "visible") void call(state ? "check" : "open");
+    };
+    const wake =
+      flow.purpose && typeof BroadcastChannel !== "undefined"
+        ? new BroadcastChannel("weft.consent.changed")
+        : undefined;
+    if (wake) wake.onmessage = recheck;
+    window.addEventListener("focus", recheck);
+    const timer = setInterval(recheck, flow.purpose && !signed && manual ? 3000 : 15000);
+    document.addEventListener("visibilitychange", recheck);
+    window.addEventListener("online", recheck);
+    window.addEventListener("pageshow", recheck);
+    return () => {
+      wake?.close();
+      window.removeEventListener("focus", recheck);
+      clearInterval(timer);
+      window.removeEventListener("online", recheck);
+      document.removeEventListener("visibilitychange", recheck);
+      window.removeEventListener("pageshow", recheck);
+    };
+  });
+
+  function advance() {
+    const problem = controls.find((b) => b.name && invalidField(b, values[b.name]));
+    if (problem?.name) {
+      invalid(problem.name);
+      return;
+    }
+    if (step + 1 < pages.length) {
+      setStep(step + 1);
+      setError(undefined);
+      requestAnimationFrame(() => heading.current?.focus());
+    } else void call("calculate");
+  }
+  function show(b: FlowBlock, v: FlowValues[string] | undefined, translate: typeof label) {
+    if (b.component === "choice")
+      return (Array.isArray(v) ? v : [v]).map((x) => translate(String(x ?? ""))).join(", ");
+    return String(v ?? "") + (b.unit ? " " + translate(b.unit) : "");
+  }
+  function render(b: FlowBlock) {
+    const name = b.name ?? "";
+    const v = values[name];
+    if (b.component === "model") {
+      const i = content.blocks.findIndex((m) => m.component === "model" && m.label === b.label);
+      const model = content.blocks[i];
+      return model ? (
+        <BlockView block={model} blockIndex={i} t={label} viewerContext={viewerContext} />
+      ) : null;
+    }
+    if (!name) return null;
+    const props = {
+      id: title + name,
+      name,
+      required: b.required,
+      "aria-invalid": bad === name,
+      "aria-describedby": bad === name ? title + "-error" : undefined,
+    };
+    const text =
+      label(b.label) + (b.unit ? " (" + label(b.unit) + ")" : "") + (b.required ? " *" : "");
+    if (b.multiple)
+      return (
+        <fieldset className="flow-options">
+          <legend>{text}</legend>
+          {b.options?.map((o) => (
+            <label key={o}>
+              <input
+                type="checkbox"
+                name={name}
+                checked={Array.isArray(v) && v.includes(o)}
+                onChange={(event) => {
+                  const selected = Array.isArray(v) ? v : [];
+                  update(
+                    name,
+                    event.target.checked ? [...selected, o] : selected.filter((a) => a !== o),
+                  );
+                }}
+              />
+              {label(o)}
+            </label>
+          ))}
+        </fieldset>
+      );
+    return (
+      <label className="field" htmlFor={title + name}>
+        {text}
+        {b.component === "choice" ? (
+          <select {...props} value={v ?? ""} onChange={(e) => update(name, e.target.value)}>
+            <option value="">{t("plugins.flow.choose")}</option>
+            {b.options?.map((o) => (
+              <option key={o} value={o}>
+                {label(o)}
+              </option>
+            ))}
+          </select>
+        ) : b.component === "note" ? (
+          <textarea
+            {...props}
+            rows={3}
+            maxLength={b.maxLength}
+            value={v ?? ""}
+            onChange={(e) => update(name, e.target.value)}
+          />
+        ) : (
+          <input
+            {...props}
+            type={b.component === "number" ? "number" : "text"}
+            inputMode={b.component === "number" ? "decimal" : undefined}
+            value={v ?? ""}
+            min={b.min}
+            max={b.max}
+            step={b.step}
+            maxLength={b.maxLength}
+            onChange={(e) =>
+              update(
+                name,
+                b.component === "number" && e.target.value !== ""
+                  ? e.target.valueAsNumber
+                  : e.target.value,
+              )
+            }
+          />
+        )}
+      </label>
+    );
+  }
+  const template = signed ? saved?.template : undefined;
+  const frozen = template?.blocks ?? blocks;
+  const translate = (k: string) => template?.messages[locale][k] ?? label(k);
+  function display(data: FlowValues, review?: Decisions, side?: string) {
+    let group = "";
+    return (
+      <dl className="flow-list">
+        {frozen.map((b) => {
+          if (b.side) group = b.side;
+          if (
+            !b.name ||
+            (side && group && side !== group) ||
+            (review && b.protected && state?.mode === "revoked")
+          )
+            return null;
+          if (signed && saved?.removed?.includes(b.name))
+            return review ? null : (
+              <div key={b.name}>
+                <dt>{translate(b.label)}</dt>
+                <dd>{t("plugins.flow.removed")}</dd>
+              </div>
+            );
+          const v = data[b.name],
+            d = review?.[b.name];
+          if (v === undefined || v === "" || d?.action === "exclude" || (review && b.review && !d))
+            return null;
+          return (
+            <div key={b.name}>
+              <dt>{translate(b.label)}</dt>
+              <dd>{d?.action === "correct" ? d.text : show(b, v, translate)}</dd>
+            </div>
+          );
+        })}
+      </dl>
+    );
+  }
+  const reviews = fields.filter((b) => b.review && b.name && String(values[b.name] ?? "").trim());
+  const groups: { heading?: FlowBlock; items: FlowBlock[] }[] = [{ items: [] }];
+  for (const b of controls)
+    if (b.side) groups.push({ heading: b, items: [] });
+    else groups.at(-1)?.items.push(b);
+  const preview = frozen.find((b) => b.component === "preview");
+  const parts = frozen.filter((b) => b.side);
+  const stamp = saved ? (
+    <p className="flow-stamp">
+      {t("plugins.flow.signed", { number: saved.number })} ·{" "}
+      {new Date(saved.at).toLocaleString(locale)}
+      {printing !== "print" && <> · {saved.author}</>}
+    </p>
+  ) : null;
+  return (
+    <dialog
+      ref={ref}
+      aria-labelledby={title}
+      className="flow"
+      data-print={printing}
+      onCancel={(e) => {
+        e.preventDefault();
+        stop();
+      }}
+    >
+      <header>
+        <h2 id={title} ref={heading} tabIndex={-1}>
+          {template?.title[locale] ?? content.title[locale]}
+        </h2>
+        <button
+          className="button button--secondary"
+          type="button"
+          onClick={stop}
+          disabled={pending}
+        >
+          {t("plugins.flow.close")}
+        </button>
+      </header>
+      {pending && <p role="status">{t("plugins.flow.loading")}</p>}
+      {error && (
+        <p id={title + "-error"} role="alert" className="notice notice--error">
+          {t(`plugins.flow.${error}`)}
+        </p>
+      )}
+      {error === "consent_missing" && requestSubject && (
+        <a href={requestHref(requestSubject)} target="_blank" rel="noreferrer">
+          {t("plugins.flow.request")}
+        </a>
+      )}
+      {!state && !pending && error === "unavailable" && (
+        <button type="button" className="button button--primary" onClick={() => void call("open")}>
+          {t("plugins.flow.retry")}
+        </button>
+      )}
+      {state && (
+        <>
+          {state.lineRemoved && <p className="flow-alert">{t("plugins.flow.lineRemoved")}</p>}
+          {state.consent === "yes" && <p role="status">{t("plugins.flow.granted")}</p>}
+          {state.consent === "no" && <p role="status">{t("plugins.flow.refused")}</p>}
+          {state.mode !== "live" && state.mode !== "archive" && (
+            <div className="flow-alert">
+              <p>
+                {manual && flow.manual
+                  ? label(flow.manual)
+                  : t(state.mode === "revoked" ? "plugins.flow.revoked" : "plugins.flow.declared")}
+              </p>
+              {state.requestable && state.subject && (
+                <a href={requestHref(state.subject)} target="_blank" rel="noreferrer">
+                  {t("plugins.flow.request")}
+                </a>
+              )}
+            </div>
+          )}
+          {target.slot === "app.menu" ? (
+            <p>{t("plugins.flow.anonymous")}</p>
+          ) : (
+            !canEdit && <p>{t("plugins.flow.readonly")}</p>
+          )}
+          {uncertain.current && !pending && (
+            <button
+              className="button button--primary"
+              type="button"
+              onClick={() => void call("confirm")}
+            >
+              {t("plugins.flow.retry")}
+            </button>
+          )}
+          {error === "version_changed" && (
+            <button
+              className="button button--primary"
+              type="button"
+              onClick={() => void call("open", sheet, true)}
+            >
+              {t("plugins.flow.compare")}
+            </button>
+          )}
+          {compare ? (
+            <section>
+              <h3>{t("plugins.flow.current")}</h3>
+              {display(saved?.values ?? {})}
+              <h3>{t("plugins.flow.draft")}</h3>
+              {display(values)}
+              {canEdit && (
+                <button
+                  type="button"
+                  className="button button--primary"
+                  onClick={() => {
+                    change();
+                    setCompare(false);
+                    setDecisions({});
+                    setSigned(false);
+                    setStep(0);
+                  }}
+                >
+                  {t("plugins.flow.resume")}
+                </button>
+              )}
+            </section>
+          ) : (
+            <fieldset
+              disabled={pending || uncertain.current || error === "version_changed"}
+              className="flow-body"
+            >
+              {signed && saved ? (
+                <section>
+                  {stamp}
+                  {(state.history?.length ?? 0) > 1 && (
+                    <label className="field">
+                      {t("plugins.flow.current")}
+                      <select
+                        value={saved.id}
+                        onChange={(e) =>
+                          void call(
+                            "open",
+                            e.target.value === state.history?.[0]?.id ? "" : e.target.value,
+                          )
+                        }
+                      >
+                        {state.history?.map((h) => (
+                          <option key={h.id} value={h.id}>
+                            {t("plugins.flow.signed", { number: h.number })}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
+                  {display(saved.values)}
+                  {preview && (
+                    <>
+                      <h3>{translate(preview.label)}</h3>
+                      {state.mode !== "archive" &&
+                        state.mode !== "declared" &&
+                        display(saved.values, saved.decisions)}
+                      <footer>
+                        <button
+                          className="button button--secondary"
+                          type="button"
+                          onClick={() => void call("internal")}
+                        >
+                          {t("plugins.flow.internal")}
+                        </button>
+                        {state.mode !== "archive" && state.mode !== "declared" && (
+                          <button
+                            className="button button--primary"
+                            type="button"
+                            onClick={() => void call("print")}
+                          >
+                            {t("plugins.flow.print")}
+                          </button>
+                        )}
+                      </footer>
+                    </>
+                  )}
+                  {canEdit && (
+                    <button
+                      type="button"
+                      className="button button--secondary"
+                      onClick={() => {
+                        key.current = "";
+                        setApproved(false);
+                        setDecisions({});
+                        setSigned(false);
+                        setStep(0);
+                      }}
+                    >
+                      {t("plugins.flow.new")}
+                    </button>
+                  )}
+                </section>
+              ) : canEdit && !results ? (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    advance();
+                  }}
+                  noValidate
+                >
+                  <p className="flow-progress" role="status">
+                    {t("plugins.flow.progress", { step: step + 1, total: pages.length })} ·{" "}
+                    {label(blocks[pages[step] ?? 0]?.label ?? "")}
+                  </p>
+                  <div className="flow-fields">
+                    {groups.map((g) =>
+                      g.items.some((b) => b.name || b.component === "model") ? (
+                        <fieldset key={g.heading?.side ?? "common"}>
+                          {g.heading && <legend>{label(g.heading.label)}</legend>}
+                          {g.items.map((b) => (
+                            <div key={b.name ?? b.label}>{render(b)}</div>
+                          ))}
+                        </fieldset>
+                      ) : null,
+                    )}
+                  </div>
+                  <footer>
+                    {step > 0 && (
+                      <button
+                        type="button"
+                        className="button button--secondary"
+                        onClick={() => setStep(step - 1)}
+                      >
+                        {t("plugins.flow.back")}
+                      </button>
+                    )}
+                    <button className="button button--primary" type="submit">
+                      {t(step + 1 < pages.length ? "plugins.flow.next" : "plugins.flow.calculate")}
+                    </button>
+                  </footer>
+                </form>
+              ) : null}
+              {output && (results || !canEdit) && !(signed && flow.binding) && (
+                <>
+                  {blocks.map((b) =>
+                    b.component === "summary" ? (
+                      <section key={b.label}>
+                        <h3>{label(b.label)}</h3>
+                        {flow.binding ? (
+                          display(values)
+                        ) : (
+                          <dl className="flow-list">
+                            {output.summary.map(([k, v]) => (
+                              <div key={k}>
+                                <dt>{k}</dt>
+                                <dd>{v}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        )}
+                      </section>
+                    ) : b.component === "table" ? (
+                      <div key={b.label} className="flow-table">
+                        <table>
+                          <caption>{label(b.label)}</caption>
+                          <thead>
+                            <tr>
+                              {b.columns?.map((k) => (
+                                <th key={k} scope="col">
+                                  {label(k)}
+                                </th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {output.rows.map((row) => (
+                              <tr key={JSON.stringify(row)}>
+                                {row.map((v, i) => (
+                                  <td key={b.columns?.[i]}>{flow.binding ? label(v) : v}</td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    ) : null,
+                  )}
+                  {!signed && canEdit && (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void call("confirm");
+                      }}
+                    >
+                      {reviews.length > 0 && <h3>{t("plugins.flow.review")}</h3>}
+                      {reviews.map((b) => {
+                        const k = String(b.name),
+                          d = decisions[k];
+                        return (
+                          <fieldset key={k}>
+                            <legend>{label(b.label)}</legend>
+                            <p>{String(values[k])}</p>
+                            <label className="field">
+                              {t("plugins.flow.choose")}
+                              <select
+                                required
+                                name={k}
+                                value={d?.action ?? ""}
+                                onChange={(e) => {
+                                  change();
+                                  setDecisions({
+                                    ...decisions,
+                                    [k]: { action: e.target.value as Decisions[string]["action"] },
+                                  });
+                                }}
+                              >
+                                <option value="">—</option>
+                                <option value="include">{t("plugins.flow.include")}</option>
+                                <option value="correct">{t("plugins.flow.correct")}</option>
+                                {b.review === "optional" && (
+                                  <option value="exclude">{t("plugins.flow.exclude")}</option>
+                                )}
+                              </select>
+                            </label>
+                            {d?.action === "correct" && (
+                              <label className="field">
+                                {t("plugins.flow.change")}
+                                <textarea
+                                  required
+                                  maxLength={b.maxLength}
+                                  value={d.text ?? ""}
+                                  onChange={(e) => {
+                                    change();
+                                    setDecisions({
+                                      ...decisions,
+                                      [k]: { action: "correct", text: e.target.value },
+                                    });
+                                  }}
+                                />
+                              </label>
+                            )}
+                          </fieldset>
+                        );
+                      })}
+                      {flow.confirm && (
+                        <label className="flow-approve">
+                          <input
+                            type="checkbox"
+                            required
+                            checked={approved}
+                            onChange={(e) => setApproved(e.target.checked)}
+                          />
+                          {t("plugins.flow.approve")}
+                        </label>
+                      )}
+                      <footer>
+                        <button
+                          type="button"
+                          className="button button--secondary"
+                          onClick={() => {
+                            setApproved(false);
+                            setStep(step - 1);
+                            setError(undefined);
+                          }}
+                        >
+                          {t("plugins.flow.back")}
+                        </button>
+                        {flow.confirm && (
+                          <button className="button button--primary" type="submit">
+                            {t("plugins.flow.confirm")}
+                          </button>
+                        )}
+                      </footer>
+                    </form>
+                  )}
+                </>
+              )}
+            </fieldset>
+          )}
+        </>
+      )}
+      {printing && saved && (
+        <article>
+          {(printing === "print" && parts.length ? parts : [undefined]).map((part) => (
+            <section key={part?.side ?? "all"}>
+              <h2>
+                {template?.title[locale] ?? content.title[locale]} {part && translate(part.label)}
+              </h2>
+              {stamp}
+              {state?.lineRemoved && <p>{t("plugins.flow.lineRemoved")}</p>}
+              {display(
+                saved.values,
+                printing === "print" ? saved.decisions : undefined,
+                part?.side,
+              )}
+              {printing === "internal" && !flow.binding && (
+                <dl className="flow-list">
+                  {saved.output.summary.map(([k, v]) => (
+                    <div key={k}>
+                      <dt>{k}</dt>
+                      <dd>{v}</dd>
+                    </div>
+                  ))}
+                </dl>
+              )}
+            </section>
+          ))}
+        </article>
+      )}
+    </dialog>
+  );
+}

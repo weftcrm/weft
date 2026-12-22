@@ -26,6 +26,7 @@ type PluginTab = {
   threads?: readonly { id: string; channelLabel: string; lastMessageAt: string }[];
   editors?: readonly { resource: string; recordKey: string }[];
   modelAssets?: ModelChoices;
+  generation?: string;
   saluti?: { status: "plugin_context_contended" } | { name: string | null; phoneDenied: boolean };
 };
 type SlotRead = "idle" | "loading" | "unavailable" | readonly PluginTab[];
@@ -317,72 +318,75 @@ function ContactTabs({
           </button>
         ))}
       </div>
-      {views.map(({ pluginId, content, saluti, editors, busy, threads, modelAssets }, index) => (
-        <div
-          className="slot__panel"
-          key={pluginId}
-          id={`${id}-panel-${index}`}
-          role="tabpanel"
-          aria-labelledby={`${id}-label-${index}`}
-          hidden={selected !== index}
-          // biome-ignore lint/a11y/noNoninteractiveTabindex: A passive tab panel needs a keyboard focus stop.
-          tabIndex={0}
-        >
-          <p className="slot__empty">{t("contacts.slot.attribution", { plugin: pluginId })}</p>
-          {selected === index && busy ? (
-            <p role="status">{t("contacts.slot.pluginBusy")}</p>
-          ) : selected === index ? (
-            <div className="slot__blocks">
-              {threads?.length ? (
-                <ul className="room__list">
-                  {threads.map((thread) => (
-                    <li key={thread.id}>
-                      <a href={`/plugins/${pluginId}?thread=${thread.id}`}>
-                        {thread.channelLabel} ·{" "}
-                        <time dateTime={thread.lastMessageAt}>
-                          {new Date(thread.lastMessageAt).toLocaleString(locale)}
-                        </time>
-                      </a>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <PluginViewBlocks
-                  pluginId={pluginId}
-                  slot={slot}
-                  contactId={contactId}
-                  content={content}
-                  locale={locale}
-                  modelAssets={modelAssets}
-                />
-              )}
-              {editors?.map(({ resource, recordKey }) => (
-                <ContactRecordEditor
-                  key={resource + ":" + recordKey}
-                  contactId={contactId}
-                  locale={locale}
-                  pluginId={pluginId}
-                  resource={resource}
-                  recordKey={recordKey}
-                  greeting={!!saluti}
-                />
-              ))}
-              {saluti && "status" in saluti ? (
-                <p>{t("contacts.slot.salutiTryAgain")}</p>
-              ) : saluti ? (
-                <>
-                  <p>
-                    {saluti.name === null
-                      ? t("contacts.slot.salutiNameDenied")
-                      : t("contacts.slot.salutiName", { name: saluti.name })}
-                  </p>
-                  {saluti.phoneDenied ? <p>{t("contacts.slot.salutiPhoneDenied")}</p> : null}
-                </>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
-      ))}
+      {views.map(
+        ({ pluginId, content, saluti, editors, busy, threads, modelAssets, generation }, index) => (
+          <div
+            className="slot__panel"
+            key={pluginId}
+            id={`${id}-panel-${index}`}
+            role="tabpanel"
+            aria-labelledby={`${id}-label-${index}`}
+            hidden={selected !== index}
+            // biome-ignore lint/a11y/noNoninteractiveTabindex: A passive tab panel needs a keyboard focus stop.
+            tabIndex={0}
+          >
+            <p className="slot__empty">{t("contacts.slot.attribution", { plugin: pluginId })}</p>
+            {selected === index && busy ? (
+              <p role="status">{t("contacts.slot.pluginBusy")}</p>
+            ) : selected === index ? (
+              <div className="slot__blocks">
+                {threads?.length ? (
+                  <ul className="room__list">
+                    {threads.map((thread) => (
+                      <li key={thread.id}>
+                        <a href={`/plugins/${pluginId}?thread=${thread.id}`}>
+                          {thread.channelLabel} ·{" "}
+                          <time dateTime={thread.lastMessageAt}>
+                            {new Date(thread.lastMessageAt).toLocaleString(locale)}
+                          </time>
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <PluginViewBlocks
+                    pluginId={pluginId}
+                    slot={slot}
+                    contactId={contactId}
+                    content={content}
+                    locale={locale}
+                    modelAssets={modelAssets}
+                    generation={generation}
+                  />
+                )}
+                {editors?.map(({ resource, recordKey }) => (
+                  <ContactRecordEditor
+                    key={resource + ":" + recordKey}
+                    contactId={contactId}
+                    locale={locale}
+                    pluginId={pluginId}
+                    resource={resource}
+                    recordKey={recordKey}
+                    greeting={!!saluti}
+                  />
+                ))}
+                {saluti && "status" in saluti ? (
+                  <p>{t("contacts.slot.salutiTryAgain")}</p>
+                ) : saluti ? (
+                  <>
+                    <p>
+                      {saluti.name === null
+                        ? t("contacts.slot.salutiNameDenied")
+                        : t("contacts.slot.salutiName", { name: saluti.name })}
+                    </p>
+                    {saluti.phoneDenied ? <p>{t("contacts.slot.salutiPhoneDenied")}</p> : null}
+                  </>
+                ) : null}
+              </div>
+            ) : null}
+          </div>
+        ),
+      )}
     </>
   );
 }

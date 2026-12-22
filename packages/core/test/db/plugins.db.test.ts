@@ -121,6 +121,7 @@ import {
   readArtefactFile,
   writeArtefact,
 } from "../../src/plugin-runner/artefact-store.ts";
+import { pluginFlow } from "../../src/plugin-runner/flow.ts";
 import { runnerFingerprint, TARGET_REPORT } from "../../src/plugin-runner/gate.ts";
 import { startTargetPluginRunner } from "../../src/plugin-runner/index.ts";
 import { TARGET_KEY } from "../../src/plugin-runner/report-key.ts";
@@ -2685,6 +2686,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0112_whatsapp.sql",
     "packages/core/migrations/0113_record_assistant.sql",
     "packages/core/migrations/0114_internal_history.sql",
+    "packages/core/migrations/0115_plugin_flows.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6645,6 +6647,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.plugin_event_contexts":
       "Plugin transport and installation state, no core subject mapping",
     "weft.plugin_jobs": "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_sheets":
+      "Restricted plugin subject links require export and erasure review. Signed sheets survive purge. S69a redacts protected values on health withdrawal.",
     "weft.plugin_numbers": "Plugin transport and installation state, no core subject mapping",
     "weft.plugin_write_receipts":
       "Plugin transport and installation state, no core subject mapping",
@@ -8444,3 +8448,1140 @@ it("records one consent answer and rejects stale links and declarations as evide
   expect(await rights(subject, "erase")).toMatchObject({ review: true });
   expect(await receipts(child)).toHaveLength(1);
 });
+
+it("commits interactive sheets, decisions and audit exactly once and rolls back a late error", async () => {
+  const publisher = generateKeyPairSync("ed25519"),
+    reviewer = generateKeyPairSync("ed25519");
+  const trust = parsePrivateTrustConfig(
+    encodePrivateTrustConfig({
+      reviewerActive: reviewer.publicKey,
+      publishers: { bottega: [publisher.publicKey] },
+    }),
+  );
+  const manifest = await readFile(
+    new URL("../../../../examples/workshop/manifest.json", import.meta.url),
+    "utf8",
+  );
+  const id = "com.example.workshop";
+  expect(checkManifestJson(manifest)).toMatchObject({ ok: true });
+  const raw = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: company,
+      files: { "manifest.json": manifest },
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
+  const preview = inspectPrivatePluginPackage(raw, company, trust, "en");
+  if (!preview.ok) throw Error(preview.answer);
+  expect(
+    await installPrivatePlugin(business, company, owner, raw, preview.preview.consentDigest, {
+      trust,
+    }),
+  ).toEqual({ answer: "installed" });
+  const pkg = await loadPrivatePlugin(jobs, company, id, null, { trust });
+  if (pkg?.answer !== "verified") throw Error("unverified");
+  const { personRights } = await import("../../src/rights.ts");
+  const site = await createSite(business, company, owner, "Workshop");
+  const target = {
+    slot: "contact.detail.tab",
+    contact: await createContact(business, company, owner, {
+      kind: "person",
+      name: "Workshop sample",
+      siteId: site,
+    }),
+  };
+  const call = (args: object, actor = owner) =>
+    pluginFlow(
+      business,
+      jobs,
+      company,
+      actor,
+      id,
+      { generation: pkg.revision, target, ...args },
+      { trust },
+    );
+  const initial = await call({ phase: "open" });
+  expect(initial).toMatchObject({ status: "ok", editable: true });
+  const guarded = JSON.parse(manifest);
+  guarded.id = "com.example.guarded";
+  const proof = "shared.proof",
+    state = "shared.state";
+  guarded.data.adds.companyRecordTypes = [proof, state];
+  guarded.data.companySchemas = {
+    [proof]: { immutable: true },
+    [state]: {
+      visibility: "all",
+      publicFields: { use: "text", ref: "text", withdrawn: "boolean", when: "timestamp" },
+    },
+  };
+  guarded.data.consentEvidence = {
+    proof,
+    state,
+    purposes: ["archive"],
+    healthPurposes: ["archive"],
+    fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn", revokedAt: "when" },
+  };
+  for (const resource of [proof, state]) {
+    guarded.data.grants.push(
+      ...saluti.data.grants
+        .filter((g) => g.resource === "saluti.greeting")
+        .map((g) => ({
+          ...g,
+          resource,
+          ...(resource === proof && g.op === "update" ? { fields: ["label"] } : {}),
+        })),
+      { resource, op: "link", fields: ["subject"] },
+    );
+  }
+  const flow = guarded.ui[0].content.flow;
+  flow.purpose = "archive";
+  flow.access = "owner";
+  flow.manual = "details";
+  flow.blocks.find((b: { name: string }) => b.name === "code").protected = true;
+  guarded.ui[2].content.flow.access = "owner";
+  const signed = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: company,
+      files: { "manifest.json": JSON.stringify(guarded) },
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
+  const checked = inspectPrivatePluginPackage(signed, company, trust, "en");
+  if (!checked.ok) throw Error(checked.answer);
+  expect(
+    await installPrivatePlugin(business, company, owner, signed, checked.preview.consentDigest, {
+      trust,
+    }),
+  ).toEqual({ answer: "installed" });
+  const installed = await loadPrivatePlugin(jobs, company, guarded.id, null, { trust });
+  if (installed?.answer !== "verified") throw Error("unverified");
+  const guard = (data: object, actor = owner) =>
+    pluginFlow(
+      business,
+      jobs,
+      company,
+      actor,
+      guarded.id,
+      { generation: installed.revision, target, ...data },
+      { trust },
+    );
+  expect(await guard({ phase: "open", target: { slot: "app.menu" } }, sales)).toMatchObject({
+    status: "permission_lost",
+  });
+  const missing = await guard({ phase: "open" });
+  expect(missing).toMatchObject({ mode: "manual", subject: target.contact, requestable: false });
+  if (!("stamp" in missing)) throw Error("missing manual stamp");
+  const manual = {
+    phase: "calculate",
+    mode: "manual",
+    stamp: missing.stamp,
+    values: { width: 42, finish: "oak" },
+    decisions: {},
+  };
+  expect(await guard({ ...manual, values: { ...manual.values, code: "hidden" } })).toMatchObject({
+    status: "invalid",
+  });
+  expect(await guard(manual)).toMatchObject({ status: "ok" });
+  expect(await guard({ ...manual, mode: undefined })).toMatchObject({ status: "consent_missing" });
+  const context: PluginContextTarget = {
+    companyId: company,
+    actor: owner,
+    pluginId: guarded.id,
+    publisher: "bottega",
+    operation: "core.plugin.records@1",
+    targetId: target.contact,
+  };
+  const bearer = await issuePluginContext(business, context);
+  if (!bearer) throw Error("Missing context");
+  const evidence = { use: "archive", ref: "document", withdrawn: false, when: null };
+  for (const [resource, recordKey] of [
+    [proof, "document"],
+    [state, "decision"],
+  ] as const) {
+    expect(
+      await writePluginRecord(business, context, bearer, {
+        op: "create",
+        resource,
+        recordKey,
+        fields: { label: "Example", value: resource === proof ? "private" : evidence },
+        policy: { subjects: [target.contact] },
+      }),
+    ).toMatchObject({ status: "saved" });
+  }
+  // A positive status alone cannot bind a sheet to an unrelated state.
+  // Sort an unlinked lookalike first to make this choice deterministic.
+  await admin.query(
+    `insert into weft.plugin_company_records(company_id,plugin,id,resource,record_key,label,value)
+      select company_id,id,'00000000-0000-0000-0000-000000000003',$3,'unlinked','Sample',$4
+      from weft.plugins where company_id=$1 and plugin_id=$2`,
+    [company, guarded.id, state, evidence],
+  );
+  const live = await guard({ phase: "open" });
+  expect(live).toMatchObject({ mode: "live" });
+  if (!("stamp" in live)) throw Error("missing live stamp");
+  expect(await guard(manual)).toMatchObject({ status: "consent_missing" });
+  const ready = {
+    ...manual,
+    phase: "confirm",
+    request: randomUUID(),
+    stamp: live.stamp,
+    mode: "live",
+    values: { ...manual.values, code: "private" },
+    decisions: { code: { action: "include" } },
+  };
+  expect(await guard(ready)).toMatchObject({ status: "ok", saved: { version: 1 } });
+  expect(
+    await writePluginRecord(business, context, bearer, {
+      op: "update",
+      resource: state,
+      recordKey: "decision",
+      expectedVersion: 1,
+      fields: { value: { ...evidence, withdrawn: true, when: new Date().toISOString() } },
+    }),
+  ).toMatchObject({ status: "saved" });
+  expect(await guard(ready)).toMatchObject({ status: "consent_missing" });
+  const reopened = await guard({ phase: "open" });
+  expect(reopened).toMatchObject({
+    mode: "revoked",
+    editable: false,
+    saved: {
+      number: 1,
+      removed: ["code"],
+      values: { width: 42 },
+      decisions: {},
+      output: { summary: [], rows: [] },
+    },
+  });
+  expect(JSON.stringify(reopened)).not.toContain('"private"');
+  if (!("stamp" in reopened)) throw Error("missing revoked stamp");
+  const revoked = { mode: "revoked", stamp: reopened.stamp };
+  expect(await guard({ ...revoked, phase: "internal" })).toMatchObject({
+    saved: { number: 1, removed: ["code"] },
+  });
+  expect(await guard({ ...revoked, phase: "print" })).toMatchObject({
+    saved: { values: { width: 42 } },
+  });
+  expect(await guard({ ...manual, ...revoked })).toMatchObject({ status: "consent_missing" });
+  if (!initial.stamp) throw Error("missing stamp");
+  const commit = {
+    phase: "confirm",
+    stamp: initial.stamp,
+    mode: "live",
+    values: { width: 42, finish: "oak", code: "panel" },
+    decisions: { code: { action: "correct", text: "A42" } },
+    request: randomUUID(),
+  };
+  expect(await call({ ...commit, decisions: {} })).toMatchObject({ status: "invalid" });
+  expect(await call(commit, sales)).toMatchObject({ status: "permission_lost" });
+  const result = await Promise.all([call(commit), call(commit)]);
+  for (const answer of result)
+    expect(answer).toMatchObject({
+      status: "ok",
+      saved: { number: 1, version: 1, decisions: commit.decisions },
+    });
+  expect(await call({ ...commit, request: randomUUID() })).toMatchObject({
+    status: "version_changed",
+  });
+  expect(await call({ ...commit, values: { ...commit.values, width: 43 } })).toMatchObject({
+    status: "version_changed",
+  });
+  const updated = await call({ phase: "open" });
+  if (!updated.stamp) throw Error("missing stamp");
+  const second = { ...commit, request: randomUUID(), stamp: updated.stamp };
+  if (!updated.saved) throw Error("Missing signature");
+  const signature = updated.saved;
+  const foreign = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Unrelated",
+    siteId: site,
+  });
+  expect(
+    await call({ phase: "open", target: { ...target, contact: foreign, sheet: signature.id } }),
+  ).toMatchObject({ status: "permission_lost" });
+  const link = await admin.query(
+    "select subject_id from weft.record_subjects where kind='plugin' and record_id=$1 and restricted",
+    [signature.id],
+  );
+  expect(link.rows).toEqual([{ subject_id: target.contact }]);
+  // Probe phase two directly. A stale input must not depend on the earlier TypeScript check.
+  const submit = {
+    values: commit.values,
+    decisions: commit.decisions,
+    template: signature.template,
+    output: signature.output,
+  };
+  const direct = (
+    stamp: string,
+    generation = pkg.revision,
+    digest = pkg.packageDigest,
+    request = randomUUID(),
+    who = owner,
+    identity = target,
+    fingerprint: string | null = "a".repeat(64),
+    payload: object = submit,
+  ) =>
+    asViewer(
+      business,
+      company,
+      who,
+      async (c) =>
+        (
+          await c.query("select weft.plugin_flow($1,$2,$3,$4,$5,$6,$7,$8) as response", [
+            id,
+            generation,
+            digest,
+            identity,
+            stamp,
+            request,
+            fingerprint,
+            payload,
+          ])
+        ).rows[0].response,
+    );
+  expect(await direct(initial.stamp)).toMatchObject({ status: "version_changed" });
+  for (const [fingerprint, payload] of [
+    [null, submit],
+    ["wrong", submit],
+    ["a".repeat(64), { values: {}, decisions: {} }],
+    ["a".repeat(64), { ...submit, values: [] }],
+    ["a".repeat(64), { ...submit, decisions: [] }],
+  ] as const) {
+    expect(
+      await direct(
+        updated.stamp,
+        pkg.revision,
+        pkg.packageDigest,
+        randomUUID(),
+        owner,
+        target,
+        fingerprint,
+        payload,
+      ),
+    ).toMatchObject({ status: "permission_lost" });
+  }
+  const wrongMode = { ...target, mode: "manual" };
+  expect(
+    await direct(updated.stamp, pkg.revision, pkg.packageDigest, randomUUID(), owner, wrongMode),
+  ).toMatchObject({ status: "consent_missing" });
+  expect(await call({ phase: "check", mode: "live", stamp: initial.stamp })).toMatchObject({
+    status: "version_changed",
+  });
+  expect(await direct(updated.stamp, randomUUID())).toMatchObject({ status: "plugin_updated" });
+  expect(await direct(updated.stamp, pkg.revision, "0".repeat(64))).toMatchObject({
+    status: "plugin_updated",
+  });
+  // Probe SQL admission independently of manifest validation and package loading.
+  const stored = (
+    await admin.query("select id,manifest from weft.plugins where company_id=$1 and plugin_id=$2", [
+      company,
+      id,
+    ])
+  ).rows[0];
+  const setSpec = async (value: object) => {
+    await admin.query(
+      "with changed as (update weft.plugins set manifest=$1 where id=$2 returning id) update weft.private_plugin_packages set manifest=$1 where plugin in (select id from changed)",
+      [value, stored.id],
+    );
+    // Keep generation fixed to exercise the operation check, not the rotation trigger.
+    await admin.query("update weft.plugins set context_revision=$1 where id=$2", [
+      pkg.revision,
+      stored.id,
+    ]);
+  };
+  try {
+    const noConfirm = structuredClone(stored.manifest);
+    delete noConfirm.ui[0].content.flow.confirm;
+    await setSpec(noConfirm);
+    expect(await direct(updated.stamp)).toMatchObject({ status: "permission_lost" });
+    const strict = structuredClone(stored.manifest);
+    strict.ui[0].content.flow.purpose = "archive";
+    await setSpec(strict);
+    expect(await direct(updated.stamp)).toMatchObject({ status: "consent_missing" });
+  } finally {
+    await setSpec(stored.manifest);
+  }
+  await admin.query("begin");
+  try {
+    await admin.query("select pg_advisory_xact_lock(hashtextextended('weft.team:'||$1::text,0))", [
+      company,
+    ]);
+    const trying = direct(initial.stamp);
+    try {
+      await expect
+        .poll(
+          async () =>
+            (
+              await admin.query(
+                "select count(*)::int as n from pg_locks where locktype='advisory' and not granted and pg_backend_pid()=any(pg_blocking_pids(pid))",
+              )
+            ).rows[0].n,
+          { timeout: 1500 },
+        )
+        .toBeGreaterThan(0);
+    } finally {
+      await admin.query("rollback");
+      await trying;
+    }
+  } finally {
+    await admin.query("rollback");
+  }
+  const replayActor = await actor(
+    await createPerson(
+      business,
+      company,
+      owner,
+      { name: "Operator", email: "operator@example.test" },
+      hash,
+    ),
+  );
+  const roles = await readRoles(business, company, owner);
+  const role = (key: string) => {
+    const found = roles.find((r) => r.readyKey === key);
+    if (!found) throw Error("role");
+    return found.id;
+  };
+  await setPersonSites(business, company, owner, replayActor.id, [site]);
+  await setPersonRoles(business, company, owner, replayActor.id, [role("sales")]);
+  const mine = {
+    ...target,
+    contact: await createContact(business, company, replayActor, {
+      kind: "person",
+      name: "Assigned",
+      siteId: site,
+    }),
+  };
+  const own = await call({ phase: "open", target: mine }, replayActor);
+  if (!("stamp" in own)) throw Error("missing operator stamp");
+  const operatorCommit = { ...commit, target: mine, stamp: own.stamp, request: randomUUID() };
+  const mineResult = await call(operatorCommit, replayActor);
+  if (!mineResult.saved) throw Error("missing operator sheet");
+  const mineArchive = {
+    phase: "open",
+    target: { slot: "archive", contact: mine.contact, sheet: mineResult.saved.id },
+  };
+  // Simulate reassignment with an identical request body. Actor identity is server-side.
+  await admin.query("update weft.contacts set assignee=$1 where id=$2", [owner.id, mine.contact]);
+  expect(await call(operatorCommit)).toMatchObject({ status: "version_changed" });
+  await admin.query("update weft.contacts set assignee=$1 where id=$2", [
+    replayActor.id,
+    mine.contact,
+  ]);
+  await setPersonRoles(business, company, owner, replayActor.id, [role("read_only")]);
+  expect(await call({ phase: "open", target: mine }, replayActor)).toMatchObject({
+    status: "ok",
+    editable: false,
+  });
+  expect(await call({ phase: "open", target }, replayActor)).toMatchObject({
+    status: "permission_lost",
+  });
+  // Isolate the explicit site and assignee checks from the shared policy's duplicate checks.
+  const policy = (
+    await admin.query(
+      "select pg_get_functiondef('weft.company_contact_allowed(uuid,weft.contacts,boolean,boolean)'::regprocedure) as body",
+    )
+  ).rows[0].body;
+  try {
+    await admin.query(
+      "create or replace function weft.company_contact_allowed(viewer uuid,c weft.contacts,restricted boolean,writing boolean) returns boolean language sql stable set search_path='' as $$select true$$",
+    );
+    expect(await call({ phase: "open", target }, replayActor)).toMatchObject({
+      status: "permission_lost",
+    });
+    expect(await call(mineArchive)).toMatchObject({ status: "permission_lost" });
+    expect(await call(mineArchive, replayActor)).toMatchObject({ status: "ok" });
+    await setPersonSites(business, company, owner, replayActor.id, []);
+    expect(await call(mineArchive, replayActor)).toMatchObject({ status: "permission_lost" });
+    expect(await call({ phase: "open", target: mine }, replayActor)).toMatchObject({
+      status: "permission_lost",
+    });
+  } finally {
+    await admin.query(policy);
+  }
+  await admin.query(`create function weft.interrupt_sheet() returns trigger language plpgsql as $$begin raise exception 'interrupted'; end$$;
+ create trigger interrupt_sheet before insert on weft.audit_facts for each row when (new.action_id='core.plugin.record.created') execute function weft.interrupt_sheet()`);
+  try {
+    await expect(call(second)).rejects.toThrow("interrupted");
+  } finally {
+    await admin.query(
+      "drop trigger interrupt_sheet on weft.audit_facts;drop function weft.interrupt_sheet()",
+    );
+  }
+  expect(await call({ phase: "open" })).toEqual(updated);
+  expect(await call(second)).toMatchObject({ saved: { version: 2, number: 3 } });
+  expect(await call({ phase: "open", target: { slot: "app.menu" } })).toMatchObject({
+    status: "ok",
+    editable: false,
+  });
+  const connect = vi.spyOn(business, "connect");
+  try {
+    expect(await call({ phase: "open", generation: randomUUID() })).toMatchObject({
+      status: "plugin_updated",
+    });
+    expect(connect).not.toHaveBeenCalled();
+  } finally {
+    connect.mockRestore();
+  }
+  await setPersonSites(business, company, owner, owner.id, []);
+  expect(await call({ phase: "open" })).toMatchObject({ status: "permission_lost" });
+  await setPersonSites(business, company, owner, owner.id, [site]);
+  const archive = { slot: "archive", contact: target.contact, sheet: signature.id };
+  const openArchive = { phase: "open", target: archive };
+  expect(await guard({ ...openArchive, generation: pkg.revision })).toMatchObject({
+    status: "permission_lost",
+  });
+  if (!reopened.saved) throw Error("missing restricted sheet");
+  const restricted = { phase: "open", target: { ...archive, sheet: reopened.saved.id } };
+  expect(await guard(restricted)).toMatchObject({ status: "ok" });
+  await setPersonSites(business, company, owner, replayActor.id, [site]);
+  await setPersonRoles(business, company, owner, replayActor.id, [role("sales")]);
+  await admin.query("update weft.contacts set assignee=$1 where id=$2", [
+    replayActor.id,
+    target.contact,
+  ]);
+  try {
+    expect(await call(openArchive, replayActor)).toMatchObject({ status: "ok" });
+    expect(await guard(restricted, replayActor)).toMatchObject({ status: "permission_lost" });
+    const grants = await admin.query(
+      "update weft.role_grants set fields=array_remove(fields,'notes') where role_id=$1 and resource='contact' and operation='read' and 'notes'=any(fields) returning id",
+      [role("sales")],
+    );
+    try {
+      expect(grants.rowCount).toBe(1);
+      expect(await call(openArchive, replayActor)).toMatchObject({ status: "permission_lost" });
+    } finally {
+      for (const g of grants.rows)
+        await admin.query(
+          "update weft.role_grants set fields=array_append(fields,'notes') where id=$1",
+          [g.id],
+        );
+    }
+  } finally {
+    await admin.query("update weft.contacts set assignee=$1 where id=$2", [
+      owner.id,
+      target.contact,
+    ]);
+  }
+  await perform("disable", id);
+  expect(await direct(updated.stamp)).toMatchObject({ status: "plugin_disabled" });
+  expect(await call(second)).toMatchObject({ status: "plugin_disabled" });
+  const preserved = await call({ phase: "open", target: archive });
+  expect(preserved).toMatchObject({ status: "ok", saved: signature, editable: false });
+  if (!("stamp" in preserved)) throw Error("missing archive");
+  expect(await call({ phase: "print", target: archive, stamp: preserved.stamp })).toMatchObject({
+    status: "permission_lost",
+  });
+  expect(await call({ ...openArchive, generation: randomUUID() })).toMatchObject({
+    status: "permission_lost",
+  });
+  expect(await call({ phase: "internal", target: archive, stamp: "0".repeat(64) })).toMatchObject({
+    status: "version_changed",
+  });
+  await perform("uninstall", id);
+  await expire(id);
+  await sweepPlugins(jobs, company);
+  expect((await admin.query("select id from weft.plugins where plugin_id=$1", [id])).rowCount).toBe(
+    0,
+  );
+  expect(await call({ phase: "internal", target: archive, stamp: preserved.stamp })).toMatchObject({
+    saved: signature,
+  });
+  expect(await call({ phase: "open", target: { ...archive, contact: foreign } })).toMatchObject({
+    status: "permission_lost",
+  });
+  expect(await personRights(business, company, owner, target.contact, "export")).toMatchObject({
+    review: true,
+  });
+  expect(await personRights(business, company, owner, target.contact, "erase")).toMatchObject({
+    review: true,
+  });
+  expect(await call({ phase: "open", target: archive })).toMatchObject({
+    status: "permission_lost",
+  });
+}, 30000);
+
+it("runs an executable flow through the host with bounded reads, immutable lines and fresh authority", async () => {
+  const { workshopFiles } = await import("../../../../examples/workshop/package.ts");
+  const {
+    addQuoteLine,
+    removeQuoteLine,
+    createQuote,
+    selectRegime,
+    createPriceList,
+    createProduct,
+    createVariant,
+    setPrice,
+    listPrices,
+    acceptQuote,
+    VENDITE_ID,
+  } = await import("../../src/index.ts");
+  const gate = await import("../../src/plugin-runner/gate.ts");
+  const tenant = randomUUID(),
+    person = await newCompany(tenant, "Workshop");
+  const base = [business, tenant, person] as const;
+  const site = await createSite(...base, "Workshop");
+  const [contact, another] = [
+    await createContact(...base, { kind: "person", name: "Sample", siteId: site }),
+    await createContact(...base, { kind: "person", name: "Other", siteId: site }),
+  ].sort() as [string, string];
+  const store = await mkdtemp(join(tmpdir(), "workshop-store-"));
+  const checkoutRoot = await makeReadyBarrierRoot();
+  const publisher = generateKeyPairSync("ed25519"),
+    reviewer = generateKeyPairSync("ed25519");
+  const trust = parsePrivateTrustConfig(
+    encodePrivateTrustConfig({
+      reviewerActive: reviewer.publicKey,
+      publishers: { bottega: [publisher.publicKey] },
+    }),
+  );
+  const options = { trust, store, checkoutRoot };
+  const files = workshopFiles(join(import.meta.dirname, "../../../../examples/workshop"));
+  const pluginId = "com.example.workshop";
+  const raw = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: tenant,
+      files,
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
+  const pkg = inspectPrivatePluginPackage(raw, tenant, trust, "en");
+  if (!pkg.ok) throw Error(pkg.answer);
+  let replacement: unknown,
+    hostCall = false,
+    contextDenied = false;
+  let between: (() => Promise<void>) | undefined;
+  const inputs: Record<string, unknown>[] = [];
+  const launch = vi.spyOn(supervisor, "startTargetSupervisor").mockResolvedValue({
+    async run(work: supervisor.SupervisedWork) {
+      const signal = AbortSignal.timeout(8000);
+      expect(await work.current(signal)).toBe(true);
+      let input: unknown;
+      await work.start((x) => {
+        input = x;
+        inputs.push((x as { context: Record<string, unknown> }).context);
+      }, signal);
+      if (contextDenied) return "context_denied";
+      if (hostCall)
+        expect(
+          await work.call(
+            {
+              id: "test",
+              method: "actions.call",
+              token: work.token,
+              params: { ref: "sales.orders.list@1", input: {} },
+            },
+            signal,
+          ),
+        ).toMatchObject({ ok: false });
+      const path = join(store, work.digest + ".mjs");
+      expect(await readFile(path, "utf8")).toEqual(files["plugin.mjs"]);
+      const result = JSON.parse(
+        execFileSync(process.execPath, [path], {
+          input: JSON.stringify({ type: "start", token: work.token, input, result: true }) + "\n",
+          encoding: "utf8",
+          timeout: 5000,
+          env: {},
+        }),
+      );
+      expect(result.token).toBe(work.token);
+      work.result?.(replacement ?? result.result);
+      await between?.();
+      return "complete";
+    },
+    async close() {},
+  });
+  const barrier = vi.spyOn(gate, "targetBarrierStatus");
+  try {
+    expect(await installPrivatePlugin(...base, raw, pkg.preview.consentDigest, options)).toEqual({
+      answer: "installed",
+    });
+    const verified = await loadPrivatePlugin(jobs, tenant, pluginId, null, options);
+    if (verified?.answer !== "verified") throw Error("unverified " + verified?.answer);
+    const generation = verified.revision;
+    const plugin = (
+      await admin.query("select id from weft.plugins where company_id=$1 and plugin_id=$2", [
+        tenant,
+        pluginId,
+      ])
+    ).rows[0].id;
+    const menu = { slot: "app.menu" };
+    const call = (target: object, data: object = {}) =>
+      pluginFlow(
+        business,
+        jobs,
+        tenant,
+        person,
+        pluginId,
+        { generation, target, phase: "open", ...data },
+        options,
+      );
+    const open = async (target: object) => {
+      const state = await call(target);
+      expect(state.status).toBe("ok");
+      if (!("stamp" in state)) throw Error("no stamp");
+      return { stamp: state.stamp, mode: state.mode };
+    };
+    const catalog = async (count: number, bytes: number) =>
+      admin.query(
+        "insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value,company_scoped) select $1,$2,'workshop.stock',gen_random_uuid()::text,'Sample',to_jsonb(repeat('a',$4)),true from generate_series(1,$3)",
+        [tenant, plugin, count, bytes],
+      );
+    await catalog(17, 5000);
+    const policy = (
+      await admin.query(
+        "select pg_get_functiondef('weft.company_access(uuid,text,text)'::regprocedure) as body",
+      )
+    ).rows[0].body;
+    try {
+      await admin.query(
+        "create or replace function weft.company_access(viewer uuid,plugin_name text,resource_name text) returns boolean language sql set search_path='' as $$select false$$",
+      );
+      expect(await call(menu)).toMatchObject({ status: "permission_lost" });
+    } finally {
+      await admin.query(policy);
+    }
+    const calculate = {
+      ...(await open(menu)),
+      phase: "calculate",
+      values: { width: 42, finish: ["oak"] },
+      decisions: {},
+    };
+    expect(await call(menu, calculate)).toMatchObject({
+      status: "ok",
+      output: { rows: [["oak", "420 mm"]] },
+    });
+    expect(inputs.at(-1)?.catalog).toHaveLength(17);
+    for (const bad of [
+      { rows: [], summary: [], extra: true },
+      { rows: [["wrong"]], summary: [] },
+      { rows: [], summary: [["x", "\u0001"]] },
+      { rows: [], summary: [["x", "\u202e"]] },
+      { rows: Array(32).fill(["a".repeat(256), "b".repeat(256)]), summary: [] },
+    ]) {
+      replacement = bad;
+      expect(await call(menu, calculate)).toMatchObject({ status: "invalid_output" });
+    }
+    replacement = undefined;
+    hostCall = true;
+    expect(await call(menu, calculate)).toMatchObject({ status: "unavailable" });
+    hostCall = false;
+    contextDenied = true;
+    expect(await call(menu, calculate)).toMatchObject({ status: "plugin_updated" });
+    contextDenied = false;
+    await catalog(483, 2);
+    expect(await call(menu, { ...calculate, ...(await open(menu)) })).toMatchObject({
+      status: "ok",
+    });
+    expect(inputs.at(-1)?.catalog).toHaveLength(500);
+    await catalog(1, 1);
+    expect(await call(menu)).toMatchObject({ status: "too_many_records" });
+    await admin.query("delete from weft.plugin_company_records where plugin=$1", [plugin]);
+    await catalog(400, 5400);
+    expect(await call(menu)).toMatchObject({ status: "too_many_records" });
+    await admin.query("delete from weft.plugin_company_records where plugin=$1", [plugin]);
+    const entry = { slot: "contact.detail.tab", contact };
+    const confirmation = {
+      phase: "confirm",
+      values: { width: 42, finish: "oak", code: "A" },
+      decisions: { code: { action: "include" } },
+      request: randomUUID(),
+    };
+    expect(await call(entry, { ...confirmation, ...(await open(entry)) })).toMatchObject({
+      status: "ok",
+      saved: { output: { rows: [["oak", "420 mm"]] } },
+    });
+    expect(await installOfficialPlugin(...base, "com.weft.tax-it")).toMatchObject({
+      answer: "installed",
+    });
+    barrier.mockResolvedValue("barrier_ready");
+    expect(await installOfficialPlugin(...base, VENDITE_ID)).toMatchObject({ answer: "installed" });
+    await selectRegime(...base, "it");
+    const product = await createProduct(...base, "Board");
+    const variant = await createVariant(...base, product, "Oak");
+    const priceList = await createPriceList(...base, "Prices", "EUR", true);
+    await setPrice(...base, priceList, variant, 12000n);
+    const price = (await listPrices(...base)).find((p) => p.variantId === variant);
+    if (!price) throw Error("no price");
+    const quote = await createQuote(...base, contact, "Panels");
+    const line = await addQuoteLine(...base, quote, {
+      kind: "vendite.product",
+      priceId: price.id,
+      category: "standard",
+      body: "Hidden",
+      quantity: 1,
+    });
+    const row = { slot: "sales.quote.line", quote, line, revision: 1 };
+    const manual = await open(row);
+    expect(manual.mode).toBe("manual");
+    expect(await call({ ...row, revision: 2 })).toMatchObject({ status: "version_changed" });
+    expect(await call({ ...row, line: randomUUID() })).toMatchObject({ status: "version_changed" });
+    expect(
+      await call(row, {
+        ...manual,
+        phase: "calculate",
+        values: confirmation.values,
+        decisions: {},
+      }),
+    ).toMatchObject({ status: "ok" });
+    expect(inputs.at(-1)).not.toHaveProperty("document");
+    expect(inputs.at(-1)?.line).not.toHaveProperty("body");
+    expect(inputs.at(-1)?.line).toMatchObject({ id: line, quantity: 1 });
+    expect(inputs.at(-1)?.totals).toBeTruthy();
+    const request = async (choice: "yes" | "no", review: boolean, subject = contact) => {
+      const issued = await issueConsent(...base, {
+        plugin,
+        purpose: "archive",
+        subject,
+        channel: "link",
+        review,
+        role: "self",
+      });
+      if (!issued?.token) throw Error("missing consent request");
+      expect(await answerConsent(business, tenant, issued.token, { choice })).toHaveProperty(
+        "confirmation",
+      );
+    };
+    // A withdrawn proof must stop a calculation even before the first signature.
+    const empty = { ...entry, contact: another };
+    await request("yes", false, another);
+    const granted = await open(empty);
+    expect(granted.mode).toBe("live");
+    between = async () => request("no", true, another);
+    try {
+      expect(
+        await call(empty, { ...confirmation, request: randomUUID(), ...granted }),
+      ).toMatchObject({ status: "consent_missing" });
+    } finally {
+      between = undefined;
+    }
+    const blocked = await call(empty);
+    expect(blocked).toMatchObject({ mode: "revoked", editable: false });
+    expect(blocked.saved).toBeUndefined();
+    await request("no", false);
+    expect(await call(entry)).toMatchObject({
+      mode: "manual",
+      consent: "no",
+      editable: true,
+      requestable: true,
+    });
+    const addPanel = (quoteId: string) =>
+      addQuoteLine(...base, quoteId, {
+        kind: "vendite.product",
+        priceId: price.id,
+        category: "standard",
+        body: "Panel",
+        quantity: 1,
+      });
+    const extra = { ...row, line: await addPanel(quote) };
+    const signedLine = await call(extra, {
+      ...confirmation,
+      request: randomUUID(),
+      ...(await open(extra)),
+    });
+    if (!signedLine.saved) throw Error("missing draft line signature");
+    const sheet = { slot: "archive", contact, sheet: signedLine.saved.id };
+    expect(await call(sheet)).toMatchObject({ lineRemoved: false, saved: signedLine.saved });
+    await removeQuoteLine(...base, quote, extra.line);
+    const removed = await call(sheet);
+    expect(removed).toMatchObject({ lineRemoved: true, editable: false, saved: signedLine.saved });
+    expect(await call(sheet, { phase: "internal", stamp: removed.stamp })).toMatchObject({
+      lineRemoved: true,
+      saved: signedLine.saved,
+    });
+    expect(await call(extra)).toMatchObject({ status: "version_changed" });
+    const colleague = await actor(
+      await createPerson(...base, { name: "Colleague", email: "panel-reader@example.test" }, hash),
+    );
+    const role = (await readRoles(...base)).find((r) => r.readyKey === "sales");
+    if (!role) throw Error("missing role");
+    await setPersonSites(...base, colleague.id, [site]);
+    await setPersonRoles(...base, colleague.id, [role.id]);
+    const readLine = () =>
+      pluginFlow(
+        business,
+        jobs,
+        tenant,
+        colleague,
+        pluginId,
+        { generation, target: sheet, phase: "open" },
+        options,
+      );
+    await admin.query("update weft.contacts set assignee=$1 where id=$2", [colleague.id, contact]);
+    try {
+      expect(await readLine()).toMatchObject({ status: "ok" });
+      for (const field of ["title", "lines"]) {
+        const grants = await admin.query(
+          "update weft.role_grants set fields=array_remove(fields,$2::text) where role_id=$1 and resource='quote' and operation='read' and $2=any(fields) returning id",
+          [role.id, field],
+        );
+        try {
+          expect(grants.rowCount).toBe(1);
+          expect(await readLine()).toMatchObject({ status: "permission_lost" });
+        } finally {
+          for (const g of grants.rows)
+            await admin.query(
+              "update weft.role_grants set fields=array_append(fields,$2::text) where id=$1",
+              [g.id, field],
+            );
+        }
+      }
+    } finally {
+      await admin.query("update weft.contacts set assignee=$1 where id=$2", [person.id, contact]);
+    }
+    const session = await openImportSession(...base, {
+      source: "workshop",
+      adapterKind: "contacts",
+      batchKey: "historical",
+    });
+    const imported = await importContact(...base, session, {
+      sourceKey: "1",
+      sourceTable: "contacts",
+      kind: "person",
+      name: "Historical",
+      siteId: site,
+      createdById: person.id,
+      assigneeId: person.id,
+    });
+    const legacy = imported.targetId;
+    if (!legacy) throw Error("missing imported contact");
+    expect(
+      await declareHistoricalConsent(
+        ...base,
+        { subject: legacy, plugin, purpose: "archive" },
+        "Historical record",
+        session,
+      ),
+    ).toBe(true);
+    const oldQuote = await createQuote(...base, legacy, "Historical quote");
+    const oldLine = { ...row, quote: oldQuote, line: await addPanel(oldQuote) };
+    const before = inputs.length;
+    const declared = await open(oldLine);
+    expect(declared.mode).toBe("declared");
+    expect(inputs).toHaveLength(before);
+    expect(
+      await call(oldLine, {
+        ...declared,
+        phase: "calculate",
+        values: confirmation.values,
+        decisions: {},
+      }),
+    ).toMatchObject({ status: "consent_missing" });
+    // A pre-existing signed sheet has no link to a new consent proof.
+    await admin.query(
+      `insert into weft.plugin_sheets(company_id,plugin,plugin_name,generation,subject_id,resource,target,version,request_id,fingerprint,actor,serial,payload)
+      select company_id,plugin,plugin_name,generation,$1,resource,target||'{"manual":false}'::jsonb,version,gen_random_uuid(),fingerprint,actor,91,payload from weft.plugin_sheets where request_id=$2`,
+      [legacy, confirmation.request],
+    );
+    const historicalContact = { ...entry, contact: legacy };
+    const stored = await open(historicalContact);
+    expect(await call(historicalContact, { ...stored, phase: "internal" })).toMatchObject({
+      editable: false,
+      mode: "declared",
+      saved: { number: 91 },
+    });
+    expect(await call(historicalContact, { ...stored, phase: "print" })).toMatchObject({
+      status: "consent_missing",
+    });
+    expect(
+      await call(historicalContact, { ...confirmation, ...stored, request: randomUUID() }),
+    ).toMatchObject({ status: "consent_missing" });
+    expect(inputs).toHaveLength(before);
+    async function* upload() {
+      yield Buffer.from(
+        '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.7\nsigned sheet\r\n--sheet--\r\n',
+      );
+    }
+    await acceptQuote(
+      runtime,
+      ...base,
+      quote,
+      upload(),
+      "multipart/form-data; boundary=sheet",
+      store,
+      null,
+    );
+    const accepted = await open(row);
+    expect(
+      await call(row, {
+        ...accepted,
+        phase: "calculate",
+        values: confirmation.values,
+        decisions: {},
+      }),
+    ).toMatchObject({ status: "permission_lost" });
+    expect(
+      await asViewer(
+        ...base,
+        async (c) =>
+          (
+            await c.query("select weft.plugin_flow($1,$2,$3,$4,$5,$6,$7,$8) as response", [
+              pluginId,
+              generation,
+              verified.packageDigest,
+              row,
+              accepted.stamp,
+              randomUUID(),
+              "a".repeat(64),
+              { values: {}, decisions: {}, output: {}, template: {} },
+            ])
+          ).rows[0].response,
+      ),
+    ).toMatchObject({ status: "permission_lost" });
+    const record = async (resource: string, key: string, value: unknown, subject: string) => {
+      const saved = await admin.query(
+        "insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value) values($1,$2,$3,$4,'Sample',$5) returning id",
+        [tenant, plugin, resource, key, JSON.stringify(value)],
+      );
+      await admin.query(
+        "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'plugin',$2,$3,'plugin','restricted',true)",
+        [tenant, saved.rows[0].id, subject],
+      );
+    };
+    await request("yes", true);
+    expect(await call(row, { ...accepted, phase: "check" })).toMatchObject({
+      status: "consent_missing",
+    });
+    await record("workshop.sample", "theirs", "Other", another);
+    await record("workshop.sample", "shared", "Other", contact);
+    await admin.query(
+      "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) select $1,'plugin',id,$2,'plugin','restricted',true from weft.plugin_company_records where plugin=$3 and record_key='shared'",
+      [tenant, another, plugin],
+    );
+    await admin.query(
+      "insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value) values($1,$2,'workshop.sample','unlinked','Sample','{}')",
+      [tenant, plugin],
+    );
+    for (let i = 0; i < 17; i++) await record("workshop.sample", "mine" + i, "Own", contact);
+    const archive = randomUUID();
+    await admin.query(
+      "insert into weft.sales_revisions(company_id,id,kind,number,revision,payload) values($1,$2,'quote','Q-42',3,$3)",
+      [
+        tenant,
+        archive,
+        {
+          kind: "quote",
+          purpose: "operational",
+          document: {
+            revision: 3,
+            money: {},
+            lines: [
+              {
+                id: "old",
+                extensions: [
+                  { side: "A", schema: "workshop.panel" },
+                  { side: "B", schema: "foreign" },
+                ],
+              },
+            ],
+          },
+        },
+      ],
+    );
+    await admin.query(
+      "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'sales_revision',$2,$3,'sales','operational',false)",
+      [tenant, archive, contact],
+    );
+    const historic = { ...row, historical: true, quote: archive, revision: 3, line: "old" };
+    expect(await call(historic)).toMatchObject({
+      status: "ok",
+      editable: false,
+      output: { rows: [["A", "workshop.panel"]] },
+    });
+    expect(await call({ ...historic, revision: 4 })).toMatchObject({ status: "version_changed" });
+    const live = await open(entry);
+    expect(live.mode).toBe("live");
+    const confirm = {
+      ...confirmation,
+      request: randomUUID(),
+      ...live,
+      values: { ...confirmation.values, note: "restricted" },
+      decisions: { ...confirmation.decisions, note: { action: "include" } },
+    };
+    expect(await call(entry, confirm)).toMatchObject({
+      status: "ok",
+      saved: { values: { note: "restricted" } },
+    });
+    expect(inputs.at(-1)?.source).toHaveLength(17);
+    expect(JSON.stringify(inputs.at(-1)?.source)).not.toContain("Other");
+    // Both ceilings apply independently to the subject source as well.
+    for (const [count, size] of [
+      [484, 1],
+      [400, 5400],
+    ] as const) {
+      await admin.query(
+        `with created as (
+        insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value)
+        select $1,$2,'workshop.sample','limit-'||i,'Sample',to_jsonb(repeat('a',$4)) from generate_series(1,$3) i returning id)
+        insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+        select $1,'plugin',id,$5,'plugin','restricted',true from created`,
+        [tenant, plugin, count, size, contact],
+      );
+      expect(await call(entry)).toMatchObject({ status: "too_many_records" });
+      await admin.query(
+        "delete from weft.plugin_company_records where plugin=$1 and record_key like 'limit-%'",
+        [plugin],
+      );
+    }
+    const prior = await open(entry);
+    const calls = inputs.length;
+    await request("no", true);
+    expect(await call(entry, { ...prior, phase: "check" })).toMatchObject({
+      status: "consent_missing",
+    });
+    expect(
+      await call(entry, {
+        ...prior,
+        phase: "calculate",
+        values: confirmation.values,
+        decisions: {},
+      }),
+    ).toMatchObject({ status: "consent_missing" });
+    expect(inputs).toHaveLength(calls);
+    await catalog(1, 2);
+    const frozenContext = await asViewer(
+      ...base,
+      async (client) =>
+        (
+          await client.query(
+            "select weft.plugin_flow($1,$2,$3,$4,null,null,null,null)->'context' as context",
+            [pluginId, generation, verified.packageDigest, entry],
+          )
+        ).rows[0].context,
+    );
+    expect(frozenContext).toMatchObject({ catalog: null, source: null });
+    const revoked = await open(entry);
+    expect(revoked.mode).toBe("revoked");
+    expect(await call(entry, { ...revoked, phase: "internal" })).toMatchObject({
+      saved: { values: { note: "restricted" }, number: 3 },
+    });
+    expect(JSON.stringify(await call(entry, { ...revoked, phase: "print" }))).not.toContain(
+      "restricted",
+    );
+    expect(await call(entry, { ...confirm, ...revoked })).toMatchObject({
+      status: "consent_missing",
+    });
+    const latest = await open(menu);
+    between = async () => {
+      await admin.query("update weft.plugins set context_revision=gen_random_uuid() where id=$1", [
+        plugin,
+      ]);
+    };
+    const loader = await import("../../src/plugins.ts");
+    const reload = vi.spyOn(loader, "loadPrivatePlugin");
+    try {
+      expect(await call(menu, { ...calculate, ...latest })).toMatchObject({
+        status: "plugin_updated",
+      });
+      expect(reload.mock.calls.filter((c) => c[3] === null)).toHaveLength(2);
+    } finally {
+      reload.mockRestore();
+    }
+  } finally {
+    barrier.mockRestore();
+    launch.mockRestore();
+    await rm(store, { recursive: true, force: true });
+    await rm(checkoutRoot, { recursive: true, force: true });
+  }
+}, 60000);

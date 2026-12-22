@@ -2,7 +2,7 @@
 "use client";
 import type { ConsentOption, ContactRelations } from "@weft/core";
 import qrcode from "qrcode-generator";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const status = {
   declared: "Dichiarato dal titolare, prova non disponibile",
@@ -21,6 +21,19 @@ export function ConsentControls({
   option: ConsentOption;
   family: ContactRelations["relations"];
 }) {
+  const ref = useRef<HTMLDetailsElement>(null);
+  const anchor = "consent-" + option.pluginId + "/" + option.purpose;
+  useEffect(() => {
+    const reveal = () => {
+      if (!ref.current || location.hash !== "#" + anchor) return;
+      ref.current.open = true;
+      ref.current.querySelector("summary")?.focus();
+      ref.current.scrollIntoView({ block: "center" });
+    };
+    reveal();
+    window.addEventListener("hashchange", reveal);
+    return () => window.removeEventListener("hashchange", reveal);
+  }, [anchor]);
   const [role, setRole] = useState("");
   const [link, setLink] = useState("");
   const [qr, setQr] = useState("");
@@ -28,7 +41,7 @@ export function ConsentControls({
   const [busy, setBusy] = useState(false);
   const review = ["yes", "no", "revoked"].includes(option.status);
   return (
-    <details>
+    <details ref={ref} id={anchor}>
       <summary>{option.question}</summary>
       <p>{status[option.status]}</p>
       {option.originals?.map((file) => (

@@ -9,6 +9,7 @@ import {
   CALL_TIMEOUT_MS,
   encode,
   frames,
+  HOST_FRAME_BYTES,
   MAX_REQUESTS,
   object,
   RunnerError,
@@ -61,7 +62,7 @@ async function broker(): Promise<void> {
   const disconnected = new AbortController();
   const readControl = async () => {
     try {
-      for await (const value of frames(process.stdin)) {
+      for await (const value of frames(process.stdin, HOST_FRAME_BYTES)) {
         if (!accept) throw new RunnerError("protocol");
         const receive = accept;
         accept = undefined;
@@ -103,7 +104,7 @@ async function broker(): Promise<void> {
       throw new RunnerError("context_denied");
     }
     const token = start.token;
-    toPlugin.write(`1${encode(start)}`);
+    toPlugin.write(`1${encode(start, HOST_FRAME_BYTES)}`);
     let remaining = MAX_REQUESTS;
     for await (const value of frames(fromPlugin)) {
       const message = object(value);

@@ -4,6 +4,63 @@ import { describe, expect, it } from "vitest";
 import { checkManifestJson, MAX_ACTION_VERSION, parseActionRef, summarize } from "./index.ts";
 import { checkManifest, checkStoredManifest } from "./validate.ts";
 
+it("requires a review rule on every printable text and note", () => {
+  const title = { en: "Sample", it: "Esempio" };
+  const resource = "sample.sheet";
+  const label = "sample";
+  for (const component of ["text", "note"]) {
+    const field = {
+      component,
+      label,
+      name: "memo",
+      maxLength: 90,
+      review: "optional" as string | undefined,
+    };
+    const manifest = card({
+      data: {
+        adds: { recordTypes: [resource], numberSeries: ["sample"] },
+        export: false,
+        search: [],
+        grants: [
+          { resource, op: "read", fields: ["value", "version"] },
+          { resource, op: "create", fields: ["record_key", "label", "value"] },
+        ],
+      },
+      actions: [
+        { id: "sample.measure", version: 1, risk: "read", effects: [] },
+        { id: "sample.save", version: 1, risk: "internal_write", effects: ["records.write"] },
+      ],
+      ui: [
+        {
+          slot: "contact.detail.tab",
+          kind: "declarative",
+          view: "./ui/sheet.json",
+          content: {
+            title,
+            messages: { en: { sample: title.en }, it: { sample: title.it } },
+            blocks: [{ component: "button", label }],
+            flow: {
+              resource,
+              series: "sample",
+              calculate: "sample.measure@1",
+              confirm: "sample.save@1",
+              blocks: [
+                { component: "step", label },
+                field,
+                { component: "summary", label },
+                { component: "preview", label },
+              ],
+            },
+          },
+        },
+      ],
+    });
+    expect(checkManifestJson(JSON.stringify(manifest))).toMatchObject({ ok: true });
+    field.review = undefined;
+    expect(checkManifestJson(JSON.stringify(manifest)).ok).toBe(false);
+  }
+});
+
 const VENDITE_IT = [
   'Il plugin "com.weft.vendite" ("0.1.0") dichiara come editore "weft". Il manifesto dichiara quanto segue.',
   "Aggiunge preventivi e ordini. Legge nome e telefono dei contatti.",

@@ -10,6 +10,7 @@ import { DIGEST, engineering, type Limits, limitsFor } from "./linux.ts";
 import {
   CALL_TIMEOUT_MS,
   encode,
+  HOST_FRAME_BYTES,
   JsonFrames,
   MAX_CONCURRENT_PLUGINS,
   object,
@@ -215,12 +216,15 @@ export async function openSupervisor(
                 end.throwIfAborted();
                 if (ready) throw new RunnerError("protocol");
                 channel.write(
-                  encode({
-                    type: "start",
-                    token: work.token,
-                    input,
-                    ...(work.result && { result: true }),
-                  }),
+                  encode(
+                    {
+                      type: "start",
+                      token: work.token,
+                      input,
+                      ...(work.result && { result: true }),
+                    },
+                    HOST_FRAME_BYTES,
+                  ),
                 );
                 ready = true;
               }, end);

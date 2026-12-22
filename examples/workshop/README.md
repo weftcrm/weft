@@ -1,0 +1,104 @@
+# Workshop plugin
+
+The sample configures a pair of panels on a quote, records a measurement on a
+contact and compares finishes without selecting a customer. All values in the
+browser test are synthetic.
+
+## Try it in Weft
+
+Use the signed package workflow in Settings. Package `manifest.json` as the
+only file with `createPrivatePluginPackage`, using the target company ID and
+trusted publisher and reviewer keys. Install the package after reviewing its
+grants. The owner browser suite does this through the real upload form in
+`apps/web/test/browser/owner.browser.test.ts` (S42).
+
+1. Open **Panel simulator** from the app menu. Enter a width and select
+   finishes. A simulator can calculate but has no subject or save action.
+2. Open **Workshop survey** on an assigned contact at one of your sites.
+   Continue to the reference, review free text and explicitly confirm.
+3. Choose **Configure panels** on a saved draft quote line. Correct the
+   reference and exclude the optional note. The reviewed copy separates
+   sides A and B. Reopen after acceptance to see the frozen sheet.
+
+The manifest-only example uses the core's `binding: "fields"` for a signed,
+data-only projection. To run the calculation in `plugin.mjs`, remove
+`binding` from all three flows, increment the package version and sign both
+files. This variant needs a verified runner. It converts centimetres to
+millimetres for each selected finish. The host rejects a package that combines
+code and the data-only binding. No plugin code is delivered to the browser.
+
+For the executable fixture, `workshopFiles` in `package.ts` prepares both files
+and adds sample consent, catalog and source declarations. The database suite
+runs that signed package through the host with a test supervisor. Linux S42
+uses the same files, the application and its supervisor with a socket fixture
+that runs only this checked-in sample. Other platforms run the data-only
+variant of the browser test.
+
+## Interaction contract
+
+A format 2 declarative view can add `content.flow` alongside its localized
+title, messages and blocks. The host handles navigation, validation and
+printing. Use a button without an action as the launcher. Steps can reference a
+contact model by its localized block key. Each step groups choices, numbers
+with units and bounds, short text and notes. Mark sensitive controls
+`protected`. A `side` starts a group for the reviewed printout. Common
+fields appear on each side.
+
+The optional `lineKind` selects a kind declared by this plugin. A historical
+line uses `extension` to select the matching schema and a read-only
+`inspect` operation. The host resolves the exact quote, revision and line.
+The runner receives the selected line and totals as read-only data. It cannot
+change a price, tax, quantity or quote status. `access: "owner"` restricts the
+flow. Optional `catalog` and `source` select declared company and subject
+resources with value read grants. Each read is limited to 500 records and
+2 MiB of serialized data. The host rejects the entire read with
+`too_many_records` if either limit is exceeded. Subject sources
+require a consent purpose and live evidence.
+
+`calculate` and `inspect` reference read operations. `confirm` references
+an internal write and requires a record type with create and read grants and
+a declared number series. No action may declare calls, an MCP entry or a
+separate record binding. The runner receives `PluginFlowInput` in the
+standard start frame and returns `FlowOutput` in the done frame. Summary
+pairs and table rows contain plain strings, up to 32 rows per collection,
+256 characters per cell and 16 KiB for the result. The host rejects other
+keys, malformed rows and host RPC attempts.
+
+With `purpose`, the host checks current evidence on each request. The
+`manual` message describes the alternative without protected inputs, models,
+subject sources or earlier protected values. Historical declarations permit
+internal reads and reprints only when the consent policy opts in. A new
+calculation, confirmation or reviewed copy requires fresh consent in that
+mode. Declare a matching `data.consentRequests` entry to open that exact
+question on the contact in a separate tab. Use the link or QR option to keep
+the operator signed in. Tablet handoff ends the session. A first refusal
+keeps manual entry available. After a grant the host reopens the authorized
+view and keeps an unsigned manual draft in memory. An answer in the same
+browser wakes open editors without broadcasting identity or choice. Other
+devices are covered by focus and periodic checks, and every server action
+checks the current decision again before it can commit.
+
+Revocation keeps signed sheets readable for authorized staff but
+stops calculation. Reviewed copies then omit protected fields. When rights
+processing erases health data, a removal notice replaces those values and
+the host discards calculated output. Authorized staff can also reprint a
+frozen sheet from its contact after disabling or removing the plugin. If a
+draft quote line is removed, its archived sheet identifies that change.
+The reader still needs the quote and line permissions. An erasure request
+involving a retained sheet requires manual review and closes archive access
+while that request is pending.
+
+Confirmation appends a numbered sheet with author, server time, template,
+values, output and review decisions. The plugin cannot update that sheet.
+The counter, subject links, decisions and audit commit together. This is
+explicit attributed confirmation, with no external signature service.
+Every short text and note in a printable flow must declare `review`.
+Each entered text requires inclusion, correction or exclusion. Mandatory text
+cannot be excluded. The reviewed printout uses only reviewed fields and
+ordinary structured inputs, excluding arbitrary runner output. The internal
+copy keeps original text.
+
+The browser retains unsaved edits in memory and warns on close or reload.
+A retry uses the same request ID. HTTP 409 distinguishes newer state, lost
+access, changed consent, disabled, changed and unverifiable packages.
+Reopen to reauthorize or compare the current version with the draft.

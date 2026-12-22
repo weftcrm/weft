@@ -21,6 +21,7 @@
 // refused form comes back here with the reason only, never with what was
 // typed.
 import {
+  archivedSheets,
   CONTACT_LIMITS,
   CONTACT_NOTE_ADDED_REF,
   CONTACT_SLOTS,
@@ -65,6 +66,7 @@ import { Room } from "../../../ui/room";
 import { Submit } from "../../../ui/submit";
 import { changePhoneAction } from "../../history/actions";
 import { HistorySection } from "../../history/section";
+import { FlowDialog } from "../../plugins/flow-dialog";
 import { erasePersonAction } from "../../records/actions";
 import { type ContactDealBundle, contactDealsWhenReady } from "../../vendite/deals/available";
 import { ContactDeals } from "../../vendite/deals/section";
@@ -891,6 +893,25 @@ export default async function ContactPage({
                 now={now}
               />
               <section id="contact-plugins" tabIndex={-1} aria-label={t("contacts.plugins")}>
+                {pool &&
+                  companyId &&
+                  (await archivedSheets(pool, companyId, person, contact.id)).map((item) => (
+                    <FlowDialog
+                      key={item.id}
+                      locale={locale}
+                      generation={item.generation}
+                      pluginId={item.pluginId}
+                      target={{ slot: "archive", contact: contact.id, sheet: item.id }}
+                      content={{
+                        title: {
+                          it: item.title.it + " · " + item.number,
+                          en: item.title.en + " · " + item.number,
+                        },
+                        messages: { en: {}, it: {} },
+                        blocks: [],
+                      }}
+                    />
+                  ))}
                 {CONTACT_SLOTS.map((slot) => (
                   <ContactPluginTabs
                     key={`${contact.id}:${slot}`}

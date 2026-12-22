@@ -61,6 +61,8 @@ export const IMPORT_GRANTS: readonly string[] = [
   "function weft.sales_history(p_id uuid, p_contact uuid, p_number text, p_after_number text, p_after_revision integer): EXECUTE",
   "function weft.import_sales_revision(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb): EXECUTE",
   "function weft.import_asset(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb, p_bytes bytea): EXECUTE",
+  "function weft.sheet_archive(p_contact uuid, p_sheet uuid): EXECUTE",
+  "function weft.plugin_flow(p_plugin text, generation uuid, digest text, target_key jsonb, expected text, request_key uuid, fingerprint_key text, submission jsonb): EXECUTE",
   "function weft.open_rights(): EXECUTE",
   "function weft.person_request(p_subject uuid, op text): EXECUTE",
   "function weft.set_asset_import_limit(p_bytes integer): EXECUTE",

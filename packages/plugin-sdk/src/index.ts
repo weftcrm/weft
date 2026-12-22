@@ -12,6 +12,33 @@ export {
   type SequenceTriggerFilter,
   type TemporalTrigger,
 } from "@weft/plugin-manifest";
+/** A flow runs once and finishes with a validated result, without write RPCs. */
+export interface PluginFlowInput {
+  operation: string;
+  values: import("@weft/plugin-manifest").FlowValues;
+  context: {
+    subject: string | null;
+    actor: string;
+    mode: "live" | "manual" | "declared";
+    phase: "open" | "calculate" | "confirm";
+    subjects: string[] | null;
+    scope: { slot: string; quote?: string; line?: string; revision?: number } | null;
+    line: Readonly<Record<string, unknown>> | null;
+    totals: Readonly<Record<string, unknown>> | null;
+    catalog: readonly PluginFlowRow[] | null;
+    source: readonly PluginFlowRow[] | null;
+    previous?: import("@weft/plugin-manifest").FlowState["saved"];
+    decisions: import("@weft/plugin-manifest").Decisions;
+    owner: boolean;
+  };
+}
+interface PluginFlowRow {
+  record_key: string;
+  version: number;
+  value: unknown;
+}
+
+export type { FlowOutput } from "@weft/plugin-manifest";
 export type { RightsHandler, RightsRequest, RightsSubject } from "./client.ts";
 export {
   createPluginClient,

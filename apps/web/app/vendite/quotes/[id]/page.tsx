@@ -2,6 +2,7 @@
 import "./quote.css";
 import {
   CatalogDeniedError,
+  lineFlows,
   listPriceLists,
   listPrices,
   listProducts,
@@ -19,7 +20,7 @@ import { notFound } from "next/navigation";
 import { requestLocale, requestTranslator } from "../../../../i18n/request";
 import type { MessageKey } from "../../../../i18n/translate";
 import { instanceCompanyId } from "../../../../lib/company";
-import { businessPool } from "../../../../lib/database";
+import { businessPool, pluginHostPool } from "../../../../lib/database";
 import { historyFor } from "../../../../lib/history";
 import { Icon } from "../../../../ui/icon";
 import { Room } from "../../../../ui/room";
@@ -314,6 +315,12 @@ export default async function QuoteEditorPage({
         </p>
       )}
       <QuoteLines
+        flows={
+          await (async () => {
+            const host = pluginHostPool();
+            return host ? lineFlows(pool, host, companyId, person).catch(() => []) : [];
+          })()
+        }
         t={t}
         quote={quote}
         locale={locale}
