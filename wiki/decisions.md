@@ -2,6 +2,12 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## WhatsApp Business (0112_whatsapp)
+
+**2026-12-22.** [Shared queues](../packages/core/migrations/0112_whatsapp.sql) are opt-in so existing mailboxes keep their recipient rules. Each WhatsApp line has its own queue. The original recipient stays in the history while current assignment or a claim determines who can reply. Sending requires a delegated line and checks for objections. Free-form replies require a customer message within 24 hours. Business-initiated messages require live consent evidence for the configured purpose.
+
+The [channel](../packages/core/src/whatsapp.ts) verifies signed events before processing them. A send enters `uncertain` before the provider call. If the response is lost, a matching receipt can supply the provider message ID and reconcile delivery without sending a duplicate.
+
 ## Reviewed company knowledge (0111_knowledge)
 
 **2026-12-22.** [PostgreSQL full-text search](../packages/core/migrations/0111_knowledge.sql) runs without AI or new extensions. Each source selects Italian or English. Search folds accents, matches inflections and normalizes measurements and codes. Ranking combines matching terms and proximity, with greater weight for titles.
