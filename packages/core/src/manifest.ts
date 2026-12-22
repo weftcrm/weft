@@ -543,4 +543,9 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
     name: "0106_google_calendar",
     checksum: "31a3d738a97726e6d0e97e8f5b0aaf7f4ecd17e765444cb649681997bfc35dcb",
   },
+  {
+    version: 107,
+    name: "0107_person_rights",
+    checksum: "32687e2f3885256f3e4b46507eaaae26f2d53290034cac4528af22560572cc58",
+  },
 ]);

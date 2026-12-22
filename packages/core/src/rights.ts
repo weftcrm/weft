@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import type { RightsHandler, RightsRequest } from "@weft/plugin-sdk";
+import type pg from "pg";
+import type { PersonActor } from "./actions.ts";
+import { asViewer } from "./contacts.ts";
+import { exportFileBytes } from "./files.ts";
+
+// These modules are handled together by person_request in a single transaction.
+// Additional stores (including external indexes) must register before opening.
+export const coreStores = [
+  "contact",
+  "channels",
+  "mailOppositions",
+  "custom",
+  "notes",
+  "activities",
+  "records",
+  "messages",
+  "files",
+  "originals",
+  "deals",
+  "payments",
+  "merged",
+  "taskChanges",
+  "quotes",
+  "orders",
+  "salesRevisions",
+  "afterSales",
+  "sequences",
+] as const;
+
+export function rightsRegistry(required: readonly string[], handlers: readonly RightsHandler[]) {
+  const byName = new Map(handlers.map((handler) => [handler.module, handler]));
+  if (byName.size !== handlers.length || required.some((name) => !byName.has(name)))
+    throw new Error("Missing or duplicate rights handler");
+  return async (request: RightsRequest) => {
+    const results = new Map<string, unknown>();
+    let review = false;
+    for (const handler of byName.values()) {
+      const result = await handler.handle(request);
+      if (result.review !== false) review = true;
+      else if (request.operation === "export") results.set(handler.module, result.data);
+    }
+    return { review, data: Object.fromEntries(results) };
+  };
+}
+
+export async function personRights(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  subject: string,
+  operation: "check" | "export" | "erase" | "resolve",
+) {
+  return asViewer(pool, company, person, async (client) => {
+    const row = (
+      await client.query("select weft.person_request($1,$2) as result", [subject, operation])
+    ).rows[0]?.result;
+    if (!row) return null;
+    if (operation !== "export") {
+      const calendarCopies: number = row.calendarCopies ?? 0;
+      return {
+        review: operation !== "check" && row.review !== false,
+        ...(calendarCopies > 0 ? { calendarCopies } : {}),
+      };
+    }
+    const run = rightsRegistry(
+      coreStores,
+      Object.keys(row)
+        .filter((key) => key !== "review")
+        .map((module) => ({
+          module,
+          async handle() {
+            if (module !== "files") return { review: false, data: row[module] };
+            const data = [];
+            for (const file of row.files)
+              data.push({ name: file.name, bytes: await exportFileBytes(company, file.sha) });
+            return { review: false, data };
+          },
+        })),
+    );
+    const result = await run({ operation: "export", subject: { kind: "contact", id: subject } });
+    return { ...result, review: row.review !== false || result.review };
+  }).catch((error: unknown) => {
+    // During a rolling upgrade the contact page must still work on the old
+    // schema. Only the availability probe may treat this missing function as off.
+    if (
+      operation === "check" &&
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "42883" &&
+      error.message.includes("weft.person_request(")
+    )
+      return null;
+    if ((error as { code?: string })?.code === "42501") return null;
+    throw error;
+  });
+}
+
+export async function openRights(pool: pg.Pool, company: string, person: PersonActor) {
+  return asViewer(
+    pool,
+    company,
+    person,
+    async (client) =>
+      (
+        await client.query<{
+          subject_id: string;
+          modules: string[];
+          erasure: boolean;
+          calendar_copies: number;
+        }>("select * from weft.open_rights()")
+      ).rows,
+  ).catch((error: unknown) => {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "42501" ||
+        (error.code === "42883" && error.message.includes("weft.open_rights(")))
+    )
+      return [];
+    throw error;
+  });
+}

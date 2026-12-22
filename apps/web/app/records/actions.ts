@@ -4,6 +4,7 @@
 import {
   ActionDeniedError,
   contactRelationCursor,
+  personRights,
   RecordInputError,
   recordCommand,
   writeRecordContract,
@@ -38,4 +39,22 @@ export async function saveRecordAction(form: FormData): Promise<void> {
     }
   }
   redirect(`${base}answer=${answer}`);
+}
+
+export async function erasePersonAction(form: FormData) {
+  const person = await requirePerson(await headers());
+  const context = historyContext();
+  const subject = contactRelationCursor(form.get("subject"));
+  if (!context || !subject || form.get("confirm") !== "yes") redirect("/contacts");
+  const result = await personRights(
+    context.pool,
+    context.companyId,
+    person,
+    subject,
+    form.get("resolve") === "yes" ? "resolve" : "erase",
+  );
+  if (!result) redirect("/contacts");
+  const copies =
+    "calendarCopies" in result && result.calendarCopies ? `&copies=${result.calendarCopies}` : "";
+  redirect(`/contacts/${subject}?rights=${result.review ? "review" : "erased"}${copies}`);
 }

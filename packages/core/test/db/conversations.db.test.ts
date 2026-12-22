@@ -87,6 +87,7 @@ import {
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
+import { underErasureLock } from "./rights-lock.ts";
 
 let database: TestDatabase;
 let runtime: pg.Pool;
@@ -618,6 +619,73 @@ describe("conversations on PostgreSQL (S83)", () => {
     expect((await read())?.messages).toEqual([]);
     expect(await open()).toBeUndefined();
     expect(await issueAssetLink(business, COMPANY, giulia, id)).toBeUndefined();
+  });
+
+  it("exports and erases historical attachments only for a sole subject", async () => {
+    const { personRights } = await import("../../src/index.ts");
+    const create = (name: string) =>
+      createContact(business, COMPANY, owner, { kind: "person", siteId: milanoSiteId, name });
+    const sole = await create("Single");
+    const shared = await create("Thread");
+    const other = await create("Other");
+    const session = await openImportSession(business, COMPANY, owner, {
+      source: "mail_rights",
+      adapterKind: "conversations",
+      batchKey: "batch",
+    });
+    const bytes = Buffer.from("%PDF-1.4 archive");
+    for (const [contactId, subject] of [
+      [sole, sole],
+      [shared, other],
+    ] as const) {
+      const row = await importConversation(business, COMPANY, owner, session, {
+        sourceTable: "mail",
+        sourceKey: contactId,
+        channelKind: "email",
+        lineKey: "default",
+        direction: "inbound",
+        contactId,
+        body: "",
+        sentAt: "2024-01-01T10:00:00Z",
+        attachments: [
+          {
+            sourceTable: "files",
+            sourceKey: subject,
+            displayName: "original.pdf",
+            authorId: owner.id,
+            createdAt: "2024-01-01T10:00:00Z",
+            subjects: [subject],
+            purpose: "operational",
+            bytes,
+            sha256: createHash("sha256").update(bytes).digest("hex"),
+          },
+        ],
+      });
+      expect(row.outcome).toBe("applied");
+    }
+    await closeImportSession(business, COMPANY, owner, session, "completed");
+    const request = (id: string, op: "export" | "erase") =>
+      personRights(business, COMPANY, owner, id, op);
+    expect(await request(sole, "export")).toMatchObject({
+      review: false,
+      data: { originals: [{ bytes: bytes.toString("base64") }] },
+    });
+    expect(await request(sole, "erase")).toEqual({ review: false });
+    expect(
+      (
+        await admin.query(
+          `select from weft.conversation_attachments a join weft.conversation_messages m on m.id=a.message_id join weft.conversation_threads t on t.id=m.thread_id where t.contact_id=$1`,
+          [sole],
+        )
+      ).rowCount,
+    ).toBe(0);
+    for (const subject of [shared, other]) {
+      expect(await request(subject, "export")).toMatchObject({
+        review: true,
+        data: { originals: [] },
+      });
+      expect(await request(subject, "erase")).toEqual({ review: true });
+    }
   });
 
   it("resolves restricted history, reviews and replies across a merge and undo", async () => {
@@ -1397,6 +1465,26 @@ describe("conversations on PostgreSQL (S83)", () => {
         intentId: randomUUID(),
       });
     const id = await enroll();
+    await admin.query(
+      `with attachment as (
+      insert into weft.files(company_id,contact_id,sha256,byte_size,media_type,display_name,added_by,published_at)
+      values($1,$2,decode(repeat('ab',32),'hex'),20,'application/pdf','sample.pdf',$3,now()) returning id)
+      update weft.conversation_messages set attachment_file_id=(select id from attachment) where thread_id=$4`,
+      [COMPANY, contactId, owner.id, threadId],
+    );
+    const exported = await asViewer(
+      business,
+      COMPANY,
+      owner,
+      async (c) =>
+        (await c.query("select weft.person_request($1,'export') as result", [contactId])).rows[0]
+          .result,
+    );
+    expect(exported).toMatchObject({
+      sequences: [{ name: definition.name }],
+      messages: [{ body: "Incoming" }],
+      files: [{ name: "sample.pdf" }],
+    });
     const automatic = {
       ...definition,
       slug: "owner_site_auto",
@@ -2722,6 +2810,7 @@ describe("conversations on PostgreSQL (S83)", () => {
           [COMPANY, evidence],
         )
       ).rows[0].id;
+      await admin.query("select set_config('weft.company_id',$1,false)", [COMPANY]);
       const record = (
         await admin.query(
           "insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value) values($1,$2,'test.state','one','state',$3) returning id",
@@ -2732,6 +2821,7 @@ describe("conversations on PostgreSQL (S83)", () => {
         "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'plugin',$2,$3,'email','uncertain',true)",
         [COMPANY, record, cid],
       );
+      await admin.query("reset weft.company_id");
       const probe = (id: string) =>
         sendConversationReply(business, COMPANY, giulia, {
           threadId: id,
@@ -2936,12 +3026,159 @@ describe("conversations on PostgreSQL (S83)", () => {
         }),
       ).rejects.toThrow();
       expect(transport).toHaveBeenCalledTimes(1);
+      const { personRights } = await import("../../src/rights.ts");
+      await configureMailbox(scope, { ...config, operator: owner.id });
+      const peer = "erase@example.test";
+      const subject = await createContact(business, COMPANY, owner, {
+        kind: "person",
+        siteId: milanoSiteId,
+        name: "Mail",
+        email: peer,
+      });
+      const inbound = { ...mail, from: peer, messageId: "<erase@example.test>" };
+      await underErasureLock(
+        admin,
+        COMPANY,
+        subject,
+        () => receive(inbound),
+        async () => {
+          expect(
+            (
+              await admin.query(
+                "select id from weft.plugins where plugin_id='com.weft.email' for update nowait",
+              )
+            ).rowCount,
+          ).toBe(1);
+        },
+      );
+      const thread = (await listConversationThreads(business, COMPANY, owner)).rows.find((t) =>
+        t.lineKey.startsWith("mail_"),
+      )!;
+      await linkMail(scope, thread.id, subject);
+      const replyToPeer = () =>
+        sendConversationReply(business, COMPANY, owner, {
+          threadId: thread.id,
+          clientKey: randomUUID(),
+          body: "Receipt",
+          mailAttachment: mail.attachment,
+          transport,
+        });
+      await replyToPeer();
+      await opposeMail(scope, peer);
+      const exported = await personRights(business, COMPANY, owner, subject, "export");
+      expect(exported).toMatchObject({
+        data: {
+          mailOppositions: [peer],
+          messages: expect.arrayContaining([
+            expect.objectContaining({ attachment: mail.attachment }),
+          ]),
+        },
+      });
+      expect(await personRights(business, COMPANY, owner, subject, "erase")).toEqual({
+        review: false,
+      });
+      expect(
+        (
+          await admin.query(
+            "select from weft.conversation_messages where thread_id=$1 and (mail_attachment is not null or mail_parent is not null or body<>'—')",
+            [thread.id],
+          )
+        ).rowCount,
+      ).toBe(0);
+      expect(
+        (
+          await admin.query(
+            "select from weft.mail_oppositions where company_id=$1 and address=weft.mail_suppression_key($1,$2) and octet_length(address)=32",
+            [COMPANY, peer],
+          )
+        ).rowCount,
+      ).toBe(1);
+      await receive({ ...inbound, messageId: "<again@example.test>" });
+      const again = (await listConversationThreads(business, COMPANY, owner)).rows.find((t) =>
+        t.lineKey.startsWith("mail_"),
+      )!;
+      await expect(
+        sendConversationReply(business, COMPANY, owner, {
+          threadId: again.id,
+          clientKey: randomUUID(),
+          body: "Blocked",
+          transport,
+        }),
+      ).rejects.toThrow();
       expect(await receive({ ...mail, from: "broken\rheader", messageId: undefined })).toBe(true);
       expect(await mailStatus(scope)).toBe(1);
     } finally {
       vi.unstubAllEnvs();
     }
   }, 30000);
+
+  it("locks the team before plugin cleanup cascades through an active appointment", async () => {
+    const jobs = database.pool(JOBS_ROLE);
+    await installOfficialPlugin(business, COMPANY, owner, AFTER_SALES);
+    const contactId = await createContact(business, COMPANY, giulia, {
+      kind: "person",
+      name: "Cleanup",
+      siteId: milanoSiteId,
+      source: "website",
+    });
+    await saveConversationSequence(business, COMPANY, owner, {
+      slug: "cleanup_appt",
+      name: "Cleanup",
+      triggerKind: "before_appointment",
+      channelKind: "simulated",
+      lineKey: "sales",
+      steps: [{ delayMinutes: -60, body: "Appointment" }],
+    });
+    const id = await changeAfterSales(business, COMPANY, giulia, {
+      op: "create",
+      kind: "ticket",
+      contact: contactId,
+      detail: "Visit",
+    });
+    await changeAfterSales(business, COMPANY, giulia, {
+      op: "assign",
+      id: id!,
+      version: 1,
+      assignee: giulia.id,
+    });
+    await changeAfterSales(business, COMPANY, giulia, {
+      op: "schedule",
+      id: id!,
+      version: 2,
+      local: "2054-12-29T10:00",
+    });
+    expect(await changePlugin(business, COMPANY, owner, "uninstall", AFTER_SALES)).toMatchObject({
+      answer: "uninstalled",
+    });
+    const plugin = (
+      await admin.query(
+        "update weft.plugins set retain_until=now()-interval '1 day' where company_id=$1 and plugin_id=$2 returning id",
+        [COMPANY, AFTER_SALES],
+      )
+    ).rows[0].id;
+    const swept = await underErasureLock(
+      admin,
+      COMPANY,
+      contactId,
+      () => withCompany(jobs, COMPANY, (c) => c.query("select weft.sweep_plugins() n")),
+      async () => {
+        expect(
+          (await admin.query("select id from weft.plugins where id=$1 for update nowait", [plugin]))
+            .rowCount,
+        ).toBe(1);
+        expect(
+          (
+            await admin.query(
+              "select id from weft.conversation_sequence_enrollments where after_sales_id=$1 and state='active' for update nowait",
+              [id],
+            )
+          ).rowCount,
+        ).toBeGreaterThan(0);
+      },
+    );
+    expect(swept.rows[0].n).toBeGreaterThan(0);
+    expect((await admin.query("select from weft.after_sales where id=$1", [id])).rowCount).toBe(0);
+  });
 
   it("suspends channel consumers and rejects admission without the provider", async () => {
     const card = {

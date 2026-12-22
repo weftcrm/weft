@@ -2002,6 +2002,32 @@ const CORE = createActionRegistry([
       },
     }),
   ),
+  ...["held", "exported", "erased"].map(
+    (event) =>
+      ({
+        id: `core.contact.data_${event}`,
+        version: 1,
+        target: "contact",
+        allow: { system: [], grant: { resource: "contact", operation: "read", fields: ["name"] } },
+        undo: { kind: "none", reason: "Personal data requests have no inverse." },
+        async run() {
+          throw new Error("Use the rights service");
+        },
+      }) as const,
+  ),
+  ...["linked", "downloaded", "revoked"].map(
+    (event) =>
+      ({
+        id: `core.asset.${event}`,
+        version: 1,
+        target: "contact",
+        allow: { system: [], grant: { resource: "contact", operation: "read", fields: ["files"] } },
+        undo: { kind: "none", reason: "Original access is recorded by the file service." },
+        async run() {
+          throw new Error("Use the file service");
+        },
+      }) as const,
+  ),
   {
     id: "core.asset.import_limit_set",
     version: 1,

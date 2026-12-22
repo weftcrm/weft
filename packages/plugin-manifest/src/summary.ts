@@ -436,6 +436,15 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
   }
   if (manifest.data.consentEvidence) {
     const purposes = joinList(manifest.data.consentEvidence.purposes.map(declared), lang);
+    const health = manifest.data.consentEvidence.healthPurposes;
+    if (health?.length) {
+      const names = joinList(health.map(declared), lang);
+      sentences.push(
+        lang === "it"
+          ? `La revoca cancella i dati sanitari per ${names}.`
+          : `Withdrawal erases health data for ${names}.`,
+      );
+    }
     sentences.push(
       lang === "it"
         ? `Associa prove di consenso ai file riservati per ${purposes}.`

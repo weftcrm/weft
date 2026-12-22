@@ -145,6 +145,7 @@ export interface PluginManifest {
       readonly proof: string;
       readonly state: string;
       readonly purposes: readonly string[];
+      readonly healthPurposes?: readonly string[];
       readonly fields: {
         readonly purpose: string;
         readonly proofRef: string;
@@ -353,6 +354,7 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
     const { purpose, proofRef, revoked, revokedAt } = evidence.fields;
     if (
       !adds.companyRecordTypes?.includes(evidence.proof) ||
+      evidence.healthPurposes?.some((purpose) => !evidence.purposes.includes(purpose)) ||
       evidence.state === evidence.proof ||
       companySchemas?.[evidence.state]?.immutable === true ||
       purpose === proofRef ||

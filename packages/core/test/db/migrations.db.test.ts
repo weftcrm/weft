@@ -113,6 +113,7 @@ const SHIPPED = [
   "0104_ai_provider_consent",
   "0105_connector_responses",
   "0106_google_calendar",
+  "0107_person_rights",
 ];
 
 const databases: TestDatabase[] = [];
@@ -202,6 +203,22 @@ describe("migration runner", () => {
       },
       { current_step: 2, state: "active", actor_name: null, reason: null },
     ]);
+  });
+
+  it("keeps existing mail suppressions as company-scoped digests on upgrade", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const admin = await database.connect("admin");
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped, 104);
+    await admin.query(`with tenant as (insert into weft.companies(name) values ('Example') returning id)
+      insert into weft.mail_oppositions(company_id,address) select id,'stop@example.test' from tenant`);
+    await migrate(migrator, shipped);
+    const result = await admin.query(`select octet_length(address) as size,
+      address=weft.mail_suppression_key(company_id,'stop@example.test') as matches,
+      address=weft.mail_suppression_key(gen_random_uuid(),'stop@example.test') as cross_company
+      from weft.mail_oppositions`);
+    expect(result.rows).toEqual([{ size: 32, matches: true, cross_company: false }]);
   });
 
   it("applies the shipped migrations in order as weft_migrator, which owns every table", async () => {

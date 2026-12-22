@@ -302,6 +302,7 @@ describe("row-level security", () => {
       "outbox",
       "payment_events",
       "person_appearance",
+      "person_rights",
       "pings",
       "plugin_company_records",
       "plugin_contexts",

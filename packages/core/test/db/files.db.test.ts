@@ -4,6 +4,7 @@
 // their own databases: one database holds one company. The file root is a
 // temporary directory. One retention test sets WEFT_FILE_ROOT only inside
 // try/finally, and restores the previous value.
+
 import { createHash, randomUUID } from "node:crypto";
 import {
   mkdir,
@@ -67,6 +68,7 @@ import {
   withCompany,
 } from "../../src/index.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { underErasureLock } from "./rights-lock.ts";
 
 const company = randomUUID();
 const passwordHash = async () => "hash-of-a-fixture-password";
@@ -1597,4 +1599,85 @@ it("retention backs off a broken object and removes healthy bytes in the same pa
   );
   expect(queue.rows).toEqual([{ sha256: broken.file.sha256, delayed: true }]);
   await expect(sweepStoredFiles(shop.jobs, shop.id, root)).resolves.toBeUndefined();
+});
+
+it("takes the team lock before pruning, reaping or abandoning files", async () => {
+  const shop = await openCompany("sweep@example.test", "Sweep");
+  const holder = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Holder");
+  const made = await pdf("removed.pdf");
+  const file = await attach(shop.id, shop.owner, holder, made.file, shop.business);
+  const link = await createContactFileCapability(shop.business, shop.id, shop.owner, holder, file);
+  await removeContactFile(shop.business, shop.id, shop.owner, holder, file);
+  await shop.admin.query(
+    "update weft.files set retain_until=removed_at+interval '1 microsecond' where id=$1",
+    [file],
+  );
+  const draft = await stageUnpublished(shop, shop.owner, holder, (await pdf("draft.pdf")).file);
+  const job = (sql: string, params: string[] = []) =>
+    underErasureLock(
+      shop.admin,
+      shop.id,
+      holder,
+      () => withCompany(shop.jobs, shop.id, (c) => c.query(sql, params)),
+      async () => {
+        expect(
+          (
+            await shop.admin.query("select id from weft.files where id=$1 for update nowait", [
+              draft,
+            ])
+          ).rowCount,
+        ).toBe(1);
+        expect(
+          (
+            await shop.admin.query(
+              "select id from weft.file_capabilities where id=$1 for update nowait",
+              [link.capabilityId],
+            )
+          ).rowCount,
+        ).toBe(1);
+        expect(
+          (
+            await shop.admin.query("select id from weft.files where id=$1 for update nowait", [
+              file,
+            ])
+          ).rowCount,
+        ).toBe(1);
+      },
+    );
+  await job("select weft.file_prune_uploads(10)");
+  await job("select weft.file_prune_capabilities(10)");
+  await job("select weft.file_publish_hold($1)", [draft]);
+  expect((await job("select weft.file_reap(10)")).rowCount).toBe(1);
+  await underErasureLock(
+    shop.admin,
+    shop.id,
+    holder,
+    () => withCompany(shop.jobs, shop.id, (c) => c.query("select weft.file_abandon($1)", [draft])),
+    async () => {
+      expect(
+        (await shop.admin.query("select id from weft.files where id=$1 for update nowait", [draft]))
+          .rowCount,
+      ).toBe(1);
+    },
+  );
+  expect(await fileCount(shop.id, shop.admin)).toBe(0);
+  const ready = await pdf("ready.pdf");
+  const staged = await stageUnpublished(shop, shop.owner, holder, ready.file);
+  await placeObject(shop.id, ready.body, ready.file.sha256);
+  await underErasureLock(
+    shop.admin,
+    shop.id,
+    holder,
+    () => withCompany(shop.jobs, shop.id, (c) => c.query("select weft.file_publish($1)", [staged])),
+    async () => {
+      expect(
+        (
+          await shop.admin.query("select id from weft.files where id=$1 for update nowait", [
+            staged,
+          ])
+        ).rowCount,
+      ).toBe(1);
+    },
+  );
+  expect(await liveCount(shop.id, shop.admin)).toBe(1);
 });

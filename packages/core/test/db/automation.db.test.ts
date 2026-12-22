@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { randomUUID } from "node:crypto";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { expect, it, vi } from "vitest";
@@ -27,6 +28,7 @@ import {
   withCompany,
 } from "../../src/index.ts";
 import { createTestDatabase, openFullSession } from "../../src/testing.ts";
+import { underErasureLock } from "./rights-lock.ts";
 
 async function setup() {
   const db = await createTestDatabase();
@@ -397,6 +399,27 @@ it("waits for the owner to resume after storage recovers", { timeout: 30000 }, a
     await due(rule);
     expect(await runAutomation(jobs, company)).toBe("saved");
     expect(await count()).toBe(1);
+  } finally {
+    await db.drop();
+  }
+});
+
+it("locks the team before a contact on automation creation and resumption", {
+  timeout: 30000,
+}, async () => {
+  const { db, business, company, owner, admin, contactId, definition, read, assign } =
+    await setup();
+  try {
+    const id = await underErasureLock(admin, company, contactId, () =>
+      changeAutomation(business, company, owner, { op: "create", definition }),
+    );
+    if (!id) throw new Error("Missing automation");
+    await changeAutomation(business, company, owner, {
+      op: "pause",
+      id,
+      revision: (await read(id)).revision,
+    });
+    expect(await underErasureLock(admin, company, contactId, () => assign(id, owner.id))).toBe(id);
   } finally {
     await db.drop();
   }

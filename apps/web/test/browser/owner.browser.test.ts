@@ -5289,6 +5289,18 @@ test("reconnects a personal calendar and displays an external move once", async 
     await page.setViewportSize({ width: 390, height: 844 });
     await connect();
     await expect(page.locator("#calendar")).toContainText("15:15");
+    await page.goto(`/contacts/${contact}`);
+    await page.getByText("Dati personali", { exact: true }).tap();
+    const warning =
+      /Google Calendar secondo l’ultima sincronizzazione: 1\. Weft non le cancella\. Eliminale manualmente/;
+    const confirm = page.getByLabel("Confermo la cancellazione irreversibile", { exact: false });
+    await expect(confirm.locator("xpath=ancestor::form")).toContainText(warning);
+    await confirm.check();
+    await page.getByRole("button", { name: "Cancella i dati personali" }).press("Enter");
+    await expect(
+      page.getByRole("status").filter({ hasText: "Dati personali cancellati." }),
+    ).toContainText(warning);
+    expect(remote.has(key)).toBe(true);
     await setPersonSites(business, companyId, actor, id, sites);
   } finally {
     for (const [i, key] of ["WEFT_CALENDAR_CLIENT_ID", "WEFT_CALENDAR_CLIENT_SECRET"].entries()) {
@@ -8571,4 +8583,42 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
     }
   }
   if (!bodyFailed && cleanupError) throw cleanupError;
+});
+
+test("exports the assigned person in one click and confirms erasure", async ({
+  browser,
+  baseURL,
+}) => {
+  const context = await ownerContext(browser, baseURL, true);
+  try {
+    const page = await context.newPage();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Rights Example");
+    await page.getByLabel("Sede").selectOption({ label: "Milano" });
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+    // The sealed run shares the owner's duplicate-check budget. Only
+    // acknowledge the rate limit, never an actual matching person.
+    const rights = page.getByText("Dati personali", { exact: true });
+    const limit = page
+      .getByTestId("duplicate-warning")
+      .filter({ hasText: "Troppi controlli dei doppioni" });
+    await expect(rights.or(limit)).toBeVisible();
+    if (await limit.isVisible()) await page.getByRole("button", { name: "Crea comunque" }).click();
+    await rights.tap();
+    await expect(page.getByText(/Copie degli appuntamenti ancora/)).toHaveCount(0);
+    const downloaded = page.waitForEvent("download");
+    await page.getByRole("link", { name: "Esporta i dati personali" }).tap();
+    const file = await downloaded;
+    expect(JSON.parse(await readFile(await file.path(), "utf8")).data.contact.name).toBe(
+      "Rights Example",
+    );
+    await page.setViewportSize({ width: 1440, height: 940 });
+    await page.getByLabel("Confermo la cancellazione irreversibile", { exact: false }).check();
+    await page.getByRole("button", { name: "Cancella i dati personali" }).press("Enter");
+    await expect(page.getByText("Dati personali cancellati.")).toBeVisible();
+  } finally {
+    await context.close();
+  }
 });
