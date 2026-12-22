@@ -225,7 +225,10 @@ async function startPluginRunner(
           manifest?: {
             data?: {
               adds?: { companyRecordTypes?: readonly string[] };
-              companySchemas?: Record<string, { immutable?: boolean; scope?: "company" }>;
+              companySchemas?: Record<
+                string,
+                { immutable?: boolean; scope?: "company"; access?: "owner" }
+              >;
               grants?: readonly { resource: string; op: string; fields?: readonly string[] }[];
             };
             actions?: readonly { calls?: readonly string[] }[];

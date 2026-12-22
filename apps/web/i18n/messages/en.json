@@ -1446,6 +1446,7 @@
   "settings.plugins.answer.restored": "Plugin and retained data restored.",
   "settings.plugins.answer.unchanged": "The plugin was already in the requested state.",
   "settings.plugins.answer.publisher_mismatch": "This plugin ID belongs to another publisher. Use the original publisher’s manifest.",
+  "settings.plugins.answer.restore_would_widen_access": "The previous version would remove owner-only access. The current version stays installed. Ask the publisher for a new version that keeps owner-only access.",
   "settings.plugins.answer.version_not_newer": "Choose a newer version to update this plugin.",
   "settings.plugins.answer.install_conflict": "A different manifest is installed for this plugin. Use the installed manifest to enable it.",
   "settings.plugins.answer.invalid_transition": "This plugin’s current state does not allow that change.",

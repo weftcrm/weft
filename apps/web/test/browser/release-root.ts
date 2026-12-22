@@ -74,6 +74,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0098_ai_budget.sql",
   "packages/core/migrations/0099_conversation_attachments.sql",
   "packages/core/migrations/0100_model_viewer_assets.sql",
+  "packages/core/migrations/0101_company_record_access.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",

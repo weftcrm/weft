@@ -2,6 +2,10 @@
 
 As of 2026-12-16, the public install pages name the upgrade span through S47. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
+## Owner-only company records
+
+[Migration 0101](../packages/core/migrations/0101_company_record_access.sql) lets a company-scoped plugin type add `access: "owner"`. Active owners use web sessions and the existing owner import flow. The database checks each resource on mixed cards and protects retained rows across upgrades, rollback and reinstall. Refresh the runner report. See [records without subjects](../docs/site/content/docs/developers/plugins.mdx#records-without-subjects).
+
 ## Archived message attachments
 
 Apply [0099_conversation_attachments](../packages/core/migrations/0099_conversation_attachments.sql) and refresh the Linux barrier report. The [trusted importer](../docs/site/content/docs/self-hosting/historical-import.mdx#conversations) accepts ordered private originals, including messages with only files. Message, files and receipts commit together. The inbox and outstanding download links check the thread, message and each original on every access. Plugin runtime permissions stay unchanged.

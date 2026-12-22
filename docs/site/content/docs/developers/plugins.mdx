@@ -574,6 +574,10 @@ const first = await client.listRecords({ resource, fields: ["record_key", "versi
 
 Pass a non-null `nextCursor` as `cursor` on the next call. Pages can end early at the response byte limit. Use `readRecord` for one key and supply `expectedVersion` for updates. The same `immutable` rule applies. Writes record the acting user, installation, record ID and version without the content.
 
+From `0101_company_record_access`, use `"companySchemas": { "sync.cursor": { "scope": "company", "access": "owner" } }` for a type reserved to active company owners. Keep the corresponding field grants. The database checks the web session on each operation, including calls from plugin code. Historical import requires the owner’s authenticated import session. Omitting `access` keeps the standard company rules. Other values and subject-bound types with `access` are invalid.
+
+Adding `"access": "owner"` also restricts existing rows. You cannot restore a previous package that lacks this restriction. The current version stays installed and `restorePlugin` returns `restore_would_widen_access`. To bring back earlier behavior, publish a newer version that keeps `"access": "owner"` on the type. Reinstalling cannot remove the restriction from retained data. Refresh the runner report after applying the migration.
+
 Omit subject policies, contact fields, link grants, `visibility`, `publicFields` and consent bindings. Upgrades cannot change a type's scope. Use the historical import source key for replay. Interactive writes take no idempotency key. No new MCP tools are available.
 
 ## Consent evidence
@@ -609,7 +613,7 @@ Binding pins both versions without editing either record. The first binding fixe
 
 ## Signed upgrades and record bindings
 
-Weft checks `engines.weft` against the plugin contract version `0.1.0` on installation, update and restoration. An upgrade requires a higher three-part version, the same plugin and publisher identity, a trusted signing key for that publisher, fresh company approval and explicit permission consent. Keep existing record types, granted record fields, line definitions, capabilities provided and versioned record bindings stable. Leave existing `data.companySchemas` entries and any existing `data.consentEvidence` declaration unchanged.
+Weft checks `engines.weft` against the plugin contract version `0.1.0` on installation, update and restoration. An upgrade requires a higher three-part version, the same plugin and publisher identity, a trusted signing key for that publisher, fresh company approval and explicit permission consent. Keep existing record types, granted record fields, line definitions, capabilities provided and versioned record bindings stable. Keep existing `data.companySchemas` entries unchanged except for adding `"access": "owner"` to company-scoped types. Preserve any existing `data.consentEvidence` declaration.
 
 A signed package can point `migrations.steps` at a UTF-8 JSON file containing 1–128 additions. Each resource must appear in `data.adds.recordTypes` and every field must appear in its grants. The card supplies the new declarations. Weft never executes migration scripts or rewrites old rows. Missing files, unknown operations and extra properties fail validation.
 

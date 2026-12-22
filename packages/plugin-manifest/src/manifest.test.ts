@@ -172,6 +172,9 @@ describe("checkManifest", () => {
         }),
       ).ok;
     expect(check()).toBe(true);
+    expect(check({ access: "owner" })).toBe(true);
+    expect(check({ access: "owner", scope: undefined })).toBe(false);
+    for (const access of [null, true, "all", "admin"]) expect(check({ access })).toBe(false);
     for (const visibility of ["any", "all"]) expect(check({ visibility })).toBe(false);
     expect(check({ publicFields: { contactId: "text" } })).toBe(false);
     expect(check({}, "link", ["subject"])).toBe(false);
