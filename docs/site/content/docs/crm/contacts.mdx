@@ -68,6 +68,8 @@ The header shows the available actions. **Call** (**C**) opens your phone app. *
 
 On a wide screen, **Upcoming** lists open work beside **Details** and **Relations**. Choose **Complete** on a task you can change. On a phone, upcoming work and the contact channels come first. Choose **Edit** beside **Details** or press **E** to update a phone number when you have permission.
 
+**Overview** also shows **Record assistant** under upcoming work. Expand it to look up a source, request a draft or log an undoable follow-up call. See [Record assistant](/docs/team/record-assistant).
+
 Use **Note**, **Call** or **Email** in the composer, then choose **save** or press **Ctrl Enter** or **⌘ Enter**. Logging a call or email adds a labelled note. It never dials a number or sends a message. The label counts towards the note limit. Filter the activity timeline by **All**, **Calls**, **Notes** or **Email**.
 
 Choose **Activities**, **Notes**, **Files**, **Relations**, **Deals** or **History** to work in that panel. **Deals** is shown when you can read deals. A count of **50+** on Activities or Relations means more entries are available on the next page. With a tab focused, use Left and Right to switch panels or Home and End to jump to the first or last tab. Use **More actions** to reach plugin views.
@@ -276,7 +278,9 @@ Give each outcome a stable lowercase code and English and Italian labels. Select
 
 An imported original opens through a signed-in download link. Even as an owner, you must belong to each contact’s site, be assigned to **every** contact on the original and have permission to read files at each site. A new link replaces the previous one. Links last at most seven days. Opening the page removes the token from the address bar, so use the original link again after refreshing.
 
-A missing, expired, revoked or inaccessible original returns the same “Not found” response. If the original requires consent, every contact must have [live consent evidence](/docs/developers/plugins#consent-evidence) bound to that original.
+A missing, expired, revoked or inaccessible original returns the same “Not found” response. If the original requires consent and is not a historical original, every contact must have [live consent evidence](/docs/developers/plugins#consent-evidence) bound to that original. A historical original can open when every contact has a live Yes or an open historical declaration for that purpose. A declared contact does not need bound proof.
+
+For a purpose that allows an internal historical declaration, the expanded consent question can show **Scarica originale** for each stored original. That download stays bound to the viewer who issued the link. A closed link, a merged subject or a pending personal-data rights request blocks the file. A later real decision takes effect without reimporting the original.
 
 Weft checks access before sending each 64 KiB chunk. Losing membership at any required site stops subsequent chunks. Revoking access, replacing the link or letting it expire also stops the download. Bytes already delivered cannot be recalled.
 
@@ -305,9 +309,11 @@ On an assigned contact, open the question for the purpose you need. Select who w
 - Choose **Mostra sul tablet e disconnettimi** to end your session before handing over the tablet. The request expires after 10 minutes. Five seconds after the answer, the screen clears without offering a review link.
 - Choose **Mostra QR** to display a QR code or **Crea collegamento** to create a personal link. The person can answer once on their own device within 24 hours. Keep the link private. A new request for the same purpose replaces the previous one. Choose **Revoca collegamento** to cancel a pending request.
 
-When proof is available, choose **Scarica la prova** near the top of the expanded question, just below the status. Weft verifies the JSON receipt against its SHA-256 checksum. To withdraw consent, the person can answer **No** on a fresh request. This revokes existing consent for that purpose.
+When proof is available, choose **Scarica la prova** near the top of the expanded question, just below the status. Weft verifies the JSON receipt against its SHA-256 checksum. A first refusal, or a refusal after only a historical declaration, shows **Consenso rifiutato**. A refusal or withdrawal after valid proof shows **Consenso revocato**. To withdraw consent, the person can answer **No** on a fresh request. This revokes existing consent for that purpose.
 
-For imported contacts, only an owner with two-step verification can [record a historical declaration](/docs/developers/plugins#one-touch-requests) with a reason. Weft audits the declaration. If the plugin opts in, the contact page shows the declaration for internal use only. It provides no proof or permission to share data. A new decision or withdrawal closes the declaration and preserves its history.
+For imported contacts, only an owner with two-step verification can [record a historical declaration](/docs/developers/plugins#one-touch-requests) with a reason. Weft audits the declaration. If the plugin opts in, the contact page shows the declaration for internal use only. It provides no proof or permission to share data. A new decision or withdrawal closes the declaration and preserves its history. After a declaration, the expanded question can offer **Scarica originale** for a stored historical original, as described under [Private originals](#private-originals).
+
+A pending personal-data rights request for the subject or any receipt responder hides the panel options and historical originals. It also blocks declarations and tickets.
 
 ## Personal data requests
 

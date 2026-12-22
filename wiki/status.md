@@ -2,6 +2,10 @@
 
 As of 2026-12-16, the public install pages name the upgrade span through S47. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
+## Internal history
+
+Deploy host and database changes together before applying [0114](../packages/core/migrations/0114_internal_history.sql), then refresh the runner barrier report. The first successful [historical declaration](../packages/core/src/consent.ts) seals one company roster `{ subjects, sha256 }` and returns the hex digest. Internal historical originals appear as **Scarica originale** under the consent question. Listing, preview and every 64 KiB chunk recheck access. A download stays bound to the issuing viewer. A closed link or a merged subject blocks the file. `core.asset.declared_read` is recorded only when at least one subject is still declared, without filenames. After a later Yes, a proof-only download logs the ordinary `asset_trace` download fact. A preview skips that fact. In a direct web records context, `client.consentStatus(purpose, subject?)` returns `yes`, `declared`, `no`, `revoked`, `renew` or `none`. A pending rights request for the subject or any receipt responder hides SDK status projections, historical originals and panel options, and blocks declarations and tickets. Parent, sole-parent and guardian questions may use one `{givenName}`. Answers include `choiceDate` in the company time zone. `eraseOnDecline` defaults to false; true is unsupported. The record assistant excludes historical originals.
+
 ## Record assistant
 
 Stop old processes before applying [0113](../packages/core/migrations/0113_record_assistant.sql) and refresh the Linux barrier report. Run the core record-assistant tests, MCP writes and the sealed contact browser scenario. With providers disabled, log and undo a call. Verify that changing a role invalidates pending suggestions. The [record assistant guide](../docs/site/content/docs/team/record-assistant.mdx) covers role access and expiry. The shared [question contract](../packages/core/src/ai/question.ts) accepts plain text only. Orbio and Surplus use their existing routes. Metered and personal adapters are simulated in tests. No new MCP tool.
@@ -22,7 +26,7 @@ Stop old processes before applying [0111](../packages/core/migrations/0111_knowl
 
 Apply [0109_consent_requests](../packages/core/migrations/0109_consent_requests.sql) and refresh the runner barrier report. On an assigned contact, [consent controls](../apps/web/app/contacts/[id]/consent.tsx) offer a signed-out tablet, QR code or single-use personal link. Operators can revoke pending links. Authorized viewers can download verified receipts.
 
-Only an owner can [declare historical consent](../packages/core/src/consent.ts) for an imported contact. The declaration is audited. With plugin opt-in, `client.hasInternalDeclaration(purpose)` reads a display flag for the current contact in a web records session. Assistants have no consent tools.
+Only an owner can [declare historical consent](../packages/core/src/consent.ts) for an imported contact. The first successful call seals `{ subjects, sha256 }` and returns the hex digest. The declaration is audited. With plugin opt-in, `client.hasInternalDeclaration(purpose)` reads a display flag and `client.consentStatus(purpose, subject?)` reads live status for a web records session. Assistants have no consent tools.
 
 Personal data requests cover pending requests, receipts, refusals and declaration history. Shared evidence requires review. A hold invalidates pending requests. Erasure removes personal receipts and their proof and state, redacts the declaration reason and keeps closed history and minimal refusal data.
 
