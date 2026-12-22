@@ -530,6 +530,14 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - The sealed [owner browser test](../apps/web/test/browser/owner.browser.test.ts) checks the unavailable Orbio notice on `/settings/ai/personal`, installs Orbio from **Settings → Plugins**, verifies the missing-key prompt on `/settings/ai` in Italian at 1440 px and in English at 390 px, and follows the `/settings/ai#orbio` link from `/settings/ai/personal`.
 - The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0104_ai_provider_consent.sql`.
 
+## Connector responses (0105_connector_responses)
+
+[Connector tests](../packages/core/test/connectors.test.ts) bound streamed replies even with a misleading length. [Asset tests](../packages/core/test/model-assets.test.ts) cross-check all seven formats and reject ambiguous bytes. The [plugin database suite](../packages/core/test/db/plugins.db.test.ts) checks delegation, concurrent claims, sender-only status, lost replies after commit, changed grants and stored MACs, invalid JSON and private file downloads. The [records runner](../packages/core/test/plugin-records-runner.test.ts) exercises `connectors.call` and `connectors.status`, denies late results after context loss and rejects a supplied origin.
+
+[Manifest tests](../packages/plugin-manifest/src/manifest.test.ts) restrict model blocks to contact tabs. The [geometry route](../apps/web/test/model-route.test.ts) returns 404 on integrity or view mismatch. The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) checks the newest selection, loads an older model and switches back.
+
+The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), plugin database, [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0105_connector_responses.sql`. The [migration suite](../packages/core/test/db/migrations.db.test.ts) tracks the new migration and the [relations suite](../packages/core/test/db/relations.db.test.ts) checks function privileges.
+
 ## Not covered here
 
 ChatGPT, Grok and Claude are not part of this file's automated commands. Claude is not verified. Device results belong in [push-acceptance.md](./push-acceptance.md) and stay blank until a phone is tested.
@@ -537,3 +545,9 @@ ChatGPT, Grok and Claude are not part of this file's automated commands. Claude 
 ## Conversation email
 
 Run the Email plugin tests for generated malformed headers and attachment round trips. The install check runs `apps/web/test/install/mail-edge.sh` through the shipped Caddy image and configuration. It checks the 1 MiB connector cap and the dedicated mail route at 2 MiB, 40 MiB and one byte over. The database test streams a 40 MiB signed request and requires process peak RSS growth below 360 MiB including the PostgreSQL driver. The Conversations database suite signs synthetic gateway events, removes site access, restores the mailbox, replays a delivery, checks the original reply parent, records a bounce twice and exercises an ambiguous send and an opposition. The suite also checks unverified senders, revocation on unlinked threads, text-free audit, failure counts, quarantine expiry and a 2 MiB original alongside a second file. The sealed owner browser scenario configures a reserved mailbox, receives two roots with identical senders and subjects, reconnects, replies to the older thread and verifies one-click revocation after reload. No external gateway or service mail credentials are needed.
+
+## Google Calendar (0106_google_calendar)
+
+[Plugin tests](../plugins/google-calendar/sync.test.ts) cover export fields, concurrent moves, cancellations, recurring events and cursor expiry. The [activities database suite](../packages/core/test/db/activities.db.test.ts) simulates Google responses to check consent, private imports and repeated sync after cancellation. It runs `EXPLAIN` and checks that `weft.activity_live` disappears from the plan after inlining.
+
+The database migration and plugin tests, barrier and private runner fixtures, and [browser release fixture](../apps/web/test/browser/release-root.ts) include `0106_google_calendar.sql`. The sealed [owner browser test](../apps/web/test/browser/owner.browser.test.ts) disconnects at 1440 × 900, checks Settings offline, then reconnects at 390 × 844 and checks the new time of a meeting moved externally. No Google credentials are needed.

@@ -89,6 +89,10 @@ As an owner, open **Settings**. Under **Connectors**, find the [connector declar
 2. To replace the token for the same origin, enter the new token and choose **Rotate token**. The previous credential reference stops working.
 3. Choose **Disconnect** to remove the stored credential. You can disconnect even if the plugin is disabled.
 
+If the plugin declares [bounded connector replies](/docs/developers/plugins#bounded-connector-replies), each action starts with delegation off. After connecting, choose **Delegate to assignees** next to the action name. To turn it off, choose **Revoke delegation to assignees** for that action. Rotating the token clears all delegations for the connector.
+
+Delegation does not replace consent or access checks. The sender, including an owner, must be assigned to every contact in the request and have access to each contact’s site and files.
+
 History records the operation and connector ID without the token or its credential reference.
 
 ## Manage inbound webhooks
@@ -179,6 +183,12 @@ Select **Conversations** in the menu to open the inbox at `/plugins/com.weft.con
 See [Conversations](/docs/crm/conversations) for channel filters, shared replies and message visibility.
 
 Once Conversations is enabled, go to **Settings → Plugins** and choose **Install conversation email** to add **Conversation email** (`com.weft.email`). See [Conversation email](/docs/crm/conversations#conversation-email) to configure a mailbox and delegate replies.
+
+## Google Calendar
+
+In **Settings → Plugins**, owners can choose **Install Google Calendar** to add the optional plugin (`com.weft.google-calendar`).
+Each person connects their own primary calendar. See [Google Calendar](/docs/crm/google-calendar) for setup, sharing options and how to review schedule changes.
+The plugin exposes no assistant tools.
 
 ## Orbio
 

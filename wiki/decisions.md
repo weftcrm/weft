@@ -1092,3 +1092,17 @@ Access tightens monotonically across upgrades, rollback and reinstall. [`additiv
 The workspace pins `undici@7.30.5` in [`pnpm-workspace.yaml`](../pnpm-workspace.yaml) (SHA-512 integrity in the lockfile) and temporarily accepts low-severity advisory [GHSA-848j-6mx2-7j84](https://github.com/advisories/GHSA-848j-6mx2-7j84) (`elliptic@6.6.1` via `@phala/dcap-qvl@0.6.5`) because no patched release is available and the verifier uses Elliptic only for public signature verification (browser branch `keyFromPublic` and `key.verify`; Node uses `crypto.createVerify`), never signing or handling Weft private keys.
 
 **Reason:** Separating installation, key custody and versioned transfer consent ensures no prompt is sent without explicit, revocable owner approval for the exact provider, model and terms, while keeping health data closed until live catalogue and attestation checks pass.
+
+## Connector responses and private model selection (0105_connector_responses)
+
+**2026-12-22.** [Migration 0105](../packages/core/migrations/0105_connector_responses.sql) and the [response dispatcher](../packages/core/src/connectors/responses.ts) bind each effect to its authorization snapshot with a server-keyed HMAC-SHA256. The host commits the claim before transport to prevent replay. It rechecks authorization before marking the effect sent and stores any private asset in the same transaction. Owners opt in to delegation per action. Credential rotation clears those grants. Connectors without declared responses keep boolean delivery.
+
+The host requires agreement between extension, MIME type and file signature or parsed geometry for GLB, OBJ, PLY, STL, PDF, PNG and JPEG. It rejects ambiguous files. When a block has no fixed asset, the [contact viewer](../apps/web/lib/model-assets.ts) offers matching private models newest first by original import timestamp or receipt time. The [geometry route](../apps/web/app/files/model/route.ts) repeats the plugin integrity and view checks. The [manifest](../packages/plugin-manifest/src/validate.ts) rejects model blocks in menu views.
+
+**Reason:** A reply can arrive after consent or access changes. Rechecking the original authorization prevents a stale reply from creating a readable file.
+
+## Personal Google Calendar synchronization (0106_google_calendar)
+
+**2026-12-22.** The [callback](../apps/web/app/api/calendar/callback/route.ts) requires a signed-in person and a consent cookie. The [core](../packages/core/src/calendar.ts) checks the person-bound ticket, state and expiry before exchanging the code. It seals the refresh token for that person and calendar account. The [plugin](../plugins/google-calendar/src/sync.ts) tracks linked appointments separately from private events. [Migration 0106](../packages/core/migrations/0106_google_calendar.sql) clears the credential, cursor and private events on disconnect but retains the links.
+
+**Reason:** Consent is personal. Keeping links separate lets the same account reconnect without creating duplicate appointments.
