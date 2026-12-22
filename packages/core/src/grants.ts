@@ -199,6 +199,7 @@ const WEB_PLUGINS = [
   "function weft.import_conversation_attachment(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb, p_bytes bytea): EXECUTE",
   "function weft.import_conversation_sequence(p_session uuid, p_token_hash bytea, p_batch_key text, p_source_table text, p_source_key text, p_row jsonb): EXECUTE",
   "function weft.automation_change(op text, definition jsonb, rule_id uuid, expected uuid, assignee uuid): EXECUTE",
+  "function weft.ai_account(p_provider text, p_key text, p_new text, p_disconnect boolean): EXECUTE",
   "function weft.ai_settings(): EXECUTE",
   "function weft.ai_configure(expected uuid, active boolean, cap integer, destination text, acknowledged boolean, provider text): EXECUTE",
   "function weft.automation_list(): EXECUTE",
@@ -269,6 +270,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
   [JOBS_ROLE]: [
     "function weft.mail_sweep(): EXECUTE",
     "function weft.ai_check(): EXECUTE",
+    "function weft.ai_cleanup(p_key text, p_done uuid): EXECUTE",
     "function weft.ai_reserve(request_id uuid, amount integer, destination text, health boolean, provider text): EXECUTE",
     "function weft.ai_settle(request_id uuid, cost integer): EXECUTE",
     "function weft.automation_run(): EXECUTE",

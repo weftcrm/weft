@@ -68,6 +68,7 @@
 
 import pg from "pg";
 import { checkAiBudget } from "./ai/budget.ts";
+import { cleanupPersonalAccounts } from "./ai/personal.ts";
 import { sweepStoredFiles } from "./files.ts";
 import { loadFixture } from "./fixture.ts";
 import { createPool } from "./index.ts";
@@ -283,6 +284,7 @@ async function main(command: string | undefined): Promise<void> {
           await sweepAssistants(pool, companyId);
           await checkAiBudget(pool, companyId);
           await sweepMail(pool, companyId);
+          await cleanupPersonalAccounts(pool, companyId);
           await sweepNotifications(pool, companyId);
         } catch (error) {
           const code = (error as { code?: unknown }).code;

@@ -109,6 +109,7 @@ const SHIPPED = [
   "0100_model_viewer_assets",
   "0101_company_record_access",
   "0102_conversation_mail",
+  "0103_personal_accounts",
 ];
 
 const databases: TestDatabase[] = [];

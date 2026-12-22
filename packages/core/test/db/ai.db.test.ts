@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { aiBudget, aiSettings, checkAiBudget, configureAi } from "../../src/ai/budget.ts";
+import {
+  cleanupPersonalAccounts,
+  type PersonalExecutor,
+  personalAccount,
+} from "../../src/ai/personal.ts";
 import {
   BUSINESS_ROLE,
   createOwner,
   createPerson,
+  deactivatePerson,
   issueInstallCode,
   JOBS_ROLE,
   type PersonActor,
+  personalProviders,
   RUNTIME_ROLE,
   readNotifications,
   readRoles,
@@ -54,6 +61,112 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         hash,
       ),
     );
+    vi.stubEnv("WEFT_VAULT_KEY", "bc".repeat(32));
+    try {
+      const directories = new Map<string, string>();
+      const executor: PersonalExecutor = {
+        loginOrigin: "https://example.test",
+        async run(request, signal) {
+          const { operation, directory, generation, limits } = request;
+          expect(request.version).toBe(1);
+          expect(signal.aborted).toBe(false);
+          expect(limits.memoryMiB).toBeGreaterThan(0);
+          if (operation === "connect") directories.set(directory, randomUUID());
+          if (operation === "disconnect") directories.delete(directory);
+          if (operation === "probe") {
+            if (!generation || generation !== directories.get(directory))
+              throw new Error("expired");
+            return { answer: "OK", generation, token: "synthetic" };
+          }
+          return {
+            state: directories.has(directory) ? "connected" : "available",
+            generation: directories.get(directory),
+          };
+        },
+      };
+      const scope = { business, companyId: company, actor: owner };
+      expect(await personalAccount(scope, "OpenAI", "status", {})).toEqual({
+        state: "unavailable",
+      });
+      for (const login of [
+        "https://other.example.test/login/1234567890123456",
+        "https://example.test/login/1234567890123456?token=synthetic",
+      ]) {
+        expect(
+          await personalAccount(scope, "OpenAI", "connect", {
+            official: { ...executor, run: async () => ({ login }) },
+          }),
+        ).toEqual({ state: "failed" });
+      }
+      for (const provider of personalProviders) {
+        const account = (
+          actor: PersonActor,
+          action: "status" | "connect" | "disconnect" | "probe",
+        ) =>
+          personalAccount({ business, companyId: company, actor }, provider, action, {
+            official: executor,
+          });
+        expect(await account(owner, "connect")).toEqual({ state: "connected" });
+        expect(await account(user, "status")).toEqual({ state: "available" });
+        expect(await account(user, "probe")).toEqual({ state: "failed" });
+        expect(await account({ ...user, id: owner.id }, "probe")).toEqual({ state: "failed" });
+        expect(await account(user, "connect")).toEqual({ state: "connected" });
+        expect(directories.size).toBe(2);
+        expect(await account(owner, "disconnect")).toEqual({ state: "available" });
+        expect(await account(owner, "probe")).toEqual({ state: "failed" });
+        expect(await account(user, "probe")).toEqual({
+          state: provider === "Claude" ? "verified" : "unavailable",
+        });
+        directories.clear();
+        expect(await account(user, "probe")).toEqual({
+          state: provider === "Claude" ? "failed" : "unavailable",
+        });
+      }
+      await cleanupPersonalAccounts(jobs, company, { official: executor });
+      const former = await actor(
+        await createPerson(
+          business,
+          company,
+          owner,
+          { name: "Leo", email: "former@example.test" },
+          hash,
+        ),
+      );
+      const formerScope = { business, companyId: company, actor: former };
+      for (const provider of personalProviders)
+        expect(
+          await personalAccount(formerScope, provider, "connect", { official: executor }),
+        ).toEqual({ state: "connected" });
+      await deactivatePerson(business, company, owner, former.id);
+      expect(await personalAccount(formerScope, "Claude", "probe", { official: executor })).toEqual(
+        { state: "failed" },
+      );
+      let failed = 0;
+      await cleanupPersonalAccounts(jobs, company, {
+        official: {
+          ...executor,
+          async run() {
+            failed++;
+            throw new Error("offline");
+          },
+        },
+      });
+      expect(failed).toBe(personalProviders.length);
+      expect(directories.size).toBe(personalProviders.length);
+      const admin = await db.connect("admin");
+      await admin.query("update weft.ai_accounts set retry_at=now() where retry_at is not null");
+      await cleanupPersonalAccounts(jobs, company, { official: executor });
+      expect(directories.size).toBe(0);
+      expect(await personalAccount(scope, "Claude", "connect", { official: executor })).toEqual({
+        state: "connected",
+      });
+      vi.stubEnv("WEFT_VAULT_KEY", "ab".repeat(32));
+      await cleanupPersonalAccounts(jobs, company, { official: executor });
+      expect(directories.size).toBe(0);
+      expect((await admin.query("select count(*)::int n from weft.ai_accounts")).rows[0].n).toBe(0);
+    } finally {
+      vi.unstubAllEnvs();
+    }
     const second = await actor(
       await createPerson(
         business,
@@ -188,6 +301,79 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
     expect(await budget.reserve(randomUUID(), 12, "US", false, "example-us")).toBe(true);
     await checkAiBudget(jobs, company);
     expect(await bell(owner)).toHaveLength(3);
+  } finally {
+    await db.drop();
+  }
+}, 30000);
+
+it("queues erasure before the next worker tick when a user or company disappears", async () => {
+  const db = await createTestDatabase();
+  try {
+    const admin = await db.connect("admin"),
+      company = randomUUID(),
+      person = randomUUID();
+    // Seed a bare tenant without the unrelated default roles, stages and grants.
+    await admin.query("begin");
+    await admin.query("set local session_replication_role=replica");
+    await admin.query("insert into weft.companies(id,name) values($1,'Retired')", [company]);
+    await admin.query("commit");
+    await admin.query(
+      "insert into weft_auth.users(id,name,email,created_at,updated_at) values($1,'Test','removed@example.test',now(),now())",
+      [person],
+    );
+    await admin.query(
+      "insert into weft.ai_accounts(company_id,person,provider,key_id,directory) values($1,$2,'Claude',repeat('a',32),repeat('a',64)),($1,$3,'Grok',repeat('b',32),repeat('b',64))",
+      [company, person, randomUUID()],
+    );
+    const queued = async () =>
+      (await admin.query("select count(*)::int n from weft.ai_accounts where retry_at is not null"))
+        .rows[0].n;
+    await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+    await admin.query("delete from weft_auth.users where id=$1", [person]);
+    expect(await queued()).toBe(1);
+    await admin.query("delete from weft.companies where id=$1", [company]);
+    expect(await queued()).toBe(2);
+    await cleanupPersonalAccounts(db.pool(JOBS_ROLE), company, {
+      official: { loginOrigin: "https://example.test", run: async () => ({ state: "available" }) },
+    });
+    expect(await queued()).toBe(0);
+  } finally {
+    await db.drop();
+  }
+}, 30000);
+
+it("leases and acknowledges only the current company's queued personal directories", async () => {
+  const db = await createTestDatabase();
+  try {
+    const admin = await db.connect("admin"),
+      jobs = db.pool(JOBS_ROLE);
+    const a = randomUUID(),
+      b = randomUUID(),
+      person = randomUUID();
+    // The queue outlives tenant deletion. Two retired tenants can share a worker.
+    const { rows } = await admin.query(
+      "insert into weft.ai_accounts(company_id,person,provider,key_id,directory,retry_at) values($1,$3,'Claude',repeat('a',32),repeat('a',64),now()),($2,$3,'Claude',repeat('b',32),repeat('b',64),now()) returning company_id,id",
+      [a, b, person],
+    );
+    const other = rows.find((row) => row.company_id === b).id;
+    await withCompany(jobs, a, (client) =>
+      client.query("select * from weft.ai_cleanup(null,$1)", [other]),
+    );
+    const sent: string[] = [];
+    const official: PersonalExecutor = {
+      loginOrigin: "https://example.test",
+      async run(request) {
+        sent.push(request.directory);
+        return { state: "available" };
+      },
+    };
+    await cleanupPersonalAccounts(jobs, a, { official });
+    expect(sent).toEqual(["a".repeat(64)]);
+    expect(
+      (await admin.query("select id,company_id,retry_at<=now() as due from weft.ai_accounts")).rows,
+    ).toEqual([{ id: other, company_id: b, due: true }]);
+    await cleanupPersonalAccounts(jobs, b, { official });
+    expect(sent).toEqual(["a".repeat(64), "b".repeat(64)]);
   } finally {
     await db.drop();
   }

@@ -1,0 +1,57 @@
+---
+title: Personal AI subscriptions
+description: Check availability, connect your own account, test the connection and disconnect.
+---
+
+# Personal AI subscriptions
+
+Open **Settings** and choose **Personal AI subscriptions**. Every signed-in team member with a full session sees Claude, Gemini, ChatGPT and Grok. Each person connects their own account. The owner cannot use another person's subscription.
+
+Select **Connect** and complete sign-in with the provider when prompted. **Test connection** sends only a fixed request for the word OK. It sends no records and displays only the outcome. **Disconnect** ends the connection. An expired or revoked session must be connected again. This check uses no Weft credits, even with a zero limit. It adds no category restriction and grants no record, site or tool access.
+
+**Unavailable on this installation** means that the required service is missing or unavailable. Weft never switches to another provider or payment method. You can continue using Weft without AI.
+
+## Other ways to use AI
+
+**Your API key** describes direct billing by the provider. Owners with available connectors can open the connector vault. **Additional providers** links to Orbio and Surplus only when the corresponding Weft plugin menu is available to the current person. Installing a plugin and accepting its terms are separate from connecting a subscription.
+
+## Installation contract
+
+Hosted and self-hosted web installations start with an empty executor configuration. Set `WEFT_AI_EXECUTOR_URL` and `WEFT_AI_EXECUTOR_KEY` only for a trusted isolated executor. Provisioning it is a separate deployment step. Apply migration `0103_personal_accounts`. Supply the same executor settings and `WEFT_VAULT_KEY` to the web and work processes. A dedicated HMAC key and a new random value per connection produce opaque directory names. The database retains the directory name and key identifier, never the login credentials.
+
+Disconnect, deactivation, removal and company deletion queue erasure in the same transaction. The worker also detects rotated keys and missing principals. It leases up to eight entries and retries unacknowledged erasures after one minute. Keep the worker running for the company until the queue drains, including during decommissioning. The executor must independently purge inactive sessions after 30 days by default, configurable at installation. Status polling must not extend activity.
+
+The shared registry in `packages/core/src/ai/programs.ts` defines each provider ID, program and local and remote login, status, logout and headless request arguments. The executor resolves those IDs locally. It must reject unknown IDs and never accept executable paths or commands from a request. Use the original programs with their own sign-in flows. Cloud logins may use documented remote sign-in modes, such as Grok device authentication. The settings page never sees credentials.
+
+The endpoint accepts an authenticated JSON POST with a bearer service key over HTTPS (HTTP only on IPv4 loopback for local tests). The request carries `version` (1), `provider` (Claude, Gemini, OpenAI or Grok), an opaque `directory` bound to company, person and provider, `operation` and `limits`. The service must enforce 30 seconds, 1024 MiB memory, 32 processes and 512 MiB disk per invocation. Use a private session directory and isolated keyring per identity. For every invocation enforce these requirements independently of program flags.
+
+- Disable all built-in tools, web search, MCP servers, hooks, plugins, skills and memory. Refuse execution when isolation cannot be guaranteed.
+- Start in a fresh empty working directory separate from the credential profile. Restrict filesystem access to the minimum needed by the original runtime. Keep host files and credentials inaccessible to the model.
+- Restrict outbound traffic to approved provider destinations. Deny all other destinations at the network boundary.
+- Pipe the complete question through stdin. Use only static registry arguments. Cap output at 65,536 bytes, including stderr, and terminate the invocation on overflow.
+
+The official program owns login. Encrypt the session storage at rest without extracting tokens. Never return credentials or include them in logs, audit or exports.
+
+- `status` must not create directories. It returns a state of `available`, `unavailable` or `connected`. Connected sessions include a unique non-secret `generation` that changes on reconnection.
+- `connect` returns connected after successful authentication or a same-origin `login` URL under `/login/` with a 16–128 character base64url attempt ID and no query or fragment for the service's interactive flow. Bind login to the initiating person, expire it after one use and return to the settings page. No provider tokens belong in URLs.
+- `probe` includes the current generation and a fixed prompt. Check the generation, revocation and expiry atomically before sending. Return the generation and `answer` of `OK` on success.
+- `disconnect` invalidates the generation, stops active work, revokes access and deletes the private directory before returning available. Make this idempotent and reject delayed login attempts for a deleted directory.
+
+## Provider conditions
+
+Reviewed 22 December 2026. Registry commands and login flows were tested only with simulated processes and transports. No real account sign-in was tested. Versions below identify the official CLI help consulted offline on that date.
+
+- Claude Code 2.1.354, `--help` and `auth login --help`, [CLI reference](https://code.claude.com/docs/en/cli-reference). Local and remote login use the same command. There is no separate remote switch in this version. The executor must provide the official interactive flow. The empty tools list disables built-in tools.
+- Antigravity CLI 1.6.1, `--help` and `login --help`, [CLI reference](https://antigravity.google/docs/cli/reference/). Remote login uses `--no-browser`. Sandbox mode does not prove that tools are off.
+- Codex CLI 0.179.0, `login --help` and `exec --help`, [configuration](https://developers.openai.com/codex/config-basic/). Device login, read-only execution and disabled web search still require external file and tool isolation.
+- Grok 2.0.25 (public 1.0.116), `--help`, `login --help` and `whoami --help`. The exit status of `whoami` is unverified. S110x must verify it before relying on it. The CLI help does not guarantee that an empty tool list disables every tool.
+
+The web client can connect, check status and disconnect for every program supported by the configured executor. The executor must return unavailable when it cannot verify an account. Connected Gemini, ChatGPT and Grok accounts show **Connected, questions not yet enabled** without a test button. Their questions are unavailable until S110x demonstrates confinement. All programs require an isolated executor. The flags alone are insufficient.
+
+- [Anthropic's Claude Code conditions](https://code.claude.com/docs/en/legal-and-compliance) require the original unmodified program, individual authentication and compliance with the applicable commercial terms for hosting. Do not intermediate usage or reuse Claude subscription credentials outside the official program.
+- [Google retired consumer Gemini CLI access](https://developers.google.com/gemini-code-assist/docs/deprecations/code-assist-individuals). Use [Antigravity CLI](https://antigravity.google/docs/cli/reference/). [Google's FAQ](https://antigravity.google/docs/faq/) allows unmodified headless use as a tool and prohibits pooling entitlements, extracting credentials and using the harness as a raw inference proxy.
+
+- [Grok Build plans](https://docs.grok.com/build/agents-window/help/account-and-billing/pricing) include use under the individual subscription. The [official terminal guide](https://docs.grok.com/build/overview) documents local and remote login. The CLI's `grok whoami --help` describes account status. [Logout](https://docs.grok.com/build/cli/reference) clears cached credentials.
+- [Codex authentication](https://developers.openai.com/codex/auth/) supports signing in with ChatGPT. OpenAI instructs developers to use API keys for programmatic CLI workflows such as CI/CD and to keep Codex execution out of untrusted or public environments.
+
+The desktop adapters check installed Claude Code, Antigravity CLI, Grok Build and Codex executables and invoke their own login, status and logout commands. The desktop shell will provide trusted paths and private profiles. Use from the desktop app will arrive with that shell.

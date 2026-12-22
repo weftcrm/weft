@@ -23,7 +23,11 @@ export function vaultKeys() {
     Buffer.from(
       hkdfSync("sha256", Buffer.from(raw, "hex"), "weft", "connectors v1 " + purpose, size),
     );
-  return { key: derive("seal", 32), id: derive("identifier", 16).toString("hex") };
+  return {
+    directoryKey: derive("personal directory", 32),
+    key: derive("seal", 32),
+    id: derive("identifier", 16).toString("hex"),
+  };
 }
 
 const originPattern = new RegExp(
