@@ -81,6 +81,14 @@ begin
  return not exists(select from unnest(lefts) x where x is not null);
 end $$;
 
+-- Keep the original anchor for undo and person rights. Resolve the current
+-- contact on every read and under the team lock for assignment.
+create function weft.meta_contact(anchor uuid, loc uuid) returns uuid language sql stable strict set search_path='' as $$
+ select c.id from weft.contacts c where c.company_id=weft.require_company()
+ and c.id=weft.conversation_contact(anchor) and c.site_id=loc and c.erased_at is null and c.merged_into is null
+$$;
+revoke all on function weft.meta_contact(uuid,uuid) from public;
+
 create function weft.meta_can_read(person uuid, target uuid) returns boolean language sql stable set search_path='' as $$
  select exists(select from weft.contacts c where c.company_id=weft.require_company()
  and c.id=target and c.erased_at is null and c.merged_into is null and c.site_id=any(weft.person_sites(person)) and
@@ -120,12 +128,12 @@ returns boolean language sql stable set search_path='' as $$
  p_person=p_notification.recipient and weft.meta_enabled() and weft.sales_owner(p_person)
  and exists(select from weft.meta_forms a where a.id=p_notification.subject_id and a.notice=p_notification.kind)
  when p_notification.kind='meta_queue' then p_person=p_notification.recipient and weft.meta_enabled()
- and exists(select from weft.meta_requests m where m.queued and weft.meta_manager(p_person,m.site) and weft.meta_can_read(p_person,m.contact))
+ and exists(select from weft.meta_requests m where m.queued and weft.meta_manager(p_person,m.site) and weft.meta_can_read(p_person,weft.meta_contact(m.contact,m.site)))
  when p_notification.kind in ('meta_request','meta_review') then
  p_person=p_notification.recipient and weft.meta_enabled() and exists(
- select from weft.meta_requests r where r.company_id=weft.require_company() and r.id=p_notification.subject_id
+ select from weft.meta_requests r where r.company_id=weft.require_company() and r.id=p_notification.subject_id and weft.meta_contact(r.contact,r.site) is not null
  and case when p_notification.kind='meta_review' then weft.sales_owner(p_person) and r.site=any(weft.person_sites(p_person))
- else weft.meta_can_read(p_person,r.contact) and exists(select from weft.contacts c where c.id=r.contact and c.assignee=p_person) end)
+ else weft.meta_can_read(p_person,weft.meta_contact(r.contact,r.site)) and exists(select from weft.contacts c where c.id=weft.meta_contact(r.contact,r.site) and c.assignee=p_person) end)
  else weft.notification_visible_before_meta(p_person,p_notification) end
 $$;
 alter function weft.notification_view(uuid,weft.notifications) rename to notification_view_before_meta;
@@ -157,7 +165,7 @@ begin
  if cardinality(matches)=1 then
  select * into strict candidate from weft.contacts where id=matches[1] and company_id=t and merged_into is null for update;
  agent:=candidate.assignee;
- if not weft.meta_can_read(agent,candidate.id) or exists(select from weft.meta_requests where contact=candidate.id and queued)
+ if not weft.meta_can_read(agent,candidate.id) or exists(select from weft.meta_requests where queued and weft.meta_contact(contact,site)=candidate.id)
  then agent:=null; end if;
  if weft.meta_compatible(candidate.name,v->>'name') then target:=candidate.id;
  else relative:=true; end if;
@@ -273,11 +281,11 @@ end $$;
 
 create function weft.meta_web(op text, d jsonb, secret bytea) returns jsonb language plpgsql security definer set search_path='' as $$
 declare t uuid:=weft.require_company(); viewer uuid:=weft.require_web_credential(); own boolean:=weft.sales_owner(viewer);
- f weft.meta_forms; r weft.meta_requests;
+ f weft.meta_forms; r weft.meta_requests; selected uuid;
 begin
  if not weft.meta_enabled() then return null; end if;
  if op='queued' then
- return to_jsonb(exists(select from weft.meta_requests m where m.queued and m.contact=(d->>'contact')::uuid and weft.meta_can_read(viewer,m.contact)));
+ return to_jsonb(exists(select from weft.meta_requests m where m.queued and weft.meta_contact(m.contact,m.site)=(d->>'contact')::uuid and weft.meta_can_read(viewer,(d->>'contact')::uuid)));
  end if;
  if op='view' then
  return jsonb_build_object('owner',own,
@@ -287,26 +295,29 @@ begin
  'sites',case when own then (select jsonb_agg(jsonb_build_object('id',s.id,'name',s.name)) from weft.sites s where s.id=any(weft.person_sites(viewer))) end,
  'agents',case when own then (select jsonb_agg(jsonb_build_object('id',u.id,'name',u.name)) from weft_auth.users u where u.deactivated_at is null and exists(select from weft.user_roles ur where ur.user_id=u.id and ur.company_id=t)) end,
  'alerts',case when own then (select jsonb_agg(jsonb_build_object('id',m.id,'label',m.details->>'label','health',m.details->'health','review',m.details->'review','site',s.name,'queued',m.queued))
- from weft.meta_requests m join weft.sites s on s.id=m.site where s.id=any(weft.person_sites(viewer)) and m.details is not null and
+ from weft.meta_requests m join weft.sites s on s.id=m.site where s.id=any(weft.person_sites(viewer)) and m.details is not null and weft.meta_contact(m.contact,m.site) is not null and
  (m.queued or m.details->>'health'='true' or jsonb_array_length(m.details->'review')>0)) end,
  'requests',(select jsonb_agg(jsonb_build_object('id',m.id,'contact',c.id,'name',c.name,'form',m.form,'page',m.page,
  'queued',m.queued,'choices',case when m.queued and weft.meta_manager(viewer,m.site) then
  (select jsonb_agg(jsonb_build_object('id',u.id,'name',u.name) order by u.name,u.id) from weft_auth.users u where weft.meta_agent(u.id,m.site)) end,
- 'details',m.details-'review'-'health','warning',case when cardinality(m.review)>0 and not exists(
- select from unnest(m.review) other where not weft.meta_can_read(viewer,other))
+ 'details',m.details-'review'-'health','warning',case when exists(
+ select from unnest(m.review) other where weft.conversation_contact(other)<>c.id)
+ and not exists(select from unnest(m.review) other where not weft.meta_can_read(viewer,weft.conversation_contact(other)))
  then case when m.family then 'family' else 'duplicate' end end) order by m.details->>'at' desc)
- from weft.meta_requests m join weft.contacts c on c.id=weft.conversation_contact(m.contact)
+ from weft.meta_requests m join weft.contacts c on c.id=weft.meta_contact(m.contact,m.site)
  where weft.meta_can_read(viewer,c.id) and c.site_id=m.site));
  end if;
  if op='assign' then
  perform weft.lock_team(t);
  if not weft.meta_enabled() then return null; end if;
- select * into r from weft.meta_requests where company_id=t and contact=(d->>'contact')::uuid and queued limit 1 for update;
- if not found or not weft.meta_manager(viewer,r.site) or not weft.meta_can_read(viewer,r.contact)
+ selected:=(d->>'contact')::uuid;
+ select * into r from weft.meta_requests where company_id=t and queued and weft.meta_contact(contact,site)=selected
+ order by arrived,id limit 1 for update;
+ if not found or not weft.meta_manager(viewer,r.site) or not weft.meta_can_read(viewer,selected)
  or not weft.meta_agent((d->>'agent')::uuid,r.site) then return null; end if;
- update weft.contacts set assignee=(d->>'agent')::uuid where company_id=t and id=r.contact and site_id=r.site;
+ update weft.contacts set assignee=(d->>'agent')::uuid where company_id=t and id=selected and site_id=r.site and merged_into is null and erased_at is null;
  if not found then return null; end if;
- update weft.meta_requests set queued=false where company_id=t and contact=r.contact;
+ update weft.meta_requests set queued=false where company_id=t and queued and weft.meta_contact(contact,site)=selected;
  perform weft.meta_notice((d->>'agent')::uuid,'meta_request',r.id);
  return 'true';
  end if;
@@ -318,7 +329,8 @@ begin
  insert into weft.meta_apps(company_id,sealed,proof) values(t,secret,decode(d->>'proof','hex'))
  on conflict(company_id) do update set sealed=excluded.sealed,proof=excluded.proof;
  elsif op='history' then
- if not weft.meta_can_read(viewer,(d->>'contact')::uuid) then return null; end if;
+ select weft.meta_contact(c.id,c.site_id) into selected from weft.contacts c where c.company_id=t and c.id=(d->>'contact')::uuid;
+ if not weft.meta_can_read(viewer,selected) then return null; end if;
  insert into weft.meta_requests(company_id,lead,page,form,contact,site,details)
  select t,d->>'lead',d->>'page',d->>'form',c.id,c.site_id,d->'details' from weft.contacts c where c.id=(d->>'contact')::uuid
  on conflict(company_id,lead_key) do update set contact=excluded.contact,site=excluded.site,

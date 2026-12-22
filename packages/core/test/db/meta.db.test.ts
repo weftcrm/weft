@@ -11,11 +11,14 @@ import {
   installOfficialPlugin,
   issueInstallCode,
   JOBS_ROLE,
+  mergeContacts,
+  metaQueued,
   RUNTIME_ROLE,
   readNotifications,
   readRoles,
   setPersonRoles,
   setPersonSites,
+  unmergeContacts,
   withCompany,
 } from "../../src/index.ts";
 import { createTestDatabase, openFullSession, type WebActor } from "../../src/testing.ts";
@@ -333,6 +336,16 @@ it("commits signed lead IDs before retrieval and shares recovery keys", {
         )
       ).rows[0],
     ).toEqual({ checkpoint: "second", delayed: true });
+    // A due page must not be fetched until the provider's longer pause ends.
+    await admin.query("update weft.meta_forms set due=now()");
+    let premature = 0;
+    expect(
+      await metaTick(jobs, company, async () => {
+        premature++;
+        return Response.json({ data: [] });
+      }),
+    ).toBe(false);
+    expect(premature).toBe(0);
     await admin.query("update weft.meta_forms set paused=null,due=now()");
     let resumed = "";
     await metaTick(jobs, company, async (input) => {
@@ -364,13 +377,22 @@ it("commits signed lead IDs before retrieval and shares recovery keys", {
     const first = await lookup("41");
     expect(first).toMatchObject({ assignee: giulia.id, address: null, queued: false });
     await save({ site: torino, agent: luca.id });
-    await metaTick(jobs, company, empty);
+    let filtering: string | null = null;
+    await metaTick(jobs, company, async (input) => {
+      filtering = new URL(String(input)).searchParams.get("filtering");
+      return Response.json({ data: [] });
+    });
+    expect(JSON.parse(filtering ?? "null")).toEqual([
+      { field: "time_created", operator: "GREATER_THAN", value: expect.any(Number) },
+    ]);
     await post("42");
     await metaTick(jobs, company, deliver);
     const second = await lookup("42");
     expect(second.contact).not.toBe(first.contact);
     expect(second.assignee).toBe(luca.id);
     await admin.query("update weft_auth.users set deactivated_at=now() where id=$1", [luca.id]);
+    await save({ site: torino, agent: owner.id });
+    await metaTick(jobs, company, empty);
     await post("43");
     await metaTick(jobs, company, deliver);
     expect(await lookup("43")).toMatchObject({
@@ -378,6 +400,16 @@ it("commits signed lead IDs before retrieval and shares recovery keys", {
       queued: true,
       assignee: luca.id,
     });
+    for (const invalid of [luca.id, giulia.id]) {
+      expect(
+        await metaAction(ctx, "assign", { contact: second.contact, agent: invalid }),
+      ).toBeNull();
+      expect(await lookup("43")).toMatchObject({
+        contact: second.contact,
+        queued: true,
+        assignee: luca.id,
+      });
+    }
     expect(await metaAction(ctx, "assign", { contact: second.contact, agent: owner.id })).toBe(
       true,
     );
@@ -397,7 +429,12 @@ it("commits signed lead IDs before retrieval and shares recovery keys", {
     expect(await personRights(business, company, owner, queued.contact, "export")).toMatchObject({
       data: { metaRequests: [{ lead: "44" }] },
     });
+    expect(await metaQueued(ctx, queued.contact)).toBe(true);
     await personRights(business, company, owner, queued.contact, "erase");
+    expect(await metaQueued(ctx, queued.contact)).toBe(false);
+    expect(
+      await metaAction(ctx, "assign", { contact: queued.contact, agent: giulia.id }),
+    ).toBeNull();
     expect(
       (
         await admin.query(
@@ -473,6 +510,13 @@ it("commits signed lead IDs before retrieval and shares recovery keys", {
     expect(rescued).toMatchObject({ assignee: backup.id, queued: true });
     const managerCtx = { ...ctx, actor: manager };
     expect(
+      await metaAction({ ...ctx, actor: giulia }, "assign", {
+        contact: rescued.contact,
+        agent: giulia.id,
+      }),
+    ).toBeNull();
+    expect(await lookup("46")).toMatchObject({ queued: true, assignee: backup.id });
+    expect(
       (await metaView(managerCtx))?.requests
         ?.find((r) => r.contact === rescued.contact)
         ?.choices?.some((a) => a.id === giulia.id),
@@ -481,6 +525,73 @@ it("commits signed lead IDs before retrieval and shares recovery keys", {
       await metaAction(managerCtx, "assign", { contact: rescued.contact, agent: giulia.id }),
     ).toBe(true);
     expect(await lookup("46")).toMatchObject({ queued: false, assignee: giulia.id });
+    const backupCtx = { ...ctx, actor: backup };
+    const makeContact = (name: string) =>
+      createContact(business, company, backup, { kind: "person", name, siteId: milano });
+    const enqueue = async (lead: string) => {
+      await post(lead);
+      await metaTick(jobs, company, async () =>
+        Response.json({
+          id: lead,
+          form_id: "12",
+          created_time: "2026-01-01",
+          field_data: [{ name: "full_name", values: ["Queue " + lead] }],
+        }),
+      );
+      const row = await lookup(lead);
+      expect(row.queued).toBe(true);
+      return row.contact as string;
+    };
+    const x = await enqueue("47");
+    const y = await makeContact("Survivor");
+    const z = await makeContact("Final survivor");
+    const activeQueue = async () =>
+      (await metaView(managerCtx))?.requests?.filter((r) => r.queued).map((r) => r.contact) ?? [];
+    const assign = (contact: string) =>
+      metaAction(managerCtx, "assign", { contact, agent: giulia.id });
+    await mergeContacts(business, company, backup, y, x);
+    expect(await activeQueue()).toEqual([y]);
+    expect(await metaQueued(managerCtx, y)).toBe(true);
+    expect(await metaQueued(managerCtx, x)).toBe(false);
+    expect(await assign(x)).toBeNull();
+    expect(
+      (await readNotifications(business, company, backup)).rows.some(
+        (row) => row.kind === "meta_queue",
+      ),
+    ).toBe(true);
+    await unmergeContacts(business, company, backup, y, x);
+    expect(await activeQueue()).toEqual([x]);
+    expect(await metaQueued(managerCtx, y)).toBe(false);
+    expect(await metaQueued(managerCtx, x)).toBe(true);
+    expect(await assign(y)).toBeNull();
+    await mergeContacts(business, company, backup, y, x);
+    await mergeContacts(business, company, backup, z, y);
+    expect(await activeQueue()).toEqual([z]);
+    expect(await metaQueued(managerCtx, z)).toBe(true);
+    expect(await assign(y)).toBeNull();
+    expect(await personRights(business, company, backup, z, "export")).toMatchObject({
+      data: { metaRequests: [{ lead: "47" }] },
+    });
+    expect(await assign(z)).toBe(true);
+    expect(await activeQueue()).toEqual([]);
+    expect(await metaQueued(managerCtx, z)).toBe(false);
+    expect(await lookup("47")).toMatchObject({ contact: x, assignee: backup.id, queued: false });
+    expect(
+      (await admin.query("select assignee from weft.contacts where id=$1", [z])).rows[0].assignee,
+    ).toBe(giulia.id);
+    expect(
+      (await metaView({ ...ctx, actor: giulia }))?.requests?.some((r) => r.contact === z),
+    ).toBe(true);
+    const deleted = await enqueue("48");
+    const keep = await makeContact("Restored");
+    await mergeContacts(business, company, backup, keep, deleted);
+    await unmergeContacts(business, company, backup, keep, deleted);
+    expect(await personRights(business, company, backup, deleted, "erase")).toEqual({
+      review: false,
+    });
+    expect(await assign(deleted)).toBeNull();
+    expect(await activeQueue()).toEqual([]);
+    expect(await metaQueued(backupCtx, deleted)).toBe(false);
     await changePlugin(business, company, owner, "disable", plugin);
     expect(await metaView(ctx)).toBeNull();
     expect((await post("24")).status).toBe(403);
