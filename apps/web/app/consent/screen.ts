@@ -26,7 +26,7 @@ h1,h2,p {margin:0;white-space:pre-line}
 h1,h2 {font-size:clamp(2rem,3.9vw,4rem);line-height:1.1;letter-spacing:-.035em;font-weight:600;text-wrap:balance}
 p {color:${color("text/secondary", "light", WORKSPACE)};font-size:clamp(1rem,1.8vw,1.5rem)}
 section {display:grid;gap:1.25rem}
-.pair {display:grid;grid-template-columns:1fr 1fr;gap:1.4vw}
+.pair {--gap:1.4vw;display:grid;grid-template-columns:repeat(2,calc(50% - var(--gap) / 2));gap:var(--gap)}
 button {background:transparent;color:inherit;font:inherit;cursor:pointer;border:none;padding:0;min-height:44px;text-decoration:underline;text-underline-offset:.25em;text-align:left}
 .pair button {border:2px solid currentColor;border-radius:.6rem;min-height:max(5rem,11vw);font-size:clamp(1.75rem,3.6vw,4rem);text-decoration:none;text-align:center;font-weight:550}
 button:hover {background:${color("bg/subtle", "light", WORKSPACE)}}
@@ -39,7 +39,7 @@ button:focus-visible {outline:3px solid ${color("focus/ring", "light", WORKSPACE
  #drawing {height:25svh}
  article {grid-template-columns:1fr;padding:1.5rem;gap:1.5rem;align-content:space-between}
  section {gap:1rem}
- .pair {gap:.875rem}
+ .pair {--gap:.875rem}
  .pair button {min-height:4.75rem}
  h1,h2 {font-size:1.875rem}
 }
@@ -95,6 +95,9 @@ el("back").onclick=()=>present("choice","more");
 el("yes").onclick=()=>request("yes");
 el("no").onclick=()=>request("no");
 el("review").onclick=()=>request();
+// A second link pasted in this tab changes only the fragment. Discard the
+// previous view and any in-flight response before opening that capability.
+window.addEventListener("hashchange",()=>{token="";document.body.replaceChildren();location.reload()});
 window.addEventListener("pagehide",()=>{token="";document.body.replaceChildren()});
 request();
 `;
