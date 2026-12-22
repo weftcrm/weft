@@ -12,6 +12,7 @@ export function Connect({
   code,
   finish,
   cancel,
+  pending,
 }: {
   action: (previous: Challenge, form: FormData) => Promise<Challenge>;
   connect: string;
@@ -19,9 +20,10 @@ export function Connect({
   code: string;
   finish: string;
   cancel: string;
+  pending: string | undefined;
 }) {
   const [details, submit] = useActionState(action, null);
-  if (!details)
+  if (!details && !pending)
     return (
       <form action={submit}>
         <Submit label={connect} />
@@ -29,13 +31,17 @@ export function Connect({
     );
   return (
     <>
-      <p role="status">
-        <a href={details.address} target="_blank" rel="noopener noreferrer">
-          {open}
-        </a>{" "}
-        {details.device && <code>{details.device}</code>}
-      </p>
-      {details.next ? (
+      {details ? (
+        <p role="status">
+          <a href={details.address} target="_blank" rel="noopener noreferrer">
+            {open}
+          </a>{" "}
+          {details.device && <code>{details.device}</code>}
+        </p>
+      ) : (
+        <p role="status">{pending}</p>
+      )}
+      {details?.next ? (
         <form action={submit}>
           <label>
             {code}

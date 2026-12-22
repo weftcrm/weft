@@ -29,6 +29,10 @@ def valid(body, attempt):
             or not re.fullmatch("[0-9a-f]{64}", body["directory"])):
         return False
     op = body["operation"]
+    if op == "connect":
+        base.add("company")
+        if not re.fullmatch("[0-9a-f]{64}", body.get("company", "")):
+            return False
     if attempt:
         return (op == "connect" and set(body) == base | {"code"}
                 and re.fullmatch(r"[!-~]{0,2048}", body["code"]))

@@ -105,6 +105,7 @@ export default async function PersonalPage({
       }
     >
       {result === "verified" && <p role="status">{t("personal.verified")}</p>}
+      {result === "busy" && <p role="alert">{t("personal.busy")}</p>}
       {result === "failed" && <p role="alert">{t("personal.failed")}</p>}
       {cards.map(({ provider, state }) => (
         <section
@@ -126,14 +127,15 @@ export default async function PersonalPage({
                 <Submit label={t("personal.disconnect")} />
               </form>
             </>
-          ) : state === "available" ? (
+          ) : state === "available" || state === "pending" ? (
             <Connect
               action={connect.bind(null, provider)}
               connect={t("personal.connect")}
               open={t("personal.open")}
               code={t("personal.code")}
               finish={t("personal.finish")}
-              cancel={t("personal.disconnect")}
+              cancel={t("personal.cancel")}
+              pending={state === "pending" ? t("personal.pending") : undefined}
             />
           ) : (
             <p className="room__text">

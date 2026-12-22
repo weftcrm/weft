@@ -22,6 +22,9 @@ x-runner: &runner
   cap_add: [SETUID, SETGID, KILL, CHOWN, DAC_OVERRIDE]
   tmpfs: ["/session:rw,noexec,nosuid,nodev,size=512m,nr_inodes=8192,mode=755"]
   environment:
+    LOGIN_SECONDS: ${LOGIN_SECONDS:-900}
+    LOGIN_PER_COMPANY: ${LOGIN_PER_COMPANY:-2}
+    LOGIN_TOTAL: ${LOGIN_TOTAL:-6}
     RETENTION_DAYS: ${RETENTION_DAYS:-30}
   volumes:
     - bus:/bus
@@ -55,6 +58,34 @@ services:
     # Linux counts threads here. The launcher restricts Grok to one process.
     pids_limit: 64
     command: [runner.py, Grok]
+
+  # Independent PID namespaces and tmpfs mounts for human-paced sign-in.
+  claude-login-1:
+    <<: *runner
+    command: [runner.py, Claude, "61001"]
+  claude-login-2:
+    <<: *runner
+    command: [runner.py, Claude, "61002"]
+  gemini-login-1:
+    <<: *runner
+    command: [runner.py, Gemini, "61003"]
+  gemini-login-2:
+    <<: *runner
+    command: [runner.py, Gemini, "61004"]
+  openai-login-1:
+    <<: *runner
+    command: [runner.py, OpenAI, "61005"]
+  openai-login-2:
+    <<: *runner
+    command: [runner.py, OpenAI, "61006"]
+  grok-login-1:
+    <<: *runner
+    pids_limit: 64
+    command: [runner.py, Grok, "61007"]
+  grok-login-2:
+    <<: *runner
+    pids_limit: 64
+    command: [runner.py, Grok, "61008"]
 
 volumes:
   bus:

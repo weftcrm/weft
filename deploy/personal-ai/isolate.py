@@ -45,7 +45,7 @@ def threads_only():
 
 
 def confine(binary):
-    if os.getuid() != 65534 or libc.prctl(39, 0, 0, 0, 0) != 1:  # PR_GET_NO_NEW_PRIVS
+    if os.getuid() not in (65534, *range(61001, 61009)) or libc.prctl(39, 0, 0, 0, 0) != 1:  # PR_GET_NO_NEW_PRIVS
         raise RuntimeError("invalid identity")
     if binary == "/programs/grok":
         threads_only()
@@ -61,8 +61,8 @@ def confine(binary):
         os.close(fd)
 
     allow(binary, READ | EXEC)
-    # Landlock checks the ELF interpreter as well as the program. Keep all
-    # other system executables (including shells) unreadable and unexecutable.
+    # Landlock checks the ELF interpreter as well as the program. Shells under
+    # /usr/bin are unreadable. The loader can still map readable ELF files.
     loader = {"x86_64": "/lib64/ld-linux-x86-64.so.2",
               "aarch64": "/lib/ld-linux-aarch64.so.1"}[os.uname().machine]
     allow(loader, READ | EXEC)

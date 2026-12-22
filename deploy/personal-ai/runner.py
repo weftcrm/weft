@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""One PID namespace per program. PID 1 admits one profile at a time."""
+"""Each PID 1 runs either short operations or one interactive login at a time."""
 import asyncio
+import fcntl
 import json
 import os
 import re
 import secrets
 import signal
 import sys
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 
 from protocol import LIMITS, PROGRAMS, PROMPT, bridge, challenge, valid
@@ -15,6 +16,9 @@ from store import HOME, TEMP, WORK, Store, clear, prepare
 
 AVAILABLE = {"state": "available"}
 UNAVAILABLE = {"state": "unavailable"}
+BUSY = {"state": "busy"}
+PENDING = {"state": "pending"}
+BUS = Path("/bus")
 PIPE = asyncio.subprocess.PIPE
 
 
@@ -57,6 +61,7 @@ class Job:
         self.connections = set()
         self.remaining = LIMITS["outputBytes"]
         self.cancelled = False
+        self.redemption = None
 
     async def proxy(self, reader, writer):
         task = asyncio.current_task()
@@ -73,10 +78,9 @@ class Job:
             writer.close()
             self.connections.discard(task)
 
-    def resume(self, attempt, code):
-        if not self.attempt or not secrets.compare_digest(self.attempt, attempt):
-            return UNAVAILABLE
+    def resume(self, code):
         self.attempt = None
+        self.redemption.cancel()
         if code:
             if self.details is None and self.process:
                 self.process.stdin.write(code.encode() + b"\n")
@@ -90,8 +94,33 @@ class Job:
             result["next"] = self.attempt
         return result
 
+    def cancel(self):
+        self.cancelled = True
+        # Never interrupt spawn or process-tree cleanup.
+        if self.process and not self.task.cancelling():
+            self.task.cancel()
+
+    async def read_output(self, stream, transcript):
+        data = bytearray()
+        while chunk := await stream.read(4096):
+            self.remaining -= len(chunk)
+            if self.remaining < 0:
+                raise ValueError("output overflow")
+            data.extend(chunk)
+            if transcript is not None and not self.ready.done():
+                transcript.extend(chunk)
+                self.details = challenge(self.provider, transcript)
+                if self.details:
+                    self.attempt = secrets.token_urlsafe(24)
+                    self.redemption = asyncio.get_running_loop().call_later(28, self.cancel)
+                    self.ready.set_result({"login": self.attempt})
+        return bytes(data)
+
     async def invoke(self, action):
-        prepare(WORK, TEMP)
+        # A previous invocation must never leave a daemon or zombie behind.
+        if any(pid.isdigit() and pid != "1" for pid in os.listdir("/proc")):
+            raise RuntimeError("unclean PID namespace")
+        prepare(WORK, TEMP, uid=self.store.uid)
         proxy = "http://127.0.0.1:8123"
         env = dict(HOME=str(HOME), TMPDIR=str(TEMP), PATH="/programs", LANG="C.UTF-8",
                    NO_COLOR="1", TERM="dumb", HTTPS_PROXY=proxy, https_proxy=proxy,
@@ -104,8 +133,8 @@ class Job:
             process = self.process = await asyncio.create_subprocess_exec(
                 sys.executable, "-I", "-B", "/service/isolate.py",
                 "/programs/" + self.program["program"], *self.program[action],
-                stdin=PIPE, stdout=PIPE, stderr=asyncio.subprocess.STDOUT,
-                user=65534, group=65534, extra_groups=[], env=env, cwd=WORK, umask=0o077)
+                stdin=PIPE, stdout=PIPE, stderr=PIPE,
+                user=self.store.uid, group=self.store.uid, extra_groups=[], env=env, cwd=WORK, umask=0o077)
             try:
                 if self.cancelled:
                     raise asyncio.CancelledError
@@ -113,23 +142,16 @@ class Job:
                     process.stdin.write(PROMPT.encode() + b"\n")
                 if action != "remoteConnect":
                     process.stdin.close()
-                output = bytearray()
-                while chunk := await process.stdout.read(4096):
-                    self.remaining -= len(chunk)
-                    if self.remaining < 0:
-                        raise ValueError("output overflow")
-                    output.extend(chunk)
-                    if action == "remoteConnect" and not self.ready.done():
-                        self.details = challenge(self.provider, output)
-                        if self.details:
-                            self.attempt = secrets.token_urlsafe(24)
-                            self.ready.set_result({"login": self.attempt})
+                transcript = bytearray() if action == "remoteConnect" else None
+                async with asyncio.TaskGroup() as group:
+                    stdout = group.create_task(self.read_output(process.stdout, transcript))
+                    stderr = group.create_task(self.read_output(process.stderr, transcript))
                 rc = await process.wait()
                 if rc == 125:
                     raise RuntimeError("sandbox unavailable")
-                return rc, bytes(output)
+                return rc, stdout.result() if action == "ask" else stdout.result() + stderr.result()
             finally:
-                self.process = self.attempt = self.details = None
+                self.process = None
                 await stop_tree(process)
                 for task in list(self.connections):
                     task.cancel()
@@ -137,7 +159,7 @@ class Job:
 
     async def execute(self):
         op = self.request["operation"]
-        prepare(HOME)
+        prepare(HOME, uid=self.store.uid)
         if op == "disconnect":
             if self.path.is_file():
                 self.store.load(self.path)
@@ -145,15 +167,18 @@ class Job:
             return AVAILABLE
         if op == "connect":
             rc, _ = await self.invoke("remoteConnect")
-            if rc:
+            if rc or self.attempt or self.cancelled:
                 return UNAVAILABLE
             generation = secrets.token_hex(16)
         else:
             generation = self.store.load(self.path)
         if op == "probe" and self.request["generation"] != generation:
             return UNAVAILABLE
-        if not signed_in(self.provider, *await self.invoke("status")):
-            return AVAILABLE
+        # A device flow can complete without an open HTTP request.
+        # Its follow-up status still has the ordinary invocation deadline.
+        async with asyncio.timeout(28 if op == "connect" else None):
+            if not signed_in(self.provider, *await self.invoke("status")):
+                return AVAILABLE
         result = dict(state="connected", generation=generation)
         if op == "probe":
             rc, output = await self.invoke("ask")
@@ -161,54 +186,156 @@ class Job:
             if rc or answer.get("is_error") or answer.get("result") != "OK":
                 return UNAVAILABLE
             result["answer"] = "OK"
-        if op != "status" and not self.cancelled:
-            self.store.save(self.path, generation)
+        if self.cancelled or self.path.with_suffix(".removed").exists():
+            return UNAVAILABLE
+        self.store.save(self.path, generation, preserve_activity=op == "status")
         return result
 
-    async def run(self):
+    async def run(self, timeout=28):
         result = UNAVAILABLE
         try:
-            async with asyncio.timeout(28):
+            async with asyncio.timeout(timeout):
                 result = await self.execute()
         except (Exception, asyncio.CancelledError):
             pass
         finally:
+            if self.redemption:
+                self.redemption.cancel()
+            self.attempt = self.details = None
             clear(HOME, WORK, TEMP)
             if not self.ready.done():
                 self.ready.set_result(result)
+        return result
+
+
+@contextmanager
+def admission():
+    # A short cross-container critical section. No awaits or CLI calls here.
+    with (BUS / "admission").open("a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        yield {p.stem: json.loads(p.read_bytes()) for p in BUS.glob("*.lease")}
 
 
 class Runner:
-    def __init__(self, provider):
+    def __init__(self, provider, uid=65534):
         self.provider = provider
-        self.store = Store(provider)
+        self.store = Store(provider, uid)
+        self.login = uid != 65534
+        self.name = f"{provider}-{uid}" if self.login else provider
+        self.lease = BUS / (self.name + ".lease")
+        self.login_seconds = int(os.environ["LOGIN_SECONDS"])
+        self.total = int(os.environ["LOGIN_TOTAL"])
+        self.per_company = int(os.environ["LOGIN_PER_COMPANY"])
+        if not (1 <= self.login_seconds <= 900 and self.total > 0 and self.per_company > 0):
+            raise ValueError("invalid login limits")
         self.active = None
         self.lock = asyncio.Lock()
+
+    async def execute(self, job):
+        try:
+            return await job.run(self.login_seconds if self.login else 28)
+        finally:
+            with admission():
+                self.lease.unlink(missing_ok=True)
+            self.active = None
+
+    def start(self, body):
+        # Called under admission. Only trusted PID 1 can access the bus.
+        staging = self.lease.with_suffix(".new")
+        staging.write_text(json.dumps([body["directory"], body.get("company")]))
+        staging.replace(self.lease)
+        job = self.active = Job(self.provider, body, self.store)
+        job.task = asyncio.create_task(self.execute(job))
+        return job
+
+    async def interactive(self, body, attempt):
+        job = self.active
+        if body["operation"] == "disconnect":
+            if job and job.request["directory"] == body["directory"]:
+                job.cancel()
+                await asyncio.shield(job.task)
+            return AVAILABLE
+        if body["operation"] != "connect":
+            return UNAVAILABLE
+        if attempt:
+            if not job or job.request != {k: v for k, v in body.items() if k != "code"}:
+                return UNAVAILABLE
+            if not job.attempt or not secrets.compare_digest(job.attempt, attempt):
+                return UNAVAILABLE
+            try:
+                result = job.resume(body["code"])
+                if result == UNAVAILABLE:
+                    job.cancel()
+                    await asyncio.shield(job.task)
+                elif body["code"]:
+                    async with asyncio.timeout(28):
+                        final = await asyncio.shield(job.task)
+                    return AVAILABLE if final["state"] == "connected" else UNAVAILABLE
+                return result
+            except (Exception, asyncio.CancelledError):
+                job.cancel()
+                raise
+        if job:
+            return {"occupied": True}
+        with admission() as leases:
+            if (self.store.root / body["directory"]).with_suffix(".removed").exists():
+                return UNAVAILABLE
+            if any(d == body["directory"] for d, _ in leases.values()):
+                return BUSY
+            companies = [c for _, c in leases.values() if c]
+            if len(companies) >= self.total or companies.count(body["company"]) >= self.per_company:
+                return BUSY
+            job = self.start(body)
+        try:
+            async with asyncio.timeout(28):
+                return await asyncio.shield(job.ready)
+        except (Exception, asyncio.CancelledError):
+            job.cancel()
+            raise
+
+    async def forward(self, name, body, attempt):
+        reader, writer = await asyncio.open_unix_connection(BUS / name)
+        try:
+            writer.write(json.dumps([body, attempt]).encode() + b"\n")
+            await writer.drain()
+            return json.loads(await reader.readline())
+        finally:
+            writer.close()
+
+    def pending(self, leases, body):
+        return next((name for name, (directory, company) in leases.items()
+                     if company and directory == body["directory"]
+                     and name.startswith(self.provider + "-")), None)
 
     async def dispatch(self, body, attempt):
         path = self.store.root / body["directory"]
         op = body["operation"]
-        if attempt:
-            if self.active and path == self.active.path:
-                job = self.active
-                result = job.resume(attempt, body["code"])
-                if body["code"] and result == AVAILABLE:
-                    await asyncio.shield(job.task)
-                    if not path.is_file():
-                        return UNAVAILABLE
-                return result
-            return UNAVAILABLE
         revoked = path.with_suffix(".removed")
+        with admission() as leases:
+            if op == "disconnect":
+                revoked.touch()
+            elif revoked.exists() or not os.access(
+                    "/programs/" + PROGRAMS[self.provider]["program"], os.X_OK):
+                return UNAVAILABLE
+            slot = self.pending(leases, body)
+        if op == "connect":
+            if attempt:
+                return await self.forward(slot, body, attempt) if slot else UNAVAILABLE
+            if slot:
+                return PENDING
+            for socket in sorted(BUS.glob(self.provider + "-*")):
+                if socket.is_socket():
+                    result = await self.forward(socket.name, body, None)
+                    if "occupied" not in result:
+                        return result
+            return BUSY
         if op == "disconnect":
-            revoked.touch()
             if self.active and self.active.path == path:
-                self.active.cancelled = True
-                if self.active.process and not self.active.task.cancelling():
-                    self.active.task.cancel()
-        elif not os.access("/programs/" + PROGRAMS[self.provider]["program"], os.X_OK):
-            return UNAVAILABLE
-        elif revoked.exists():
-            return UNAVAILABLE
+                self.active.cancel()
+            if slot:
+                await self.forward(slot, body, None)
+        elif slot:
+            return PENDING if op == "status" else UNAVAILABLE
         elif op == "probe" and not PROGRAMS[self.provider]["toolsDisabled"]:
             return UNAVAILABLE
         elif op == "status" and not path.exists():
@@ -216,14 +343,16 @@ class Runner:
         async with self.lock:
             if self.active:
                 await asyncio.shield(self.active.task)
-            self.store.expire(path)
-            if op != "disconnect" and revoked.exists():
-                return UNAVAILABLE
-            if op in ("status", "probe", "disconnect") and not path.is_file():
-                return AVAILABLE
-            job = self.active = Job(self.provider, body, self.store)
-            job.task = asyncio.create_task(job.run())
-            result = await asyncio.shield(job.ready)
+            with admission() as leases:
+                if self.pending(leases, body):
+                    return PENDING if op == "status" else UNAVAILABLE
+                self.store.expire(path)
+                if op != "disconnect" and revoked.exists():
+                    return UNAVAILABLE
+                if not path.is_file():
+                    return AVAILABLE
+                job = self.start(body)
+            result = await asyncio.shield(job.task)
             if op == "disconnect":
                 path.unlink(missing_ok=True)
                 return AVAILABLE
@@ -234,7 +363,8 @@ class Runner:
             async with asyncio.timeout(29):
                 body, attempt = json.loads(await reader.readline())
                 if valid(body, attempt) and body["provider"] == self.provider:
-                    result = await self.dispatch(body, attempt)
+                    handler = self.interactive if self.login else self.dispatch
+                    result = await handler(body, attempt)
                     writer.write(json.dumps(result).encode() + b"\n")
                     await writer.drain()
         except Exception:
@@ -244,11 +374,16 @@ class Runner:
 
     async def run(self):
         clear(HOME, WORK, TEMP)
-        socket = Path("/bus", self.provider)
+        socket = BUS / self.name
         socket.unlink(missing_ok=True)
+        with admission():
+            self.lease.unlink(missing_ok=True)
         async with await asyncio.start_unix_server(self.serve, socket):
+            if self.login:
+                await asyncio.Future()
             while True:
-                self.store.purge()
+                with admission() as leases:
+                    self.store.purge({d for d, _ in leases.values()})
                 await asyncio.sleep(3600)
 
 
@@ -256,4 +391,4 @@ if __name__ == "__main__":
     if os.getpid() != 1 or os.listdir("/sys/class/net") != ["lo"]:
         raise RuntimeError("private namespaces required")
     os.umask(0o077)
-    asyncio.run(Runner(sys.argv[1]).run())
+    asyncio.run(Runner(sys.argv[1], int(sys.argv[2]) if len(sys.argv) > 2 else 65534).run())

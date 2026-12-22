@@ -22,33 +22,37 @@ def clear(*paths):
             shutil.rmtree(path)
 
 
-def prepare(*paths):
+def prepare(*paths, uid=65534):
     clear(*paths)
     for path in paths:
         path.mkdir(mode=0o700)
-        os.chown(path, 65534, 65534)
+        os.chown(path, uid, uid)
 
 
 class Store:
-    def __init__(self, provider):
+    def __init__(self, provider, uid=65534):
+        self.uid = uid
         self.root = Path("/profiles", provider)
         self.root.mkdir(mode=0o700, exist_ok=True)
         self.cipher = AESGCM(Path("/storage.key").read_bytes())
         self.lifetime = int(os.environ["RETENTION_DAYS"]) * 86400
         if self.lifetime <= 0:
             raise ValueError("invalid retention")
-        self.staging = self.root / ".pending"
+        self.staging = self.root / f".pending.{uid}"
         self.staging.unlink(missing_ok=True)
 
-    def expire(self, path):
-        if path.is_file() and time.time() - path.stat().st_mtime >= self.lifetime:
+    def expire(self, path, margin=0):
+        if path.is_file() and time.time() - path.stat().st_mtime >= self.lifetime + margin:
             path.unlink()
 
-    def purge(self):
+    def purge(self, active=()):
         for path in self.root.glob("?" * 64):
-            self.expire(path)
+            if path.name not in active:
+                self.expire(path)
+        for path in self.root.glob("?" * 64 + ".removed"):
+            self.expire(path, margin=86400)
 
-    def save(self, path, generation):
+    def save(self, path, generation, *, preserve_activity=False):
         files = {}
         total = 0
         for parent, _, names in HOME.walk():
@@ -64,6 +68,9 @@ class Store:
         nonce = os.urandom(12)
         plain = json.dumps([generation, files]).encode()
         self.staging.write_bytes(nonce + self.cipher.encrypt(nonce, plain, bytes(path)))
+        if preserve_activity:
+            previous = path.stat()
+            os.utime(self.staging, ns=(previous.st_atime_ns, previous.st_mtime_ns))
         self.staging.replace(path)
 
     def load(self, path):
@@ -76,5 +83,5 @@ class Store:
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(base64.b64decode(encoded))
         for file in HOME.rglob("*"):
-            os.chown(file, 65534, 65534)
+            os.chown(file, self.uid, self.uid)
         return generation

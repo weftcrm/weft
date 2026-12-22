@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""Inspect the running deployment from CI. No Docker access inside the service."""
+import json
+import subprocess
+
+
+def docker(*args):
+    return subprocess.check_output(["docker", *args], text=True)
+
+
+ids = docker("compose", "ps", "-q").split()
+assert len(ids) == 13
+uids = set()
+for container in json.loads(docker("inspect", *ids)):
+    config = container["Config"]
+    service = config["Labels"]["com.docker.compose.service"]
+    host = container["HostConfig"]
+    assert host["ReadonlyRootfs"] and not host["Privileged"], service
+    assert host["CapDrop"] == ["ALL"], service
+    assert "no-new-privileges:true" in host["SecurityOpt"], service
+    assert host["IpcMode"] == "none" and not host["PidMode"], service
+    assert host["PidsLimit"] == (64 if service.startswith("grok") else 32), service
+    assert host["Memory"] == host["MemorySwap"] == 1024**3, service
+    assert host["NanoCpus"] == 1_000_000_000, service
+    mounts = container["Mounts"]
+    assert all("docker.sock" not in str(m) for m in mounts), service
+    destinations = {m["Destination"] for m in mounts}
+    if service == "gateway":
+        assert destinations == {"/bus", "/keys"} and not host["CapAdd"]
+        continue
+    assert host["NetworkMode"] == "none", service
+    assert destinations == {"/bus", "/profiles", "/storage.key", "/programs"}, service
+    assert all(not m["RW"] for m in mounts if m["Destination"] in ("/programs", "/storage.key"))
+    assert {cap.removeprefix("CAP_") for cap in host["CapAdd"]} == {
+        "CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"}
+    assert {"noexec", "nosuid", "nodev", "size=512m", "nr_inodes=8192"} <= set(
+        host["Tmpfs"]["/session"].split(","))
+    if "-login-" in service:
+        uids.add(int(config["Cmd"][-1]))
+assert uids == set(range(61001, 61009))
+print("Compose runtime limits and mounts passed")

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { createHmac } from "node:crypto";
 import { request as http } from "node:http";
 import { request as https } from "node:https";
 import type pg from "pg";
@@ -11,7 +12,7 @@ import { routeAi } from "./router.ts";
 
 type Provider = (typeof personalProviders)[number];
 type Operation = "status" | "connect" | "disconnect" | "probe";
-type State = "available" | "connected" | "unavailable" | "verified" | "failed";
+type State = "busy" | "pending" | "available" | "connected" | "unavailable" | "verified" | "failed";
 export interface PersonalResult {
   state: State;
   challenge?: { address: string; device?: string; next?: string };
@@ -24,6 +25,7 @@ export interface PersonalRequest {
   version: 1;
   provider: Provider;
   directory: string;
+  company?: string;
   operation: Operation;
   limits: typeof limits;
   generation?: string;
@@ -169,6 +171,11 @@ export async function personalAccount(
             directory ??
             newDirectory(scope.companyId, scope.actor.id, provider, vaultKeys().directoryKey),
           operation: action,
+          ...(action === "connect" && {
+            company: createHmac("sha256", vaultKeys().directoryKey)
+              .update(`personal-login-v1:${scope.companyId.toLowerCase()}`)
+              .digest("hex"),
+          }),
           limits,
           ...(generation && { generation, prompt: "Reply with exactly OK." }),
         },
@@ -266,6 +273,9 @@ export async function personalAccount(
       }
       return { state: "failed" };
     }
+    if (operation === "connect" && reply.state === "busy") return { state: "busy" };
+    if ((operation === "connect" || operation === "status") && reply.state === "pending")
+      return { state: "pending" };
     if (reply.state === "unavailable") return { state: "unavailable" };
     if (reply.state === "available" && operation !== "connect") return { state: "available" };
     if (directory && reply.state === "connected" && operation !== "disconnect")
