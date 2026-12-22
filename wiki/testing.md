@@ -14,7 +14,7 @@ pnpm test            # unit tests, after the test-script guard
 
 The test-script guard ([`scripts/check-test-scripts.mjs`](../scripts/check-test-scripts.mjs)) and the [`tooling/test-guards`](../tooling/test-guards/README.md) suite spawn `pnpm` from `PATH` with `--ignore-pnpmfile` and require pnpm 12.x (`packageManager` in [`package.json`](../package.json) is `pnpm@12.30.1`). A global pnpm 10.x on `PATH` fails on `--ignore-pnpmfile`. To use the pinned version, enable Corepack (`corepack enable` and `corepack prepare pnpm@12.30.1 --activate`, or run commands through `corepack pnpm ...`), or place pnpm 12.x ahead of pnpm 10.x in `PATH`.
 
-With pnpm 12.x on `PATH` (the repository pins 12.30.1), run `pnpm test` before `pnpm --filter @weft/web build`. The [tax pack test](../packages/core/test/tax.test.ts) scans the repository, including generated files in `apps/web/.next/`. If `no regime document lives outside the tax packs` reports false `rate literal` matches there, remove `apps/web/.next/` and rerun `pnpm test`.
+You can run `pnpm test` and `pnpm --filter @weft/web build` in either order. The [tax pack test](../packages/core/test/tax.test.ts) ignores `.next/`.
 
 ## Database tests
 
