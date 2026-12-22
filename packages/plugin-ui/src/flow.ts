@@ -75,6 +75,7 @@ export interface FlowState {
   editable: boolean;
   lineRemoved?: boolean;
   requestable?: boolean;
+  recipients?: { id: string; name: string }[];
   consent?: "yes" | "none" | "declared" | "no" | "renew" | "revoked" | null;
   saved?: Sheet;
   history?: { id: string; number: number }[];

@@ -8632,6 +8632,24 @@ it("commits interactive sheets, decisions and audit exactly once and rolls back 
     decisions: { code: { action: "correct", text: "private correction" } },
   };
   expect(await guard(ready)).toMatchObject({ status: "ok", saved: { version: 1 } });
+  // Closing a proof link alone is not a contrary decision. Keep the signed sheet read-only.
+  const unlinked = await admin.query(
+    `update weft.record_subjects l set ended_at=now() from weft.plugin_company_records d
+      where l.company_id=$1 and l.kind='plugin' and l.record_id=d.id and l.subject_id=$2
+        and d.resource=$3 and d.record_key='document' returning l.record_id`,
+    [company, target.contact, proof],
+  );
+  expect(unlinked.rowCount).toBe(1);
+  expect(await guard({ phase: "open" })).toMatchObject({
+    consent: "none",
+    mode: "revoked",
+    editable: false,
+    saved: { number: 1 },
+  });
+  await admin.query(
+    "update weft.record_subjects set ended_at=null where kind='plugin' and record_id=$1 and subject_id=$2",
+    [unlinked.rows[0].record_id, target.contact],
+  );
   expect(
     await writePluginRecord(business, context, bearer, {
       op: "update",
@@ -9346,14 +9364,19 @@ it("runs an executable flow through the host with bounded reads, immutable lines
     });
     const legacy = imported.targetId;
     if (!legacy) throw Error("missing imported contact");
+    const roster = {
+      subjects: [legacy],
+      sha256: createHash("sha256").update(legacy).digest("hex"),
+    };
     expect(
       await declareHistoricalConsent(
         ...base,
         { subject: legacy, plugin, purpose: "archive" },
         "Historical record",
         session,
+        roster,
       ),
-    ).toBe(true);
+    ).toBe(roster.sha256);
     const oldQuote = await createQuote(...base, legacy, "Historical quote");
     const oldLine = { ...row, quote: oldQuote, line: await addPanel(oldQuote) };
     const before = inputs.length;
@@ -9490,6 +9513,81 @@ it("runs an executable flow through the host with bounded reads, immutable lines
       output: { rows: [["A", "workshop.panel"]] },
     });
     expect(await call({ ...historic, revision: 4 })).toMatchObject({ status: "version_changed" });
+    // Current quotes have one contact. Imported revisions can have several.
+    // Use real replies for neither, only the first, only the second and both.
+    const pair = async (label: string) => {
+      const people = [];
+      for (const name of [label + " A", label + " B"]) {
+        const id = await createContact(...base, { kind: "person", name, siteId: site });
+        people.push({ id, name });
+      }
+      people.sort((a, b) => (a.id < b.id ? -1 : 1));
+      const [first, second] = people;
+      if (!first || !second) throw Error("missing people");
+      const quote = randomUUID();
+      await admin.query(
+        `insert into weft.sales_revisions(company_id,id,kind,number,revision,payload)
+        select company_id,$1,kind,$2,revision,payload from weft.sales_revisions where id=$3`,
+        [quote, label, archive],
+      );
+      await admin.query(
+        `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+        select $1,'sales_revision',$2,id,'sales','operational',false from unnest($3::uuid[]) id`,
+        [tenant, quote, people.map((p) => p.id)],
+      );
+      return { first, second, target: { ...historic, quote } };
+    };
+    const left = await pair("First");
+    const right = await pair("Second");
+    const beforeReplies = inputs.length;
+    expect(await call(left.target)).toMatchObject({
+      status: "consent_missing",
+      requestable: true,
+      subject: left.first.id,
+      recipients: [left.first, left.second],
+    });
+    await request("yes", false, left.first.id);
+    expect(await call(left.target)).toMatchObject({
+      status: "consent_missing",
+      subject: left.second.id,
+      recipients: [left.second],
+    });
+    await request("yes", false, right.second.id);
+    expect(await call(right.target)).toMatchObject({
+      status: "consent_missing",
+      subject: right.first.id,
+      recipients: [right.first],
+    });
+    expect(inputs).toHaveLength(beforeReplies);
+    await request("yes", false, left.second.id);
+    expect(await call(left.target)).toMatchObject({
+      status: "ok",
+      mode: "live",
+      editable: false,
+      consent: null,
+      output: { rows: [["A", "workshop.panel"]] },
+    });
+    await request("no", true, left.first.id);
+    expect(await call(left.target)).toMatchObject({
+      status: "ok",
+      mode: "revoked",
+      editable: false,
+      consent: null,
+      subject: left.first.id,
+      recipients: [left.first],
+    });
+    const waiting = await pair("Pending");
+    await request("no", false, waiting.first.id);
+    expect(await call(waiting.target)).toMatchObject({
+      status: "consent_missing",
+      subject: waiting.second.id,
+      recipients: [waiting.second, waiting.first],
+    });
+    await admin.query("update weft.contacts set assignee=$1 where id=$2", [
+      colleague.id,
+      waiting.second.id,
+    ]);
+    expect(await call(waiting.target)).toEqual({ status: "permission_lost" });
     const live = await open(entry);
     expect(live.mode).toBe("live");
     const confirm = {
@@ -9524,6 +9622,34 @@ it("runs an executable flow through the host with bounded reads, immutable lines
         [plugin],
       );
     }
+    // The majority date invalidates the proof without discarding the signed sheet.
+    const majority = await admin.query(
+      "update weft.consent_receipts set majority=current_date where subject=$1 returning id",
+      [contact],
+    );
+    expect(majority.rowCount).toBe(1);
+    const renewing = await open(entry);
+    expect(await call(entry, { ...renewing, phase: "internal" })).toMatchObject({
+      mode: "revoked",
+      consent: "renew",
+      editable: false,
+      subject: contact,
+      saved: { number: 3, values: { note: "restricted" } },
+    });
+    expect(await call(entry, { ...confirm, ...renewing, request: randomUUID() })).toMatchObject({
+      status: "consent_missing",
+    });
+    expect(
+      await call(entry, {
+        ...renewing,
+        phase: "calculate",
+        values: confirmation.values,
+        decisions: {},
+      }),
+    ).toMatchObject({
+      status: "consent_missing",
+    });
+    await request("yes", false);
     const prior = await open(entry);
     const calls = inputs.length;
     await request("no", true);
@@ -9562,6 +9688,59 @@ it("runs an executable flow through the host with bounded reads, immutable lines
     expect(await call(entry, { ...confirm, ...revoked })).toMatchObject({
       status: "consent_missing",
     });
+    // A public caller cannot reach the SQL confirmation branch in this mode.
+    // Exercise that independent check without running the plugin.
+    const rejected = await asViewer(
+      ...base,
+      async (client) =>
+        (
+          await client.query("select weft.plugin_flow($1,$2,$3,$4,null,$5,null,null) as result", [
+            pluginId,
+            generation,
+            verified.packageDigest,
+            historicalContact,
+            randomUUID(),
+          ])
+        ).rows[0].result,
+    );
+    expect(rejected).toMatchObject({ status: "consent_missing" });
+    // The declaration permits internal access. An unanswered request takes priority.
+    await admin.query(
+      "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'sales_revision',$2,$3,'sales','operational',false)",
+      [tenant, right.target.quote, legacy],
+    );
+    expect(await call(right.target)).toMatchObject({
+      status: "consent_missing",
+      subject: right.first.id,
+      recipients: [right.first, { id: legacy, name: "Historical" }],
+    });
+    await request("yes", false, right.first.id);
+    expect(await call(right.target)).toMatchObject({
+      status: "ok",
+      mode: "declared",
+      consent: null,
+      editable: false,
+      subject: legacy,
+      recipients: [{ id: legacy, name: "Historical" }],
+    });
+    // A refusal after a declaration alone is "no". An existing signature still rules out manual work.
+    await request("no", false, legacy);
+    const declined = await open(historicalContact);
+    expect(await call(historicalContact, { ...declined, phase: "internal" })).toMatchObject({
+      status: "ok",
+      consent: "no",
+      mode: "revoked",
+      editable: false,
+      saved: { number: 91 },
+    });
+    expect(
+      await call(historicalContact, {
+        ...declined,
+        phase: "calculate",
+        values: confirmation.values,
+        decisions: {},
+      }),
+    ).toMatchObject({ status: "consent_missing" });
     const latest = await open(menu);
     between = async () => {
       await admin.query("update weft.plugins set context_revision=gen_random_uuid() where id=$1", [

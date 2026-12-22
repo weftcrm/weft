@@ -17,7 +17,7 @@ import { translator } from "../../i18n/translate";
 import { BlockView, type BlockViewerContext } from "../../ui/blocks";
 
 type Phase = "open" | "calculate" | "confirm" | "internal" | "print" | "check";
-type State = FlowState & { subject?: string };
+type State = FlowState;
 type ErrorKey =
   | "plugin_disabled"
   | "plugin_invalid"
@@ -80,9 +80,12 @@ function Editor({
     Object.hasOwn(content.messages[locale], k) ? (content.messages[locale][k] ?? k) : k;
   const [state, setState] = useState<State>();
   const [error, setError] = useState<ErrorKey>();
-  const [requestSubject, setRequestSubject] = useState<string>();
-  const requestHref = (subject: string) =>
-    "/contacts/" + subject + "#consent-" + pluginId + "/" + flow.purpose;
+  const [missing, setMissing] = useState<FlowState["recipients"]>();
+  const recipients = state ? state.recipients : missing;
+  const [chosen, setChosen] = useState<{ list: string; id: string }>();
+  const list = JSON.stringify(recipients ?? []);
+  const recipient =
+    (chosen?.list === list && recipients?.find((r) => r.id === chosen.id)) || recipients?.[0];
   const [pending, setPending] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [compare, setCompare] = useState(false);
@@ -178,7 +181,7 @@ function Editor({
         if (!ref.current) return;
         if (next.status === "ok") {
           setError(undefined);
-          setRequestSubject(undefined);
+          setMissing(undefined);
           setState(next);
           setApproved(false);
           key.current = "";
@@ -198,8 +201,7 @@ function Editor({
       }
       if (next.status !== "unavailable") uncertain.current = false;
       if (next.status !== "ok") {
-        if (next.status === "consent_missing")
-          setRequestSubject(next.requestable ? next.subject : undefined);
+        setMissing(next.status === "consent_missing" ? next.recipients : undefined);
         if (next.status === "invalid" && next.field) {
           invalid(next.field);
           return;
@@ -223,8 +225,11 @@ function Editor({
         return;
       }
       if (check) {
-        if (state && next.consent !== state.consent)
-          setState({ ...state, consent: next.consent ?? null });
+        if (
+          state &&
+          (next.consent !== state.consent || JSON.stringify(next.recipients ?? []) !== list)
+        )
+          setState({ ...state, consent: next.consent ?? null, recipients: next.recipients ?? [] });
         return;
       }
       if (phase === "internal" || phase === "print") {
@@ -243,6 +248,7 @@ function Editor({
         setError("consent_missing");
         return;
       }
+      setMissing(undefined);
       setState(next);
       if (phase === "open") {
         setSheet(selected);
@@ -288,7 +294,7 @@ function Editor({
     return () => window.removeEventListener("beforeunload", warn);
   }, [dirty]);
   useEffect(() => {
-    if (!state && !requestSubject) return;
+    if (!state && !recipient) return;
     const recheck = () => {
       if (document.visibilityState === "visible") void call(state ? "check" : "open");
     };
@@ -298,7 +304,7 @@ function Editor({
         : undefined;
     if (wake) wake.onmessage = recheck;
     window.addEventListener("focus", recheck);
-    const timer = setInterval(recheck, flow.purpose && !signed && manual ? 3000 : 15000);
+    const timer = setInterval(recheck, flow.purpose && recipient ? 3000 : 15000);
     document.addEventListener("visibilitychange", recheck);
     window.addEventListener("online", recheck);
     window.addEventListener("pageshow", recheck);
@@ -495,10 +501,34 @@ function Editor({
           {t(`plugins.flow.${error}`)}
         </p>
       )}
-      {error === "consent_missing" && requestSubject && (
-        <a href={requestHref(requestSubject)} target="_blank" rel="noreferrer">
-          {t("plugins.flow.request")}
-        </a>
+      {recipient && recipients && (
+        <div className="flow-alert">
+          {recipients.length > 1 ? (
+            <label className="field">
+              {t("plugins.flow.recipient")}
+              <select
+                value={recipient.id}
+                onChange={(event) => setChosen({ list, id: event.target.value })}
+              >
+                {recipients.map((person) => (
+                  <option key={person.id} value={person.id}>
+                    {person.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ) : null}
+          <p role="status">
+            {t("plugins.flow.recipient")} <strong>{recipient.name}</strong>
+          </p>
+          <a
+            href={"/contacts/" + recipient.id + "#consent-" + pluginId + "/" + flow.purpose}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {t("plugins.flow.request")}
+          </a>
+        </div>
       )}
       {!state && !pending && error === "unavailable" && (
         <button type="button" className="button button--primary" onClick={() => void call("open")}>
@@ -517,11 +547,6 @@ function Editor({
                   ? label(flow.manual)
                   : t(state.mode === "revoked" ? "plugins.flow.revoked" : "plugins.flow.declared")}
               </p>
-              {state.requestable && state.subject && (
-                <a href={requestHref(state.subject)} target="_blank" rel="noreferrer">
-                  {t("plugins.flow.request")}
-                </a>
-              )}
             </div>
           )}
           {target.slot === "app.menu" ? (

@@ -152,18 +152,12 @@ interface Snapshot extends FlowState {
   };
 }
 function project(s: Snapshot, requestable: boolean) {
+  const { context, replayed, recipients, ...publicState } = s;
+  const subject = recipients?.[0]?.id;
+  const request = subject ? { subject, requestable, ...(requestable && { recipients }) } : {};
   if (s.status !== "ok")
-    return {
-      status: s.status,
-      ...(s.status === "consent_missing" && "subject" in s && uuid(s.subject)
-        ? { subject: s.subject, requestable }
-        : {}),
-    };
-  const { context, replayed, ...publicState } = s;
-  return {
-    ...publicState,
-    ...(s.mode !== "live" && context.subject ? { subject: context.subject, requestable } : {}),
-  };
+    return { status: s.status, ...(s.status === "consent_missing" && request) };
+  return { ...publicState, ...request };
 }
 
 export async function pluginFlow(
@@ -258,7 +252,7 @@ export async function pluginFlow(
   if (initial.status !== "ok") return project(initial, requestable);
   if (phase !== "open" && initial.mode !== input.mode) return { status: "consent_missing" };
   if (run && initial.mode === "revoked")
-    return { status: "consent_missing", subject: initial.context.subject };
+    return project({ ...initial, status: "consent_missing" }, requestable);
   if (initial.replayed) return project(initial, requestable);
   if (phase !== "open" && stamp !== initial.stamp) return { status: "version_changed" };
   if ((run || phase === "print") && initial.mode === "declared")

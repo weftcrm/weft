@@ -717,6 +717,7 @@
   "plugins.flow.refused": "The person chose No.",
   "plugins.flow.revoked": "Consent is inactive. The external copy omits protected fields.",
   "plugins.flow.removed": "removed on request",
+  "plugins.flow.recipient": "Consent recipient",
   "plugins.flow.request": "Request consent",
   "plugins.flow.declared": "Historical declaration. Internal reading and reprinting only.",
   "plugins.flow.print": "Print reviewed copy",

@@ -78,6 +78,14 @@ browser wakes open editors without broadcasting identity or choice. Other
 devices are covered by focus and periodic checks, and every server action
 checks the current decision again before it can commit.
 
+On a historical line with several people, the host checks each person's
+current consent. The request names the first person who needs to answer.
+The operator can choose another recipient. After a response, the dialog
+refreshes the list and prioritizes outstanding requests over reviews.
+A single person's consent status is never shown for the whole group.
+The plugin receives no list of names. A grant that has reached the age
+of renewal requires a new answer before another calculation.
+
 Revocation keeps signed sheets readable for authorized staff but
 stops calculation. Reviewed copies then omit protected fields. When rights
 processing erases health data, a removal notice replaces those values and

@@ -61,7 +61,7 @@ begin
   select * into c from weft.contacts where company_id=tenant and id=p_contact and assignee=viewer
     and site_id=any(weft.person_sites(viewer)) and merged_into is null and erased_at is null;
   if not found or weft.company_contact_allowed(viewer,c,true,false) is not true
-    or weft.rights_pending(p_contact) then return items; end if;
+    or weft.consent_pending(p_contact) then return items; end if;
   for entry in select * from weft.plugin_sheets s
     where s.company_id=tenant and s.subject_id=p_contact and (p_sheet is null or s.id=p_sheet)
       and (s.target->>'access' is distinct from 'owner' or weft.record_web_owner(viewer))
@@ -90,6 +90,21 @@ end $$;
 revoke all on function weft.sheet_archive(uuid,uuid) from public;
 grant execute on function weft.sheet_archive(uuid,uuid) to weft_business;
 
+-- Lock the exact evidence pair for a sheet only after the host has granted consent.
+create function weft.sheet_evidence(who uuid,card weft.plugins,purpose text)
+returns jsonb language sql volatile set search_path='' as $$
+  select b from weft.plugin_company_records s join weft.plugin_company_records d
+    on d.plugin=s.plugin and d.company_id=s.company_id
+      and d.record_key=s.value->>(card.manifest#>>'{data,consentEvidence,fields,proofRef}')
+    cross join lateral (select jsonb_build_object('state',s.id,'version',s.version,
+      'proof',d.id,'proofVersion',d.version) b) link
+    where s.company_id=card.company_id and s.plugin=card.id
+      and s.resource=card.manifest#>>'{data,consentEvidence,state}'
+      and d.resource=card.manifest#>>'{data,consentEvidence,proof}'
+      and weft.valid_evidence(who,purpose,b) order by s.id limit 1 for share of s,d
+$$;
+revoke all on function weft.sheet_evidence(uuid,weft.plugins,text) from public;
+
 -- Each phase takes short locks. No transaction spans a plugin process.
 -- The second phase re-derives and compares the entire authorization snapshot.
 create function weft.plugin_flow(p_plugin text, generation uuid, digest text, target_key jsonb,
@@ -102,7 +117,8 @@ declare
   conflict constant jsonb:='{"status":"version_changed"}';
   card weft.plugins%rowtype;
   slot_name text:=target_key->>'slot';
-  spec jsonb; e jsonb; mapping jsonb; evidence jsonb; state_name text;
+  spec jsonb; evidence jsonb; state_name text;
+  pending jsonb:='[]'; refused jsonb:='[]'; declarations jsonb:='[]'; recipient jsonb;
   subject uuid; subjects uuid[]; who uuid; c weft.contacts%rowtype;
   q record; historical jsonb; document jsonb; line jsonb; source_data jsonb; catalog_data jsonb;
   editable boolean:=true; mode text:='live'; rights jsonb:='{}';
@@ -161,40 +177,32 @@ begin
   if subject is not null then
     if weft.plugin_record_declared(card.manifest,resource_name,'read',array['value']) is not true then return denied; end if;
     subjects:=coalesce(subjects,array[subject]);
-    e:=card.manifest#>'{data,consentEvidence}';
-    mapping:=e->'fields';
     foreach who in array subjects loop
       select * into c from weft.contacts where company_id=tenant and id=who and assignee=viewer
         and site_id=any(weft.person_sites(viewer)) and merged_into is null and erased_at is null for share;
       if not found or weft.company_contact_allowed(viewer,c,true,false) is not true
-        or weft.rights_pending(who) then return denied; end if;
+        or weft.consent_pending(who) then return denied; end if;
       editable:=editable and weft.company_contact_allowed(viewer,c,true,true);
       if spec ? 'purpose' then
         -- Single integration point for the host's current consent decision.
         state_name:=weft.consent_status(who,card,spec->>'purpose');
+        if state_name is null then return denied; end if;
         evidence:=null;
         if state_name='yes' then
-          select b into evidence from weft.plugin_company_records s join weft.plugin_company_records d
-          on d.plugin=s.plugin and d.company_id=s.company_id and d.record_key=s.value->>(mapping->>'proofRef')
-          cross join lateral (select jsonb_build_object('state',s.id,'version',s.version,
-            'proof',d.id,'proofVersion',d.version) b) link
-          where s.company_id=tenant and s.plugin=card.id and s.resource=e->>'state' and d.resource=e->>'proof'
-          and weft.valid_evidence(who,spec->>'purpose',b) order by s.id limit 1 for share of s,d;
-          if evidence is null then state_name:='revoked'; end if;
+          evidence:=weft.sheet_evidence(who,card,spec->>'purpose');
+          if evidence is null then return denied; end if;
+        else
+          if weft.grant_covers(viewer,'contact','read','{name}',who,array[c.site_id],c.assignee) is not true
+            then return denied; end if;
+          recipient:=jsonb_build_object('id',who,'name',c.name);
+          if state_name='declared' then declarations:=declarations||recipient;
+          elsif state_name='no' then refused:=refused||recipient;
+          else pending:=pending||recipient; end if;
         end if;
-        -- A first refusal permits the declared manual route. A later refusal
-        -- also invalidates existing proof, even before the first signature.
-        if state_name='no' and exists(
-          select from weft.plugin_company_records d join weft.record_subjects rs
-            on rs.company_id=d.company_id and rs.record_id=d.id and rs.kind='plugin' and rs.subject_id=who
-          where d.company_id=tenant and d.plugin=card.id and d.resource=e->>'state'
-            and d.value->>(mapping->>'purpose')=spec->>'purpose')
-          then state_name:='revoked'; end if;
-        if state_name in ('none','no') and exists(
+        -- A missing proof never hides an existing signed sheet.
+        if state_name in ('revoked','renew') or (state_name in ('none','no') and exists(
           select from weft.plugin_sheets s where s.company_id=tenant and s.plugin=card.id and s.subject_id=who
-            and s.target->>'purpose'=spec->>'purpose' and s.target->'manual'='false')
-          then state_name:='revoked'; end if;
-        if state_name in ('revoked','renew') then
+            and s.target->>'purpose'=spec->>'purpose' and s.target->'manual'='false')) then
           mode:='revoked'; editable:=false;
         -- Only consent_status can issue this result, after enforcing internalDeclaration.
         elsif state_name='declared' then
@@ -206,9 +214,13 @@ begin
       end if;
       rights:=rights||jsonb_build_object(who::text,jsonb_build_array(c.site_id,evidence));
     end loop;
+    -- Never address a request by the document's primary subject. Finish unanswered
+    -- requests before offering a review. A declaration needs no new internal grant.
+    pending:=pending||refused||declarations;
+    if cardinality(subjects)>1 then state_name:=null; end if;
     if (mode='manual' and (historical is not null or not spec ? 'manual'))
       or (target_key ? 'mode' and target_key->>'mode' is distinct from mode) then
-      return jsonb_build_object('status','consent_missing','subject',subject);
+      return jsonb_build_object('status','consent_missing','recipients',pending);
     end if;
     if historical is not null then
       scope_key:=target_key-'mode';
@@ -225,7 +237,8 @@ begin
       if not found then return denied; end if;
       editable:=false;
     end if;
-    if mode in ('revoked','declared') and request_key is not null then return '{"status":"consent_missing"}'; end if;
+    if mode in ('revoked','declared') and request_key is not null then
+      return jsonb_build_object('status','consent_missing','recipients',pending); end if;
     if request_key is not null then
       select * into prior from weft.plugin_sheets s where s.company_id=tenant and s.plugin=card.id and s.request_id=request_key;
       if found then
@@ -285,7 +298,7 @@ begin
       where s.company_id=tenant and s.plugin=card.id and s.subject_id=subject and s.resource=resource_name
       and s.target=scope_key order by s.version desc limit 32) x;
   end if;
-  result:=jsonb_build_object('status','ok','mode',mode,'consent',state_name,'editable',editable,'stamp',stamp,'generation',generation,
+  result:=jsonb_build_object('status','ok','mode',mode,'consent',state_name,'recipients',pending,'editable',editable,'stamp',stamp,'generation',generation,
     'context',jsonb_build_object('subjects',subjects,'subject',subject,'actor',viewer,'catalog',catalog_data,'source',source_data,
       'line',line,'document',document,'scope',scope_key,'owner',weft.record_web_owner(viewer)),
     'replayed',prior.id is not null,'history',coalesce(history,'[]'));

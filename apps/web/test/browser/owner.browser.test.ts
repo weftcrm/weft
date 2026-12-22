@@ -8060,7 +8060,52 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await button("Chiudi").click();
       await page.setViewportSize({ width: 820, height: 1000 });
       await page.goto(contact);
+      const endpoint = "**/plugins/com.example.workshop/flow";
+      // Exercise the selector with a two-person response before the real single-contact exchange.
+      const first = { id: randomUUID(), name: "First sample" };
+      const second = { id: randomUUID(), name: "Second sample" };
+      let answered = false;
+      const recipients = async (route: import("@playwright/test").Route) => {
+        await route.fulfill({
+          status: 409,
+          json: {
+            status: "consent_missing",
+            requestable: true,
+            recipients: answered ? [second] : [first, second],
+          },
+        });
+      };
+      await page.route(endpoint, recipients);
+      await page
+        .getByRole("button", { name: "Rilievo di laboratorio", exact: true })
+        .first()
+        .press("Enter");
+      const choose = dialog.getByLabel("Persona per il consenso");
+      const link = dialog.getByRole("link", { name: "Richiedi consenso" });
+      await expect(choose).toHaveValue(first.id);
+      await expect(dialog.locator("strong").filter({ hasText: first.name })).toBeVisible();
+      await expect(link).toHaveAttribute(
+        "href",
+        "/contacts/" + first.id + "#consent-com.example.workshop/archive",
+      );
+      await choose.selectOption(second.id);
+      await expect(link).toHaveAttribute(
+        "href",
+        "/contacts/" + second.id + "#consent-com.example.workshop/archive",
+      );
+      await choose.selectOption(first.id);
+      answered = true;
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await expect(choose).toHaveCount(0);
+      await expect(dialog.locator("strong").filter({ hasText: second.name })).toBeVisible();
+      await expect(link).toHaveAttribute(
+        "href",
+        "/contacts/" + second.id + "#consent-com.example.workshop/archive",
+      );
+      await button("Chiudi").click();
+      await page.unroute(endpoint, recipients);
       await run("Rilievo di laboratorio");
+      await expect(dialog.locator("strong").filter({ hasText: "Anna Bianchi" })).toBeVisible();
       await dialog.getByLabel(/Finitura/).selectOption("oak");
       await button("Continua").click();
       await dialog.getByLabel(/Riferimento/).fill("A42");
@@ -8091,7 +8136,6 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(dialog.getByText("Consenso ricevuto.")).toBeVisible();
       await expect(dialog.getByLabel(/Riferimento/)).toHaveValue("A42");
       await expect(note).toBeVisible();
-      const endpoint = "**/plugins/com.example.workshop/flow";
       await page.route(
         endpoint,
         (route) => route.fulfill({ status: 409, json: { status: "version_changed" } }),
