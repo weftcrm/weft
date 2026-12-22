@@ -135,11 +135,11 @@ it.each(["calls", "texts", "transport", "retention"])(
         const staff = { ...scope, actor: user };
         const read = () => recordAssistant(staff, contact);
         expect((await read()).providers).toEqual([]);
-        const direct = (op: string, data: object) =>
+        const direct = (op: string, data: object, viewer = user) =>
           asViewer(
             business,
             company,
-            user,
+            viewer,
             async (c) =>
               (await c.query("select weft.record_ai($1,$2,$3) as value", [contact, op, data]))
                 .rows[0].value,
@@ -261,26 +261,57 @@ it.each(["calls", "texts", "transport", "retention"])(
           expect((await read()).turns).toHaveLength(1);
           for (let i = 0; i < 21; i++) await receive("operational", "whatsapp", "Unrelated " + i);
           expect((await read()).turns).toHaveLength(1);
+          const edit = (body: string) =>
+            admin.query("update weft.conversation_messages set body=$2 where id=$1", [
+              ordinary,
+              body,
+            ]);
+          await edit("Corrected");
+          const edited = await read();
+          expect(edited.texts).toContainEqual({ id: ordinary, kind: "message", text: "Corrected" });
+          expect(edited.turns).toEqual([]);
+          await edit("Ordinary");
+          expect((await read()).turns).toHaveLength(1);
           await ask(contact);
           await admin.query("update weft.conversation_messages set label='health' where id=$1", [
             ordinary,
           ]);
           expect((await read()).turns).toMatchObject([{ content: { selected: [] } }]);
+          await setPersonRoles(business, company, owner, user.id, [manager.id]);
+          expect(await read()).toMatchObject({ enabled: false, turns: [] });
+          await setPersonRoles(business, company, owner, user.id, [sales, manager.id]);
+          expect((await read()).turns).toMatchObject([{ content: { selected: [] } }]);
           expect(await count("view")).toBe(0);
           return;
         }
         if (scenario === "retention") {
+          const fact = await assistantCall(staff, contact, (await read()).stamp, {
+            op: "request",
+            time: "2030-02-01T11:00",
+            locale: "en",
+          });
           await ask(contact);
+          expect((await read()).turns).toMatchObject([{ operation: "answer" }]);
           await assistantCall(staff, contact, (await read()).stamp, {
             op: "suggest",
             locale: "en",
           });
           expect(await turns(contact)).toBe(2);
-          await admin.query("update weft.record_ai_turns set expires=now()");
+          await admin.query("update weft.record_ai_turns set expires=now()-interval '1 minute'");
+          expect((await read()).turns).toEqual([]);
+          expect(await turns(contact)).toBe(2);
           await admin.query("update weft.record_ai_events set created=now()-interval '25 hours'");
+          const { id } = await direct("send", { stamp: (await read()).stamp, revision });
+          expect(await direct("failed", { id }, owner)).toEqual({ recorded: false });
           await withCompany(jobs, company, (c) => c.query("select weft.sweep_assistants()"));
           expect(await turns(contact)).toBe(0);
           expect(await count("answer")).toBe(0);
+          expect(await count("send")).toBe(1);
+          expect(await direct("failed", { id })).toEqual({ recorded: true });
+          expect(
+            (await admin.query("select fact from weft.record_ai_events where operation='request'"))
+              .rows,
+          ).toEqual([{ fact }]);
           await ask(contact);
           expect(await turns(contact)).toBe(1);
           const current = await assistantSettings(scope);

@@ -194,6 +194,12 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
                       ))}
                     </select>
                   </label>
+                  <p>
+                    {t(
+                      "I messaggi in arrivo sono inizialmente classificati come incerti. Puoi selezionarli solo dopo che qualcuno li ha classificati come operativi, privati o riservati.",
+                      "Incoming messages start as uncertain. You can select them only after someone labels them operational, private or restricted.",
+                    )}
+                  </p>
                   {!!view.texts.length && (
                     <details>
                       <summary>
