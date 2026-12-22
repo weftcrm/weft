@@ -219,6 +219,7 @@ const WEB_PLUGINS = [
   "function weft.record_ai_settings(change jsonb): EXECUTE",
   "function weft.record_ai_cards(p_reference uuid): EXECUTE",
   "function weft.record_ai_choice(ref uuid, expected uuid, version text): EXECUTE",
+  "function weft.record_ai_tokens(revision uuid, inbound integer, outbound integer): EXECUTE",
   "function weft.ai_health_card(caller uuid, destination text, people jsonb): EXECUTE",
   "function weft.ai_provider_tokens(revision uuid, inbound integer, outbound integer): EXECUTE",
   "function weft.ai_provider_choice(ref uuid, expected uuid, version text, supplier_name text, model_name text): EXECUTE",
