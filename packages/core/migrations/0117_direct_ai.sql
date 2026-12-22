@@ -7,7 +7,7 @@ create table weft.direct_keys (
 create table weft.direct_calls (
  company_id uuid references weft.companies(id), request_id uuid, revision uuid not null,
  id uuid generated always as (request_id) stored, unique(company_id,id), primary key(company_id,request_id), usage jsonb,
- supplier text not null, receipt uuid not null default gen_random_uuid(),
+ probe boolean not null default false, supplier text not null, receipt uuid not null default gen_random_uuid(),
  lease_until timestamptz default clock_timestamp()+interval '6 minutes'
 
 );
@@ -30,6 +30,8 @@ begin
  select * into k from weft.direct_keys where company_id=tenant;
  -- Settle once using the private receipt, even if access has since been revoked.
  if op='finish' then
+   if (payload->>'input')::bigint<0 or (payload->>'output')::bigint<0 or (payload->>'ticks')::bigint<0
+     then return 'false'; end if;
    update weft.direct_calls c set usage=jsonb_build_object('input',(payload->>'input')::bigint,
      'output',(payload->>'output')::bigint,'ticks',(payload->>'ticks')::bigint),lease_until=null
      where c.company_id=tenant and c.request_id=$3 and c.revision=expected
@@ -65,10 +67,6 @@ begin
    delete from weft.direct_keys where company_id=tenant;
    return 'true';
  elsif op='save' then
-   if payload->>'active'='true' then
-     update weft.direct_calls c set revision=(payload->>'revision')::uuid
-       where c.company_id=tenant and c.revision=expected and c.request_id=expected;
-   end if;
    insert into weft.direct_keys(company_id,revision,settings,sealed) values(tenant,(payload->>'revision')::uuid,payload-'revision',secret)
    on conflict(company_id) do update set revision=excluded.revision,settings=excluded.settings,sealed=excluded.sealed;
    return 'true';
@@ -77,8 +75,11 @@ begin
  elsif op in ('claim','probe') then
    if (select count(*) from weft.direct_calls where company_id=tenant and lease_until>clock_timestamp())>=2
      then return '{"busy":true}'; end if;
-   insert into weft.direct_calls(company_id,request_id,revision,supplier)
-     values(tenant,$3,expected,k.settings->>'id')
+   -- Keep a candidate separate from the live key until its paid probe succeeds.
+   if op='probe' and exists(select from weft.direct_calls where company_id=tenant
+       and probe and lease_until>clock_timestamp()) then return '{"busy":true}'; end if;
+   insert into weft.direct_calls(company_id,request_id,revision,supplier,probe)
+     values(tenant,$3,case when op='probe' then $3 else expected end,k.settings->>'id',op='probe')
      on conflict do nothing returning receipt into ticket;
    if not found then return null; end if;
    if op='probe' then return jsonb_build_object('receipt',ticket); end if;

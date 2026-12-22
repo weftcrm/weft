@@ -27,7 +27,16 @@ import {
 import { createTestDatabase, openFullSession } from "../../src/testing.ts";
 import { seal } from "../../src/two-factor.ts";
 
-it("binds paid calls to a tested destination, role and single operation", async () => {
+const scenarios = [
+  "binds paid calls to a tested destination, role and single operation",
+  "recovers expired slots and verifies late receipts",
+  "preserves live access through failed and concurrent probes",
+  "closes unreadable credentials and blocks dispatch after the deadline",
+] as const;
+
+it.each(scenarios)("%s", runDirectCase, 30000);
+
+async function runDirectCase(scenario: (typeof scenarios)[number]) {
   const db = await createTestDatabase();
   try {
     const runtime = db.pool(RUNTIME_ROLE),
@@ -109,6 +118,157 @@ it("binds paid calls to a tested destination, role and single operation", async 
       call.revision = active.revision;
       await expect(questionDirect(staff, call, question)).rejects.toThrow("ai_policy");
       await setPersonRoles(business, company, owner, user.id, [role.id]);
+      const sql = async (
+        op: string,
+        revision: string | null,
+        request: string | null = null,
+        payload?: unknown,
+        cipher?: Buffer,
+      ) =>
+        asViewer(
+          business,
+          company,
+          op === "save" ? owner : user,
+          async (c) =>
+            (
+              await c.query("select weft.direct_ai($1,$2,$3,$4,$5) value", [
+                op,
+                revision,
+                request,
+                payload,
+                cipher,
+              ])
+            ).rows[0].value,
+        );
+      if (scenario === "recovers expired slots and verifies late receipts") {
+        const admin = await db.connect("admin");
+        const first = randomUUID(),
+          second = randomUUID();
+        const claim = (id: string) => sql("claim", active.revision, id);
+        const firstSlot = await claim(first),
+          secondSlot = await claim(second);
+        expect(await claim(randomUUID())).toEqual({ busy: true });
+        const next = { ...config, limit: 64 };
+        await expect(activateDirect(scope, active.revision, next)).rejects.toThrow("ai_busy");
+        expect(await directSettings(scope)).toEqual(active);
+        expect(await availableDirect(staff)).toMatchObject({
+          revision: active.revision,
+          limit: 32,
+        });
+        // Simulate process loss without waiting six minutes. Check the original lease as well.
+        const lease = await admin.query(
+          "select extract(epoch from lease_until-clock_timestamp())::int seconds from weft.direct_calls where company_id=$1 and request_id=$2",
+          [company, first],
+        );
+        expect(lease.rows[0].seconds).toBeGreaterThan(330);
+        expect(lease.rows[0].seconds).toBeLessThanOrEqual(360);
+        await admin.query(
+          "update weft.direct_calls set lease_until=clock_timestamp()-interval '1 second' where company_id=$1 and request_id=$2",
+          [company, first],
+        );
+        expect(await claim(first)).toBeNull();
+        const third = randomUUID();
+        const thirdSlot = await claim(third);
+        expect(thirdSlot.receipt).toBeTruthy();
+        const finish = (receipt: string, usage: object = {}) =>
+          sql("finish", active.revision, first, { receipt, ...usage });
+        expect(await finish(secondSlot.receipt)).toBe(false);
+        for (const field of ["input", "output", "ticks"])
+          expect(await finish(firstSlot.receipt, { [field]: -5 })).toBe(false);
+        expect(await finish(firstSlot.receipt, { input: 7, output: 4 })).toBe(true);
+        expect(await finish(firstSlot.receipt)).toBe(false);
+        expect((await directSettings(scope))?.usage).toEqual({
+          input: 9,
+          output: 5,
+          ticks: null,
+        });
+        expect(await sql("finish", active.revision, second, { receipt: secondSlot.receipt })).toBe(
+          true,
+        );
+        expect(await sql("finish", active.revision, third, { receipt: thirdSlot.receipt })).toBe(
+          true,
+        );
+        expect(await claim(first)).toBeNull();
+        return;
+      }
+      if (scenario === "preserves live access through failed and concurrent probes") {
+        const next = { ...config, limit: 64 };
+        const probe = () => activateDirect(scope, active.revision, next);
+        const catalog = () => Response.json({ data: [{ id: "fixture" }] });
+        expect(await connectDirect(scope, active.revision, "openai", key, false)).toBe(false);
+        expect(await activateDirect(scope, active.revision, { ...next, roles: [] })).toBe(false);
+        for (const response of [new Response(null, { status: 503 }), Response.json({})]) {
+          send.mockResolvedValueOnce(catalog()).mockResolvedValueOnce(response);
+          await expect(probe()).rejects.toThrow(response.ok ? "ai_unexpected" : "ai_unavailable");
+          expect(await directSettings(scope)).toEqual(active);
+          expect(await availableDirect(staff)).toMatchObject({
+            revision: active.revision,
+            limit: 32,
+          });
+        }
+        let release = () => {};
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let started = false;
+        send.mockResolvedValueOnce(catalog()).mockImplementationOnce(async () => {
+          started = true;
+          await gate;
+          return Response.json({
+            choices: [{ finish_reason: "stop", message: { content: "OK" } }],
+            usage: { prompt_tokens: 5, completion_tokens: 2 },
+          });
+        });
+        const result = probe();
+        try {
+          await vi.waitFor(() => expect(started).toBe(true));
+          expect(await directSettings(scope)).toEqual(active);
+          await expect(probe()).rejects.toThrow("ai_busy");
+          await expect(questionDirect(staff, call, question)).resolves.toBe("OK");
+        } finally {
+          release();
+          await result;
+        }
+        expect(await result).toBe(true);
+        expect(await availableDirect(staff)).toMatchObject({ limit: 64 });
+        expect((await directSettings(scope))?.usage).toEqual({
+          input: 5,
+          output: 2,
+          ticks: null,
+        });
+        return;
+      }
+      if (scenario === "closes unreadable credentials and blocks dispatch after the deadline") {
+        send.mockClear();
+        vi.stubEnv("WEFT_VAULT_KEY", "ab".repeat(32));
+        for (let i = 0; i < 3; i++)
+          await expect(
+            questionDirect(staff, { ...call, requestId: randomUUID() }, question),
+          ).rejects.toThrow("ai_policy");
+        vi.stubEnv("WEFT_VAULT_KEY", "bc".repeat(32));
+        // Native AbortSignal.timeout uses an internal clock. Replace it with a controlled timer.
+        const timeout = vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) => {
+          const controller = new AbortController();
+          setTimeout(() => controller.abort(), ms);
+          return controller.signal;
+        });
+        let checks = 0;
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+        try {
+          const authorize = async () => {
+            if (++checks === 2) await vi.advanceTimersByTimeAsync(300001);
+            return true;
+          };
+          await expect(questionDirect(staff, call, { ...question, authorize })).rejects.toThrow();
+          expect(checks).toBe(2);
+          expect(timeout).toHaveBeenCalledWith(300000);
+          expect(send).not.toHaveBeenCalled();
+        } finally {
+          timeout.mockRestore();
+          vi.useRealTimers();
+        }
+        return;
+      }
       expect(await availableDirect(staff)).toEqual({
         id: "openai",
         revision: active.revision,
@@ -143,28 +303,6 @@ it("binds paid calls to a tested destination, role and single operation", async 
         ),
       ).rejects.toThrow("ai_policy");
       expect(send).toHaveBeenCalledTimes(3);
-      const sql = async (
-        op: string,
-        revision: string | null,
-        request: string | null = null,
-        payload?: unknown,
-        cipher?: Buffer,
-      ) =>
-        asViewer(
-          business,
-          company,
-          op === "save" ? owner : user,
-          async (c) =>
-            (
-              await c.query("select weft.direct_ai($1,$2,$3,$4,$5) value", [
-                op,
-                revision,
-                request,
-                payload,
-                cipher,
-              ])
-            ).rows[0].value,
-        );
       await setPersonRoles(business, company, owner, user.id, [role.id]);
       expect(await sql("use", active.revision)).toBe(true);
       const operation = randomUUID();
@@ -312,4 +450,4 @@ it("binds paid calls to a tested destination, role and single operation", async 
   } finally {
     await db.drop();
   }
-}, 30000);
+}

@@ -88,6 +88,7 @@ export async function connectDirect(
   accepted: boolean,
 ) {
   if (
+    revision !== null ||
     !Object.hasOwn(directProviders, id) ||
     !/^[a-zA-Z0-9._~+/-]{8,4096}=*$/.test(key) ||
     key.length > 4096 ||
@@ -119,9 +120,16 @@ async function credential(s: VaultScope, revision: string, op: "test" | "claim",
     request,
   );
   if (row?.busy) throw Error("ai_busy");
-  if (!row || !Object.hasOwn(directProviders, row.id)) throw Error("ai_policy");
-  const plain = open(vaultKeys().key, Buffer.from(row.cipher, "hex"), binding(s, row));
-  if (!plain) throw Error("ai_policy");
+  if (!row) throw Error("ai_policy");
+  let plain: Buffer | undefined;
+  try {
+    if (!Object.hasOwn(directProviders, row.id)) throw Error("ai_policy");
+    plain = open(vaultKeys().key, Buffer.from(row.cipher, "hex"), binding(s, row));
+    if (!plain) throw Error("ai_policy");
+  } catch {
+    if (op === "claim" && request) await settle(s, revision, request, row.receipt, null);
+    throw Error("ai_policy");
+  }
   try {
     return {
       id: row.id,
@@ -195,12 +203,12 @@ export async function activateDirect(
     active: false,
     usage: null,
   };
-  if (!(await save(s, revision, testing, key))) return false;
-  const current = async () => (await directSettings(s))?.revision === testing.revision;
+  const current = async () => (await directSettings(s))?.revision === revision;
+  const deadline = AbortSignal.timeout(300000);
   const probe = await db<{ busy?: boolean; receipt: string }>(
     s,
     "probe",
-    testing.revision,
+    revision,
     testing.revision,
   );
   if (probe?.busy) throw Error("ai_busy");
@@ -210,22 +218,18 @@ export async function activateDirect(
     await dispatch(
       { ...testing, key, receipt: probe.receipt },
       "Reply with OK.",
-      new AbortController().signal,
+      deadline,
       false,
       current,
       (u) => {
         usage = u;
       },
     );
+    deadline.throwIfAborted();
+    return await save(s, revision, { ...testing, active: true }, key);
   } finally {
     await settle(s, testing.revision, testing.revision, probe.receipt, usage);
   }
-  return save(
-    s,
-    testing.revision,
-    { ...testing, active: true, revision: randomUUID(), usage: null },
-    key,
-  );
 }
 async function settle(
   s: VaultScope,

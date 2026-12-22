@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { afterEach, expect, it, vi } from "vitest";
 import { type DirectId, directProviders, generate, modelsFor } from "../src/ai/direct-http.ts";
+import { askQuestion } from "../src/ai/question.ts";
 
 const secret = "synthetic-key";
 const call = (id: DirectId) =>
@@ -128,5 +130,45 @@ it("scales the deadline with the token limit and caps it", async () => {
     expect(deadline.mock.calls).toEqual([[30600], [240000]]);
   } finally {
     deadline.mockRestore();
+  }
+});
+
+it("returns cancellation even when an adapter ignores its signal", async () => {
+  const controller = new AbortController();
+  const cancelled = new Error("cancelled");
+  let enter = () => {},
+    release = () => {};
+  const started = new Promise<void>((resolve) => {
+    enter = resolve;
+  });
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const answer = askQuestion(
+    async () => {
+      enter();
+      await held;
+      return "late";
+    },
+    {
+      question: "probe",
+      context: [],
+      maxOutputBytes: 128,
+      authorize: async () => true,
+      signal: controller.signal,
+    },
+  ).catch((error) => error);
+  await started;
+  controller.abort(cancelled);
+  try {
+    expect(
+      await Promise.race([
+        answer,
+        new Promise((resolve) => setImmediate(() => resolve("still pending"))),
+      ]),
+    ).toBe(cancelled);
+  } finally {
+    release();
+    await answer;
   }
 });
