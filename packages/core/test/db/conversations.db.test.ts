@@ -3636,6 +3636,13 @@ describe("conversations on PostgreSQL (S83)", () => {
           lookup,
         );
       };
+      const byMessage = async (id: string) =>
+        (
+          await admin.query(
+            "select t.id,t.contact_id,t.web_conflict,t.peer_phone from weft.conversation_threads t join weft.conversation_messages m on m.thread_id=t.id where m.external_id=$1",
+            [id],
+          )
+        ).rows[0];
       const msg = {
         id: "in",
         from: "123456@lid",
@@ -3931,21 +3938,26 @@ describe("conversations on PostgreSQL (S83)", () => {
         await moveMeeting(anchor.id, later);
         const identity = { ...msg, from: "22222@lid", chatId: "22222@lid", senderPhone: number };
         await receive(0, { ...identity, id: "original-person" });
+        // A phone-only history and the current privacy ID are not evidence of reuse.
+        expect(await byMessage("original-person")).toMatchObject({
+          contact_id: contact,
+          web_conflict: false,
+        });
+        await admin.query(
+          "update weft.conversation_threads set state='archived',archived_at=now() where id=(select thread_id from weft.conversation_messages where external_id='original-person')",
+        );
         await receive(0, {
           ...identity,
           from: "33333@lid",
           chatId: "33333@lid",
           id: "possible-reuse",
         });
-        const pending = (
-          await admin.query(
-            "select thread_id from weft.conversation_messages where external_id='possible-reuse'",
-          )
-        ).rows[0].thread_id;
+        const pending = await byMessage("possible-reuse");
+        expect(pending).toMatchObject({ contact_id: null, web_conflict: true });
         expect(
           await sendAppointmentReminder(operator, verified, { ...reminder, at: later }, transport),
         ).toBeNull();
-        await whatsappManage(scope, "resolve", { thread: pending, target: contact });
+        await whatsappManage(scope, "resolve", { thread: pending.id, target: contact });
         expect(
           await sendAppointmentReminder(
             operator,
@@ -3965,20 +3977,20 @@ describe("conversations on PostgreSQL (S83)", () => {
         );
       }
       // Two contacts for the same privacy ID require review. Other chats remain usable.
-      const other = await createContact(business, COMPANY, giulia, {
+      const former = await createContact(business, COMPANY, giulia, {
         kind: "person",
         name: "Other",
         siteId: milanoSiteId,
         source: "website",
-        phone: "+12025550156",
+        phone: "+12025550157",
       });
       await saveWebLine(scope, { ...configs[0]!, minute: 20 });
       const opaque = { ...msg, from: "98765@lid", chatId: "98765@lid" };
-      await receive(0, { ...opaque, id: "known", senderPhone: "12025550156" });
+      await receive(0, { ...opaque, id: "known", senderPhone: "12025550157" });
       await receive(0, { ...opaque, id: "conflict", senderPhone: number });
       expect((await webLines(scope))?.find((row) => row.session === "sales")?.conflict).toBe(true);
       const known = (await listConversationThreads(business, COMPANY, giulia)).rows.find(
-        (row) => row.contactId === other,
+        (row) => row.contactId === former,
       )!;
       expect(
         (
@@ -3991,13 +4003,6 @@ describe("conversations on PostgreSQL (S83)", () => {
         ).deliveryStatus,
       ).toBe("failed");
       expect((await send("web.unrelated")).deliveryStatus).toBe("uncertain");
-      const byMessage = async (id: string) =>
-        (
-          await admin.query(
-            "select t.id,t.contact_id,t.web_conflict,t.peer_phone from weft.conversation_threads t join weft.conversation_messages m on m.thread_id=t.id where m.external_id=$1",
-            [id],
-          )
-        ).rows[0];
       const review = (await byMessage("conflict")).id;
       expect(
         (await readConversationThread(business, COMPANY, owner, review))?.queue?.conflict,
@@ -4005,9 +4010,18 @@ describe("conversations on PostgreSQL (S83)", () => {
       await expect(
         whatsappManage({ ...scope, actor: luca }, "resolve", { thread: review }),
       ).rejects.toThrow();
+      await expect(whatsappManage(operator, "resolve", { thread: known.id })).rejects.toThrow();
       await whatsappManage(scope, "resolve", { thread: review });
+      await expect(whatsappManage(scope, "resolve", { thread: review })).rejects.toThrow();
       await receive(0, { ...opaque, id: "reviewed", senderPhone: number });
       expect(await byMessage("reviewed")).toMatchObject({ contact_id: null, web_conflict: false });
+      const other = await createContact(business, COMPANY, giulia, {
+        kind: "person",
+        name: "Original",
+        siteId: milanoSiteId,
+        source: "website",
+        phone: "+12025550156",
+      });
       const identified = {
         ...msg,
         from: "55555@lid",
@@ -4103,6 +4117,133 @@ describe("conversations on PostgreSQL (S83)", () => {
           )
         ).rows[0],
       ).toMatchObject({ delivery_status: "failed", web_failure: "limit" });
+      // The first sender arrived before the contact existed.
+      const sales = (await readRoles(business, COMPANY, owner)).find(
+        (r) => r.readyKey === "sales",
+      )!;
+      const sellerId = await createPerson(
+        business,
+        COMPANY,
+        owner,
+        { name: "Alex", email: "alex-web@example.test" },
+        async () => "scrypt:alex",
+      );
+      await setPersonRoles(business, COMPANY, owner, sellerId, [sales.id]);
+      await setPersonSites(business, COMPANY, owner, sellerId, [milanoSiteId]);
+      const seller: WebActor = {
+        kind: "user",
+        id: sellerId,
+        credential: { kind: "web", session: await openFullSession(database, sellerId) },
+      };
+      const asSeller = { ...scope, actor: seller };
+      await saveWebLine(scope, {
+        ...configs[0]!,
+        operators: [owner.id, giulia.id, sellerId],
+        minute: 30,
+      });
+      const deliverId = async (id: string, lid: string, senderPhone: string) => {
+        await receive(0, { ...msg, id, from: lid + "@lid", chatId: lid + "@lid", senderPhone });
+        return byMessage(id);
+      };
+      const recycledPhone = "12025550161";
+      const first = await deliverId("early", "81011", recycledPhone);
+      expect(first).toMatchObject({ contact_id: null, web_conflict: false });
+      await expect(whatsappManage(scope, "resolve", { thread: first.id })).rejects.toThrow();
+      const createPeer = (actor: WebActor, phone: string, siteId = milanoSiteId) =>
+        createContact(business, COMPANY, actor, {
+          kind: "person",
+          name: "Peer " + phone,
+          siteId,
+          source: "website",
+          phone: "+" + phone,
+        });
+      const candidate = await createPeer(seller, recycledPhone);
+      const second = await deliverId("following", "81012", recycledPhone);
+      expect(second).toMatchObject({ contact_id: null, web_conflict: true });
+      await whatsappManage(asSeller, "claim", { thread: second.id });
+      await expect(whatsappManage(asSeller, "resolve", { thread: second.id })).rejects.toThrow();
+      await expect(
+        whatsappManage(asSeller, "link", { thread: second.id, target: candidate }),
+      ).rejects.toThrow();
+      // The owner has access to both sites and is in the queue, but this contact belongs to the other site.
+      const outside = await createPeer(owner, recycledPhone, torinoSiteId);
+      expect(
+        (await readConversationThread(business, COMPANY, owner, second.id))?.queue?.contacts.map(
+          (c) => c.id,
+        ),
+      ).toEqual([candidate]);
+      await expect(
+        whatsappManage(scope, "resolve", { thread: second.id, target: outside }),
+      ).rejects.toThrow();
+      await whatsappManage(scope, "resolve", { thread: second.id, target: candidate });
+      expect(await byMessage("following")).toMatchObject({
+        contact_id: candidate,
+        web_conflict: false,
+      });
+
+      // Leaving a reassigned phone unlinked must not approve a later privacy ID.
+      const movedPhone = "12025550164";
+      const previous = await createPeer(giulia, movedPhone);
+      await deliverId("previous", "81013", movedPhone);
+      await admin.query("delete from weft.contact_channels where contact_id=$1", [previous]);
+      const current = await createPeer(giulia, movedPhone);
+      const changed = await deliverId("changed", "81013", movedPhone);
+      expect(changed).toMatchObject({ contact_id: null, web_conflict: true });
+      await whatsappManage(operator, "resolve", { thread: changed.id });
+      expect(await byMessage("changed")).toMatchObject({ contact_id: null, web_conflict: false });
+      const nextOwner = await deliverId("next-owner", "81014", movedPhone);
+      expect(nextOwner).toMatchObject({ contact_id: null, web_conflict: true });
+      await whatsappManage(operator, "resolve", { thread: nextOwner.id, target: current });
+      expect((await byMessage("next-owner")).contact_id).toBe(current);
+
+      for (const archived of [true, false]) {
+        const phone = archived ? "12025550162" : "12025550163";
+        const old = await deliverId("old-" + phone, archived ? "82011" : "83011", phone);
+        await admin.query(
+          "update weft.conversation_threads set state='archived',archived_at=now() where id=$1",
+          [old.id],
+        );
+        if (!archived) {
+          await admin.query("delete from weft.conversation_alerts where thread_id=$1", [old.id]);
+          await admin.query("delete from weft.conversation_messages where thread_id=$1", [old.id]);
+          await admin.query("delete from weft.conversation_threads where id=$1", [old.id]);
+        }
+        const target = await createPeer(giulia, phone);
+        const next = await deliverId("next-" + phone, archived ? "82012" : "83012", phone);
+        expect(next).toMatchObject({ contact_id: null, web_conflict: true });
+        await whatsappManage(operator, "resolve", { thread: next.id, target });
+        expect(await byMessage("next-" + phone)).toMatchObject({
+          contact_id: target,
+          web_conflict: false,
+        });
+      }
+
+      // A late first connection still starts at twenty, independently of the minute budget.
+      await saveWebLine(scope, { ...configs[1]!, minute: 30 });
+      const supportThread = threads.find((t) => t.channelLabel === "support")!.id;
+      await whatsappManage(scope, "claim", { thread: supportThread });
+      const attempt = async (i: number) =>
+        sendConversationReply(business, COMPANY, owner, {
+          threadId: supportThread,
+          clientKey: "web.warm." + i,
+          body: "Reply",
+          whatsappTransport: async (_url, init) =>
+            init.method === "GET"
+              ? Response.json({ id: "support", phone: configs[1]!.phone, status: "ready" })
+              : Response.json({ messageId: "warm-" + i }, { status: 201 }),
+        });
+      await admin.query("update weft.wa_lines set web_ready=null where account='web:support'");
+      expect((await attempt(1)).deliveryStatus).toBe("sent");
+      expect(await ready()).toBeInstanceOf(Date);
+      for (let i = 2; i <= 20; i++) expect((await attempt(i)).deliveryStatus).toBe("sent");
+      expect((await attempt(21)).deliveryStatus).toBe("failed");
+      expect(
+        (
+          await admin.query(
+            "select web_failure from weft.conversation_messages where client_key='web.warm.21'",
+          )
+        ).rows[0].web_failure,
+      ).toBe("limit");
       await receive(1, { ...msg, id: "stop", body: "STOP" });
       expect((await send("web.blocked")).deliveryStatus).toBe("failed");
       await receive(1, { ...msg, id: "resolve", senderPhone: number });

@@ -34,6 +34,14 @@ begin
 end $$;
 revoke all on function weft.web_audit(uuid,text) from public;
 
+-- Use the same candidate rule in the review menu and the write path.
+create function weft.web_candidate(viewer uuid,q weft.conversation_queues,c weft.contacts)
+returns boolean language sql stable set search_path='' as $$
+ select c.site_id=q.site_id and weft.queue_operator(c.assignee,q) and weft.queue_contact(c.assignee,c)
+ and array['name','phone']<@weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee)
+$$;
+revoke all on function weft.web_candidate(uuid,weft.conversation_queues,weft.contacts) from public;
+
 -- Amend only the provider boundaries of the shared implementation. Fail the
 -- migration if the expected function body changed instead of losing a guard.
 do $patch$
@@ -81,9 +89,15 @@ begin
  ('wa_manage(text,jsonb,bytea)','elsif op=''link'' and holder=viewer and t.contact_id is null then',
  $s$elsif op='resolve' or (op='link' and holder=viewer and t.contact_id is null) then$s$),
  ('wa_manage(text,jsonb,bytea)','c.id=target and weft.queue_contact(viewer,c)',
- $s$c.id=target and (weft.queue_contact(viewer,c) or (op='resolve' and c.site_id=q.site_id
- and array['name','phone']<@weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee)
- and weft.queue_operator(c.assignee,q) and weft.queue_contact(c.assignee,c)))$s$),
+ $s$c.id=target and case when op='resolve' then weft.web_candidate(viewer,q,c) else weft.queue_contact(viewer,c) end$s$),
+ ('conversation_thread_read(uuid)',
+ $s$from weft.queue_matches(t.peer_phone) c where weft.queue_contact(viewer,c)
+ or (weft.mail_operator(viewer,q.site_id) and c.site_id=any(weft.person_sites(viewer))
+ and array['name','phone']<@weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee))$s$,
+ $s$from weft.queue_matches(t.peer_phone) c where case when t.web_conflict then
+ weft.mail_operator(viewer,q.site_id) and weft.web_candidate(viewer,q,c)
+ else weft.queue_contact(viewer,c) or (weft.mail_operator(viewer,q.site_id) and c.site_id=any(weft.person_sites(viewer))
+ and array['name','phone']<@weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee)) end$s$),
  ('wa_manage(text,jsonb,bytea)','perform weft.mail_audit(''queue.''||op',
  $s$if op='resolve' then op:='link'; end if;
  perform weft.mail_audit('queue.'||op$s$),
@@ -208,12 +222,15 @@ begin
  and t.wa_peer=peer and t.peer_phone=number and t.state='open' and t.web_reviewed and t.contact_id is null)
  then event:=event||jsonb_build_object('review','unlinked'); end if;
  elsif exists(select from weft.conversation_threads t where t.company_id=tenant and t.state='open'
- and t.contact_id is not null and (
- (t.wa_peer=peer and (select count(*) from weft.queue_matches(number))=1
+ and t.contact_id is not null and t.wa_peer=peer and (select count(*) from weft.queue_matches(number))=1
  and exists(select from weft.queue_matches(number) c where c.id<>weft.conversation_contact(t.contact_id)))
- or (t.wa_peer like 'u:%@lid' and t.wa_peer<>peer and t.peer_phone=number
+ -- A phone-only Web event stores a self-edge. Other Web senders are privacy IDs.
+ -- Keep this check independent of thread and contact retention.
+ or (exists(select from weft.wa_numbers n join weft.wa_lines b using(company_id,channel_id)
+ where n.company_id=tenant and b.web_since is not null and n.phone=weft.wa_key(tenant,'p:'||number)
+ and n.identity_key not in (n.phone,weft.wa_key(tenant,peer)))
  and not exists(select from weft.conversation_threads prior where prior.company_id=tenant and prior.state='open'
- and prior.wa_peer=peer and prior.peer_phone=number and prior.contact_id is not null)))) then
+ and prior.wa_peer=peer and prior.peer_phone=number and prior.contact_id is not null)) then
  conflict:=true;
  event:=event||jsonb_build_object('review','pending');
  if not exists(select from weft.conversation_threads t where t.company_id=tenant and t.channel_id=l.channel_id
@@ -321,7 +338,7 @@ begin
  update weft.wa_lines set web_ready=clock_timestamp() where company_id=tenant and channel_id=l.channel_id returning web_ready into l.web_ready;
  end if;
  instant:=clock_timestamp(); today:=(instant at time zone 'UTC')::date;
- cap:=coalesce(l.web_daily,(array[20,40,80,160,320,640,1000])[least(7,1+(today-(l.web_ready at time zone 'UTC')::date))]);
+ cap:=coalesce(l.web_daily,(array[20,40,80,160,320,640,1000])[least(7,1+(today-(coalesce(l.web_ready,instant) at time zone 'UTC')::date))]);
  if (select count(*) from weft.conversation_messages where company_id=tenant and channel_id=l.channel_id
  and web_attempt>instant-interval '60 seconds')>=l.web_minute or
  (select count(*) from weft.conversation_messages where company_id=tenant and channel_id=l.channel_id
