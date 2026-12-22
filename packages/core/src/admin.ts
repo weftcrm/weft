@@ -17,6 +17,8 @@ export {
   manifestProblems,
   migrationsDirectory,
 } from "./migration-files.ts";
+export { type RightsReplica, replayRights, replicateRights } from "./restore.ts";
+export { coreStores } from "./rights.ts";
 export {
   provisionDatabase,
   provisionRoles,

@@ -193,6 +193,21 @@ it("creates an order, wins its deal and makes the buyer a customer in depth-firs
     const id = await approved(create);
     await execute(id);
     await committed(id, [null, 0, 1]);
+    const { personRights } = await import("../../src/index.ts");
+    await f.admin.query(
+      `insert into weft.payment_events(company_id,request_id,actor,lineage,kind,amount,input)
+      select company_id,gen_random_uuid(),$2,lineage,'receipt',123,'{}' from weft.quotes where id=$1`,
+      [target, f.web.id],
+    );
+    expect(await personRights(...ctx, buyer, "export")).toMatchObject({
+      review: false,
+      data: {
+        quotes: [{ title: "Order", lines: [{ body: "Chair" }, { body: "New terms" }] }],
+        orders: [{ document: expect.anything() }],
+        payments: [{ amount: "123" }],
+        deals: [{ title: "Sale", moves: expect.any(Array) }],
+      },
+    });
     const previous = (
       await f.admin.query("select id from weft.order_revisions where quote_id=$1", [target])
     ).rows[0].id;

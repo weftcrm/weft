@@ -12,6 +12,7 @@ export {
   type SequenceTriggerFilter,
   type TemporalTrigger,
 } from "@weft/plugin-manifest";
+export type { RightsHandler, RightsRequest, RightsSubject } from "./client.ts";
 export {
   createPluginClient,
   DEFAULT_MAX_RPC_CALLS,

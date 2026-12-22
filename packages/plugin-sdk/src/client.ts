@@ -185,3 +185,18 @@ export function createPluginClient(
     },
   };
 }
+
+/** Host-side adapter. Never hand database credentials or the journal to plugin code. */
+export type RightsSubject =
+  { kind: "contact"; id: string } | { kind: "person"; id: string; plugin: string };
+
+export type RightsRequest =
+  | { operation: "export" | "erase"; subject: RightsSubject }
+  | { operation: "withdraw"; subject: RightsSubject; stateId: string; eraseHealthData: boolean }
+  | { operation: "detach"; subject: RightsSubject; sharedRecordId: string };
+
+export interface RightsHandler {
+  readonly module: string;
+  /** Idempotent. Include originals and derived data. Hold inseparable shared content for review. */
+  handle(request: RightsRequest): Promise<{ review: boolean; data?: unknown }>;
+}

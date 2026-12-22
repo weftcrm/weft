@@ -161,6 +161,13 @@ export const MANIFEST_SCHEMA = freezeTree({
           properties: {
             proof: pluginDotted,
             state: pluginDotted,
+            healthPurposes: {
+              type: "array",
+              minItems: 1,
+              maxItems: 64,
+              uniqueItems: true,
+              items: text("^[a-z][a-z0-9_.-]*$", 64),
+            },
             purposes: {
               type: "array",
               minItems: 1,

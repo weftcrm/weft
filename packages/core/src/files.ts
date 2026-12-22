@@ -1457,3 +1457,23 @@ export async function openPrivateModelAsset(
     model,
   };
 }
+
+/** Called only with a digest selected by the authorized export query. */
+export async function exportFileBytes(company: string, digest: string) {
+  if (!/^[a-f0-9]{64}$/.test(digest)) throw new FileStoreError();
+  return withObject(fileRoot(), company, Buffer.from(digest, "hex"), false, async (path) => {
+    const handle = await open(
+      path,
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+    );
+    try {
+      const info = await handle.stat();
+      if (!info.isFile() || info.size > FILE_LIMITS.maxBytes) throw new FileStoreError();
+      const bytes = await handle.readFile();
+      if (createHash("sha256").update(bytes).digest("hex") !== digest) throw new FileStoreError();
+      return bytes.toString("base64");
+    } finally {
+      await handle.close();
+    }
+  });
+}
