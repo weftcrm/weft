@@ -213,7 +213,18 @@ def admission():
     # A short cross-container critical section. No awaits or CLI calls here.
     with (BUS / "admission").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        yield {p.stem: json.loads(p.read_bytes()) for p in BUS.glob("*.lease")}
+        leases = {}
+        for path in BUS.glob("*.lease"):
+            # PID 1 holds this lock for the entire job. A stopped container
+            # releases it even when its socket and lease remain on the volume.
+            with path.open() as lease:
+                try:
+                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                except BlockingIOError:
+                    leases[path.stem] = json.load(lease)
+                else:
+                    path.unlink()
+        yield leases
 
 
 class Runner:
@@ -231,21 +242,23 @@ class Runner:
         self.active = None
         self.lock = asyncio.Lock()
 
-    async def execute(self, job):
-        try:
-            return await job.run(self.login_seconds if self.login else 28)
-        finally:
-            with admission():
-                self.lease.unlink(missing_ok=True)
-            self.active = None
+    async def execute(self, job, lease):
+        with lease:
+            try:
+                return await job.run(self.login_seconds if self.login else 28)
+            finally:
+                with admission():
+                    self.lease.unlink(missing_ok=True)
+                self.active = None
 
     def start(self, body):
         # Called under admission. Only trusted PID 1 can access the bus.
-        staging = self.lease.with_suffix(".new")
-        staging.write_text(json.dumps([body["directory"], body.get("company")]))
-        staging.replace(self.lease)
+        lease = self.lease.open("x")
+        fcntl.flock(lease, fcntl.LOCK_EX)
+        json.dump([body["directory"], body.get("company")], lease)
+        lease.flush()
         job = self.active = Job(self.provider, body, self.store)
-        job.task = asyncio.create_task(self.execute(job))
+        job.task = asyncio.create_task(self.execute(job, lease))
         return job
 
     async def interactive(self, body, attempt):
@@ -281,6 +294,10 @@ class Runner:
             if (self.store.root / body["directory"]).with_suffix(".removed").exists():
                 return UNAVAILABLE
             if any(d == body["directory"] for d, _ in leases.values()):
+                return BUSY
+            # Keep the second login slot available to another company.
+            if any(name.startswith(self.provider + "-") and c == body["company"]
+                   for name, (_, c) in leases.items()):
                 return BUSY
             companies = [c for _, c in leases.values() if c]
             if len(companies) >= self.total or companies.count(body["company"]) >= self.per_company:
@@ -324,7 +341,9 @@ class Runner:
             if slot:
                 return PENDING
             for socket in sorted(BUS.glob(self.provider + "-*")):
-                if socket.is_socket():
+                if not socket.is_socket():
+                    continue
+                with suppress(ConnectionRefusedError, FileNotFoundError):
                     result = await self.forward(socket.name, body, None)
                     if "occupied" not in result:
                         return result
@@ -333,7 +352,10 @@ class Runner:
             if self.active and self.active.path == path:
                 self.active.cancel()
             if slot:
-                await self.forward(slot, body, None)
+                # If the slot stopped after lookup, admission below reaps its
+                # lease. A live lease still prevents local deletion.
+                with suppress(ConnectionRefusedError, FileNotFoundError):
+                    await self.forward(slot, body, None)
         elif slot:
             return PENDING if op == "status" else UNAVAILABLE
         elif op == "probe" and not PROGRAMS[self.provider]["toolsDisabled"]:
@@ -376,8 +398,9 @@ class Runner:
         clear(HOME, WORK, TEMP)
         socket = BUS / self.name
         socket.unlink(missing_ok=True)
-        with admission():
-            self.lease.unlink(missing_ok=True)
+        with admission() as leases:
+            if self.name in leases:
+                raise RuntimeError("slot already active")
         async with await asyncio.start_unix_server(self.serve, socket):
             if self.login:
                 await asyncio.Future()
