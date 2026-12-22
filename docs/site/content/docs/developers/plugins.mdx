@@ -573,7 +573,7 @@ Pass a non-null `nextCursor` as `cursor` on the next call. Pages can end early a
 
 From `0101_company_record_access`, use `"companySchemas": { "sync.cursor": { "scope": "company", "access": "owner" } }` for a type reserved to active company owners. Keep the corresponding field grants. The database checks the web session on each operation, including calls from plugin code. Historical import requires the owner’s authenticated import session. Omitting `access` keeps the standard company rules. Other values and subject-bound types with `access` are invalid.
 
-Adding `"access": "owner"` also restricts existing rows. A rollback or reinstall cannot remove this restriction from retained data. Refresh the runner report after applying the migration.
+Adding `"access": "owner"` also restricts existing rows. You cannot restore a previous package that lacks this restriction. The current version stays installed and `restorePlugin` returns `restore_would_widen_access`. To bring back earlier behavior, publish a newer version that keeps `"access": "owner"` on the type. Reinstalling cannot remove the restriction from retained data. Refresh the runner report after applying the migration.
 
 Omit subject policies, contact fields, link grants, `visibility`, `publicFields` and consent bindings. Upgrades cannot change a type's scope. Use the historical import source key for replay. Interactive writes take no idempotency key. No new MCP tools are available.
 
