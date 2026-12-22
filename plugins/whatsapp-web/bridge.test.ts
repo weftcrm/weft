@@ -50,7 +50,11 @@ test("verifies the signed session before routing", () => {
 test("checks session identity before claiming and never retries a lost reply", async () => {
   let sends = 0,
     claims = 0;
-  let current = { id: line.session, phone: line.phone, status: "ready" };
+  let current: { id: string; phone: string | null; status: string } = {
+    id: line.session,
+    phone: line.phone,
+    status: "ready",
+  };
   const client = bridge(origin, line, async (url, init) => {
     expect(init.redirect).toBe("error");
     expect(init.headers).toMatchObject({ "X-API-Key": line.apiKey });
@@ -66,6 +70,8 @@ test("checks session identity before claiming and never retries a lost reply", a
   current = { ...current, id: "support" };
   expect(await send()).toEqual({ status: "blocked" });
   current = { ...current, id: "sales", phone: "12025550101" };
+  expect(await send()).toEqual({ status: "blocked" });
+  current = { ...current, phone: null };
   expect(await send()).toEqual({ status: "blocked" });
   expect(claims).toBe(2);
   expect(sends).toBe(1);
@@ -126,4 +132,15 @@ test("rejects executable QR formats and never returns diagnostic fields", async 
   );
   expect(await client.manage("status")).toEqual({ status: "qr_ready" });
   await expect(client.manage("qr")).rejects.toThrow(/^Line unavailable$/);
+});
+
+test("allows five minutes of skew and verifies resolved IDs", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  expect(incoming({ ...data, timestamp: now + 300 })).toBeTruthy();
+  expect(incoming({ ...data, timestamp: now + 310 })).toBeNull();
+  const client = bridge(origin, line, async () =>
+    Response.json({ contactId: "555@lid", phone: line.phone }),
+  );
+  expect(await client.resolve("123@lid")).toBe("");
+  expect(await client.resolve("555@lid")).toBe(line.phone);
 });

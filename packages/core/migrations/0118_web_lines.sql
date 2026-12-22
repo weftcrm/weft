@@ -6,10 +6,11 @@ alter table weft.wa_lines drop constraint wa_lines_account_check,
  add constraint wa_line_namespace check (
  (account ~ '^[1-9][0-9]{0,19}$' and phone_id ~ '^[1-9][0-9]{0,19}$') or
  (account ~ '^web:[A-Za-z0-9-]{1,128}$' and phone_id ~ '^web:[1-9][0-9]{1,19}$')),
- add column web_since timestamptz,
+ add column web_since timestamptz, add column web_ready timestamptz,
  add column web_minute integer check(web_minute>0),
  add column web_daily integer check(web_daily>0);
-alter table weft.conversation_threads add column web_conflict boolean not null default false;
+alter table weft.conversation_threads add column web_conflict boolean not null default false,
+ add column web_reviewed boolean not null default false;
 create unique index wa_one_session on weft.wa_lines(company_id,account) where account like 'web:%';
 alter table weft.conversation_messages add column web_attempt timestamptz,
  add column web_failure text, add column web_appointment jsonb;
@@ -23,6 +24,16 @@ create function weft.wa_active(acct text) returns boolean language sql stable se
 $$;
 revoke all on function weft.wa_active(text) from public;
 
+create function weft.web_audit(subject uuid,operation text) returns void language plpgsql set search_path='' as $$
+declare viewer uuid:=weft.require_web_credential(); fact uuid:=gen_random_uuid();
+begin
+ perform weft.open_action_attempt(fact,'user',viewer::text,'web','core.conversations.queue.save',1,'user',viewer,'conversation_mail',30);
+ perform weft.write_action_fact(fact,'succeeded','user',viewer::text,'web','core.conversations.queue.save',1,'user',viewer,
+ jsonb_build_object('target',subject,'operation',operation));
+ perform weft.close_attempt_row(fact);
+end $$;
+revoke all on function weft.web_audit(uuid,text) from public;
+
 -- Amend only the provider boundaries of the shared implementation. Fail the
 -- migration if the expected function body changed instead of losing a guard.
 do $patch$
@@ -31,7 +42,7 @@ begin
  for r in select * from (values
  ('conversation_thread_visible(uuid,weft.conversation_threads)','not weft.wa_enabled()',
  'not exists(select from weft.wa_lines where company_id=q.company_id and channel_id=q.channel_id and weft.wa_active(account))'),
- ('erase_subject(uuid)','wa_peer=null','wa_peer=null,web_conflict=false'),
+ ('erase_subject(uuid)','wa_peer=null','wa_peer=null,web_conflict=false,web_reviewed=false'),
  ('erase_subject(uuid)','wa_template=null','wa_template=null,web_appointment=null,web_failure=null'),
  ('wa_deliver(weft.wa_events)','not weft.wa_enabled()','not weft.wa_active(item.account)'),
  ('wa_ingest(text,uuid,jsonb)','if weft.wa_deliver(item) then',
@@ -40,9 +51,42 @@ begin
  where company_id=tenant and fingerprint=digest returning * into item;
  end if;
  if weft.wa_deliver(item) then$s$),
+ ('wa_deliver(weft.wa_events)','if matches<>1 then cid:=null; end if;',
+ $s$if matches<>1 then cid:=null; end if;
+ if item.account like 'web:%' and (matches<>1 or ev?'review') then cid:=null; person:=null; end if;$s$),
+ ('wa_deliver(weft.wa_events)','and t.contact_id is not distinct from cid',
+ $s$and (item.account not like 'web:%' or t.peer_phone is not distinct from phone)
+ and t.contact_id is not distinct from cid$s$),
+ ('wa_deliver(weft.wa_events)','claimed_by=recipient where',
+ $s$claimed_by=recipient,web_conflict=web_conflict or ev->>'review' is not distinct from 'pending' where$s$),
  ('wa_deliver(weft.wa_events)','elsif item.media_failed then','elsif item.media_failed or ev->>''skipped''=''true'' then'),
  ('wa_ingest(text,uuid,jsonb)','not weft.wa_enabled()','not weft.wa_active(acct)'),
  ('wa_credentials(text)','weft.wa_enabled()','weft.wa_active(acct)'),
+ ('wa_manage(text,jsonb,bytea)','if op=''oppose'' then',
+ $s$if op='resolve' then
+ if not t.web_conflict or t.state<>'open' or t.contact_id is not null or t.peer_phone is null
+ or weft.mail_operator(viewer,q.site_id) is not true or weft.conversation_manager(viewer) is not true
+ or not exists(select from weft.wa_lines where company_id=tenant and channel_id=q.channel_id and web_since is not null)
+ then raise insufficient_privilege; end if;
+ -- Preserve the prior contact's history. A decision only binds the new conversation.
+ update weft.conversation_threads set state='archived',archived_at=now(),web_conflict=false
+ where company_id=tenant and channel_id=t.channel_id and wa_peer=t.wa_peer and id<>t.id
+ and state='open' and web_conflict and contact_id is not null;
+ update weft.conversation_threads set web_reviewed=true,web_conflict=false where company_id=tenant and id=t.id;
+ perform weft.web_audit(t.id,case when target is null then 'unlinked' else 'confirmed' end);
+ if target is null then return to_jsonb(t.id); end if;
+ elsif op='link' and t.web_conflict then raise insufficient_privilege;
+ end if;
+ if op='oppose' then$s$),
+ ('wa_manage(text,jsonb,bytea)','elsif op=''link'' and holder=viewer and t.contact_id is null then',
+ $s$elsif op='resolve' or (op='link' and holder=viewer and t.contact_id is null) then$s$),
+ ('wa_manage(text,jsonb,bytea)','c.id=target and weft.queue_contact(viewer,c)',
+ $s$c.id=target and (weft.queue_contact(viewer,c) or (op='resolve' and c.site_id=q.site_id
+ and array['name','phone']<@weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee)
+ and weft.queue_operator(c.assignee,q) and weft.queue_contact(c.assignee,c)))$s$),
+ ('wa_manage(text,jsonb,bytea)','perform weft.mail_audit(''queue.''||op',
+ $s$if op='resolve' then op:='link'; end if;
+ perform weft.mail_audit('queue.'||op$s$),
  ('wa_manage(text,jsonb,bytea)','phone:=coalesce(t.peer_phone,data->>''phone'');',
  $s$if t.peer_phone is null and exists(select from weft.wa_lines where company_id=tenant and channel_id=t.channel_id and web_since is not null)
  then raise insufficient_privilege; end if;
@@ -56,7 +100,7 @@ begin
  ('wa_manage(text,jsonb,bytea)','from weft.wa_keys where company_id=tenant)','from weft.wa_keys where company_id=tenant and account not like ''web:%'')'),
  ('wa_dispatch(text,uuid,jsonb)','channel_id=m.channel_id;','channel_id=m.channel_id and account not like ''web:%'';'),
  ('conversation_thread_read(uuid)', '''skipped'',m.mail_skipped','''webFailure'',m.web_failure,''skipped'',m.mail_skipped'),
- ('conversation_thread_read(uuid)', '''available'',holder is null','''unverified'',t.peer_phone is null,''available'',holder is null')
+ ('conversation_thread_read(uuid)', '''available'',holder is null','''conflict'',t.web_conflict,''unverified'',t.peer_phone is null,''available'',holder is null')
  ) changes(signature,needle,replacement) loop
  src:=pg_get_functiondef(('weft.'||r.signature)::regprocedure);
  if strpos(src,r.needle)=0 then raise exception 'Missing boundary in %',r.signature; end if;
@@ -75,8 +119,9 @@ begin
  if op='settings' then
  return coalesce((select jsonb_agg(jsonb_build_object('session',substr(account,5),'phone',substr(phone_id,5),
  'label',c.label,'site',q1.site_id,'operators',q1.operators,'purpose',q1.purpose,'delegated',q1.delegated,
+ 'ignored',(select ignored from weft.wa_keys k where k.company_id=l.company_id and k.account=l.account),
  'minute',web_minute,'daily',web_daily,'conflict',exists(
- select from weft.conversation_threads t where t.company_id=l.company_id and t.channel_id=l.channel_id and t.web_conflict)))
+ select from weft.conversation_threads t where t.company_id=l.company_id and t.channel_id=l.channel_id and t.state='open' and t.web_conflict)))
  from weft.wa_lines l join weft.conversation_queues q1 using(company_id,channel_id)
  join weft.conversation_channels c on c.company_id=l.company_id and c.id=l.channel_id
  where l.company_id=tenant and l.web_since is not null and q1.site_id=any(weft.person_sites(viewer))),'[]');
@@ -88,6 +133,11 @@ begin
  if op='control' then
  if not exists(select from weft.conversation_queues where company_id=tenant and channel_id=ch
  and site_id=any(weft.person_sites(viewer))) then raise insufficient_privilege; end if;
+ if data->>'action' in ('start','logout','qr') then perform weft.web_audit(ch,data->>'action'); end if;
+ if data->>'action'='ready' and prev.web_ready is null and exists(select from weft.wa_keys where company_id=tenant
+ and account=acct and version=(data->>'version')::uuid) then
+ update weft.wa_lines set web_ready=clock_timestamp() where company_id=tenant and channel_id=ch;
+ end if;
  return to_jsonb(substr(prev.phone_id,5));
  end if;
  if op<>'save' or (data->>'minute')::integer is null then raise insufficient_privilege; end if;
@@ -98,6 +148,7 @@ begin
  if cipher is null or data->>'ack' is distinct from 'true' then raise insufficient_privilege; end if;
  insert into weft.conversation_channels(company_id,kind,line_key,label)
  values(tenant,'whatsapp_web','web_'||replace(gen_random_uuid()::text,'-',''),data->>'label') returning id into ch;
+ perform weft.web_audit(ch,'warningAccepted');
  elsif prev.phone_id is distinct from line then raise insufficient_privilege;
  end if;
  if daily is not null and daily is distinct from prev.web_daily and data->>'risk' is distinct from 'true'
@@ -149,11 +200,24 @@ begin
  if peer is not null and number is not null then
  insert into weft.wa_numbers(company_id,channel_id,identity_key,phone)
  values(tenant,l.channel_id,weft.wa_key(tenant,peer),weft.wa_key(tenant,'p:'||number)) on conflict do nothing;
- if exists(select from weft.conversation_threads t join weft.queue_matches(number) c on c.id<>t.contact_id
- where t.company_id=tenant and t.wa_peer=peer) then
+ -- A reviewed pair stays separate unless a manager explicitly linked it.
+ if exists(select from weft.conversation_threads t where t.company_id=tenant and t.channel_id=l.channel_id
+ and t.wa_peer=peer and t.peer_phone=number and t.state='open' and t.web_reviewed
+ and (t.contact_id is null or exists(select from weft.queue_matches(number) c where c.id=weft.conversation_contact(t.contact_id)))) then
+ if exists(select from weft.conversation_threads t where t.company_id=tenant and t.channel_id=l.channel_id
+ and t.wa_peer=peer and t.peer_phone=number and t.state='open' and t.web_reviewed and t.contact_id is null)
+ then event:=event||jsonb_build_object('review','unlinked'); end if;
+ elsif exists(select from weft.conversation_threads t where t.company_id=tenant and t.state='open'
+ and t.contact_id is not null and (
+ (t.wa_peer=peer and (select count(*) from weft.queue_matches(number))=1
+ and exists(select from weft.queue_matches(number) c where c.id<>weft.conversation_contact(t.contact_id)))
+ or (t.wa_peer like 'u:%@lid' and t.wa_peer<>peer and t.peer_phone=number
+ and not exists(select from weft.conversation_threads prior where prior.company_id=tenant and prior.state='open'
+ and prior.wa_peer=peer and prior.peer_phone=number and prior.contact_id is not null)))) then
  conflict:=true;
- perform weft.mail_notice('wa_waiting');
- event:=event||jsonb_build_object('phone','');
+ event:=event||jsonb_build_object('review','pending');
+ if not exists(select from weft.conversation_threads t where t.company_id=tenant and t.channel_id=l.channel_id
+ and t.wa_peer=peer and t.state='open' and t.web_conflict) then perform weft.mail_notice('wa_waiting'); end if;
  end if;
  end if;
  if event->>'stop'='true' then
@@ -167,8 +231,7 @@ begin
  perform weft.wa_ingest(acct,ver,jsonb_build_array(event));
  if conflict then
  update weft.conversation_threads t set web_conflict=true where t.company_id=tenant
- and t.wa_peer in (peer,'p:'||number) and exists(select from weft.wa_lines b where b.company_id=tenant
- and b.channel_id=t.channel_id and b.web_since is not null);
+ and t.state='open' and t.wa_peer=peer and t.channel_id=l.channel_id and t.contact_id is not null;
  end if;
 end $$;
 revoke all on function weft.web_receive(text,uuid,text,jsonb,bytea) from public;
@@ -182,7 +245,9 @@ declare tenant uuid:=weft.require_company(); q weft.conversation_queues; stamp t
  place text; org text; zone text; anchor uuid:=(request->>'id')::uuid;
 begin
  select * into q from weft.conversation_queues where company_id=tenant and channel_id=t.channel_id;
- if q.site_id is distinct from (request->>'site')::uuid or t.peer_phone is null
+ if t.web_conflict or exists(select from weft.conversation_threads pending where pending.company_id=tenant
+ and pending.state='open' and pending.peer_phone=t.peer_phone and pending.web_conflict)
+ or q.site_id is distinct from (request->>'site')::uuid or t.peer_phone is null
  or not exists(select from weft.plugins p where p.company_id=tenant and p.state='enabled'
  and p.manifest#>'{data,consentEvidence}' is not null and weft.consent_status(t.contact_id,p,q.purpose)='yes')
  then return null; end if;
@@ -252,8 +317,11 @@ begin
  elsif op<>'claim' or not exists(select from weft.wa_keys where company_id=tenant and account=l.account and version=(args->>'version')::uuid)
  then reason:='blocked';
  else
+ if l.web_ready is null then
+ update weft.wa_lines set web_ready=clock_timestamp() where company_id=tenant and channel_id=l.channel_id returning web_ready into l.web_ready;
+ end if;
  instant:=clock_timestamp(); today:=(instant at time zone 'UTC')::date;
- cap:=coalesce(l.web_daily,(array[20,40,80,160,320,640,1000])[least(7,1+(today-(l.web_since at time zone 'UTC')::date))]);
+ cap:=coalesce(l.web_daily,(array[20,40,80,160,320,640,1000])[least(7,1+(today-(l.web_ready at time zone 'UTC')::date))]);
  if (select count(*) from weft.conversation_messages where company_id=tenant and channel_id=l.channel_id
  and web_attempt>instant-interval '60 seconds')>=l.web_minute or
  (select count(*) from weft.conversation_messages where company_id=tenant and channel_id=l.channel_id

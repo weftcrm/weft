@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
-import { bridge, incoming, limits, verify } from "@weft/plugin-whatsapp-web/bridge";
+import { bridge, incoming, limits, tooFarAhead, verify } from "@weft/plugin-whatsapp-web/bridge";
 import { type VaultScope, vaultKeys } from "./connectors/vault.ts";
 import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
@@ -17,6 +17,7 @@ export interface WebLine {
   purpose: string;
   minute: number;
   daily: number | null;
+  ignored?: number;
   conflict?: boolean;
 }
 type Scope = Pick<VaultScope, "business" | "companyId">;
@@ -88,13 +89,20 @@ export async function controlWebLine(
   transport?: WhatsAppTransport,
 ) {
   if (!["status", "start", "logout", "qr"].includes(action)) throw Error("Invalid operation");
-  const phone = await manage(scope, "control", { session });
+  const phone = await manage(scope, "control", { session, action });
   if (!phone) throw Error("Line unavailable");
-  const { apiKey } = await credentials(scope, "web:" + session);
-  return connect(session, phone, apiKey, transport).manage(action);
+  const { apiKey, version } = await credentials(scope, "web:" + session);
+  const result = await connect(session, phone, apiKey, transport).manage(action);
+  if (result.status === "ready")
+    await manage(scope, "control", { session, action: "ready", version });
+  return result;
 }
 
-export async function webLineWebhook(scope: Scope, request: Request) {
+export async function webLineWebhook(
+  scope: Scope,
+  request: Request,
+  transport?: WhatsAppTransport,
+) {
   const session = new URL(request.url).searchParams.get("session") ?? "";
   const account = "web:" + session;
   const signature = request.headers.get("x-openwa-signature") ?? "";
@@ -119,6 +127,7 @@ export async function webLineWebhook(scope: Scope, request: Request) {
   let item: Record<string, unknown>;
   let bytes: Buffer | null = null;
   if (event === "message.ack") {
+    if (data.status === "pending") return 204;
     if (
       typeof data.messageId !== "string" ||
       !/^[!-~]{1,256}$/.test(data.messageId) ||
@@ -126,10 +135,23 @@ export async function webLineWebhook(scope: Scope, request: Request) {
     )
       return 400;
     item = { kind: "receipt", id: data.messageId, state: data.status, correlation: "" };
+  } else if (event === "message.received" && tooFarAhead(data.timestamp)) {
+    item = { kind: "ignored" };
   } else if (event === "message.received" || event === "message.revoked") {
     const revoked = event === "message.revoked";
     const msg = incoming(revoked ? { ...data, fromMe: false, isGroup: false, body: "" } : data);
     if (!msg) return 204;
+    if (msg.stop && msg.user && !msg.phone) {
+      try {
+        msg.phone = await bridge(
+          process.env.WEFT_OPENWA_ORIGIN ?? "",
+          { session, apiKey: keys.apiKey },
+          transport,
+        ).resolve(msg.user);
+      } catch {
+        /* Keep the objection on the privacy ID even when the bridge is offline. */
+      }
+    }
     item = {
       ...msg,
       kind: "message",

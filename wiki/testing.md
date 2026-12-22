@@ -4,9 +4,9 @@ You need Node.js 24 (the version CI tests; the commands run TypeScript files dir
 
 ## WhatsApp Web
 
-Run `pnpm --filter @weft/plugin-whatsapp-web test` for the HTTP adapter. The PostgreSQL Conversations test named `isolates Web sessions and fences replay, opposition and limits` exercises two sessions, Web and Business toggles, an early read receipt, a private attachment, a revoke before delivery, explicit refusals and an appointment moved between preview and dispatch. Run it on both supported PostgreSQL versions.
+Run `pnpm --filter @weft/plugin-whatsapp-web test` for the HTTP adapter. The PostgreSQL Conversations test named `isolates Web sessions and fences replay, opposition and limits` exercises two sessions, Web and Business toggles, an early read receipt, a private attachment, a revoke before delivery, explicit refusals and an appointment moved between preview and dispatch. It also tests merges, duplicate and reassigned numbers, manager review, first connection, clock skew, STOP lookup, service blocking, rotation, erasure, HTTP 429 and the audit trail. Run it on both supported PostgreSQL versions.
 
-The sealed Conversations browser scenario uses [a local HTTP simulation](../apps/web/test/browser/whatsapp-provider.mjs). Include first-owner setup and the test that opens the shared owner session when selecting this scenario. Only an operator with a dedicated test phone can verify live pairing, actual delivery and device unlinking. See the [operator guide](../docs/site/content/docs/crm/conversations.mdx#whatsapp-web).
+The sealed Conversations browser scenario uses [a local HTTP simulation](../apps/web/test/browser/whatsapp-provider.mjs). Include first-owner setup and the test that opens the shared owner session when selecting this scenario. Only an operator with a dedicated test phone can verify live pairing, privacy ID resolution at STOP, actual delivery, reconnection and device unlinking. See the [operator guide](../docs/site/content/docs/crm/conversations.mdx#whatsapp-web).
 
 ## WhatsApp Business
 

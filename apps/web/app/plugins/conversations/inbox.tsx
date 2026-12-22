@@ -156,6 +156,11 @@ export function ConversationsInbox({
           {[...web.lines, null].map((line) => (
             <details key={line?.session ?? "new-line"}>
               <summary>{line?.label ?? t("webLine.add")}</summary>
+              {line?.ignored ? (
+                <p role="alert">
+                  {t("webLine.clock")} {line.ignored}
+                </p>
+              ) : null}
               {line?.conflict ? <p role="alert">{t("webLine.conflict")}</p> : null}
               {line ? (
                 <LineControl
@@ -236,7 +241,7 @@ export function ConversationsInbox({
                   {t("webLine.risk")}
                 </label>
                 <label>
-                  OpenWA API key
+                  {t("webLine.apiKey")}
                   <input
                     name="apiKey"
                     type="password"
@@ -245,7 +250,7 @@ export function ConversationsInbox({
                   />
                 </label>
                 <label>
-                  Webhook secret
+                  {t("webLine.secret")}
                   <input
                     name="secret"
                     type="password"
@@ -654,6 +659,26 @@ export function ConversationsInbox({
                   </button>
                 ) : null}
               </form>
+              {selected.queue.conflict ? <p role="alert">{t("webLine.conflict")}</p> : null}
+              {selected.queue.conflict && selected.queue.manager && !selected.queue.linked ? (
+                <form action={whatsappAction}>
+                  <input type="hidden" name="thread" value={selected.id} />
+                  <label>
+                    {t("mail.link")}
+                    <select name="target">
+                      <option value="">{t("webLine.unlinked")}</option>
+                      {selected.queue.contacts.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <button type="submit" name="operation" value="resolve">
+                    {t("webLine.resolve")}
+                  </button>
+                </form>
+              ) : null}
               {selected.queue.manager && !selected.queue.linked ? (
                 <form action={whatsappAction}>
                   <input type="hidden" name="thread" value={selected.id} />
@@ -675,6 +700,7 @@ export function ConversationsInbox({
                 </form>
               ) : null}
               {selected.queue.mine &&
+              !selected.queue.conflict &&
               !(selected.channelKind === "whatsapp_web" && selected.queue.unverified) ? (
                 <form action={whatsappAction} className="form">
                   <input type="hidden" name="thread" value={selected.id} />

@@ -6,7 +6,7 @@ export { limits };
 export const image =
   "ghcr.io/rmyndharis/openwa:0.41.2@sha256:2f12b8cdacd25e79d2a106eed1fded3d443b5bfb1806b8d61f12743689bcabf0";
 
-type Line = { session: string; apiKey: string; phone: string };
+type Line = { session: string; apiKey: string; phone?: string };
 type Transport = (url: string, init: RequestInit) => Promise<Response>;
 const sessionId = /^[a-zA-Z0-9-]{1,128}$/;
 const phone = /^[1-9]\d{1,19}$/;
@@ -38,6 +38,10 @@ export function verify(raw: Buffer, signature: string, secret: string, session: 
   }
 }
 
+export function tooFarAhead(timestamp: unknown) {
+  return typeof timestamp === "number" && timestamp > Math.floor(Date.now() / 1000) + 300;
+}
+
 export function incoming(data: Record<string, unknown>) {
   if (
     data.fromMe !== false ||
@@ -53,7 +57,7 @@ export function incoming(data: Record<string, unknown>) {
     typeof data.timestamp !== "number" ||
     !Number.isSafeInteger(data.timestamp) ||
     data.timestamp <= 0 ||
-    data.timestamp > Math.floor(Date.now() / 1000) ||
+    tooFarAhead(data.timestamp) ||
     typeof data.body !== "string" ||
     data.body.includes("\0")
   )
@@ -99,7 +103,7 @@ export function bridge(origin: string, line: Line, transport: Transport = fetch)
     url.origin !== origin ||
     !sessionId.test(line.session) ||
     !line.apiKey ||
-    !phone.test(line.phone)
+    (line.phone !== undefined && !phone.test(line.phone))
   )
     throw Error("Invalid line");
   const base = origin + limits.session + line.session;
@@ -117,6 +121,7 @@ export function bridge(origin: string, line: Line, transport: Transport = fetch)
     });
   }
   async function state(action: "status" | "start" | "logout") {
+    if (!line.phone) throw Error("Invalid line");
     const value = await json(
       await request(action === "status" ? "" : "/" + action, action !== "status"),
     );
@@ -140,6 +145,21 @@ export function bridge(origin: string, line: Line, transport: Transport = fetch)
     return value.status;
   }
   return {
+    async resolve(contactId: string) {
+      if (!direct.test(contactId) || !contactId.endsWith("@lid")) return "";
+      try {
+        const value = await json(
+          await request("/contacts/" + encodeURIComponent(contactId) + "/phone", false),
+        );
+        return value.contactId === contactId &&
+          typeof value.phone === "string" &&
+          phone.test(value.phone)
+          ? value.phone
+          : "";
+      } catch {
+        return "";
+      }
+    },
     async manage(action: "status" | "start" | "logout" | "qr") {
       try {
         if (action !== "qr") return { status: await state(action) };

@@ -89,6 +89,7 @@ export interface ConversationThreadDetail {
   readonly queue?: {
     account: string | null;
     phone: string | null;
+    conflict?: boolean;
     unverified?: boolean;
     available: boolean;
     mine: boolean;
