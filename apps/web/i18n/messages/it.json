@@ -1715,5 +1715,16 @@
   "quotes.print.field.line": "una riga",
   "quotes.print.field.notes": "le note fiscali del preventivo",
   "quotes.print.field.labels": "il testo del modello di stampa",
-  "history.action.quotePrinted": "PDF stampato"
+  "history.action.quotePrinted": "PDF stampato",
+  "modelViewer.loading": "Caricamento modello 3D…",
+  "modelViewer.invalid": "Impossibile mostrare il modello. Verifica il formato, le dimensioni del file e i valori delle coordinate.",
+  "modelViewer.mode.static": "Vista statica",
+  "modelViewer.mode.interactive": "Vista 3D interattiva",
+  "modelViewer.controls": "Controlli vista 3D",
+  "modelViewer.rotateLeft": "Ruota a sinistra",
+  "modelViewer.rotateRight": "Ruota a destra",
+  "modelViewer.rotateUp": "Ruota in alto",
+  "modelViewer.rotateDown": "Ruota in basso",
+  "modelViewer.reset": "Ripristina vista",
+  "modelViewer.summary": "{format} · {vertices} vertici · {triangles} triangoli · imbardata {yaw}° · beccheggio {pitch}°"
 }

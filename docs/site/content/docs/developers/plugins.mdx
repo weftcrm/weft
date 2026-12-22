@@ -690,3 +690,23 @@ A format 2 manifest can declare classifications and reusable trigger definitions
 Each list accepts up to 64 distinct entries. Type and line keys start with a lowercase ASCII letter and contain up to 64 lowercase letters, digits, dots, underscores or hyphens. Both require the declaring plugin ID. The manifest validator checks references. The kit exports `TemporalTrigger`, `SequenceTriggerFilter` and `isSequenceTriggerFilter(triggerKind, value)`. A declaration alone sends nothing. An owner supplies the trigger fields to `saveConversationSequence` with the channel, steps and other definition fields.
 
 The host calls `setPluginAnchor(pool, target, token, { source: "activity", id, type: "repair", line: "north" })` with a live contact-scoped `core.plugin.records@1` context. Use `after_sales` for a case. Supply at least one key. A write replaces both keys, so repeat any value to keep. Classify before completion. The core checks the session, contact, site, activity permissions, case access and enabled manifest. A plugin cannot replace another plugin's classification. Disabling it retains stored keys but removes them from matching. The audit action `core.plugin.anchor.changed@1` records only identifiers and the source. There is no new RPC or MCP tool.
+
+## Declarative 3D model viewer
+
+A declarative view in `contact.detail.tab` may include a `model` block rendered entirely by the core without plugin scripts or stylesheets.
+
+```json
+{
+  "component": "model",
+  "label": "model.title",
+  "description": "model.description",
+  "empty": "model.empty",
+  "format": "obj"
+}
+```
+
+- Supported formats: `glb` (glTF 2.0 binary without external URIs or required extensions), `obj`, `ply` (ASCII) and `stl` (ASCII or binary).
+- Hard bounds: `8 MiB` maximum file size, `100,000` vertices, `100,000` triangles and `100,000` points. HTML, SVG, scripts and non-finite coordinates are refused.
+- `label`, `description` and `empty` are required translation keys present in both `en` and `it` view catalogs.
+- `assetId` is optional (canonical lowercase UUID). The core requires an active link to the current contact even for an explicit UUID. Menu views never render models. When omitted, the core resolves the contact's first authorized private asset whose display name matches `.{format}`.
+- Every load checks `weft.asset_visible` (site membership on every subject, assignment, file grant, non-revocation and live consent evidence) and confirms the plugin is enabled. The viewer offers pointer, touch and keyboard rotation plus an accessible static SVG view, and clears loaded geometry on navigation so revoked private files never reopen. No MCP tool is exposed.

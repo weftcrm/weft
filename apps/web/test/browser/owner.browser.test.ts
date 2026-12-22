@@ -97,6 +97,7 @@ import {
   readRoles,
   recordInstallation,
   resetLinkKey,
+  revokeAsset,
   runOnce,
   setPersonRoles,
   setPersonSites,
@@ -7938,4 +7939,274 @@ test("shows publisher and permissions for a signed private package and refuses a
     await rm(dir, { recursive: true, force: true });
     await rm(store, { recursive: true, force: true });
   }
+});
+
+test("renders declarative 3D model viewer with rotation, accessible static view, disable and revocation checks (S109)", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const pluginId = "com.example.modelview";
+  const card = (assetId: string) => ({
+    format: 2,
+    id: pluginId,
+    version: "1.0.0",
+    publisher: "example",
+    engines: { weft: ">=0.1.0 <2.0.0" },
+    requiresCapabilities: {},
+    providesCapabilities: {},
+    data: { adds: { recordTypes: [], lineKinds: [] }, grants: [], export: false, search: [] },
+    actions: [],
+    ui: [
+      {
+        slot: "contact.detail.tab",
+        kind: "declarative",
+        view: "./views/model.json",
+        content: {
+          title: { en: "3D Model", it: "Modello 3D" },
+          messages: {
+            en: {
+              title: "Sample 3D object",
+              desc: "Static description of the 3D tetrahedron model.",
+              empty: "No 3D model is available.",
+            },
+            it: {
+              title: "Oggetto 3D di esempio",
+              desc: "Descrizione statica del modello 3D tetraedro.",
+              empty: "Nessun modello 3D disponibile.",
+            },
+          },
+          blocks: [
+            {
+              component: "model",
+              label: "title",
+              description: "desc",
+              empty: "empty",
+              format: "obj",
+              assetId,
+            },
+          ],
+        },
+      },
+    ],
+  });
+
+  const context = await ownerContext(browser, baseURL, true);
+  const manager = await context.newPage();
+  const page = await context.newPage();
+  const errors = pageErrors(page);
+  const runtimeUrl = process.env.WEFT_DATABASE_URL;
+  const businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+  const company = process.env.WEFT_COMPANY_ID;
+  if (!runtimeUrl || !businessUrl || !company) {
+    throw new Error("missing database env for S109 browser test");
+  }
+  const runtimePool = createPool(runtimeUrl);
+  const businessPool = createPool(businessUrl, { role: BUSINESS_ROLE });
+  let bodyFailed = false;
+  let cleanupError: unknown;
+  try {
+    // 1. Create a contact for Marco and attach a private 3D OBJ asset via S69 import.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const createPersonContact = async (name: string) => {
+      await page.goto("/contacts/new");
+      await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+      await page.getByLabel("Nome", { exact: true }).fill(name);
+      await page.getByLabel("Sede").selectOption({ label: "Milano" });
+      await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+      await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+      await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+      const contactPath = new URL(page.url()).pathname;
+      return contactPath;
+    };
+    const otherPath = await createPersonContact("Ada Modello");
+    const contactPath = await createPersonContact("Elena Modello");
+    const contactId = contactPath.split("/").pop() ?? "";
+
+    const cookies = await context.cookies();
+    const sessionCookie = cookies.find((c) => c.name === "weft.session_token")?.value ?? "";
+    const token = decodeURIComponent(sessionCookie).split(".")[0] ?? "";
+    const marcoId = await withCompany(runtimePool, company, async (client) => {
+      const res = await client.query<{ id: string }>(
+        "select id from weft_auth.users where email = $1 limit 1",
+        [EMAIL],
+      );
+      return res.rows[0]?.id;
+    });
+    if (!marcoId || !token) throw new Error("missing owner session for S109");
+
+    const actor: PersonActor = {
+      kind: "user",
+      id: marcoId,
+      credential: { kind: "web", session: token },
+    };
+    const objBytes = Buffer.from(
+      "v 0 0 0\nv 2 0 0\nv 0 2 0\nv 0 0 2\nf 1 2 3\nf 1 2 4\nf 2 3 4\nf 1 3 4\n",
+      "utf8",
+    );
+    const session = await openImportSession(businessPool, company, actor, {
+      source: "legacy_models_browser",
+      adapterKind: "private_assets",
+      batchKey: "browser-s109",
+    });
+    const imported = await importAsset(businessPool, company, actor, session, {
+      sourceTable: "models",
+      sourceKey: "tetrahedron-1",
+      authorId: marcoId,
+      createdAt: "2026-12-20T10:00:00.000Z",
+      subjects: [contactId],
+      purpose: "operational",
+      displayName: "tetrahedron.obj",
+      sha256: createHash("sha256").update(objBytes).digest("hex"),
+      bytes: objBytes,
+    });
+    await closeImportSession(businessPool, company, actor, session, "completed");
+    if (imported.outcome !== "applied") throw new Error("expected applied model asset");
+    const assetId = imported.targetId;
+
+    // 2. Install the declarative plugin with a 3D model block.
+    await manager.goto("/settings");
+    const plugins = manager.getByRole("region", { name: "Plugin", exact: true });
+    await plugins.locator('input[type="file"][name="manifest"]').setInputFiles({
+      name: "manifest.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(card(assetId))),
+    });
+    await plugins.getByRole("button", { name: "Installa plugin" }).click();
+    await expectAt(manager, /pluginAnswer=installed/);
+
+    const direct = (payload: Record<string, string>) =>
+      page.evaluate(async (body) => {
+        const response = await fetch("/files/model", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        return response.status;
+      }, payload);
+    const request = { assetId, contactId, pluginId, format: "obj" };
+    await page.goto(otherPath);
+    await page.getByRole("tab", { name: "Modello 3D", exact: true }).click();
+    await expect(page.locator("[data-model-viewer]")).toContainText(
+      "Nessun modello 3D disponibile.",
+    );
+    expect(await direct({ ...request, contactId: otherPath.split("/").pop() ?? "" })).toBe(404);
+    expect(await direct({ ...request, format: "stl" })).toBe(404);
+    expect(await direct({ assetId, pluginId, format: "obj" })).toBe(404);
+    expect(await direct({ assetId, contactId, format: "obj" })).toBe(404);
+    expect(await direct(request)).toBe(200);
+
+    // 3. Reload contact page, open the plugin tab, rotate 3D model and toggle static accessible view.
+    await page.goto(contactPath);
+    const tab = page.getByRole("tab", { name: "Modello 3D", exact: true });
+    await expect(tab).toBeVisible();
+    await tab.click();
+
+    const viewer = page.locator("[data-model-viewer]");
+    await expect(viewer).toBeVisible();
+    await expect(viewer).toHaveAttribute("data-format", "obj");
+    await expect(viewer).toHaveAttribute("data-view-mode", "interactive");
+    await expect(viewer).toHaveAttribute("data-yaw", "30");
+    await expect(viewer).toHaveAttribute("data-pitch", "-18");
+
+    const canvas = viewer.locator("canvas");
+    await expect(canvas).toBeVisible();
+
+    // Rotate via toolbar button and keyboard.
+    await viewer.getByRole("button", { name: "Ruota a destra" }).click();
+    await expect(viewer).toHaveAttribute("data-yaw", "45");
+    await canvas.focus();
+    await canvas.press("ArrowUp");
+    await expect(viewer).toHaveAttribute("data-pitch", "-33");
+
+    // Send touch input through Chromium's hit testing and pointer event pipeline.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await canvas.scrollIntoViewIfNeeded();
+    const box = await canvas.boundingBox();
+    if (!box) throw new Error("Missing model canvas");
+    const x = Math.round(box.x + box.width / 3);
+    const y = Math.round(box.y + box.height / 2);
+    const cdp = await context.newCDPSession(page);
+    try {
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x, y }] });
+      await cdp.send("Input.dispatchTouchEvent", {
+        type: "touchMove",
+        touchPoints: [{ x: x + 50, y }],
+      });
+      await cdp.send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+      await expect(viewer).toHaveAttribute("data-yaw", "85");
+    } finally {
+      await cdp.detach();
+    }
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // Switch to accessible static view and check SVG + figcaption + axe-core.
+    await viewer.getByRole("button", { name: "Vista statica" }).click();
+    await expect(viewer).toHaveAttribute("data-view-mode", "static");
+    await expect(viewer.locator("figure svg[role='img']")).toBeVisible();
+    await expect(viewer.locator("figure figcaption")).toContainText(
+      "Descrizione statica del modello 3D tetraedro.",
+    );
+    await expectAccessible(page, "model-viewer-static");
+
+    // Check 390 px phone viewport.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(viewer.locator("figure svg[role='img']")).toBeVisible();
+    await page.setViewportSize({ width: 1440, height: 900 });
+
+    // 4. Disable the plugin and verify the tab disappears and direct POST returns 404.
+    await manager.goto("/settings");
+    const pluginRow = manager
+      .getByRole("region", { name: "Plugin", exact: true })
+      .locator("li")
+      .filter({ hasText: pluginId });
+    await pluginRow.getByRole("button", { name: "Disattiva", exact: true }).click();
+    await expectAt(manager, /pluginAnswer=disabled/);
+
+    await page.goto(contactPath);
+    await expect(page.getByRole("tab", { name: "Modello 3D", exact: true })).toHaveCount(0);
+    expect(await direct(request)).toBe(404);
+    expect(await direct({ assetId, contactId, format: "obj" })).toBe(404);
+    await pluginRow.getByRole("button", { name: "Attiva", exact: true }).click();
+    await expectAt(manager, /pluginAnswer=enabled/);
+    expect(await direct(request)).toBe(200);
+    await page.goto(contactPath);
+    await tab.click();
+    await expect(canvas).toBeVisible();
+
+    // 5. Revoke the private asset and verify it never reopens after navigating back or reloading.
+    expect(await revokeAsset(businessPool, company, actor, assetId)).toBe(true);
+    await page.goto("/contacts");
+    await page.goBack();
+    await expect(page.getByRole("tab", { name: "Modello 3D", exact: true })).toBeVisible();
+    await page.getByRole("tab", { name: "Modello 3D", exact: true }).click();
+    await expect(page.locator("[data-model-viewer]")).toContainText(
+      "Nessun modello 3D disponibile.",
+    );
+
+    expect(await direct(request)).toBe(404);
+    expectNoPageErrors(errors);
+  } catch (error) {
+    bodyFailed = true;
+    throw error;
+  } finally {
+    try {
+      await manager.goto("/settings");
+      const pluginRow = manager
+        .getByRole("region", { name: "Plugin", exact: true })
+        .locator("li")
+        .filter({ hasText: pluginId });
+      if ((await pluginRow.count()) > 0) {
+        await pluginRow.getByRole("button", { name: /Rimuovi|Remove/ }).click();
+        await expectAt(manager, /pluginAnswer=uninstalled/);
+      }
+    } catch (error) {
+      cleanupError = error;
+    } finally {
+      await runtimePool.end();
+      await businessPool.end();
+      await context.close();
+    }
+  }
+  if (!bodyFailed && cleanupError) throw cleanupError;
 });

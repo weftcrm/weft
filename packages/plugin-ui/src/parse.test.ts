@@ -61,10 +61,10 @@ describe("parseBlock", () => {
 
   it("refuses an unknown component", () => {
     expect(errorsOf({ component: "iframe", label: "x.y" })).toEqual([
-      "block.component: must be one of button, list, field",
+      "block.component: must be one of button, list, field, model",
     ]);
     expect(errorsOf({ label: "x.y" })).toEqual([
-      "block.component: must be one of button, list, field",
+      "block.component: must be one of button, list, field, model",
     ]);
   });
 
@@ -326,7 +326,7 @@ describe("parseBlock", () => {
 
     for (const htmlComponent of ["html", "script", "iframe"]) {
       expect(errorsOf({ component: htmlComponent, label: "shelf.save" })).toEqual([
-        "block.component: must be one of button, list, field",
+        "block.component: must be one of button, list, field, model",
       ]);
     }
     expect(
@@ -340,6 +340,38 @@ describe("parseBlock", () => {
       "block.html: unknown property",
       "block.dangerouslySetInnerHTML: unknown property",
       "block.onSubmit: unknown property",
+    ]);
+  });
+
+  it("accepts declarative 3D model blocks and refuses unsupported formats or extra properties", () => {
+    const model = {
+      component: "model" as const,
+      label: "shelf.model.title",
+      description: "shelf.model.description",
+      empty: "shelf.model.empty",
+      format: "obj" as const,
+    };
+    expect(parseBlock(model)).toEqual({ ok: true, block: model });
+
+    const withAsset = {
+      ...model,
+      format: "glb" as const,
+      assetId: "01950000-0000-7000-8000-000000000001",
+    };
+    expect(parseBlock(withAsset)).toEqual({ ok: true, block: withAsset });
+
+    expect(errorsOf({ ...model, format: "fbx" })).toEqual([
+      "block.format: must be one of glb, obj, ply, stl",
+    ]);
+    expect(errorsOf({ ...model, assetId: "not-a-uuid" })).toEqual([
+      "block.assetId: must be a lowercase UUID",
+    ]);
+    expect(errorsOf({ ...model, assetId: "01950000-0000-7000-8000-00000000000A" })).toEqual([
+      "block.assetId: must be a lowercase UUID",
+    ]);
+    expect(errorsOf({ ...model, src: "https://example.com/a.glb", script: "alert(1)" })).toEqual([
+      "block.src: unknown property",
+      "block.script: unknown property",
     ]);
   });
 });

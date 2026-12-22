@@ -46,6 +46,7 @@ import {
   issueInstallCode,
   issuePluginContext,
   JOBS_ROLE,
+  listContactPrivateAssets,
   listPluginIntegrityFailures,
   listPluginRecords,
   listPlugins,
@@ -56,6 +57,7 @@ import {
   mergeContacts,
   openAssetDownload,
   openImportSession,
+  openPrivateModelAsset,
   type PluginContextTarget,
   parsePrivateTrustConfig,
   pluginDeclarations,
@@ -2638,6 +2640,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0097_subject_sites.sql",
     "packages/core/migrations/0098_ai_budget.sql",
     "packages/core/migrations/0099_conversation_attachments.sql",
+    "packages/core/migrations/0100_model_viewer_assets.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -3400,7 +3403,8 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     adapterKind: "private_assets",
     batchKey: "batch",
   });
-  const bytes = Buffer.alloc(70000, 0xff);
+  const bytes = Buffer.alloc(70000, 0x20);
+  bytes.write("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n#");
   const input = {
     sourceTable: "originals",
     sourceKey: "original",
@@ -3408,7 +3412,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     createdAt: "2019-10-10T10:00:00Z",
     subjects,
     purpose: "operational" as const,
-    displayName: "original.bin",
+    displayName: "original.obj",
     bytes,
     sha256: createHash("sha256").update(bytes).digest("hex"),
   };
@@ -3802,6 +3806,43 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
       fields: { value: { ...value, withdrawn } },
       expectedVersion,
     });
+  // S109 uses the same two-site, two-subject consent binding as the download.
+  const checkModel = async (id: string, visible: boolean) => {
+    const listed = await listContactPrivateAssets(business, company, sales, target.targetId);
+    expect(listed.some((row) => row.id === id)).toBe(visible);
+    const opened = await openPrivateModelAsset(
+      business,
+      company,
+      sales,
+      target.targetId,
+      id,
+      "obj",
+    );
+    if (visible) expect(opened?.model.triangleCount).toBe(1);
+    else expect(opened).toBeUndefined();
+  };
+  await checkModel(asset, true);
+  await setPersonSites(business, company, owner, sales.id, [first]);
+  await checkModel(asset, false);
+  await setPersonSites(business, company, owner, sales.id, [first, second]);
+  await checkModel(asset, true);
+
+  // Pause before the tail transaction, after integrity and the first 64 KiB.
+  let reads = 0;
+  const interrupted = Object.create(business, {
+    connect: {
+      value: async () => {
+        if (++reads === 3) await setPersonSites(business, company, owner, sales.id, [first]);
+        return business.connect();
+      },
+    },
+  });
+  expect(
+    await openPrivateModelAsset(interrupted, company, sales, target.targetId, asset, "obj"),
+  ).toBeUndefined();
+  expect(reads).toBe(3);
+  await setPersonSites(business, company, owner, sales.id, [first, second]);
+  await checkModel(asset, true);
   const counts = async () =>
     (
       await admin.query(
@@ -3854,6 +3895,27 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     status: "denied",
   });
   expect(await update(false, stateVersion + 1)).toEqual({ status: "denied" });
+  await checkModel(asset, false);
+  bearer = await newContext();
+  for (const [resource, recordKey] of [
+    [proof, "new-proof"],
+    [state, "new-state"],
+  ] as const) {
+    expect(
+      await write({
+        op: "create",
+        resource,
+        recordKey,
+        fields: {
+          label: "Fresh consent",
+          value: resource === proof ? "replacement" : { ...value, ref: "new-proof" },
+        },
+        policy: { subjects },
+      }),
+    ).toMatchObject({ status: "saved" });
+  }
+  // Fresh evidence cannot implicitly replace the revoked binding.
+  await checkModel(asset, false);
   const id = result.targetId;
   const link = await issueAssetLink(business, company, sales, id);
   const token = link?.split("#")[1];
@@ -3867,7 +3929,9 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   expect(await read()).toBeUndefined();
   await setPersonSites(business, company, owner, sales.id, [first, second]);
   expect(await read()).toBeDefined();
+  await checkModel(id, true);
   await admin.query("update weft.contacts set assignee=$1 where id=$2", [owner.id, subjects[0]]);
+  await checkModel(id, false);
   expect(await read()).toBeUndefined();
   await admin.query("update weft.contacts set assignee=$1 where id=$2", [sales.id, subjects[0]]);
   await admin.query("update weft.contacts set assignee=$1 where id=any($2::uuid[])", [
@@ -5436,4 +5500,100 @@ it("enforces company scope without contacts across writes, imports and pages", a
       }),
     ).toEqual({ status: "denied" });
   }
+});
+
+it("serves private 3D model assets with site checks and keeps revoked assets closed (S109)", async () => {
+  await admin.query(
+    "update weft.import_sessions set state='completed', closed_at=now() where company_id=$1 and state='open'",
+    [company],
+  );
+  const first = await createSite(business, company, owner, "Milano");
+  const second = await createSite(business, company, owner, "Torino");
+  await setPersonSites(business, company, owner, sales.id, [first]);
+  const contactId = await createContact(business, company, sales, {
+    kind: "person",
+    name: "Anna Modello",
+    source: "referral",
+    siteId: first,
+  });
+
+  const objBytes = Buffer.from(
+    "v 0 0 0\nv 2 0 0\nv 0 2 0\nv 0 0 2\nf 1 2 3\nf 1 2 4\nf 2 3 4\nf 1 3 4\n",
+    "utf8",
+  );
+  const sha256 = createHash("sha256").update(objBytes).digest("hex");
+
+  const session = await openImportSession(business, company, owner, {
+    source: "legacy_models",
+    adapterKind: "private_assets",
+    adapterVersion: 1,
+    batchKey: "models-1",
+    validMinutes: 15,
+  });
+  const imported = await importAsset(business, company, owner, session, {
+    sourceTable: "models",
+    sourceKey: "mesh-1",
+    authorId: sales.id,
+    createdAt: "2026-12-20T10:00:00.000Z",
+    subjects: [contactId],
+    purpose: "operational",
+    displayName: "sample-mesh.obj",
+    sha256,
+    bytes: objBytes,
+  });
+  if (imported.outcome !== "applied") throw new Error("Expected applied asset import");
+  await closeImportSession(business, company, owner, session, "completed");
+
+  const assetId = imported.targetId;
+
+  // Assigned salesperson at Milano can list and open the parsed 3D model.
+  const listed = await listContactPrivateAssets(business, company, sales, contactId);
+  expect(listed).toEqual([
+    {
+      id: assetId,
+      displayName: "sample-mesh.obj",
+      mediaType: "application/octet-stream",
+      byteSize: objBytes.byteLength,
+    },
+  ]);
+  const opened = await openPrivateModelAsset(business, company, sales, contactId, assetId, "obj");
+  expect(opened?.displayName).toBe("sample-mesh.obj");
+  expect(opened?.model.vertexCount).toBe(4);
+  expect(opened?.model.triangleCount).toBe(4);
+
+  // An owner without assignment/site access cannot open the private model (S69w).
+  expect(await listContactPrivateAssets(business, company, owner, contactId)).toEqual([]);
+  expect(
+    await openPrivateModelAsset(business, company, owner, contactId, assetId, "obj"),
+  ).toBeUndefined();
+
+  // Removing Milano from the salesperson's sites immediately closes the private model.
+  await setPersonSites(business, company, owner, sales.id, [second]);
+  expect(await listContactPrivateAssets(business, company, sales, contactId)).toEqual([]);
+  expect(
+    await openPrivateModelAsset(business, company, sales, contactId, assetId, "obj"),
+  ).toBeUndefined();
+
+  // Restoring Milano reopens access, and revoking the private asset permanently closes it.
+  await setPersonSites(business, company, owner, sales.id, [first]);
+  expect(
+    await openPrivateModelAsset(business, company, sales, contactId, assetId, "obj"),
+  ).toBeDefined();
+
+  // Existing capability link is untouched by read-only model viewing.
+  const link = await issueAssetLink(business, company, sales, assetId);
+  const token = link?.split("#")[1];
+  if (!token) throw new Error("Missing capability link");
+  expect(
+    await openPrivateModelAsset(business, company, sales, contactId, assetId, "obj"),
+  ).toBeDefined();
+  expect(await openAssetDownload(business, company, sales, assetId, token)).toBeDefined();
+
+  // Revoke the private asset: neither list nor viewer nor download can reopen it.
+  expect(await revokeAsset(business, company, owner, assetId)).toBe(true);
+  expect(await listContactPrivateAssets(business, company, sales, contactId)).toEqual([]);
+  expect(
+    await openPrivateModelAsset(business, company, sales, contactId, assetId, "obj"),
+  ).toBeUndefined();
+  expect(await openAssetDownload(business, company, sales, assetId, token)).toBeUndefined();
 });

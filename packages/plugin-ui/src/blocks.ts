@@ -34,9 +34,14 @@ export function isPluginActionRef(value: unknown): value is PluginActionRef {
 }
 
 /** The components a view may use. Anything else is refused. */
-export const BLOCK_COMPONENTS = ["button", "list", "field"] as const;
+export const BLOCK_COMPONENTS = ["button", "list", "field", "model"] as const;
 
 export type BlockComponent = (typeof BLOCK_COMPONENTS)[number];
+
+/** Self-contained 3D formats accepted by the core model viewer. */
+export const MODEL_FORMATS = ["glb", "obj", "ply", "stl"] as const;
+
+export type ModelFormat = (typeof MODEL_FORMATS)[number];
 
 /**
  * A button. Without `action` it stays passive; with `action` it invokes a
@@ -104,5 +109,25 @@ export interface ChoiceField<K extends string = string> extends FieldBase<K> {
 
 export type FieldBlock<K extends string = string> = TextField<K> | ChoiceField<K>;
 
+/**
+ * A declarative 3D model viewer rendered by the core.
+ * The plugin supplies only translation keys, format and an optional private
+ * asset UUID; the core verifies access and renders the viewer with its own
+ * controls and static accessible view.
+ */
+export interface ModelBlock<K extends string = string> {
+  readonly component: "model";
+  /** Accessible name of the 3D viewer. */
+  readonly label: K;
+  /** Accessible static description shown in static mode and for screen readers. */
+  readonly description: K;
+  /** Shown when no authorized model asset is available or after revocation. */
+  readonly empty: K;
+  /** Declared 3D file format accepted by the core viewer. */
+  readonly format: ModelFormat;
+  /** Optional private asset UUID; on a contact tab, omitted resolves the contact's authorized asset matching `format`. */
+  readonly assetId?: string;
+}
+
 export type Block<K extends string = string, A extends string = PluginActionRef> =
-  ButtonBlock<K, A> | ListBlock<K> | FieldBlock<K>;
+  ButtonBlock<K, A> | ListBlock<K> | FieldBlock<K> | ModelBlock<K>;

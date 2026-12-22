@@ -24,6 +24,7 @@ type PluginTab = {
   busy?: boolean;
   threads?: readonly { id: string; channelLabel: string; lastMessageAt: string }[];
   editors?: readonly { resource: string; recordKey: string }[];
+  modelAssets?: Readonly<Record<number, string>>;
   saluti?: { status: "plugin_context_contended" } | { name: string | null; phoneDenied: boolean };
 };
 type SlotRead = "idle" | "loading" | "unavailable" | readonly PluginTab[];
@@ -315,7 +316,7 @@ function ContactTabs({
           </button>
         ))}
       </div>
-      {views.map(({ pluginId, content, saluti, editors, busy, threads }, index) => (
+      {views.map(({ pluginId, content, saluti, editors, busy, threads, modelAssets }, index) => (
         <div
           className="slot__panel"
           key={pluginId}
@@ -351,6 +352,7 @@ function ContactTabs({
                   contactId={contactId}
                   content={content}
                   locale={locale}
+                  modelAssets={modelAssets}
                 />
               )}
               {editors?.map(({ resource, recordKey }) => (

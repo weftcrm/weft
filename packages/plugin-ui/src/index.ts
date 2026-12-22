@@ -14,6 +14,9 @@ export {
   isPluginActionRef,
   type ListBlock,
   type ListItem,
+  MODEL_FORMATS,
+  type ModelBlock,
+  type ModelFormat,
   PLUGIN_ACTION_REF_PATTERN,
   type PluginActionRef,
   type TextField,
@@ -22,6 +25,8 @@ export { type ParseResult, parseBlock } from "./parse.ts";
 export {
   CONTACT_SLOTS,
   MENU_SLOTS,
+  MODEL_FORMAT_SCHEMA,
+  MODEL_LIMITS,
   VIEW_COMPONENT_SCHEMA,
   VIEW_CONTENT_SCHEMA,
   VIEW_LIMITS,

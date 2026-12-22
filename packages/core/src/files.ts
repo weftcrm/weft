@@ -45,6 +45,16 @@ import {
   FILE_REMOVED_REF,
   FILE_RESTORED_REF,
 } from "./files-actions.ts";
+import {
+  isModelFormat,
+  MODEL_FORMATS,
+  MODEL_LIMITS,
+  type ModelFormat,
+  ModelInputError,
+  type ModelProblem,
+  type ParsedModel,
+  parseModelBytes,
+} from "./model-assets.ts";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SHA256_HEX = /^[0-9a-f]{64}$/;
@@ -1320,5 +1330,130 @@ export async function openAssetDownload(
     byteSize: row.byte_size,
     displayName: row.display_name,
     mediaType: row.media_type,
+  };
+}
+
+export {
+  isModelFormat,
+  MODEL_FORMATS,
+  MODEL_LIMITS,
+  type ModelFormat,
+  ModelInputError,
+  type ModelProblem,
+  type ParsedModel,
+  parseModelBytes,
+};
+
+export interface PrivateAssetSummary {
+  readonly id: string;
+  readonly displayName: string;
+  readonly mediaType: string;
+  readonly byteSize: number;
+}
+
+export interface OpenedPrivateModel {
+  readonly id: string;
+  readonly displayName: string;
+  readonly byteSize: number;
+  readonly model: ParsedModel;
+}
+
+/**
+ * Lists non-revoked private assets linked to a contact that the viewer is
+ * authorized to read (checking site membership on every subject, assignment,
+ * file grant and live consent evidence via weft.asset_visible).
+ */
+export async function listContactPrivateAssets(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  contactId: string,
+): Promise<PrivateAssetSummary[]> {
+  const contact = requireUuid(contactId);
+  if (contact === null) return [];
+  try {
+    return await asViewer(pool, company, person, async (client) => {
+      const result = await client.query<{
+        id: string;
+        display_name: string;
+        media_type: string;
+        byte_size: string | number;
+      }>("select id, display_name, media_type, byte_size from weft.contact_private_assets($1)", [
+        contact,
+      ]);
+      return result.rows.map((row) => ({
+        id: row.id,
+        displayName: row.display_name,
+        mediaType: row.media_type,
+        byteSize: asCount(row.byte_size),
+      }));
+    });
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Opens and parses a private 3D model asset for the declarative core viewer.
+ * Rechecks weft.asset_visible on the initial integrity check and before every
+ * 64 KiB chunk. Returns undefined when missing, revoked, out of site, or
+ * lacking consent. Throws ModelInputError when bytes violate format or limits.
+ */
+export async function openPrivateModelAsset(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  contactId: string,
+  assetId: string,
+  format: ModelFormat,
+): Promise<OpenedPrivateModel | undefined> {
+  if (!isModelFormat(format)) throw new ModelInputError("format");
+  const asset = requireUuid(assetId);
+  const contact = requireUuid(contactId);
+  if (asset === null || contact === null) return undefined;
+
+  const readChunk = (offset: number | null) =>
+    asViewer(
+      pool,
+      company,
+      person,
+      async (client) =>
+        (
+          await client.query<{
+            display_name: string;
+            media_type: string;
+            byte_size: string | number;
+            chunk: Buffer;
+          }>(
+            "select display_name, media_type, byte_size, chunk from weft.asset_view_chunk($1, $2, $3)",
+            [asset, contact, offset],
+          )
+        ).rows[0],
+    );
+
+  const head = await readChunk(null);
+  if (!head) return undefined;
+  const byteSize = asCount(head.byte_size);
+  if (byteSize < 1) throw new ModelInputError("empty");
+  if (byteSize > MODEL_LIMITS.maxBytes) throw new ModelInputError("too_big");
+
+  const chunks: Buffer[] = [];
+  let offset = 0;
+  while (offset < byteSize) {
+    const part = await readChunk(offset);
+    if (!part) return undefined;
+    const expected = Math.min(65536, byteSize - offset);
+    if (part.chunk.length !== expected) return undefined;
+    chunks.push(part.chunk);
+    offset += part.chunk.length;
+  }
+
+  const bytes = Buffer.concat(chunks, byteSize);
+  const model = parseModelBytes(bytes, format);
+  return {
+    id: asset,
+    displayName: head.display_name,
+    byteSize,
+    model,
   };
 }

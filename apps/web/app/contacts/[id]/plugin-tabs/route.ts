@@ -4,6 +4,7 @@ import {
   CONTACT_SLOTS,
   CONVERSATIONS_ID,
   issuePluginContext,
+  listContactPrivateAssets,
   listConversationThreads,
   loadOfficialPlugin,
   loadPrivatePlugin,
@@ -18,6 +19,7 @@ import {
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../lib/database";
 import { logEvent } from "../../../../lib/log";
+import { resolveModelAsset } from "../../../../lib/model-assets";
 import { SALUTI } from "../../../../lib/saluti";
 import { canReadContactFor, viewer } from "../../read";
 
@@ -101,6 +103,16 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
           return [{ resource: record.resource, recordKey: record.key }];
         });
         if (editors.length) tab = { ...tab, ...{ editors } };
+        if (tab.content.blocks.some((block) => block.component === "model")) {
+          const assets = await listContactPrivateAssets(pool, company, person, id);
+          const modelAssets: Record<number, string> = {};
+          for (const [blockIndex, block] of tab.content.blocks.entries()) {
+            if (block.component !== "model") continue;
+            const match = resolveModelAsset(assets, block);
+            if (match) modelAssets[blockIndex] = match;
+          }
+          if (Object.keys(modelAssets).length > 0) tab = { ...tab, ...{ modelAssets } };
+        }
         // Executable views require a live contact context.
         const executable = verified?.digest !== undefined;
         if (!executable && (tab.pluginId !== SALUTI.id || publisher !== SALUTI.publisher))

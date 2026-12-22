@@ -1715,5 +1715,16 @@
   "quotes.print.field.line": "a line",
   "quotes.print.field.notes": "the tax notes of the quote",
   "quotes.print.field.labels": "the wording of the print template",
-  "history.action.quotePrinted": "PDF printed"
+  "history.action.quotePrinted": "PDF printed",
+  "modelViewer.loading": "Loading 3D model…",
+  "modelViewer.invalid": "Cannot display this model. Check the file format, size and coordinate range.",
+  "modelViewer.mode.static": "Static view",
+  "modelViewer.mode.interactive": "Interactive 3D view",
+  "modelViewer.controls": "3D view controls",
+  "modelViewer.rotateLeft": "Rotate left",
+  "modelViewer.rotateRight": "Rotate right",
+  "modelViewer.rotateUp": "Rotate up",
+  "modelViewer.rotateDown": "Rotate down",
+  "modelViewer.reset": "Reset view",
+  "modelViewer.summary": "{format} · {vertices} vertices · {triangles} triangles · yaw {yaw}° · pitch {pitch}°"
 }
