@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import pg from "pg";
 import { expect, it } from "vitest";
+import { asViewer } from "../../src/contacts.ts";
 import {
   addSmsOpposition,
   BUSINESS_ROLE,
@@ -19,15 +21,15 @@ import {
   type SmsTransport,
   saveSmsSettings,
   saveSmsTemplate,
-  sendSmsCode,
+  sendSmsConnectionTest,
   sendSmsServiceNotice,
   setPersonRoles,
   setPersonSites,
   smsView,
   smsWebhook,
-  verifySmsCode,
   withCompany,
 } from "../../src/index.ts";
+import { sendSmsCode, verifySmsCode } from "../../src/sms.ts";
 import { createTestDatabase, openFullSession, type WebActor } from "../../src/testing.ts";
 
 function signSevenWebhook(
@@ -60,6 +62,8 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
   const business = database.pool(BUSINESS_ROLE);
   const admin = await database.connect("admin");
   const company = randomUUID();
+  const customer = new pg.Pool({ connectionString: database.adminUrl });
+  const customerScope = { companyId: company, customer };
   const actor = async (id: string): Promise<WebActor> => ({
     kind: "user",
     id,
@@ -96,6 +100,14 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
     await setPersonSites(business, company, owner, staffAId, [siteA]);
     const staffA = await actor(staffAId);
 
+    const recipient = (phone: string, siteId = siteA) =>
+      createContact(business, company, owner, {
+        kind: "person",
+        name: randomUUID(),
+        source: "walk_in",
+        phone,
+        siteId,
+      });
     const ownerScope = { business, companyId: company, actor: owner };
     const staffAScope = { business, companyId: company, actor: staffA };
 
@@ -190,79 +202,74 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
       };
     };
 
-    const t0 = new Date("2026-12-22T10:00:00.000Z");
-
     // M3: Login 2FA purpose refused
     expect(
-      await sendSmsCode(ownerScope, {
+      await sendSmsCode(customerScope, {
         templateKey: "sign_code",
         purpose: "login_2fa",
         targetRef: "quote:rev-1",
-        phone: "+393401112233",
+        contactId,
         siteId: siteA,
-        customerRequested: true,
-        now: t0,
         transport: okTransport,
       }),
     ).toEqual({ ok: false, error: "invalid_purpose" });
 
     // M7: Unallowed country refused
     expect(
-      await sendSmsCode(ownerScope, {
+      await sendSmsCode(customerScope, {
         templateKey: "sign_code",
         purpose: "remote_signature",
         targetRef: "quote:rev-1",
-        phone: "+491711234567",
+        contactId: await recipient("+491711234567", siteA),
         siteId: siteA,
-        customerRequested: true,
-        now: t0,
         transport: okTransport,
       }),
     ).toEqual({ ok: false, error: "country_not_allowed" });
 
     // M8: Site access enforced (staffA cannot send from siteB)
     expect(
-      await sendSmsCode(staffAScope, {
-        templateKey: "sign_code",
-        purpose: "remote_signature",
+      await sendSmsServiceNotice(staffAScope, {
+        templateKey: "service_ready",
         targetRef: "quote:rev-1",
-        phone: "+393401112233",
+        contactId,
         siteId: siteB,
-        customerRequested: true,
-        now: t0,
         transport: okTransport,
       }),
-    ).toEqual({ ok: false, error: "site_denied" });
+    ).toEqual({ ok: false, error: "contact_denied" });
 
     // M6: Unapproved template refused
     expect(
-      await sendSmsCode(ownerScope, {
+      await sendSmsCode(customerScope, {
         templateKey: "nonexistent_tpl",
         purpose: "remote_signature",
         targetRef: "quote:rev-1",
-        phone: "+393401112233",
+        contactId,
         siteId: siteA,
-        customerRequested: true,
-        now: t0,
         transport: okTransport,
       }),
     ).toEqual({ ok: false, error: "template_not_approved" });
 
     // M2 + M4: Send first verification code with explicit effectKey
-    const firstSend = await sendSmsCode(ownerScope, {
+    const firstSend = await sendSmsCode(customerScope, {
       effectKey: "eff-quote-rev1-attempt1",
       templateKey: "sign_code",
       purpose: "remote_signature",
       targetRef: "quote:rev-1",
-      phone: "0039 340-111-2233",
-      siteId: siteA,
       contactId,
-      customerRequested: true,
-      now: t0,
+      siteId: siteA,
       transport: okTransport,
     });
     expect(firstSend.ok).toBe(true);
     if (!firstSend.ok) throw new Error("first send failed");
+    expect(JSON.parse(sentRequests[0]!.body).to).toBe("+393401112233");
+    expect(
+      (
+        await admin.query(
+          "select abs(extract(epoch from created_at-clock_timestamp()))<30 as recent,expires_at-created_at=interval '300 seconds' as ttl from weft.sms_codes where id=$1",
+          [firstSend.codeId],
+        )
+      ).rows[0],
+    ).toEqual({ recent: true, ttl: true });
     expect(firstSend.status).toBe("queued");
     expect(sentRequests).toHaveLength(1);
     const code1 = extractCodeFromSmsBody(sentRequests[0]!.body);
@@ -282,32 +289,26 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
     }
 
     // M4: Duplicate effectKey refused without calling transport again
-    const dupSend = await sendSmsCode(ownerScope, {
+    const dupSend = await sendSmsCode(customerScope, {
       effectKey: "eff-quote-rev1-attempt1",
       templateKey: "sign_code",
       purpose: "remote_signature",
       targetRef: "quote:rev-1",
-      phone: "+393401112233",
-      siteId: siteA,
       contactId,
-      customerRequested: true,
-      now: t0,
+      siteId: siteA,
       transport: okTransport,
     });
     expect(dupSend).toMatchObject({ ok: false, error: "duplicate_effect" });
     expect(sentRequests).toHaveLength(1);
 
     // M3: Issuing a second code supersedes the first code (only one active code)
-    const secondSend = await sendSmsCode(ownerScope, {
+    const secondSend = await sendSmsCode(customerScope, {
       effectKey: "eff-quote-rev1-attempt2",
       templateKey: "sign_code",
       purpose: "remote_signature",
       targetRef: "quote:rev-1",
-      phone: "+393401112233",
-      siteId: siteA,
       contactId,
-      customerRequested: true,
-      now: new Date(t0.getTime() + 10_000),
+      siteId: siteA,
       transport: okTransport,
     });
     expect(secondSend.ok).toBe(true);
@@ -315,118 +316,107 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
 
     // Old code1 is rejected (superseded)
     expect(
-      await verifySmsCode(ownerScope, {
+      await verifySmsCode(customerScope, {
         purpose: "remote_signature",
         targetRef: "quote:rev-1",
         phone: "+393401112233",
         code: code1 === code2 ? "000000" : code1,
-        now: new Date(t0.getTime() + 15_000),
       }),
     ).toMatchObject({ ok: false, reason: "invalid_code" });
 
     // Wrong recipient phone rejected
     expect(
-      await verifySmsCode(ownerScope, {
+      await verifySmsCode(customerScope, {
         purpose: "remote_signature",
         targetRef: "quote:rev-1",
         phone: "+393409998877",
         code: code2,
-        now: new Date(t0.getTime() + 16_000),
       }),
-    ).toMatchObject({ ok: false, reason: "recipient_mismatch" });
+    ).toMatchObject({ ok: false, reason: "invalid_code" });
 
     // Wrong targetRef rejected
     expect(
-      await verifySmsCode(ownerScope, {
+      await verifySmsCode(customerScope, {
         purpose: "remote_signature",
         targetRef: "quote:rev-other",
         phone: "+393401112233",
         code: code2,
-        now: new Date(t0.getTime() + 16_000),
       }),
     ).toEqual({ ok: false, reason: "not_found" });
 
     // 3rd wrong attempt locks code2 (maxCodeAttempts = 3)
     expect(
-      await verifySmsCode(ownerScope, {
+      await verifySmsCode(customerScope, {
         purpose: "remote_signature",
         targetRef: "quote:rev-1",
         phone: "+393401112233",
         code: code2 === "999999" ? "111111" : "999999",
-        now: new Date(t0.getTime() + 17_000),
       }),
     ).toMatchObject({ ok: false, reason: "locked" });
 
     // Even the correct code2 fails after lockout
     expect(
-      await verifySmsCode(ownerScope, {
+      await verifySmsCode(customerScope, {
         purpose: "remote_signature",
         targetRef: "quote:rev-1",
         phone: "+393401112233",
         code: code2,
-        now: new Date(t0.getTime() + 18_000),
       }),
     ).toEqual({ ok: false, reason: "not_found" });
 
     // Send a 3rd code and test expiry + fresh code verification + single-use
-    const thirdSend = await sendSmsCode(ownerScope, {
+    const thirdSend = await sendSmsCode(customerScope, {
       effectKey: "eff-quote-rev1-attempt3",
       templateKey: "sign_code",
       purpose: "remote_signature",
       targetRef: "quote:rev-1",
-      phone: "+393401112233",
-      siteId: siteA,
       contactId,
-      customerRequested: true,
-      now: new Date(t0.getTime() + 20_000),
+      siteId: siteA,
       transport: okTransport,
     });
     expect(thirdSend.ok).toBe(true);
     const code3 = extractCodeFromSmsBody(sentRequests[2]!.body);
 
     // Expired code fails after 300s TTL
+    await admin.query(
+      "update weft.sms_codes set expires_at=clock_timestamp()-interval '1 second' where status='active'",
+    );
     expect(
-      await verifySmsCode(ownerScope, {
+      await verifySmsCode(customerScope, {
         purpose: "remote_signature",
         targetRef: "quote:rev-1",
         phone: "+393401112233",
         code: code3,
-        now: new Date(t0.getTime() + 400_000),
       }),
     ).toEqual({ ok: false, reason: "expired" });
 
     // Send 4th code, verify within TTL, then verify replay is refused
-    const fourthSend = await sendSmsCode(ownerScope, {
+    const fourthSend = await sendSmsCode(customerScope, {
       effectKey: "eff-quote-rev1-attempt4",
       templateKey: "sign_code",
       purpose: "remote_signature",
       targetRef: "quote:rev-1",
-      phone: "+393401112233",
-      siteId: siteA,
       contactId,
-      customerRequested: true,
-      now: new Date(t0.getTime() + 25_000),
+      siteId: siteA,
       transport: okTransport,
     });
     expect(fourthSend.ok).toBe(true);
     const code4 = extractCodeFromSmsBody(sentRequests[3]!.body);
     expect(
-      await verifySmsCode(ownerScope, {
+      await verifySmsCode(customerScope, {
         purpose: "remote_signature",
         targetRef: "quote:rev-1",
         phone: "+393401112233",
         code: code4,
-        now: new Date(t0.getTime() + 30_000),
       }),
     ).toMatchObject({ ok: true });
     // Single-use: second verification with same code fails
     expect(
-      await verifySmsCode(ownerScope, {
+      await verifySmsCode(customerScope, {
         purpose: "remote_signature",
         targetRef: "quote:rev-1",
         phone: "+393401112233",
         code: code4,
-        now: new Date(t0.getTime() + 31_000),
       }),
     ).toEqual({ ok: false, reason: "not_found" });
 
@@ -436,22 +426,20 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
       uncertainCalls++;
       return { status: 503, body: "upstream timeout" };
     };
-    const uncertainSend = await sendSmsCode(ownerScope, {
+    const uncertainSend = await sendSmsCode(customerScope, {
       effectKey: "eff-uncertain-1",
       templateKey: "sign_code",
       purpose: "remote_signature",
       targetRef: "quote:rev-uncertain",
-      phone: "+393402223344",
+      contactId: await recipient("+393402223344", siteA),
       siteId: siteA,
-      customerRequested: true,
-      now: new Date(t0.getTime() + 35_000),
       transport: uncertainTransport,
     });
     expect(uncertainSend).toMatchObject({ ok: true, status: "uncertain" });
     expect(uncertainCalls).toBe(1); // Never retried automatically!
 
     const webhookUrl = "https://crm.example.test/api/connectors/sms";
-    const hookNow = Math.floor(t0.getTime() / 1000) + 40;
+    const hookNow = Math.floor(Date.now() / 1000);
     const dlrBody = Buffer.from(
       JSON.stringify({
         webhook_event: "dlr",
@@ -475,9 +463,7 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
       },
       body: dlrBody,
     });
-    expect((await smsWebhook(business, company, badHook, { nowMs: hookNow * 1000 })).status).toBe(
-      403,
-    );
+    expect((await smsWebhook(business, company, badHook)).status).toBe(403);
 
     // Stale timestamp (>30s) -> 403
     const staleSig = signSevenWebhook(
@@ -497,9 +483,7 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
       },
       body: dlrBody,
     });
-    expect((await smsWebhook(business, company, staleHook, { nowMs: hookNow * 1000 })).status).toBe(
-      403,
-    );
+    expect((await smsWebhook(business, company, staleHook)).status).toBe(403);
 
     // Valid signed DELIVERED webhook resolves uncertain -> delivered
     const goodNonce = "noncegood1234567890abcde";
@@ -520,24 +504,40 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
       },
       body: dlrBody,
     });
-    expect((await smsWebhook(business, company, goodHook, { nowMs: hookNow * 1000 })).status).toBe(
-      200,
-    );
+    expect((await smsWebhook(business, company, goodHook)).status).toBe(200);
 
     // Replay same nonce -> 200 idempotent
+    const replayBody = Buffer.from(
+      dlrBody
+        .toString()
+        .replace("eff-uncertain-1", "eff-quote-rev1-attempt1")
+        .replace("seven-uncertain-99", "seven-msg-1"),
+    );
     const replayHook = new Request(webhookUrl, {
       method: "POST",
       headers: {
-        "x-signature": goodSig,
+        "x-signature": signSevenWebhook(
+          webhookSecret,
+          "POST",
+          webhookUrl,
+          replayBody,
+          hookNow,
+          goodNonce,
+        ),
         "x-timestamp": String(hookNow),
         "x-nonce": goodNonce,
       },
-      body: dlrBody,
+      body: replayBody,
     });
-    expect(
-      (await smsWebhook(business, company, replayHook, { nowMs: hookNow * 1000 })).status,
-    ).toBe(200);
+    expect((await smsWebhook(business, company, replayHook)).status).toBe(200);
 
+    expect(
+      (
+        await admin.query("select delivery_status from weft.sms_deliveries where id=$1", [
+          firstSend.deliveryId,
+        ])
+      ).rows[0].delivery_status,
+    ).toBe("queued");
     // Out-of-order TRANSMITTED after DELIVERED -> 200 ignored, stays delivered
     const oooBody = Buffer.from(
       JSON.stringify({
@@ -562,51 +562,50 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
       },
       body: oooBody,
     });
-    expect((await smsWebhook(business, company, oooHook, { nowMs: hookNow * 1000 })).status).toBe(
-      200,
-    );
+    expect((await smsWebhook(business, company, oooHook)).status).toBe(200);
     const resolvedRow = await admin.query(
       "select delivery_status from weft.sms_deliveries where company_id=$1 and effect_key='eff-uncertain-1'",
       [company],
     );
     expect(resolvedRow.rows[0]?.delivery_status).toBe("delivered");
 
-    // M6: Channel opposition blocks service_notice & non-requested code, allows customer-requested code
+    const opposed = await createContact(business, company, staffA, {
+      kind: "person",
+      name: "Test",
+      siteId: siteA,
+      source: "walk_in",
+      phone: "+393405556677",
+    });
+    // M6: Channel opposition blocks both staff and owner notices. Only the private customer flow can request a code.
     expect(await addSmsOpposition(ownerScope, "+39 340 555 6677")).toBe(true);
     expect(
       await sendSmsServiceNotice(ownerScope, {
         effectKey: "eff-opp-notice",
         templateKey: "service_ready",
         targetRef: "appt:1",
-        phone: "+393405556677",
+        contactId: opposed,
         siteId: siteA,
-        now: new Date(t0.getTime() + 45_000),
         transport: okTransport,
       }),
     ).toEqual({ ok: false, error: "channel_opposed" });
     expect(
-      await sendSmsCode(ownerScope, {
+      await sendSmsServiceNotice(staffAScope, {
         effectKey: "eff-opp-unreq",
-        templateKey: "sign_code",
-        purpose: "remote_signature",
+        templateKey: "service_ready",
         targetRef: "quote:opp-1",
-        phone: "+393405556677",
+        contactId: opposed,
         siteId: siteA,
-        customerRequested: false,
-        now: new Date(t0.getTime() + 46_000),
         transport: okTransport,
       }),
     ).toEqual({ ok: false, error: "channel_opposed" });
     expect(
-      await sendSmsCode(ownerScope, {
+      await sendSmsCode(customerScope, {
         effectKey: "eff-opp-req",
         templateKey: "sign_code",
         purpose: "remote_signature",
         targetRef: "quote:opp-2",
-        phone: "+393405556677",
+        contactId: opposed,
         siteId: siteA,
-        customerRequested: true,
-        now: new Date(t0.getTime() + 47_000),
         transport: okTransport,
       }),
     ).toMatchObject({ ok: true, status: "queued" });
@@ -631,45 +630,39 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
       }),
     ).toBe(true);
 
-    // Phone cooldown triggers on +393405556677 (sent at +47s, now +50s < 60s)
+    // The previous delivery is still inside the 60-second cooldown.
     expect(
-      await sendSmsCode(ownerScope, {
+      await sendSmsCode(customerScope, {
         effectKey: "eff-cooldown-hit",
         templateKey: "sign_code",
         purpose: "remote_signature",
         targetRef: "quote:cool",
-        phone: "+393405556677",
+        contactId: opposed,
         siteId: siteA,
-        customerRequested: true,
-        now: new Date(t0.getTime() + 50_000),
         transport: okTransport,
       }),
     ).toEqual({ ok: false, error: "rate_limit_cooldown" });
 
     // One more uncertain send takes remaining 10 cents (50 + 10 = 60), next send hits daily_spend_cap
     expect(
-      await sendSmsCode(ownerScope, {
+      await sendSmsCode(customerScope, {
         effectKey: "eff-cap-fill",
         templateKey: "sign_code",
         purpose: "remote_signature",
         targetRef: "quote:cap1",
-        phone: "+37866112233",
+        contactId: await recipient("+37866112233", siteA),
         siteId: siteA,
-        customerRequested: true,
-        now: new Date(t0.getTime() + 55_000),
         transport: uncertainTransport,
       }),
     ).toMatchObject({ ok: true, status: "uncertain" });
     expect(
-      await sendSmsCode(ownerScope, {
+      await sendSmsCode(customerScope, {
         effectKey: "eff-cap-over",
         templateKey: "sign_code",
         purpose: "remote_signature",
         targetRef: "quote:cap2",
-        phone: "+37866112244",
+        contactId: await recipient("+37866112244", siteA),
         siteId: siteA,
-        customerRequested: true,
-        now: new Date(t0.getTime() + 56_000),
         transport: okTransport,
       }),
     ).toEqual({ ok: false, error: "daily_spend_cap" });
@@ -682,6 +675,54 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
       expect(deliveries.length).toBeGreaterThanOrEqual(4);
       expect(JSON.stringify(deliveries)).not.toContain(code4);
     }
+    const config = {
+      provider: "seven" as const,
+      apiKey: "seven-api-key-123456",
+      webhookSecret,
+      allowedCountries: ["IT", "GB"],
+      dailySpendCapCents: 1000,
+      phoneCooldownSeconds: 0,
+      maxPerPhoneHour: 20,
+      maxPerPhoneDay: 50,
+    };
+    expect(await saveSmsSettings(ownerScope, config)).toBe(true);
+    expect(
+      await withCompany(
+        business,
+        company,
+        async (c) =>
+          (
+            await c.query(
+              "select weft.sms_webhook_apply($1,'badproof123456789012345678901234','missing',null,'sent') as result",
+              [randomBytes(32)],
+            )
+          ).rows[0].result,
+      ),
+    ).toMatchObject({ reason: "unauthorized" });
+    const request = {
+      siteId: siteA,
+      contactId,
+      purpose: "remote_signature",
+      templateKey: "sign_code",
+      targetRef: "quote:erase",
+      transport: okTransport,
+    };
+    expect(await sendSmsCode(customerScope, { ...request, effectKey: "quote:bad" })).toMatchObject({
+      error: "invalid_effect_key",
+    });
+    expect(
+      await sendSmsCode(customerScope, { ...request, templateKey: "service_ready" }),
+    ).toMatchObject({ error: "template_not_approved" });
+    expect(
+      await sendSmsConnectionTest(ownerScope, {
+        siteId: siteA,
+        phone: "+393405556677",
+        cost: 10,
+        transport: okTransport,
+      }),
+    ).toMatchObject({ error: "channel_opposed" });
+    const active = await sendSmsCode(customerScope, request);
+    if (!active.ok) throw Error(active.error);
     const erased = await personRights(business, company, owner, contactId, "erase");
     expect(erased).toMatchObject({ review: false });
     const afterErase = await admin.query(
@@ -689,6 +730,21 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
       [company, contactId],
     );
     expect(afterErase.rows[0]).toEqual({ linked: 0, last4: 0 });
+    expect(
+      (
+        await admin.query("select status,phone_key,target_ref from weft.sms_codes where id=$1", [
+          active.codeId,
+        ])
+      ).rows[0],
+    ).toEqual({ status: "expired", phone_key: null, target_ref: "erased" });
+    expect(
+      (
+        await admin.query(
+          "select phone_key,target_ref,phone_last4 from weft.sms_deliveries where id=$1",
+          [active.deliveryId],
+        )
+      ).rows[0],
+    ).toEqual({ phone_key: null, target_ref: "erased", phone_last4: null });
     // Opposition digest survives erasure
     const oppCount = await admin.query(
       "select count(*)::int as n from weft.sms_oppositions where company_id=$1",
@@ -696,18 +752,127 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
     );
     expect(oppCount.rows[0]?.n).toBe(1);
 
+    const retry = { ...request, contactId: opposed, targetRef: "quote:retry" };
+    let calls = 0;
+    const lost = await sendSmsCode(customerScope, {
+      ...retry,
+      transport: async () => {
+        calls++;
+        throw Error("timeout");
+      },
+    });
+    expect(lost).toMatchObject({ ok: true, status: "uncertain" });
+    expect(calls).toBe(1);
+    const resent = await sendSmsCode(customerScope, retry);
+    expect(resent.ok).toBe(true);
+    expect(
+      (
+        await admin.query(
+          "select status from weft.sms_codes where target_ref='quote:retry' order by created_at",
+        )
+      ).rows,
+    ).toEqual([{ status: "superseded" }, { status: "active" }]);
+    const failedBody = Buffer.from(
+      JSON.stringify({
+        webhook_event: "dlr",
+        data: {
+          msg_id: resent.ok ? resent.providerMessageId : "",
+          status: "FAILED",
+          timestamp: String(hookNow),
+        },
+      }),
+    );
+    const failedNonce = "a1234567890123456789012345678901";
+    expect(
+      (
+        await smsWebhook(
+          business,
+          company,
+          new Request(webhookUrl, {
+            method: "POST",
+            body: failedBody,
+            headers: {
+              "x-signature": signSevenWebhook(
+                webhookSecret,
+                "POST",
+                webhookUrl,
+                failedBody,
+                hookNow,
+                failedNonce,
+              ),
+              "x-timestamp": String(hookNow),
+              "x-nonce": failedNonce,
+            },
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await admin.query("select status from weft.sms_codes where delivery_id=$1", [
+          resent.deliveryId,
+        ])
+      ).rows[0].status,
+    ).toBe("expired");
+    const beforeDisable = await sendSmsCode(customerScope, {
+      ...retry,
+      targetRef: "quote:disable",
+    });
+    expect(beforeDisable.ok).toBe(true);
+    let echoed = "";
+    const rejected = await sendSmsCode(customerScope, {
+      ...retry,
+      targetRef: "quote:echo",
+      transport: async (req) => {
+        echoed = extractCodeFromSmsBody(req.body);
+        return {
+          status: 200,
+          body: JSON.stringify({
+            success: "100",
+            messages: [{ success: false, error: JSON.parse(req.body).text }],
+          }),
+        };
+      },
+    });
+    expect(rejected.ok).toBe(false);
+    expect(echoed.length).toBe(6);
+    expect(JSON.stringify(rejected).includes(echoed)).toBe(false);
+    expect(
+      (
+        await admin.query("select error_code from weft.sms_deliveries where id=$1", [
+          rejected.deliveryId,
+        ])
+      ).rows[0].error_code.includes(echoed),
+    ).toBe(false);
+    expect(
+      (
+        await admin.query(
+          "select count(*)::int n from pg_proc where pronamespace='weft'::regnamespace and proname like 'sms_%' and has_function_privilege('weft_business',oid,'execute') and (proname in ('sms_code_verify','sms_customer_start','sms_reserve','sms_recipient','sms_finish') or pg_get_function_arguments(oid) like '%timestamp%')",
+        )
+      ).rows[0].n,
+    ).toBe(0);
+    expect((await smsView(staffAScope))?.deliveries).toEqual([]);
+    await changePlugin(business, company, owner, "disable", SMS_ID);
+    await changePlugin(business, company, owner, "enable", SMS_ID);
+    expect((await smsView(ownerScope))?.configured).toBe(false);
+    expect(
+      (
+        await admin.query("select status from weft.sms_codes where delivery_id=$1", [
+          beforeDisable.deliveryId,
+        ])
+      ).rows[0].status,
+    ).toBe("expired");
+    await saveSmsSettings(ownerScope, config);
     // M1: Disconnect clears settings; disabling plugin blocks sends
     expect(await disconnectSms(ownerScope)).toBe(true);
     expect(
-      await sendSmsCode(ownerScope, {
+      await sendSmsCode(customerScope, {
         effectKey: "eff-after-disconnect",
         templateKey: "sign_code",
         purpose: "remote_signature",
         targetRef: "quote:disc",
-        phone: "+393401112233",
+        contactId: await recipient("+393408885555", siteA),
         siteId: siteA,
-        customerRequested: true,
-        now: new Date(t0.getTime() + 60_000),
         transport: okTransport,
       }),
     ).toEqual({ ok: false, error: "not_configured" });
@@ -716,21 +881,20 @@ it("enforces SMS verification code security, oppositions, limits, spend cap, sig
       "disabled",
     );
     expect(
-      await sendSmsCode(ownerScope, {
+      await sendSmsCode(customerScope, {
         effectKey: "eff-after-disable",
         templateKey: "sign_code",
         purpose: "remote_signature",
         targetRef: "quote:dis",
-        phone: "+393401112233",
+        contactId: await recipient("+393408885555", siteA),
         siteId: siteA,
-        customerRequested: true,
-        now: new Date(t0.getTime() + 65_000),
         transport: okTransport,
       }),
     ).toEqual({ ok: false, error: "plugin_disabled" });
   } finally {
     if (prevVault === undefined) delete process.env.WEFT_VAULT_KEY;
     else process.env.WEFT_VAULT_KEY = prevVault;
+    await customer.end();
     await database.drop();
   }
 });
@@ -744,6 +908,8 @@ it("enforces per-phone, per-actor, per-site, and per-company SMS rate limits ind
   const runtime = database.pool(RUNTIME_ROLE);
   const business = database.pool(BUSINESS_ROLE);
   const company = randomUUID();
+  const customer = new pg.Pool({ connectionString: database.adminUrl });
+  const customerScope = { companyId: company, customer };
   const actor = async (id: string): Promise<WebActor> => ({
     kind: "user",
     id,
@@ -787,9 +953,9 @@ it("enforces per-phone, per-actor, per-site, and per-company SMS rate limits ind
 
     await installOfficialPlugin(business, company, owner, SMS_ID);
     await saveSmsTemplate(ownerScope, {
-      key: "sign_code",
-      kind: "verification_code",
-      body: "Code {{code}}.",
+      key: "service_ready",
+      kind: "service_notice",
+      body: "Service ready.",
     });
 
     let seq = 0;
@@ -805,8 +971,149 @@ it("enforces per-phone, per-actor, per-site, and per-company SMS rate limits ind
       };
     };
 
-    const t0 = new Date("2026-12-22T12:00:00.000Z");
-
+    const local = await createContact(business, company, staff, {
+      kind: "person",
+      name: "Test",
+      siteId: siteA,
+      source: "walk_in",
+      phone: "+393401000001",
+    });
+    const otherSite = await createContact(business, company, staff, {
+      kind: "person",
+      name: "Test",
+      siteId: siteB,
+      source: "walk_in",
+      phone: "+393401000003",
+    });
+    const admin = await database.connect("admin");
+    const config = {
+      provider: "seven" as const,
+      apiKey: "seven-api-key-limits",
+      webhookSecret: "seven-webhook-secret-limits",
+      allowedCountries: ["IT", "GB"],
+      dailySpendCapCents: 1000,
+      phoneCooldownSeconds: 0,
+      maxPerPhoneHour: 20,
+      maxPerPhoneDay: 50,
+    };
+    await saveSmsSettings(ownerScope, config);
+    const probe = { siteId: siteA, cost: 10, phone: "+447700900123", transport: okTransport };
+    expect(await sendSmsConnectionTest(staffScope, probe)).toMatchObject({
+      error: "recent_owner_required",
+    });
+    for (const phone of [
+      "+18765550100",
+      "+39 (0)612345678",
+      "+44 (0)7700 900123",
+      "+4407700900123",
+    ])
+      expect(await sendSmsConnectionTest(ownerScope, { ...probe, phone })).toMatchObject({
+        error: "invalid_phone",
+      });
+    expect(await sendSmsConnectionTest(ownerScope, { ...probe, cost: 9 })).toMatchObject({
+      error: "cost_changed",
+    });
+    await saveSmsSettings(ownerScope, { ...config, phoneCooldownSeconds: 30 });
+    let testText = "";
+    expect(
+      (
+        await sendSmsConnectionTest(ownerScope, {
+          ...probe,
+          transport: async (req) => {
+            testText = JSON.parse(req.body).text;
+            return okTransport(req);
+          },
+        })
+      ).ok,
+    ).toBe(true);
+    expect(testText).toBe("Weft SMS connection test. No action required.");
+    expect(
+      await sendSmsConnectionTest(ownerScope, { ...probe, phone: "0044 7700-900123" }),
+    ).toMatchObject({ error: "rate_limit_cooldown" });
+    await saveSmsSettings(ownerScope, config);
+    for (let i = 0; i < 2; i++)
+      expect((await sendSmsConnectionTest(ownerScope, probe)).ok).toBe(true);
+    expect(await sendSmsConnectionTest(ownerScope, probe)).toMatchObject({ error: "test_limit" });
+    const audit = JSON.stringify((await admin.query("select * from weft.audit_content")).rows);
+    expect(audit).toContain("****0123");
+    expect(audit).not.toContain(probe.phone);
+    const yesterday = () =>
+      admin.query("update weft.sms_deliveries set created_at=clock_timestamp()-interval '2 days'");
+    await yesterday();
+    await withCompany(customer, company, (c) => c.query("select weft.sweep_audit_retention()"));
+    expect(
+      (await admin.query("select count(phone_key)::int n from weft.sms_deliveries")).rows[0].n,
+    ).toBe(0);
+    const notice = {
+      siteId: siteA,
+      contactId: local,
+      templateKey: "service_ready",
+      targetRef: "service",
+      transport: okTransport,
+    };
+    await saveSmsSettings(ownerScope, { ...config, maxPerActorDay: 1 });
+    expect((await sendSmsServiceNotice(ownerScope, notice)).ok).toBe(true);
+    expect(await sendSmsServiceNotice(ownerScope, notice)).toMatchObject({ error: "actor_day" });
+    await saveSmsTemplate(ownerScope, {
+      key: "sign_code",
+      kind: "verification_code",
+      body: "Code {{code}}.",
+    });
+    const code = { ...notice, purpose: "remote_signature", templateKey: "sign_code" };
+    expect((await sendSmsCode(customerScope, code)).ok).toBe(true);
+    await saveSmsSettings(ownerScope, { ...config, maxPerPhoneDay: 2 });
+    expect(await sendSmsServiceNotice(ownerScope, notice)).toMatchObject({ error: "phone_day" });
+    await saveSmsSettings(ownerScope, {
+      ...config,
+      dailySpendCapCents: 20,
+      codeReservePercent: 75,
+    });
+    expect(await sendSmsServiceNotice(ownerScope, notice)).toMatchObject({ error: "code_reserve" });
+    expect((await sendSmsCode(customerScope, code)).ok).toBe(true);
+    await yesterday();
+    await saveSmsSettings(ownerScope, { ...config, dailySpendCapCents: 30 });
+    // Widen the race at the insert boundary so a missing reservation lock is observable.
+    await admin.query(
+      "create function delay_sms() returns trigger language plpgsql as $$ begin perform pg_sleep(0.06); return new; end $$; create trigger delay_sms before insert on weft.sms_deliveries for each row execute function delay_sms()",
+    );
+    const race = await Promise.all(
+      Array.from({ length: 10 }, (_, i) =>
+        sendSmsCode(customerScope, {
+          ...code,
+          targetRef: "race" + i,
+          transport: async () => ({ status: 503, body: "" }),
+        }),
+      ),
+    );
+    await admin.query("drop trigger delay_sms on weft.sms_deliveries; drop function delay_sms()");
+    expect(race.filter((r) => r.ok)).toHaveLength(3);
+    expect(race.filter((r) => !r.ok && r.error === "daily_spend_cap")).toHaveLength(7);
+    await yesterday();
+    await saveSmsSettings(ownerScope, config);
+    let closedByOther = true;
+    const pending = await sendSmsServiceNotice(ownerScope, {
+      ...notice,
+      transport: async (req) => {
+        const row = (
+          await admin.query("select id from weft.sms_deliveries where delivery_status='pending'")
+        ).rows[0];
+        const other = await asViewer(business, company, staff, (c) =>
+          c.query("select weft.sms_send_finish($1,'rejected',null,0,1,null) as ok", [row.id]),
+        );
+        closedByOther = other.rows[0].ok;
+        return okTransport(req);
+      },
+    });
+    expect(closedByOther).toBe(false);
+    expect(pending).toMatchObject({ ok: true, status: "queued" });
+    await admin.query(
+      "update weft.sms_deliveries set delivery_status='pending',created_at=clock_timestamp()-interval '10 minutes' where id=$1",
+      [pending.deliveryId],
+    );
+    expect(
+      (await smsView(ownerScope))?.deliveries.find((d) => d.id === pending.deliveryId)?.status,
+    ).toBe("uncertain");
+    await yesterday();
     // 1. Per-phone limit = 1
     await saveSmsSettings(ownerScope, {
       provider: "seven",
@@ -822,28 +1129,22 @@ it("enforces per-phone, per-actor, per-site, and per-company SMS rate limits ind
       phoneCooldownSeconds: 0,
     });
     expect(
-      await sendSmsCode(ownerScope, {
+      await sendSmsServiceNotice(ownerScope, {
         effectKey: "lim-phone-1",
-        templateKey: "sign_code",
-        purpose: "remote_signature",
+        templateKey: "service_ready",
         targetRef: "q:1",
-        phone: "+393401000001",
+        contactId: local,
         siteId: siteA,
-        customerRequested: true,
-        now: t0,
         transport: okTransport,
       }),
     ).toMatchObject({ ok: true });
     expect(
-      await sendSmsCode(ownerScope, {
+      await sendSmsServiceNotice(ownerScope, {
         effectKey: "lim-phone-2",
-        templateKey: "sign_code",
-        purpose: "remote_signature",
+        templateKey: "service_ready",
         targetRef: "q:2",
-        phone: "+393401000001",
+        contactId: local,
         siteId: siteA,
-        customerRequested: true,
-        now: t0,
         transport: okTransport,
       }),
     ).toEqual({ ok: false, error: "rate_limit_phone" });
@@ -863,15 +1164,12 @@ it("enforces per-phone, per-actor, per-site, and per-company SMS rate limits ind
       phoneCooldownSeconds: 0,
     });
     expect(
-      await sendSmsCode(ownerScope, {
+      await sendSmsServiceNotice(ownerScope, {
         effectKey: "lim-actor-2",
-        templateKey: "sign_code",
-        purpose: "remote_signature",
+        templateKey: "service_ready",
         targetRef: "q:3",
-        phone: "+393401000002",
+        contactId: local,
         siteId: siteA,
-        customerRequested: true,
-        now: t0,
         transport: okTransport,
       }),
     ).toEqual({ ok: false, error: "rate_limit_actor" });
@@ -891,28 +1189,22 @@ it("enforces per-phone, per-actor, per-site, and per-company SMS rate limits ind
       phoneCooldownSeconds: 0,
     });
     expect(
-      await sendSmsCode(staffScope, {
+      await sendSmsServiceNotice(staffScope, {
         effectKey: "lim-site-a",
-        templateKey: "sign_code",
-        purpose: "remote_signature",
+        templateKey: "service_ready",
         targetRef: "q:4",
-        phone: "+393401000003",
+        contactId: local,
         siteId: siteA,
-        customerRequested: true,
-        now: t0,
         transport: okTransport,
       }),
     ).toEqual({ ok: false, error: "rate_limit_site" });
     expect(
-      await sendSmsCode(staffScope, {
+      await sendSmsServiceNotice(staffScope, {
         effectKey: "lim-site-b",
-        templateKey: "sign_code",
-        purpose: "remote_signature",
+        templateKey: "service_ready",
         targetRef: "q:5",
-        phone: "+393401000003",
+        contactId: otherSite,
         siteId: siteB,
-        customerRequested: true,
-        now: t0,
         transport: okTransport,
       }),
     ).toMatchObject({ ok: true });
@@ -932,21 +1224,26 @@ it("enforces per-phone, per-actor, per-site, and per-company SMS rate limits ind
       phoneCooldownSeconds: 0,
     });
     expect(
-      await sendSmsCode(staffScope, {
+      await sendSmsServiceNotice(staffScope, {
         effectKey: "lim-company-3",
-        templateKey: "sign_code",
-        purpose: "remote_signature",
+        templateKey: "service_ready",
         targetRef: "q:6",
-        phone: "+393401000004",
+        contactId: otherSite,
         siteId: siteB,
-        customerRequested: true,
-        now: t0,
         transport: okTransport,
       }),
     ).toEqual({ ok: false, error: "rate_limit_company" });
+    await admin.query(
+      "update weft_auth.sessions set created_at=clock_timestamp()-interval '1 hour' where user_id=$1",
+      [owner.id],
+    );
+    expect(await sendSmsConnectionTest(ownerScope, probe)).toMatchObject({
+      error: "recent_owner_required",
+    });
   } finally {
     if (prevVault === undefined) delete process.env.WEFT_VAULT_KEY;
     else process.env.WEFT_VAULT_KEY = prevVault;
+    await customer.end();
     await database.drop();
   }
 });

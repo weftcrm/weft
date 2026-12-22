@@ -8,13 +8,12 @@ export type SmsTemplateKind = "verification_code" | "service_notice";
 export type SmsDeliveryStatus =
   "pending" | "uncertain" | "queued" | "sent" | "delivered" | "failed";
 
-export interface NormalizedPhone {
-  e164: string;
-  country: string;
-  callingCode: string;
-  last4: string;
-}
-
+export {
+  KNOWN_COUNTRIES,
+  type NormalizedPhone,
+  normalizeAllowedCountries,
+  normalizeSmsPhone,
+} from "./phone.ts";
 export interface SmsSendRequest {
   to: string;
   text: string;
@@ -53,7 +52,6 @@ export interface SmsWebhookVerifyInput {
   rawBody: Buffer;
   headers: Record<string, string | null | undefined>;
   secret: Buffer;
-  nowMs?: number | undefined;
 }
 
 export interface SmsWebhookVerifyResult {
@@ -79,87 +77,8 @@ export interface SmsProvider {
   readonly webhookWindowSeconds: number;
   buildRequest(input: SmsSendRequest, apiKey: string): SmsPreparedHttpRequest;
   parseSendResponse(status: number, rawBody: string): SmsSendParseResult;
-  verifyWebhook(input: SmsWebhookVerifyInput): SmsWebhookVerifyResult;
+  verifyWebhookSignature(input: SmsWebhookVerifyInput): SmsWebhookVerifyResult;
   parseWebhook(rawBody: Buffer): SmsDeliveryReport | null;
-}
-
-// Prefix-to-ISO-3166-1 alpha-2 table sorted longest prefix first so 3-digit
-// codes (e.g. +378 San Marino) match before 2-digit codes (e.g. +39 Italy).
-const CALLING_PREFIXES: readonly (readonly [string, string])[] = [
-  ["378", "SM"],
-  ["376", "AD"],
-  ["377", "MC"],
-  ["351", "PT"],
-  ["352", "LU"],
-  ["353", "IE"],
-  ["356", "MT"],
-  ["357", "CY"],
-  ["358", "FI"],
-  ["359", "BG"],
-  ["370", "LT"],
-  ["371", "LV"],
-  ["372", "EE"],
-  ["385", "HR"],
-  ["386", "SI"],
-  ["420", "CZ"],
-  ["421", "SK"],
-  ["423", "LI"],
-  ["30", "GR"],
-  ["31", "NL"],
-  ["32", "BE"],
-  ["33", "FR"],
-  ["34", "ES"],
-  ["36", "HU"],
-  ["39", "IT"],
-  ["40", "RO"],
-  ["41", "CH"],
-  ["43", "AT"],
-  ["44", "GB"],
-  ["45", "DK"],
-  ["46", "SE"],
-  ["47", "NO"],
-  ["48", "PL"],
-  ["49", "DE"],
-  ["1", "US"],
-];
-
-export const KNOWN_COUNTRIES: ReadonlySet<string> = new Set(CALLING_PREFIXES.map(([, iso]) => iso));
-
-/**
- * Strictly normalize a phone number to E.164 (+<digits>, 7..15 digits)
- * and identify its country code. Refuses malformed or unmapped numbers.
- */
-export function normalizeSmsPhone(raw: unknown): NormalizedPhone | null {
-  if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 32) return null;
-  if (!/^[+0-9\s().-]+$/.test(trimmed)) return null;
-  let compact = trimmed.replace(/[\s().-]/g, "");
-  if (compact.startsWith("00")) compact = "+" + compact.slice(2);
-  if (!/^\+[1-9][0-9]{6,14}$/.test(compact)) return null;
-  const digits = compact.slice(1);
-  for (const [prefix, country] of CALLING_PREFIXES) {
-    if (digits.startsWith(prefix) && digits.length >= prefix.length + 4) {
-      return {
-        e164: compact,
-        country,
-        callingCode: prefix,
-        last4: digits.slice(-4),
-      };
-    }
-  }
-  return null;
-}
-
-export function normalizeAllowedCountries(raw: readonly string[]): string[] | null {
-  const out = new Set<string>();
-  for (const item of raw) {
-    const code = item.trim().toUpperCase();
-    if (!code) continue;
-    if (!KNOWN_COUNTRIES.has(code)) return null;
-    out.add(code);
-  }
-  return [...out].sort();
 }
 
 export function validateSenderId(raw: string | null | undefined): string | null | undefined {
@@ -280,8 +199,8 @@ const SEVEN_DLR_STATUS: Record<string, Exclude<SmsDeliveryStatus, "pending" | "u
 // seven.io adapter (seven communications GmbH & Co. KG, Kiel, Germany).
 // Verified against official documentation on 2026-12-22:
 // - SMS API: https://docs.seven.io/en/rest-api/endpoints/sms
-// - Webhooks & HMAC-SHA256 signing: https://docs.seven.io/en/rest-api/endpoints/hooks
-// - EU-only German servers / GDPR: https://www.seven.io/en/company/data-protection/
+// - Webhooks & HMAC-SHA256 signing: https://docs.seven.io/en/rest-api/webhooks and https://docs.seven.io/en/rest-api/signing
+// - EU-only German servers / GDPR: https://www.seven.io/en/company/gdpr/ and https://www.seven.io/en/company/imprint/
 export const sevenSmsProvider: SmsProvider = {
   id: "seven",
   origin: "https://gateway.seven.io",
@@ -381,7 +300,7 @@ export const sevenSmsProvider: SmsProvider = {
     return { outcome: "uncertain", errorCode: "ambiguous_response" };
   },
 
-  verifyWebhook({ method, url, rawBody, headers, secret, nowMs = Date.now() }) {
+  verifyWebhookSignature({ method, url, rawBody, headers, secret }) {
     if (!secret.length) return { ok: false, reason: "missing_secret" };
     const signature = headerValue(headers, "x-signature");
     const timestampRaw = headerValue(headers, "x-timestamp");
@@ -396,9 +315,6 @@ export const sevenSmsProvider: SmsProvider = {
       return { ok: false, reason: "invalid_nonce" };
     }
     const timestamp = Number(timestampRaw);
-    if (Math.abs(nowMs / 1000 - timestamp) > this.webhookWindowSeconds) {
-      return { ok: false, reason: "timestamp_expired" };
-    }
     const bodyMd5 = createHash("md5").update(rawBody).digest("hex");
     const accountId = headerValue(headers, "x-account-id");
     const parts = [timestampRaw, nonce, method.toUpperCase(), url, bodyMd5];

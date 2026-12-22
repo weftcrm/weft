@@ -96,7 +96,7 @@ describe("SMS provider contract and seven.io EU adapter (S90)", () => {
     const nonce = "a1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6";
     const sig = signSeven(secret, "POST", url, body, nowSec, nonce);
 
-    const ok = sevenSmsProvider.verifyWebhook({
+    const ok = sevenSmsProvider.verifyWebhookSignature({
       method: "POST",
       url,
       rawBody: body,
@@ -106,25 +106,23 @@ describe("SMS provider contract and seven.io EU adapter (S90)", () => {
         "x-nonce": nonce,
       },
       secret,
-      nowMs: (nowSec + 5) * 1000,
     });
     expect(ok).toEqual({ ok: true, nonce, timestamp: nowSec });
 
-    const stale = sevenSmsProvider.verifyWebhook({
+    const malformed = sevenSmsProvider.verifyWebhookSignature({
       method: "POST",
       url,
       rawBody: body,
       headers: {
         "x-signature": sig,
-        "x-timestamp": String(nowSec),
+        "x-timestamp": "bad",
         "x-nonce": nonce,
       },
       secret,
-      nowMs: (nowSec + 60) * 1000,
     });
-    expect(stale.ok).toBe(false);
+    expect(malformed.ok).toBe(false);
 
-    const tampered = sevenSmsProvider.verifyWebhook({
+    const tampered = sevenSmsProvider.verifyWebhookSignature({
       method: "POST",
       url,
       rawBody: Buffer.from(body.toString() + " "),
@@ -134,7 +132,6 @@ describe("SMS provider contract and seven.io EU adapter (S90)", () => {
         "x-nonce": nonce,
       },
       secret,
-      nowMs: (nowSec + 5) * 1000,
     });
     expect(tampered.ok).toBe(false);
 
@@ -193,6 +190,15 @@ describe("SMS provider contract and seven.io EU adapter (S90)", () => {
       callingCode: "378",
       last4: "3456",
     });
+    for (const raw of [
+      "+18765550100",
+      "+18095550100",
+      "+14155550100",
+      "+44 (0)7700 900123",
+      "+4407700900123",
+    ])
+      expect(normalizeSmsPhone(raw)).toBeNull();
+    expect(normalizeSmsPhone("0044 7700-900123")).toEqual(normalizeSmsPhone("+447700900123"));
     expect(normalizeSmsPhone("3401234567")).toBeNull();
     expect(normalizeSmsPhone("+999123456")).toBeNull();
     expect(normalizeAllowedCountries(["it", "SM", "de"])).toEqual(["DE", "IT", "SM"]);

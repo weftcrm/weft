@@ -3,6 +3,10 @@
 -- owner-approved fixed templates, channel oppositions, rate limits, daily spend cap,
 -- and signed delivery status webhooks.
 
+insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,keep_days,
+ grant_resource,grant_operation,grant_fields,changes_team)
+values ('core.sms.test',1,'user','{}',365,'user','read','{name}',false);
+
 create table weft.sms_settings (
   company_id uuid primary key references weft.companies,
   id uuid not null default gen_random_uuid(),
@@ -16,6 +20,9 @@ create table weft.sms_settings (
   daily_spend_cap_cents integer not null default 0 check (daily_spend_cap_cents between 0 and 1000000),
   estimated_cost_cents integer not null default 10 check (estimated_cost_cents between 1 and 1000),
   max_per_actor_hour integer not null default 20 check (max_per_actor_hour between 1 and 200),
+  max_per_actor_day integer not null default 10 check (max_per_actor_day between 1 and 500),
+  max_per_phone_day integer not null default 6 check (max_per_phone_day between 1 and 50),
+  code_reserve_percent integer not null default 50 check (code_reserve_percent between 1 and 100),
   max_per_phone_hour integer not null default 3 check (max_per_phone_hour between 1 and 20),
   max_per_site_hour integer not null default 50 check (max_per_site_hour between 1 and 500),
   max_per_company_hour integer not null default 100 check (max_per_company_hour between 1 and 1000),
@@ -60,7 +67,7 @@ create table weft.sms_oppositions (
 create table weft.sms_deliveries (
   company_id uuid not null references weft.companies,
   id uuid not null default gen_random_uuid(),
-  effect_key text not null check (effect_key ~ '^[a-zA-Z0-9._:-]{8,64}$'),
+  effect_key text not null check (effect_key ~ '^[a-zA-Z0-9._@-]{8,64}$'),
   provider text not null check (provider in ('seven')),
   provider_message_id text,
   template_key text not null,
@@ -69,8 +76,9 @@ create table weft.sms_deliveries (
   target_ref text not null check (char_length(target_ref) between 1 and 128),
   contact_id uuid,
   site_id uuid not null,
-  actor_id uuid not null,
-  phone_key bytea not null check (octet_length(phone_key) = 32),
+  actor_id uuid,
+  connection_test boolean not null default false,
+  phone_key bytea check (octet_length(phone_key) = 32),
   phone_country text not null check (phone_country ~ '^[A-Z]{2}$'),
   phone_last4 text check (phone_last4 is null or phone_last4 ~ '^[0-9]{4}$'),
   customer_requested boolean not null default false,
@@ -107,7 +115,7 @@ create table weft.sms_codes (
   delivery_id uuid not null,
   purpose text not null check (purpose in ('remote_signature')),
   target_ref text not null check (char_length(target_ref) between 1 and 128),
-  phone_key bytea not null check (octet_length(phone_key) = 32),
+  phone_key bytea check (octet_length(phone_key) = 32),
   code_digest bytea not null check (octet_length(code_digest) = 32),
   status text not null default 'active' check (
     status in ('active', 'verified', 'expired', 'locked', 'superseded')
@@ -202,6 +210,9 @@ create function weft.sms_settings_save(
   p_max_per_company_hour integer,
   p_phone_cooldown_seconds integer,
   p_code_ttl_seconds integer,
+  p_max_per_actor_day integer,
+  p_max_per_phone_day integer,
+  p_code_reserve_percent integer,
   p_max_code_attempts integer
 ) returns boolean language plpgsql security definer set search_path='' as $$
 declare
@@ -215,12 +226,12 @@ begin
     company_id, provider, sender_id, sealed_api_key, sealed_webhook_secret, webhook_proof, key_id,
     allowed_countries, daily_spend_cap_cents, estimated_cost_cents,
     max_per_actor_hour, max_per_phone_hour, max_per_site_hour, max_per_company_hour,
-    phone_cooldown_seconds, code_ttl_seconds, max_code_attempts, updated_at
+    phone_cooldown_seconds, code_ttl_seconds, max_per_actor_day, max_per_phone_day, code_reserve_percent, max_code_attempts, updated_at
   ) values (
     t, p_provider, p_sender_id, p_sealed_api_key, p_sealed_webhook_secret, p_webhook_proof, p_key_id,
     coalesce(p_allowed_countries, '{}'), p_daily_spend_cap_cents, p_estimated_cost_cents,
     p_max_per_actor_hour, p_max_per_phone_hour, p_max_per_site_hour, p_max_per_company_hour,
-    p_phone_cooldown_seconds, p_code_ttl_seconds, p_max_code_attempts, now()
+    p_phone_cooldown_seconds, p_code_ttl_seconds, p_max_per_actor_day, p_max_per_phone_day, p_code_reserve_percent, p_max_code_attempts, now()
   )
   on conflict (company_id) do update set
     provider = excluded.provider,
@@ -238,6 +249,9 @@ begin
     max_per_company_hour = excluded.max_per_company_hour,
     phone_cooldown_seconds = excluded.phone_cooldown_seconds,
     code_ttl_seconds = excluded.code_ttl_seconds,
+    max_per_actor_day = excluded.max_per_actor_day,
+    max_per_phone_day = excluded.max_per_phone_day,
+    code_reserve_percent = excluded.code_reserve_percent,
     max_code_attempts = excluded.max_code_attempts,
     updated_at = now();
   return true;
@@ -296,7 +310,25 @@ begin
   return true;
 end $$;
 
-create function weft.sms_send_start(
+-- Lock both records through reservation. Refuse ambiguous multi-number contacts.
+create function weft.sms_recipient(cid uuid, site uuid, viewer uuid) returns text
+language sql set search_path='' as $$
+  select (select ch.value from weft.contacts c join weft.contact_channels ch
+    on ch.company_id=c.company_id and ch.contact_id=c.id and ch.kind='phone'
+    where c.company_id=weft.require_company() and c.id=cid and c.site_id=site
+      and c.erased_at is null and c.merged_into is null
+      and (viewer is null or (site=any(weft.person_sites(viewer))
+        and array['phone'] <@ weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee)))
+    and not exists (select from weft.contact_channels other where other.company_id=c.company_id
+      and other.contact_id=c.id and other.kind='phone' and other.id<>ch.id)
+    for share of c,ch)
+$$;
+create function weft.sms_contact_phone(cid uuid, site uuid) returns text
+language sql security definer set search_path='' as $$
+  select weft.sms_recipient(cid,site,weft.require_web_credential())
+$$;
+
+create function weft.sms_reserve(
   p_effect_key text,
   p_template_key text,
   p_kind text,
@@ -307,19 +339,21 @@ create function weft.sms_send_start(
   p_phone_key bytea,
   p_phone_country text,
   p_phone_last4 text,
-  p_customer_requested boolean,
-  p_code_digest bytea,
-  p_now timestamptz default now()
+  viewer uuid,
+  test_cost integer,
+  p_code_digest bytea
 ) returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   t uuid := weft.require_company();
-  viewer uuid := weft.require_web_credential();
+
   cfg weft.sms_settings;
   tpl weft.sms_templates;
   existing weft.sms_deliveries;
   spent_today integer;
-  day_start timestamptz := date_trunc('day', p_now at time zone 'UTC') at time zone 'UTC';
-  window_start timestamptz := p_now - interval '1 hour';
+  moment timestamptz;
+  day_start timestamptz;
+  window_start timestamptz;
+  fact uuid := gen_random_uuid();
   actor_count integer;
   phone_count integer;
   site_count integer;
@@ -330,24 +364,11 @@ begin
   if not weft.sms_enabled() then
     return jsonb_build_object('ok', false, 'error', 'plugin_disabled');
   end if;
-  if not exists (select from weft_auth.users u where u.id = viewer and u.deactivated_at is null) then
-    return jsonb_build_object('ok', false, 'error', 'actor_inactive');
-  end if;
-  if not (p_site_id = any(weft.person_sites(viewer))) then
+  if viewer is not null and not coalesce(p_site_id = any(weft.person_sites(viewer)), false) then
     return jsonb_build_object('ok', false, 'error', 'site_denied');
   end if;
-  if p_contact_id is not null then
-    if not exists (
-      select from weft.contacts c
-      where c.company_id = t
-        and c.id = p_contact_id
-        and c.site_id = p_site_id
-        and c.erased_at is null
-        and c.merged_into is null
-        and array['phone'] <@ weft.visible_fields(viewer, 'contact', c.id, array[c.site_id], c.assignee)
-    ) then
-      return jsonb_build_object('ok', false, 'error', 'contact_denied');
-    end if;
+  if test_cost is null and weft.sms_recipient(p_contact_id,p_site_id,viewer) is null then
+    return jsonb_build_object('ok', false, 'error', 'contact_denied');
   end if;
 
   -- Serialize all spend cap and rate limit checks per company.
@@ -355,6 +376,10 @@ begin
   if not found then
     return jsonb_build_object('ok', false, 'error', 'not_configured');
   end if;
+
+  moment := clock_timestamp();
+  day_start := date_trunc('day', moment, (select time_zone from weft.companies where id=t));
+  window_start := moment - interval '1 hour';
 
   -- Deduplicate by effect_key before any spend or side effect.
   select * into existing from weft.sms_deliveries where company_id = t and effect_key = p_effect_key;
@@ -368,22 +393,40 @@ begin
   end if;
 
   -- Country allowlist (owner-configured, fail-closed).
-  if not (p_phone_country = any(cfg.allowed_countries)) then
+  if p_phone_key is null or p_phone_last4 is null or not coalesce(p_phone_country = any(cfg.allowed_countries),false) then
     return jsonb_build_object('ok', false, 'error', 'country_not_allowed');
   end if;
 
-  -- Owner-approved fixed service template only.
-  select * into tpl from weft.sms_templates
-  where company_id = t and template_key = p_template_key and active = true and kind = p_kind;
-  if not found then
-    return jsonb_build_object('ok', false, 'error', 'template_not_approved');
+  if test_cost is not null then
+    if test_cost <> cfg.estimated_cost_cents then
+      return jsonb_build_object('ok', false, 'error', 'cost_changed');
+    end if;
+    if (select count(*) from weft.sms_deliveries where company_id=t and connection_test and created_at >= day_start) >= 3 then
+      return jsonb_build_object('ok', false, 'error', 'test_limit');
+    end if;
+    tpl.body := 'Weft SMS connection test. No action required.';
+  else
+    -- Owner-approved fixed service template only.
+    select * into tpl from weft.sms_templates
+    where company_id = t and template_key = p_template_key and active = true and kind = p_kind;
+    if not found then
+      return jsonb_build_object('ok', false, 'error', 'template_not_approved');
+    end if;
+
   end if;
 
   -- Channel oppositions apply to all SMS except a verification code just requested by the customer.
   if exists (select from weft.sms_oppositions where company_id = t and phone_key = p_phone_key) then
-    if not (p_kind = 'verification_code' and p_customer_requested = true) then
+    if not (p_kind = 'verification_code' and viewer is null) then
       return jsonb_build_object('ok', false, 'error', 'channel_opposed');
     end if;
+  end if;
+
+  if (select count(*) from weft.sms_deliveries where company_id=t and actor_id=viewer and created_at >= day_start) >= cfg.max_per_actor_day then
+    return jsonb_build_object('ok', false, 'error', 'actor_day');
+  end if;
+  if (select count(*) from weft.sms_deliveries where company_id=t and phone_key=p_phone_key and created_at >= day_start) >= cfg.max_per_phone_day then
+    return jsonb_build_object('ok', false, 'error', 'phone_day');
   end if;
 
   -- Rate limits: per actor, per phone (plus cooldown), per site, per company.
@@ -405,7 +448,7 @@ begin
     select from weft.sms_deliveries
     where company_id = t
       and phone_key = p_phone_key
-      and created_at > p_now - make_interval(secs => cfg.phone_cooldown_seconds)
+      and created_at > moment - make_interval(secs => cfg.phone_cooldown_seconds)
   ) then
     return jsonb_build_object('ok', false, 'error', 'rate_limit_cooldown');
   end if;
@@ -433,6 +476,12 @@ begin
     return jsonb_build_object('ok', false, 'error', 'daily_spend_cap');
   end if;
 
+  if viewer is not null and (select coalesce(sum(coalesce(actual_cost_cents,reserved_cost_cents)),0)
+      from weft.sms_deliveries where company_id=t and not customer_requested and created_at >= day_start)
+      + cfg.estimated_cost_cents > cfg.daily_spend_cap_cents * (100 - cfg.code_reserve_percent) / 100 then
+    return jsonb_build_object('ok', false, 'error', 'code_reserve');
+  end if;
+
   if p_kind = 'verification_code' then
     if p_code_digest is null or octet_length(p_code_digest) <> 32 or p_purpose <> 'remote_signature' then
       return jsonb_build_object('ok', false, 'error', 'invalid_code_request');
@@ -446,13 +495,19 @@ begin
   insert into weft.sms_deliveries (
     company_id, effect_key, provider, template_key, kind, purpose, target_ref,
     contact_id, site_id, actor_id, phone_key, phone_country, phone_last4,
-    customer_requested, delivery_status, reserved_cost_cents, created_at
+    customer_requested, connection_test, delivery_status, reserved_cost_cents, created_at
   ) values (
     t, p_effect_key, cfg.provider, p_template_key, p_kind, p_purpose, p_target_ref,
     p_contact_id, p_site_id, viewer, p_phone_key, p_phone_country, p_phone_last4,
-    p_customer_requested, 'pending', cfg.estimated_cost_cents, p_now
+    viewer is null, test_cost is not null, 'pending', cfg.estimated_cost_cents, moment
   )
   returning id into v_delivery_id;
+  if test_cost is not null then
+    perform weft.open_action_attempt(fact,'user',viewer::text,'web','core.sms.test',1,'user',viewer,'sms',30);
+    perform weft.write_action_fact(fact,'succeeded','user',viewer::text,'web','core.sms.test',1,'user',viewer,
+      jsonb_build_object('phone','****'||p_phone_last4));
+    perform weft.close_attempt_row(fact);
+  end if;
 
   if p_kind = 'verification_code' then
     insert into weft.sms_codes (
@@ -460,7 +515,7 @@ begin
       status, attempts, max_attempts, expires_at, created_at
     ) values (
       t, v_delivery_id, p_purpose, p_target_ref, p_phone_key, p_code_digest,
-      'active', 0, cfg.max_code_attempts, p_now + make_interval(secs => cfg.code_ttl_seconds), p_now
+      'active', 0, cfg.max_code_attempts, moment + make_interval(secs => cfg.code_ttl_seconds), moment
     )
     returning id into v_code_id;
   end if;
@@ -478,7 +533,33 @@ begin
   );
 end $$;
 
-create function weft.sms_send_finish(
+-- Only service notices and connection tests are callable by staff.
+create function weft.sms_send_start(p_effect_key text,p_template_key text,p_target_ref text,p_site_id uuid,p_contact_id uuid,p_phone_key bytea,p_phone_country text,p_phone_last4 text)
+returns jsonb language sql security definer set search_path='' as $$
+  select weft.sms_reserve($1,$2,'service_notice','service_notice',$3,$4,$5,$6,$7,$8,weft.require_web_credential(),null,null)
+$$;
+
+create function weft.sms_test_start(p_effect_key text,p_site_id uuid,p_phone_key bytea,p_phone_country text,p_phone_last4 text,p_cost integer)
+returns jsonb language plpgsql security definer set search_path='' as $$
+declare viewer uuid := weft.require_web_credential();
+begin
+  if not weft.sms_is_owner(viewer) or p_cost is null or not exists (
+    select from weft_auth.sessions where id=(weft.current_proof()).session_id and user_id=viewer
+    and created_at > clock_timestamp() - weft_auth.recent_second_factor()
+  ) then
+    return jsonb_build_object('ok',false,'error','recent_owner_required');
+  end if;
+  return weft.sms_reserve($1,'connection_test','service_notice','service_notice','connection_test',$2,null,$3,$4,$5,viewer,$6,null);
+end $$;
+
+-- Private until a customer capability has been consumed by the signing flow.
+create function weft.sms_customer_start(text,text,text,uuid,uuid,bytea,text,text,bytea)
+returns jsonb language sql set search_path='' as $$
+  select weft.sms_reserve($1,$2,'verification_code','remote_signature',$3,$4,$5,$6,$7,$8,null,null,$9)
+  where (weft.current_proof()).person is null
+$$;
+
+create function weft.sms_finish(viewer uuid,
   p_delivery_id uuid,
   p_outcome text,
   p_provider_message_id text,
@@ -488,12 +569,12 @@ create function weft.sms_send_finish(
 ) returns boolean language plpgsql security definer set search_path='' as $$
 declare
   t uuid := weft.require_company();
-  viewer uuid := weft.require_web_credential();
+
   row weft.sms_deliveries;
   next_status text;
 begin
   select * into row from weft.sms_deliveries
-  where company_id = t and id = p_delivery_id and actor_id = viewer
+  where company_id = t and id = p_delivery_id and actor_id is not distinct from viewer and delivery_status = 'pending'
   for update;
   if not found then
     return false;
@@ -528,23 +609,27 @@ begin
   return true;
 end $$;
 
+create function weft.sms_send_finish(p_delivery_id uuid,p_outcome text,p_provider_message_id text,p_actual_cost_cents integer,p_parts integer,p_error_code text)
+returns boolean language sql security definer set search_path='' as $$
+  select weft.sms_finish(weft.require_web_credential(),$1,$2,$3,$4,$5,$6)
+$$;
+
 create function weft.sms_code_verify(
   p_purpose text,
   p_target_ref text,
   p_phone_key bytea,
-  p_code_digest bytea,
-  p_now timestamptz default now()
+  p_code_digest bytea
 ) returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   t uuid := weft.require_company();
-  viewer uuid := weft.require_web_credential();
+
   rec weft.sms_codes;
   next_attempts integer;
 begin
   if not weft.sms_enabled() then
     return jsonb_build_object('ok', false, 'reason', 'plugin_disabled');
   end if;
-  if not exists (select from weft_auth.users u where u.id = viewer and u.deactivated_at is null) then
+  if (weft.current_proof()).person is not null then
     return jsonb_build_object('ok', false, 'reason', 'actor_inactive');
   end if;
 
@@ -555,7 +640,7 @@ begin
     return jsonb_build_object('ok', false, 'reason', 'not_found');
   end if;
 
-  if rec.expires_at <= p_now then
+  if rec.expires_at <= clock_timestamp() then
     update weft.sms_codes set status = 'expired' where company_id = t and id = rec.id;
     return jsonb_build_object('ok', false, 'reason', 'expired');
   end if;
@@ -573,13 +658,13 @@ begin
     where company_id = t and id = rec.id;
     return jsonb_build_object(
       'ok', false,
-      'reason', case when next_attempts >= rec.max_attempts then 'locked' else 'recipient_mismatch' end
+      'reason', case when next_attempts >= rec.max_attempts then 'locked' else 'invalid_code' end
     );
   end if;
 
   if rec.code_digest = p_code_digest then
     update weft.sms_codes
-    set status = 'verified', verified_at = p_now
+    set status = 'verified', verified_at = clock_timestamp()
     where company_id = t and id = rec.id;
     return jsonb_build_object('ok', true, 'code_id', rec.id, 'delivery_id', rec.delivery_id);
   end if;
@@ -611,6 +696,7 @@ begin
   return jsonb_build_object(
     'provider', cfg.provider,
     'key_id', cfg.key_id,
+    'database_ms', extract(epoch from clock_timestamp()) * 1000,
     'sealed_webhook_secret', encode(cfg.sealed_webhook_secret, 'hex')
   );
 end $$;
@@ -620,13 +706,13 @@ create function weft.sms_webhook_apply(
   p_nonce text,
   p_provider_message_id text,
   p_effect_key text,
-  p_status text,
-  p_event_at timestamptz
+  p_status text
 ) returns jsonb language plpgsql security definer set search_path='' as $$
 declare
   t uuid := weft.require_company();
   cfg weft.sms_settings;
   row weft.sms_deliveries;
+  p_event_at timestamptz := clock_timestamp();
   inserted_nonce text;
   cur_rank integer;
   inc_rank integer;
@@ -684,6 +770,10 @@ begin
       last_event_at = greatest(coalesce(last_event_at, p_event_at), p_event_at)
   where company_id = t and id = row.id;
 
+  if p_status='failed' then
+    update weft.sms_codes set status='expired'
+    where company_id=t and delivery_id=row.id and status='active';
+  end if;
   return jsonb_build_object('ok', true, 'applied', true, 'reason', 'applied', 'delivery_id', row.id, 'status', p_status);
 end $$;
 
@@ -695,7 +785,7 @@ declare
   cfg weft.sms_settings;
   has_cfg boolean;
   spent_today integer;
-  day_start timestamptz := date_trunc('day', now() at time zone 'UTC') at time zone 'UTC';
+  day_start timestamptz := date_trunc('day', clock_timestamp(), (select time_zone from weft.companies where id=t));
 begin
   if not weft.sms_enabled() then
     return null;
@@ -717,6 +807,9 @@ begin
       'dailySpendCapCents', cfg.daily_spend_cap_cents,
       'estimatedCostCents', cfg.estimated_cost_cents,
       'maxPerActorHour', cfg.max_per_actor_hour,
+      'maxPerActorDay', cfg.max_per_actor_day,
+      'maxPerPhoneDay', cfg.max_per_phone_day,
+      'codeReservePercent', cfg.code_reserve_percent,
       'maxPerPhoneHour', cfg.max_per_phone_hour,
       'maxPerSiteHour', cfg.max_per_site_hour,
       'maxPerCompanyHour', cfg.max_per_company_hour,
@@ -748,14 +841,15 @@ begin
         'targetRef', d.target_ref,
         'phoneCountry', d.phone_country,
         'phoneLast4', d.phone_last4,
-        'status', d.delivery_status,
+        'status', case when d.delivery_status='pending' and d.created_at<clock_timestamp()-interval '5 minutes'
+                       then 'uncertain' else d.delivery_status end,
         'errorCode', d.error_code,
         'costCents', coalesce(d.actual_cost_cents, d.reserved_cost_cents),
         'createdAt', d.created_at
       ) order by d.created_at desc)
       from (
         select * from weft.sms_deliveries
-        where company_id = t and site_id = any(weft.person_sites(viewer))
+        where is_owner and company_id = t and site_id = any(weft.person_sites(viewer))
         order by created_at desc
         limit 25
       ) d
@@ -764,31 +858,38 @@ begin
 end $$;
 
 revoke all on function
+  weft.sms_recipient(uuid,uuid,uuid),
+  weft.sms_reserve(text,text,text,text,text,uuid,uuid,bytea,text,text,uuid,integer,bytea),
+  weft.sms_customer_start(text,text,text,uuid,uuid,bytea,text,text,bytea),
+  weft.sms_finish(uuid,uuid,text,text,integer,integer,text),
+  weft.sms_code_verify(text,text,bytea,bytea),
   weft.sms_enabled(),
   weft.sms_is_owner(uuid),
   weft.sms_status_rank(text),
-  weft.sms_settings_save(text,text,bytea,bytea,bytea,text,text[],integer,integer,integer,integer,integer,integer,integer,integer,integer),
+  weft.sms_settings_save(text,text,bytea,bytea,bytea,text,text[],integer,integer,integer,integer,integer,integer,integer,integer,integer,integer,integer,integer),
   weft.sms_settings_disconnect(),
   weft.sms_template_save(text,text,text),
   weft.sms_opposition_add(bytea),
-  weft.sms_send_start(text,text,text,text,text,uuid,uuid,bytea,text,text,boolean,bytea,timestamptz),
+  weft.sms_contact_phone(uuid,uuid),
+  weft.sms_test_start(text,uuid,bytea,text,text,integer),
+  weft.sms_send_start(text,text,text,uuid,uuid,bytea,text,text),
   weft.sms_send_finish(uuid,text,text,integer,integer,text),
-  weft.sms_code_verify(text,text,bytea,bytea,timestamptz),
   weft.sms_webhook_load(),
-  weft.sms_webhook_apply(bytea,text,text,text,text,timestamptz),
+  weft.sms_webhook_apply(bytea,text,text,text,text),
   weft.sms_view()
 from public;
 
 grant execute on function
-  weft.sms_settings_save(text,text,bytea,bytea,bytea,text,text[],integer,integer,integer,integer,integer,integer,integer,integer,integer),
+  weft.sms_settings_save(text,text,bytea,bytea,bytea,text,text[],integer,integer,integer,integer,integer,integer,integer,integer,integer,integer,integer,integer),
   weft.sms_settings_disconnect(),
   weft.sms_template_save(text,text,text),
   weft.sms_opposition_add(bytea),
-  weft.sms_send_start(text,text,text,text,text,uuid,uuid,bytea,text,text,boolean,bytea,timestamptz),
+  weft.sms_contact_phone(uuid,uuid),
+  weft.sms_test_start(text,uuid,bytea,text,text,integer),
+  weft.sms_send_start(text,text,text,uuid,uuid,bytea,text,text),
   weft.sms_send_finish(uuid,text,text,integer,integer,text),
-  weft.sms_code_verify(text,text,bytea,bytea,timestamptz),
   weft.sms_webhook_load(),
-  weft.sms_webhook_apply(bytea,text,text,text,text,timestamptz),
+  weft.sms_webhook_apply(bytea,text,text,text,text),
   weft.sms_view()
 to weft_business;
 
@@ -810,13 +911,31 @@ revoke all on function weft.sms_disable() from public;
 create trigger sms_disable after update of state or delete on weft.plugins
   for each row execute function weft.sms_disable();
 
+-- Run with the existing tenant retention pass. Preserve spend and suppression
+-- records, but discard rate-limit keys once both the hour and local day ended.
+create function weft.sms_retention() returns trigger language plpgsql set search_path='' as $$
+declare
+  cutoff timestamptz := least(clock_timestamp() - interval '1 hour',
+    date_trunc('day', clock_timestamp(), (select time_zone from weft.companies where id=new.company_id)));
+begin
+  update weft.sms_codes set phone_key=null, target_ref='expired',
+    status=case when status='active' then 'expired' else status end
+  where company_id=new.company_id and phone_key is not null and expires_at<=clock_timestamp();
+  update weft.sms_deliveries set phone_key=null
+  where company_id=new.company_id and phone_key is not null and created_at<cutoff;
+  return null;
+end $$;
+revoke all on function weft.sms_retention() from public;
+create trigger sms_retention after update of next_pass on weft.audit_retention
+  for each row execute function weft.sms_retention();
+
 -- Integrate SMS deliveries and active codes with S69a person rights export and erasure.
 do $migration$
 declare definition text; needle text;
 begin
   definition := pg_get_functiondef('weft.person_request(uuid,text)'::regprocedure);
   needle := $find$'mailOppositions',array($find$;
-  if strpos(definition, needle) = 0 then raise exception 'missing export point'; end if;
+  if array_length(string_to_array(definition,needle),1) <> 2 then raise exception 'missing export point'; end if;
   execute replace(definition, needle, $add$'smsDeliveries',array(
     select jsonb_build_object(
       'id', d.id,
@@ -836,18 +955,17 @@ begin
 
   definition := pg_get_functiondef('weft.erase_subject(uuid)'::regprocedure);
   needle := 'perform weft.erase_calendar(p_subject);';
-  if strpos(definition, needle) = 0 then raise exception 'missing erasure point'; end if;
+  if array_length(string_to_array(definition,needle),1) <> 2 then raise exception 'missing erasure point'; end if;
   execute replace(definition, needle, needle || $add$
     update weft.sms_codes sc
-    set status = 'expired'
+    set status = case when sc.status='active' then 'expired' else sc.status end, phone_key=null, target_ref='erased'
     from weft.sms_deliveries sd
     where sc.company_id = tenant
       and sd.company_id = tenant
       and sc.delivery_id = sd.id
-      and sd.contact_id = p_subject
-      and sc.status = 'active';
+      and sd.contact_id = p_subject;
     update weft.sms_deliveries
-    set contact_id = null,
+    set contact_id = null, phone_key=null, target_ref='erased',
         phone_last4 = null
     where company_id = tenant
       and contact_id = p_subject;

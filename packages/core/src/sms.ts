@@ -64,7 +64,10 @@ export function smsCodeDigest(
 async function resolveSmsTransport(override?: SmsTransport): Promise<SmsTransport> {
   if (override) return override;
   const hooked = (globalThis as { __weftSmsTransport?: SmsTransport }).__weftSmsTransport;
-  if (typeof hooked === "function") return hooked;
+  if (process.env.WEFT_SMS_TEST_TRANSPORT === "1") {
+    if (typeof hooked !== "function") throw Error("missing_fixture");
+    return hooked;
+  }
   return pinnedSmsTransport;
 }
 
@@ -132,6 +135,9 @@ export interface SmsSettingsInput {
   allowedCountries: readonly string[];
   dailySpendCapCents: number;
   estimatedCostCents?: number;
+  maxPerActorDay?: number;
+  maxPerPhoneDay?: number;
+  codeReservePercent?: number;
   maxPerActorHour?: number;
   maxPerPhoneHour?: number;
   maxPerSiteHour?: number;
@@ -164,6 +170,19 @@ export async function saveSmsSettings(
 
   const dailyCap = Math.trunc(input.dailySpendCapCents);
   const estimatedCost = Math.trunc(input.estimatedCostCents ?? 10);
+  const actorDay = input.maxPerActorDay ?? 10;
+  const phoneDay = input.maxPerPhoneDay ?? 6;
+  const reserve = input.codeReservePercent ?? 50;
+  if (
+    ![actorDay, phoneDay, reserve].every(Number.isInteger) ||
+    actorDay < 1 ||
+    actorDay > 500 ||
+    phoneDay < 1 ||
+    phoneDay > 50 ||
+    reserve < 1 ||
+    reserve > 100
+  )
+    return false;
   const maxActor = Math.trunc(input.maxPerActorHour ?? 20);
   const maxPhone = Math.trunc(input.maxPerPhoneHour ?? 3);
   const maxSite = Math.trunc(input.maxPerSiteHour ?? 50);
@@ -218,7 +237,7 @@ export async function saveSmsSettings(
       async (client) =>
         (
           await client.query(
-            "select weft.sms_settings_save($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) as ok",
+            "select weft.sms_settings_save($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) as ok",
             [
               provider.id,
               senderId,
@@ -235,6 +254,9 @@ export async function saveSmsSettings(
               maxCompany,
               cooldown,
               ttl,
+              actorDay,
+              phoneDay,
+              reserve,
               maxAttempts,
             ],
           )
@@ -300,6 +322,9 @@ export interface SmsView {
     allowedCountries: string[];
     dailySpendCapCents: number;
     estimatedCostCents: number;
+    maxPerActorDay: number;
+    maxPerPhoneDay: number;
+    codeReservePercent: number;
     maxPerActorHour: number;
     maxPerPhoneHour: number;
     maxPerSiteHour: number;
@@ -344,16 +369,28 @@ export async function smsView(scope: VaultScope): Promise<SmsView | null> {
   });
 }
 
+// S93 must supply a capability-bound execution context. No staff pool has
+// EXECUTE on customer functions. Only isolated fixtures exercise them today.
+interface CustomerScope {
+  customer: pg.Pool;
+  companyId: string;
+}
+type SmsScope = VaultScope | CustomerScope;
+
+function inSmsScope<T>(scope: SmsScope, work: (client: pg.PoolClient) => Promise<T>) {
+  return "customer" in scope
+    ? withCompany(scope.customer, scope.companyId, work)
+    : asViewer(scope.business, scope.companyId, scope.actor, work);
+}
+
+export { normalizeSmsPhone };
 export interface SendSmsCodeInput {
   effectKey?: string;
   templateKey: string;
   purpose: string;
   targetRef: string;
-  phone: string;
   siteId: string;
-  contactId?: string | null;
-  customerRequested: boolean;
-  now?: Date;
+  contactId: string;
   transport?: SmsTransport;
 }
 
@@ -374,62 +411,80 @@ export type SendSmsResult =
     };
 
 async function executeSmsSend(
-  scope: VaultScope,
+  scope: SmsScope,
   params: {
     effectKey: string;
     templateKey: string;
     kind: SmsTemplateKind;
     purpose: string;
     targetRef: string;
-    phone: string;
+    test?: { phone: string; cost: number };
     siteId: string;
     contactId: string | null;
-    customerRequested: boolean;
     code: string | null;
-    now: Date;
     transport?: SmsTransport | undefined;
   },
 ): Promise<SendSmsResult> {
-  const normalized = normalizeSmsPhone(params.phone);
-  if (!normalized) return { ok: false, error: "invalid_phone" };
   const targetRef = params.targetRef.trim();
   if (!targetRef || targetRef.length > 128) return { ok: false, error: "invalid_target" };
-  if (!/^[a-zA-Z0-9._:-]{8,64}$/.test(params.effectKey)) {
+  if (!/^[a-zA-Z0-9._@-]{8,64}$/.test(params.effectKey)) {
     return { ok: false, error: "invalid_effect_key" };
   }
 
-  const pKey = smsPhoneKey(scope.companyId, normalized.e164);
-  const codeDigest =
-    params.kind === "verification_code" && params.code
-      ? smsCodeDigest(scope.companyId, params.purpose, targetRef, normalized.e164, params.code)
-      : null;
-
-  const started = await asViewer(
-    scope.business,
-    scope.companyId,
-    scope.actor,
-    async (client) =>
+  const reservation = await inSmsScope(scope, async (client) => {
+    const customer = "customer" in scope;
+    const raw =
+      params.test?.phone ??
       (
         await client.query(
-          "select weft.sms_send_start($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) as value",
-          [
-            params.effectKey,
-            params.templateKey,
-            params.kind,
-            params.purpose,
-            targetRef,
-            params.siteId,
-            params.contactId,
-            pKey,
-            normalized.country,
-            normalized.last4,
-            params.customerRequested,
-            codeDigest,
-            params.now.toISOString(),
-          ],
+          customer
+            ? "select weft.sms_recipient($1,$2,null) as phone"
+            : "select weft.sms_contact_phone($1,$2) as phone",
+          [params.contactId, params.siteId],
         )
-      ).rows[0]?.value,
-  );
+      ).rows[0]?.phone;
+    if (!raw) return { error: "contact_denied" } as const;
+    const normalized = normalizeSmsPhone(raw);
+    if (!normalized) return { error: "invalid_phone" } as const;
+    const phone = [
+      smsPhoneKey(scope.companyId, normalized.e164),
+      normalized.country,
+      normalized.last4,
+    ];
+    const args = [
+      params.effectKey,
+      params.templateKey,
+      targetRef,
+      params.siteId,
+      params.contactId,
+      ...phone,
+    ];
+    const result = params.test
+      ? await client.query("select weft.sms_test_start($1,$2,$3,$4,$5,$6) as value", [
+          params.effectKey,
+          params.siteId,
+          ...phone,
+          params.test.cost,
+        ])
+      : customer && params.code
+        ? await client.query(
+            "select weft.sms_customer_start($1,$2,$3,$4,$5,$6,$7,$8,$9) as value",
+            [
+              ...args,
+              smsCodeDigest(
+                scope.companyId,
+                params.purpose,
+                targetRef,
+                normalized.e164,
+                params.code,
+              ),
+            ],
+          )
+        : await client.query("select weft.sms_send_start($1,$2,$3,$4,$5,$6,$7,$8) as value", args);
+    return { started: result.rows[0]?.value, normalized };
+  });
+  if ("error" in reservation) return { ok: false, error: reservation.error! };
+  const { started, normalized } = reservation;
 
   if (!started?.ok) {
     return {
@@ -554,7 +609,7 @@ async function executeSmsSend(
 }
 
 async function finishDelivery(
-  scope: VaultScope,
+  scope: SmsScope,
   deliveryId: string,
   outcome: "accepted" | "rejected" | "uncertain",
   providerMessageId: string | null,
@@ -562,15 +617,13 @@ async function finishDelivery(
   parts: number,
   errorCode: string | null,
 ) {
-  await asViewer(scope.business, scope.companyId, scope.actor, (client) =>
-    client.query("select weft.sms_send_finish($1,$2,$3,$4,$5,$6)", [
-      deliveryId,
-      outcome,
-      providerMessageId,
-      actualCostCents,
-      parts,
-      errorCode,
-    ]),
+  await inSmsScope(scope, (client) =>
+    client.query(
+      "customer" in scope
+        ? "select weft.sms_finish(null,$1,$2,$3,$4,$5,$6)"
+        : "select weft.sms_send_finish($1,$2,$3,$4,$5,$6)",
+      [deliveryId, outcome, providerMessageId, actualCostCents, parts, errorCode],
+    ),
   );
 }
 
@@ -580,7 +633,7 @@ async function finishDelivery(
  * and never returned, logged, or stored.
  */
 export async function sendSmsCode(
-  scope: VaultScope,
+  scope: CustomerScope,
   input: SendSmsCodeInput,
 ): Promise<SendSmsResult> {
   if (!validSmsPurpose(input.purpose)) {
@@ -593,12 +646,9 @@ export async function sendSmsCode(
     kind: "verification_code",
     purpose: input.purpose,
     targetRef: input.targetRef,
-    phone: input.phone,
     siteId: input.siteId,
-    contactId: input.contactId ?? null,
-    customerRequested: input.customerRequested,
+    contactId: input.contactId,
     code,
-    now: input.now ?? new Date(),
     transport: input.transport,
   });
 }
@@ -607,10 +657,8 @@ export interface SendSmsNoticeInput {
   effectKey?: string;
   templateKey: string;
   targetRef: string;
-  phone: string;
   siteId: string;
-  contactId?: string | null;
-  now?: Date;
+  contactId: string;
   transport?: SmsTransport;
 }
 
@@ -627,12 +675,27 @@ export async function sendSmsServiceNotice(
     kind: "service_notice",
     purpose: "service_notice",
     targetRef: input.targetRef,
-    phone: input.phone,
     siteId: input.siteId,
-    contactId: input.contactId ?? null,
-    customerRequested: false,
+    contactId: input.contactId,
     code: null,
-    now: input.now ?? new Date(),
+    transport: input.transport,
+  });
+}
+
+export async function sendSmsConnectionTest(
+  scope: VaultScope,
+  input: { phone: string; cost: number; siteId: string; transport?: SmsTransport },
+) {
+  return executeSmsSend(scope, {
+    effectKey: randomUUID(),
+    templateKey: "connection_test",
+    kind: "service_notice",
+    purpose: "service_notice",
+    targetRef: "connection_test",
+    siteId: input.siteId,
+    contactId: null,
+    code: null,
+    test: { phone: input.phone, cost: input.cost },
     transport: input.transport,
   });
 }
@@ -642,7 +705,6 @@ export interface VerifySmsCodeInput {
   targetRef: string;
   phone: string;
   code: string;
-  now?: Date;
 }
 
 export type VerifySmsCodeResult =
@@ -650,7 +712,7 @@ export type VerifySmsCodeResult =
   | { ok: false; reason: string; remaining?: number };
 
 export async function verifySmsCode(
-  scope: VaultScope,
+  scope: CustomerScope,
   input: VerifySmsCodeInput,
 ): Promise<VerifySmsCodeResult> {
   if (!validSmsPurpose(input.purpose)) return { ok: false, reason: "invalid_purpose" };
@@ -663,18 +725,15 @@ export async function verifySmsCode(
 
   const pKey = smsPhoneKey(scope.companyId, normalized.e164);
   const digest = smsCodeDigest(scope.companyId, input.purpose, targetRef, normalized.e164, code);
-  const res = await asViewer(
-    scope.business,
-    scope.companyId,
-    scope.actor,
+  const res = await inSmsScope(
+    scope,
     async (client) =>
       (
-        await client.query("select weft.sms_code_verify($1,$2,$3,$4,$5) as value", [
+        await client.query("select weft.sms_code_verify($1,$2,$3,$4) as value", [
           input.purpose,
           targetRef,
           pKey,
           digest,
-          (input.now ?? new Date()).toISOString(),
         ])
       ).rows[0]?.value,
   );
@@ -695,7 +754,7 @@ export async function smsWebhook(
   business: pg.Pool,
   companyId: string,
   request: Request,
-  options?: { nowMs?: number; webhookUrl?: string },
+  options?: { webhookUrl?: string },
 ): Promise<Response> {
   if (request.method !== "POST") return new Response(null, { status: 405 });
   const loaded = await withCompany(
@@ -730,15 +789,20 @@ export async function smsWebhook(
       headerObj[key] = value;
     });
 
-    const verified = provider.verifyWebhook({
+    const verified = provider.verifyWebhookSignature({
       method: request.method,
       url: options?.webhookUrl ?? request.url,
       rawBody,
       headers: headerObj,
       secret,
-      nowMs: options?.nowMs,
     });
-    if (!verified.ok || !verified.nonce) {
+    if (
+      !verified.ok ||
+      !verified.nonce ||
+      !verified.timestamp ||
+      !Number.isFinite(loaded.database_ms) ||
+      Math.abs(loaded.database_ms / 1000 - verified.timestamp) > provider.webhookWindowSeconds
+    ) {
       return new Response(null, { status: 403 });
     }
 
@@ -750,13 +814,12 @@ export async function smsWebhook(
       companyId,
       async (client) =>
         (
-          await client.query("select weft.sms_webhook_apply($1,$2,$3,$4,$5,$6) as value", [
+          await client.query("select weft.sms_webhook_apply($1,$2,$3,$4,$5) as value", [
             proof,
             verified.nonce,
             report.providerMessageId,
             report.effectKey,
             report.status,
-            report.eventTime,
           ])
         ).rows[0]?.value,
     );

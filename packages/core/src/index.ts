@@ -1051,8 +1051,8 @@ export { bindSalesProvider, resolveSalesProvider, salesOptions } from "./sales-b
 export {
   addSmsOpposition,
   disconnectSms,
+  normalizeSmsPhone,
   pinnedSmsTransport,
-  type SendSmsCodeInput,
   type SendSmsNoticeInput,
   type SendSmsResult,
   SMS_ID,
@@ -1061,15 +1061,12 @@ export {
   type SmsView,
   saveSmsSettings,
   saveSmsTemplate,
-  sendSmsCode,
+  sendSmsConnectionTest,
   sendSmsServiceNotice,
   smsCodeDigest,
   smsPhoneKey,
   smsView,
   smsWebhook,
-  type VerifySmsCodeInput,
-  type VerifySmsCodeResult,
-  verifySmsCode,
 } from "./sms.ts";
 export { MONEY_CAP, RATE_CAP, rateBpsAt, taxLine } from "./tax.ts";
 export { officialTaxProviders } from "./tax-content.ts";

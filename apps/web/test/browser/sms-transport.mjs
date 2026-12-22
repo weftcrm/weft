@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Preloaded only by the sealed browser fixture, never by the production server.
 let counter = 0;
+let lost = false;
 
 globalThis.__weftSmsTransport = async function sendSms(req) {
   counter++;
@@ -14,7 +15,8 @@ globalThis.__weftSmsTransport = async function sendSms(req) {
     };
   }
   // Simulate uncertain outcome (network/gateway 503) for numbers ending in 5555
-  if (to.endsWith("5555")) {
+  if (to.endsWith("5555") && !lost) {
+    lost = true;
     return {
       status: 503,
       body: "gateway unavailable",

@@ -175,15 +175,16 @@ const READ_MIGRATIONS = [
 ];
 
 const WEB_PLUGINS = [
-  "function weft.sms_settings_save(p_provider text, p_sender_id text, p_sealed_api_key bytea, p_sealed_webhook_secret bytea, p_webhook_proof bytea, p_key_id text, p_allowed_countries text[], p_daily_spend_cap_cents integer, p_estimated_cost_cents integer, p_max_per_actor_hour integer, p_max_per_phone_hour integer, p_max_per_site_hour integer, p_max_per_company_hour integer, p_phone_cooldown_seconds integer, p_code_ttl_seconds integer, p_max_code_attempts integer): EXECUTE",
+  "function weft.sms_settings_save(p_provider text, p_sender_id text, p_sealed_api_key bytea, p_sealed_webhook_secret bytea, p_webhook_proof bytea, p_key_id text, p_allowed_countries text[], p_daily_spend_cap_cents integer, p_estimated_cost_cents integer, p_max_per_actor_hour integer, p_max_per_phone_hour integer, p_max_per_site_hour integer, p_max_per_company_hour integer, p_phone_cooldown_seconds integer, p_code_ttl_seconds integer, p_max_per_actor_day integer, p_max_per_phone_day integer, p_code_reserve_percent integer, p_max_code_attempts integer): EXECUTE",
   "function weft.sms_settings_disconnect(): EXECUTE",
   "function weft.sms_template_save(p_key text, p_kind text, p_body text): EXECUTE",
   "function weft.sms_opposition_add(p_phone_key bytea): EXECUTE",
-  "function weft.sms_send_start(p_effect_key text, p_template_key text, p_kind text, p_purpose text, p_target_ref text, p_site_id uuid, p_contact_id uuid, p_phone_key bytea, p_phone_country text, p_phone_last4 text, p_customer_requested boolean, p_code_digest bytea, p_now timestamp with time zone): EXECUTE",
+  "function weft.sms_contact_phone(cid uuid, site uuid): EXECUTE",
+  "function weft.sms_test_start(p_effect_key text, p_site_id uuid, p_phone_key bytea, p_phone_country text, p_phone_last4 text, p_cost integer): EXECUTE",
+  "function weft.sms_send_start(p_effect_key text, p_template_key text, p_target_ref text, p_site_id uuid, p_contact_id uuid, p_phone_key bytea, p_phone_country text, p_phone_last4 text): EXECUTE",
   "function weft.sms_send_finish(p_delivery_id uuid, p_outcome text, p_provider_message_id text, p_actual_cost_cents integer, p_parts integer, p_error_code text): EXECUTE",
-  "function weft.sms_code_verify(p_purpose text, p_target_ref text, p_phone_key bytea, p_code_digest bytea, p_now timestamp with time zone): EXECUTE",
   "function weft.sms_webhook_load(): EXECUTE",
-  "function weft.sms_webhook_apply(p_proof bytea, p_nonce text, p_provider_message_id text, p_effect_key text, p_status text, p_event_at timestamp with time zone): EXECUTE",
+  "function weft.sms_webhook_apply(p_proof bytea, p_nonce text, p_provider_message_id text, p_effect_key text, p_status text): EXECUTE",
   "function weft.sms_view(): EXECUTE",
   "function weft.meta_web(op text, d jsonb, secret bytea): EXECUTE",
   "function weft.meta_inbound(events jsonb, proof_key bytea, blocked bytea): EXECUTE",

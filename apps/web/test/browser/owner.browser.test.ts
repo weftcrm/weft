@@ -9700,6 +9700,7 @@ test("SMS service delivery shows error, uncertain waiting, and manual resend wit
     3197,
     {
       WEFT_BASE_URL: origin,
+      WEFT_SMS_TEST_TRANSPORT: "1",
       NODE_OPTIONS: "--import=" + smsTransport.href,
     },
     { status: 200 },
@@ -9738,6 +9739,10 @@ test("SMS service delivery shows error, uncertain waiting, and manual resend wit
     await sms.locator('input[name="apiKey"]').fill("browser-test-api-key-1234");
     await sms.locator('input[name="webhookSecret"]').fill("browser-test-webhook-secret-5678");
     await sms.locator('input[name="countries"]').fill("IT,SM");
+    const cooldown = sms.locator('input[name="cooldown"]');
+    await expect(cooldown).toBeVisible();
+    await expect(cooldown).toHaveValue("30");
+    await cooldown.fill("0");
     await sms.locator('input[name="dailyCap"]').fill("5.00");
     await sms.locator('button[name="op"][value="settings"]').click();
     await expectAt(page, /sms=saved/);
@@ -9752,29 +9757,29 @@ test("SMS service delivery shows error, uncertain waiting, and manual resend wit
     await sms.locator('button[name="op"][value="template"]').click();
     await expectAt(page, /sms=saved/);
 
-    // 1. Error case (provider rejects phone ending in 0000)
-    await sms.locator('input[name="phone"]').last().fill("+393401230000");
-    await sms.locator('input[name="targetRef"]').fill("quote:browser-err");
-    await sms.locator('button[name="op"][value="send"]').click();
+    await expect(
+      sms.locator('[name="targetRef"],[name="code"],[value="verify"],[value="send"]'),
+    ).toHaveCount(0);
+    const sendTest = async (number: string) => {
+      await sms.locator('[name="testPhone"]').fill(number);
+      await expect(sms.locator("[data-preview]")).toContainText(number.replace("0039", "+39"));
+      await expect(sms.locator("[data-preview]")).toContainText("0.10 EUR");
+      await sms.locator('button[value="test"]').click();
+    };
+    await sendTest("+393401230000");
     await expectAt(page, /sms=error/);
     await expect(sms.getByRole("alert")).toBeVisible();
-
-    // 2. Waiting / uncertain case (simulated 503 on phone ending in 5555 — no auto-retry)
-    await sms.locator('input[name="phone"]').last().fill("+393401235555");
-    await sms.locator('input[name="targetRef"]').fill("quote:browser-wait");
-    await sms.locator('button[name="op"][value="send"]').click();
+    await sendTest("00393401235555");
     await expectAt(page, /sms=waiting/);
     await expect(sms.getByRole("status")).toBeVisible();
     await expect(sms).toContainText(/Esito incerto|Uncertain/);
-
-    // 3. Explicit manual resend on mobile viewport (390px) succeeds cleanly
     await page.setViewportSize({ width: 390, height: 844 });
-    await sms.locator('input[name="phone"]').last().fill("+393401234567");
-    await sms.locator('input[name="targetRef"]').fill("quote:browser-resend");
-    await sms.locator('button[name="op"][value="resend"]').click();
+    await sendTest("+393401235555");
     await expectAt(page, /sms=sent/);
-    await expect(sms).toContainText("quote:browser-resend");
-    await expect(sms).toContainText("••••4567");
+    await expect(sms.locator("li").filter({ hasText: "••••5555" })).toHaveCount(2);
+    await expect(sms.locator("li").filter({ hasText: "••••5555" }).first()).toContainText(
+      /In coda|Queued/,
+    );
 
     // Clean up: disconnect and disable plugin
     await sms.locator("details").first().locator("summary").click();

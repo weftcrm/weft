@@ -20,7 +20,9 @@ export async function POST(request: Request) {
     const business = businessPool();
     const company = instanceCompanyId();
     if (business && company && !request.headers.has("next-action")) {
-      return await smsWebhook(business, company, request);
+      return await smsWebhook(business, company, request, {
+        webhookUrl: new URL("/api/connectors/sms", process.env.WEFT_BASE_URL).href,
+      });
     }
   } catch {}
   return new Response(null, { status: 503 });

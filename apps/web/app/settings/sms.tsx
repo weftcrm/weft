@@ -3,11 +3,11 @@ import {
   addSmsOpposition,
   disconnectSms,
   type PersonActor,
+  type SmsView,
   saveSmsSettings,
   saveSmsTemplate,
-  sendSmsCode,
+  sendSmsConnectionTest,
   smsView,
-  verifySmsCode,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -16,6 +16,7 @@ import type { Locale } from "../../i18n/locale";
 import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
 import { requirePerson } from "../../lib/visitor";
+import { SmsTest } from "./sms-test";
 
 function scope(actor: PersonActor) {
   const business = businessPool();
@@ -46,6 +47,9 @@ async function submit(form: FormData) {
         maxPerPhoneHour: Number(form.get("maxPerPhone") ?? "3"),
         maxPerSiteHour: Number(form.get("maxPerSite") ?? "50"),
         maxPerCompanyHour: Number(form.get("maxPerCompany") ?? "100"),
+        maxPerActorDay: Number(form.get("maxPerActorDay") ?? 10),
+        maxPerPhoneDay: Number(form.get("maxPerPhoneDay") ?? 6),
+        codeReservePercent: Number(form.get("codeReservePercent") ?? 50),
         phoneCooldownSeconds: Number(form.get("cooldown") ?? "30"),
         codeTtlSeconds: Number(form.get("codeTtl") ?? "600"),
         maxCodeAttempts: Number(form.get("maxAttempts") ?? "5"),
@@ -64,26 +68,13 @@ async function submit(form: FormData) {
     } else if (op === "opposition") {
       const ok = await addSmsOpposition(ctx, String(form.get("phone") ?? ""));
       status = ok ? "saved" : "error";
-    } else if (op === "send" || op === "resend") {
-      const res = await sendSmsCode(ctx, {
-        templateKey: String(form.get("templateKey") ?? ""),
-        purpose: "remote_signature",
-        targetRef: String(form.get("targetRef") ?? ""),
-        phone: String(form.get("phone") ?? ""),
+    } else if (op === "test") {
+      const result = await sendSmsConnectionTest(ctx, {
+        phone: String(form.get("testPhone") ?? ""),
+        cost: Number(form.get("cost")),
         siteId: String(form.get("siteId") ?? ""),
-        customerRequested: true,
       });
-      if (!res.ok) status = "error";
-      else if (res.status === "uncertain") status = "waiting";
-      else status = "sent";
-    } else if (op === "verify") {
-      const res = await verifySmsCode(ctx, {
-        purpose: "remote_signature",
-        targetRef: String(form.get("targetRef") ?? ""),
-        phone: String(form.get("phone") ?? ""),
-        code: String(form.get("code") ?? ""),
-      });
-      status = res.ok ? "verified" : "verify_failed";
+      status = result.ok ? (result.status === "uncertain" ? "waiting" : "sent") : "error";
     }
   } catch {
     status = "error";
@@ -117,9 +108,12 @@ export async function Sms(
 ) {
   const view = await smsView(scope(actor)).catch(() => null);
   if (!view) return null;
+  return renderSmsSettings(view, locale, notice);
+}
+
+export function renderSmsSettings(view: SmsView, locale: Locale, notice?: string | string[]) {
   const copy = locale === "it" ? settingsCopy.it : settingsCopy.en;
   const code = Array.isArray(notice) ? notice[0] : notice;
-  const codeTemplates = view.templates.filter((t) => t.kind === "verification_code");
 
   return (
     <section id="sms" className="room__section" aria-labelledby="settings-sms">
@@ -129,8 +123,6 @@ export async function Sms(
       <p className="room__text">{copy.intro}</p>
       {code === "error" && <p role="alert">{copy.error}</p>}
       {code === "waiting" && <p role="status">{copy.waiting}</p>}
-      {code === "verified" && <p role="status">{copy.verified}</p>}
-      {code === "verify_failed" && <p role="alert">{copy.verifyFailed}</p>}
       {!view.configured && <p>{copy.off}</p>}
       {view.configured && view.settings && (
         <p>
@@ -236,11 +228,50 @@ export async function Sms(
                   defaultValue={view.settings?.maxPerCompanyHour ?? 100}
                 />
               </label>
-              <input
-                type="hidden"
-                name="cooldown"
-                value={view.settings?.phoneCooldownSeconds ?? 0}
-              />
+              <label>
+                {copy.cooldown}
+                <input
+                  required
+                  type="number"
+                  name="cooldown"
+                  min="0"
+                  max="3600"
+                  defaultValue={view.settings?.phoneCooldownSeconds ?? 30}
+                />
+              </label>
+              <label>
+                {copy.maxPerActorDay}
+                <input
+                  required
+                  type="number"
+                  name="maxPerActorDay"
+                  min="1"
+                  max="500"
+                  defaultValue={view.settings?.maxPerActorDay ?? 10}
+                />
+              </label>
+              <label>
+                {copy.maxPerPhoneDay}
+                <input
+                  required
+                  type="number"
+                  name="maxPerPhoneDay"
+                  min="1"
+                  max="50"
+                  defaultValue={view.settings?.maxPerPhoneDay ?? 6}
+                />
+              </label>
+              <label>
+                {copy.codeReservePercent}
+                <input
+                  required
+                  type="number"
+                  name="codeReservePercent"
+                  min="1"
+                  max="100"
+                  defaultValue={view.settings?.codeReservePercent ?? 50}
+                />
+              </label>
               <label>
                 {copy.codeTtl}
                 <input
@@ -320,46 +351,14 @@ export async function Sms(
         </>
       )}
 
-      {view.configured && codeTemplates.length > 0 && view.sites.length > 0 && (
-        <details open>
-          <summary>{copy.sendHeading}</summary>
-          <form action={submit} className="form">
-            <label>
-              {copy.templateKey}
-              <select name="templateKey" defaultValue={codeTemplates[0]?.key}>
-                {codeTemplates.map((tpl) => (
-                  <option key={tpl.key} value={tpl.key}>
-                    {tpl.key}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Site
-              <select name="siteId" defaultValue={view.sites[0]?.id}>
-                {view.sites.map((site) => (
-                  <option key={site.id} value={site.id}>
-                    {site.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {copy.recipient}
-              <input name="phone" required placeholder="+393401234567" />
-            </label>
-            <label>
-              {copy.targetRef}
-              <input name="targetRef" required placeholder="quote:rev-1" />
-            </label>
-            <button type="submit" className="button button--primary" name="op" value="send">
-              {copy.send}
-            </button>
-            <button type="submit" className="button" name="op" value="resend">
-              {copy.resend}
-            </button>
-          </form>
-        </details>
+      {view.owner && view.configured && view.settings && view.sites.length > 0 && (
+        <SmsTest
+          key={code}
+          action={submit}
+          sites={view.sites}
+          cost={view.settings.estimatedCostCents}
+          locale={locale}
+        />
       )}
 
       {view.deliveries.length > 0 && (
