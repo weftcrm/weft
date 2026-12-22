@@ -645,7 +645,7 @@ Each starts off. When the owner activates or rotates an action in Settings, Weft
 a random 32-byte secret and shows it once as 64 lowercase hex characters. Give the sender this secret
 and the displayed reference over a secure channel. Keep the Bearer token separate.
 
-POST raw bytes to `/api/connectors` using these headers.
+POST raw bytes to `/api/connectors` using these headers. Only the official [conversation email gateway](/docs/crm/conversations#conversation-email) uses `/api/connectors/mail` with its separate 40 MiB limit.
 
 - `X-Weft-Reference` holds the lowercase UUID shown in Settings.
 - `X-Weft-Action` holds the exact declared name.

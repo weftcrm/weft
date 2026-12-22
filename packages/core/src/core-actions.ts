@@ -1986,6 +1986,22 @@ const CORE = createActionRegistry([
   teamImport("site", ["name"]),
   teamImport("person", ["name", "email"]),
   INSTALLED,
+  ...["mailbox.saved", "mail.linked", "mail.verified", "mail.opposed"].map(
+    (event): ActionDef<readonly unknown[]> => ({
+      id: `core.conversations.${event}`,
+      version: 1,
+      target: "user",
+      allow: { system: [], grant: { resource: "user", operation: "read", fields: ["name"] } },
+      content: { keepDays: 365 },
+      undo: {
+        kind: "none",
+        reason: "The mailbox records each explicit operator or owner decision.",
+      },
+      async run() {
+        throw new Error("Use the mailbox entry point");
+      },
+    }),
+  ),
   {
     id: "core.asset.import_limit_set",
     version: 1,

@@ -33,6 +33,16 @@ export const OFFICIAL_RELEASE = [
     }
   },
   {
+    "id": "com.weft.email",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "email",
+    "digest": "f2ba0dfbaefa6c20e58f1d2accfe6bea719af01b17cff02976fe0d6a56184844",
+    "files": {
+      "manifest.json": "6932a6414f14c87e71ecc6625b737cd82e8a91a91f0353498f1d9f18ac31f78b"
+    }
+  },
+  {
     "id": "com.example.saluti",
     "publisher": "example",
     "version": "1.3.0",

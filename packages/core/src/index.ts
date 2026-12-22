@@ -737,6 +737,17 @@ export {
   setContactCustomValue,
 } from "./contact-custom.ts";
 export {
+  configureMailbox,
+  linkMail,
+  type MailSettingsView,
+  mailboxSettings,
+  mailStatus,
+  opposeMail,
+  revokeMailbox,
+  simulateMail,
+  verifyMail,
+} from "./conversation-mail.ts";
+export {
   createDeal,
   createDealStage,
   type Deal,

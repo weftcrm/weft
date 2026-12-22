@@ -113,7 +113,13 @@ it("pins the address and injects Bearer exactly once without following a redirec
 });
 
 import { createHmac, randomBytes } from "node:crypto";
-import { authentic, boundedBody } from "../src/connectors/inbound.ts";
+import {
+  authentic,
+  boundedBody,
+  MAIL_BYTES,
+  mailSlot,
+  signedMailBody,
+} from "../src/connectors/inbound.ts";
 
 it("authenticates exact bytes and rejects stale or altered deliveries", async () => {
   const key = randomBytes(32);
@@ -144,4 +150,53 @@ it("caps webhook uploads and read time at the edge before proxying to the app", 
   expect(edge).toContain("@webhook path /api/connectors");
   expect(edge).toMatch(/timeouts @webhook\s*\{\s*read_timeout 10s\s*\}/);
   expect(edge).toMatch(/request_body @webhook\s*\{\s*max_size 1048576\s*\}/);
+});
+
+it("limits only the dedicated mail path and stops reading as soon as the cap is crossed", async () => {
+  const edge = readFileSync(
+    new URL("../../../deploy/test-server/Caddyfile", import.meta.url),
+    "utf8",
+  );
+  expect(edge).toContain("@mail path /api/connectors/mail");
+  expect(edge).toContain("max_size {$WEFT_MAIL_BYTES}");
+  expect(MAIL_BYTES).toBe(40 * 1024 * 1024);
+  const key = randomBytes(32);
+  for (const length of ["3", "1", null]) {
+    let reads = 0;
+    const cancel = vi.fn();
+    const stream = new ReadableStream(
+      {
+        pull(controller) {
+          reads++;
+          controller.enqueue(new Uint8Array(2));
+        },
+        cancel,
+      },
+      { highWaterMark: 0 },
+    );
+    const req = new Request("https://example.test", {
+      method: "POST",
+      body: stream,
+      duplex: "half",
+      headers: length ? { "content-length": length } : {},
+    } as RequestInit);
+    expect(await signedMailBody(req, 1, createHmac("sha256", key), "0".repeat(64))).toBe(413);
+    expect(reads).toBe(length === "3" ? 0 : 1);
+    expect(cancel).toHaveBeenCalledOnce();
+  }
+});
+it("admits two mail deliveries per process and releases both slots on failure", async () => {
+  let release = () => {};
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const hold = async () => {
+    await pending;
+    throw new Error("failed");
+  };
+  const both = Promise.allSettled([mailSlot(hold), mailSlot(hold)]);
+  expect(await mailSlot(async () => true)).toBe(503);
+  release();
+  await both;
+  expect(await mailSlot(async () => true)).toBe(true);
 });

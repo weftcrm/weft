@@ -3,11 +3,28 @@
 // restricted free-text visibility and site-move revocation, minimal cross-site
 // duplicate notices, idempotent outbound replies, text-free service alerts,
 // and S60 historical archive import with zero outbound effects.
-import { createHash, randomUUID } from "node:crypto";
+
+import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
 import { SimulatedChannelAdapter } from "@weft/plugin-conversations";
+import type { reply } from "@weft/plugin-email/send";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import {
+  changeInbound,
+  listInbound,
+  MAIL_BYTES,
+  receiveInbound,
+} from "../../src/connectors/inbound.ts";
 import { asViewer } from "../../src/contacts.ts";
+import {
+  configureMailbox,
+  linkMail,
+  mailboxSettings,
+  mailStatus,
+  opposeMail,
+  revokeMailbox,
+  verifyMail,
+} from "../../src/conversation-mail.ts";
 import { writeOriginal } from "../../src/import/assets.ts";
 import { hashImportToken } from "../../src/import/session.ts";
 import {
@@ -63,6 +80,7 @@ import {
   unmergeContacts,
   withCompany,
 } from "../../src/index.ts";
+import { sweepMail } from "../../src/mail/sweep.ts";
 import {
   createTestDatabase,
   openFullSession,
@@ -2534,6 +2552,396 @@ describe("conversations on PostgreSQL (S83)", () => {
         await saveConversationSequence(business, COMPANY, owner, { ...base, slug, active: false });
     }
   });
+
+  it("quarantines blocked mail and threads redelivery, replies and bounces by mailbox", async () => {
+    vi.stubEnv("WEFT_VAULT_KEY", randomBytes(32).toString("hex"));
+    const scope = { business, companyId: COMPANY, actor: owner };
+    const operator = { ...scope, actor: giulia };
+    const config = {
+      address: "support@example.test",
+      operator: giulia.id,
+      site: milanoSiteId,
+      delegated: true,
+      consentPurpose: "archive",
+    };
+    try {
+      expect((await installOfficialPlugin(business, COMPANY, owner, "com.weft.email")).answer).toBe(
+        "installed",
+      );
+      await setPersonSites(business, COMPANY, owner, giulia.id, [milanoSiteId]);
+      await expect(configureMailbox(scope, { ...config, consentPurpose: "" })).rejects.toThrow();
+      await configureMailbox(scope, config);
+      const settings = await mailboxSettings(scope);
+      expect(settings?.boxes[0]).toMatchObject({ ...config, days: 30 });
+      expect(await mailboxSettings(operator)).toBeNull();
+      const box = settings!.boxes[0]!.id;
+      const entry = (await listInbound(scope)).find((e) => e.plugin === "com.weft.email");
+      if (!entry) throw new Error("Missing gateway");
+      const issued = await changeInbound(scope, { ...entry, disconnect: false });
+      if (typeof issued !== "object") throw new Error("Missing reference");
+      const receive = (mail: unknown, event = randomUUID(), length?: number) => {
+        const timestamp = String(Math.floor(Date.now() / 1000));
+        const body = JSON.stringify(mail);
+        const signature = createHmac("sha256", Buffer.from(issued.secret, "hex"))
+          .update([issued.reference, "receive", timestamp, event, body].join("\n"))
+          .digest("hex");
+        return receiveInbound(
+          scope,
+          new Request("https://example.test/api/connectors/mail", {
+            method: "POST",
+            body,
+            headers: {
+              ...(length ? { "content-length": String(length) } : {}),
+              "x-weft-action": "receive",
+              "x-weft-reference": issued.reference,
+              "x-weft-event": event,
+              "x-weft-timestamp": timestamp,
+              "x-weft-signature": signature,
+            },
+          }),
+        );
+      };
+      const mail = {
+        kind: "message",
+        to: config.address,
+        from: "peer@example.test",
+        authenticated: true,
+        messageId: "<one@example.test>",
+        body: "First",
+        subject: "Order",
+        attachment: { name: "notes.txt", data: "YWJj" },
+      };
+      await setPersonSites(business, COMPANY, owner, giulia.id, [torinoSiteId]);
+      const event = randomUUID();
+      expect(await receive(mail, event)).toBe(true);
+      expect(await receive(mail, event)).toBe(true);
+      expect(await mailStatus(scope)).toBe(1);
+      expect(await mailStatus(operator)).toBeNull();
+      const bell = async () =>
+        (
+          await admin.query(
+            "select kind from weft.notifications where company_id=$1 and recipient=$2 and kind like 'mail_%' order by created_at",
+            [COMPANY, owner.id],
+          )
+        ).rows.map((r) => r.kind);
+      expect(await receive({ ...mail, messageId: "<expire@example.test>" })).toBe(true);
+      expect(await bell()).toEqual(["mail_blocked"]);
+      await admin.query(
+        "update weft.connector_inbox set mail_expiry=now()-interval '1 day' where company_id=$1 and mail_pending and event_id<>$2",
+        [COMPANY, event],
+      );
+      const sweep = () => sweepMail(database.pool(JOBS_ROLE), COMPANY);
+      await sweep();
+      await sweep();
+      expect(await bell()).toEqual(["mail_blocked", "mail_expiring"]);
+      expect(await mailStatus(scope)).toBe(2);
+      await admin.query(
+        "update weft.connector_inbox set mail_warned=now()-interval '2 days' where company_id=$1 and mail_warned is not null",
+        [COMPANY],
+      );
+      await sweep();
+      expect(await mailStatus(scope)).toBe(1);
+      await setPersonSites(business, COMPANY, owner, giulia.id, [milanoSiteId]);
+      await configureMailbox(scope, config);
+      expect(await mailStatus(scope)).toBe(0);
+      expect(await receive(mail)).toBe(true);
+      const threads = async () =>
+        (await listConversationThreads(business, COMPANY, giulia)).rows.filter((t) =>
+          t.lineKey.startsWith("mail_"),
+        );
+      expect(await threads()).toHaveLength(1);
+      const threadId = (await threads())[0]!.id;
+      const read = () => readConversationThread(business, COMPANY, giulia, threadId);
+      expect((await read())?.messages).toHaveLength(1);
+      expect(await readConversationThread(business, COMPANY, owner, threadId)).toBeNull();
+      expect(await receive({ ...mail, messageId: "<two@example.test>", body: "Second" })).toBe(
+        true,
+      );
+      expect(await threads()).toHaveLength(2);
+      const transport = vi.fn(async (_request: ReturnType<typeof reply>) => true);
+      const send = () =>
+        sendConversationReply(business, COMPANY, giulia, {
+          threadId,
+          clientKey: "mail-test-001",
+          body: "Answer",
+          transport,
+          mailAttachment: mail.attachment,
+        });
+      await expect(revokeMailbox(operator, box)).rejects.toThrow();
+      await revokeMailbox(scope, box);
+      expect((await mailboxSettings(scope))?.boxes[0]?.delegated).toBe(false);
+      await expect(send()).rejects.toThrow();
+      await configureMailbox(scope, config);
+      expect((await send()).deliveryStatus).toBe("sent");
+      expect((await send()).deduplicated).toBe(true);
+      expect(transport).toHaveBeenCalledTimes(1);
+      const answer = transport.mock.calls[0]![0];
+      expect(answer).toMatchObject({
+        to: mail.from,
+        inReplyTo: mail.messageId,
+        attachment: mail.attachment,
+      });
+      expect(
+        await receive({
+          ...mail,
+          messageId: "<three@example.test>",
+          inReplyTo: answer.messageId,
+          body: "Third",
+        }),
+      ).toBe(true);
+      const bounce = { kind: "bounce", to: mail.to, messageId: answer.messageId };
+      expect(await receive(bounce)).toBe(true);
+      expect(await receive(bounce)).toBe(true);
+      expect((await read())?.messages.map((m) => [m.body, m.deliveryStatus])).toEqual([
+        ["First", "received"],
+        ["Answer", "failed"],
+        ["Third", "received"],
+      ]);
+      expect((await read())?.messages[0]?.attachments).toMatchObject([
+        { displayName: mail.attachment.name },
+      ]);
+      const cid = await createContact(business, COMPANY, giulia, {
+        kind: "person",
+        name: "Test Peer",
+        email: mail.from,
+        siteId: milanoSiteId,
+        source: "website",
+      });
+      const asset = (await read())!.messages[0]!.attachments[0]!.id;
+      expect(await issueAssetLink(business, COMPANY, giulia, asset, 300)).toBeTruthy();
+      expect(await issueAssetLink(business, COMPANY, owner, asset, 300)).toBeUndefined();
+      // A revoked state may belong to a person outside the operator's assignment.
+      const evidence = {
+        state: "test.state",
+        purposes: ["archive"],
+        fields: { purpose: "use", revoked: "withdrawn", revokedAt: "when" },
+      };
+      const plugin = (
+        await admin.query(
+          "update weft.plugins set manifest=jsonb_set(manifest,'{data,consentEvidence}',$2) where company_id=$1 and plugin_id='com.weft.conversations' returning id",
+          [COMPANY, evidence],
+        )
+      ).rows[0].id;
+      const record = (
+        await admin.query(
+          "insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value) values($1,$2,'test.state','one','state',$3) returning id",
+          [COMPANY, plugin, { use: "archive", withdrawn: true }],
+        )
+      ).rows[0].id;
+      await admin.query(
+        "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'plugin',$2,$3,'email','uncertain',true)",
+        [COMPANY, record, cid],
+      );
+      const probe = (id: string) =>
+        sendConversationReply(business, COMPANY, giulia, {
+          threadId: id,
+          clientKey: randomUUID(),
+          body: "Check",
+          transport,
+        });
+      await expect(probe(threadId)).rejects.toThrow();
+      expect((await read())?.contactId).toBeNull();
+      await linkMail(operator, threadId, cid);
+      await expect(probe(threadId)).rejects.toThrow();
+      await admin.query("update weft.plugin_company_records set value=$1 where id=$2", [
+        { use: "archive", withdrawn: false },
+        record,
+      ]);
+      await admin.query(
+        "update weft.plugins set manifest=manifest#-'{data,consentEvidence}' where id=$1",
+        [plugin],
+      );
+      for (const authenticated of [false, undefined]) {
+        const messageId = "<" + randomUUID() + "@example.test>";
+        expect(
+          await receive({ ...mail, authenticated, messageId, inReplyTo: mail.messageId }),
+        ).toBe(true);
+        const unverified = (await threads())[0]!.id;
+        expect(unverified).not.toBe(threadId);
+        const detail = () => readConversationThread(business, COMPANY, giulia, unverified);
+        expect((await detail())?.verified).toBe(false);
+        await expect(probe(unverified)).rejects.toThrow();
+        await expect(verifyMail(scope, unverified)).rejects.toThrow();
+        await verifyMail(operator, unverified);
+        expect((await detail())?.verified).toBe(true);
+      }
+      const rejected = randomUUID();
+      expect(await receive({ ...mail, to: "invalid" }, rejected)).toBe(422);
+      expect(await receive({ ...mail, to: "invalid" }, rejected)).toBe(422);
+      expect((await mailboxSettings(scope))?.failed).toBe(1);
+      expect(await receive(mail, randomUUID(), MAIL_BYTES + 1)).toBe(413);
+      expect((await mailboxSettings(scope))?.failed).toBe(2);
+      const retry = randomUUID();
+      const malformed = {
+        ...mail,
+        from: "josé@exämple.test",
+        subject: "First\r\nBcc: no",
+        body: "a\0b",
+        messageId: undefined,
+        inReplyTo: mail.messageId,
+      };
+      const before = (await threads()).length;
+      expect(await receive(malformed, retry)).toBe(true);
+      expect(await receive(malformed, retry)).toBe(true);
+      expect(await threads()).toHaveLength(before + 1);
+      const clean = await readConversationThread(
+        business,
+        COMPANY,
+        giulia,
+        (await threads())[0]!.id,
+      );
+      expect(clean?.messages[0]).toMatchObject({
+        body: "ab",
+        externalId: expect.stringMatching(/^<[a-f0-9]{64}@inbound\.invalid>$/),
+      });
+      expect(clean?.subject).toBe("First  Bcc: no");
+      const attachments = [
+        { name: "Quote (1).pdf", data: Buffer.alloc(2 * 1024 * 1024, 65).toString("base64") },
+        { name: "Invoice n.12.pdf", data: Buffer.alloc(40000, 66).toString("base64") },
+      ];
+      const files = {
+        ...mail,
+        attachment: undefined,
+        attachments,
+        from: "o'brien@example.test",
+        messageId: "<id$!@example.test>",
+        subject: "Hi\tthere",
+        body: "",
+      };
+      expect(await receive(files, rejected)).toBe(true);
+      const latest = async () =>
+        readConversationThread(business, COMPANY, giulia, (await threads())[0]!.id);
+      expect((await latest())?.messages[0]).toMatchObject({
+        body: "",
+        attachments: attachments.map((file) => ({ displayName: file.name })),
+      });
+      await setAssetImportLimit(business, COMPANY, owner, 41000);
+      expect(
+        await receive({ ...files, messageId: "<limit@example.test>", body: "x".repeat(10001) }),
+      ).toBe(true);
+      const truncated = (await latest())!.messages[0]!;
+      expect(truncated.body).toHaveLength(10000);
+      expect(truncated.body.endsWith("[…]")).toBe(true);
+      expect(truncated.skipped).toEqual([2097152]);
+      expect(truncated.attachments).toHaveLength(1);
+      await setAssetImportLimit(business, COMPANY, owner, 67108864);
+      await expect(opposeMail(operator, files.from)).rejects.toThrow();
+      await opposeMail(scope, files.from);
+      await expect(probe((await latest())!.id)).rejects.toThrow();
+      // Stream exactly the wire limit without preallocating a second test body.
+      // maxRSS is in KiB on both Linux and macOS. Include the PostgreSQL driver.
+      const prefix = Buffer.from(
+        JSON.stringify({ ...mail, attachment: undefined, messageId: "<peak@example.test>" }).slice(
+          0,
+          -1,
+        ) + ',"attachment":{"name":"large.pdf","data":"',
+      );
+      const suffix = Buffer.from('"}}');
+      const padding = (MAIL_BYTES - prefix.length - suffix.length) % 4;
+      const fill = Buffer.alloc(64 * 1024, 65);
+      function* chunks() {
+        yield prefix;
+        for (
+          let left = MAIL_BYTES - prefix.length - suffix.length - padding;
+          left > 0;
+          left -= fill.length
+        )
+          yield fill.subarray(0, Math.min(left, fill.length));
+        yield suffix;
+        yield Buffer.alloc(padding, 32);
+      }
+      const peakEvent = randomUUID();
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const mac = createHmac("sha256", Buffer.from(issued.secret, "hex")).update(
+        [issued.reference, "receive", timestamp, peakEvent, ""].join("\n"),
+      );
+      for (const chunk of chunks()) mac.update(chunk);
+      const iterator = chunks();
+      const peakRequest = new Request("https://example.test/api/connectors/mail", {
+        method: "POST",
+        duplex: "half",
+        body: new ReadableStream({
+          pull(controller) {
+            const item = iterator.next();
+            if (item.done) controller.close();
+            else controller.enqueue(item.value);
+          },
+        }),
+        headers: {
+          "x-weft-action": "receive",
+          "x-weft-reference": issued.reference,
+          "x-weft-event": peakEvent,
+          "x-weft-timestamp": timestamp,
+          "x-weft-signature": mac.digest("hex"),
+        },
+      } as RequestInit);
+      const baseline = process.memoryUsage.rss();
+      expect(await receiveInbound(scope, peakRequest)).toBe(true);
+      const peak = process.resourceUsage().maxRSS * 1024 - baseline;
+      console.info("Mail peak RSS increase (MiB)", Math.ceil(peak / 1048576));
+      expect(peak).toBeLessThan(360 * 1048576);
+      expect((await latest())?.messages[0]?.attachments).toHaveLength(1);
+      const facts = (
+        await admin.query(
+          "select f.action_id,c.body from weft.audit_facts f left join weft.audit_content c on c.fact_id=f.id where f.company_id=$1 and f.action_id like 'core.conversations.mail%'",
+          [COMPANY],
+        )
+      ).rows;
+      expect(new Set(facts.map((f) => f.action_id))).toEqual(
+        new Set([
+          "core.conversations.mailbox.saved",
+          "core.conversations.mail.linked",
+          "core.conversations.mail.verified",
+          "core.conversations.mail.opposed",
+        ]),
+      );
+      for (const fact of facts)
+        expect(
+          Object.keys(fact.body).every((key) => ["target", "operator", "delegated"].includes(key)),
+        ).toBe(true);
+      expect(JSON.stringify(facts)).not.toMatch(/@|First|Order/);
+      expect(
+        (
+          await admin.query(
+            "select from weft.connector_inbox where company_id=$1 and connector='conversation_mail' and octet_length(payload)>0",
+            [COMPANY],
+          )
+        ).rowCount,
+      ).toBe(0);
+      expect((await read())?.contactId).toBe(cid);
+      await setPersonSites(business, COMPANY, owner, giulia.id, [torinoSiteId]);
+      expect(await read()).toBeNull();
+      expect(await issueAssetLink(business, COMPANY, giulia, asset, 300)).toBeUndefined();
+      await setPersonSites(business, COMPANY, owner, giulia.id, [milanoSiteId]);
+      const lost = vi.fn(async () => {
+        throw new Error("provider details");
+      });
+      const uncertain = () =>
+        sendConversationReply(business, COMPANY, giulia, {
+          threadId,
+          clientKey: "mail-lost-response",
+          body: "Check",
+          transport: lost,
+        });
+      expect((await uncertain()).deliveryStatus).toBe("uncertain");
+      expect((await uncertain()).deduplicated).toBe(true);
+      expect(lost).toHaveBeenCalledTimes(1);
+      expect(await receive({ ...mail, kind: "opposition" })).toBe(true);
+      await expect(
+        sendConversationReply(business, COMPANY, giulia, {
+          threadId,
+          clientKey: "mail-test-002",
+          body: "Blocked",
+          transport,
+        }),
+      ).rejects.toThrow();
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(await receive({ ...mail, from: "broken\rheader", messageId: undefined })).toBe(true);
+      expect(await mailStatus(scope)).toBe(1);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  }, 30000);
 
   it("suspends channel consumers and rejects admission without the provider", async () => {
     const card = {
