@@ -269,3 +269,67 @@ export function sampleSalesRevision(
   };
 }
 export { sendOnce as simulateConnectorEffect } from "./connectors/effects.ts";
+
+/** Neutral sample for exercising the same installed card in PostgreSQL and Chromium. */
+export function sampleConsentCard() {
+  const self = {
+    question: "Possiamo usare le tue preferenze per consigliarti i corsi?",
+    explanation:
+      "Usiamo gli argomenti che scegli e i tuoi orari per suggerirti corsi adatti a te. Puoi cambiare idea quando vuoi.",
+    decline: "Se scegli No, puoi comunque consultare tutti i corsi.",
+    detail:
+      "La scuola usa le preferenze solo per i suggerimenti. Puoi rivedere la scelta e revocare il consenso in qualsiasi momento.",
+    yes: "Hai scelto Sì. Useremo le tue preferenze per i suggerimenti.",
+    no: "Hai scelto No. Puoi consultare tutti i corsi.",
+  };
+  const parent = {
+    ...self,
+    question: "Possiamo usare le preferenze di tuo figlio?",
+    explanation:
+      "Scegliendo Sì dichiari di essere il genitore e di avere il consenso dell’altro genitore.",
+  };
+  const guardian = { ...parent, explanation: "Scegliendo Sì dichiari di essere il tutore." };
+  return {
+    format: 2,
+    id: "com.example.courses",
+    version: "1.0.0",
+    publisher: "example",
+    engines: { weft: ">=0.1.0 <2.0.0" },
+    requiresCapabilities: {},
+    providesCapabilities: {},
+    ui: [],
+    actions: [],
+    jobs: [],
+    data: {
+      adds: { companyRecordTypes: ["courses.proof", "courses.state"] },
+      grants: [],
+      export: false,
+      search: [],
+      companySchemas: {
+        "courses.proof": { immutable: true },
+        "courses.state": {
+          publicFields: { use: "text", ref: "text", withdrawn: "boolean", when: "timestamp" },
+        },
+      },
+      consentEvidence: {
+        proof: "courses.proof",
+        state: "courses.state",
+        purposes: ["suggestions"],
+        fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn", revokedAt: "when" },
+      },
+      consentRequests: {
+        suggestions: {
+          version: "1",
+          self,
+          parent,
+          guardian,
+          internalDeclaration: true,
+          illustration: Array.from({ length: 10 }, (_, i) => {
+            const offset = i * 8;
+            return `M500 ${228 - offset} Q425 ${158 - offset} 290 ${175 - offset} L290 ${168 - offset} Q425 ${151 - offset} 500 ${221 - offset} Q575 ${151 - offset} 710 ${168 - offset} L710 ${175 - offset} Q575 ${158 - offset} 500 ${228 - offset} Z`;
+          }),
+        },
+      },
+    },
+  };
+}

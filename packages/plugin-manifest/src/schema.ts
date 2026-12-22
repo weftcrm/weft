@@ -50,6 +50,21 @@ function text(pattern: string, maxLength: number, minLength = 1) {
   } as const;
 }
 
+const consentText = (limit: number) => text("^(?=.*\\S)[^<>\\x00-\\x08\\x0b-\\x1f]*$", limit);
+const consentCopy = {
+  type: "object",
+  additionalProperties: false,
+  required: ["question", "explanation", "decline", "detail", "yes", "no"],
+  properties: {
+    question: consentText(240),
+    explanation: consentText(1200),
+    decline: consentText(400),
+    detail: consentText(8192),
+    yes: consentText(400),
+    no: consentText(400),
+  },
+} as const;
+
 const dotted = text(DOTTED_NAME.source, MAX_NAME_LENGTH, 3);
 const pluginDotted = text(DOTTED_NAME.source.replace("^", "^(?!core\\.)"), MAX_NAME_LENGTH, 3);
 const anchorKey = text("^[a-z][a-z0-9_.-]{0,63}$", 64);
@@ -150,6 +165,29 @@ export const MANIFEST_SCHEMA = freezeTree({
                 maxProperties: 64,
                 propertyNames: text("^[a-zA-Z][a-zA-Z0-9_]*$", 64),
                 additionalProperties: { enum: ["text", "boolean", "timestamp"] },
+              },
+            },
+          },
+        },
+        consentRequests: {
+          type: "object",
+          maxProperties: 64,
+          propertyNames: text("^[a-z][a-z0-9_.-]*$", 64),
+          additionalProperties: {
+            type: "object",
+            additionalProperties: false,
+            required: ["version", "self", "parent"],
+            properties: {
+              version: text("^[a-zA-Z0-9._-]+$", 64),
+              self: consentCopy,
+              parent: consentCopy,
+              guardian: consentCopy,
+              internalDeclaration: { type: "boolean" },
+              illustration: {
+                type: "array",
+                minItems: 1,
+                maxItems: 48,
+                items: text("^M[MLCQZ0-9., -]+$", 512),
               },
             },
           },

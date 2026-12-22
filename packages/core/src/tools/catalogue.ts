@@ -701,6 +701,11 @@ export const pluginWrites = [
 ];
 export const exclusions = [
   exclude(
+    "Only a person can answer a consent request. Historical declarations require the owner and never count as proof.",
+    "consent.declared",
+    "consent consent/issue",
+  ),
+  exclude(
     "Installation, sign-in, passwords, recovery and account protection stay in Weft.",
     "system.installed install_code.issued owner.created password.change_refused password.changed password_reset.completed password_reset.requested password_reset.requested@2 sign_in.password_refused two_factor.code_refused two_factor.enrolled two_factor.enrolment_refused two_factor.recovery_used two_factor.verified account.unlocked account.unlocked@2 lockout.settings_changed lockout.settings_changed@2",
     "signIn setUpOwner requestReset resetPassword changeOwnPasswordAction changeThresholdsAction unlockAction sign-out two-factor/enrol two-factor/recover two-factor/verify api/auth/[...all]",

@@ -119,6 +119,7 @@ import {
   fixtureCredential,
   hashBcryptForTest,
   mailText,
+  sampleConsentCard,
   sampleSalesRevision,
   simulateConnectorEffect,
   startSmtpStub,
@@ -8784,5 +8785,106 @@ test("exports the assigned person in one click and confirms erasure", async ({
     await expect(page.getByText("Dati personali cancellati.")).toBeVisible();
   } finally {
     await context.close();
+  }
+});
+
+test("uses a single consent screen on a phone and hands off a signed-out tablet", async ({
+  browser,
+  baseURL,
+}) => {
+  const company = process.env.WEFT_COMPANY_ID,
+    runtimeUrl = process.env.WEFT_DATABASE_URL,
+    businessUrl = process.env.WEFT_BUSINESS_DATABASE_URL;
+  if (!company || !runtimeUrl || !businessUrl) throw Error("Missing browser database");
+  const runtime = createPool(runtimeUrl),
+    business = createPool(businessUrl, { role: BUSINESS_ROLE });
+  const tablet = await ownerContext(browser, baseURL, true);
+  const phone = await browser.newContext({
+    hasTouch: true,
+    viewport: { width: 390, height: 844 },
+    reducedMotion: "reduce",
+  });
+  try {
+    const page = await tablet.newPage();
+    const mobile = await phone.newPage();
+    const card = sampleConsentCard(),
+      copy = card.data.consentRequests.suggestions.self;
+    const id = await withCompany(
+      runtime,
+      company,
+      async (client) =>
+        (await client.query("select id from weft_auth.users where email=$1", [EMAIL])).rows[0].id,
+    );
+    const session = decodeURIComponent((await sessionToken(page)) ?? "").split(".")[0];
+    if (!session) throw Error("Missing owner session");
+    const actor: PersonActor = { kind: "user", id, credential: { kind: "web", session } };
+    const siteId = await createSite(business, company, actor, "Courses");
+    const subject = await createContact(business, company, actor, {
+      kind: "person",
+      name: "Private Sample",
+      siteId,
+    });
+    expect(await installPlugin(business, company, actor, JSON.stringify(card))).toEqual({
+      answer: "installed",
+    });
+    const contact = `/contacts/${subject}`;
+    await page.setViewportSize({ width: 1024, height: 768 });
+    async function controls() {
+      await page.goto(contact);
+      await page.getByText(copy.question, { exact: true }).click();
+      await page.getByLabel("Chi risponde").selectOption("self");
+    }
+    async function screen(target: Page) {
+      await expect(target.getByRole("heading", { name: copy.question })).toBeVisible();
+      expect(new URL(target.url()).hash.length).toBe(0);
+      await expect(target.locator("body")).not.toContainText("Private Sample");
+      await expect(target.locator("a,input,[aria-pressed]")).toHaveCount(0);
+      const [yes, no] = await target.locator(".pair button").evaluateAll((buttons) =>
+        buttons.map((b) => {
+          const style = getComputedStyle(b);
+          return [style.width, style.height, style.fontWeight, style.color, style.backgroundColor];
+        }),
+      );
+      expect(yes).toEqual(no);
+      await expectAccessible(target, "consent");
+    }
+    await controls();
+    await page.getByRole("button", { name: "Mostra QR" }).click();
+    const url = await page.getByLabel("Collegamento personale").inputValue();
+    const response = await mobile.goto(url);
+    expect(response?.headers()["cache-control"]).toContain("no-store");
+    expect(response?.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
+    expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
+    await screen(mobile);
+    await mobile.locator("html").evaluate((root) => {
+      root.style.fontSize = "200%";
+    });
+    expect(
+      await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+    await mobile.locator("html").evaluate((root) => {
+      root.style.fontSize = "";
+    });
+    await mobile.getByRole("button", { name: "Come usiamo i dati" }).tap();
+    await expect(mobile.getByText(copy.detail)).toBeVisible();
+    await mobile.getByRole("button", { name: "Torna alla domanda" }).tap();
+    await mobile.getByRole("button", { name: "No", exact: true }).tap();
+    await expect(mobile.getByText(copy.no)).toBeVisible();
+    await mobile.goto(url);
+    await expect(mobile.getByText("Collegamento non disponibile.")).toBeVisible();
+    await controls();
+    await page.getByRole("button", { name: "Mostra sul tablet e disconnettimi" }).click();
+    await screen(page);
+    await page.getByRole("button", { name: "Sì", exact: true }).press("Enter");
+    await expect(page.getByText(copy.yes)).toBeVisible();
+    await page.getByRole("button", { name: "Rivedi la scelta" }).tap();
+    await page.getByRole("button", { name: "No", exact: true }).tap();
+    await expect(page.getByText(copy.no)).toBeVisible();
+    await page.goBack();
+    await expect(page.locator("body")).not.toContainText("Private Sample");
+    await page.goto(contact);
+    await expectAt(page, /\/sign-in/);
+  } finally {
+    await Promise.all([business.end(), runtime.end(), phone.close(), tablet.close()]);
   }
 });

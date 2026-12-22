@@ -2342,6 +2342,17 @@ const CORE = createActionRegistry([
     }),
   ),
   {
+    id: "core.consent.declared",
+    version: 1,
+    target: "contact",
+    allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["notes"] } },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "A refusal or new evidence supersedes the declaration." },
+    async run() {
+      throw new Error("use the historical declaration entry point");
+    },
+  },
+  {
     id: "core.plugin.record.created",
     version: 1,
     target: "contact",
