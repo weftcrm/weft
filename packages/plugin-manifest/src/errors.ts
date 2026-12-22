@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 const messages = {
+  connector_asset_type: {
+    en: "Choose glb, obj, ply, stl, pdf, png or jpeg and declare only its matching media type.",
+    it: "Scegli glb, obj, ply, stl, pdf, png o jpeg e dichiara solo il tipo di contenuto corrispondente.",
+  },
   unknown_slot: {
     en: "The view names an unknown core slot.",
     it: "La vista indica uno spazio di Weft sconosciuto.",

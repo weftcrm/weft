@@ -12,7 +12,12 @@ export {
   type ManifestErrorCode,
   type ManifestIssue,
 } from "./errors.ts";
-export { checkManifestJson, MAX_MANIFEST_BYTES, MAX_MANIFEST_DEPTH } from "./json.ts";
+export {
+  checkManifestJson,
+  MAX_MANIFEST_BYTES,
+  MAX_MANIFEST_DEPTH,
+  parseBoundedJson,
+} from "./json.ts";
 export type { McpCard } from "./mcp-schema.ts";
 export {
   CAPABILITIES,
@@ -44,6 +49,7 @@ export {
   checkManifest,
   checkManifestView,
   checkStoredManifest,
+  connectorAssetType,
   type FieldGrant,
   type FileGrant,
   type ManifestAction,

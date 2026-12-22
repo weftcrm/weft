@@ -19,7 +19,7 @@ import {
   UUID,
   WORK_TIMEOUT_MS,
 } from "./protocol.ts";
-import { LAUNCHER_TIMEOUT_MS, type TARGET_DEADLINES } from "./target-profile.ts";
+import { CONNECTOR_CALL_MS, LAUNCHER_TIMEOUT_MS, type TARGET_DEADLINES } from "./target-profile.ts";
 
 export interface SupervisedWork {
   readonly installation: string;
@@ -227,7 +227,10 @@ export async function openSupervisor(
               if (!ready) throw new RunnerError("context_denied");
             } else if (typeof message.method === "string" && ready) {
               const call = request(value, work.token);
-              const callMs = config.deadlines?.callMs ?? CALL_TIMEOUT_MS;
+              const callMs =
+                call.method === "connectors.call"
+                  ? CONNECTOR_CALL_MS
+                  : (config.deadlines?.callMs ?? CALL_TIMEOUT_MS);
               const callSignal = AbortSignal.any([end, AbortSignal.timeout(callMs)]);
               const reply = await Promise.race([
                 work.call(call, callSignal),

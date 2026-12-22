@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import type { IncomingMessage } from "node:http";
+import { Readable } from "node:stream";
 import { describe, expect, it } from "vitest";
+import { receive } from "../src/connectors/responses.ts";
 import {
   MODEL_FORMATS,
   MODEL_LIMITS,
@@ -57,6 +60,106 @@ function buildBinaryStl(triangles: number[][][]): Uint8Array {
   return out;
 }
 
+function triangleGlb() {
+  const floats = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const indices = new Uint16Array([0, 1, 2]);
+  const bin = new Uint8Array(floats.byteLength + indices.byteLength);
+  bin.set(new Uint8Array(floats.buffer), 0);
+  bin.set(new Uint8Array(indices.buffer), floats.byteLength);
+  const doc = {
+    asset: { version: "2.0" },
+    buffers: [{ byteLength: bin.byteLength }],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: floats.byteLength },
+      { buffer: 0, byteOffset: floats.byteLength, byteLength: indices.byteLength },
+    ],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: 3, type: "VEC3" },
+      { bufferView: 1, componentType: 5123, count: 3, type: "SCALAR" },
+    ],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+  };
+  const glb = buildGlb(doc, bin);
+
+  return { floats, bin, doc, glb };
+}
+
+it("matches each connector asset against all seven declarations and rejects ambiguous bytes", async () => {
+  const obj = Buffer.from("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+  const stl = Buffer.from(
+    buildBinaryStl([
+      [
+        [0, 0, 0],
+        [1, 0, 0],
+        [0, 1, 0],
+      ],
+    ]),
+  );
+  const documents = [
+    ["pdf", "application/pdf", Buffer.from("%PDF-1.7\n")],
+    ["png", "image/png", Buffer.from("89504e470d0a1a0a", "hex")],
+    ["jpeg", "image/jpeg", Buffer.from("ffd8ff", "hex")],
+  ] as const;
+  const formats = [
+    ...documents,
+    ["obj", "model/obj", obj],
+    ["stl", "model/stl", stl],
+    ["glb", "model/gltf-binary", Buffer.from(triangleGlb().glb)],
+    [
+      "ply",
+      "model/ply",
+      Buffer.from(
+        "ply\nformat ascii 1.0\nelement vertex 3\nproperty float x\nproperty float y\nproperty float z\nend_header\n0 0 0\n1 0 0\n0 1 0\n",
+      ),
+    ],
+  ] as const;
+  const read = (bytes: Buffer, extension: string, type: string, header = type) =>
+    receive(
+      Object.assign(Readable.from([bytes]), {
+        statusCode: 200,
+        complete: true,
+        headers: { "content-type": header.toUpperCase() },
+      }) as unknown as IncomingMessage,
+      {
+        kind: "asset",
+        method: "POST",
+        purpose: "archive",
+        path: "/render",
+        action: "render",
+        extension,
+        mediaTypes: [type],
+        maxBytes: 4096,
+      },
+      AbortSignal.timeout(5000),
+    );
+  for (const [actual, expected, bytes] of formats) {
+    for (const [extension, type] of formats) {
+      const response = await read(bytes, extension, type);
+      if (actual === extension)
+        expect(response).toEqual({
+          bytes,
+          storageType: type.startsWith("model/") ? "application/octet-stream" : type,
+        });
+      else {
+        expect(response, actual + " as " + extension).toBeUndefined();
+        expect(await read(bytes, actual, expected, type)).toBeUndefined();
+      }
+    }
+  }
+  const ambiguous = [
+    Buffer.concat([documents[0][2], obj]),
+    ...documents.map(([, , signature]) => {
+      const binary = Buffer.from(stl);
+      signature.copy(binary);
+      return binary;
+    }),
+  ];
+  for (const bytes of ambiguous) {
+    for (const [extension, type] of formats)
+      expect(await read(bytes, extension, type)).toBeUndefined();
+  }
+});
+
 describe("3D model formats and limits (S109)", () => {
   it("keeps formats and limits aligned between core and plugin-ui", () => {
     expect(MODEL_FORMATS).toEqual(["glb", "obj", "ply", "stl"]);
@@ -112,25 +215,7 @@ describe("3D model formats and limits (S109)", () => {
     expect(parsedPly.vertexCount).toBe(3);
     expect(parsedPly.triangleCount).toBe(1);
 
-    const floats = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
-    const indices = new Uint16Array([0, 1, 2]);
-    const bin = new Uint8Array(floats.byteLength + indices.byteLength);
-    bin.set(new Uint8Array(floats.buffer), 0);
-    bin.set(new Uint8Array(indices.buffer), floats.byteLength);
-    const doc = {
-      asset: { version: "2.0" },
-      buffers: [{ byteLength: bin.byteLength }],
-      bufferViews: [
-        { buffer: 0, byteOffset: 0, byteLength: floats.byteLength },
-        { buffer: 0, byteOffset: floats.byteLength, byteLength: indices.byteLength },
-      ],
-      accessors: [
-        { bufferView: 0, componentType: 5126, count: 3, type: "VEC3" },
-        { bufferView: 1, componentType: 5123, count: 3, type: "SCALAR" },
-      ],
-      meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
-    };
-    const glb = buildGlb(doc, bin);
+    const { floats, bin, doc, glb } = triangleGlb();
     const parsedGlb = parseModelBytes(glb, "glb");
     expect(parsedGlb.format).toBe("glb");
     expect(parsedGlb.vertexCount).toBe(3);

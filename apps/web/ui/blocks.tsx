@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The core's drawing of the plugin-ui building blocks. Blocks are data; the
 // look comes only from the core's stylesheet (app/globals.css).
+
 import type {
   Block,
   ButtonBlock,
@@ -11,13 +12,14 @@ import type {
 } from "@weft/plugin-ui";
 import { type FormEvent, type RefObject, useId } from "react";
 import type { Locale } from "../i18n/locale";
-import { ModelViewer } from "./model-viewer";
+import type { ModelChoices } from "../lib/model-assets";
+import { ModelPicker } from "./model-viewer";
 
 export type BlockViewerContext = {
   readonly contactId?: string | undefined;
   readonly pluginId?: string | undefined;
   readonly locale: Locale;
-  readonly resolvedAssets?: Readonly<Record<number, string>> | undefined;
+  readonly resolvedAssets?: ModelChoices | undefined;
 };
 
 type BlockInteraction = {
@@ -173,12 +175,12 @@ function ModelBlockView<K extends string>({
   const resolved =
     blockIndex !== undefined ? viewerContext?.resolvedAssets?.[blockIndex] : undefined;
   return (
-    <ModelViewer
+    <ModelPicker
+      resolved={resolved}
       label={t(block.label)}
       description={t(block.description)}
       empty={t(block.empty)}
       format={block.format}
-      assetId={resolved}
       pluginId={viewerContext?.pluginId}
       contactId={viewerContext?.contactId}
       locale={viewerContext?.locale ?? "en"}

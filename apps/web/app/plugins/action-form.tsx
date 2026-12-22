@@ -5,6 +5,7 @@ import type { PluginActionRef, ViewContent, ViewSlot } from "@weft/plugin-ui";
 import { useEffect, useId, useRef, useState } from "react";
 import type { Locale } from "../../i18n/locale";
 import { translator } from "../../i18n/translate";
+import type { ModelChoices } from "../../lib/model-assets";
 import { Blocks, hasInteractiveAction, InteractiveBlocks } from "../../ui/blocks";
 
 type ActionFeedback =
@@ -31,7 +32,7 @@ export function PluginViewBlocks({
   contactId?: string;
   content: ViewContent;
   locale: Locale;
-  modelAssets?: Readonly<Record<number, string>> | undefined;
+  modelAssets?: ModelChoices | undefined;
 }) {
   const t = translator(locale);
   const errorId = `${useId()}-error`;

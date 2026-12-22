@@ -200,3 +200,71 @@ it("admits two mail deliveries per process and releases both slots on failure", 
   await both;
   expect(await mailSlot(async () => true)).toBe(true);
 });
+
+import type { IncomingMessage } from "node:http";
+import { Readable } from "node:stream";
+import { receive } from "../src/connectors/responses.ts";
+
+it("bounds streamed replies independently of content length and chunk count", async () => {
+  const rule = {
+    action: "render",
+    purpose: "archive",
+    path: "/render",
+    method: "POST",
+    kind: "asset",
+    mediaTypes: ["application/pdf"],
+    extension: "pdf",
+    maxBytes: 8388608,
+  } as const;
+  const read = (chunks: Iterable<Buffer>, size?: string, signal = AbortSignal.timeout(5000)) =>
+    receive(
+      Object.assign(Readable.from(chunks), {
+        statusCode: 200,
+        complete: true,
+        headers: { "content-type": "application/pdf", "content-length": size },
+      }) as unknown as IncomingMessage,
+      rule,
+      signal,
+    );
+  const chunk = Buffer.alloc(65536);
+  chunk.write("%PDF-1.7");
+  const full = Array<Buffer>(128).fill(chunk);
+  const accepted = await read(full);
+  expect(accepted?.bytes?.buffer.byteLength).toBe(rule.maxBytes);
+  expect(await read([...full, chunk], "1")).toBeUndefined();
+  expect(await read([...full, chunk])).toBeUndefined();
+  expect(await read([chunk], "65537")).toBeUndefined();
+  expect(await read([chunk], undefined, AbortSignal.abort())).toBeUndefined();
+});
+
+it("requires the extension, media type and file signature to agree", async () => {
+  for (const [extension, media, bytes] of [
+    ["png", "image/png", Buffer.from("89504e470d0a1a0a", "hex")],
+    ["jpeg", "image/jpeg", Buffer.from("ffd8ff", "hex")],
+    ["pdf", "application/pdf", Buffer.from("%PDF-1.7")],
+  ] as const) {
+    const read = (suffix: string, data: Buffer) =>
+      receive(
+        Object.assign(Readable.from([data]), {
+          statusCode: 200,
+          complete: true,
+          headers: { "content-type": media },
+        }) as unknown as IncomingMessage,
+        {
+          kind: "asset",
+          method: "POST",
+          purpose: "archive",
+          path: "/render",
+          action: "render",
+          extension: suffix,
+          mediaTypes: [media],
+          maxBytes: 100,
+        },
+        AbortSignal.timeout(5000),
+      );
+    expect((await read(extension, bytes))?.bytes).toEqual(bytes);
+    expect(await read(extension, Buffer.from("<html>"))).toBeUndefined();
+    expect(await read(extension === "pdf" ? "png" : "pdf", bytes)).toBeUndefined();
+    expect(await read("bin", bytes)).toBeUndefined();
+  }
+});

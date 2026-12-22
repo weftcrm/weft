@@ -33,6 +33,12 @@ function sameToken(left: string, right: string): boolean {
 
 function granted(manifest: PluginManifest, request: RpcRequest): boolean {
   const { params } = request;
+  if (request.method === "connectors.call")
+    return manifest.connectors.some(
+      (c) => c.id === params.connector && c.responses?.some((r) => r.action === params.action),
+    );
+  if (request.method === "connectors.status")
+    return manifest.connectors.some((c) => c.responses?.length);
   if (request.method === "numbers.assign" || request.method === "numbers.read") {
     if (!manifest.data.adds.numberSeries?.includes(String(params.series))) return false;
     if (params.resource === undefined) return request.method === "numbers.read";

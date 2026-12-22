@@ -2,6 +2,8 @@
 import type { Limits } from "./limits.ts";
 
 export const CALL_TIMEOUT_MS = 1_000;
+// Allow one bounded HTTPS exchange plus the normal host RPC budget.
+export const CONNECTOR_CALL_MS = 5_000 + CALL_TIMEOUT_MS;
 export const WORK_TIMEOUT_MS = 12_000;
 
 export const TARGET_BASE =

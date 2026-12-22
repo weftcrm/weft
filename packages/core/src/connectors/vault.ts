@@ -24,6 +24,7 @@ export function vaultKeys() {
       hkdfSync("sha256", Buffer.from(raw, "hex"), "weft", "connectors v1 " + purpose, size),
     );
   return {
+    authorizationKey: derive("connector authorization", 32),
     directoryKey: derive("personal directory", 32),
     key: derive("seal", 32),
     id: derive("identifier", 16).toString("hex"),
@@ -73,7 +74,27 @@ export async function listConnectors({ business, companyId, actor }: VaultScope)
   return asViewer(business, companyId, actor, async (client) => {
     const entries = await cards(client, null, null);
     if (entries.length) vaultKeys();
+    const delegated = new Map<string, Record<string, string>>();
+    for (const { row, spec } of entries)
+      if (row.reference && spec.responses) {
+        delegated.set(
+          row.reference,
+          (
+            await client.query("select weft.connector_delegation($1,null,null) as grants", [
+              row.reference,
+            ])
+          ).rows[0].grants ?? {},
+        );
+      }
     return entries.map(({ row, spec, plugin }) => ({
+      ...(spec.responses
+        ? {
+            responses: spec.responses.map(({ action }) => ({
+              action,
+              enabled: Object.hasOwn(delegated.get(row.reference ?? "") ?? {}, action),
+            })),
+          }
+        : {}),
       plugin,
       installation: row.installation,
       connector: spec.id,

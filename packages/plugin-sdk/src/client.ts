@@ -57,6 +57,20 @@ export interface PluginClient {
     series: string,
     by: { resource: string; recordId: string } | { idempotencyKey: string },
   ): Promise<number>;
+  callConnector(input: {
+    connector: string;
+    action: string;
+    effect: string;
+    subjects: readonly {
+      subject: string;
+      proof: string;
+      proofVersion: number;
+      state: string;
+      version: number;
+    }[];
+    body?: unknown;
+  }): Promise<unknown>;
+  connectorStatus(effect: string): Promise<unknown>;
   callAction(ref: string, input: Readonly<Record<string, unknown>>): Promise<unknown>;
 }
 
@@ -95,10 +109,13 @@ export function createPluginClient(
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
-      timer = setTimeout(() => {
-        reject(new PluginRpcError("timeout", "The RPC call timed out."));
-        abort.abort();
-      }, timeoutMs);
+      timer = setTimeout(
+        () => {
+          reject(new PluginRpcError("timeout", "The RPC call timed out."));
+          abort.abort();
+        },
+        method === "connectors.call" && options?.timeoutMs === undefined ? 6500 : timeoutMs,
+      );
     });
     let raw: RpcResponse;
     try {
@@ -156,6 +173,12 @@ export function createPluginClient(
     },
     async readNumber(series, by) {
       return checkedNumber(await send("numbers.read", { series, ...by }));
+    },
+    callConnector(input) {
+      return send("connectors.call", { ...input });
+    },
+    connectorStatus(effect) {
+      return send("connectors.status", { effect });
     },
     callAction(ref, input) {
       return send("actions.call", { ref, input });

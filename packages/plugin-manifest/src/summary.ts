@@ -32,6 +32,12 @@ export interface SummarySource {
     }[];
   };
   readonly connectors: readonly {
+    readonly responses?: readonly {
+      action: string;
+      kind: string;
+      purpose: string;
+      maxBytes: number;
+    }[];
     readonly inbound?: readonly string[];
     readonly methods: readonly string[];
     readonly baseUrl: string;
@@ -234,6 +240,12 @@ function eventSentence(
 
 function connectorSentences(
   connector: {
+    readonly responses?: readonly {
+      action: string;
+      kind: string;
+      purpose: string;
+      maxBytes: number;
+    }[];
     readonly inbound?: readonly string[];
     readonly methods: readonly string[];
     readonly baseUrl: string;
@@ -262,7 +274,13 @@ function connectorSentences(
           ".",
       ]
     : [];
-  if (configured) return [call, reach, secret, ...hooks];
+  const replies =
+    connector.responses?.map((r) =>
+      lang === "it"
+        ? `Risposta ${declared(r.action)} per ${declared(r.purpose)} fino a ${r.maxBytes} byte (${r.kind === "asset" ? "file riservato" : "JSON al plugin"}).`
+        : `Response ${declared(r.action)} for ${declared(r.purpose)} up to ${r.maxBytes} bytes (${r.kind === "asset" ? "private file" : "JSON to plugin"}).`,
+    ) ?? [];
+  if (configured) return [call, reach, secret, ...hooks, ...replies];
   const host =
     lang === "it"
       ? "Il manifesto dichiara il nome host. Una connessione richiede una verifica separata degli indirizzi di rete."

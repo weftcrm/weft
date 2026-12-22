@@ -69,7 +69,7 @@ export function ConnectorForm({
         const data = new FormData(form, (event.nativeEvent as SubmitEvent).submitter);
         const field = form.elements.namedItem("token");
         if (field instanceof HTMLInputElement) field.value = "";
-        if (data.get("operation") === "disconnect") data.delete("token");
+        if (data.has("delegation") || data.get("operation") === "disconnect") data.delete("token");
         sending.current = true;
         setBusy(true);
         setFailed(false);
@@ -92,6 +92,21 @@ export function ConnectorForm({
       <input type="hidden" name="installation" value={item.installation} />
       <input type="hidden" name="connector" value={item.connector} />
       <input type="hidden" name="reference" value={item.reference ?? ""} />
+      {"responses" in item &&
+        item.reference &&
+        item.responses?.map(({ action, enabled }) => (
+          <button
+            key={action}
+            type="submit"
+            className="button"
+            disabled={busy || (!enabled && !item.enabled)}
+            formNoValidate
+            name="delegation"
+            value={(enabled ? "disable:" : "enable:") + action}
+          >
+            {t(enabled ? "vault.revokeDelegation" : "vault.delegate")} · {action}
+          </button>
+        ))}
       {"action" in item ? (
         <>
           <input type="hidden" name="inbound" value={item.action} />

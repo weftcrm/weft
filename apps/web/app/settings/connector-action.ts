@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use server";
-import { changeConnector, changeInbound, verifyEffect } from "@weft/core";
+import { changeConnector, changeDelegation, changeInbound, verifyEffect } from "@weft/core";
 import { headers } from "next/headers";
 import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
@@ -24,6 +24,12 @@ export async function saveConnector(form: FormData) {
       origin: String(form.get("origin") ?? ""),
       token: form.get("operation") === "disconnect" ? null : String(form.get("token") ?? ""),
     };
+    const delegation = form.get("delegation");
+    if (typeof delegation === "string" && input.reference) {
+      const [operation, action] = delegation.split(":");
+      if (!action || (operation !== "enable" && operation !== "disable")) return false;
+      return await changeDelegation(scope, input.reference, action, operation === "enable");
+    }
     const action = form.get("inbound");
     return typeof action === "string"
       ? await changeInbound(scope, {

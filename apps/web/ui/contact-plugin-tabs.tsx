@@ -16,6 +16,7 @@ import {
 import { PluginViewBlocks } from "../app/plugins/action-form";
 import type { Locale } from "../i18n/locale";
 import { translator } from "../i18n/translate";
+import type { ModelChoices } from "../lib/model-assets";
 import { Slot } from "./slot";
 
 type PluginTab = {
@@ -24,7 +25,7 @@ type PluginTab = {
   busy?: boolean;
   threads?: readonly { id: string; channelLabel: string; lastMessageAt: string }[];
   editors?: readonly { resource: string; recordKey: string }[];
-  modelAssets?: Readonly<Record<number, string>>;
+  modelAssets?: ModelChoices;
   saluti?: { status: "plugin_context_contended" } | { name: string | null; phoneDenied: boolean };
 };
 type SlotRead = "idle" | "loading" | "unavailable" | readonly PluginTab[];

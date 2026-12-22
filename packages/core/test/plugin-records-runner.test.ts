@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { dispatchResponse } from "../src/connectors/responses.ts";
 import { startTargetPluginRunner } from "../src/plugin-runner/index.ts";
 
 const state = vi.hoisted(() => ({
@@ -32,6 +33,10 @@ const state = vi.hoisted(() => ({
   } as Record<string, unknown>,
 }));
 
+vi.mock("../src/connectors/responses.ts", () => ({
+  dispatchResponse: vi.fn(async () => ({ width: 42 })),
+  connectorStatus: vi.fn(async () => "sent"),
+}));
 vi.mock("../src/plugin-runner/supervisor.ts", () => ({
   startEngineeringSupervisor: () => {
     throw new Error("engineering supervisor is unused");
@@ -291,6 +296,51 @@ it("dispatches paged list, read, versioned write, conflict, manifest-gated rever
     },
   ]);
 
+  state.replies = [];
+  const effect = randomUUID();
+  const delivery = {
+    connector: "render",
+    action: "measure",
+    effect,
+    subjects: [
+      {
+        subject: target.targetId,
+        proof: "document",
+        state: "decision",
+        proofVersion: 1,
+        version: 1,
+      },
+    ],
+    body: { width: 21 },
+  };
+  state.calls = [
+    { id: "measurement", method: "connectors.call", params: delivery },
+    { id: "status", method: "connectors.status", params: { effect } },
+  ];
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toEqual([
+    { id: "measurement", ok: true, result: { width: 42 } },
+    { id: "status", ok: true, result: "sent" },
+  ]);
+  state.replies = [];
+  state.calls = [{ id: "lost", method: "connectors.call", params: delivery }];
+  vi.mocked(dispatchResponse).mockImplementationOnce(async () => {
+    state.live = false;
+    return { assetId: randomUUID() };
+  });
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toEqual([
+    { id: "lost", ok: false, error: { code: "denied", message: "The call was refused." } },
+  ]);
+  state.live = true;
+  state.calls = [
+    {
+      id: "forged",
+      method: "connectors.call",
+      params: { ...delivery, origin: "https://other.example" },
+    },
+  ];
+  expect(await runner.runPluginRecords(target, token)).toBe("protocol");
   state.replies = [];
   const lookup = { series: "ticket", idempotencyKey: "11111111-1111-4111-8111-111111111111" };
   state.calls = [

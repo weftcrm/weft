@@ -2,7 +2,7 @@
 
 import { parseBlock, type ViewContent, type ViewSlot } from "@weft/plugin-ui";
 import { formatManifestIssue, type ManifestIssue } from "./errors.ts";
-import { type McpCard, registerMcpName, validMcpCard } from "./mcp-schema.ts";
+import { type McpCard, registerMcpName, validMcpCard, validResponseSchema } from "./mcp-schema.ts";
 import {
   type CapabilityName,
   EFFECT_RISK,
@@ -76,6 +76,21 @@ export interface ManifestView {
   readonly content?: ViewContent;
 }
 
+// Every accepted pair also needs a byte validator in the host.
+const assetTypes: Readonly<Record<string, string>> = Object.freeze({
+  glb: "model/gltf-binary",
+  obj: "model/obj",
+  ply: "model/ply",
+  stl: "model/stl",
+  pdf: "application/pdf",
+  png: "image/png",
+  jpeg: "image/jpeg",
+});
+
+export function connectorAssetType(extension: string | undefined) {
+  return extension && Object.hasOwn(assetTypes, extension) ? assetTypes[extension] : undefined;
+}
+
 export interface ManifestConnector {
   readonly id: string;
   readonly baseUrl: string;
@@ -83,6 +98,17 @@ export interface ManifestConnector {
   readonly paths: readonly string[];
   readonly secretRef: string;
   readonly inbound?: readonly string[];
+  readonly responses?: readonly {
+    readonly action: string;
+    readonly method: HttpMethod;
+    readonly path: string;
+    readonly purpose: string;
+    readonly kind: "json" | "asset";
+    readonly maxBytes: number;
+    readonly schema?: McpCard["outputSchema"];
+    readonly mediaTypes?: readonly string[];
+    readonly extension?: string;
+  }[];
   readonly maxBodyKb: number;
 }
 
@@ -161,7 +187,7 @@ export type CheckResult =
       readonly issues: readonly ManifestIssue[];
     };
 
-export function refused(issue: ManifestIssue): CheckResult {
+export function refused(issue: ManifestIssue): Extract<CheckResult, { ok: false }> {
   return { ok: false, errors: [formatManifestIssue(issue, "en")], issues: [issue] };
 }
 
@@ -224,6 +250,8 @@ function checkViewContent(view: ManifestView, path: string): ManifestIssue | und
   for (const [index, block] of content.blocks.entries()) {
     const blockPath = `${path}.content.blocks[${index}]`;
     if (!parseBlock(block).ok) return { code: "value", path: blockPath };
+    if (block.component === "model" && view.slot === "app.menu")
+      return { code: "value", path: blockPath };
     const keys = [block.label];
     if (block.component === "list") keys.push(block.empty);
     if (block.component === "model") keys.push(block.description, block.empty);
@@ -370,6 +398,38 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
 }
 
 function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
+  for (const connector of manifest.connectors) {
+    const actions = new Set<string>(),
+      routes = new Set<string>();
+    for (const r of connector.responses ?? []) {
+      if (
+        r.kind === "asset" &&
+        (r.mediaTypes?.length !== 1 ||
+          r.mediaTypes[0]?.toLowerCase() !== connectorAssetType(r.extension))
+      )
+        return { code: "connector_asset_type", path: "manifest.connectors.responses" };
+      const route = r.method + r.path;
+      if (
+        connector.baseUrl !== "configured-at-install" ||
+        !connector.methods.includes(r.method) ||
+        !connector.paths.includes(r.path) ||
+        actions.has(r.action) ||
+        routes.has(route) ||
+        !manifest.data.consentEvidence?.purposes.includes(r.purpose) ||
+        (r.kind === "json"
+          ? !r.schema ||
+            !validResponseSchema(r.schema) ||
+            r.maxBytes > 32768 ||
+            r.mediaTypes ||
+            r.extension
+          : r.schema || !r.mediaTypes || !r.extension)
+      )
+        return { code: "value", path: "manifest.connectors" };
+      actions.add(r.action);
+      routes.add(route);
+    }
+  }
+
   const exposed = new Set<string>();
   for (const [index, action] of manifest.actions.entries()) {
     if (action.record) {

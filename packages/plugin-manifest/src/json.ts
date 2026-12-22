@@ -13,6 +13,15 @@ export function checkManifestJson(text: string): CheckResult {
     return refused({ code: "size", path });
   }
 
+  const result = parseBoundedJson(text, true);
+  return "value" in result ? checkManifest(result.value) : result;
+}
+
+export function parseBoundedJson(
+  text: string,
+  manifest = false,
+): { value: unknown } | Extract<CheckResult, { ok: false }> {
+  const path = "manifest";
   // This scan only counts containers and object keys. JSON.parse checks the grammar.
   const stack: ({ keys: Set<string>; key?: string } | null)[] = [];
   try {
@@ -21,9 +30,11 @@ export function checkManifestJson(text: string): CheckResult {
       if (token === "{" || token === "[") {
         // An action's bounded MCP output schema has two extra containers.
         const limit =
-          stack[0]?.key === "actions" && stack[1] === null && stack[2]?.key === "mcp"
-            ? 10
-            : MAX_MANIFEST_DEPTH;
+          manifest && stack[0]?.key === "connectors" && stack[2]?.key === "responses"
+            ? 11
+            : stack[0]?.key === "actions" && stack[1] === null && stack[2]?.key === "mcp"
+              ? 10
+              : MAX_MANIFEST_DEPTH;
         if (stack.length >= limit) return refused({ code: "depth", path });
         stack.push(token === "{" ? { keys: new Set() } : null);
       } else if (token === "}" || token === "]") {
@@ -45,7 +56,7 @@ export function checkManifestJson(text: string): CheckResult {
         frame.key = key;
       }
     }
-    return checkManifest(JSON.parse(text));
+    return { value: JSON.parse(text) };
   } catch {
     return refused({ code: "json", path });
   }

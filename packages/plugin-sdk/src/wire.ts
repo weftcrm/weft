@@ -224,6 +224,35 @@ export function checkedRequest(input: unknown): RpcRequest {
       }
       if (Object.hasOwn(params, "cursor") && !isRecordKey(params.cursor)) protocol();
       break;
+    case "connectors.status":
+      exactKeys(params, ["effect"]);
+      if (!isUuid(params.effect)) protocol();
+      break;
+    case "connectors.call": {
+      allowedKeys(params, ["connector", "action", "effect", "subjects"], ["body"]);
+      if (
+        !isRecordKey(params.connector) ||
+        !isRecordKey(params.action) ||
+        !isUuid(params.effect) ||
+        !Array.isArray(params.subjects) ||
+        params.subjects.length < 1 ||
+        params.subjects.length > 64
+      )
+        protocol();
+      for (const entry of params.subjects) {
+        const item = object(entry);
+        exactKeys(item, ["subject", "proof", "proofVersion", "state", "version"]);
+        if (
+          !isUuid(item.subject) ||
+          !isRecordKey(item.proof) ||
+          !isRecordKey(item.state) ||
+          !positiveInteger(item.version, MAX_RECORD_VERSION) ||
+          !positiveInteger(item.proofVersion, MAX_RECORD_VERSION)
+        )
+          protocol();
+      }
+      break;
+    }
     case "numbers.assign":
     case "numbers.read": {
       const assign = request.method === "numbers.assign";

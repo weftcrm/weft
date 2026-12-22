@@ -45,6 +45,7 @@ export async function dispatchConnector(scope: VaultScope, reference: string, in
     const { spec, origin } = target;
     const { method, path, body } = input;
     if (
+      spec.responses?.some((r) => r.method === method && r.path === path) ||
       !spec.methods.includes(method) ||
       !spec.paths.includes(path) ||
       (body !== undefined &&
@@ -70,6 +71,7 @@ export async function dispatchConnector(scope: VaultScope, reference: string, in
           signal.aborted ||
           liveOrigin !== origin ||
           live.id !== spec.id ||
+          live.responses?.some((r) => r.method === method && r.path === path) ||
           !live.methods.includes(method) ||
           !live.paths.includes(path) ||
           (body !== undefined && Buffer.byteLength(body) > 1024 * live.maxBodyKb)

@@ -5,6 +5,7 @@ import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import { type RecordPolicy, recordPolicy } from "../authorize.ts";
+import { connectorStatus, dispatchResponse } from "../connectors/responses.ts";
 import { asViewer, ViewerMismatchError } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import {
@@ -110,7 +111,10 @@ export async function runHostedPlugin(
     { business, jobs },
   );
   try {
-    if ("target" in work) return await runner.runContact(work.target, work.token);
+    if ("target" in work)
+      return work.target.operation === "core.plugin.records@1"
+        ? await runner.runPluginRecords(work.target, work.token)
+        : await runner.runContact(work.target, work.token);
     if ("operation" in work)
       return await runner.runDeclaredAction(
         work.companyId,
@@ -419,6 +423,26 @@ async function startPluginRunner(
             return found.status === "ok"
               ? { id: call.id, ok: true, result: found.record }
               : denied(call, found.status);
+          }
+          if (call.method === "connectors.call" || call.method === "connectors.status") {
+            const scope = {
+              business: pools.business,
+              companyId: target.companyId,
+              actor: target.actor,
+            };
+            const result =
+              call.method === "connectors.status"
+                ? await connectorStatus(scope, installed.installation, String(call.params.effect))
+                : await dispatchResponse(
+                    scope,
+                    installed.installation,
+                    bearerHash,
+                    target.targetId,
+                    call.params,
+                    signal,
+                  );
+            if (result == null || !(await current(signal))) return denied(call, "denied");
+            return { id: call.id, ok: true, result };
           }
           if (call.method === "numbers.assign" || call.method === "numbers.read") {
             const result = await pluginNumber(
