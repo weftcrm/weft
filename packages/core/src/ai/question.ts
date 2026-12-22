@@ -39,11 +39,13 @@ export function questionPrompt({ question, context }: Pick<AiQuestion, "question
 export async function askQuestion(adapter: QuestionAdapter, request: AiQuestion): Promise<string> {
   const { signal } = request;
   signal.throwIfAborted();
-  const aborted = Promise.withResolvers<never>();
-  const cancel = () => aborted.reject(signal.reason);
-  signal.addEventListener("abort", cancel, { once: true });
+  let cancel: () => void = () => {};
+  const aborted = new Promise<never>((_, reject) => {
+    cancel = () => reject(signal.reason);
+    signal.addEventListener("abort", cancel, { once: true });
+  });
   try {
-    return await Promise.race([deliver(adapter, request), aborted.promise]);
+    return await Promise.race([deliver(adapter, request), aborted]);
   } finally {
     signal.removeEventListener("abort", cancel);
   }
