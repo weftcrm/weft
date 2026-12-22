@@ -8629,7 +8629,7 @@ it("commits interactive sheets, decisions and audit exactly once and rolls back 
     stamp: live.stamp,
     mode: "live",
     values: { ...manual.values, code: "private" },
-    decisions: { code: { action: "include" } },
+    decisions: { code: { action: "correct", text: "private correction" } },
   };
   expect(await guard(ready)).toMatchObject({ status: "ok", saved: { version: 1 } });
   expect(
@@ -8654,7 +8654,7 @@ it("commits interactive sheets, decisions and audit exactly once and rolls back 
       output: { summary: [], rows: [] },
     },
   });
-  expect(JSON.stringify(reopened)).not.toContain('"private"');
+  expect(JSON.stringify(reopened)).not.toContain("private");
   if (!("stamp" in reopened)) throw Error("missing revoked stamp");
   const revoked = { mode: "revoked", stamp: reopened.stamp };
   expect(await guard({ ...revoked, phase: "internal" })).toMatchObject({
