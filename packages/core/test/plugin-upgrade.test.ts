@@ -24,6 +24,15 @@ it("only accepts additions declared by the card and preserves stable bindings", 
     ...shared,
     data: { ...shared.data, companySchemas: { "prices.list": { scope: "company" as const } } },
   };
+  const restricted = {
+    ...standalone,
+    data: {
+      ...standalone.data,
+      companySchemas: { "prices.list": { scope: "company" as const, access: "owner" as const } },
+    },
+  };
+  expect(additiveUpgrade(standalone, restricted)).toBe(true);
+  expect(additiveUpgrade(restricted, standalone)).toBe(false);
   expect(additiveUpgrade(shared, standalone)).toBe(false);
   expect(additiveUpgrade(standalone, shared)).toBe(false);
   const numbered = {

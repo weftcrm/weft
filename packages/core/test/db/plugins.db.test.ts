@@ -2641,6 +2641,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0098_ai_budget.sql",
     "packages/core/migrations/0099_conversation_attachments.sql",
     "packages/core/migrations/0100_model_viewer_assets.sql",
+    "packages/core/migrations/0101_company_record_access.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -3385,6 +3386,117 @@ it("rolls back interrupted signed upgrades and preserves records across upgrade 
     answer: "integrity_mismatch",
   });
   expect((await current())?.state).toBe("disabled");
+});
+
+it("refuses a signed plugin rollback that would widen company access and keeps the current version usable", async () => {
+  const publisher = generateKeyPairSync("ed25519");
+  const reviewer = generateKeyPairSync("ed25519");
+  const trust = parsePrivateTrustConfig(
+    encodePrivateTrustConfig({
+      reviewerActive: reviewer.publicKey,
+      publishers: { bottega: [publisher.publicKey] },
+    }),
+  );
+  const pluginId = "com.example.bottega.pricing";
+  const resource = "pricing.rules";
+  const install = async (version: string, restricted: boolean) => {
+    const manifest = {
+      ...saluti,
+      id: pluginId,
+      publisher: "bottega",
+      version,
+      actions: [],
+      ui: [],
+      jobs: [],
+      data: {
+        adds: { companyRecordTypes: [resource] },
+        companySchemas: {
+          [resource]: { scope: "company", ...(restricted ? { access: "owner" } : {}) },
+        },
+        grants: saluti.data.grants
+          .filter((g) => g.resource === "saluti.greeting")
+          .map((g) => ({ ...g, resource })),
+        search: [],
+        export: false,
+      },
+    };
+    const raw = JSON.stringify(
+      createPrivatePluginPackage({
+        companyId: company,
+        files: { "manifest.json": JSON.stringify(manifest) },
+        publisherPrivateKey: publisher.privateKey,
+        reviewerPrivateKey: reviewer.privateKey,
+      }),
+    );
+    const preview = inspectPrivatePluginPackage(raw, company, trust, "en");
+    if (!preview.ok) throw Error(preview.answer);
+    return installPrivatePlugin(business, company, owner, raw, preview.preview.consentDigest, {
+      trust,
+    });
+  };
+  const current = async () =>
+    (await listPlugins(business, company, owner))?.find((p) => p.plugin_id === pluginId);
+  const target: PluginContextTarget = {
+    actor: owner,
+    companyId: company,
+    pluginId,
+    publisher: "bottega",
+    operation: "core.plugin.records@1",
+    targetId: company,
+  };
+  const otherViewer = { ...target, actor: sales };
+  expect(await install("1.0.0", false)).toEqual({ answer: "installed" });
+  const token = await needToken(target);
+  expect(
+    await writePluginRecord(business, target, token, {
+      op: "create",
+      resource,
+      recordKey: "main",
+      fields: { label: "Rule", value: 10 },
+    }),
+  ).toMatchObject({ status: "saved" });
+  expect(
+    await readPluginRecord(business, otherViewer, await needToken(otherViewer), resource, "main", [
+      "value",
+    ]),
+  ).toEqual({ status: "ok", record: { value: 10 } });
+  expect(await install("1.1.0", true)).toEqual({ answer: "upgraded" });
+  const installed = await current();
+  const digest = installed?.privatePackage?.package_digest;
+  if (!digest) throw Error("Missing package digest");
+  expect(installed.privatePackage?.previousVersion).toBe("1.0.0");
+  expect(await restorePlugin(business, company, owner, pluginId, digest, { trust })).toEqual({
+    answer: "restore_would_widen_access",
+  });
+  expect(await current()).toMatchObject({
+    state: "enabled",
+    version: "1.1.0",
+    privatePackage: { package_digest: digest, previousVersion: "1.0.0" },
+  });
+  expect(
+    (
+      await admin.query(
+        "select owner_only from weft.plugin_company_records where company_id=$1 and resource=$2",
+        [company, resource],
+      )
+    ).rows,
+  ).toEqual([{ owner_only: true }]);
+  expect(await issuePluginContext(business, otherViewer)).toBeNull();
+  const fresh = await needToken(target);
+  expect(await readPluginRecord(business, target, fresh, resource, "main", ["value"])).toEqual({
+    status: "ok",
+    record: { value: 10 },
+  });
+  expect(
+    await writePluginRecord(business, target, fresh, {
+      op: "update",
+      resource,
+      recordKey: "main",
+      expectedVersion: 1,
+      fields: { value: 11 },
+    }),
+  ).toMatchObject({ status: "saved", version: 2 });
+  expect(await install("1.2.0", true)).toEqual({ answer: "upgraded" });
 });
 
 it("imports immutable private assets and checks both sites, assignment, purpose and revocation", {
@@ -5357,10 +5469,10 @@ it("enforces company scope without contacts across writes, imports and pages", a
     ui: [],
     jobs: [],
     data: {
-      adds: { companyRecordTypes: [resource, denied, fixed] },
+      adds: { companyRecordTypes: [resource, denied, fixed], numberSeries: ["ticket"] },
       companySchemas: {
         [resource]: { scope: "company" },
-        [fixed]: { scope: "company", immutable: true },
+        [fixed]: { scope: "company", immutable: true, access: "owner" },
         [denied]: { scope: "company" },
       },
       search: [],
@@ -5396,8 +5508,45 @@ it("enforces company scope without contacts across writes, imports and pages", a
       fields,
     });
   expect(await create(denied)).toEqual({ status: "denied" });
-  expect(await create(resource)).toMatchObject({ status: "saved", version: 1 });
-  expect(await create(fixed)).toMatchObject({ status: "saved" });
+  const shared = await create(resource);
+  if (shared.status !== "saved") throw Error("Missing shared record");
+  expect(shared.version).toBe(1);
+  const saved = await create(fixed);
+  if (saved.status !== "saved") throw Error("Missing private record");
+  expect(
+    await writePluginRecord(business, target, token, {
+      op: "update",
+      resource: fixed,
+      recordKey: "main",
+      expectedVersion: 1,
+      fields: { label: "Revised" },
+    }),
+  ).toMatchObject({ status: "saved", version: 2 });
+  // Actor search itself requires ownership. Isolate the per-fact filter with a real sales proof.
+  await admin.query("begin");
+  try {
+    await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+    await admin.query("select weft.prove_session($1)", [sales.credential.session]);
+    const visible = async (fact: string) =>
+      (
+        await admin.query(
+          `select weft.history_fact_visible($1,'user',f.target_id,array['name'],f,true) as visible
+       from weft.audit_facts f where f.company_id=$2 and f.id=$3`,
+          [sales.id, company, fact],
+        )
+      ).rows;
+    expect(await visible(shared.factId)).toEqual([{ visible: true }]);
+    expect(await visible(saved.factId)).toEqual([{ visible: false }]);
+  } finally {
+    await admin.query("rollback");
+  }
+  const audit = (person: WebActor) =>
+    searchAuditActor(business, company, person, owner.id, "Check plugin records");
+  expect((await audit(owner)).rows.map((r) => r.id)).toContain(saved.factId);
+  await expect(audit(sales)).rejects.toThrow();
+  expect(
+    await listPluginRecords(business, target, token, { resource: fixed, fields: ["record_key"] }),
+  ).toMatchObject({ status: "ok", items: [{ record_key: "main" }] });
   const update = (resource: string) =>
     writePluginRecord(business, target, token, {
       resource,
@@ -5432,6 +5581,105 @@ it("enforces company scope without contacts across writes, imports and pages", a
       createdAt: "2020-01-01T00:00:00Z",
       ...fields,
     });
+  expect((await apply("private", fixed)).outcome).toBe("applied");
+  await createSite(business, company, owner, "Company records");
+  const sites = (
+    await admin.query("select id from weft.sites where company_id=$1", [company])
+  ).rows.map((r) => r.id);
+  for (const key of ["site_manager", "sales", "read_only", "owner"]) {
+    const role = (await readRoles(business, company, owner)).find((r) => r.readyKey === key);
+    if (!role) throw Error("Missing role");
+    const id = await createPerson(
+      business,
+      company,
+      owner,
+      { name: key, email: `records-${key}@example.test` },
+      hash,
+    );
+    await setPersonRoles(business, company, owner, id, [role.id]);
+    await setPersonSites(business, company, owner, id, sites);
+    const viewer = { ...target, actor: await actor(id) };
+    const bearer = await needToken(viewer);
+    const read = (type: string, recordKey: string) =>
+      readPluginRecord(business, viewer, bearer, type, recordKey, ["value"]);
+    expect(await read(resource, "main")).toMatchObject({ status: "ok" });
+    if (key === "owner") {
+      expect(await read(fixed, "main")).toMatchObject({ status: "ok" });
+      // Keep the original web proof so session admission cannot mask the active-owner check.
+      await admin.query("begin");
+      try {
+        await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+        await admin.query("select weft.prove_session($1)", [viewer.actor.credential.session]);
+        const access = async () =>
+          (
+            await admin.query(
+              "select weft.record_web_owner($1) as allowed, (weft.current_proof()).person as person",
+              [id],
+            )
+          ).rows;
+        expect(await access()).toEqual([{ allowed: true, person: id }]);
+        await admin.query("update weft_auth.users set deactivated_at=now() where id=$1", [id]);
+        expect(await access()).toEqual([{ allowed: false, person: id }]);
+        await admin.query("commit");
+      } catch (error) {
+        await admin.query("rollback");
+        throw error;
+      }
+      expect(await read(fixed, "main")).toEqual({ status: "denied" });
+      continue;
+    }
+    expect(
+      await undoPluginRecord(business, viewer, bearer, {
+        resource: fixed,
+        recordKey: "main",
+        factId: saved.factId,
+      }),
+    ).toEqual({ status: "denied" });
+    expect(
+      await writePluginRecord(business, viewer, bearer, {
+        op: "link",
+        resource: fixed,
+        recordKey: "main",
+        expectedVersion: 2,
+        fields: { subject: randomUUID() },
+      }),
+    ).toEqual({ status: "denied" });
+    for (const recordKey of ["main", "private", "absent"]) {
+      expect(await read(fixed, recordKey)).toEqual({ status: "denied" });
+      expect(
+        await writePluginRecord(business, viewer, bearer, {
+          op: "create",
+          resource: fixed,
+          recordKey,
+          fields,
+        }),
+      ).toEqual({ status: "denied" });
+      expect(
+        await writePluginRecord(business, viewer, bearer, {
+          op: "update",
+          resource: fixed,
+          recordKey,
+          expectedVersion: 2,
+          fields: { label: "changed" },
+        }),
+      ).toEqual({ status: "denied" });
+      expect(
+        await pluginNumber(business, viewer, bearer, true, {
+          series: "ticket",
+          resource: fixed,
+          recordId: recordKey,
+          idempotencyKey: randomUUID(),
+        }),
+      ).toEqual({ status: "denied" });
+    }
+    expect(
+      await listPluginRecords(business, viewer, bearer, {
+        resource: fixed,
+        fields: ["record_key"],
+        limit: 1,
+      }),
+    ).toEqual({ status: "denied" });
+  }
   await expect(apply("blocked", denied)).rejects.toMatchObject({ code: "42501" });
   for (let i = 0; i < 65; i++) expect((await apply(`list${i}`)).outcome).toBe("applied");
   expect((await apply("list0")).outcome).toBe("skipped");
@@ -5459,11 +5707,14 @@ it("enforces company scope without contacts across writes, imports and pages", a
   expect(
     (
       await admin.query(
-        "select from weft.audit_facts where target_kind='user' and target_id=$1 and action_id='core.plugin.company_record.updated'",
-        [owner.id],
+        `select from weft.audit_facts f join weft.audit_content a on a.fact_id=f.id
+         join weft.plugins p on p.company_id=f.company_id and p.id::text=a.body->>'installation'
+         where f.target_kind='user' and f.target_id=$1 and p.plugin_id=$2
+           and f.action_id='core.plugin.company_record.updated'`,
+        [owner.id, pluginId],
       )
     ).rowCount,
-  ).toBe(1);
+  ).toBe(2);
   await expect(
     admin.query(
       "update weft.plugins set manifest=manifest #- '{data,companySchemas,prices.list}' where company_id=$1 and plugin_id=$2",
@@ -5471,19 +5722,70 @@ it("enforces company scope without contacts across writes, imports and pages", a
     ),
   ).rejects.toMatchObject({ code: "23514" });
 
+  const narrow =
+    "update weft.plugins set manifest=jsonb_set(manifest,'{data,companySchemas,prices.list,access}','\"owner\"') where company_id=$1 and plugin_id=$2";
+  await admin.query("begin");
+  await admin.query(narrow, [company, pluginId]);
+  await admin.query("rollback");
+  expect(
+    (
+      await admin.query(
+        "select from weft.plugin_company_records where resource=$1 and owner_only",
+        [resource],
+      )
+    ).rowCount,
+  ).toBe(0);
+  await admin.query(narrow, [company, pluginId]);
+  expect(
+    (
+      await admin.query(
+        "select from weft.plugin_company_records where resource=$1 and owner_only",
+        [resource],
+      )
+    ).rowCount,
+  ).toBe(66);
+  await expect(
+    admin.query(
+      "update weft.plugins set manifest=manifest #- '{data,companySchemas,prices.list,access}' where company_id=$1 and plugin_id=$2",
+      [company, pluginId],
+    ),
+  ).rejects.toMatchObject({ code: "23514" });
+  expect(await issuePluginContext(business, { ...target, actor: sales })).toBeNull();
+  await perform("disable", pluginId);
+  expect(await issuePluginContext(business, target)).toBeNull();
   await perform("uninstall", pluginId);
   const base = { ...saluti, id: pluginId, actions: [], ui: [], jobs: [] };
   expect(await installPlugin(business, company, owner, JSON.stringify(base))).toEqual({
     answer: "restored",
   });
+  await perform("enable", pluginId);
+  expect(await issuePluginContext(business, target)).toBeNull();
+  expect(
+    (
+      await admin.query(
+        "select count(*)::int as retained from weft.plugin_company_records where company_id=$1 and resource=$2 and owner_only",
+        [company, resource],
+      )
+    ).rows,
+  ).toEqual([{ retained: 66 }]);
   await perform("uninstall", pluginId);
   const linked = { ...manifest, data: { ...manifest.data, companySchemas: {} } };
   await expect(
     installPlugin(business, company, owner, JSON.stringify(linked)),
   ).rejects.toMatchObject({ code: "23514" });
+  await expect(
+    installPlugin(business, company, owner, JSON.stringify(manifest)),
+  ).rejects.toMatchObject({ code: "23514", message: "record access cannot widen" });
   const blind = {
     ...manifest,
-    data: { ...manifest.data, grants: manifest.data.grants.filter((g) => g.op === "create") },
+    data: {
+      ...manifest.data,
+      companySchemas: {
+        ...manifest.data.companySchemas,
+        [resource]: { scope: "company", access: "owner" },
+      },
+      grants: manifest.data.grants.filter((g) => g.op === "create"),
+    },
   };
   expect(await installPlugin(business, company, owner, JSON.stringify(blind))).toEqual({
     answer: "restored",
@@ -5500,7 +5802,7 @@ it("enforces company scope without contacts across writes, imports and pages", a
       }),
     ).toEqual({ status: "denied" });
   }
-});
+}, 30000);
 
 it("serves private 3D model assets with site checks and keeps revoked assets closed (S109)", async () => {
   await admin.query(

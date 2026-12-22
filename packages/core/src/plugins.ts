@@ -60,6 +60,7 @@ export const PLUGIN_ANSWERS = [
   "publisher_mismatch",
   "install_conflict",
   "version_not_newer",
+  "restore_would_widen_access",
   "invalid_transition",
   "invalid",
   "missing",
@@ -464,7 +465,16 @@ export async function restorePlugin(
         [id, expected],
       );
     }),
-  );
+  ).catch((error: unknown) => {
+    // Translate only the access guard, after the failed transaction has rolled back.
+    if (
+      code(error) === "23514" &&
+      error instanceof Error &&
+      error.message === "record access cannot widen"
+    )
+      return { answer: "restore_would_widen_access" } as const;
+    throw error;
+  });
 }
 
 /** Install the release card by its compiled identity. */

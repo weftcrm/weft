@@ -1446,6 +1446,7 @@
   "settings.plugins.answer.restored": "Plugin e dati conservati ripristinati.",
   "settings.plugins.answer.unchanged": "Il plugin era già nello stato richiesto.",
   "settings.plugins.answer.publisher_mismatch": "Questo ID appartiene a un altro editore. Usa il manifesto dell’editore originale.",
+  "settings.plugins.answer.restore_would_widen_access": "La versione precedente consentirebbe anche ad altri utenti di leggere i dati riservati ai titolari. La versione attuale resta installata. Chiedi allo sviluppatore una nuova versione che mantenga la restrizione.",
   "settings.plugins.answer.version_not_newer": "Per aggiornare il plugin scegli una versione più recente.",
   "settings.plugins.answer.install_conflict": "È installato un manifesto diverso per questo plugin. Usa il manifesto installato per attivarlo.",
   "settings.plugins.answer.invalid_transition": "Lo stato attuale del plugin non consente questa modifica.",
