@@ -7541,11 +7541,19 @@ it("records one consent answer and rejects stale links and declarations as evide
   await assign(child, sales.id);
   await assign(subject, sales.id);
   expect(await minor("guardian", sales)).toBeNull();
+  // Simulate an already-issued ticket for a role without a name prefix. Keep
+  // its text digest valid so the role and age guards are tested independently.
+  const simulateRole = (role: "self" | "guardian") =>
+    admin.query(
+      `update weft.consent_requests r set role=$2,card_hash=sha256(convert_to(p.manifest::text,'UTF8'))
+         from weft.plugins p where r.subject=$1 and p.id=r.plugin and p.company_id=r.company_id`,
+      [child, role],
+    );
+  const staleGuardian = (await minor("parent", sales))?.token ?? "";
+  await simulateRole("guardian");
+  expect(await read(staleGuardian)).toBeNull();
   const lost = (await minor("parent", sales))?.token ?? "";
   expect(await read(lost)).not.toBeNull();
-  await admin.query("update weft.consent_requests set role='guardian' where subject=$1", [child]);
-  expect(await read(lost)).toBeNull();
-  await admin.query("update weft.consent_requests set role='parent' where subject=$1", [child]);
   await setPersonSites(business, company, owner, sales.id, [second]);
   expect(await read(lost)).toBeNull();
   await setPersonSites(business, company, owner, sales.id, [siteId, second]);
@@ -7569,7 +7577,7 @@ it("records one consent answer and rejects stale links and declarations as evide
   const parentTicket = (await minor())?.token ?? "";
   const parentReview = (await answer(parentTicket, "yes"))?.review ?? "";
   expect(await issue(true, "link", child)).toBeNull();
-  await admin.query("update weft.consent_requests set role='self' where subject=$1", [child]);
+  await simulateRole("self");
   expect(await read(parentReview)).toBeNull();
   const [minorProof] = await receipts(child);
   expect(await valid(minorProof, child)).toBe(true);
