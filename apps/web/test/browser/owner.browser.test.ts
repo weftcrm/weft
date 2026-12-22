@@ -5936,13 +5936,32 @@ async function checkPersonalAi(browser: Browser) {
 async function checkSurplusForm(page: Page) {
   const origin = "http://127.0.0.1:3198";
   const fixture = new URL("./surplus-transport.mjs", import.meta.url);
+  const orbioFixture = new URL("./orbio-transport.mjs", import.meta.url);
   const app = await startApp(
     3198,
-    { WEFT_BASE_URL: origin, NODE_OPTIONS: "--import=" + fixture.href },
+    {
+      WEFT_BASE_URL: origin,
+      NODE_OPTIONS: "--import=" + fixture.href + " --import=" + orbioFixture.href,
+    },
     { status: 200 },
     PACKAGE,
   );
   try {
+    const orbio = page.locator("#orbio");
+    for (const health of [true, false]) {
+      await page.goto(origin + "/settings/ai");
+      await orbio.getByRole("button", { name: "Load private models" }).tap();
+      await orbio.locator("select").selectOption({ index: 1 });
+      await orbio.locator('[name="accept"]').check();
+      const consent = orbio.locator('[name="health"]');
+      await expect(consent).not.toBeChecked();
+      if (health) await consent.check();
+      await orbio.getByRole("button", { name: "Authorize selection" }).tap();
+      await expect(page).toHaveURL(health ? /refused=1/ : /saved=1/);
+      await expect(orbio).toContainText(health ? "No active authorization" : "Health data off");
+    }
+    await orbio.getByRole("button", { name: "Withdraw authorization" }).tap();
+    await expect(orbio).toContainText("No active authorization");
     const panel = page.locator("#surplus");
     for (const invalid of ["budget", "limit", "pair", null]) {
       await page.goto(origin + "/settings/ai");
@@ -6057,6 +6076,9 @@ test("shows AI spend and disables metered requests without a provider", async ({
         credential: { kind: "web", session },
       };
       const scope = { business, companyId: company, actor };
+      const orbio = (await listConnectors(scope)).find((c) => c.plugin === "com.weft.orbio");
+      if (!orbio) throw Error("Missing Orbio connector");
+      expect(await changeConnector(scope, { ...orbio, token: "synthetic" })).toBe(true);
       const card = (await listConnectors(scope)).find((c) => c.plugin === SURPLUS);
       if (!card) throw Error("Missing Surplus connector");
       expect(await changeConnector(scope, { ...card, token: "inf_synthetic" })).toBe(true);

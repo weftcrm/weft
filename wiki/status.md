@@ -22,15 +22,15 @@ Apply [0108](../packages/core/migrations/0108_ai_provider_events.sql) and refres
 
 ## Orbio
 
-Apply [0104](../packages/core/migrations/0104_ai_provider_consent.sql) and refresh the Linux barrier report. The optional official plugin uses the owner’s vault key and a separate, versioned provider/model authorization at `/settings/ai`. Its connector accepts catalogue reads only. The server calls the pinned MIT Incognito SDK (0.1.0-alpha.10, SHA-512 in the lockfile) for encrypted inference. There is no account policy change, model fallback, resale or MCP tool. The owner sees the last reported token counts.
+Apply [0104](../packages/core/migrations/0104_ai_provider_consent.sql) and refresh the Linux barrier report. The optional official plugin uses the owner’s vault key and a separate, versioned provider/model authorization at `/settings/ai`. Generic connector dispatch only reads the catalogue. The SDK also uses the key for Orbio attestation and sealed completions. The server calls the pinned MIT Incognito SDK (0.1.0-alpha.10, SHA-512 in the lockfile) for encrypted inference. There is no account policy change, model fallback, resale or MCP tool. The owner sees the last reported token counts.
 
-Run the Orbio package tests, core AI and migration tests and sealed owner browser suite. The catalogue envelope is unverified live. Keep health requests disabled until a separate live synthetic check validates the catalogue and attestation. See [AI credits](../docs/site/content/docs/team/ai-credits.mdx).
+Run the Orbio package tests, core AI and migration tests and sealed owner browser suite. The catalogue envelope is unverified live. Health requests require migration 0108, separate owner approval, a successful synthetic Incognito test for the pair and two current proofs per person. Unsupported catalogues block inference. See [AI credits](../docs/site/content/docs/team/ai-credits.mdx).
 
 ### Orbio dependency audit
 
 The workspace pins `undici@7.30.5` with SHA-512 integrity in the lockfile. This clears all 18 Undici advisories, including six high severity findings. Both `pnpm audit` and `pnpm audit --prod` still report one low severity finding, [GHSA-848j-6mx2-7j84](https://github.com/advisories/GHSA-848j-6mx2-7j84), for `elliptic@6.6.1` via `@phala/dcap-qvl@0.6.5`. No audit exclusions apply.
 
-We accept this single finding temporarily because no patched release is available and the installed verifier uses Elliptic only for public signature verification. In `@phala/dcap-qvl/src/crypto-compat.js`, the browser branch calls `keyFromPublic` and `key.verify`. The Node server uses `crypto.createVerify`. This integration never signs with Elliptic or passes it Weft private keys.
+Rechecked on 2026-12-22 against the GitHub advisory, npm registry and `pnpm audit --prod`. The latest release is still 6.6.1. We accept this single finding temporarily because no patched release is available and the installed verifier uses Elliptic only for public signature verification. In `@phala/dcap-qvl/src/crypto-compat.js`, the browser branch calls `keyFromPublic` and `key.verify`. The Node server uses `crypto.createVerify`. This integration never signs with Elliptic or passes it Weft private keys.
 
 Recheck the call path and advisory before enabling health data, which remains blocked. Remove the exception once a compatible update fixes or removes the dependency, both audits are clean and simulated attestation tests pass. Reassess immediately if the verifier starts using private keys or signing.
 

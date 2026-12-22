@@ -64,7 +64,12 @@ async function decide(ref: string, revision: string | null, terms: string, data:
   const [provider, id] = String(data.get("pair") ?? "").split(" ");
   const selection = data.has("withdraw")
     ? null
-    : { provider: provider ?? "", id: id ?? "", accepted: data.has("accept") };
+    : {
+        provider: provider ?? "",
+        id: id ?? "",
+        accepted: data.has("accept"),
+        health: data.has("health"),
+      };
   const ok = await configureOrbio(
     { business: pool, companyId: company, actor: person },
     ref,
@@ -97,10 +102,19 @@ async function renderOrbio(
         <p>{labels.missing}</p>
       ) : (
         <>
+          {decision.pending && (
+            <form action={decide.bind(null, ref, decision.revision, terms)}>
+              <p>{labels.pending}</p>
+              <button className="button" type="submit" name="withdraw">
+                {labels.remove}
+              </button>
+            </form>
+          )}
           {decision.provider && decision.terms === terms ? (
             <form action={decide.bind(null, ref, decision.revision, terms)}>
               <p>
-                {decision.provider} · {decision.id}
+                {decision.provider} · {decision.id} ·{" "}
+                {decision.health ? labels.healthOn : labels.healthOff}
               </p>
               {decision.usage?.input != null && (
                 <p>
@@ -144,6 +158,9 @@ async function renderOrbio(
                 </label>
                 <label>
                   <input type="checkbox" required name="accept" /> {labels.accept}
+                </label>
+                <label>
+                  <input type="checkbox" name="health" /> {labels.health}
                 </label>
                 <Submit primary label={labels.save} />
               </form>
