@@ -3659,7 +3659,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
         secretRef: "fixture",
         baseUrl: "configured-at-install",
         methods: ["POST"],
-        paths: ["/figure", "/measure"],
+        paths: ["/figure", "/measure", "/report"],
         maxBodyKb: 1,
         responses: [
           {
@@ -3671,6 +3671,16 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
             maxBytes: 1024,
             extension: "obj",
             mediaTypes: ["model/obj"],
+          },
+          {
+            action: "report",
+            path: "/report",
+            method: "POST",
+            purpose: "archive",
+            kind: "asset",
+            maxBytes: 1024,
+            extension: "pdf",
+            mediaTypes: ["Application/PDF"],
           },
           {
             action: "measure",
@@ -4193,6 +4203,14 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   payload = mesh;
   for (const [interrupt, restore] of [
     [() => delegate(false), () => delegate(true)],
+    // The grant still exists at save, but its generation changed (host MAC check).
+    [
+      async () => {
+        await delegate(false);
+        await delegate(true);
+      },
+      async () => {},
+    ],
     [
       () => setPersonSites(business, company, owner, sales.id, [first]),
       () => setPersonSites(business, company, owner, sales.id, [first, second]),
@@ -4217,6 +4235,22 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     expect(request).toHaveBeenCalledTimes(sends + 1);
     expect(await counts()).toEqual(stable);
   }
+  // Only the stored MAC changes. The host still sees the same authorization context.
+  const changedStamp = randomUUID();
+  let changed = 0;
+  onSend = async () => {
+    changed =
+      (
+        await admin.query(
+          "update weft.connector_effects set authorization_hash=$1 where company_id=$2 and effect=$3",
+          [randomBytes(32), company, changedStamp],
+        )
+      ).rowCount ?? 0;
+  };
+  expect(await call(changedStamp)).toBeUndefined();
+  expect(changed).toBe(1);
+  expect(await connectorStatus(sender, installation, changedStamp)).toBe("uncertain");
+  expect(await counts()).toEqual(stable);
   onSend = async () => {};
   expect(await changeDelegation(ownerScope, reference, "measure", true)).toBe(true);
   media = "Application/JSON; charset=utf-8";
@@ -4227,6 +4261,18 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   expect(await call(randomUUID())).toBeUndefined();
   expect(await call(randomUUID(), "measure")).toEqual({ x: 1 });
   expect(await counts()).toEqual(stable);
+  expect(await changeDelegation(ownerScope, reference, "report", true)).toBe(true);
+  media = "APPLICATION/pdf; version=1.7";
+  payload = "%PDF-1.7\n%%EOF";
+  const report = (await call(randomUUID(), "report")) as { assetId: string };
+  const linkKey = (await issueAssetLink(business, company, sales, report.assetId))?.split("#")[1];
+  if (!linkKey) throw new Error("Missing report link");
+  const reportDownload = await openAssetDownload(business, company, sales, report.assetId, linkKey);
+  expect(reportDownload).toMatchObject({
+    mediaType: "application/pdf",
+    displayName: report.assetId + ".pdf",
+  });
+  expect(await new Response(reportDownload?.body).text()).toBe(payload);
   media = "model/obj";
   payload = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
   const beforeRace = await counts();

@@ -404,7 +404,8 @@ function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
     for (const r of connector.responses ?? []) {
       if (
         r.kind === "asset" &&
-        (r.mediaTypes?.length !== 1 || r.mediaTypes[0] !== connectorAssetType(r.extension))
+        (r.mediaTypes?.length !== 1 ||
+          r.mediaTypes[0]?.toLowerCase() !== connectorAssetType(r.extension))
       )
         return { code: "connector_asset_type", path: "manifest.connectors.responses" };
       const route = r.method + r.path;

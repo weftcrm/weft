@@ -98,9 +98,7 @@ begin
       perform weft.bind_subjects('asset',asset,p_target,jsonb_build_object('origin','asset',
         'subjects',(select jsonb_agg(x) from jsonb_object_keys(links) x),'label','consent'),false);
       insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint,consent_purpose,bindings)
-        values(tenant,asset,'consent',case rule->>'extension'
-          when 'pdf' then 'application/pdf' when 'png' then 'image/png' when 'jpeg' then 'image/jpeg'
-          else 'application/octet-stream' end,asset::text||'.'||(rule->>'extension'),
+        values(tenant,asset,'consent',p_call->>'storageType',asset::text||'.'||(rule->>'extension'),
           p_bytes,sha256(p_bytes),rule->>'purpose',links);
       if weft.asset_visible(asset) is not true then raise exception 'asset denied'; end if;
     end if;

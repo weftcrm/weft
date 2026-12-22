@@ -11,8 +11,8 @@ import {
   readMcpValue,
 } from "@weft/plugin-manifest";
 import { asViewer } from "../contacts.ts";
-import { mediaTypeOf } from "../file-limits.ts";
-import { isModelFormat, parseModelBytes } from "../model-assets.ts";
+import { originalMediaType } from "../file-limits.ts";
+import { isModelFormat, MODEL_FORMATS, ModelInputError, parseModelBytes } from "../model-assets.ts";
 import { open } from "../two-factor.ts";
 import { publicAddress } from "./dispatch.ts";
 import { allowedOrigin, binding, type VaultScope, vaultKeys } from "./vault.ts";
@@ -64,6 +64,31 @@ export function connectorStatus(
   );
 }
 
+// Skip impossible alternatives before decoding large binary replies. A free-form
+// STL header or an ignored OBJ line can also carry a document signature.
+function matchesAnotherModel(bytes: Buffer, extension: string | undefined) {
+  for (const format of MODEL_FORMATS) {
+    if (format === extension) continue;
+    if (format === "glb" && bytes.toString("ascii", 0, 4) !== "glTF") continue;
+    if (format === "obj" && !bytes.includes("v ") && !bytes.includes("v\t")) continue;
+    if (format === "ply" && !bytes.includes("ply")) continue;
+    if (
+      format === "stl" &&
+      !(bytes.length >= 134 && (bytes.length - 84) % 50 === 0) &&
+      !bytes.includes("vertex ") &&
+      !bytes.includes("vertex\t")
+    )
+      continue;
+    try {
+      parseModelBytes(bytes, format);
+      return true;
+    } catch (error) {
+      if (!(error instanceof ModelInputError)) throw error;
+    }
+  }
+  return false;
+}
+
 // One bounded allocation, independent of chunk count or advertised length.
 export async function receive(res: IncomingMessage, rule: Rule, signal: AbortSignal) {
   try {
@@ -73,7 +98,9 @@ export async function receive(res: IncomingMessage, rule: Rule, signal: AbortSig
       res.statusCode !== 200 ||
       res.headers["content-encoding"] ||
       !media ||
-      (rule.kind === "json" ? media !== "application/json" : !rule.mediaTypes?.includes(media)) ||
+      (rule.kind === "json"
+        ? media !== "application/json"
+        : rule.mediaTypes?.length !== 1 || rule.mediaTypes[0]?.toLowerCase() !== media) ||
       (length !== undefined && (!/^\d+$/.test(length) || Number(length) > rule.maxBytes))
     )
       return;
@@ -89,9 +116,12 @@ export async function receive(res: IncomingMessage, rule: Rule, signal: AbortSig
     const bytes = buffer.subarray(0, offset);
     if (rule.kind === "asset") {
       if (connectorAssetType(rule.extension) !== media) return;
+      const storageType = originalMediaType(bytes);
+      if (storageType !== (isModelFormat(rule.extension) ? "application/octet-stream" : media))
+        return;
       if (isModelFormat(rule.extension)) parseModelBytes(bytes, rule.extension);
-      else if (mediaTypeOf(bytes) !== media) return;
-      return { bytes };
+      if (matchesAnotherModel(bytes, rule.extension)) return;
+      return { bytes, storageType };
     }
     const parsed = parseBoundedJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
     if (!("value" in parsed) || !rule.schema) return;
@@ -119,7 +149,7 @@ export async function dispatchResponse(
     const keys = vaultKeys();
     let authorizationMac: string | undefined;
     const body = JSON.stringify(params.body);
-    const gate = (phase: string, reference?: string, bytes?: Buffer) =>
+    const gate = (phase: string, reference?: string, bytes?: Buffer, storageType?: string) =>
       asViewer(business, companyId, actor, async (client) => {
         signal.throwIfAborted();
         const result = await client.query<Gate>(
@@ -128,7 +158,7 @@ export async function dispatchResponse(
             installation,
             tokenHash,
             target,
-            JSON.stringify({ connector, action, effect, subjects, authorizationMac }),
+            JSON.stringify({ connector, action, effect, subjects, authorizationMac, storageType }),
             phase,
             reference,
             bytes,
@@ -208,7 +238,7 @@ export async function dispatchResponse(
       }
     });
     if (!response) return;
-    const saved = await gate("save", prepared.reference, response.bytes);
+    const saved = await gate("save", prepared.reference, response.bytes, response.storageType);
     signal.throwIfAborted();
     if (!saved) return;
     return rule.kind === "json" ? response.value : { assetId: saved.asset };

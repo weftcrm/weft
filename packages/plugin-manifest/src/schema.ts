@@ -371,7 +371,7 @@ export const MANIFEST_SCHEMA = freezeTree({
                   minItems: 1,
                   maxItems: 16,
                   uniqueItems: true,
-                  items: text("^[a-z0-9][a-z0-9.+_-]*/[a-z0-9][a-z0-9.+_-]*$", 100),
+                  items: text("^[A-Za-z0-9][A-Za-z0-9.+_-]*/[A-Za-z0-9][A-Za-z0-9.+_-]*$", 100),
                 },
                 extension: text("^[a-z0-9]+$", 10),
               },
