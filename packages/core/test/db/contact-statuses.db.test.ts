@@ -416,6 +416,7 @@ describe("contact status tables", () => {
 });
 
 describe("contacts created before the statuses", () => {
+  // Shared-runner CI duration reached 4462 ms, including database creation.
   it("start at the first open status of their company once migration 0016 runs, and their roles gain the field", async () => {
     const older = await createTestDatabase({ migrate: false });
     try {
@@ -479,7 +480,7 @@ describe("contacts created before the statuses", () => {
     } finally {
       await older.drop();
     }
-  });
+  }, 15_000);
 });
 
 describe("who reads and changes the status", () => {

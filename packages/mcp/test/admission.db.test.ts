@@ -8,6 +8,7 @@ import { expect, it } from "vitest";
 import { assistantFixture } from "../../core/src/assistant-demo.ts";
 import { endpoint } from "../src/server.ts";
 
+// Shared-runner CI duration reached 4403 ms, including database creation.
 it("keeps capacity for a real read while two networks present unproven uploads", async () => {
   const db = await createTestDatabase();
   try {
@@ -77,4 +78,4 @@ it("keeps capacity for a real read while two networks present unproven uploads",
   } finally {
     await db.drop();
   }
-});
+}, 15_000);

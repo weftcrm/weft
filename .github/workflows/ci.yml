@@ -121,6 +121,21 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Throwaway CI database only. Suites create and migrate many databases, and
+      # the default durability waits are not part of what the tests check.
+      - name: Relax durability of the throwaway PostgreSQL
+        run: |
+          set -euo pipefail
+          pg="${{ job.services.postgres.id }}"
+          docker exec "$pg" psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "SELECT pg_reload_conf()"
+          docker exec "$pg" psql -U postgres -d postgres -Atqc \
+            "select name || '=' || setting from pg_settings where name in ('fsync','synchronous_commit','full_page_writes') order by name"
+          docker exec "$pg" psql -U postgres -d postgres -Atqc \
+            "select bool_and(setting = 'off') from pg_settings where name in ('fsync','synchronous_commit','full_page_writes')" | grep -qx t
       - name: Database tests
         run: pnpm test:db
 
@@ -240,6 +255,22 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils util-linux
       - name: Install Chromium for Playwright
         run: pnpm --filter @weft/web exec playwright install --with-deps --only-shell chromium
+      # Throwaway CI database only. The browser suite migrates several databases
+      # before the tests, and the default durability waits are not part of what
+      # the tests check.
+      - name: Relax durability of the throwaway PostgreSQL
+        run: |
+          set -euo pipefail
+          pg="${{ job.services.postgres.id }}"
+          docker exec "$pg" psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "SELECT pg_reload_conf()"
+          docker exec "$pg" psql -U postgres -d postgres -Atqc \
+            "select name || '=' || setting from pg_settings where name in ('fsync','synchronous_commit','full_page_writes') order by name"
+          docker exec "$pg" psql -U postgres -d postgres -Atqc \
+            "select bool_and(setting = 'off') from pg_settings where name in ('fsync','synchronous_commit','full_page_writes')" | grep -qx t
       # The app under test runs against this job's PostgreSQL, set up as an install would.
       - name: Create the Weft database and apply the migrations
         run: |
@@ -500,6 +531,21 @@ jobs:
           docker version --format '{{.Server.Version}}'
           docker compose version
           docker buildx version
+      - name: Record listeners on ports 80 and 443
+        run: |
+          set -euo pipefail
+          echo "TCP listeners on ports 80 and 443, before the install"
+          sudo ss -ltnp
+          echo "Processes holding ports 80 or 443"
+          sudo ss -H -ltnp '( sport = :80 or sport = :443 )' | while read -r line; do
+            echo "$line"
+            pid="$(printf '%s\n' "$line" | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+            if [ -n "$pid" ]; then
+              sudo tr '\0' ' ' < "/proc/$pid/cmdline" || true
+              echo
+              sudo ps -o pid,user,comm,args -p "$pid" || true
+            fi
+          done
       - name: Make a root-only parent for the instance
         run: sudo install -d -o root -g root -m 0755 "$(dirname "$WEFT_HOME")"
       - name: The install refuses a disk with less free space than the cap
@@ -574,7 +620,7 @@ jobs:
           git fetch --no-tags --depth=1 origin "$base"
           git worktree add --detach "$s23" "$base"
           sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
-            WEFT_COMPOSE_EXTRA="$s23/deploy/test-server/compose.ci.yaml" \
+            WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             "$s23/deploy/test-server/install.sh" >"$RUNNER_TEMP/s23.txt" 2>&1 || { tail -n 30 "$RUNNER_TEMP/s23.txt"; exit 1; }
           tail -n 15 "$RUNNER_TEMP/s23.txt"
           # It installed over the stopped run's database, from migration 0014 on.
@@ -1050,5 +1096,20 @@ jobs:
           node-version-file: .node-version
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      # Throwaway CI database only. This job migrates through 0024, and the
+      # default durability waits are not part of what the check needs.
+      - name: Relax durability of the throwaway PostgreSQL
+        run: |
+          set -euo pipefail
+          pg="${{ job.services.postgres.id }}"
+          docker exec "$pg" psql -U postgres -d postgres -v ON_ERROR_STOP=1 \
+            -c "ALTER SYSTEM SET fsync = off" \
+            -c "ALTER SYSTEM SET synchronous_commit = off" \
+            -c "ALTER SYSTEM SET full_page_writes = off" \
+            -c "SELECT pg_reload_conf()"
+          docker exec "$pg" psql -U postgres -d postgres -Atqc \
+            "select name || '=' || setting from pg_settings where name in ('fsync','synchronous_commit','full_page_writes') order by name"
+          docker exec "$pg" psql -U postgres -d postgres -Atqc \
+            "select bool_and(setting = 'off') from pg_settings where name in ('fsync','synchronous_commit','full_page_writes')" | grep -qx t
       - name: S22 web and worker stay up through migration 0024
         run: bash scripts/s22-file-compat.sh

@@ -1025,6 +1025,7 @@ it("a file row only points at a stored upload", async () => {
   });
 });
 
+// Shared-runner CI duration reached 4333 ms.
 it("an unpublished file stays hidden and outside the quota until its bytes are published", async () => {
   const shop = await openCompany("marco-bozza@example.test", "Bozza Esempio");
   const holder = await contactOf(shop.business, shop.id, shop.owner, shop.site, "Cliente uno");
@@ -1088,7 +1089,7 @@ it("an unpublished file stays hidden and outside the quota until its bytes are p
   expect(
     (await readContactFiles(shop.business, shop.id, shop.owner, other)).map((row) => row.id),
   ).toHaveLength(FILE_LIMITS.maxPerRecord);
-});
+}, 15_000);
 
 it("a download asks for twenty hashes and never the token", async () => {
   const ident = await admin.query<{ args: string; body: string }>(

@@ -405,6 +405,8 @@ describe("jobs", () => {
     );
   });
 
+  // Shared-runner CI duration reached 4896 ms. Four CLI processes can exceed
+  // the default five seconds.
   it("the documented restart commands finish one ping", async () => {
     const readme = await readFile(new URL("../../README.md", import.meta.url), "utf8");
     const block = readme.match(/The restart demo[\s\S]*?```sh\r?\n([\s\S]*?)```/);
@@ -445,7 +447,7 @@ describe("jobs", () => {
     expect(await rows<{ n: number }>("select count(*)::int as n from weft.pings")).toEqual([
       { n: 1 },
     ]);
-  });
+  }, 15_000);
 
   it("a sweep while the effect fence is held cannot mark the row unknown before the provider runs", async () => {
     await app("select weft.append_effect('mail-fence', '{}'::jsonb)");

@@ -128,6 +128,7 @@ describe("runtime connection check", () => {
     expect(await problemsAt(database.urlFor(RUNTIME_ROLE), RUNTIME_ROLE)).toEqual([]);
   });
 
+  // Shared-runner CI duration reached 4410 ms, including database creation.
   it("refuses a session that starts with a company context, wherever it is set", async () => {
     const database = await freshDatabase();
     const admin = await database.connect("admin");
@@ -194,5 +195,5 @@ describe("runtime connection check", () => {
     );
     expect(setting.rows[0]?.value ?? "").toBe("");
     expect(await runtimeConnectionProblems(clean, RUNTIME_ROLE)).toEqual([]);
-  });
+  }, 15_000);
 });

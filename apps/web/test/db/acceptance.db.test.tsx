@@ -949,6 +949,8 @@ describe("auth acceptance gate on the web", () => {
     expect((await signInRoute(LUCA)).status).toBe(200);
   }, 15_000);
 
+  // Shared-runner CI duration reached 4923 ms. Repeated password checks can
+  // exceed the default five seconds.
   it("shares sessions, sign-out, deactivation and the lock count between two app instances, each with its own pool", async () => {
     const pools = [
       createPool(database.urlFor(RUNTIME_ROLE)),
@@ -1008,5 +1010,5 @@ describe("auth acceptance gate on the web", () => {
     } finally {
       for (const pool of pools) await pool.end();
     }
-  });
+  }, 15_000);
 });

@@ -16,6 +16,7 @@ afterEach(async () => {
 });
 
 describe("database status", () => {
+  // Shared-runner CI duration reached 4519 ms, including database creation.
   it("reports the PostgreSQL major, every migration applied and row-level security on", async () => {
     const runtime = await (await database()).connect(RUNTIME_ROLE);
 
@@ -43,7 +44,7 @@ describe("database status", () => {
       roleCanBypass: false,
       active: true,
     });
-  });
+  }, 15_000);
 
   it("reports no migration and no protection on a database that was never migrated", async () => {
     const runtime = await (await database({ migrate: false })).connect(RUNTIME_ROLE);
@@ -54,6 +55,7 @@ describe("database status", () => {
     expect(status.rowLevelSecurity.active).toBe(false);
   });
 
+  // Shared-runner CI duration reached 4180 ms, including database creation.
   it("counts a migration whose checksum differs as not applied", async () => {
     const runtime = await (await database()).connect(RUNTIME_ROLE);
     const changed = MIGRATIONS.map((entry) =>
@@ -67,8 +69,9 @@ describe("database status", () => {
       total: MIGRATIONS.length,
       upToDate: false,
     });
-  });
+  }, 15_000);
 
+  // Shared-runner CI duration reached 4338 ms, including database creation.
   it("reports protection off for a connection that can bypass it or owns the tables", async () => {
     const migrated = await database();
 
@@ -77,5 +80,5 @@ describe("database status", () => {
 
     const owner = await readDatabaseStatus(await migrated.connect(MIGRATOR_ROLE));
     expect(owner.rowLevelSecurity).toMatchObject({ protectedTables: 0, active: false });
-  });
+  }, 15_000);
 });
