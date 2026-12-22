@@ -4,6 +4,7 @@ import {
   ACTIVE_CUSTOMERS,
   AFTER_SALES,
   CONVERSATIONS_ID,
+  listApproved,
   listConversationAlerts,
   listConversationChannels,
   listConversationEnrollments,
@@ -13,10 +14,13 @@ import {
   type MailSettingsView,
   mailboxSettings,
   readCallsToday,
+  readContactFiles,
   readConversationThread,
   readConversationWaitRule,
   readSites,
   readTeam,
+  type WhatsAppSettings,
+  whatsappManage,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -82,6 +86,14 @@ export default async function PluginMenuPage({
   const calls =
     active && pool && company ? await readCallsToday(pool, company, person, page) : null;
   let convData: {
+    waTemplates: Awaited<ReturnType<typeof listApproved>>;
+    waFiles: { id: string; displayName: string }[];
+    whatsapp:
+      | (WhatsAppSettings & {
+          team: Awaited<ReturnType<typeof readTeam>>;
+          sites: Awaited<ReturnType<typeof readSites>>;
+        })
+      | null;
     mailbox:
       | (MailSettingsView & {
           sites: Awaited<ReturnType<typeof readSites>>;
@@ -151,7 +163,32 @@ export default async function PluginMenuPage({
         readConversationWaitRule(pool, company, person),
       ]);
     const settings = await mailboxSettings({ business: pool, companyId: company, actor: person });
+    const wa = await whatsappManage(
+      { business: pool, companyId: company, actor: person },
+      "settings",
+    );
     convData = {
+      waTemplates:
+        selected?.queue?.mine && selected.queue.account && !selected.queue.withinWindow
+          ? await listApproved(selected.queue.account, {
+              business: pool,
+              companyId: company,
+            }).catch(() => [])
+          : [],
+      waFiles:
+        selected?.queue?.mine && selected.contactId
+          ? (await readContactFiles(pool, company, person, selected.contactId).catch(() => [])).map(
+              ({ id, displayName }) => ({ id, displayName }),
+            )
+          : [],
+      whatsapp:
+        wa && typeof wa !== "string"
+          ? {
+              ...wa,
+              sites: await readSites(pool, company, person),
+              team: await readTeam(pool, company, person),
+            }
+          : null,
       mailbox:
         settings === null
           ? null
@@ -192,6 +229,9 @@ export default async function PluginMenuPage({
             <ConversationsInbox
               t={t}
               mailbox={convData.mailbox}
+              waTemplates={convData.waTemplates}
+              waFiles={convData.waFiles}
+              whatsapp={convData.whatsapp}
               threads={convData.threads}
               selected={convData.selected}
               alerts={convData.alerts}

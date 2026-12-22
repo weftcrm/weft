@@ -21,6 +21,8 @@ import {
   setConversationChannelActive,
   simulateMail,
   verifyMail,
+  whatsappManage,
+  whatsappMedia,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -94,7 +96,9 @@ export async function sendReplyAction(form: FormData): Promise<void> {
   if (!pool || !companyId || !threadId) redirect(`${INBOX_PATH}?notice=unavailable`);
 
   const clientKey = field(form, "clientKey");
-  let body = field(form, "body");
+  const name = field(form, "waTemplate"),
+    language = field(form, "waLanguage");
+  let body = name ? name + " (" + language + ")" : field(form, "body");
   const templateBody = field(form, "templateBody");
   if (!body && templateBody) {
     const values: Record<string, string> = {};
@@ -114,21 +118,36 @@ export async function sendReplyAction(form: FormData): Promise<void> {
   try {
     const file = form.get("mailAttachment");
     if (file instanceof File && file.size > 45000) throw new RangeError();
-    const result = await sendConversationReply(pool, companyId, person, {
-      threadId,
-      clientKey,
-      ...(file instanceof File && file.size
-        ? {
-            mailAttachment: {
-              name: file.name,
-              data: Buffer.from(await file.arrayBuffer()).toString("base64"),
-            },
-          }
-        : {}),
-      body,
-    });
-    uncertain = result.deliveryStatus !== "sent";
-    deduplicated = result.deduplicated;
+    const files = [...new Set(form.getAll("waFile").map(String))];
+    if (files.length > 10 || (files.length && file instanceof File && file.size))
+      throw RangeError();
+    const values = Object.fromEntries(
+      Array.from(form.entries())
+        .filter(([k]) => k.startsWith("waValue."))
+        .map(([k, v]) => [k.slice(8), String(v).trim()]),
+    );
+    for (const attachmentFileId of files.length ? files : [null]) {
+      const result = await sendConversationReply(pool, companyId, person, {
+        threadId,
+        clientKey: attachmentFileId ? clientKey + "." + attachmentFileId : clientKey,
+        ...(attachmentFileId ? { attachmentFileId } : {}),
+        ...(name
+          ? { approvedTemplate: { name, language, revision: field(form, "waRevision"), values } }
+          : {}),
+        ...(file instanceof File && file.size
+          ? {
+              mailAttachment: {
+                name: file.name,
+                data: Buffer.from(await file.arrayBuffer()).toString("base64"),
+              },
+            }
+          : {}),
+        body,
+      });
+      uncertain = result.deliveryStatus !== "sent";
+      deduplicated ||= result.deduplicated;
+      if (uncertain) break;
+    }
   } catch (error) {
     logEvent("plugins.unavailable", error);
     redirect(`${INBOX_PATH}?thread=${encodeURIComponent(threadId)}&notice=error`);
@@ -411,4 +430,43 @@ export async function openAttachmentAction(form: FormData): Promise<void> {
     redirect(`${INBOX_PATH}?notice=unavailable`);
   const href = await issueAssetLink(pool, company, person, asset, 300);
   redirect(href ?? `${INBOX_PATH}?notice=unavailable`);
+}
+
+export async function whatsappAction(form: FormData) {
+  const request = await headers();
+  await refuseRestricted(request);
+  const actor = await requirePerson(request);
+  const business = businessPool(),
+    companyId = instanceCompanyId();
+  if (!business || !companyId) redirect(INBOX_PATH);
+  const value = (key: string) => field(form, key);
+  const op = value("operation"),
+    thread = value("thread");
+  const app = value("app"),
+    verify = value("verify"),
+    token = value("token");
+  try {
+    if (op === "media") await whatsappMedia({ business, companyId, actor }, value("message"));
+    else
+      await whatsappManage(
+        { business, companyId, actor },
+        op,
+        {
+          thread,
+          account: value("account"),
+          days: Number(value("days") || 30),
+          line: value("line"),
+          site: value("site"),
+          operators: form.getAll("operator"),
+          delegated: form.has("delegated"),
+          purpose: value("purpose"),
+          target: value("target") || null,
+          phone: value("phone"),
+        },
+        op === "save" && (app || verify || token) ? { app, verify, token } : undefined,
+      );
+  } catch {
+    redirect(INBOX_PATH + "?notice=error");
+  }
+  redirect(thread ? INBOX_PATH + "?thread=" + encodeURIComponent(thread) : INBOX_PATH);
 }

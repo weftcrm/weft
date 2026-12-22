@@ -268,6 +268,7 @@ describe("row-level security", () => {
       "conversation_attachments",
       "conversation_channels",
       "conversation_messages",
+      "conversation_queues",
       "conversation_sequence_enrollments",
       "conversation_sequences",
       "conversation_templates",
@@ -358,6 +359,11 @@ describe("row-level security", () => {
       "team_effects",
       "user_roles",
       "user_sites",
+      "wa_events",
+      "wa_keys",
+      "wa_lines",
+      "wa_numbers",
+      "wa_oppositions",
     ]);
     for (const row of tables.rows)
       expect(row, row.name).toMatchObject({ enabled: true, forced: true });
@@ -519,6 +525,7 @@ describe("database roles", () => {
       "the role holds function weft.sweep_plugins(): EXECUTE, which no migration grants",
       "the role holds function weft.sweep_task_snapshots(): EXECUTE, which no migration grants",
       "the role holds function weft.unlock_effect(p_id uuid): EXECUTE, which no migration grants",
+      "the role holds function weft.wa_worker(ticket uuid, bytes bytea, filename text, mime text): EXECUTE, which no migration grants",
     ]);
     // weft_jobs is accepted by a pool made for it.
     expect(await refusal(database.urlFor(JOBS_ROLE), JOBS_ROLE)).toMatchObject({ rowCount: 1 });

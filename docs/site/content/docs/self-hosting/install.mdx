@@ -194,7 +194,8 @@ One answer comes before that check: an address that ends with a slash, such as `
 
 ### Inbound connector limits
 
-Keep `/api/connectors` at 1 MiB and a 10-second body read timeout. Only
+Keep `/api/connectors` at 1 MiB and a 10-second body read timeout. Give
+`/api/connectors/whatsapp` a separate 4 MiB (4,194,304 bytes) limit with the same timeout. Only
 `POST /api/connectors/mail` accepts 40 MiB of JSON (enough for a 25 MB file
 in base64). Allow 120 seconds to read it. The installer reads `MAIL_BYTES`
 from `packages/core/src/connectors/inbound.ts` and supplies it to Caddy.
@@ -387,7 +388,7 @@ Before applying `0097_subject_sites`, review **Settings** under **Team**. Assign
 
 For each upgrade from S35 through S47, stop the app, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0111_knowledge`. Migration `0067` lets
+from `0044_quote_money` through `0112_whatsapp`. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those

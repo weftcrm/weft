@@ -1,0 +1,5 @@
+{
+  "source": "message_templates",
+  "fields": ["name", "language", "status", "category", "parameter_format", "components"],
+  "filter": { "status": "APPROVED" }
+}

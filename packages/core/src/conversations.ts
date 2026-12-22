@@ -33,6 +33,7 @@ import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 import { dispatchReply } from "./conversation-mail.ts";
 import { performAction } from "./core-actions.ts";
+import { sendWhatsApp, type TemplateInput, type WhatsAppTransport } from "./whatsapp.ts";
 
 export {
   CONVERSATIONS_ID,
@@ -57,6 +58,7 @@ export interface ConversationChannelRow {
 }
 
 export interface ConversationMessageRow {
+  readonly media?: boolean;
   readonly id: string;
   readonly direction: "inbound" | "outbound";
   readonly authorId: string | null;
@@ -82,6 +84,17 @@ export interface CrossSiteDuplicateNotice {
 }
 
 export interface ConversationThreadDetail {
+  readonly queue?: {
+    account: string | null;
+    phone: string | null;
+    available: boolean;
+    mine: boolean;
+    manager: boolean;
+    withinWindow: boolean;
+    linked: boolean;
+    operators: string[] | null;
+    contacts: { id: string; name: string }[];
+  };
   readonly verified?: boolean;
   readonly id: string;
   readonly channelKind: ChannelKind;
@@ -310,6 +323,9 @@ export async function sendConversationReply(
     readonly attachmentFileId?: string;
     readonly mailAttachment?: { name: string; data: string };
     readonly transport?: Transport;
+    readonly whatsappUpload?: { name: string; bytes: Buffer };
+    readonly whatsappTransport?: WhatsAppTransport;
+    readonly approvedTemplate?: TemplateInput;
   },
 ): Promise<SendMessageResult> {
   const threadId = optionalUuid(input.threadId, "threadId");
@@ -327,12 +343,20 @@ export async function sendConversationReply(
     input: [threadId, clientKey, body, optionalUuid(input.attachmentFileId, "attachmentFileId")],
   });
   if (result.deduplicated || result.deliveryStatus !== "queued") return result;
-  const status = await dispatchReply(
-    { business: pool, companyId: company, actor },
-    result.messageId,
-    attachment,
-    input.transport,
-  );
+  const status =
+    (await sendWhatsApp(
+      { business: pool, companyId: company, actor },
+      result.messageId,
+      input.approvedTemplate,
+      input.whatsappUpload,
+      input.whatsappTransport,
+    )) ??
+    (await dispatchReply(
+      { business: pool, companyId: company, actor },
+      result.messageId,
+      attachment,
+      input.transport,
+    ));
   return status ? { ...result, deliveryStatus: status } : result;
 }
 

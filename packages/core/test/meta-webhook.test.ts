@@ -71,6 +71,19 @@ test("accepts exactly four MiB and bounds concurrent stores", async () => {
     await Promise.all([first, second]);
   }
 });
+test("detects documents from private bytes and refuses active content", async () => {
+  const { documentOf } = await import("../src/whatsapp.ts");
+  const pdf = Buffer.alloc(5000000);
+  pdf.write("%PDF-1.4");
+  expect(documentOf(pdf, "a/b.pdf")).toMatchObject({
+    name: "ab.pdf",
+    type: "application/pdf",
+    kind: "document",
+  });
+  expect(documentOf(Buffer.from([255, 216, 255, 1, 2, 3, 4, 5]), "image.pdf").kind).toBe("image");
+  expect(() => documentOf(Buffer.from("<html>bad</html>"), "invoice.pdf")).toThrow();
+});
+
 test("counts only completely authenticated oversized bodies", async () => {
   const payload = "x".repeat(maxBytes + 1);
   let counted = 0;

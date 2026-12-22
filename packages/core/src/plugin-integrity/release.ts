@@ -122,5 +122,15 @@ export const OFFICIAL_RELEASE = [
       "manifest.json": "e0edb3aa80c63eeb431b04382d551e3c22f13f4c4519fd99f6d4f91c34362197",
       "plugin.mjs": "e0cedcbeb21cde5af36c8544b43db5e57ae74482c4ac253fa29bc0330adf0630"
     }
+  },
+  {
+    "id": "com.weft.whatsapp-business",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "whatsapp-business",
+    "digest": "883f25de3cd6c62efa28b909fefe94921492e4133e28355016f6b553a1f45fba",
+    "files": {
+      "manifest.json": "1664877f037bd7d1e15ad715beecc3915691a2ba25dca9315b673dab6089ebba"
+    }
   }
 ] as const;

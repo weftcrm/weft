@@ -1,0 +1,16 @@
+{
+  "name": "@weft/plugin-whatsapp-business",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    "./channel": "./src/channel.ts"
+  },
+  "scripts": {
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"channel.test.ts::normalizes messages and receipts without interpreting consent\""
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}

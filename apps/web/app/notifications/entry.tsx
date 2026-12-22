@@ -32,6 +32,7 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
     else if (entry.kind === "meta_blocked") text = t("meta.blocked", { days: String(entry.days) });
     else if (entry.kind === "meta_request") text = t("meta.request");
     else if (entry.kind === "meta_review") text = t("meta.review");
+    else if (entry.kind === "wa_waiting") text = t("wa.waiting");
     else if (entry.kind === "mail_blocked") text = t("mail.blocked");
     else if (entry.kind === "mail_expiring") text = t("mail.expiring");
     else if (entry.kind === "assistant_connected") {
@@ -134,6 +135,8 @@ export function NotificationItem({
             <a className="button" href="/settings#meta">
               Meta Lead Ads
             </a>
+          ) : entry.kind === "wa_waiting" ? (
+            <a href="/plugins/com.weft.conversations">WhatsApp</a>
           ) : entry.kind === "mail_blocked" || entry.kind === "mail_expiring" ? (
             <a className="button" href="/plugins/com.weft.conversations">
               {t("mail.configure")}
