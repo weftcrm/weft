@@ -45,7 +45,6 @@ export const personalPrograms = {
       "read-only",
       "--skip-git-repo-check",
       "--ignore-user-config",
-      "--no-subagents",
       "-c",
       'web_search="disabled"',
       "-",
@@ -83,3 +82,8 @@ export const personalPrograms = {
 } as const;
 export type PersonalProvider = keyof typeof personalPrograms;
 export const personalProviders = Object.keys(personalPrograms) as PersonalProvider[];
+
+export function personalQuestionsEnabled(provider: PersonalProvider) {
+  const program = personalPrograms[provider];
+  return program?.statusVerified === true && program.toolsDisabled === true;
+}

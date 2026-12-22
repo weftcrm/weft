@@ -136,7 +136,6 @@ it("keeps remote login and stdin-only prompt arguments in the official registry"
     "read-only",
     "--skip-git-repo-check",
     "--ignore-user-config",
-    "--no-subagents",
     "-c",
     'web_search="disabled"',
     "-",
@@ -157,4 +156,54 @@ it("keeps remote login and stdin-only prompt arguments in the official registry"
       .filter((entry) => entry.toolsDisabled)
       .map((entry) => entry.program),
   ).toEqual(["claude"]);
+});
+
+it("sends account operations over HTTP for every program but only probes Claude", async () => {
+  const { createServer } = await import("node:http");
+  const { personalInstallation } = await import("../src/ai/personal.ts");
+  const seen: string[] = [];
+  const fixture = createServer(async (req, res) => {
+    if (req.method !== "POST" || req.headers.authorization !== "Bearer fixture") {
+      res.writeHead(403).end();
+      return;
+    }
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const { operation, provider } = JSON.parse(body);
+    seen.push(provider + "/" + operation);
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ state: operation === "disconnect" ? "available" : "connected" }));
+  });
+  await new Promise<void>((resolve) => fixture.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = fixture.address();
+    if (!address || typeof address === "string") throw new Error("Missing HTTP fixture");
+    vi.stubEnv("WEFT_AI_EXECUTOR_URL", "http://127.0.0.1:" + address.port);
+    vi.stubEnv("WEFT_AI_EXECUTOR_KEY", "fixture");
+    const executor = personalInstallation().official;
+    if (!executor) throw new Error("Missing transport");
+    const limits = {
+      timeoutMs: 30000,
+      memoryMiB: 1024,
+      processes: 32,
+      diskMiB: 512,
+      outputBytes: 65536,
+    } as const;
+    for (const provider of ["Claude", "Gemini", "OpenAI", "Grok"] as const) {
+      for (const operation of ["connect", "status", "probe", "disconnect"] as const) {
+        const blocked = operation === "probe" && provider !== "Claude";
+        const reply = await executor.run(
+          { version: 1, directory: "a".repeat(64), provider, operation, limits },
+          AbortSignal.timeout(2000),
+        );
+        expect(reply).toEqual({
+          state: blocked ? "unavailable" : operation === "disconnect" ? "available" : "connected",
+        });
+        expect(seen.splice(0)).toEqual(blocked ? [] : [provider + "/" + operation]);
+      }
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    fixture.close();
+  }
 });

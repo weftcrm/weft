@@ -4,7 +4,7 @@ import type pg from "pg";
 import { accountDirectory, newDirectory } from "../connectors/accounts.ts";
 import { type VaultScope, vaultKeys } from "../connectors/vault.ts";
 import { withCompany } from "../context.ts";
-import { personalPrograms, personalProviders } from "./programs.ts";
+import { personalProviders, personalQuestionsEnabled } from "./programs.ts";
 import { routeAi } from "./router.ts";
 
 type Provider = (typeof personalProviders)[number];
@@ -49,11 +49,13 @@ function service(endpoint?: string, secret?: string): PersonalExecutor | undefin
   return {
     loginOrigin: url.origin,
     async run(request, signal) {
-      const program = personalPrograms[request.provider];
+      // The executor reports account state. Only a probe runs a model.
       // Cleanup must remain possible even when a program is no longer admitted.
       if (
         request.operation !== "disconnect" &&
-        (!program?.statusVerified || !program.toolsDisabled)
+        request.operation !== "status" &&
+        request.operation !== "connect" &&
+        !personalQuestionsEnabled(request.provider)
       )
         return { state: "unavailable" };
       const result = await fetch(url, {
@@ -126,6 +128,7 @@ export async function personalAccount(
       return reply as Record<string, unknown>;
     };
     if (operation === "probe") {
+      if (!personalQuestionsEnabled(provider)) return { state: "unavailable" };
       let generation: string | undefined;
       const verified = await routeAi({
         health: false,

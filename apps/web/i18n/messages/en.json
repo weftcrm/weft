@@ -59,6 +59,7 @@
   "personal.unavailable": "Unavailable on this installation.",
   "personal.connect": "Connect",
   "personal.disconnect": "Disconnect",
+  "personal.questionsPending": "Connected, questions not yet enabled",
   "personal.probe": "Test connection",
   "personal.verified": "The provider replied successfully.",
   "personal.failed": "Request failed. Try again.",

@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { listConnectors, personalAccount, personalPrograms, personalProviders } from "@weft/core";
+import {
+  listConnectors,
+  personalAccount,
+  personalPrograms,
+  personalProviders,
+  personalQuestionsEnabled,
+} from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { requestTranslator } from "../../../../i18n/request";
@@ -81,9 +87,13 @@ export default async function PersonalPage({
           <h2 className="room__heading">{personalPrograms[provider].label}</h2>
           {state === "connected" ? (
             <>
-              <form action={change.bind(null, provider, "probe")}>
-                <Submit label={t("personal.probe")} />
-              </form>
+              {personalQuestionsEnabled(provider) ? (
+                <form action={change.bind(null, provider, "probe")}>
+                  <Submit label={t("personal.probe")} />
+                </form>
+              ) : (
+                <p className="room__text">{t("personal.questionsPending")}</p>
+              )}
               <form action={change.bind(null, provider, "disconnect")}>
                 <Submit label={t("personal.disconnect")} />
               </form>

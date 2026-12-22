@@ -59,6 +59,7 @@
   "personal.unavailable": "Non disponibile su questa installazione.",
   "personal.connect": "Collega",
   "personal.disconnect": "Scollega",
+  "personal.questionsPending": "Collegato, domande non ancora attive",
   "personal.probe": "Prova connessione",
   "personal.verified": "Il fornitore ha risposto correttamente.",
   "personal.failed": "Operazione non riuscita. Riprova.",

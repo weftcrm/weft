@@ -5724,6 +5724,14 @@ async function checkPersonalAi(browser: Browser) {
     await expectAccessible(page, "Personal AI on phone");
     await card.getByRole("button", { name: "Scollega" }).tap();
     await expect(card.getByRole("button", { name: "Collega", exact: true })).toBeVisible();
+    for (const name of ["Gemini", "ChatGPT", "Grok"]) {
+      const linked = page.getByRole("region", { name, exact: true });
+      await linked.getByRole("button", { name: "Collega", exact: true }).tap();
+      await expect(linked.getByText("Collegato, domande non ancora attive")).toBeVisible();
+      await expect(linked.getByRole("button", { name: "Prova connessione" })).toHaveCount(0);
+      await linked.getByRole("button", { name: "Scollega" }).tap();
+      await expect(linked.getByRole("button", { name: "Collega", exact: true })).toBeVisible();
+    }
     expect(await readdir(root)).toEqual([]);
   } finally {
     await context.close();

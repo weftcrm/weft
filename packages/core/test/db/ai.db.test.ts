@@ -114,9 +114,13 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         expect(directories.size).toBe(2);
         expect(await account(owner, "disconnect")).toEqual({ state: "available" });
         expect(await account(owner, "probe")).toEqual({ state: "failed" });
-        expect(await account(user, "probe")).toEqual({ state: "verified" });
+        expect(await account(user, "probe")).toEqual({
+          state: provider === "Claude" ? "verified" : "unavailable",
+        });
         directories.clear();
-        expect(await account(user, "probe")).toEqual({ state: "failed" });
+        expect(await account(user, "probe")).toEqual({
+          state: provider === "Claude" ? "failed" : "unavailable",
+        });
       }
       await cleanupPersonalAccounts(jobs, company, { official: executor });
       const former = await actor(
@@ -333,6 +337,43 @@ it("queues erasure before the next worker tick when a user or company disappears
       official: { loginOrigin: "https://example.test", run: async () => ({ state: "available" }) },
     });
     expect(await queued()).toBe(0);
+  } finally {
+    await db.drop();
+  }
+}, 30000);
+
+it("leases and acknowledges only the current company's queued personal directories", async () => {
+  const db = await createTestDatabase();
+  try {
+    const admin = await db.connect("admin"),
+      jobs = db.pool(JOBS_ROLE);
+    const a = randomUUID(),
+      b = randomUUID(),
+      person = randomUUID();
+    // The queue outlives tenant deletion. Two retired tenants can share a worker.
+    const { rows } = await admin.query(
+      "insert into weft.ai_accounts(company_id,person,provider,key_id,directory,retry_at) values($1,$3,'Claude',repeat('a',32),repeat('a',64),now()),($2,$3,'Claude',repeat('b',32),repeat('b',64),now()) returning company_id,id",
+      [a, b, person],
+    );
+    const other = rows.find((row) => row.company_id === b).id;
+    await withCompany(jobs, a, (client) =>
+      client.query("select * from weft.ai_cleanup(null,$1)", [other]),
+    );
+    const sent: string[] = [];
+    const official: PersonalExecutor = {
+      loginOrigin: "https://example.test",
+      async run(request) {
+        sent.push(request.directory);
+        return { state: "available" };
+      },
+    };
+    await cleanupPersonalAccounts(jobs, a, { official });
+    expect(sent).toEqual(["a".repeat(64)]);
+    expect(
+      (await admin.query("select id,company_id,retry_at<=now() as due from weft.ai_accounts")).rows,
+    ).toEqual([{ id: other, company_id: b, due: true }]);
+    await cleanupPersonalAccounts(jobs, b, { official });
+    expect(sent).toEqual(["a".repeat(64), "b".repeat(64)]);
   } finally {
     await db.drop();
   }
