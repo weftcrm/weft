@@ -106,6 +106,7 @@ it("rechecks every sealed POST and blocks unexpected gateway paths", async () =>
     expect(transport).not.toHaveBeenCalled();
     await send(url, post);
     expect(transport).toHaveBeenCalledOnce();
+    expect(transport).toHaveBeenCalledWith(url, { ...post, redirect: "error" });
     expect(authorize).toHaveBeenCalledTimes(2);
   } finally {
     client.mockRestore();

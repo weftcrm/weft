@@ -513,12 +513,43 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         models.mockRejectedValueOnce(Error("ai_unavailable"));
         expect(await approve(true)).toBe(false);
         expect(privateRequest).not.toHaveBeenCalled();
+        // The catalogue is readable, but the vault key changes before the probe.
+        models.mockImplementationOnce(async () => {
+          vi.stubEnv("WEFT_VAULT_KEY", "cd".repeat(32));
+          return [pair];
+        });
+        try {
+          expect(await approve(true)).toBe(false);
+          expect(privateRequest).not.toHaveBeenCalled();
+          expect((await orbioOptions(scope))?.decision?.health).toBe(false);
+        } finally {
+          vi.stubEnv("WEFT_VAULT_KEY", "ab".repeat(32));
+        }
         privateRequest.mockRejectedValueOnce(Error("ai_unavailable"));
         expect(await approve(true)).toBe(false);
         await expect(send()).rejects.toThrow("ai_policy");
         expect(privateRequest).toHaveBeenCalledOnce();
+        expect(await approve(false)).toBe(true);
+        const oldRevision = await active();
+        let pending = false;
+        beforePost = async () => {
+          beforePost = undefined;
+          pending = (await orbioOptions(scope))?.decision?.pending === true;
+          await expect(
+            requestOrbio(scope, { revision: oldRevision, health: false, prompt: "old" }),
+          ).rejects.toThrow("ai_policy");
+        };
         expect(await approve(true)).toBe(true);
+        expect(pending).toBe(true);
         expect(delivered).toEqual(["Synthetic example: reply OK for a length of 2 cm."]);
+        try {
+          orbioSettings.terms = "future";
+          await expect(send()).rejects.toThrow("ai_policy");
+          expect(delivered).toHaveLength(1);
+          expect((await orbioOptions(scope))?.decision?.health).toBe(false);
+        } finally {
+          orbioSettings.terms = previousTerms;
+        }
         await expect(send()).resolves.toMatchObject({ text: "OK" });
         expect(JSON.parse(delivered[1] ?? "")).toEqual({
           instruction: "Describe.",
@@ -556,11 +587,34 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
               [last[kind].state, flag],
             );
           };
+          // A withdrawal during catalogue loading must stop the router before infer.
+          models.mockImplementationOnce(async () => {
+            await revoke(true);
+            return [pair];
+          });
+          privateRequest.mockClear();
+          await expect(send()).rejects.toThrow("ai_policy");
+          expect(privateRequest).not.toHaveBeenCalled();
+          await revoke(false);
           beforePost = () => revoke(true);
           await expect(send()).rejects.toThrow("ai_policy");
           beforePost = undefined;
           await expect(send()).rejects.toThrow("ai_policy");
           await revoke(false);
+        }
+        // Even a valid replacement instruction cannot authorize the old sealed prompt.
+        const setInstruction = async (instruction: string) => {
+          await evidenceDb.query(
+            "update weft.plugins set manifest=jsonb_set(manifest,'{data,consentEvidence,ai,actions,describe,instruction}',to_jsonb($2::text)) where id=$1",
+            [installation, instruction],
+          );
+        };
+        beforePost = () => setInstruction("Summarize.");
+        try {
+          await expect(send()).rejects.toThrow("ai_policy");
+          expect(delivered).toHaveLength(2);
+        } finally {
+          await setInstruction("Describe.");
         }
         beforePost = async () => {
           expect(await configureOrbio(scope, orbioRef, await active(), terms, null)).toBe(true);

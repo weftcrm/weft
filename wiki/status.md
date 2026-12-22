@@ -32,7 +32,7 @@ The workspace pins `undici@7.30.5` with SHA-512 integrity in the lockfile. This 
 
 Rechecked on 2026-12-22 against the GitHub advisory, npm registry and `pnpm audit --prod`. The latest release is still 6.6.1. We accept this single finding temporarily because no patched release is available and the installed verifier uses Elliptic only for public signature verification. In `@phala/dcap-qvl/src/crypto-compat.js`, the browser branch calls `keyFromPublic` and `key.verify`. The Node server uses `crypto.createVerify`. This integration never signs with Elliptic or passes it Weft private keys.
 
-Recheck the call path and advisory before enabling health data, which remains blocked. Remove the exception once a compatible update fixes or removes the dependency, both audits are clean and simulated attestation tests pass. Reassess immediately if the verifier starts using private keys or signing.
+Recheck the call path and advisory before the first owner enables health data with the synthetic Incognito test and at every SDK or verifier update. Remove the exception once a compatible update fixes or removes the dependency, both audits are clean and simulated attestation tests pass. Reassess immediately if the verifier starts using private keys or signing.
 
 ## Archived message attachments
 

@@ -1091,7 +1091,7 @@ Access tightens monotonically across upgrades, rollback and reinstall. [`additiv
 
 The workspace pins `undici@7.30.5` in [`pnpm-workspace.yaml`](../pnpm-workspace.yaml) (SHA-512 integrity in the lockfile) and temporarily accepts low-severity advisory [GHSA-848j-6mx2-7j84](https://github.com/advisories/GHSA-848j-6mx2-7j84) (`elliptic@6.6.1` via `@phala/dcap-qvl@0.6.5`) because no patched release is available and the verifier uses Elliptic only for public signature verification (browser branch `keyFromPublic` and `key.verify`; Node uses `crypto.createVerify`), never signing or handling Weft private keys.
 
-**Reason:** Separating installation, key custody and versioned transfer consent ensures no prompt is sent without explicit, revocable owner approval for the exact provider, model and terms, while keeping health data closed until live catalogue and attestation checks pass.
+**Reason:** Separating installation, key custody and versioned transfer consent ensures no prompt is sent without explicit, revocable owner approval for the exact provider, model and terms. Health requests also require a successful synthetic test for that pair, fresh attestation and both proofs for each person.
 
 ## Connector responses and private model selection (0105_connector_responses)
 
