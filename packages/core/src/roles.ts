@@ -27,7 +27,7 @@
 //
 // Roles are created without a password: the install script sets passwords on the
 // target (S13), and local and CI servers trust local connections.
-import type pg from "pg";
+import pg from "pg";
 
 export const MIGRATOR_ROLE = "weft_migrator";
 export const RUNTIME_ROLE = "weft_runtime";
@@ -82,6 +82,15 @@ const ATTRIBUTES = "LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBY
 
 /** Key of the advisory lock that serialises concurrent provisioning runs. */
 const PROVISION_LOCK = "weft.provision";
+
+/**
+ * Advisory locks belong to one database, and roles belong to the whole cluster.
+ * Every provisioning run takes the lock in this database when the server lets
+ * the admin connection reach it. A managed or self-hosted server can name the
+ * maintenance database differently, or refuse the connection: then the lock
+ * stays on the caller connection, as before, and provisioning still runs.
+ */
+const SHARED_LOCK_DATABASE = "postgres";
 
 const DATABASE_NAME = /^[a-z_][a-z0-9_]{0,62}$/;
 
@@ -192,7 +201,7 @@ export async function provisionRoles(
   names: RoleNames = WEFT_ROLE_NAMES,
 ): Promise<void> {
   await assertSuperuser(admin);
-  await withAdvisoryLock(admin, PROVISION_LOCK, async () => {
+  await withProvisionLock(admin, async () => {
     await assertRolesReusable(admin, names);
     for (const role of roleNames(names)) {
       const name = admin.escapeIdentifier(role);
@@ -242,7 +251,7 @@ export async function provisionDatabase(
   }
   await assertSuperuser(admin);
   const name = admin.escapeIdentifier(database);
-  await withAdvisoryLock(admin, PROVISION_LOCK, async () => {
+  await withProvisionLock(admin, async () => {
     const existing = await admin.query<{ owner: string }>(
       `select pg_catalog.pg_get_userbyid(datdba) as owner
          from pg_catalog.pg_database where datname = $1`,
@@ -265,6 +274,57 @@ export async function provisionDatabase(
         .join(", ")}`,
     );
   });
+}
+
+/**
+ * Holds the provisioning lock in one database shared by every caller, so two
+ * admin sessions conflict even when they are connected to different databases.
+ * The migration lock stays on the migrator connection of the database being
+ * migrated, and provisioning never takes that lock.
+ */
+async function withProvisionLock<T>(admin: pg.ClientBase, work: () => Promise<T>): Promise<T> {
+  const current = await admin.query<{ database: string }>(
+    "select pg_catalog.current_database() as database",
+  );
+  if (current.rows[0]?.database === SHARED_LOCK_DATABASE) {
+    return withAdvisoryLock(admin, PROVISION_LOCK, work);
+  }
+  const shared = await connectSharedLockDatabase(admin);
+  if (shared === undefined) {
+    return withAdvisoryLock(admin, PROVISION_LOCK, work);
+  }
+  try {
+    return await withAdvisoryLock(shared, PROVISION_LOCK, work);
+  } finally {
+    await shared.end().catch(() => undefined);
+  }
+}
+
+/** Opens the shared lock database, or returns undefined when that database cannot be reached. */
+async function connectSharedLockDatabase(admin: pg.ClientBase): Promise<pg.Client | undefined> {
+  const source = admin as pg.Client;
+  if (
+    typeof source.host !== "string" ||
+    source.host.length === 0 ||
+    typeof source.user !== "string"
+  ) {
+    return undefined;
+  }
+  const shared = new pg.Client({
+    host: source.host,
+    port: source.port,
+    user: source.user,
+    password: source.password,
+    database: SHARED_LOCK_DATABASE,
+    ssl: source.ssl,
+  });
+  try {
+    await shared.connect();
+    return shared;
+  } catch {
+    await shared.end().catch(() => undefined);
+    return undefined;
+  }
 }
 
 /**
