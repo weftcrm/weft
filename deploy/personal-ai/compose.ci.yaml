@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+services:
+  gateway:
+    extra_hosts:
+      claude.ai: "10.0.0.1"
+  gemini-login-1:
+    environment:
+      LOGIN_SECONDS: "5"

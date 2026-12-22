@@ -19,6 +19,8 @@ import { refuseRestricted, requirePerson } from "../../../../lib/visitor";
 import { Room } from "../../../../ui/room";
 import { Submit } from "../../../../ui/submit";
 
+import { Connect } from "./connect";
+
 async function access() {
   const request = await headers();
   await refuseRestricted(request);
@@ -31,11 +33,30 @@ async function access() {
 
 async function change(
   provider: (typeof personalProviders)[number],
-  action: "connect" | "disconnect" | "probe",
+  action: "disconnect" | "probe",
 ) {
   "use server";
   const result = await personalAccount(await access(), provider, action);
-  if (result.login) redirect(result.login);
+
+  redirect("/settings/ai/personal?result=" + result.state);
+}
+
+async function connect(
+  provider: (typeof personalProviders)[number],
+  previous: { next?: string } | null,
+  form: FormData,
+) {
+  "use server";
+  const scope = await access();
+  if (form.get("cancel") === "1") {
+    await personalAccount(scope, provider, "disconnect");
+    redirect("/settings/ai/personal");
+  }
+  const login = previous?.next
+    ? { attempt: previous.next, code: String(form.get("code") ?? "").trim() }
+    : undefined;
+  const result = await personalAccount(scope, provider, "connect", undefined, login);
+  if (result.challenge) return result.challenge;
   redirect("/settings/ai/personal?result=" + result.state);
 }
 
@@ -84,6 +105,7 @@ export default async function PersonalPage({
       }
     >
       {result === "verified" && <p role="status">{t("personal.verified")}</p>}
+      {result === "busy" && <p role="alert">{t("personal.busy")}</p>}
       {result === "failed" && <p role="alert">{t("personal.failed")}</p>}
       {cards.map(({ provider, state }) => (
         <section
@@ -105,10 +127,16 @@ export default async function PersonalPage({
                 <Submit label={t("personal.disconnect")} />
               </form>
             </>
-          ) : state === "available" ? (
-            <form action={change.bind(null, provider, "connect")}>
-              <Submit label={t("personal.connect")} />
-            </form>
+          ) : state === "available" || state === "pending" ? (
+            <Connect
+              action={connect.bind(null, provider)}
+              connect={t("personal.connect")}
+              open={t("personal.open")}
+              code={t("personal.code")}
+              finish={t("personal.finish")}
+              cancel={t("personal.cancel")}
+              pending={state === "pending" ? t("personal.pending") : undefined}
+            />
           ) : (
             <p className="room__text">
               {t(state === "failed" ? "personal.failed" : "personal.unavailable")}

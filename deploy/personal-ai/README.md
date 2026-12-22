@@ -1,0 +1,55 @@
+# Personal AI executor
+
+Optional separate Compose project. Weft starts without it. Use a dedicated Linux x86-64 machine or a separate project on the Weft host, Docker Engine with Compose v2 or later, cgroup v2, Linux 6.7+ with Landlock ABI 4 enabled, OpenSSL, curl and GNU tar. Use a trusted build checkout and encrypted host storage. Disable swap and core dumps. Keep Docker's private PID namespaces and default seccomp profile. Do not mount Weft volumes, keys, sockets or networks.
+
+## Install
+
+As the Docker administrator, from the repository root, set a DNS name reachable from the Weft web and work containers. Bind to a dedicated private interface reachable only by them. The default loopback binding is suitable for local tests. A container's own loopback cannot reach the host.
+
+```sh
+export EXECUTOR_HOST=executor.example.org
+export EXECUTOR_BIND=192.0.2.10
+export EXECUTOR_ORIGIN=https://$EXECUTOR_HOST:8443
+export EXECUTOR_DIR=/opt/weft-personal-ai
+export COMPOSE_FILE=deploy/personal-ai/compose.yaml
+install -d -m 700 "$EXECUTOR_DIR"
+deploy/personal-ai/keys.sh
+deploy/personal-ai/install.sh
+docker compose build gateway
+docker compose up -d --no-build
+docker compose ps
+```
+
+Generate files as root with rootful Docker. Keep the installation directory outside the checkout. The installer downloads unmodified Linux binaries into a read-only mount. It checks every release against the digest in [install.sh](install.sh) before extracting a named file. No provider program enters the build or the repository. Keep the CA signing key offline. Transfer the following settings through your secret store to **both** Weft services, then recreate them.
+
+- `WEFT_AI_EXECUTOR_URL` is the value of `EXECUTOR_ORIGIN` followed by `/v1`.
+- `WEFT_AI_EXECUTOR_KEY` is the single line in `gateway/bearer`.
+- `WEFT_AI_EXECUTOR_TLS` is the single line in `client/tls` (base64 of the CA, client certificate and client private key). Protect it as a secret.
+
+Both Weft services need the same existing vault key. The executor must never receive it. Use the existing 0103 migration. Keep request bodies, response bodies, authorization headers and login paths out of traces, reverse proxies and logs. Weft redeems a single-use login URL over mTLS using the initiating person's current directory. The browser stays in Settings. Follow the provider link, use its device code or paste the returned authorization code, then check sign-in. Cancel in Settings even after refreshing the page. Weft must redeem the initial link within 28 seconds. After that, interactive sign-in can take up to 15 minutes from launch. Provider codes can expire earlier.
+
+Set these optional positive integer variables before starting Compose. `LOGIN_SECONDS` sets the interactive deadline (default and maximum 900). `LOGIN_PER_COMPANY` defaults to 2 across providers. `LOGIN_TOTAL` defaults to 6 across all companies. Each provider has two dedicated sign-in containers with different UIDs and private tmpfs mounts. Each company can hold only one of the two sign-in slots per provider. The 13 containers have a combined memory ceiling of 13 GiB with the default settings. When a limit is reached, Settings asks the person to try again. A root-only lease per active container contains only the opaque directory and, for sign-ins, a company HMAC. The supervisors release the admission lock before running a program. Each active supervisor holds a separate lock on its lease until completion. If a container stops, the kernel releases that lock and the next admission or status check removes the orphaned lease. Restart any manually stopped sign-in container promptly to restore capacity. Docker does not automatically restart a manually stopped service. Deploy Weft and the executor together for the new connect field.
+
+## Isolation and checks
+
+The gateway requires client certificates from its private CA and a bearer key. Weft verifies the server name and certificate against that CA. Only the gateway has an external network. Each program has a separate supervisor for status, probes and logout. Each supervisor has private PID and loopback-only network namespaces. A root-only Unix socket carries each provider's control traffic. A separate socket carries CONNECT requests to an exact allowlist on port 443. The gateway checks the TLS server name against the CONNECT host, resolves IPv4 once, rejects non-public answers and dials the checked address. There is no direct DNS or network fallback. See [protocol.py](protocol.py) for the list.
+
+A supervisor starts one unprivileged process tree at a time. It alone can change identity, restore files and kill all remaining processes in its namespace. No Docker API is needed. The CLI has no capabilities, no privilege escalation, an empty work directory and a separate home in a 512 MiB tmpfs. Landlock limits reads, writes, execution and TCP connections. Landlock allows direct execution of the selected binary and the system ELF loader. The loader can also map readable ELF files under `/usr/lib`. Shells under `/usr/bin` are unreadable. The read-only system, one CPU, at most 32 processes, 1024 MiB memory, 28-second deadline for short operations and combined 64 KiB output limit also apply to children. Linux counts individual threads in the PID limit. Claude, Codex and Antigravity get 32 tasks each. Grok needs more than 32 threads even for status. Its 64-task container adds a seccomp filter that permits only threads within the single CLI process and rejects fork, vfork and non-thread clones. Failure to install the sandbox stops execution.
+
+Only regular profile files survive, capped at 16 MiB per profile and encrypted with AES-256-GCM bound to provider and opaque directory. No token parsing. Work and temporary files are discarded. Disconnect interrupts running work, attempts the program's logout and erases local state even if the provider is offline. An empty revocation marker blocks late requests. Provider-side revocation during outages requires the account holder. A startup and hourly sweep removes inactive profiles after `RETENTION_DAYS` (default 30). Status saves refreshed credentials with the original activity time. The sweep removes revocation markers one day after the retention period.
+
+CI runs a hostile stand-in and the pinned status commands with empty homes. Only Claude has the tools-off registry configuration and a tested fixed probe. The other three remain connection-only. No real account has been tested. Verify sign-in, device or paste-back UI, persistence after restart, status after access-token expiry followed by the Claude probe, expiry, provider revocation, logout and the Claude OK reply with an individual account before relying on them.
+
+## Maintenance
+
+- To upgrade, stop this project. Review provider release files, digests, destinations, login output, terms and registry arguments together. Repeat the Linux checks. Run the installer again, rebuild the gateway and recreate all services. Do not enable automatic updates.
+- Before certificate expiry (365 days), stop web and work, stop the executor and move `gateway`, `client`, `ca.srl` and any old CA key to a protected location. Run `keys.sh` again, keeping `storage.key`. Replace both Weft configurations together. Recreate services, check status and destroy obsolete keys. To rotate storage encryption, drain and erase profiles first and generate a new 32-byte key. Everyone must reconnect.
+- Back up deployment configuration and version pins only. Exclude the entire installation directory, Compose volumes, credentials, logs, tmpfs, environment secrets and snapshots of those resources. Restore as a clean installation with new keys and empty volumes. Reconnect individually. Stop work during Weft vault rotation and restart it with the same key as web to drain obsolete accounts.
+- For removal, disconnect everyone, keep work running until the cleanup queue drains, then unset all three executor settings and recreate web and work. With this project's environment still set, run `docker compose down -v` and securely remove this installation directory and its signing material.
+
+## Releases and terms reviewed 22 December 2026
+
+- [Claude Code 2.1.354](https://downloads.claude.ai/claude-code-releases/2.1.354/manifest.json), proprietary. [Anthropic conditions](https://code.claude.com/docs/en/legal-and-compliance) cover unmodified hosting, commercial agreements and individual authentication.
+- [Antigravity CLI 1.6.1](https://antigravity.google/cli/install.sh), proprietary. [Google terms](https://antigravity.google/terms) and [FAQ](https://antigravity.google/docs/faq/) address unmodified headless use, pooling and raw inference proxies.
+- [Codex 0.179.0](https://www.npmjs.com/package/@openai/codex), [Apache-2.0](https://github.com/openai/codex/blob/main/LICENSE). [Authentication guidance](https://developers.openai.com/codex/auth/) distinguishes subscription login from automated API workflows.
+- [Grok Build 1.0.116](https://x.ai/cli/install.sh), proprietary. See [terms](https://x.ai/legal/terms-of-service) and [plans](https://docs.grok.com/build/agents-window/help/account-and-billing/pricing). The public binary treats `whoami` as prompt text. Never use it to test an account. `models` exits zero even when signed out. The executor requires the explicit logged-in message. Verify its positive wording with a person.

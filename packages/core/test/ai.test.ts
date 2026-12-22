@@ -78,7 +78,7 @@ it("runs official login commands in a private desktop profile with no inherited 
       ["Claude", "auth login", "auth status", "auth logout"],
       ["Gemini", "login", "login --status", "logout"],
       ["OpenAI", "login", "login status", "logout"],
-      ["Grok", "login", "whoami", "logout"],
+      ["Grok", "login", "models", "logout"],
     ] as const) {
       const path = join(profile, provider);
       await writeFile(

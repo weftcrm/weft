@@ -14,6 +14,54 @@ permissions:
   contents: read
 
 jobs:
+  personal-ai:
+    name: Personal AI Linux isolation
+    runs-on: ubuntu-26.04
+    timeout-minutes: 12
+    env:
+      EXECUTOR_HOST: localhost
+      EXECUTOR_ORIGIN: https://localhost:8443
+      COMPOSE_FILE: deploy/personal-ai/compose.yaml
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the executor without any provider binaries
+        run: |
+          export EXECUTOR_DIR=$(mktemp -d)
+          echo "EXECUTOR_DIR=$EXECUTOR_DIR" >> "$GITHUB_ENV"
+          docker compose build gateway
+      - name: Try file, command and network access inside every program slot
+        run: |
+          deploy/personal-ai/keys.sh
+          sudo chown -R root:root "$EXECUTOR_DIR/gateway"
+          mkdir "$EXECUTOR_DIR/programs"
+          CGO_ENABLED=1 go build -o "$EXECUTOR_DIR/programs/claude" deploy/personal-ai/fixture.go
+          for name in agy grok codex; do cp "$EXECUTOR_DIR/programs/claude" "$EXECUTOR_DIR/programs/$name"; done
+          export COMPOSE_FILE="$COMPOSE_FILE:deploy/personal-ai/compose.ci.yaml" LOGIN_TOTAL=3
+          docker compose up -d --no-build
+          sleep 3
+          python3 deploy/personal-ai/check_containers.py
+          docker compose exec -T gateway python3 -B offline.py tunnel
+          docker compose exec -T gateway cat registry.json > "$EXECUTOR_DIR/registry.json"
+          (cd "$EXECUTOR_DIR" && sudo env EXECUTOR_DIR="$EXECUTOR_DIR" EXECUTOR_ORIGIN="$EXECUTOR_ORIGIN" \
+            COMPOSE_FILE="$COMPOSE_FILE" python3 -B "$GITHUB_WORKSPACE/deploy/personal-ai/check.py")
+          if docker compose logs | grep -Eq 'ABCD-EFGH|synthetic'; then exit 1; fi
+          docker compose down -v
+      - name: Check pinned official status commands offline in empty homes
+        run: |
+          deploy/personal-ai/install.sh
+          failed=0
+          for provider in Claude Gemini OpenAI Grok; do
+            docker compose run --rm --no-deps "${provider,,}" offline.py "$provider" || failed=1
+          done
+          exit "$failed"
+      - name: Remove disposable service, volumes and keys
+        if: always() && env.EXECUTOR_DIR != ''
+        run: |
+          docker compose down -v
+          sudo rm -rf -- "$EXECUTOR_DIR"
+
   checks:
     name: Lint, typecheck, unit tests, licences
     runs-on: ubuntu-latest

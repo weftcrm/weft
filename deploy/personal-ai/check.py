@@ -1,0 +1,175 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+"""End-to-end test against a disposable Compose deployment with fixture binaries."""
+import http.client
+import json
+import os
+import secrets
+import ssl
+import subprocess
+import time
+from pathlib import Path
+
+from protocol import LIMITS, PROGRAMS, PROMPT
+
+root = Path(os.environ["EXECUTOR_DIR"])
+repo = Path(__file__).resolve().parents[2]
+tls = ssl.create_default_context(cafile=str(root / "gateway/ca.crt"))
+tls.verify_flags |= ssl.VERIFY_X509_STRICT
+key = (root / "gateway/bearer").read_text().strip()
+
+
+def post(body, path="/v1", token=key, expected=200, timeout=10):
+    conn = http.client.HTTPSConnection("localhost", 8443, context=tls, timeout=timeout)
+    conn.request("POST", path, json.dumps(body), {
+        "Content-Type": "application/json", "Authorization": "Bearer " + token})
+    response = conn.getresponse()
+    assert response.status == expected, response.status
+    data = response.read()
+    conn.close()
+    return json.loads(data) if expected == 200 else {}
+
+
+try:
+    post({})
+    raise AssertionError("certificate required")
+except (ssl.SSLError, ConnectionResetError, http.client.RemoteDisconnected):
+    pass
+tls.load_cert_chain(root / "client/client.crt", root / "client/client.key")
+post({}, token="wrong", expected=403)
+company = secrets.token_hex(32)
+for provider in PROGRAMS:
+    body = dict(version=1, provider=provider, limits=LIMITS, directory=secrets.token_hex(32))
+    status = dict(body, operation="status")
+    post(dict(body, operation="connect"), expected=400)
+    connect = dict(body, operation="connect", company=company)
+    post(dict(connect, company="x"), expected=400)
+    unlink = dict(body, operation="disconnect")
+    post(dict(status, command="ls"), expected=400)
+    post(dict(status, directory="../"), expected=400)
+    assert post(status)["state"] == "available"
+    start = post(connect)
+    assert "login" in start, (provider, start)
+    path = start["login"].removeprefix("https://localhost:8443")
+    redeem = dict(connect, code="")
+    assert post(dict(redeem, directory="a"*64), path)["state"] == "unavailable"
+    assert post(dict(redeem, company=secrets.token_hex(32)), path)["state"] == "unavailable"
+    details = post(redeem, path)
+    assert post(redeem, path)["state"] == "unavailable"
+    if details["manual"]:
+        submit = "/login/" + details["next"]
+        assert post(dict(connect, code="synthetic"), submit)["state"] == "available"
+    else:
+        assert details["device"] == "ABCD-EFGH"
+        time.sleep(2.2)
+    time.sleep(.4)
+    state = post(status)
+    assert state["state"] == "connected", (provider, state)
+    probe = dict(body, operation="probe", generation=state["generation"], prompt=PROMPT)
+    assert post(dict(probe, generation="0"*32))["state"] == "unavailable"
+    post(dict(probe, prompt="different"), expected=400)
+    if provider == "Claude":
+        assert post(probe)["answer"] == "OK"
+        # Independent of the runner's own PID check. The setsid child is gone.
+        subprocess.run(["docker", "compose", "exec", "-T", "claude", "python3", "-c",
+                        'import os; assert {int(p) for p in os.listdir("/proc") if p.isdigit()}'
+                        ' == {1, os.getpid()}'], cwd=repo, check=True)
+    else:
+        assert post(probe)["state"] == "unavailable"
+    assert post(unlink)["state"] == "available"
+    assert post(unlink)["state"] == "available"
+    assert post(connect)["state"] == "unavailable"
+    print(provider, "passed")
+
+
+def account(provider="Claude"):
+    return dict(version=1, provider=provider, limits=LIMITS, directory=secrets.token_hex(32))
+
+
+def begin(user, tenant=company):
+    connect = dict(user, operation="connect", company=tenant)
+    result = post(connect)
+    assert "login" in result, result
+    path = result["login"].removeprefix("https://localhost:8443")
+    details = post(dict(connect, code=""), path)
+    return lambda code: post(dict(connect, code=code), "/login/" + details["next"])["state"]
+
+
+def activity(user):
+    return subprocess.check_output([
+        "docker", "compose", "exec", "-T", "claude", "stat", "-c", "%y",
+        "/profiles/Claude/" + user["directory"]], cwd=repo)
+
+
+def fast(user, op, expected):
+    before = time.monotonic()
+    result = post(dict(user, operation=op), timeout=6)
+    assert time.monotonic() - before < 6 and result["state"] == expected, result
+    return result
+
+
+for code in ("overflow", "invalid", ""):
+    user = account()
+    assert begin(user)(code) == "unavailable"
+    fast(user, "status", "available")
+    fast(user, "disconnect", "available")
+
+# The same program can serve another person during login, even after 30 seconds.
+a, b, slow = account(), account(), account()
+assert begin(b)("synthetic") == "available"
+assert begin(slow)("slow") == "available"
+finish = begin(a)
+started = time.monotonic()
+fast(a, "status", "pending")
+stamp = activity(b)
+state = fast(b, "status", "connected")
+assert activity(b) == stamp
+assert post(dict(b, operation="probe", generation=state["generation"], prompt=PROMPT))["answer"] == "OK"
+# Claude still has a free slot, reserved for a different company.
+second = secrets.token_hex(32)
+other = account()
+assert post(dict(other, operation="connect", company=company))["state"] == "busy"
+expires = account("Gemini")
+expired = begin(expires)
+# This company is now at its cross-program limit, below the global limit.
+assert post(dict(account("OpenAI"), operation="connect", company=company))["state"] == "busy"
+cancelled = begin(other, second)
+# CI sets LOGIN_TOTAL=3. Gemini still has a free slot.
+assert post(dict(account("Gemini"), operation="connect", company=secrets.token_hex(32)))["state"] == "busy"
+fast(other, "disconnect", "available")
+assert cancelled("synthetic") == "unavailable"
+# Simulate Weft stopping before redeeming the initial link. Overlap the two
+# independent deadlines so the test adds no extra 28-second wait.
+abandoned = account()
+connect = dict(abandoned, operation="connect", company=second)
+link = post(connect)["login"].removeprefix("https://localhost:8443")
+issued = time.monotonic()
+fast(abandoned, "status", "pending")
+before = time.monotonic()
+assert post(dict(slow, operation="status"), timeout=30)["state"] == "unavailable"
+assert 27 < time.monotonic() - before < 29
+time.sleep(max(0, 28.6 - (time.monotonic() - issued)))
+fast(abandoned, "status", "available")
+assert post(dict(connect, code=""), link)["state"] == "unavailable"
+begin(abandoned, second)
+fast(abandoned, "disconnect", "available")
+fast(b, "status", "connected")
+fast(b, "disconnect", "available")
+fast(expires, "status", "available")
+assert expired("synthetic") == "unavailable"
+time.sleep(max(0, 31 - (time.monotonic() - started)))
+assert finish("synthetic") == "available"
+fast(a, "status", "connected")
+for user in (a, slow, expires):
+    fast(user, "disconnect", "available")
+
+# A manual stop leaves a socket and lease but Docker will not restart PID 1.
+stopped = account()
+stale = begin(stopped)
+subprocess.run(["docker", "compose", "stop", "-t", "1", "claude-login-1"], cwd=repo, check=True)
+fast(stopped, "status", "available")
+assert stale("synthetic") == "unavailable"
+begin(stopped)
+subprocess.run(["docker", "compose", "stop", "-t", "1", "claude-login-2"], cwd=repo, check=True)
+fast(stopped, "disconnect", "available")
+assert post(dict(stopped, operation="connect", company=company))["state"] == "unavailable"
+print("login admission, deadlines, cancellation, refresh and isolation passed")

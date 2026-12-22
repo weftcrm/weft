@@ -1,0 +1,92 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+name: weft-personal-ai
+x-base: &base
+  image: weft-personal-ai:local
+  pull_policy: never
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+  pids_limit: 32
+  mem_limit: 1024m
+  memswap_limit: 1024m
+  cpus: 1
+  ipc: none
+  ulimits:
+    core: 0
+
+x-runner: &runner
+  <<: *base
+  network_mode: none
+  # Only PID 1 uses these. The CLI starts after dropping all privileges.
+  cap_add: [SETUID, SETGID, KILL, CHOWN, DAC_OVERRIDE]
+  tmpfs: ["/session:rw,noexec,nosuid,nodev,size=512m,nr_inodes=8192,mode=755"]
+  environment:
+    LOGIN_SECONDS: ${LOGIN_SECONDS:-900}
+    LOGIN_PER_COMPANY: ${LOGIN_PER_COMPANY:-2}
+    LOGIN_TOTAL: ${LOGIN_TOTAL:-6}
+    RETENTION_DAYS: ${RETENTION_DAYS:-30}
+  volumes:
+    - bus:/bus
+    - profiles:/profiles
+    - ${EXECUTOR_DIR:?absolute installation directory}/programs:/programs:ro
+    - ${EXECUTOR_DIR}/storage.key:/storage.key:ro
+
+services:
+  gateway:
+    <<: *base
+    build:
+      context: ../..
+      dockerfile: deploy/personal-ai/Dockerfile
+    ports: ["${EXECUTOR_BIND:-127.0.0.1}:8443:8443"]
+    environment:
+      ORIGIN: ${EXECUTOR_ORIGIN:?executor HTTPS origin}
+    volumes:
+      - bus:/bus
+      - ${EXECUTOR_DIR}/gateway:/keys:ro
+  claude:
+    <<: *runner
+    command: [runner.py, Claude]
+  gemini:
+    <<: *runner
+    command: [runner.py, Gemini]
+  openai:
+    <<: *runner
+    command: [runner.py, OpenAI]
+  grok:
+    <<: *runner
+    # Linux counts threads here. The launcher restricts Grok to one process.
+    pids_limit: 64
+    command: [runner.py, Grok]
+
+  # Independent PID namespaces and tmpfs mounts for human-paced sign-in.
+  claude-login-1:
+    <<: *runner
+    command: [runner.py, Claude, "61001"]
+  claude-login-2:
+    <<: *runner
+    command: [runner.py, Claude, "61002"]
+  gemini-login-1:
+    <<: *runner
+    command: [runner.py, Gemini, "61003"]
+  gemini-login-2:
+    <<: *runner
+    command: [runner.py, Gemini, "61004"]
+  openai-login-1:
+    <<: *runner
+    command: [runner.py, OpenAI, "61005"]
+  openai-login-2:
+    <<: *runner
+    command: [runner.py, OpenAI, "61006"]
+  grok-login-1:
+    <<: *runner
+    pids_limit: 64
+    command: [runner.py, Grok, "61007"]
+  grok-login-2:
+    <<: *runner
+    pids_limit: 64
+    command: [runner.py, Grok, "61008"]
+
+volumes:
+  bus:
+  profiles:

@@ -5788,6 +5788,8 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
 async function checkPersonalAi(browser: Browser) {
   const key = randomUUID();
   const root = await mkdtemp(join(tmpdir(), "personal-ai-"));
+  let busy = true;
+  let pending = "";
   const fixture = createFixture(async (req, res) => {
     if (req.headers.authorization !== "Bearer " + key) {
       res.writeHead(403).end();
@@ -5795,7 +5797,8 @@ async function checkPersonalAi(browser: Browser) {
     }
     let body = "";
     for await (const chunk of req) body += chunk;
-    const { version, directory, operation, generation, prompt } = JSON.parse(body);
+    const { version, directory, operation, generation, prompt, provider, code, company } =
+      JSON.parse(body);
     if (version !== 1 || !/^[a-f0-9]{64}$/.test(directory)) {
       res.writeHead(400).end();
       return;
@@ -5803,15 +5806,53 @@ async function checkPersonalAi(browser: Browser) {
     const profile = join(root, directory);
     const file = join(profile, "generation");
     if (operation === "connect") {
+      if (!/^[a-f0-9]{64}$/.test(company)) {
+        res.writeHead(400).end();
+        return;
+      }
+      if (busy) {
+        busy = false;
+        res.end(JSON.stringify({ state: "busy" }));
+        return;
+      }
+      if (provider === "Claude") {
+        res.setHeader("content-type", "application/json");
+        if (req.url === "/") {
+          pending = directory;
+          res.end(
+            JSON.stringify({ login: "http://" + req.headers.host + "/login/" + "a".repeat(32) }),
+          );
+          return;
+        }
+        if (req.url === "/login/" + "a".repeat(32) && code === "") {
+          res.end(
+            JSON.stringify({
+              address: "https://claude.ai/oauth/authorize",
+              manual: true,
+              next: "b".repeat(32),
+            }),
+          );
+          return;
+        }
+        if (req.url !== "/login/" + "b".repeat(32) || code !== "synthetic") {
+          res.writeHead(400).end();
+          return;
+        }
+      }
       await mkdir(profile, { recursive: true, mode: 0o700 });
       await writeFile(file, randomUUID());
     }
+    if (operation === "status" && pending === directory) {
+      res.end(JSON.stringify({ state: "pending" }));
+      return;
+    }
+    if (operation !== "status" && pending === directory) pending = "";
     if (operation === "disconnect") await rm(profile, { recursive: true, force: true });
     const current = await readFile(file, "utf8").catch(() => undefined);
     res.setHeader("content-type", "application/json");
     res.end(
       JSON.stringify({
-        state: current ? "connected" : "available",
+        state: current && !code ? "connected" : "available",
         generation: current,
         answer:
           operation === "probe" && generation === current && prompt === "Reply with exactly OK."
@@ -5838,6 +5879,19 @@ async function checkPersonalAi(browser: Browser) {
     await page.getByRole("link", { name: "Abbonamenti AI personali" }).press("Enter");
     const card = page.getByRole("region", { name: "Claude", exact: true });
     await card.getByRole("button", { name: "Collega", exact: true }).press("Enter");
+    await expect(page.getByText(/Troppi accessi in corso/)).toBeVisible();
+    await card.getByRole("button", { name: "Collega", exact: true }).click();
+    await expect(card.getByRole("button", { name: "Annulla accesso" })).toBeVisible();
+    await page.reload();
+    await expect(card.getByText(/Accesso in corso/)).toBeVisible();
+    await card.getByRole("button", { name: "Annulla accesso" }).click();
+    await card.getByRole("button", { name: "Collega", exact: true }).click();
+    await expect(card.getByRole("link", { name: "Apri la pagina di accesso" })).toHaveAttribute(
+      "href",
+      "https://claude.ai/oauth/authorize",
+    );
+    await card.getByLabel("Codice ricevuto dal fornitore").fill("synthetic");
+    await card.getByRole("button", { name: "Verifica accesso" }).click();
     await card.getByRole("button", { name: "Prova connessione" }).click();
     await expect(page.getByText("Il fornitore ha risposto correttamente.")).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
