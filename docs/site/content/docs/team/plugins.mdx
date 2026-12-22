@@ -139,6 +139,8 @@ In **Settings**, open **Plugins**. Choose the new package and select **Review pr
 
 To return to the last installed version, select **Restore version** on the plugin row. Weft checks the saved package, trust, engine range and dependencies again. Keep the prior bundle in the external store. Restoration consumes the rollback point. It preserves records, including additions that the older plugin may not display.
 
+If restoring the previous version would remove owner-only access (`access: "owner"`) from a company-scoped record type, Weft blocks the restore (`restore_would_widen_access`) and keeps the current version installed. Ask the publisher for a newer version that keeps owner-only access.
+
 Before a scheduled rollout, test both versions on the same synthetic records, including disable and enable. Keep a backup. If compatibility fails, keep the current release and notify the publisher. After 90 days of incompatibility, ask the owner whether to disable the plugin.
 
 Move a normally rotated review key to `reviewers.retired` in the trust file. Existing versions keep running. You can also restore the previously verified version with a retired reviewer key. A revoked reviewer key blocks restoration. When rotating the publisher key, trust both keys for the same publisher while the old package remains a rollback option. New installs and updates require the active reviewer. For a compromised key, remove it from the active or retired list and place its public key in `reviewers.revoked`. The next verification disables affected plugins and shows an integrity warning in Settings.

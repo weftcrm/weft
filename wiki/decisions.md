@@ -1064,3 +1064,13 @@ Team assigns a new site to its creator in the creation transaction. Owners can r
 The core viewer ([`model-viewer.tsx`](../apps/web/ui/model-viewer.tsx)) clears loaded geometry on `pagehide` and revalidates access on bfcache `pageshow` and `visibilitychange`, so revoked private assets never reopen from browser history or background tabs.
 
 **Reason:** Private 3D assets must stay behind the same subject, site and consent boundary as private downloads without exposing raw binaries, widening plugin execution, or invalidating existing download links.
+
+## Owner-only company records (0101_company_record_access)
+
+**2026-12-22.** [Migration 0101](../packages/core/migrations/0101_company_record_access.sql) adds `owner_only` on `weft.plugin_company_records` (`check (not owner_only or company_scoped)`) and optional `access: "owner"` on company-scoped types in `data.companySchemas` ([`schema.ts`](../packages/plugin-manifest/src/schema.ts), [`validate.ts`](../packages/plugin-manifest/src/validate.ts) and `weft.plugin_card_shape`). Other `access` values and subject-bound types declaring `access` are rejected.
+
+Active web owner admission (`weft.record_web_owner`, checking a non-deactivated user with the ready `owner` role and a `web` credential proof) is enforced in PostgreSQL on `weft.plugin_context_rights`, `weft.company_access`, `weft.company_record`, `weft.plugin_record_list` and `weft.history_fact_visible` alongside the plugin’s field grants. Mixed cards can still issue contexts for unrestricted company resources while each resource is checked on read, write, list and audit history. Historical import continues to require the existing owner import session (`weft.import_require_owner()`).
+
+Access tightens monotonically across upgrades, rollback and reinstall. [`additiveUpgrade`](../packages/core/src/plugin-integrity/upgrade.ts) allows adding `access: "owner"` to a company-scoped type and forbids removing it. `weft.pin_record_access` sets `owner_only` on insert, and `weft.keep_record_access` marks existing rows `owner_only = true` when a type is narrowed and raises `23514` (`record access cannot widen`) if a manifest update, rollback or reinstall over retained `owner_only` rows would remove the restriction. [`restorePlugin`](../packages/core/src/plugins.ts) maps that guard to `restore_would_widen_access`, leaving the current version installed.
+
+**Reason:** Owner-only company plugin records must stay enforced in the database independently of plugin code and must not silently reopen to non-owners through a rollback or reinstall.

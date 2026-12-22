@@ -515,6 +515,12 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) installs a declarative `model` plugin, checks direct `POST /files/model` refusals, tests toolbar, keyboard and touch rotation, verifies the accessible static SVG view at desktop and 390 px viewports, disables and re-enables the plugin, and confirms a revoked asset never reopens on back navigation and returns `404` on a direct `POST /files/model`.
 - The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0100_model_viewer_assets.sql`.
 
+## Owner-only company records (0101_company_record_access)
+
+- On PostgreSQL 18 and 19, [plugin database tests](../packages/core/test/db/plugins.db.test.ts) cover `access: "owner"` across reads, writes, lists, undo, links, numbers, audit history and active-owner deactivation, mixed cards, blocked signed rollback (`restore_would_widen_access`) keeping the current version usable, narrowing existing rows, and retained `owner_only` rows refusing widening across reinstall. [Migration tests](../packages/core/test/db/migrations.db.test.ts) check `0101_company_record_access` in sequence.
+- [Upgrade tests](../packages/core/test/plugin-upgrade.test.ts) check that `additiveUpgrade` allows adding `access: "owner"` to a company-scoped type and refuses removing it. [Manifest tests](../packages/plugin-manifest/src/manifest.test.ts) accept `access: "owner"` on company-scoped types and reject other values or subject-bound types. [SDK RPC tests](../packages/plugin-sdk/src/rpc.test.ts) cover company-scoped creates and paged reads with and without `access: "owner"`.
+- The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0101_company_record_access.sql`.
+
 ## Not covered here
 
 ChatGPT, Grok and Claude are not part of this file's automated commands. Claude is not verified. Device results belong in [push-acceptance.md](./push-acceptance.md) and stay blank until a phone is tested.
