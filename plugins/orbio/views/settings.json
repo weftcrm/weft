@@ -1,29 +1,37 @@
 {
-  "terms": "incognito-v1",
+  "terms": "incognito-v2",
   "en": {
-    "notice": "Orbio bills your own key directly, outside the credit limit. Processing may occur outside the EU. Every request uses Incognito. Health data is disabled pending verification.",
+    "notice": "Orbio bills your own key directly, outside the credit limit. Processing may occur outside the EU. Every request uses Incognito. Health data starts off.",
+    "pending": "Incognito test pending. Withdraw to cancel activation.",
     "load": "Load private models",
     "accept": "I authorize Orbio to process data outside the EU with this provider and model under the displayed terms.",
     "save": "Authorize selection",
     "remove": "Withdraw authorization",
     "missing": "Add the Orbio key in Settings to choose a model.",
-    "unavailable": "Private models unavailable. Requests are blocked.",
+    "unavailable": "Private catalogue unavailable or unsupported. No request sent.",
     "choose": "Choose a provider and model",
     "off": "No active authorization.",
     "input": "Last response · input tokens",
-    "output": "Output tokens"
+    "output": "Output tokens",
+    "health": "I authorize health data for this pair after a successful Incognito test with synthetic data. Orbio may charge for the test. Each person must consent to both health processing and Orbio.",
+    "healthOn": "Health data authorized",
+    "healthOff": "Health data off"
   },
   "it": {
-    "notice": "Orbio addebita direttamente sulla tua chiave, fuori dal tetto crediti. I dati possono essere trattati fuori dall’UE. Ogni richiesta usa Incognito. Dati sanitari disattivati in attesa di verifica.",
+    "notice": "Orbio addebita direttamente sulla tua chiave, fuori dal tetto crediti. I dati possono essere trattati fuori dall’UE. Ogni richiesta usa Incognito. I dati sanitari sono disattivati di serie.",
+    "pending": "Prova Incognito in corso. Revoca per annullare l’attivazione.",
     "load": "Carica modelli privati",
     "accept": "Autorizzo Orbio a trattare dati fuori dall’UE con questo fornitore e modello alle condizioni mostrate.",
     "save": "Autorizza selezione",
     "remove": "Revoca autorizzazione",
     "missing": "Aggiungi la chiave Orbio nelle impostazioni per scegliere un modello.",
-    "unavailable": "Modelli privati non disponibili. Richieste bloccate.",
+    "unavailable": "Catalogo privato non disponibile o formato non supportato. Nessuna richiesta inviata.",
     "choose": "Scegli fornitore e modello",
     "off": "Nessuna autorizzazione attiva.",
     "input": "Ultima risposta · token in ingresso",
-    "output": "Token in uscita"
+    "output": "Token in uscita",
+    "health": "Autorizzo i dati sanitari per questa coppia dopo una prova Incognito riuscita con dati fittizi. Orbio può addebitare la prova. Ogni persona deve acconsentire al trattamento sanitario e all’uso di Orbio.",
+    "healthOn": "Dati sanitari autorizzati",
+    "healthOff": "Dati sanitari disattivati"
   }
 }

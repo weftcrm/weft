@@ -39,13 +39,14 @@ it("stops at invalid SDK evidence before releasing a prompt", async () => {
 
 it("passes only the chosen private pair and catalogue limit to Incognito", async () => {
   const sdk = await import("@orbiodotso/incognito");
-  const request = vi.fn(async () => ({
+  const response = {
     provider: pair.provider,
     model: pair.id,
     text: "ok",
     usage: { promptTokens: 3 },
     evidence: { provider: pair.provider },
-  }));
+  };
+  const request = vi.fn(async () => response);
   const client = vi
     .spyOn(sdk, "createIncognitoClient")
     .mockReturnValue({ request } as unknown as ReturnType<typeof sdk.createIncognitoClient>);
@@ -60,11 +61,53 @@ it("passes only the chosen private pair and catalogue limit to Incognito", async
       prompt: "fixture",
       maxTokens: 42,
     });
+    for (const mismatch of [
+      { provider: "near" },
+      { model: "other" },
+      { evidence: { provider: "near" } },
+      { route: {} },
+    ]) {
+      request.mockResolvedValueOnce({ ...response, ...mismatch } as Awaited<
+        ReturnType<typeof request>
+      >);
+      await expect(infer("synthetic", pair, "fixture", async () => true)).rejects.toThrow(
+        "ai_unavailable",
+      );
+    }
+    request.mockClear();
     request.mockRejectedValueOnce(new Error("sensitive provider detail"));
     await expect(infer("synthetic", pair, "fixture", async () => true)).rejects.toThrow(
       /^ai_unavailable$/,
     );
-    expect(request).toHaveBeenCalledTimes(2);
+    expect(request).toHaveBeenCalledOnce();
+  } finally {
+    client.mockRestore();
+  }
+});
+
+it("rechecks every sealed POST and blocks unexpected gateway paths", async () => {
+  const sdk = await import("@orbiodotso/incognito");
+  const transport = vi.fn<typeof fetch>(async () => Response.json({}));
+  const authorize = vi.fn(async () => false);
+  const client = vi.spyOn(sdk, "createIncognitoClient");
+  try {
+    await expect(infer("synthetic", pair, "fixture", authorize, transport)).rejects.toThrow(
+      "ai_unavailable",
+    );
+    const send = client.mock.calls[0]?.[0]?.fetch;
+    if (!send) throw Error("missing SDK transport");
+    transport.mockClear();
+    const post = { method: "POST", body: "sealed" };
+    const url = origin + "/api/v1/chat/completions";
+    await expect(send(url, post)).rejects.toThrow("ai_unavailable");
+    expect(authorize).toHaveBeenCalledOnce();
+    authorize.mockResolvedValue(true);
+    await expect(send(origin + "/api/v1/incognito/route", post)).rejects.toThrow("ai_unavailable");
+    expect(transport).not.toHaveBeenCalled();
+    await send(url, post);
+    expect(transport).toHaveBeenCalledOnce();
+    expect(transport).toHaveBeenCalledWith(url, { ...post, redirect: "error" });
+    expect(authorize).toHaveBeenCalledTimes(2);
   } finally {
     client.mockRestore();
   }
