@@ -22,7 +22,7 @@ You can run `pnpm test` and `pnpm --filter @weft/web build` in either order. The
 
 ## Database tests
 
-`DATABASE_URL` names an admin (superuser) connection to a server that trusts local connections. Use a throwaway server: the tests create cluster-wide roles. Test files that need their own databases create and drop them; the web connection test only queries the database named in `DATABASE_URL`. For example, with the same settings as CI, reachable only from your computer:
+`DATABASE_URL` names an admin (superuser) connection to a server that trusts local connections. Use a throwaway server: the tests create cluster-wide roles. Test files that need their own databases create and drop them; the web connection test only queries the database named in `DATABASE_URL`. This example publishes PostgreSQL only on loopback and keeps its default durability settings.
 
 ```sh
 docker run --rm --name weft-test-db -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=weft_test \
@@ -130,6 +130,10 @@ pnpm --filter @weft/core exec vitest run test/migration-files.test.ts -t "manife
 ```
 
 ## CI
+
+The PostgreSQL 19 and 18 database and sealed browser jobs, the S22 compatibility job and the [test-server install overlay](../deploy/test-server/compose.ci.yaml) turn off `fsync`, `synchronous_commit` and `full_page_writes` on throwaway databases. Production [compose.yaml](../deploy/test-server/compose.yaml) leaves these settings unchanged.
+
+The overlay uses `!override` to publish the edge only on `127.0.0.1:80` and `127.0.0.1:443`. The S23 upgrade job and [measure-base.sh](../apps/web/test/install/measure-base.sh) record TCP listeners on ports 80 and 443 before installation. Both pass `deploy/test-server/compose.ci.yaml` from the current checkout through `WEFT_COMPOSE_EXTRA` when installing an earlier revision.
 
 The sealed browser jobs install `poppler-utils` and `util-linux` for PDF review. The test server install job checks the built image without networking using `docker run --rm --network none --entrypoint node weft-app:local /srv/weft/packages/core/test/knowledge-pdf-linux.ts`.
 
