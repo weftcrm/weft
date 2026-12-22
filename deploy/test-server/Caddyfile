@@ -46,6 +46,13 @@
 		}
 	}
 	encode zstd gzip
+	@mail path /api/connectors/mail
+	timeouts @mail {
+		read_timeout 120s
+	}
+	request_body @mail {
+		max_size {$WEFT_MAIL_BYTES}
+	}
 	@webhook path /api/connectors
 	timeouts @webhook {
 		read_timeout 10s
@@ -75,7 +82,23 @@
 		+Content-Security-Policy "frame-ancestors 'none'"
 	}
 	reverse_proxy app:3000 {
+		header_up -X-Weft-Mail-Overflow
 		header_up X-Weft-Client-Ip {remote_host}
 		header_up X-Weft-Edge-Secret {$WEFT_EDGE_SECRET}
+	}
+	# A chunked body can hit the edge cap before the app sees the
+	# excess byte. Forward only the event headers to count that refusal.
+	handle_errors 413 {
+		handle @mail {
+			reverse_proxy app:3000 {
+				method GET
+				header_up X-Weft-Mail-Overflow 1
+				header_up X-Weft-Client-Ip {remote_host}
+				header_up X-Weft-Edge-Secret {$WEFT_EDGE_SECRET}
+			}
+		}
+		handle {
+			respond 413
+		}
 	}
 }

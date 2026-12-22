@@ -3,6 +3,11 @@
 # Run from the revision under test. Each instance has its own local CA.
 set -euo pipefail
 root="$PWD"
+if [[ "$1" == head ]]; then
+  expected=$(sed -n 's/^export const MAIL_BYTES = \([0-9]*\);$/\1/p' packages/core/src/connectors/inbound.ts)
+  test "$(docker exec weft-edge-1 printenv WEFT_MAIL_BYTES)" = "$expected"
+  bash apps/web/test/install/mail-edge.sh
+fi
 ca="$RUNNER_TEMP/$1-root.crt"
 report="$RUNNER_TEMP/$1.json"
 cd apps/web

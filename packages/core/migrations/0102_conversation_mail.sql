@@ -185,8 +185,14 @@ revoke all on function weft.mail_audit(text,uuid,boolean,uuid) from public;
 -- IDs on this mailbox with the same peer. Never join on subject or sender alone.
 create function weft.mail_deliver(mail jsonb) returns boolean language plpgsql set search_path='' as $$
 declare tenant uuid:=weft.require_company(); box weft.mailboxes; tid uuid; mid uuid; contact uuid;
- file jsonb; bytes bytea; asset uuid; pos int:=0; maximum int;
+ originals bytea[]; file jsonb; bytes bytea; asset uuid; pos int:=0; maximum int;
 begin
+ if mail->>'kind'='unprocessed' then return false; end if;
+ -- Decode fresh arrivals before taking the team lock. Replay during a
+ -- configuration change already owns it.
+ select array_agg(decode(item->>'data','base64') order by n) into originals
+ from jsonb_array_elements(mail->'attachments') with ordinality files(item,n);
+ perform weft.lock_team(tenant);
  select b.* into box from weft.mailboxes b join weft.conversation_channels c
  on (c.company_id,c.id)=(b.company_id,b.channel_id)
  where b.company_id=tenant and b.address=mail->>'to' and c.active for update of b;
@@ -225,14 +231,14 @@ begin
  end if;
  maximum:=coalesce((select max_bytes from weft.asset_import_limits where company_id=tenant),67108864);
  for file in select value from jsonb_array_elements(mail->'attachments') loop
-   bytes:=decode(file->>'data','base64');
+   pos:=pos+1;
+   bytes:=originals[pos];
    if octet_length(bytes)>maximum then
      update weft.conversation_messages set mail_skipped=array_append(mail_skipped,octet_length(bytes)::bigint)
        where company_id=tenant and id=mid;
      continue;
    end if;
    asset:=gen_random_uuid();
-   pos:=pos+1;
    insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint,bindings)
      values(tenant,asset,'operational','application/octet-stream',file->>'name',bytes,sha256(bytes),'{}');
    insert into weft.conversation_attachments(company_id,message_id,position,id) values(tenant,mid,pos,asset);
@@ -263,9 +269,11 @@ begin
  where k.company_id=weft.require_company() and k.reference=p_reference and k.action=p_action
  and p.state='enabled' and d.item->>'id'=k.connector and d.item->'inbound' ? p_action
  and k.proof_hash=pg_catalog.sha256(p_proof)
- and octet_length(p_payload) between 1 and case
-   when k.connector='conversation_mail' and p_action='receive' and weft.mail_gateway(k.plugin) then 134217728
-   else (d.item->>'maxBodyKb')::integer*1024 end
+ -- Only the mail gateway receives a normalized envelope after the HTTP
+ -- byte limit. Quarantine encoding can be larger than the wire body.
+ and octet_length(p_payload)>0 and (
+   (k.connector='conversation_mail' and p_action='receive' and weft.mail_gateway(k.plugin))
+   or octet_length(p_payload)<=(d.item->>'maxBodyKb')::integer*1024)
  for share of p,k;
  if not found then return false; end if;
  -- Failed events have a separate deduplication key so a gateway can
@@ -288,12 +296,12 @@ create function weft.mail_arrival() returns trigger language plpgsql security de
 declare mail jsonb; days integer;
 begin
  if new.connector='conversation_mail' and new.action='receive' and weft.mail_gateway(new.plugin) then
-   perform weft.lock_team(new.company_id);
    mail:=convert_from(new.payload,'UTF8')::jsonb;
    if weft.mail_deliver(mail) then
      update weft.connector_inbox set payload=''::bytea
        where company_id=new.company_id and id=new.id;
    else
+     perform weft.lock_team(new.company_id);
      if not exists(select from weft.connector_inbox where company_id=new.company_id and mail_pending
        and case when mail_pending then convert_from(payload,'UTF8')::jsonb->>'to'=mail->>'to' else false end) then
        perform weft.mail_notice('mail_blocked');

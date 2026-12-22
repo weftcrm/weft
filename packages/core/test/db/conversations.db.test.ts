@@ -9,7 +9,12 @@ import { SimulatedChannelAdapter } from "@weft/plugin-conversations";
 import type { reply } from "@weft/plugin-email/send";
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { changeInbound, listInbound, receiveInbound } from "../../src/connectors/inbound.ts";
+import {
+  changeInbound,
+  listInbound,
+  MAIL_BYTES,
+  receiveInbound,
+} from "../../src/connectors/inbound.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
   configureMailbox,
@@ -2574,7 +2579,7 @@ describe("conversations on PostgreSQL (S83)", () => {
       if (!entry) throw new Error("Missing gateway");
       const issued = await changeInbound(scope, { ...entry, disconnect: false });
       if (typeof issued !== "object") throw new Error("Missing reference");
-      const receive = (mail: unknown, event = randomUUID()) => {
+      const receive = (mail: unknown, event = randomUUID(), length?: number) => {
         const timestamp = String(Math.floor(Date.now() / 1000));
         const body = JSON.stringify(mail);
         const signature = createHmac("sha256", Buffer.from(issued.secret, "hex"))
@@ -2582,10 +2587,11 @@ describe("conversations on PostgreSQL (S83)", () => {
           .digest("hex");
         return receiveInbound(
           scope,
-          new Request("https://example.test/api/connectors", {
+          new Request("https://example.test/api/connectors/mail", {
             method: "POST",
             body,
             headers: {
+              ...(length ? { "content-length": String(length) } : {}),
               "x-weft-action": "receive",
               "x-weft-reference": issued.reference,
               "x-weft-event": event,
@@ -2760,9 +2766,35 @@ describe("conversations on PostgreSQL (S83)", () => {
         expect((await detail())?.verified).toBe(true);
       }
       const rejected = randomUUID();
-      expect(await receive({ ...mail, subject: "bad\r\nBcc: other" }, rejected)).toBe(422);
-      expect(await receive({ ...mail, subject: "bad\r\nBcc: other" }, rejected)).toBe(422);
+      expect(await receive({ ...mail, to: "invalid" }, rejected)).toBe(422);
+      expect(await receive({ ...mail, to: "invalid" }, rejected)).toBe(422);
       expect((await mailboxSettings(scope))?.failed).toBe(1);
+      expect(await receive(mail, randomUUID(), MAIL_BYTES + 1)).toBe(413);
+      expect((await mailboxSettings(scope))?.failed).toBe(2);
+      const retry = randomUUID();
+      const malformed = {
+        ...mail,
+        from: "josé@exämple.test",
+        subject: "First\r\nBcc: no",
+        body: "a\0b",
+        messageId: undefined,
+        inReplyTo: mail.messageId,
+      };
+      const before = (await threads()).length;
+      expect(await receive(malformed, retry)).toBe(true);
+      expect(await receive(malformed, retry)).toBe(true);
+      expect(await threads()).toHaveLength(before + 1);
+      const clean = await readConversationThread(
+        business,
+        COMPANY,
+        giulia,
+        (await threads())[0]!.id,
+      );
+      expect(clean?.messages[0]).toMatchObject({
+        body: "ab",
+        externalId: expect.stringMatching(/^<[a-f0-9]{64}@inbound\.invalid>$/),
+      });
+      expect(clean?.subject).toBe("First  Bcc: no");
       const attachments = [
         { name: "Quote (1).pdf", data: Buffer.alloc(2 * 1024 * 1024, 65).toString("base64") },
         { name: "Invoice n.12.pdf", data: Buffer.alloc(40000, 66).toString("base64") },
@@ -2796,6 +2828,59 @@ describe("conversations on PostgreSQL (S83)", () => {
       await expect(opposeMail(operator, files.from)).rejects.toThrow();
       await opposeMail(scope, files.from);
       await expect(probe((await latest())!.id)).rejects.toThrow();
+      // Stream exactly the wire limit without preallocating a second test body.
+      // maxRSS is in KiB on both Linux and macOS. Include the PostgreSQL driver.
+      const prefix = Buffer.from(
+        JSON.stringify({ ...mail, attachment: undefined, messageId: "<peak@example.test>" }).slice(
+          0,
+          -1,
+        ) + ',"attachment":{"name":"large.pdf","data":"',
+      );
+      const suffix = Buffer.from('"}}');
+      const padding = (MAIL_BYTES - prefix.length - suffix.length) % 4;
+      const fill = Buffer.alloc(64 * 1024, 65);
+      function* chunks() {
+        yield prefix;
+        for (
+          let left = MAIL_BYTES - prefix.length - suffix.length - padding;
+          left > 0;
+          left -= fill.length
+        )
+          yield fill.subarray(0, Math.min(left, fill.length));
+        yield suffix;
+        yield Buffer.alloc(padding, 32);
+      }
+      const peakEvent = randomUUID();
+      const timestamp = String(Math.floor(Date.now() / 1000));
+      const mac = createHmac("sha256", Buffer.from(issued.secret, "hex")).update(
+        [issued.reference, "receive", timestamp, peakEvent, ""].join("\n"),
+      );
+      for (const chunk of chunks()) mac.update(chunk);
+      const iterator = chunks();
+      const peakRequest = new Request("https://example.test/api/connectors/mail", {
+        method: "POST",
+        duplex: "half",
+        body: new ReadableStream({
+          pull(controller) {
+            const item = iterator.next();
+            if (item.done) controller.close();
+            else controller.enqueue(item.value);
+          },
+        }),
+        headers: {
+          "x-weft-action": "receive",
+          "x-weft-reference": issued.reference,
+          "x-weft-event": peakEvent,
+          "x-weft-timestamp": timestamp,
+          "x-weft-signature": mac.digest("hex"),
+        },
+      } as RequestInit);
+      const baseline = process.memoryUsage.rss();
+      expect(await receiveInbound(scope, peakRequest)).toBe(true);
+      const peak = process.resourceUsage().maxRSS * 1024 - baseline;
+      console.info("Mail peak RSS increase (MiB)", Math.ceil(peak / 1048576));
+      expect(peak).toBeLessThan(360 * 1048576);
+      expect((await latest())?.messages[0]?.attachments).toHaveLength(1);
       const facts = (
         await admin.query(
           "select f.action_id,c.body from weft.audit_facts f left join weft.audit_content c on c.fact_id=f.id where f.company_id=$1 and f.action_id like 'core.conversations.mail%'",
@@ -2851,6 +2936,8 @@ describe("conversations on PostgreSQL (S83)", () => {
         }),
       ).rejects.toThrow();
       expect(transport).toHaveBeenCalledTimes(1);
+      expect(await receive({ ...mail, from: "broken\rheader", messageId: undefined })).toBe(true);
+      expect(await mailStatus(scope)).toBe(1);
     } finally {
       vi.unstubAllEnvs();
     }

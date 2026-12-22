@@ -18,7 +18,11 @@ export function reply(mail: Envelope) {
     messageId: messageId(mail.id),
     inReplyTo: parent,
     references: [...new Set([messageId(mail.root), parent])],
-    subject: header(/^re:/i.test(mail.subject) ? mail.subject : "Re: " + mail.subject),
+    subject: header(
+      (/^re:/i.test(mail.subject) ? mail.subject : "Re: " + mail.subject)
+        .slice(0, 998)
+        .replace(/[\uD800-\uDFFF]/gu, "�"),
+    ),
     body: mail.body,
     attachment: mail.attachment ? parseAttachment(mail.attachment) : null,
   };

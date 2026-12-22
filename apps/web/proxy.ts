@@ -104,6 +104,6 @@ export const config = {
   // this function runs, and those routes check the edge themselves.
   // Signed webhooks also verify the edge before consuming the stream.
   matcher: [
-    "/((?!api/auth/|api/connectors$|contacts/[^/]+/files$|vendite/quotes/[^/]+/accept$|files/c/download$).*)",
+    "/((?!api/auth/|api/connectors$|api/connectors/mail$|contacts/[^/]+/files$|vendite/quotes/[^/]+/accept$|files/c/download$).*)",
   ],
 };

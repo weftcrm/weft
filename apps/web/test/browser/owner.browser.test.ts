@@ -1024,6 +1024,7 @@ test.describe("auth acceptance gate in a real browser", () => {
 
       for (const path of [
         "/api/connectors",
+        "/api/connectors/mail",
         "/contacts/11111111-1111-4111-8111-111111111111/files",
         "/files/c/download",
       ]) {

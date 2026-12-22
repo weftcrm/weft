@@ -187,6 +187,22 @@ The app answers a request without the right `x-weft-edge-secret` with 403 and an
 
 One answer comes before that check: an address that ends with a slash, such as `/contacts/`, gets a redirect (308) to the same address without it, from Next.js. It carries nothing but that address, which is then refused like any other.
 
+### Inbound connector limits
+
+Keep `/api/connectors` at 1 MiB and a 10-second body read timeout. Only
+`POST /api/connectors/mail` accepts 40 MiB of JSON (enough for a 25 MB file
+in base64). Allow 120 seconds to read it. The installer reads `MAIL_BYTES`
+from `packages/core/src/connectors/inbound.ts` and supplies it to Caddy.
+Use that same byte count with another proxy. Stream the body without buffering,
+preserve the signed bytes and gateway headers, and strip any client-supplied
+`X-Weft-Mail-Overflow`. On an edge 413 for mail, pass the original gateway
+headers in a bodyless internal GET to that same path with
+`X-Weft-Mail-Overflow: 1` and the trusted edge headers. This lets Weft count
+the refusal even if the proxy stopped the upload. A refusal before the end of
+the stream cannot authenticate the full body. Only a live mailbox binding
+and a current, well-formed event header can increase that text-free count.
+The gateway should retry a 503 after the indicated `Retry-After` delay.
+
 Keep the app's port closed to everyone but the proxy all the same.
 
 On a developer machine (`WEFT_BASE_URL` is `http://localhost` or `http://127.0.0.1`) the proxy is optional: without `WEFT_EDGE_SECRET` every request is answered, and Weft ignores `x-weft-client-ip` and records no client address. Blocked sign-ins (see [Blocked sign-ins](/docs/accounts/lockout)) work the same with or without the proxy.

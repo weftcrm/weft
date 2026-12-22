@@ -29,5 +29,8 @@ export async function POST(request: Request) {
     logEvent("connectors.unavailable", error);
     status = 503;
   }
-  return new Response(null, { status, headers: { "cache-control": "no-store" } });
+  return new Response(null, {
+    status,
+    headers: { "cache-control": "no-store", ...(status === 503 ? { "Retry-After": "5" } : {}) },
+  });
 }

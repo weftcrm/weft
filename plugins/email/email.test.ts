@@ -36,9 +36,7 @@ it("threads mail and rejects unsafe headers", () => {
     parents: [parsed.id, parsed.id],
   });
   for (const change of [
-    { subject: "test\r\nBcc: other" },
     { from: "a@example.test\n" },
-    { inReplyTo: "bad" },
     { attachment: { ...mail.attachment, data: "?" } },
   ])
     expect(() => parseMail({ ...mail, ...change })).toThrow();
@@ -71,4 +69,32 @@ it("normalizes gateway headers, references, multiple files and quoted replies", 
   expect(parseMail({ ...mail, body: "x".repeat(10001) })).toMatchObject({
     body: "x".repeat(9996) + "\n[…]",
   });
+});
+
+it("normalizes generated controls, malformed IDs and international mail", () => {
+  for (let n = 0; n < 512; n++) {
+    const control = String.fromCharCode(n % 32);
+    const mail = parseMail(
+      {
+        kind: "message",
+        to: "sales@example.test",
+        from: "josé@exämple.test",
+        messageId: n % 2 ? undefined : "bad" + control,
+        subject: "a" + control + "b" + "x".repeat(n * 3),
+        references: ["bad", "<known@example.test>"],
+        inReplyTo: "<known@example.test>",
+        body: "a\0b",
+      },
+      "<event@inbound.invalid>",
+    );
+    if (mail.kind !== "message") throw new Error();
+    expect(mail).toMatchObject({
+      from: "josé@xn--exmple-cua.test",
+      id: "<event@inbound.invalid>",
+      parents: [],
+      body: "ab",
+    });
+    expect(mail.subject.startsWith("a b")).toBe(true);
+    expect(mail.subject.length).toBeLessThanOrEqual(998);
+  }
 });

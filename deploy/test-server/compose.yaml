@@ -93,6 +93,7 @@ services:
       - "80:80"
       - "443:443"
     environment:
+      WEFT_MAIL_BYTES: "@MAIL_BYTES@"
       WEFT_SITE_ADDRESS: ${WEFT_SITE_ADDRESS:?set in weft.env}
       WEFT_EDGE_TLS: ${WEFT_EDGE_TLS:?set in weft.env}
       WEFT_EDGE_SECRET: ${WEFT_EDGE_SECRET:?set in weft.env}
