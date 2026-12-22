@@ -2,6 +2,14 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## Reviewed company knowledge (0111_knowledge)
+
+**2026-12-22.** [PostgreSQL full-text search](../packages/core/migrations/0111_knowledge.sql) runs without AI or new extensions. Each source selects Italian or English. Search folds accents, matches inflections and normalizes measurements and codes. Ranking combines matching terms and proximity, with greater weight for titles.
+
+Only explicitly published sources reach `weft.knowledge_public`. The separate `weft.knowledge_staff` entry point checks current access. Owners can review all sources. Other staff need both the specified role and site. Only owners can use `weft.knowledge_change`. Replacement or withdrawal invalidates prior revision references in the same transaction. The audit records identifiers, actor and operation without source text. There are no MCP tools.
+
+The Linux app image includes `poppler-utils` and `util-linux`. The [PDF reader](../packages/core/src/knowledge/pdf.ts) runs `pdftotext` under `prlimit` to bound resource use. If the tools are absent or the document is a scan, enter text manually. There is no OCR.
+
 ## Meta Lead Ads (0110_meta_leads)
 
 **2026-12-22.** The dedicated [Page webhook](../apps/web/app/api/connectors/meta/route.ts) at `/api/connectors/meta` verifies the signature over the raw body before the [plugin](../plugins/meta/src/leads.ts) reuses the bounded JSON parser. This keeps connector delegations unchanged. The worker checks live owner authority across all routed sites when claiming work and again before committing the response.

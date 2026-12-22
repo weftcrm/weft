@@ -127,6 +127,8 @@ pnpm --filter @weft/core exec vitest run test/migration-files.test.ts -t "manife
 
 ## CI
 
+The sealed browser jobs install `poppler-utils` and `util-linux` for PDF review. The test server install job checks the built image without networking using `docker run --rm --network none --entrypoint node weft-app:local /srv/weft/packages/core/test/knowledge-pdf-linux.ts`.
+
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every pull request and on pushes to `main`:
 
 - **Personal AI Linux isolation** (`personal-ai`) checks the [executor](#personal-ai-executor) on Ubuntu 26.04.
@@ -369,6 +371,13 @@ The Compose install check [`mcp.ts`](../apps/web/test/install/mcp.ts) runs from 
 Each fresh runner measures two isolated installations. The base is the merge base of the pull request head and the target commit, or the previous main tip on a push. Runners 1 and 3 measure base first and runner 2 measures head first. [The base script](../apps/web/test/install/measure-base.sh) uses a separate checkout and settings directory. It removes the first installation’s containers, volumes and builder before starting the second. Both use the same external sampling code and their own local certificate authority.
 
 **Test server install** compares the same page and round on the same runner. The load cost is the loaded p95 minus the idle p95, floored at zero. A regression counts when the head cost exceeds the base cost by at least 5 ms and is strictly greater than 1.2 times the base cost. For example, costs of 25 and 30 ms are exactly 20% apart and pass. Costs of 25 and 31 ms cross both limits. [The gate](../apps/web/test/install/mcp-latency.ts) blocks at 14 of 27 such comparisons on either page. Missing or invalid measurements fail the check. It separately warns for each revision if the original idle-to-loaded capacity budget is exceeded in at least 14 pairs. [Latency tests](../apps/web/test/install/mcp-latency.test.ts) and [pressure tests](../apps/web/test/install/mcp-pressure.test.ts) cover these rules and the write spread.
+
+## Company knowledge (0111_knowledge)
+
+- [Unit tests](../packages/core/test/knowledge.test.ts) check source scope, revision validation and PDF guards. The [Linux image test](../packages/core/test/knowledge-pdf-linux.ts) checks extraction, compressed input and rejection of mislabeled, oversized, image-only and recursive files.
+- On PostgreSQL 18 and 19, [database tests](../packages/core/test/db/knowledge.db.test.ts) recheck staff access, isolate audiences and pages and invalidate citations on replacement or withdrawal. The [shop fixture](../packages/core/test/db/knowledge-shop.ts) requires at least 90% top-three recall separately for Italian and English.
+- The [sealed owner scenario](../apps/web/test/browser/owner.browser.test.ts) corrects extracted PDF text, searches without AI, checks explicit publication and retires the cited revision.
+- Include `0111_knowledge.sql` in the [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [migration](../packages/core/test/db/migrations.db.test.ts), [plugin](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures. [Relations](../packages/core/test/db/relations.db.test.ts) checks the three function grants. [Security](../packages/core/test/db/security.db.test.ts) covers the source and audit tables.
 
 ## Meta Lead Ads (0110_meta_leads)
 
