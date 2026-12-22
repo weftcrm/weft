@@ -4,7 +4,7 @@ Technical decisions that are on `main`, with the date each one landed and the re
 
 ## Surplus Intelligence (0108_ai_provider_events)
 
-The optional official `plugins/surplus` plugin (`com.weft.surplus`) binds approval to one catalog provider family and model. Owners must restrict the buyer key and remove priority and fallback keys. The [adapter](../plugins/surplus/src/provider.ts) accepts marketplace routing only, excluding BYOK routes. A fixed synthetic probe must succeed before activation.
+**2026-12-22.** The optional official `plugins/surplus` plugin (`com.weft.surplus`) binds approval to one catalog provider family and model. Owners must restrict the buyer key and remove priority and fallback keys. The [adapter](../plugins/surplus/src/provider.ts) accepts marketplace routing only, excluding BYOK routes. A fixed synthetic probe must succeed before activation.
 
 [Structured health requests](../packages/core/src/ai/health.ts) default to off. They require separate owner approval, a closed schema and two current proofs per subject covering health processing and sharing with this provider. Withdrawal of either blocks the request.
 
@@ -24,9 +24,9 @@ The [inventory test](../packages/core/test/db/plugins.db.test.ts) requires a cla
 
 ## Personal AI executor
 
-The [optional Compose project](../deploy/personal-ai/README.md) runs separately from Weft. Its gateway requires mutual TLS and a bearer key. No container needs the Docker socket. The executor reuses the existing [account schema](../packages/core/migrations/0103_personal_accounts.sql) through Weft and adds no migration.
+**2026-12-22.** The [optional Compose project](../deploy/personal-ai/README.md) runs separately from Weft. Its gateway requires mutual TLS and a bearer key. No container needs the Docker socket. The executor reuses the existing [account schema](../packages/core/migrations/0103_personal_accounts.sql) through Weft and adds no migration.
 
-Each provider has two sign-in containers separate from short operations, so a sign-in lasting up to 15 minutes leaves status and disconnect available. A company can occupy one slot per provider. The default limits across providers are two sign-ins per company and six per installation. Deploy Weft and the executor together because [connect](../packages/core/src/ai/personal.ts) now requires an opaque company HMAC to enforce those limits.
+Each provider has two sign-in containers separate from short operations, so a sign-in lasting up to 15 minutes leaves status and disconnect available. A company can occupy one slot per provider. The default limits across providers are two sign-ins per company and six per installation. Deploy Weft and the executor together because [connect](../packages/core/src/ai/personal.ts) requires an opaque company HMAC to enforce those limits.
 
 Status saves refreshed credentials with the original activity time so polling cannot prolong retention. Only Claude passes the [registry](../packages/core/src/ai/programs.ts) checks for the fixed probe. Gemini, ChatGPT and Grok can connect, but questions remain disabled until tools can be reliably disabled.
 

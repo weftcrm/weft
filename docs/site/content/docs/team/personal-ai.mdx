@@ -25,7 +25,7 @@ Disconnect, deactivation, removal and company deletion queue erasure in the same
 
 ### Sign-in limits
 
-Deploy Weft and the executor together. Each `connect` request now requires an opaque company HMAC so the executor can count sign-ins without receiving the company ID.
+Deploy Weft and the executor together. Each `connect` request requires an opaque company HMAC so the executor can count sign-ins without receiving the company ID.
 
 Each provider has two sign-in containers. A company can use one per provider. By default, a company can run two sign-ins across providers (`LOGIN_PER_COMPANY`) and the installation can run six (`LOGIN_TOTAL`). Set these positive integers in the executor Compose project. The sign-in deadline (`LOGIN_SECONDS`) defaults to its maximum of 900 seconds. Provider codes can expire sooner.
 
