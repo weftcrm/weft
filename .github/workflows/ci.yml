@@ -500,6 +500,21 @@ jobs:
           docker version --format '{{.Server.Version}}'
           docker compose version
           docker buildx version
+      - name: Record listeners on ports 80 and 443
+        run: |
+          set -euo pipefail
+          echo "TCP listeners on ports 80 and 443, before the install"
+          sudo ss -ltnp
+          echo "Processes holding ports 80 or 443"
+          sudo ss -H -ltnp '( sport = :80 or sport = :443 )' | while read -r line; do
+            echo "$line"
+            pid="$(printf '%s\n' "$line" | sed -n 's/.*pid=\([0-9][0-9]*\).*/\1/p' | head -n 1)"
+            if [ -n "$pid" ]; then
+              sudo tr '\0' ' ' < "/proc/$pid/cmdline" || true
+              echo
+              sudo ps -o pid,user,comm,args -p "$pid" || true
+            fi
+          done
       - name: Make a root-only parent for the instance
         run: sudo install -d -o root -g root -m 0755 "$(dirname "$WEFT_HOME")"
       - name: The install refuses a disk with less free space than the cap
@@ -574,7 +589,7 @@ jobs:
           git fetch --no-tags --depth=1 origin "$base"
           git worktree add --detach "$s23" "$base"
           sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
-            WEFT_COMPOSE_EXTRA="$s23/deploy/test-server/compose.ci.yaml" \
+            WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             "$s23/deploy/test-server/install.sh" >"$RUNNER_TEMP/s23.txt" 2>&1 || { tail -n 30 "$RUNNER_TEMP/s23.txt"; exit 1; }
           tail -n 15 "$RUNNER_TEMP/s23.txt"
           # It installed over the stopped run's database, from migration 0014 on.

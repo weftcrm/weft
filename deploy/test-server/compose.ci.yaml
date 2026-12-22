@@ -3,8 +3,17 @@
 # the installed instance (apps/web/test/install/check-installed.ts) can act as
 # the owner through @weft/core. Never on a server: install.sh copies it only
 # when WEFT_COMPOSE_EXTRA names it.
+# The edge is published on loopback too. CI maps the test site to 127.0.0.1,
+# and the check reaches the app only through that name. A bind of 0.0.0.0:443
+# fails when another process already holds 443 on a different local address.
+# !override replaces the public ports from compose.yaml: Compose otherwise
+# appends port lists when files merge.
 services:
   db:
     ports:
       - "127.0.0.1:55432:5432"
     networks: [internal, public]
+  edge:
+    ports: !override
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"
