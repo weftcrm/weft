@@ -7474,13 +7474,14 @@ it("records one consent answer and rejects stale links and declarations as evide
     role: "parent" | "soleParent" | "guardian" = "parent",
     actor = owner,
     review = false,
+    channel: "qr" | "message" = "qr",
   ) =>
     issueConsent(business, company, actor, {
       ...target,
       subject: child,
       role,
       birth: new Date().getFullYear() - 10 + "-02-01",
-      channel: "qr",
+      channel,
       responder: subject,
       review,
     });
@@ -7526,6 +7527,14 @@ it("records one consent answer and rejects stale links and declarations as evide
   await setGiven("Maria Chiara");
   const compound = (await minor("soleParent"))?.token ?? "";
   expect((await read(compound))?.text.question).toBe("Maria Chiara · " + copy.soleParent.question);
+  // The message adapter sees the published wording without either form of the child's name.
+  const parentMessage = (await minor("parent", owner, false, "message"))?.requestId;
+  if (!parentMessage) throw Error("missing parent message request");
+  const preview = await admin.query(
+    "select weft.consent_answer($1,null,'in-2',null)->'text' as copy",
+    [createHash("sha256").update(parentMessage).digest()],
+  );
+  expect(preview.rows[0].copy).toEqual(copy.parent);
   const guardian = (await minor("guardian"))?.token ?? "";
   expect((await read(guardian))?.text).toEqual(copy.guardian);
   const edited = (await minor())?.token ?? "";
@@ -7538,8 +7547,29 @@ it("records one consent answer and rejects stale links and declarations as evide
   const assign = async (id: string, user: string) =>
     admin.query("update weft.contacts set assignee=$1 where id=$2", [user, id]);
   await setPersonSites(business, company, owner, sales.id, [siteId, second]);
+  await setGiven("Maria Chiara");
   await assign(child, sales.id);
   await assign(subject, sales.id);
+  const givenForSales = async () =>
+    (
+      await admin.query(
+        "select weft.consent_given_name($1,c) as given from weft.contacts c where c.id=$2",
+        [sales.id, child],
+      )
+    ).rows[0].given;
+  expect(await givenForSales()).toBe("Maria Chiara");
+  await admin.query("begin");
+  try {
+    await admin.query(
+      `update weft.role_grants g set fields=array_remove(g.fields,'custom_fields')
+        from weft.roles r where r.id=g.role_id and r.company_id=$1 and r.ready_key='sales'
+          and g.resource='contact' and g.operation='read'`,
+      [company],
+    );
+    expect(await givenForSales()).toBe("Alex");
+  } finally {
+    await admin.query("rollback");
+  }
   expect(await minor("guardian", sales)).toBeNull();
   // Simulate an already-issued ticket for a role without a name prefix. Keep
   // its text digest valid so the role and age guards are tested independently.
@@ -7559,6 +7589,7 @@ it("records one consent answer and rejects stale links and declarations as evide
   await setPersonSites(business, company, owner, sales.id, [siteId, second]);
   await assign(child, owner.id);
   await assign(subject, owner.id);
+  await setGiven(null);
   const family = (await minor())?.token ?? "";
   await admin.query(
     "update weft.contact_relations set revision=gen_random_uuid() where first_id=$1 or second_id=$1",
@@ -7590,6 +7621,11 @@ it("records one consent answer and rejects stale links and declarations as evide
   const linkForSales = async () =>
     (await admin.query("select weft.company_link($1,$2,false) as id", [sales.id, minorProof.proof]))
       .rows[0].id;
+  expect(await linkForSales()).toBe(subject);
+  await setPersonSites(business, company, owner, sales.id, [second]);
+  expect(await linkForSales()).toBeNull();
+  expect(await consentFile(business, company, sales, minorProof.id)).toBeNull();
+  await setPersonSites(business, company, owner, sales.id, [siteId, second]);
   expect(await linkForSales()).toBe(subject);
   await setPersonSites(business, company, owner, sales.id, [siteId]);
   expect(await linkForSales()).toBeNull();
