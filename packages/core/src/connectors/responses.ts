@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { createHmac } from "node:crypto";
 import { resolve4 } from "node:dns/promises";
 import type { IncomingMessage } from "node:http";
 import { request } from "node:https";
 import {
   checkStoredManifest,
+  connectorAssetType,
   type ManifestConnector,
   parseBoundedJson,
   readMcpValue,
 } from "@weft/plugin-manifest";
 import { asViewer } from "../contacts.ts";
+import { mediaTypeOf } from "../file-limits.ts";
 import { isModelFormat, parseModelBytes } from "../model-assets.ts";
 import { open } from "../two-factor.ts";
 import { publicAddress } from "./dispatch.ts";
@@ -16,6 +19,7 @@ import { allowedOrigin, binding, type VaultScope, vaultKeys } from "./vault.ts";
 
 type Rule = NonNullable<ManifestConnector["responses"]>[number];
 interface Gate {
+  authorization_context: string;
   card: unknown;
   reference: string;
   origin: string;
@@ -84,7 +88,9 @@ export async function receive(res: IncomingMessage, rule: Rule, signal: AbortSig
     if (!offset || !res.complete || (length !== undefined && Number(length) !== offset)) return;
     const bytes = buffer.subarray(0, offset);
     if (rule.kind === "asset") {
+      if (connectorAssetType(rule.extension) !== media) return;
       if (isModelFormat(rule.extension)) parseModelBytes(bytes, rule.extension);
+      else if (mediaTypeOf(bytes) !== media) return;
       return { bytes };
     }
     const parsed = parseBoundedJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
@@ -110,17 +116,34 @@ export async function dispatchResponse(
     const signal = AbortSignal.any([parent, AbortSignal.timeout(5000)]);
     const { business, companyId, actor } = scope;
     const { connector, action, effect, subjects } = params;
-    const metadata = JSON.stringify({ connector, action, effect, subjects });
+    const keys = vaultKeys();
+    let authorizationMac: string | undefined;
     const body = JSON.stringify(params.body);
     const gate = (phase: string, reference?: string, bytes?: Buffer) =>
       asViewer(business, companyId, actor, async (client) => {
         signal.throwIfAborted();
         const result = await client.query<Gate>(
           "select * from weft.connector_response($1,$2,$3,$4,$5,$6,$7)",
-          [installation, tokenHash, target, metadata, phase, reference, bytes],
+          [
+            installation,
+            tokenHash,
+            target,
+            JSON.stringify({ connector, action, effect, subjects, authorizationMac }),
+            phase,
+            reference,
+            bytes,
+          ],
         );
         signal.throwIfAborted();
-        return result.rows[0];
+        const row = result.rows[0];
+        if (!row) return;
+        // Keep the key outside SQL. A changed snapshot rolls back even a successful save.
+        const mac = createHmac("sha256", keys.authorizationKey)
+          .update(row.authorization_context)
+          .digest("hex");
+        if (phase === "prepare") authorizationMac = mac;
+        else if (mac !== authorizationMac) throw new Error("authorization changed");
+        return row;
       });
     const prepared = await gate("prepare");
     if (!prepared) return;
@@ -146,7 +169,6 @@ export async function dispatchResponse(
     ]);
     const address = addresses[0];
     if (!address || !addresses.every(publicAddress)) return;
-    const keys = vaultKeys();
     if (keys.id !== prepared.key_id) return;
     const claim = await gate("claim", prepared.reference);
     if (!claim || claim.origin !== prepared.origin || claim.key_id !== keys.id) return;
@@ -187,6 +209,7 @@ export async function dispatchResponse(
     });
     if (!response) return;
     const saved = await gate("save", prepared.reference, response.bytes);
+    signal.throwIfAborted();
     if (!saved) return;
     return rule.kind === "json" ? response.value : { assetId: saved.asset };
   } catch {

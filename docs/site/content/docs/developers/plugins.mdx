@@ -110,7 +110,7 @@ Supply one evidence pair per subject, including the current contact. Only the JS
 
 The host accepts HTTP 200 within five seconds, counts actual bytes and compares lowercase media types without parameters. JSON must be UTF-8 application/json within 32 KiB. Declare a closed object with bounded scalars or bounded arrays of closed scalar rows. Numbers require finite values and both bounds. Strings require a maximum length. Duplicate and undeclared keys fail. The plugin gets only the checked object.
 
-Assets up to 8 MiB go straight to private storage as opaque bytes. The plugin gets only `{ assetId }`. Model extensions trigger the model parser before storage. The effect and file commit together. Withdrawal before commit discards the reply. Later withdrawal closes reads and retains the original under the usual private-file retention rules. Response data stays out of the audit record.
+Assets up to 8 MiB go straight to private storage. The plugin gets only `{ assetId }`. Declare one matching media type in `mediaTypes`. The host parses models (`glb` with `model/gltf-binary`, `obj` with `model/obj`, `ply` with `model/ply`, `stl` with `model/stl`) and checks file signatures for `pdf` with `application/pdf`, `png` with `image/png` and `jpeg` with `image/jpeg`. Other formats require a new core content check before the manifest can accept them. The effect and file commit together. Withdrawal before commit discards the reply. Later withdrawal closes reads and retains the original under the usual private-file retention rules. Response data stays out of the audit record.
 
 
 ### Schedules

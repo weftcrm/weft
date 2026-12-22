@@ -76,6 +76,21 @@ export interface ManifestView {
   readonly content?: ViewContent;
 }
 
+// Every accepted pair also needs a byte validator in the host.
+const assetTypes: Readonly<Record<string, string>> = Object.freeze({
+  glb: "model/gltf-binary",
+  obj: "model/obj",
+  ply: "model/ply",
+  stl: "model/stl",
+  pdf: "application/pdf",
+  png: "image/png",
+  jpeg: "image/jpeg",
+});
+
+export function connectorAssetType(extension: string | undefined) {
+  return extension && Object.hasOwn(assetTypes, extension) ? assetTypes[extension] : undefined;
+}
+
 export interface ManifestConnector {
   readonly id: string;
   readonly baseUrl: string;
@@ -387,6 +402,11 @@ function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
     const actions = new Set<string>(),
       routes = new Set<string>();
     for (const r of connector.responses ?? []) {
+      if (
+        r.kind === "asset" &&
+        (r.mediaTypes?.length !== 1 || r.mediaTypes[0] !== connectorAssetType(r.extension))
+      )
+        return { code: "connector_asset_type", path: "manifest.connectors.responses" };
       const route = r.method + r.path;
       if (
         connector.baseUrl !== "configured-at-install" ||

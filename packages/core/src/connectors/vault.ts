@@ -24,6 +24,7 @@ export function vaultKeys() {
       hkdfSync("sha256", Buffer.from(raw, "hex"), "weft", "connectors v1 " + purpose, size),
     );
   return {
+    authorizationKey: derive("connector authorization", 32),
     directoryKey: derive("personal directory", 32),
     key: derive("seal", 32),
     id: derive("identifier", 16).toString("hex"),

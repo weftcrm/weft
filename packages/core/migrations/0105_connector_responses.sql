@@ -36,7 +36,7 @@ $$;
 -- Only the trusted host receives the sealed credential. The runner receives
 -- a validated JSON value or a receipt. No provider data enters the effect log.
 create function weft.connector_response(p_plugin uuid,p_token bytea,p_target uuid,p_call jsonb,p_phase text,p_reference uuid,p_bytes bytea)
-returns table(card jsonb,reference uuid,origin text,key_id text,sealed bytea,asset uuid)
+returns table(card jsonb,reference uuid,origin text,key_id text,sealed bytea,asset uuid,authorization_context text)
 language plpgsql security definer set search_path='' as $$
 declare tenant uuid := weft.require_company(); viewer uuid := weft.require_web_credential();
   k weft.connector_keys; spec jsonb; rule jsonb; evidence jsonb; entry jsonb; subject uuid;
@@ -77,7 +77,9 @@ begin
     links := links || jsonb_build_object(subject::text,binding);
   end loop;
   if (links ? p_target::text) is not true then return; end if;
-  stamp := sha256(convert_to(jsonb_build_array(k.id,grant_id,sites,links,rule,p_target)::text,'UTF8'));
+  authorization_context := jsonb_build_array(tenant,p_plugin,request_id,viewer,k.id,grant_id,sites,links,rule,p_target)::text;
+  stamp := decode(p_call->>'authorizationMac','hex');
+  if p_phase <> 'prepare' and octet_length(stamp) is distinct from 32 then return; end if;
   reference := k.id; origin := k.origin; key_id := k.key_id;
   if p_phase='claim' then
     insert into weft.connector_effects(company_id,plugin,connector,effect,sender,response_action,authorization_hash)
@@ -96,7 +98,9 @@ begin
       perform weft.bind_subjects('asset',asset,p_target,jsonb_build_object('origin','asset',
         'subjects',(select jsonb_agg(x) from jsonb_object_keys(links) x),'label','consent'),false);
       insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint,consent_purpose,bindings)
-        values(tenant,asset,'consent','application/octet-stream',asset::text||'.'||(rule->>'extension'),
+        values(tenant,asset,'consent',case rule->>'extension'
+          when 'pdf' then 'application/pdf' when 'png' then 'image/png' when 'jpeg' then 'image/jpeg'
+          else 'application/octet-stream' end,asset::text||'.'||(rule->>'extension'),
           p_bytes,sha256(p_bytes),rule->>'purpose',links);
       if weft.asset_visible(asset) is not true then raise exception 'asset denied'; end if;
     end if;

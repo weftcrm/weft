@@ -9,6 +9,7 @@ import {
   connectorStatus,
   dispatchResponse,
 } from "../../src/connectors/responses.ts";
+import { vaultKeys } from "../../src/connectors/vault.ts";
 
 vi.mock("node:dns/promises", () => ({ resolve4: vi.fn() }));
 vi.mock("node:https", () => ({ request: vi.fn() }));
@@ -3651,7 +3652,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
       ]),
     },
   };
-  Object.assign(card, {
+  const configured = Object.assign(card, {
     connectors: [
       {
         id: "render",
@@ -3689,6 +3690,19 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
       },
     ],
   });
+  for (const [extension, type] of [
+    ["bin", "application/octet-stream"],
+    ["html", "text/html"],
+    ["obj", "image/png"],
+    ["pdf", "model/obj"],
+  ] as const) {
+    const invalid = structuredClone(configured);
+    Object.assign(invalid.connectors[0]?.responses[0] ?? {}, { extension, mediaTypes: [type] });
+    expect(checkManifestJson(JSON.stringify(invalid))).toMatchObject({
+      ok: false,
+      issues: [{ code: "connector_asset_type" }],
+    });
+  }
   const invalidCard = structuredClone(card);
   Object.assign(invalidCard.data.companySchemas[state], { immutable: true });
   expect(await installPlugin(business, company, owner, JSON.stringify(invalidCard))).toMatchObject({
@@ -4076,9 +4090,14 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
       },
     });
   }) as unknown as typeof request);
-  const call = (effect: string, action = "figure") =>
+  const call = (
+    effect: string,
+    action = "figure",
+    pool = business,
+    signal = AbortSignal.timeout(5000),
+  ) =>
     dispatchResponse(
-      sender,
+      { ...sender, business: pool },
       installation,
       createHash("sha256").update(bearer).digest(),
       target.targetId,
@@ -4094,7 +4113,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
           proofVersion,
         })),
       },
-      AbortSignal.timeout(5000),
+      signal,
     );
   const effect = randomUUID();
   expect(await call(effect)).toBeUndefined();
@@ -4123,7 +4142,55 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   expect(await connectorStatus(ownerScope, installation, effect)).toBeNull();
   expect(await call(effect)).toBeUndefined();
   expect(request).toHaveBeenCalledTimes(1);
+  // Lose the caller after PostgreSQL acknowledges the save, before the receipt reaches it.
+  const lostEffect = randomUUID();
+  let authorizationContext = "";
+  const controller = new AbortController();
+  const pool = Object.create(business, {
+    connect: {
+      value: async () => {
+        const client = await business.connect();
+        let saving = false;
+        return Object.create(client, {
+          release: { value: client.release.bind(client) },
+          query: {
+            value: async (sql: string, args?: unknown[]) => {
+              const result = await client.query(sql, args);
+              if (sql.includes("connector_response") && args?.[4] === "save") {
+                saving = true;
+                authorizationContext = result.rows[0].authorization_context;
+              }
+              if (saving && result.command === "COMMIT") controller.abort();
+              return result;
+            },
+          },
+        });
+      },
+    },
+  });
+  const beforeCommit = await counts();
+  expect(await call(lostEffect, "figure", pool, controller.signal)).toBeUndefined();
+  expect(controller.signal.aborted).toBe(true);
+  expect(await connectorStatus(sender, installation, lostEffect)).toBe("sent");
   const stable = await counts();
+  expect(Number(stable.assets)).toBe(Number(beforeCommit.assets) + 1);
+  expect(await call(lostEffect)).toBeUndefined();
+  expect(request).toHaveBeenCalledTimes(2);
+  expect(await counts()).toEqual(stable);
+  const stored = await admin.query(
+    "select authorization_hash from weft.connector_effects where company_id=$1 and effect=$2",
+    [company, lostEffect],
+  );
+  expect(stored.rows[0].authorization_hash).toEqual(
+    createHmac("sha256", vaultKeys().authorizationKey).update(authorizationContext).digest(),
+  );
+  const mesh = payload;
+  payload = "<html>not geometry</html>";
+  const malformed = randomUUID();
+  expect(await call(malformed)).toBeUndefined();
+  expect(await connectorStatus(sender, installation, malformed)).toBe("uncertain");
+  expect(await counts()).toEqual(stable);
+  payload = mesh;
   for (const [interrupt, restore] of [
     [() => delegate(false), () => delegate(true)],
     [
@@ -6110,4 +6177,47 @@ it("serves private 3D model assets with site checks and keeps revoked assets clo
     await openPrivateModelAsset(business, company, sales, contactId, assetId, "obj"),
   ).toBeUndefined();
   expect(await openAssetDownload(business, company, sales, assetId, token)).toBeUndefined();
+
+  // Four visible models. Import dates take precedence over arrival dates.
+  const ids = ["1", "2", "3", "4"].map((n) => "00000000-0000-4000-8000-00000000000" + n);
+  for (const [index, id] of ids.entries()) {
+    await admin.query(
+      `insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint,received_at)
+      select company_id,$2,'operational',media_type,display_name,original,fingerprint,$3 from weft.private_assets where id=$1`,
+      [assetId, id, ["2030-01-01", null, "2027-01-01", "2030-01-01"][index]],
+    );
+    await admin.query(
+      `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+      values($1,'asset',$2,$3,'asset','operational',false)`,
+      [company, id, contactId],
+    );
+  }
+  for (const [oldest, newest] of [
+    [ids[0], ids[3]],
+    [ids[3], ids[0]],
+  ]) {
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      for (const [id, date] of [
+        [oldest, "2025-01-01"],
+        [newest, "2026-01-01"],
+      ]) {
+        await admin.query(
+          `insert into weft.import_records(company_id,session_id,source,source_table,source_key,transform_version,fingerprint,target_kind,target_id,outcome,original_created_at)
+        select company_id,session_id,source,source_table,$2::uuid::text,transform_version,fingerprint,target_kind,$2,outcome,$3
+        from weft.import_records where target_id=$1
+        on conflict(company_id,source,source_table,source_key) do update set original_created_at=excluded.original_created_at`,
+          [assetId, id, date],
+        );
+      }
+      await admin.query("commit");
+    } catch (error) {
+      await admin.query("rollback");
+      throw error;
+    }
+    expect(
+      (await listContactPrivateAssets(business, company, sales, contactId)).map((row) => row.id),
+    ).toEqual([ids[2], newest, oldest, ids[1]]);
+  }
 });

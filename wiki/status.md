@@ -305,4 +305,6 @@ Update this page in the pull request that merges a slice. Back to the [Overview]
 
 ## Connector responses
 
+The host checks GLB, OBJ, PLY and STL geometry and PDF, PNG and JPEG signatures before storage. The declared extension and media type must agree with the bytes. A server-keyed HMAC binds each effect to its authorization snapshot.
+
 Apply [0105](../packages/core/migrations/0105_connector_responses.sql) and refresh the runner barrier report. [Declared replies](../docs/site/content/docs/developers/plugins.mdx#bounded-connector-replies) support validated JSON and consent-bound private files. Owners manage per-action delegations in Settings. Effects retain sender and status without response content. The contact viewer defaults to the newest visible model and lets the reader select another.

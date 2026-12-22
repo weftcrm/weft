@@ -49,6 +49,7 @@ export {
   checkManifest,
   checkManifestView,
   checkStoredManifest,
+  connectorAssetType,
   type FieldGrant,
   type FileGrant,
   type ManifestAction,

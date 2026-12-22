@@ -4,6 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
+import { dispatchResponse } from "../src/connectors/responses.ts";
 import { startTargetPluginRunner } from "../src/plugin-runner/index.ts";
 
 const state = vi.hoisted(() => ({
@@ -321,6 +322,17 @@ it("dispatches paged list, read, versioned write, conflict, manifest-gated rever
     { id: "measurement", ok: true, result: { width: 42 } },
     { id: "status", ok: true, result: "sent" },
   ]);
+  state.replies = [];
+  state.calls = [{ id: "lost", method: "connectors.call", params: delivery }];
+  vi.mocked(dispatchResponse).mockImplementationOnce(async () => {
+    state.live = false;
+    return { assetId: randomUUID() };
+  });
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toEqual([
+    { id: "lost", ok: false, error: { code: "denied", message: "The call was refused." } },
+  ]);
+  state.live = true;
   state.calls = [
     {
       id: "forged",
