@@ -230,6 +230,7 @@ export async function personalAccount(
         const address = new URL(details.address);
         const hosts = {
           Claude: [
+            "claude.com",
             "claude.ai",
             "platform.claude.com",
             "console.anthropic.com",
@@ -256,7 +257,7 @@ export async function personalAccount(
         if (
           details.manual === false &&
           typeof details.device === "string" &&
-          /^[A-Z0-9]{3,6}-[A-Z0-9]{3,6}$/.test(details.device)
+          /^(?:[A-Z0-9]{3,6}-[A-Z0-9]{3,6}|[A-Z0-9]{6,12})$/.test(details.device)
         )
           return {
             state: "available",

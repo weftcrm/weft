@@ -7,7 +7,7 @@ from urllib.parse import urlsplit, parse_qsl
 
 PROGRAMS = json.loads(Path("registry.json").read_text())
 DESTINATIONS = {
-    "Claude": {"claude.ai", "platform.claude.com", "console.anthropic.com",
+    "Claude": {"claude.com", "claude.ai", "platform.claude.com", "console.anthropic.com",
                "api.anthropic.com", "platform.claude.ai"},
     "OpenAI": {"auth.openai.com", "chatgpt.com", "api.openai.com"},
     "Gemini": {"accounts.google.com", "oauth2.googleapis.com", "www.googleapis.com",
@@ -52,9 +52,9 @@ def challenge(provider, output):
             if "authorize" in url.path or "oauth" in url.path:
                 return dict(address=link, manual=True)
             continue
-        code = re.search(r"\b[A-Z0-9]{3,6}-[A-Z0-9]{3,6}\b", clean)
+        code = re.search(r"(?m)(?:^|[ \t:])[ \t]*([A-Z0-9]{3,6}-[A-Z0-9]{3,6}|[A-Z0-9]{6,12})[ \t]*\r?$", clean)
         if code:
-            return dict(address=link, device=code.group(), manual=False)
+            return dict(address=link, device=code[1], manual=False)
 
 
 async def bridge(client, remote):

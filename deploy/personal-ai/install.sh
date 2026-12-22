@@ -4,6 +4,7 @@
 set -eu
 cd "${EXECUTOR_DIR:?absolute installation directory}"
 mkdir -p programs
+chmod 0755 programs
 tmp=$(mktemp -d ./programs/.install.XXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 fetch() {

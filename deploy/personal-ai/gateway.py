@@ -15,6 +15,36 @@ from aiohttp import web
 from protocol import DESTINATIONS, PROGRAMS, bridge, valid
 
 
+async def client_hello(reader, host):
+    """Check SNI before dialing a shared provider IP. No TLS termination."""
+    names = []
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+
+    def capture(_, name, __):
+        names.append(name)
+        return ssl.ALERT_DESCRIPTION_USER_CANCELLED
+
+    context.sni_callback = capture
+    incoming = ssl.MemoryBIO()
+    parser = context.wrap_bio(incoming, ssl.MemoryBIO(), server_side=True)
+    data = bytearray()
+    while len(data) < 32768:
+        chunk = await reader.read(4096)
+        if not chunk:
+            break
+        data.extend(chunk)
+        incoming.write(chunk)
+        try:
+            parser.do_handshake()
+        except ssl.SSLWantReadError:
+            continue
+        except ssl.SSLError:
+            if names == [host]:
+                return data
+        break
+    raise ValueError("provider mismatch")
+
+
 async def tunnel(provider, reader, writer):
     try:
         async with asyncio.timeout(30):
@@ -23,14 +53,16 @@ async def tunnel(provider, reader, writer):
                                  header.split(b"\r\n", 1)[0])
             if not match or (host := match[1].decode()) not in DESTINATIONS[provider]:
                 return
+            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            hello = await client_hello(reader, host)
             # Resolve once here. No DNS, numeric destinations or arbitrary ports for clients.
             answers = await asyncio.get_running_loop().getaddrinfo(
                 host, 443, family=socket.AF_INET, type=socket.SOCK_STREAM)
             ips = [ipaddress.ip_address(a[4][0]) for a in answers]
-            if not ips or any(not ip.is_global or ip.is_multicast for ip in ips):
+            if not ips or any(not ip.is_global or ip.is_multicast or str(ip) == "168.63.129.16" for ip in ips):
                 return
             remote = await asyncio.open_connection(str(ips[0]), 443)
-            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            remote[1].write(hello)
             await bridge((reader, writer), remote)
     except Exception:
         pass

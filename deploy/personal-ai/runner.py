@@ -60,6 +60,9 @@ class Job:
 
     async def proxy(self, reader, writer):
         task = asyncio.current_task()
+        if len(self.connections) >= 16:
+            writer.close()
+            return
         self.connections.add(task)
         try:
             remote = await asyncio.open_unix_connection("/bus/" + self.provider + ".proxy")
@@ -104,6 +107,8 @@ class Job:
                 stdin=PIPE, stdout=PIPE, stderr=asyncio.subprocess.STDOUT,
                 user=65534, group=65534, extra_groups=[], env=env, cwd=WORK, umask=0o077)
             try:
+                if self.cancelled:
+                    raise asyncio.CancelledError
                 if action == "ask":
                     process.stdin.write(PROMPT.encode() + b"\n")
                 if action != "remoteConnect":
@@ -200,6 +205,8 @@ class Runner:
                 self.active.cancelled = True
                 if self.active.process and not self.active.task.cancelling():
                     self.active.task.cancel()
+        elif not os.access("/programs/" + PROGRAMS[self.provider]["program"], os.X_OK):
+            return UNAVAILABLE
         elif revoked.exists():
             return UNAVAILABLE
         elif op == "probe" and not PROGRAMS[self.provider]["toolsDisabled"]:
