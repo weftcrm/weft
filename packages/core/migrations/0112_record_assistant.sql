@@ -50,7 +50,7 @@ revoke all on function weft.cancel_unchanged_call(uuid,uuid,uuid) from public;
 grant execute on function weft.cancel_unchanged_call(uuid,uuid,uuid) to weft_business,weft_assistant;
 
 create table weft.record_ai_policy (
-  company_id uuid references weft.companies, id uuid default gen_random_uuid(),
+  company_id uuid not null references weft.companies, id uuid not null default gen_random_uuid(),
   seq bigint generated always as identity primary key, unique(company_id,id),
   author uuid not null, changed timestamptz not null default clock_timestamp(),
   roles uuid[] not null, hours integer not null check(hours between 1 and 720)
