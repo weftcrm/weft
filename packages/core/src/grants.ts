@@ -841,6 +841,7 @@ export const READ_DEPENDENCIES = {
     "weft.audit_content",
     "weft.audit_facts",
     "weft.company_themes",
+    "weft.consent_receipts",
     "weft.contact_channels",
     "weft.contact_custom_fields",
     "weft.contact_custom_values",

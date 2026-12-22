@@ -3165,10 +3165,22 @@ describe("conversations on PostgreSQL (S83)", () => {
           "select id,fields from weft.role_grants where role_id in(select id from weft.roles where ready_key='site_manager') and resource='contact' and operation='read'",
         );
         try {
-          await admin.query(
-            "update weft.role_grants set fields=array_remove(fields,'files') where id=any($1)",
-            [grants.rows.map((g) => g.id)],
-          );
+          const revokeDuringUpload = vi.fn(async () => {
+            await admin.query(
+              "update weft.role_grants set fields=array_remove(fields,'files') where id=any($1)",
+              [grants.rows.map((g) => g.id)],
+            );
+            return Response.json({ id: "892" });
+          });
+          const interrupted = await sendConversationReply(business, COMPANY, giulia, {
+            threadId: thread,
+            body: "Offer",
+            clientKey: randomUUID(),
+            attachmentFileId,
+            whatsappTransport: revokeDuringUpload,
+          });
+          expect(interrupted.deliveryStatus).toBe("uncertain");
+          expect(revokeDuringUpload).toHaveBeenCalledTimes(1);
           await expect(sendFile()).rejects.toThrow();
           expect(upload).toHaveBeenCalledTimes(2);
         } finally {
