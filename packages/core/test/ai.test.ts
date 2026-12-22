@@ -123,6 +123,8 @@ it("keeps remote login and stdin-only prompt arguments in the official registry"
     "-p",
     "--tools",
     "",
+    "--disallowedTools",
+    "mcp__*",
     "--strict-mcp-config",
     "--disable-slash-commands",
     "--no-session-persistence",
@@ -151,6 +153,7 @@ it("keeps remote login and stdin-only prompt arguments in the official registry"
     "--max-turns",
     "1",
   ]);
+  expect(p.Gemini.questions).toBe(false);
   expect(p.Grok.statusVerified).toBe(false);
   expect(
     Object.values(p)

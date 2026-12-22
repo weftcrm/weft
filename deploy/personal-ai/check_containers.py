@@ -9,7 +9,8 @@ def docker(*args):
 
 
 ids = docker("compose", "ps", "-q").split()
-assert len(ids) == 13
+assert len(ids) == 21
+slots = []
 uids = set()
 for container in json.loads(docker("inspect", *ids)):
     config = container["Config"]
@@ -35,7 +36,11 @@ for container in json.loads(docker("inspect", *ids)):
         "CHOWN", "DAC_OVERRIDE", "KILL", "SETGID", "SETUID"}
     assert {"noexec", "nosuid", "nodev", "size=512m", "nr_inodes=8192"} <= set(
         host["Tmpfs"]["/session"].split(","))
+    if service.endswith("-ask"):
+        assert config["Cmd"][-1] == "ask"
+        slots.append(service)
     if "-login-" in service:
         uids.add(int(config["Cmd"][-1]))
+assert sorted(slots) == sorted(["claude-ask", "gemini-ask", "openai-ask", "grok-ask"] * 2)
 assert uids == set(range(61001, 61009))
 print("Compose runtime limits and mounts passed")

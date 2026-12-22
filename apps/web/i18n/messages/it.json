@@ -119,6 +119,7 @@
   "personal.send": "Chiedi",
   "personal.stop": "Annulla domanda",
   "personal.askFailed": "Risposta non disponibile.",
+  "personal.unanswered": "Domanda inviata. Nessuna risposta utilizzabile. Nessun nuovo invio automatico.",
   "personal.uncertain": "Esito incerto. Il fornitore potrebbe aver ricevuto la domanda. Nessun nuovo invio automatico.",
   "personal.questionsPending": "Collegato, domande non ancora attive",
   "personal.probe": "Prova connessione",

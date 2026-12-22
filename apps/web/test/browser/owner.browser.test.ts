@@ -6188,6 +6188,10 @@ async function checkPersonalAi(browser: Browser) {
         });
         return;
       }
+      if (JSON.parse(prompt).question === "Filtrata") {
+        res.end(JSON.stringify({ state: "unanswered" }));
+        return;
+      }
       if (JSON.parse(prompt).question === "Scadenza") {
         res.end(JSON.stringify({ state: "uncertain" }));
         return;
@@ -6197,7 +6201,7 @@ async function checkPersonalAi(browser: Browser) {
     res.end(
       JSON.stringify({
         state: current && !code ? "connected" : "available",
-        questions: provider === "Claude",
+        questions: provider === "Claude" || provider === "Gemini",
         generation: current,
         ...(operation === "ask" && { state: "answered" }),
         answer:
@@ -6267,6 +6271,10 @@ async function checkPersonalAi(browser: Browser) {
     await expect.poll(() => asks).toBe(3);
     await expect(card.getByText(/Esito incerto/)).toBeVisible();
     expect(asks).toBe(3);
+    await card.getByLabel("La tua domanda").fill("Filtrata");
+    await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
+    await expect(card.getByText(/Domanda inviata. Nessuna risposta utilizzabile/)).toBeVisible();
+    expect(asks).toBe(4);
     await card.getByRole("button", { name: "Scollega" }).tap();
     await expect(card.getByRole("button", { name: "Collega", exact: true })).toBeVisible();
     for (const name of ["Gemini", "ChatGPT", "Grok"]) {

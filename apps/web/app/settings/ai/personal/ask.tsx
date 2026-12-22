@@ -9,6 +9,7 @@ export function Ask({
   cancel,
   failed,
   uncertain,
+  unanswered,
 }: {
   provider: string;
   label: string;
@@ -16,6 +17,7 @@ export function Ask({
   cancel: string;
   failed: string;
   uncertain: string;
+  unanswered: string;
 }) {
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
@@ -44,7 +46,9 @@ export function Ask({
             signal: controller.signal,
           });
           if (!response.ok) {
-            setAnswer(response.status === 403 ? failed : uncertain);
+            setAnswer(
+              response.status === 403 ? failed : response.status === 502 ? unanswered : uncertain,
+            );
             return;
           }
           const text = await response.text();

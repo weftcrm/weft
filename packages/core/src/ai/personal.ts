@@ -8,7 +8,7 @@ import { accountDirectory, newDirectory } from "../connectors/accounts.ts";
 import { type VaultScope, vaultKeys } from "../connectors/vault.ts";
 import { canReadContact } from "../contacts.ts";
 import { withCompany } from "../context.ts";
-import { personalProviders, personalQuestionsEnabled } from "./programs.ts";
+import { personalPrograms, personalProviders, personalQuestionsEnabled } from "./programs.ts";
 import { type AiQuestion, askQuestion, type QuestionAdapter, questionPrompt } from "./question.ts";
 import { routeAi } from "./router.ts";
 
@@ -291,7 +291,7 @@ export async function personalAccount(
     if (reply.state === "unavailable") return { state: "unavailable" };
     if (reply.state === "available" && operation !== "connect") return { state: "available" };
     if (directory && reply.state === "connected" && operation !== "disconnect")
-      return reply.questions === true
+      return personalPrograms[provider].questions && reply.questions === true
         ? { state: "connected", questions: true }
         : { state: "connected" };
     return { state: "failed" };
@@ -383,9 +383,11 @@ async function sendPersonal(
 ) {
   let dispatchSignal: AbortSignal | undefined;
   let received = false;
+  let unanswered = false;
   try {
     const executor = installation.official;
-    if (!executor || !personalProviders.includes(provider)) throw Error();
+    if (!executor || !personalProviders.includes(provider) || !personalPrograms[provider].questions)
+      throw Error();
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(limits.timeoutMs)]);
     signal.throwIfAborted();
     const directory = await accountDirectory(scope, provider);
@@ -455,6 +457,7 @@ async function sendPersonal(
             )
               throw Error();
             received = true;
+            unanswered = result.state === "unanswered";
             if (
               result.state !== "answered" ||
               !("generation" in result) ||
@@ -470,7 +473,8 @@ async function sendPersonal(
     return await askQuestion(adapter, { ...request, signal, authorize: current });
   } catch {
     const uncertain = dispatchSignal && (!received || dispatchSignal.aborted);
-    throw new Error(uncertain ? "ai_uncertain" : "ai_policy");
+    if (uncertain) throw new Error("ai_uncertain");
+    throw new Error(unanswered ? "ai_unanswered" : "ai_policy");
   }
 }
 

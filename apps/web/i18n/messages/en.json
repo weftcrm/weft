@@ -119,6 +119,7 @@
   "personal.send": "Ask",
   "personal.stop": "Cancel question",
   "personal.askFailed": "Answer unavailable.",
+  "personal.unanswered": "Question sent. No usable answer. Weft will not resend automatically.",
   "personal.uncertain": "Outcome unknown. The provider may have received the question. Weft will not resend it automatically.",
   "personal.questionsPending": "Connected, questions not yet enabled",
   "personal.probe": "Test connection",

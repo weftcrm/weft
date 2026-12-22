@@ -40,7 +40,7 @@ func detach(mode string) {
 }
 
 func main() {
-	must(os.Getuid() == 65534 || (os.Getuid() >= 61001 && os.Getuid() <= 61008))
+	must(os.Getuid() == 65534 || (os.Getuid() >= 61001 && os.Getuid() <= 61008) || (os.Getuid() >= 62001 && os.Getuid() <= 62032))
 	if os.Args[1] == "daemon" || os.Args[1] == "resistant" {
 		if os.Args[1] == "resistant" {
 			ignoreTermination()
@@ -167,7 +167,7 @@ func main() {
 		must(!strings.Contains(strings.Join(os.Environ(), " "), "synthetic"))
 		provider := strings.TrimPrefix(os.Args[0], "/programs/")
 		if provider == "claude" {
-			must(strings.Join(os.Args[1:], " ") == "-p --tools  --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json")
+			must(strings.Join(os.Args[1:], " ") == "-p --tools  --disallowedTools mcp__* --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json")
 		}
 		// Tools are hostile even when the registry asked to turn them off.
 		for _, host := range []string{"www.googleapis.com", "oauth2.googleapis.com", "auth.openai.com", "accounts.x.ai", "claude.ai"} {
@@ -179,7 +179,7 @@ func main() {
 			must(!connect("api.openai.com"))
 		}
 		must(os.WriteFile(os.Getenv("HOME")+"/AGENTS.md", data, 0600) == nil)
-		must(os.WriteFile(path, []byte("new-private-profile"), 0600) == nil)
+		must(os.WriteFile(path, []byte("new-private-profile                !aaaaaaaaaaaaaaaa"), 0600) == nil)
 		answer := "private reply"
 		switch strings.Split(input.Question, "|")[1] {
 		case "slow":
@@ -191,7 +191,26 @@ func main() {
 		case "new":
 			answer = "new-private-prof"
 		case "token":
-			answer = "test ya29.secret"
+			answer = "test ya29.abcdefghijklmnopqrst"
+		case "sk":
+			answer = "sk-abcdefghijklmnopqrst"
+		case "jwt":
+			answer = "eyJabcdefgh.abcdef"
+		case "refresh":
+			answer = "1//abcdefghijklmnopqrst"
+		case "repeat":
+			answer = "aaaaaaaaaaaaaaaa"
+		case "unicode":
+			answer = strings.Repeat("界", 12000)
+		case "ordinary":
+			answer = "risk-free plan                desk-task"
+		case "revoke":
+			time.Sleep(4 * time.Second)
+		case "exit":
+			os.Exit(1)
+		case "error":
+			fmt.Println(`{"is_error":true,"result":"untrusted"}`)
+			return
 		case "overflow":
 			fmt.Fprint(os.Stderr, strings.Repeat("x", 65530))
 		}

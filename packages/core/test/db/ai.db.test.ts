@@ -236,6 +236,39 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         )(ask),
       ).rejects.toThrow();
       await expect(adapter({ ...ask, signal: AbortSignal.abort() })).rejects.toThrow();
+      // A mistaken positive capability must not enable a statically disabled program.
+      await personalAccount(scope, "Gemini", "connect", { official: executor });
+      expect(await personalAccount(scope, "Gemini", "status", installation)).toEqual({
+        state: "connected",
+      });
+      await expect(personalQuestion(scope, "Gemini", installation)(ask)).rejects.toThrow(
+        "ai_policy",
+      );
+      expect(sent).toBe(1);
+      await personalAccount(scope, "Gemini", "disconnect", { official: executor });
+
+      // Keep caller permission and the executor generation valid. Only Weft knows
+      // the directory changed while status or the answer was in flight.
+      for (const rotateAt of ["status", "ask"] as const) {
+        const operations: string[] = [];
+        const rotating = personalQuestion(scope, "Claude", {
+          official: {
+            ...executor,
+            async run(req) {
+              operations.push(req.operation);
+              if (req.operation === rotateAt) {
+                await personalAccount(scope, "Claude", "disconnect", { official: executor });
+                await personalAccount(scope, "Claude", "connect", { official: executor });
+              }
+              return req.operation === "status"
+                ? { state: "connected", generation, questions: true }
+                : { state: "answered", generation, answer: "stale" };
+            },
+          },
+        });
+        await expect(rotating(ask)).rejects.toThrow("ai_policy");
+        expect(operations).toEqual(rotateAt === "status" ? ["status"] : ["status", "ask"]);
+      }
       // A late refusal cannot undo a send. Check transport order and count as well as the result.
       for (const revokeAt of ["status", "ask"] as const) {
         const events: string[] = [];

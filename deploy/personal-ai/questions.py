@@ -37,6 +37,16 @@ def raise_error(error):
     raise error
 
 
+TOKEN = re.compile(r"\x00|\bsk-[A-Za-z0-9_-]{20,}|\beyJ[A-Za-z0-9_-]{8,}\."
+                   r"|(?:ya29\.|1//)[A-Za-z0-9_-]{20,}")
+
+
+def sensitive(window):
+    # Skip formatting runs only. Even a low-variety alphanumeric credential
+    # fragment must still match the before/after profile.
+    return len(set(window)) > 3 or re.search(rb"[A-Za-z0-9\x80-\xff]", window) is not None
+
+
 def filtered(provider, output, maximum, before):
     if provider == "Claude":
         result = json.loads(output)
@@ -45,13 +55,15 @@ def filtered(provider, output, maximum, before):
         answer = result["result"]
     else:
         answer = output.decode().strip()
-    if not answer.strip() or re.search(r"\x00|eyJ|sk-|ya29\.|1//", answer):
+    if not answer.strip() or TOKEN.search(answer):
         raise ValueError("unsafe answer")
     data = answer.encode()
     if len(data) > maximum:
         raise ValueError("oversized answer")
     if len(data) >= 16:
-        windows = {data[i:i+16] for i in range(len(data)-15)}
+        windows = {window for i in range(len(data)-15) if sensitive(window := data[i:i+16])}
+        if not windows:
+            return answer
         for files in (before, profile()):
             for blob in files:
                 if any(blob[i:i+16] in windows for i in range(len(blob)-15)):
@@ -73,6 +85,8 @@ def receipt(provider, hosts):
 
 
 def destinations(provider):
+    if not PROGRAMS[provider]["questions"]:
+        return set()
     if provider == "Claude":
         return CANDIDATES[provider]
     if provider in TRIALS and approval(provider).is_file():

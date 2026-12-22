@@ -71,29 +71,118 @@ with (patch("builtins.input", side_effect=["canary.example.test", sys.argv[2]]),
 """, provider, confirmation], cwd=repo, check=True, stdout=subprocess.DEVNULL)
 
 
-def check_processes(running):
+def account(provider="Claude"):
+    return dict(version=1, provider=provider, limits=LIMITS, directory=secrets.token_hex(32))
+
+
+def begin(user, tenant=company):
+    connect = dict(user, operation="connect", company=tenant)
+    result = post(connect)
+    assert "login" in result, result
+    path = result["login"].removeprefix("https://localhost:8443")
+    details = post(dict(connect, code=""), path)
+    return lambda code: post(dict(connect, code=code), "/login/" + details["next"])["state"]
+
+
+def activity(user):
+    return subprocess.check_output([
+        "docker", "compose", "exec", "-T", "claude", "stat", "-c", "%y",
+        "/profiles/Claude/" + user["directory"]], cwd=repo)
+
+
+def fast(user, op, expected):
+    before = time.monotonic()
+    result = post(dict(user, operation=op), timeout=6)
+    assert time.monotonic() - before < 6 and result["state"] == expected, result
+    return result
+
+
+def disable(provider):
+    subprocess.run(["docker", "compose", "exec", "-T", "gateway", "python3", "-B",
+                    "qualify.py", provider, "disable"], cwd=repo, check=True)
+
+
+def refreshes(user):
+    # Read only the fixture's refresh count in a separate, idle namespace.
+    return int(subprocess.check_output([
+        "docker", "compose", "exec", "-T", "claude-login-1", "python3", "-B", "-c", """
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from pathlib import Path
+import base64, json, sys
+p = Path("/profiles/Claude", sys.argv[1])
+blob = p.read_bytes()
+doc = AESGCM(Path("/storage.key").read_bytes()).decrypt(blob[:12], blob[12:], bytes(p))
+print(base64.b64decode(json.loads(doc)[1]["active"]).count(b"+"))
+""", user["directory"]], cwd=repo))
+
+
+def check_processes(count, service="claude-ask"):
     # Inspect from outside the PID namespace so cleanup cannot kill the check.
-    container = subprocess.check_output(["docker", "compose", "ps", "-q", "claude"],
-                                        cwd=repo, text=True).strip()
+    containers = subprocess.check_output(["docker", "compose", "ps", "-q", service],
+                                         cwd=repo, text=True).split()
+    assert len(containers) == 2
     deadline = time.monotonic() + 5
     while time.monotonic() < deadline:
-        lines = subprocess.check_output(["docker", "top", container, "-eo", "pid,args"],
-                                        text=True).splitlines()[1:]
-        if running:
-            if len(lines) == 3 and any(line.endswith("claude resistant") for line in lines):
-                return
-        elif len(lines) == 1 and "runner.py" in lines[0]:
-            return
+        active = []
+        for container in containers:
+            lines = subprocess.check_output(["docker", "top", container, "-eo", "pid,args"],
+                                            text=True).splitlines()[1:]
+            if len(lines) == 1 and "runner.py" in lines[0]:
+                continue
+            if service == "claude-ask":
+                if len(lines) != 3 or not any(line.endswith("claude resistant") for line in lines):
+                    break
+            elif not any("codex exec" in line for line in lines):
+                break
+            active.append(container)
+        else:
+            if len(active) == count:
+                return active
         time.sleep(.1)
     raise AssertionError("unexpected question process tree")
 
 
-def slow_request(ask):
+def slow_request(ask, count=1, case="slow"):
     conn = http.client.HTTPSConnection("localhost", 8443, context=tls, timeout=32)
-    conn.request("POST", "/v1", json.dumps(dict(ask, prompt=ask["prompt"].replace("|normal", "|slow"))),
+    prompt = ask["prompt"].replace("|normal", "|" + case)
+    conn.request("POST", "/v1", json.dumps(dict(ask, prompt=prompt)),
                  {"Content-Type": "application/json", "Authorization": "Bearer " + key})
-    check_processes(True)
+    check_processes(count, ask["provider"].lower() + "-ask")
     return conn
+
+
+def concurrency(a, expected):
+    b, c = account(), account()
+    assert begin(b, secrets.token_hex(32))("synthetic") == "available"
+    assert begin(c)("synthetic") == "available"
+    third = dict(question(c, fast(c, "status", "connected")["generation"], "normal"),
+                 person=secrets.token_hex(32))
+    first = slow_request(a)
+    assert post(a)["state"] == "busy"
+    generation = fast(b, "status", "connected")["generation"]
+    assert post(dict(b, operation="probe", generation=generation, prompt=PROMPT), timeout=6)["answer"] == "OK"
+    other = dict(question(b, generation, "normal"), person=secrets.token_hex(32))
+    assert post(dict(other, generation=a["generation"])) == {"state": "unavailable"}
+    assert post(other, timeout=6) == dict(expected, generation=generation)
+    second = slow_request(other, 2)
+    assert post(third, timeout=6) == {"state": "busy"}
+    fast(c, "status", "connected")
+    fast(c, "disconnect", "available")
+    second.close()
+    check_processes(1)
+    fast(b, "disconnect", "available")
+    first.close()
+    check_processes(0)
+    assert post(a) == expected
+
+    # Break the internal stream after submission, before any response.
+    conn = slow_request(a)
+    active, = check_processes(1)
+    subprocess.run(["docker", "restart", "-t", "1", active], check=True, stdout=subprocess.DEVNULL)
+    assert json.loads(conn.getresponse().read()) == {"state": "uncertain"}
+    conn.close()
+    check_processes(0)
+    assert post(a) == expected
 
 
 for provider in PROGRAMS:
@@ -151,43 +240,62 @@ for provider in PROGRAMS:
         else:
             assert proof["hosts"] == ["chatgpt.com" if provider == "OpenAI" else "api.x.ai"]
             assert not post(status)["questions"]
+            guide(provider, "CONFIRM")
+            assert post(status)["questions"]
+            disable(provider)
+            assert not post(status)["questions"] and post(ask) == {"state": "unavailable"}
+            guide(provider, "CONFIRM")
+            assert post(status)["questions"]
             guide(provider, "DECLINE")
-            assert not post(status)["questions"]
+            assert not post(status)["questions"] and post(ask) == {"state": "unavailable"}
             guide(provider, "CONFIRM")
             assert post(status)["questions"]
     call = local_trial if provider == "Gemini" else post
     assert call(dict(ask, generation="0"*32)) == {"state": "unavailable"}
-    assert call(dict(ask, maxOutputBytes=12)) == {"state": "unavailable"}
-    for case in ("leak", "new", "token", "overflow"):
-        assert call(dict(question(body, state["generation"], case), maxOutputBytes=64)) == {"state": "unavailable"}
+    assert call(dict(ask, maxOutputBytes=12)) == {"state": "unanswered"}
+    for case in ("leak", "new", "token", "sk", "jwt", "refresh", "repeat", "overflow", "exit"):
+        assert call(dict(question(body, state["generation"], case), maxOutputBytes=64)) == {"state": "unanswered"}
     expected = ({"matched": True} if provider == "Gemini" else
                 dict(state="answered", generation=state["generation"], answer="private reply"))
+    if provider == "Claude":
+        assert call(question(body, state["generation"], "error")) == {"state": "unanswered"}
+        assert call(dict(question(body, state["generation"], "ordinary"), maxOutputBytes=64)) == dict(
+            expected, answer="risk-free plan                desk-task")
+        # JSON escaping expands this valid 36 KiB answer beyond the default stream limit.
+        assert call(dict(question(body, state["generation"], "unicode"), maxOutputBytes=36000)) == dict(
+            expected, answer="界" * 12000)
+        saved = refreshes(body)
     assert call(ask) == expected
+    if provider == "Claude":
+        assert refreshes(body) == saved + 1
     assert call(question(body, state["generation"], "a"*65000)) == expected
     assert post(status)["state"] == "connected"
     if provider == "Claude":
         claude_ask, claude_unlink = ask, unlink
-        conn = slow_request(ask)
-        assert post(ask)["state"] == "busy"
-        conn.close()
-        check_processes(False)
-        assert post(ask) == expected
+        concurrency(ask, expected)
         started = time.monotonic()
         conn = slow_request(ask)
         assert json.loads(conn.getresponse().read()) == {"state": "uncertain"}
         assert 27 < time.monotonic() - started < 31
         conn.close()
-        check_processes(False)
+        check_processes(0)
         continue
     if provider == "OpenAI":
         conn = slow_request(claude_ask)
         assert post(ask)["state"] == "busy"
         assert post(dict(ask, person=secrets.token_hex(32))) == expected
-        assert post(claude_unlink)["state"] == "available"
+        fast(claude_unlink, "disconnect", "available")
         assert json.loads(conn.getresponse().read()) == {"state": "uncertain"}
-        check_processes(False)
+        check_processes(0)
         conn.close()
+        assert post(claude_ask)["state"] == "unavailable"
         print("Claude cancellation and cross-program admission passed")
+        conn = slow_request(ask, case="revoke")
+        disable(provider)
+        assert json.loads(conn.getresponse().read()) == {"state": "unanswered"}
+        conn.close()
+        guide(provider, "CONFIRM")
+        assert post(ask) == expected
     if provider in ("OpenAI", "Grok"):
         subprocess.run(["docker", "compose", "exec", "-T", "gateway", "python3", "-B",
                         "-c", """from questions import approval
@@ -198,39 +306,12 @@ data["receipt"] = "0"*64
 p.write_text(json.dumps(data))
 """, provider], cwd=repo, check=True)
         assert not post(status)["questions"] and post(ask) == {"state": "unavailable"}
-        subprocess.run(["docker", "compose", "exec", "-T", "gateway", "python3", "-B",
-                        "qualify.py", provider, "disable"], cwd=repo, check=True)
+        disable(provider)
         assert not post(status)["questions"] and post(ask) == {"state": "unavailable"}
     assert post(unlink)["state"] == "available"
     assert post(unlink)["state"] == "available"
     assert post(connect)["state"] == "unavailable"
     print(provider, "passed")
-
-
-def account(provider="Claude"):
-    return dict(version=1, provider=provider, limits=LIMITS, directory=secrets.token_hex(32))
-
-
-def begin(user, tenant=company):
-    connect = dict(user, operation="connect", company=tenant)
-    result = post(connect)
-    assert "login" in result, result
-    path = result["login"].removeprefix("https://localhost:8443")
-    details = post(dict(connect, code=""), path)
-    return lambda code: post(dict(connect, code=code), "/login/" + details["next"])["state"]
-
-
-def activity(user):
-    return subprocess.check_output([
-        "docker", "compose", "exec", "-T", "claude", "stat", "-c", "%y",
-        "/profiles/Claude/" + user["directory"]], cwd=repo)
-
-
-def fast(user, op, expected):
-    before = time.monotonic()
-    result = post(dict(user, operation=op), timeout=6)
-    assert time.monotonic() - before < 6 and result["state"] == expected, result
-    return result
 
 
 for code in ("overflow", "invalid", ""):
@@ -271,7 +352,14 @@ link = post(connect)["login"].removeprefix("https://localhost:8443")
 issued = time.monotonic()
 fast(abandoned, "status", "pending")
 before = time.monotonic()
-assert post(dict(slow, operation="status"), timeout=30)["state"] == "unavailable"
+# A stalled status on the short supervisor must not consume a question slot.
+conn = http.client.HTTPSConnection("localhost", 8443, context=tls, timeout=30)
+conn.request("POST", "/v1", json.dumps(dict(slow, operation="status")),
+             {"Content-Type": "application/json", "Authorization": "Bearer " + key})
+time.sleep(.4)
+assert post(question(b, state["generation"], "normal"), timeout=6)["answer"] == "private reply"
+assert json.loads(conn.getresponse().read()) == {"state": "unavailable"}
+conn.close()
 assert 27 < time.monotonic() - before < 29
 time.sleep(max(0, 28.6 - (time.monotonic() - issued)))
 fast(abandoned, "status", "available")
@@ -284,7 +372,10 @@ fast(expires, "status", "available")
 assert expired("synthetic") == "unavailable"
 time.sleep(max(0, 31 - (time.monotonic() - started)))
 assert finish("synthetic") == "available"
-fast(a, "status", "connected")
+generation = fast(a, "status", "connected")["generation"]
+# Stopped replicas leave stale sockets. No running service is not a busy service.
+subprocess.run(["docker", "compose", "stop", "-t", "1", "claude-ask"], cwd=repo, check=True)
+assert post(question(a, generation, "normal")) == {"state": "unavailable"}
 for user in (a, slow, expires):
     fast(user, "disconnect", "available")
 

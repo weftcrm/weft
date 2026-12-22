@@ -43,7 +43,8 @@ export async function POST(request: Request) {
     });
     return new Response(answer, { headers });
   } catch (error) {
-    const status = error instanceof Error && error.message === "ai_uncertain" ? 504 : 403;
+    const reason = error instanceof Error ? error.message : "";
+    const status = reason === "ai_uncertain" ? 504 : reason === "ai_unanswered" ? 502 : 403;
     return new Response(null, { status, headers });
   }
 }
