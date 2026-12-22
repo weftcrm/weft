@@ -893,6 +893,7 @@ export const READ_DEPENDENCIES = {
     "weft.meta_forms",
     "weft.meta_requests",
     "weft.conversation_queues",
+    "weft.wa_lines",
     "weft.wa_numbers",
     "weft.wa_oppositions",
     "weft.notes",
