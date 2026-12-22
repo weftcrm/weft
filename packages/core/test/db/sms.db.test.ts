@@ -1074,7 +1074,12 @@ it("enforces per-phone, per-actor, per-site, and per-company SMS rate limits ind
     expect((await smsView(ownerScope))?.spentTodayCents).toBe(5);
     await saveSmsSettings(ownerScope, { ...config, maxPerActorDay: 1 });
     expect(await sendSmsConnectionTest(ownerScope, probe)).toMatchObject({ error: "actor_day" });
-    await saveSmsSettings(ownerScope, { ...config, maxPerActorDay: 2 });
+    // Only 5 cents fall after local midnight. A 10-cent reservation needs exactly 15 cents
+    // of staff budget. UTC would count either all three tests or none of them.
+    const localDay = { ...config, maxPerActorDay: 2, codeReservePercent: 50 };
+    await saveSmsSettings(ownerScope, { ...localDay, dailySpendCapCents: 28 });
+    expect(await sendSmsConnectionTest(ownerScope, probe)).toMatchObject({ error: "code_reserve" });
+    await saveSmsSettings(ownerScope, { ...localDay, dailySpendCapCents: 30 });
     expect(await sendSmsConnectionTest(ownerScope, probe)).toMatchObject({ ok: true });
     await admin.query("update weft.companies set time_zone='UTC' where id=$1", [company]);
     const yesterday = () =>
@@ -1110,6 +1115,14 @@ it("enforces per-phone, per-actor, per-site, and per-company SMS rate limits ind
     });
     expect(await sendSmsServiceNotice(ownerScope, notice)).toMatchObject({ error: "code_reserve" });
     expect((await sendSmsCode(customerScope, code)).ok).toBe(true);
+    // The notice used 5 cents and the two customer codes used 10. Only the notice
+    // counts against the 15-cent staff budget, leaving room for a 10-cent reservation.
+    await saveSmsSettings(ownerScope, {
+      ...config,
+      dailySpendCapCents: 30,
+      codeReservePercent: 50,
+    });
+    expect(await sendSmsServiceNotice(ownerScope, notice)).toMatchObject({ ok: true });
     await yesterday();
     await saveSmsSettings(ownerScope, { ...config, dailySpendCapCents: 30 });
     // Widen the race at the insert boundary so a missing reservation lock is observable.

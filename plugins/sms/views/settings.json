@@ -60,7 +60,7 @@
     "countries": "Paesi ammessi (codici ISO separati da virgola, es. IT,SM,DE)",
     "dailyCap": "Tetto di spesa giornaliero (EUR)",
     "estimatedCost": "Costo stimato per SMS (EUR)",
-    "maxPerActor": "Limite per persona / ora",
+    "maxPerActor": "Limite orario per operatore",
     "maxPerPhone": "Limite per numero / ora",
     "maxPerSite": "Limite per sede / ora",
     "maxPerCompany": "Limite per azienda / ora",
