@@ -62,6 +62,22 @@ begin
  ('wa_deliver(weft.wa_events)','if matches<>1 then cid:=null; end if;',
  $s$if matches<>1 then cid:=null; end if;
  if item.account like 'web:%' and (matches<>1 or ev?'review') then cid:=null; person:=null; end if;$s$),
+ -- Route later deliveries to the exact reviewed pair, including a deliberate
+ -- non-link. A duplicate contact or a changed assignee cannot pick a new thread.
+ ('wa_deliver(weft.wa_events)','order by t.last_message_at desc limit 1;',
+ $s$order by t.last_message_at desc limit 1;
+ if item.account like 'web:%' and ev->>'review' is distinct from 'pending' then
+ declare decision weft.conversation_threads;
+ begin
+ select * into decision from weft.conversation_threads t where t.company_id=tenant and t.channel_id=q.channel_id
+ and t.wa_peer=peer and t.peer_phone=phone and t.state='open' and t.web_reviewed;
+ if found then
+ tid:=decision.id;
+ recipient:=weft.queue_holder(decision,q);
+ cid:=weft.conversation_contact(decision.contact_id);
+ end if;
+ end;
+ end if;$s$),
  ('wa_deliver(weft.wa_events)','and t.contact_id is not distinct from cid',
  $s$and (item.account not like 'web:%' or t.peer_phone is not distinct from phone)
  and t.contact_id is not distinct from cid$s$),
@@ -70,9 +86,15 @@ begin
  ('wa_deliver(weft.wa_events)','elsif item.media_failed then','elsif item.media_failed or ev->>''skipped''=''true'' then'),
  ('wa_ingest(text,uuid,jsonb)','not weft.wa_enabled()','not weft.wa_active(acct)'),
  ('wa_credentials(text)','weft.wa_enabled()','weft.wa_active(acct)'),
+ -- A manager may correct a reviewed link without acquiring the assignee's
+ -- permission to read its messages. The resolve branch checks the site below.
+ ('wa_manage(text,jsonb,bytea)','or weft.conversation_thread_visible(viewer,t) is not true then',
+ $s$or (weft.conversation_thread_visible(viewer,t) is not true
+ and (op='resolve' and t.web_reviewed) is not true) then$s$),
  ('wa_manage(text,jsonb,bytea)','if op=''oppose'' then',
  $s$if op='resolve' then
- if not t.web_conflict or t.state<>'open' or t.contact_id is not null or t.peer_phone is null
+ if not weft.wa_active('web:') or t.state<>'open' or t.peer_phone is null
+ or (not t.web_reviewed and (not t.web_conflict or t.contact_id is not null))
  or weft.mail_operator(viewer,q.site_id) is not true or weft.conversation_manager(viewer) is not true
  or not exists(select from weft.wa_lines where company_id=tenant and channel_id=q.channel_id and web_since is not null)
  then raise insufficient_privilege; end if;
@@ -80,10 +102,25 @@ begin
  update weft.conversation_threads set state='archived',archived_at=now(),web_conflict=false
  where company_id=tenant and channel_id=t.channel_id and wa_peer=t.wa_peer and id<>t.id
  and state='open' and web_conflict and contact_id is not null;
- update weft.conversation_threads set web_reviewed=true,web_conflict=false where company_id=tenant and id=t.id;
+ if t.contact_id is not null then
+ -- Remove the mistaken WhatsApp bindings before binding the corrected contact.
+ -- Revoke prior disclosure decisions and cancel any staged service message.
+ for m in select 'conversation_message' as kind,id from weft.conversation_messages
+ where company_id=tenant and thread_id=t.id
+ union all select 'asset',x.id from weft.conversation_attachments x join weft.conversation_messages msg
+ on (msg.company_id,msg.id)=(x.company_id,x.message_id) where msg.company_id=tenant and msg.thread_id=t.id loop
+ delete from weft.record_reviews where company_id=tenant and kind=m.kind and record_id=m.id;
+ delete from weft.record_subjects where company_id=tenant and kind=m.kind and record_id=m.id
+ and origin='whatsapp' and weft.conversation_contact(subject_id)=weft.conversation_contact(t.contact_id);
+ end loop;
+ update weft.conversation_messages set delivery_status='failed',web_failure='blocked'
+ where company_id=tenant and thread_id=t.id and delivery_status='queued' and web_appointment is not null;
+ end if;
+ update weft.conversation_threads set web_reviewed=true,web_conflict=false,contact_id=null
+ where company_id=tenant and id=t.id;
  perform weft.web_audit(t.id,case when target is null then 'unlinked' else 'confirmed' end);
  if target is null then return to_jsonb(t.id); end if;
- elsif op='link' and t.web_conflict then raise insufficient_privilege;
+ elsif op='link' and (t.web_conflict or t.web_reviewed) then raise insufficient_privilege;
  end if;
  if op='oppose' then$s$),
  ('wa_manage(text,jsonb,bytea)','elsif op=''link'' and holder=viewer and t.contact_id is null then',
@@ -94,10 +131,14 @@ begin
  $s$from weft.queue_matches(t.peer_phone) c where weft.queue_contact(viewer,c)
  or (weft.mail_operator(viewer,q.site_id) and c.site_id=any(weft.person_sites(viewer))
  and array['name','phone']<@weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee))$s$,
- $s$from weft.queue_matches(t.peer_phone) c where case when t.web_conflict then
+ $s$from weft.queue_matches(t.peer_phone) c where case when t.web_conflict or t.web_reviewed then
  weft.mail_operator(viewer,q.site_id) and weft.web_candidate(viewer,q,c)
  else weft.queue_contact(viewer,c) or (weft.mail_operator(viewer,q.site_id) and c.site_id=any(weft.person_sites(viewer))
  and array['name','phone']<@weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee)) end$s$),
+ ('wa_manage(text,jsonb,bytea)','jsonb_build_array(target)),false);',
+ $s$jsonb_build_array(target)),op='resolve');$s$),
+ ('wa_manage(text,jsonb,bytea)','if not found or other.state=''archived''',
+ $s$if not found or t.web_reviewed or other.web_reviewed or other.state='archived'$s$),
  ('wa_manage(text,jsonb,bytea)','perform weft.mail_audit(''queue.''||op',
  $s$if op='resolve' then op:='link'; end if;
  perform weft.mail_audit('queue.'||op$s$),
@@ -114,7 +155,7 @@ begin
  ('wa_manage(text,jsonb,bytea)','from weft.wa_keys where company_id=tenant)','from weft.wa_keys where company_id=tenant and account not like ''web:%'')'),
  ('wa_dispatch(text,uuid,jsonb)','channel_id=m.channel_id;','channel_id=m.channel_id and account not like ''web:%'';'),
  ('conversation_thread_read(uuid)', '''skipped'',m.mail_skipped','''webFailure'',m.web_failure,''skipped'',m.mail_skipped'),
- ('conversation_thread_read(uuid)', '''available'',holder is null','''conflict'',t.web_conflict,''unverified'',t.peer_phone is null,''available'',holder is null')
+ ('conversation_thread_read(uuid)', '''available'',holder is null','''conflict'',t.web_conflict,''reviewed'',t.web_reviewed,''unverified'',t.peer_phone is null,''available'',holder is null')
  ) changes(signature,needle,replacement) loop
  src:=pg_get_functiondef(('weft.'||r.signature)::regprocedure);
  if strpos(src,r.needle)=0 then raise exception 'Missing boundary in %',r.signature; end if;
@@ -129,7 +170,18 @@ declare tenant uuid:=weft.require_company(); viewer uuid:=weft.require_web_crede
  ch uuid; site uuid; people uuid[]; q weft.conversation_queues; prev weft.wa_lines;
  daily integer:=(data->>'daily')::integer;
 begin
- if not weft.wa_active('web:') or not weft.conversation_owner(viewer) then return null; end if;
+ if not weft.wa_active('web:') then return null; end if;
+ if op='reviews' then
+ -- Only decision metadata for linked threads outside the manager's inbox.
+ return coalesce((select jsonb_agg(jsonb_build_object('thread',t.id,'line',c.label,'phone',t.peer_phone,
+ 'contacts',(select coalesce(jsonb_agg(jsonb_build_object('id',a.id,'name',a.name)),'[]')
+ from weft.queue_matches(t.peer_phone) a where weft.web_candidate(viewer,b,a))))
+ from weft.conversation_threads t join weft.conversation_queues b using(company_id,channel_id)
+ join weft.conversation_channels c on c.company_id=t.company_id and c.id=t.channel_id
+ where t.company_id=tenant and t.web_reviewed and t.contact_id is not null and t.state='open'
+ and weft.mail_operator(viewer,b.site_id) and weft.conversation_thread_visible(viewer,t) is not true),'[]');
+ end if;
+ if not weft.conversation_owner(viewer) then return null; end if;
  if op='settings' then
  return coalesce((select jsonb_agg(jsonb_build_object('session',substr(account,5),'phone',substr(phone_id,5),
  'label',c.label,'site',q1.site_id,'operators',q1.operators,'purpose',q1.purpose,'delegated',q1.delegated,

@@ -90,6 +90,7 @@ export interface ConversationThreadDetail {
     account: string | null;
     phone: string | null;
     conflict?: boolean;
+    reviewed?: boolean;
     unverified?: boolean;
     available: boolean;
     mine: boolean;

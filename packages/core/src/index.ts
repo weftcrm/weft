@@ -1076,6 +1076,7 @@ export {
   type WebLine,
   webLines,
   webLineWebhook,
+  webReviews,
 } from "./web-lines.ts";
 export {
   listApproved,

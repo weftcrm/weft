@@ -21,6 +21,7 @@ import {
   readTeam,
   type WhatsAppSettings,
   webLines,
+  webReviews,
   whatsappManage,
 } from "@weft/core";
 import type { Metadata } from "next";
@@ -87,6 +88,7 @@ export default async function PluginMenuPage({
   const calls =
     active && pool && company ? await readCallsToday(pool, company, person, page) : null;
   let convData: {
+    reviews: Awaited<ReturnType<typeof webReviews>>;
     web: {
       lines: NonNullable<Awaited<ReturnType<typeof webLines>>>;
       team: Awaited<ReturnType<typeof readTeam>>;
@@ -175,6 +177,7 @@ export default async function PluginMenuPage({
     );
     const lines = await webLines({ business: pool, companyId: company, actor: person });
     convData = {
+      reviews: await webReviews({ business: pool, companyId: company, actor: person }),
       web: lines
         ? {
             lines,
@@ -249,6 +252,7 @@ export default async function PluginMenuPage({
               waTemplates={convData.waTemplates}
               waFiles={convData.waFiles}
               web={convData.web}
+              reviews={convData.reviews}
               whatsapp={convData.whatsapp}
               threads={convData.threads}
               selected={convData.selected}

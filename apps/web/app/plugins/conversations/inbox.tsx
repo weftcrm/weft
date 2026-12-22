@@ -15,6 +15,7 @@ import {
   type WebLine,
   type WhatsAppSettings,
   type WhatsAppTemplate,
+  type webReviews,
 } from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
 import {
@@ -95,6 +96,7 @@ export function ConversationsInbox({
   threads,
   mailbox,
   web,
+  reviews = [],
   whatsapp,
   waTemplates = [],
   waFiles = [],
@@ -112,6 +114,7 @@ export function ConversationsInbox({
   threads: readonly ThreadRow[];
   waTemplates?: WhatsAppTemplate[];
   waFiles?: { id: string; displayName: string }[];
+  reviews?: Awaited<ReturnType<typeof webReviews>>;
   web?: {
     lines: WebLine[];
     team: { id: string; name: string | null }[];
@@ -139,6 +142,28 @@ export function ConversationsInbox({
   activeChannel: string;
   notice?: ConversationsNotice | undefined;
 }) {
+  const decision = (thread: string, contacts: { id: string; name: string }[]) => (
+    <form action={whatsappAction}>
+      <input type="hidden" name="thread" value={thread} />
+      <label>
+        {t("mail.link")}
+        <select name="target" required defaultValue="">
+          <option disabled value="">
+            {t("webLine.resolve")}
+          </option>
+          <option value="unlinked">{t("webLine.unlinked")}</option>
+          {contacts.map((c) => (
+            <option key={c.id} value={c.id}>
+              {c.name}
+            </option>
+          ))}
+        </select>
+      </label>
+      <button type="submit" name="operation" value="resolve">
+        {t("webLine.resolve")}
+      </button>
+    </form>
+  );
   const clientKey = `reply-${randomUUID()}`;
   const allTemplates = templates.length > 0 ? templates : DEFAULT_QUICK_REPLIES;
 
@@ -150,6 +175,19 @@ export function ConversationsInbox({
         </p>
       ) : null}
 
+      {reviews.length ? (
+        <details>
+          <summary>{t("webLine.resolve")}</summary>
+          {reviews.map((review) => (
+            <section key={review.thread}>
+              <h3>
+                {review.line} · {review.phone}
+              </h3>
+              {decision(review.thread, review.contacts)}
+            </section>
+          ))}
+        </details>
+      ) : null}
       {web ? (
         <details data-testid="web-lines">
           <summary>WhatsApp Web</summary>
@@ -660,25 +698,11 @@ export function ConversationsInbox({
                 ) : null}
               </form>
               {selected.queue.conflict ? <p role="alert">{t("webLine.conflict")}</p> : null}
-              {selected.queue.conflict && selected.queue.manager && !selected.queue.linked ? (
-                <form action={whatsappAction}>
-                  <input type="hidden" name="thread" value={selected.id} />
-                  <label>
-                    {t("mail.link")}
-                    <select name="target">
-                      <option value="">{t("webLine.unlinked")}</option>
-                      {selected.queue.contacts.map((c) => (
-                        <option key={c.id} value={c.id}>
-                          {c.name}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <button type="submit" name="operation" value="resolve">
-                    {t("webLine.resolve")}
-                  </button>
-                </form>
-              ) : null}
+              {selected.queue.manager &&
+              selected.state === "open" &&
+              (selected.queue.reviewed || (selected.queue.conflict && !selected.queue.linked))
+                ? decision(selected.id, selected.queue.contacts)
+                : null}
               {selected.queue.manager && !selected.queue.linked ? (
                 <form action={whatsappAction}>
                   <input type="hidden" name="thread" value={selected.id} />
@@ -700,6 +724,7 @@ export function ConversationsInbox({
                 </form>
               ) : null}
               {selected.queue.mine &&
+              !selected.queue.reviewed &&
               !selected.queue.conflict &&
               !(selected.channelKind === "whatsapp_web" && selected.queue.unverified) ? (
                 <form action={whatsappAction} className="form">

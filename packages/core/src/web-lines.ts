@@ -60,6 +60,13 @@ function manage(
 export async function webLines(scope: VaultScope): Promise<WebLine[] | null> {
   return manage(scope, "settings");
 }
+export async function webReviews(
+  scope: VaultScope,
+): Promise<
+  { thread: string; line: string; phone: string; contacts: { id: string; name: string }[] }[]
+> {
+  return (await manage(scope, "reviews")) ?? [];
+}
 export async function saveWebLine(
   scope: VaultScope,
   line: WebLine & { ack: boolean; risk: boolean },

@@ -462,7 +462,8 @@ export async function whatsappAction(form: FormData) {
           operators: form.getAll("operator"),
           delegated: form.has("delegated"),
           purpose: value("purpose"),
-          target: value("target") || null,
+          target:
+            op === "resolve" && value("target") === "unlinked" ? null : value("target") || null,
           phone: value("phone"),
         },
         op === "save" && (app || verify || token) ? { app, verify, token } : undefined,
