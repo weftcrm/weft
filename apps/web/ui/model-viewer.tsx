@@ -607,3 +607,28 @@ export function ModelViewer({
     </section>
   );
 }
+
+export function ModelPicker({
+  resolved,
+  ...props
+}: ModelViewerProps & { resolved: readonly { id: string; displayName: string }[] | undefined }) {
+  const [selected, select] = useState<string>();
+  const assetId = resolved?.find((item) => item.id === selected)?.id ?? resolved?.[0]?.id;
+  return (
+    <>
+      {resolved && resolved.length > 1 && (
+        <label>
+          {props.label}
+          <select value={assetId} onChange={(event) => select(event.currentTarget.value)}>
+            {resolved.map(({ id, displayName }, index) => (
+              <option key={id} value={id}>
+                {index + 1} · {displayName}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <ModelViewer {...props} key={assetId} assetId={assetId} />
+    </>
+  );
+}

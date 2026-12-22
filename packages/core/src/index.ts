@@ -722,6 +722,7 @@ export {
 export { dispatchConnector } from "./connectors/dispatch.ts";
 export { pendingEffects, verifyEffect } from "./connectors/effects.ts";
 export { changeInbound, listInbound, receiveInbound } from "./connectors/inbound.ts";
+export { changeDelegation } from "./connectors/responses.ts";
 export { changeConnector, listConnectors } from "./connectors/vault.ts";
 export {
   type ContactCustomSettings,

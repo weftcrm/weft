@@ -1,5 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
+import { resolve4 } from "node:dns/promises";
+import { EventEmitter } from "node:events";
+import { request } from "node:https";
+import { Readable } from "node:stream";
+import {
+  changeDelegation,
+  connectorStatus,
+  dispatchResponse,
+} from "../../src/connectors/responses.ts";
+
+vi.mock("node:dns/promises", () => ({ resolve4: vi.fn() }));
+vi.mock("node:https", () => ({ request: vi.fn() }));
+
 import { execFileSync } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { chmod, cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -2625,6 +2638,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0079_plugin_reads.sql",
     "packages/core/src/connectors/inbound.ts",
     "packages/core/src/connectors/effects.ts",
+    "packages/core/src/connectors/responses.ts",
     "packages/core/migrations/0084_plugin_reviews.sql",
     "packages/core/migrations/0085_consent_links.sql",
     "packages/core/migrations/0086_plugin_numbers.sql",
@@ -2646,6 +2660,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0102_conversation_mail.sql",
     "packages/core/migrations/0103_personal_accounts.sql",
     "packages/core/migrations/0104_ai_provider_consent.sql",
+    "packages/core/migrations/0105_connector_responses.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -3636,6 +3651,44 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
       ]),
     },
   };
+  Object.assign(card, {
+    connectors: [
+      {
+        id: "render",
+        secretRef: "fixture",
+        baseUrl: "configured-at-install",
+        methods: ["POST"],
+        paths: ["/figure", "/measure"],
+        maxBodyKb: 1,
+        responses: [
+          {
+            action: "figure",
+            path: "/figure",
+            method: "POST",
+            purpose: "archive",
+            kind: "asset",
+            maxBytes: 1024,
+            extension: "obj",
+            mediaTypes: ["model/obj"],
+          },
+          {
+            action: "measure",
+            path: "/measure",
+            method: "POST",
+            purpose: "archive",
+            kind: "json",
+            maxBytes: 1024,
+            schema: {
+              type: "object",
+              additionalProperties: false,
+              required: ["x"],
+              properties: { x: { type: "number", minimum: 0, maximum: 10 } },
+            },
+          },
+        ],
+      },
+    ],
+  });
   const invalidCard = structuredClone(card);
   Object.assign(invalidCard.data.companySchemas[state], { immutable: true });
   expect(await installPlugin(business, company, owner, JSON.stringify(invalidCard))).toMatchObject({
@@ -3977,12 +4030,167 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   if (!activeKey) throw new Error("Missing renewed link");
   const renewed = () => openAssetDownload(business, company, sales, enclosure, activeKey);
   expect(await renewed()).toBeDefined();
+  // Exercise the real credential, context, consent and effect transactions.
+  // Only DNS and HTTPS are simulated.
+  vi.stubEnv("WEFT_VAULT_KEY", randomBytes(32).toString("hex"));
+  const ownerScope = { business, companyId: company, actor: owner };
+  const sender = { ...ownerScope, actor: sales };
+  const installed = (await listConnectors(ownerScope)).find((i) => i.plugin === pluginId);
+  if (!installed) throw new Error("Missing connector");
+  const installation = installed.installation;
+  expect(
+    await changeConnector(ownerScope, {
+      installation,
+      connector: "render",
+      reference: null,
+      origin: "https://service.example",
+      token: "fixture",
+    }),
+  ).toBe(true);
+  const reference = (await listConnectors(ownerScope)).find(
+    (i) => i.plugin === pluginId,
+  )?.reference;
+  if (!reference) throw new Error("Missing reference");
+  const delegate = (enabled: boolean) => changeDelegation(ownerScope, reference, "figure", enabled);
+  let onSend: () => Promise<unknown> = async () => {};
+  let payload = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+  let media = "model/obj";
+  vi.mocked(resolve4).mockResolvedValue(["8.8.8.8"]);
+  vi.mocked(request).mockImplementation(((_options: unknown, reply: (res: unknown) => void) => {
+    const req = new EventEmitter();
+    return Object.assign(req, {
+      end: async () => {
+        try {
+          await onSend();
+        } catch {
+          req.emit("error");
+          return;
+        }
+        reply(
+          Object.assign(Readable.from([Buffer.from(payload)]), {
+            headers: { "content-type": media },
+            statusCode: 200,
+            complete: true,
+          }),
+        );
+      },
+    });
+  }) as unknown as typeof request);
+  const call = (effect: string, action = "figure") =>
+    dispatchResponse(
+      sender,
+      installation,
+      createHash("sha256").update(bearer).digest(),
+      target.targetId,
+      {
+        connector: "render",
+        action,
+        effect,
+        subjects: subjects.map((subject) => ({
+          subject,
+          proof: "document",
+          state: "decision",
+          version: stateVersion,
+          proofVersion,
+        })),
+      },
+      AbortSignal.timeout(5000),
+    );
+  const effect = randomUUID();
+  expect(await call(effect)).toBeUndefined();
+  expect(request).not.toHaveBeenCalled();
+  expect(await delegate(true)).toBe(true);
+  await expect(changeDelegation(sender, reference, "figure", true)).rejects.toMatchObject({
+    code: "42501",
+  });
+  const deliveries = await Promise.all([call(effect), call(effect)]);
+  expect(request).toHaveBeenCalledTimes(1);
+  const responseReceipt = deliveries.find(Boolean);
+  expect(responseReceipt).toEqual({ assetId: expect.any(String) });
+  const savedId = (responseReceipt as { assetId: string }).assetId;
+  expect(
+    (await listContactPrivateAssets(business, company, sales, target.targetId)).some(
+      (item) => item.id === savedId,
+    ),
+  ).toBe(true);
+  expect(
+    (
+      await admin.query("select original from weft.private_assets where id=$1", [savedId])
+    ).rows[0].original.equals(Buffer.from(payload)),
+  ).toBe(true);
+  expect(deliveries.filter(Boolean)).toHaveLength(1);
+  expect(await connectorStatus(sender, installation, effect)).toBe("sent");
+  expect(await connectorStatus(ownerScope, installation, effect)).toBeNull();
+  expect(await call(effect)).toBeUndefined();
+  expect(request).toHaveBeenCalledTimes(1);
+  const stable = await counts();
+  for (const [interrupt, restore] of [
+    [() => delegate(false), () => delegate(true)],
+    [
+      () => setPersonSites(business, company, owner, sales.id, [first]),
+      () => setPersonSites(business, company, owner, sales.id, [first, second]),
+    ],
+    [() => perform("disable", pluginId), () => perform("enable", pluginId)],
+    [
+      async () => {
+        throw new Error("lost");
+      },
+      async () => {},
+    ],
+  ] as const) {
+    const id = randomUUID();
+    onSend = interrupt;
+    const sends = vi.mocked(request).mock.calls.length;
+    expect(await call(id)).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(sends + 1);
+    await restore();
+    bearer = await newContext();
+    expect(await connectorStatus(sender, installation, id)).toBe("uncertain");
+    expect(await call(id)).toBeUndefined();
+    expect(request).toHaveBeenCalledTimes(sends + 1);
+    expect(await counts()).toEqual(stable);
+  }
+  onSend = async () => {};
+  expect(await changeDelegation(ownerScope, reference, "measure", true)).toBe(true);
+  media = "Application/JSON; charset=utf-8";
+  for (payload of ['{"x":1e999}', '{"x":1,"extra":2}', '{"x":1,"x":2}', " ".repeat(1025)]) {
+    expect(await call(randomUUID(), "measure")).toBeUndefined();
+  }
+  payload = '{"x":1}';
+  expect(await call(randomUUID())).toBeUndefined();
+  expect(await call(randomUUID(), "measure")).toEqual({ x: 1 });
+  expect(await counts()).toEqual(stable);
+  media = "model/obj";
+  payload = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
   const beforeRace = await counts();
   expect(beforeRace.receipts).toBe("1");
-  const [attempt, withdrawal] = await Promise.allSettled([
-    atomic("race", currentEvidence),
-    update(true, stateVersion),
-  ]);
+  const race = () =>
+    Promise.allSettled([atomic("race", currentEvidence), update(true, stateVersion)] as const);
+  let outcomes: Awaited<ReturnType<typeof race>> | undefined;
+  onSend = async () => {
+    outcomes = await race();
+  };
+  expect(await call(randomUUID())).toBeUndefined();
+  if (!outcomes) throw new Error("Missing withdrawal");
+  const [attempt, withdrawal] = outcomes;
+  expect(
+    (await listContactPrivateAssets(business, company, sales, target.targetId)).some(
+      (item) => item.id === savedId,
+    ),
+  ).toBe(false);
+  const pending = (await pendingEffects(ownerScope)).filter((row) => row.plugin === installation);
+  expect(pending.length).toBeGreaterThan(0);
+  await admin.query(
+    "update weft.connector_effects set started_at=now()-interval '1 minute' where plugin=$1",
+    [installation],
+  );
+  for (const row of pending) expect(await verifyEffect(ownerScope, row.effect)).toBe(true);
+  expect(
+    (await facts(installation))
+      .filter((f) => f.action_id === "core.plugin.connector_changed")
+      .map((f) => f.body),
+  ).toContainEqual({ previous: ["revoke", "render", "figure"] });
+  vi.unstubAllEnvs();
   expect(withdrawal).toMatchObject({ status: "fulfilled", value: { status: "saved" } });
   expect(await renewed()).toBeUndefined();
   expect(await files()).toEqual([]);

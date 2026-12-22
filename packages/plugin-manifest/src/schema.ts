@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import { VIEW_CONTENT_SCHEMA, VIEW_SLOT_SCHEMA } from "@weft/plugin-ui";
-import { mcpCardSchema } from "./mcp-schema.ts";
+import { mcpCardSchema, responseSchema } from "./mcp-schema.ts";
 import {
   ACTION_REF_PATTERN,
   CAPABILITIES,
@@ -350,6 +350,33 @@ export const MANIFEST_SCHEMA = freezeTree({
             items: text(CONNECTOR_PATH, MAX_NAME_LENGTH),
           },
           secretRef: simple,
+          responses: {
+            type: "array",
+            minItems: 1,
+            maxItems: 32,
+            items: {
+              type: "object",
+              additionalProperties: false,
+              required: ["action", "method", "path", "purpose", "kind", "maxBytes"],
+              properties: {
+                action: simple,
+                method: { enum: [...METHODS] },
+                path: text(CONNECTOR_PATH, MAX_NAME_LENGTH),
+                purpose: anchorKey,
+                kind: { enum: ["asset", "json"] },
+                maxBytes: { type: "integer", minimum: 1, maximum: 8388608 },
+                schema: responseSchema,
+                mediaTypes: {
+                  type: "array",
+                  minItems: 1,
+                  maxItems: 16,
+                  uniqueItems: true,
+                  items: text("^[a-z0-9][a-z0-9.+_-]*/[a-z0-9][a-z0-9.+_-]*$", 100),
+                },
+                extension: text("^[a-z0-9]+$", 10),
+              },
+            },
+          },
           inbound: { type: "array", minItems: 1, maxItems: 32, uniqueItems: true, items: simple },
           maxBodyKb: { type: "integer", minimum: 1, maximum: 1024 },
         },

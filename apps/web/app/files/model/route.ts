@@ -2,10 +2,13 @@
 // Serves parsed 3D geometry for a private asset to the core declarative model
 // viewer (slice S109). Never returns raw bytes, never caches, and refuses any
 // revoked, out-of-site, unconsented or disabled-plugin request identically.
+import { isDeepStrictEqual } from "node:util";
 import {
   canReadContact,
   isModelFormat,
   listContactPrivateAssets,
+  loadOfficialPlugin,
+  loadPrivatePlugin,
   ModelInputError,
   openPrivateModelAsset,
   pluginSlotCards,
@@ -14,10 +17,10 @@ import type { NextRequest } from "next/server";
 import { sameOrigin } from "../../../lib/access";
 import { AuthConfigError, authSettings } from "../../../lib/auth";
 import { instanceCompanyId } from "../../../lib/company";
-import { businessPool } from "../../../lib/database";
+import { businessPool, pluginHostPool } from "../../../lib/database";
 import { fileEdgeError, rejectFileMethod } from "../../../lib/files";
 import { logEvent } from "../../../lib/log";
-import { resolveModelAsset } from "../../../lib/model-assets";
+import { modelChoices } from "../../../lib/model-assets";
 import { ForbiddenError, requirePerson } from "../../../lib/visitor";
 
 export const dynamic = "force-dynamic";
@@ -118,7 +121,22 @@ export async function POST(request: NextRequest): Promise<Response> {
   try {
     if (!(await canReadContact(pool, companyId, actor, contactId))) return unavailable();
     const cards = await pluginSlotCards(pool, companyId, actor, "contact.detail.tab");
-    const blocks = cards.find((card) => card.plugin_id === pluginId)?.declaration.content?.blocks;
+    const card = cards.find((row) => row.plugin_id === pluginId);
+    const host = pluginHostPool();
+    if (!card || !host) return unavailable();
+    const verified =
+      (await loadOfficialPlugin(host, companyId, pluginId, card.publisher)) ??
+      (await loadPrivatePlugin(host, companyId, pluginId, card.publisher));
+    if (
+      verified &&
+      (verified.answer !== "verified" ||
+        !isDeepStrictEqual(
+          verified.manifest.ui.find((v) => v.slot === "contact.detail.tab")?.content,
+          card.declaration.content,
+        ))
+    )
+      return unavailable();
+    const blocks = card.declaration.content?.blocks;
     if (!blocks) return unavailable();
     const assets = await listContactPrivateAssets(pool, companyId, actor, contactId);
     if (
@@ -126,7 +144,7 @@ export async function POST(request: NextRequest): Promise<Response> {
         (block) =>
           block.component === "model" &&
           block.format === format &&
-          resolveModelAsset(assets, block) === assetId,
+          modelChoices(assets, block).some((item) => item.id === assetId),
       )
     )
       return unavailable();

@@ -15,6 +15,7 @@ import {
   request,
   TOKEN,
 } from "./protocol.ts";
+import { CONNECTOR_CALL_MS } from "./target-profile.ts";
 
 async function broker(): Promise<void> {
   const [name, uid, gid] = process.argv.slice(2);
@@ -122,7 +123,9 @@ async function broker(): Promise<void> {
       const call = request(value, token);
       const answer = nextControl();
       process.stdout.write(encode(call));
-      const timeout = AbortSignal.timeout(CALL_TIMEOUT_MS);
+      const timeout = AbortSignal.timeout(
+        call.method === "connectors.call" ? CONNECTOR_CALL_MS : CALL_TIMEOUT_MS,
+      );
       let abort: (() => void) | undefined;
       try {
         const reply = await Promise.race([

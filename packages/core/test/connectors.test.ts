@@ -200,3 +200,38 @@ it("admits two mail deliveries per process and releases both slots on failure", 
   await both;
   expect(await mailSlot(async () => true)).toBe(true);
 });
+
+import type { IncomingMessage } from "node:http";
+import { Readable } from "node:stream";
+import { receive } from "../src/connectors/responses.ts";
+
+it("bounds streamed replies independently of content length and chunk count", async () => {
+  const rule = {
+    action: "render",
+    purpose: "archive",
+    path: "/render",
+    method: "POST",
+    kind: "asset",
+    mediaTypes: ["application/octet-stream"],
+    extension: "bin",
+    maxBytes: 8388608,
+  } as const;
+  const read = (chunks: Iterable<Buffer>, size?: string, signal = AbortSignal.timeout(5000)) =>
+    receive(
+      Object.assign(Readable.from(chunks), {
+        statusCode: 200,
+        complete: true,
+        headers: { "content-type": "application/octet-stream", "content-length": size },
+      }) as unknown as IncomingMessage,
+      rule,
+      signal,
+    );
+  const chunk = Buffer.alloc(65536);
+  const full = Array<Buffer>(128).fill(chunk);
+  const accepted = await read(full);
+  expect(accepted?.bytes?.buffer.byteLength).toBe(rule.maxBytes);
+  expect(await read([...full, chunk], "1")).toBeUndefined();
+  expect(await read([...full, chunk])).toBeUndefined();
+  expect(await read([chunk], "65537")).toBeUndefined();
+  expect(await read([chunk], undefined, AbortSignal.abort())).toBeUndefined();
+});

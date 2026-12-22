@@ -44,6 +44,8 @@
   "vault.key": "Token Bearer",
   "vault.connect": "Collega",
   "vault.rotate": "Ruota token",
+  "vault.delegate": "Delega agli incaricati",
+  "vault.revokeDelegation": "Revoca delega agli incaricati",
   "vault.disconnect": "Scollega",
   "vault.failed": "Modifica non confermata. Verifica la connessione e ricarica prima di riprovare.",
   "automation.history": "Regola automatica modificata",

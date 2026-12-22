@@ -9,6 +9,8 @@ export const RPC_METHODS = [
   "records.list",
   "records.read",
   "records.write",
+  "connectors.call",
+  "connectors.status",
   "numbers.assign",
   "numbers.read",
   "actions.call",

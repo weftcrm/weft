@@ -55,6 +55,14 @@ const rows = {
   },
 } as const;
 
+export const responseSchema = closedObject({
+  type: "object",
+  if: { properties: { type: { const: "array" } }, required: ["type"] },
+  // biome-ignore lint/suspicious/noThenProperty: JSON Schema conditional keyword.
+  then: rows,
+  else: scalar,
+} as const);
+
 export const mcpCardSchema = {
   type: "object",
   additionalProperties: false,
@@ -149,6 +157,17 @@ export function registerMcpName(names: Set<string>, id: string): boolean {
   if (names.has(name) || !/^[a-zA-Z0-9_-]{1,64}$/.test(name)) return false;
   names.add(name);
   return true;
+}
+
+export function validResponseSchema(schema: McpCard["outputSchema"]) {
+  return (
+    requiredMembers(schema) &&
+    Object.values(schema.properties).every((rule) =>
+      rule.type === "array"
+        ? requiredMembers(rule.items) && Object.values(rule.items.properties).every(scalarBounds)
+        : scalarBounds(rule),
+    )
+  );
 }
 
 export function validMcpCard(card: McpCard): boolean {

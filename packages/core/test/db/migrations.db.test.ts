@@ -111,6 +111,7 @@ const SHIPPED = [
   "0102_conversation_mail",
   "0103_personal_accounts",
   "0104_ai_provider_consent",
+  "0105_connector_responses",
 ];
 
 const databases: TestDatabase[] = [];

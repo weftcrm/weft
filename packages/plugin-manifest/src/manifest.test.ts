@@ -879,3 +879,23 @@ it("checks temporal filters against the declaring plugin namespace", () => {
     expect(check(filter)).toBe(false);
   expect(check(valid, "manual")).toBe(false);
 });
+
+it("admits model blocks only in contact views", () => {
+  const messages = { title: "Model", desc: "Description", empty: "Empty" };
+  const view = {
+    kind: "declarative",
+    view: "./model.json",
+    content: {
+      title: { it: "Figura", en: "Model" },
+      messages: { it: messages, en: messages },
+      blocks: [
+        { component: "model", label: "title", description: "desc", empty: "empty", format: "obj" },
+      ],
+    },
+  };
+  for (const slot of ["contact.detail.tab", "app.menu"]) {
+    expect(checkManifestJson(JSON.stringify(card({ ui: [{ ...view, slot }] }))).ok).toBe(
+      slot === "contact.detail.tab",
+    );
+  }
+});

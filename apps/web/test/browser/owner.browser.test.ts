@@ -8114,7 +8114,7 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
 }) => {
   test.setTimeout(120_000);
   const pluginId = "com.example.modelview";
-  const card = (assetId: string) => ({
+  const card = () => ({
     format: 2,
     id: pluginId,
     version: "1.0.0",
@@ -8150,7 +8150,6 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
               description: "desc",
               empty: "empty",
               format: "obj",
-              assetId,
             },
           ],
         },
@@ -8227,6 +8226,18 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
       sha256: createHash("sha256").update(objBytes).digest("hex"),
       bytes: objBytes,
     });
+    const earlier = await importAsset(businessPool, company, actor, session, {
+      sourceTable: "models",
+      sourceKey: "previous",
+      authorId: marcoId,
+      createdAt: "2026-12-19T10:00:00.000Z",
+      subjects: [contactId],
+      purpose: "operational",
+      displayName: "previous.obj",
+      sha256: createHash("sha256").update(objBytes).digest("hex"),
+      bytes: objBytes,
+    });
+    if (earlier.outcome !== "applied") throw new Error("Missing previous model");
     await closeImportSession(businessPool, company, actor, session, "completed");
     if (imported.outcome !== "applied") throw new Error("expected applied model asset");
     const assetId = imported.targetId;
@@ -8237,7 +8248,7 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
     await plugins.locator('input[type="file"][name="manifest"]').setInputFiles({
       name: "manifest.json",
       mimeType: "application/json",
-      buffer: Buffer.from(JSON.stringify(card(assetId))),
+      buffer: Buffer.from(JSON.stringify(card())),
     });
     await plugins.getByRole("button", { name: "Installa plugin" }).click();
     await expectAt(manager, /pluginAnswer=installed/);
@@ -8276,6 +8287,15 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
     await expect(viewer).toHaveAttribute("data-yaw", "30");
     await expect(viewer).toHaveAttribute("data-pitch", "-18");
 
+    const choices = page.getByRole("combobox", { name: "Oggetto 3D di esempio" });
+    await expect(choices).toHaveValue(assetId);
+    const loaded = page.waitForResponse(
+      (r) =>
+        r.url().endsWith("/files/model") && r.request().postDataJSON().assetId === earlier.targetId,
+    );
+    await choices.selectOption(earlier.targetId);
+    expect((await loaded).status()).toBe(200);
+    await choices.selectOption(assetId);
     const canvas = viewer.locator("canvas");
     await expect(canvas).toBeVisible();
 
@@ -8342,6 +8362,7 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
     await expect(canvas).toBeVisible();
 
     // 5. Revoke the private asset and verify it never reopens after navigating back or reloading.
+    expect(await revokeAsset(businessPool, company, actor, earlier.targetId)).toBe(true);
     expect(await revokeAsset(businessPool, company, actor, assetId)).toBe(true);
     await page.goto("/contacts");
     await page.goBack();

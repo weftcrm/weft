@@ -74,6 +74,45 @@ In Settings, the owner connects an enabled installation to the declared origin o
 
 The manifest's `secretRef` names a slot, never a credential. The core binds each encrypted token to the company, installation, connector, slot, origin, reference and key identifier. Its internal dispatcher checks an owner web session, the current reference, the method, the literal route and the body limit. It releases the database connection before DNS and checks the live reference again after resolution. Revocation blocks new requests but cannot recall a request already authorized. Bodies must be JSON. The dispatcher injects authorization itself, makes one attempt with a five-second timeout and returns only success or failure. A timeout can leave the outcome unknown. Check the provider before marking an uncertain effect verified. No plugin RPC or assistant tool grants access to the vault.
 
+### Bounded connector replies
+
+For a records context, add `responses` to a connector with `baseUrl: "configured-at-install"`. Each action binds one declared method and literal path to one purpose in `data.consentEvidence.purposes`. A connector without responses keeps the boolean delivery API. The following example assumes both paths and POST are declared.
+
+```json
+[
+  {
+    "action": "measure", "method": "POST", "path": "/measure",
+    "purpose": "archive", "kind": "json", "maxBytes": 16384,
+    "schema": {
+      "type": "object", "additionalProperties": false, "required": ["width"],
+      "properties": { "width": { "type": "number", "minimum": 0, "maximum": 1000 } }
+    }
+  },
+  {
+    "action": "render", "method": "POST", "path": "/render",
+    "purpose": "archive", "kind": "asset", "maxBytes": 8388608,
+    "mediaTypes": ["model/gltf-binary"], "extension": "glb"
+  }
+]
+```
+
+The owner connects the service in Settings. Each delegation starts off. The owner can enable or revoke it separately per action. Rotating the credential clears delegations. The owner and any delegated sender must hold the assignment, site and file access for every subject. The host checks these, the live plugin context, delegation and consent before sending and in the transaction that accepts the response.
+
+```ts
+const result = await client.callConnector({
+  connector: "geometry", action: "render", effect: requestUuid,
+  subjects: [{ subject: contactId, proof: "document", proofVersion: 1, state: "decision", version: 1 }],
+  body: { width: 20 }
+});
+```
+
+Supply one evidence pair per subject, including the current contact. Only the JSON body goes to the service, alongside host-managed credentials and the idempotency key. Omit the body for GET. Use a stable UUID per request. The sender can call `client.connectorStatus(requestUuid)` for their own request. A committed claim blocks replay even after a crash. A missing reply can mean `sent` if the commit succeeded. An `uncertain` request requires owner review and can become `verified`. Never generate a fresh UUID to retry an uncertain send.
+
+The host accepts HTTP 200 within five seconds, counts actual bytes and compares lowercase media types without parameters. JSON must be UTF-8 application/json within 32 KiB. Declare a closed object with bounded scalars or bounded arrays of closed scalar rows. Numbers require finite values and both bounds. Strings require a maximum length. Duplicate and undeclared keys fail. The plugin gets only the checked object.
+
+Assets up to 8 MiB go straight to private storage as opaque bytes. The plugin gets only `{ assetId }`. Model extensions trigger the model parser before storage. The effect and file commit together. Withdrawal before commit discards the reply. Later withdrawal closes reads and retains the original under the usual private-file retention rules. Response data stays out of the audit record.
+
+
 ### Schedules
 
 A job can use `*` in each of the five schedule fields only: minute, hour, day of month, month and day of week (0 is Sunday). `0 16 * * *` runs daily at 16:00. Restrict at most one of day of month and day of week. The validator refuses impossible dates such as 31 February. A job uses `site` or a name in the pinned [IANA tzdata 2026f](https://data.iana.org/time-zones/tzdb-2026f/) list, including `UTC`, `Etc/GMT+1`, `Europe/Kyiv`, `Europe/Kiev` and `Asia/Kolkata`. Current and backward-link spellings are kept as declared. Months without the requested date have no run. Missed runs are skipped.
@@ -712,5 +751,5 @@ A declarative view in `contact.detail.tab` may include a `model` block rendered 
 - Supported formats: `glb` (glTF 2.0 binary without external URIs or required extensions), `obj`, `ply` (ASCII) and `stl` (ASCII or binary).
 - Hard bounds: `8 MiB` maximum file size, `100,000` vertices, `100,000` triangles and `100,000` points. HTML, SVG, scripts and non-finite coordinates are refused.
 - `label`, `description` and `empty` are required translation keys present in both `en` and `it` view catalogs.
-- `assetId` is optional (canonical lowercase UUID). The core requires an active link to the current contact even for an explicit UUID. Menu views never render models. When omitted, the core resolves the contact's first authorized private asset whose display name matches `.{format}`.
+- `assetId` is optional (canonical lowercase UUID). The core requires an active link to the current contact even for an explicit UUID. Menu views reject model blocks. Without an explicit ID, the newest authorized matching file opens first. The selector lists other matching files by original import date or receipt time. The geometry endpoint repeats the tab’s code integrity checks.
 - Every load checks `weft.asset_visible` (site membership on every subject, assignment, file grant, non-revocation and live consent evidence) and confirms the plugin is enabled. The viewer offers pointer, touch and keyboard rotation plus an accessible static SVG view, and clears loaded geometry on navigation so revoked private files never reopen. No MCP tool is exposed.

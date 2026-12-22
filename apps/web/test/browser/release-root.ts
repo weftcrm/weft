@@ -58,6 +58,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0083_inbox.sql",
   "packages/core/src/connectors/inbound.ts",
   "packages/core/src/connectors/effects.ts",
+  "packages/core/src/connectors/responses.ts",
   "packages/core/migrations/0084_plugin_reviews.sql",
   "packages/core/migrations/0085_consent_links.sql",
   "packages/core/migrations/0086_plugin_numbers.sql",
@@ -79,6 +80,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0102_conversation_mail.sql",
   "packages/core/migrations/0103_personal_accounts.sql",
   "packages/core/migrations/0104_ai_provider_consent.sql",
+  "packages/core/migrations/0105_connector_responses.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",
@@ -113,6 +115,10 @@ export async function releaseRoot(source?: string): Promise<ReleaseRoot> {
     // The disposable installation has the actual runner in its image.
     if (source) await cp(join(source, path), join(root, path), { recursive: true });
     else await writeFile(join(root, path), "fixture\n");
+  }
+  if (source && (await runnerFingerprint(root)) !== (await runnerFingerprint(source))) {
+    await rm(root, { recursive: true, force: true });
+    throw new Error("The installation fixture differs from the runner source");
   }
   const web = join(root, "apps/web");
   await mkdir(web, { recursive: true });
