@@ -2,6 +2,14 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## One-touch consent (0109_consent_requests)
+
+**2026-12-22 (#181).** [PostgreSQL](../packages/core/migrations/0109_consent_requests.sql) locks the contact and request and rechecks eligibility before consuming a ticket. Concurrent answers cannot both win. A new yes commits restricted proof, state and the exact UTF-8 JSON receipt bytes with their SHA-256 digest together. Downloads verify the original bytes, avoiding changes from reserializing JSON. A no revokes existing bindings for that purpose, including manual evidence, and stores a minimal refusal to suppress further prompts.
+
+Only an owner with a second factor can declare an imported contact’s history. The audit records the reason. Plugins must opt in to internal display. A declaration never grants external access or supplies proof. A decision or withdrawal closes the declaration and preserves its history.
+
+[Tablet handoff](../apps/web/app/consent/issue/route.ts) ends the operator session. The [screen](../apps/web/app/consent/screen.ts) clears five seconds after an answer and issues no review link, so the next user cannot revisit the choice. Agents have no consent tools.
+
 ## Surplus Intelligence (0108_ai_provider_events)
 
 **2026-12-22.** The optional official `plugins/surplus` plugin (`com.weft.surplus`) binds approval to one catalog provider family and model. Owners must restrict the buyer key and remove priority and fallback keys. The [adapter](../plugins/surplus/src/provider.ts) accepts marketplace routing only, excluding BYOK routes. A fixed synthetic probe must succeed before activation.
