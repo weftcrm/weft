@@ -114,6 +114,7 @@ const SHIPPED = [
   "0105_connector_responses",
   "0106_google_calendar",
   "0107_person_rights",
+  "0108_ai_provider_events",
 ];
 
 const databases: TestDatabase[] = [];

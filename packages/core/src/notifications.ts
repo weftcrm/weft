@@ -57,6 +57,7 @@ interface BellEntry {
 
 export type NotificationEntry = BellEntry &
   (
+    | { readonly kind: "ai_suspended"; readonly expected: string; readonly received: string | null }
     | { readonly kind: "ai_limit" }
     | { readonly kind: "mail_blocked" }
     | { readonly kind: "mail_expiring" }

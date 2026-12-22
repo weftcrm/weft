@@ -159,6 +159,59 @@ export const MANIFEST_SCHEMA = freezeTree({
           additionalProperties: false,
           required: ["proof", "state", "purposes", "fields"],
           properties: {
+            ai: {
+              type: "object",
+              additionalProperties: false,
+              required: ["health", "providers", "actions"],
+              properties: {
+                health: text("^[a-z][a-z0-9_.-]*$", 64),
+                providers: {
+                  type: "object",
+                  additionalProperties: false,
+                  properties: {
+                    surplus: text("^[a-z][a-z0-9_.-]*$", 64),
+                    orbio: text("^[a-z][a-z0-9_.-]*$", 64),
+                  },
+                },
+                actions: {
+                  type: "object",
+                  maxProperties: 32,
+                  propertyNames: text(SIMPLE, 48),
+                  additionalProperties: {
+                    type: "object",
+                    additionalProperties: false,
+                    required: ["instruction", "fields"],
+                    properties: {
+                      instruction: text("^[^\\x00-\\x1f]+$", 512),
+                      fields: {
+                        type: "array",
+                        minItems: 1,
+                        maxItems: 32,
+                        items: {
+                          type: "object",
+                          additionalProperties: false,
+                          required: ["name"],
+                          properties: {
+                            name: text(SIMPLE, 48),
+                            unit: text("^[a-zA-Z%]+$", 8),
+                            min: { type: "number", minimum: -180, maximum: 3000 },
+                            max: { type: "number", minimum: -180, maximum: 3000 },
+                            decimals: { type: "integer", minimum: 0, maximum: 2 },
+                            values: {
+                              type: "array",
+                              minItems: 1,
+                              maxItems: 64,
+                              uniqueItems: true,
+                              items: text(SIMPLE, 48),
+                            },
+                          },
+                        },
+                      },
+                    },
+                  },
+                },
+              },
+            },
             proof: pluginDotted,
             state: pluginDotted,
             healthPurposes: {

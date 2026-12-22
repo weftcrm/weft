@@ -1,0 +1,28 @@
+{
+  "format": 2,
+  "id": "com.weft.surplus",
+  "version": "0.1.0",
+  "publisher": "weft",
+  "engines": {
+    "weft": ">=0.1.0 <1.0.0"
+  },
+  "requiresCapabilities": {},
+  "providesCapabilities": {},
+  "data": {
+    "grants": [],
+    "export": false,
+    "search": []
+  },
+  "actions": [],
+  "ui": [],
+  "connectors": [
+    {
+      "id": "surplus",
+      "secretRef": "surplus_key",
+      "baseUrl": "https://api.surplusintelligence.ai",
+      "methods": ["GET"],
+      "paths": ["/v1/prices"],
+      "maxBodyKb": 1
+    }
+  ]
+}

@@ -34,7 +34,15 @@ export function parseBoundedJson(
             ? 11
             : stack[0]?.key === "actions" && stack[1] === null && stack[2]?.key === "mcp"
               ? 10
-              : MAX_MANIFEST_DEPTH;
+              : manifest &&
+                  stack[0]?.key === "data" &&
+                  stack[1]?.key === "consentEvidence" &&
+                  stack[2]?.key === "ai" &&
+                  stack[3]?.key === "actions" &&
+                  stack[5]?.key === "fields" &&
+                  stack[7]?.key === "values"
+                ? 9
+                : MAX_MANIFEST_DEPTH;
         if (stack.length >= limit) return refused({ code: "depth", path });
         stack.push(token === "{" ? { keys: new Set() } : null);
       } else if (token === "}" || token === "]") {

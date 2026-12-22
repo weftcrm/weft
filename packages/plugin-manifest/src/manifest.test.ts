@@ -126,7 +126,7 @@ describe("checkManifest", () => {
   it("keeps consent revocable even when the proof is immutable", () => {
     const proof = "shared.proof",
       state = "shared.state";
-    const check = (immutable: boolean) =>
+    const check = (immutable: boolean, ai?: object) =>
       checkManifest(
         card({
           data: {
@@ -144,12 +144,64 @@ describe("checkManifest", () => {
             consentEvidence: {
               proof,
               state,
-              purposes: ["archive"],
+              purposes: ["archive", "medical", "sharing"],
+              ...(ai ? { ai } : {}),
               fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn" },
             },
           },
         }),
       );
+    const describe = (fields: object[]) => ({ describe: { instruction: "Describe.", fields } });
+    const field = { name: "side", values: ["left", "right"] };
+    const ai = { health: "medical", providers: { surplus: "sharing" }, actions: describe([field]) };
+    expect(check(false, ai).ok).toBe(true);
+    for (const [unit, min, max, decimals] of [
+      ["cm", 0, 300, 1],
+      ["mm", 0, 3000, 1],
+      ["kg", 0, 700, 1],
+      ["%", 0, 100, 1],
+      ["deg", -180, 180, 1],
+      ["mmHg", 0, 300, 1],
+      ["kPa", 0, 100, 2],
+      ["punti", 0, 100, 1],
+    ] as const) {
+      const valid = (data: object) =>
+        check(false, { ...ai, actions: describe([{ name: "length", unit, ...data }]) }).ok;
+      expect(valid({ min, max, decimals })).toBe(true);
+      expect(valid({ min: 1, max: 10, decimals: 0 })).toBe(true);
+      for (const data of [
+        {},
+        { min, max },
+        { min, decimals },
+        { max, decimals },
+        { min: min - 1, max, decimals },
+        { min, max: max + 1, decimals },
+        { min, max, decimals: decimals + 1 },
+        { min: max, max: min, decimals },
+        { min: 1.2, max, decimals: 0 },
+        { min, max, decimals, unit: "unknown" },
+        { min, max, decimals, values: ["left"] },
+        { min, max, decimals, name: "phone" },
+      ])
+        expect(valid(data)).toBe(false);
+    }
+    for (const providers of [
+      {},
+      { surplus: "medical" },
+      { surplus: "unknown" },
+      { surplus: "sharing", orbio: "sharing" },
+    ])
+      expect(check(false, { ...ai, providers }).ok).toBe(false);
+    for (const fields of [
+      [],
+      [field, field],
+      [{ name: "text" }],
+      [{ name: "phone", unit: "cm" }],
+      [{ ...field, unit: "cm" }],
+      [{ ...field, values: [] }],
+      [{ ...field, values: ["free text"] }],
+    ])
+      expect(check(false, { ...ai, actions: describe(fields) }).ok).toBe(false);
     expect(check(false).ok).toBe(true);
     expect(check(true)).toMatchObject({
       ok: false,

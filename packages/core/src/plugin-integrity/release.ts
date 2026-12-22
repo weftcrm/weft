@@ -73,6 +73,16 @@ export const OFFICIAL_RELEASE = [
     }
   },
   {
+    "id": "com.weft.surplus",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "surplus",
+    "digest": "62e4bd5d30da5dcaca05504680215a23a648aee53608d6ff55a392146a468be2",
+    "files": {
+      "manifest.json": "4d602bdbb5a16f6344a54a9f8aec56ddfcc8331d9eebb98735488d6963037a8c"
+    }
+  },
+  {
     "id": "com.weft.tax-it",
     "publisher": "weft",
     "version": "0.1.0",

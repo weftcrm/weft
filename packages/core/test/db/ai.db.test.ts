@@ -13,13 +13,19 @@ import { routeAi } from "../../src/ai/router.ts";
 import {
   BUSINESS_ROLE,
   changeConnector,
+  changePlugin,
   configureOrbio,
+  configureSurplus,
+  createContact,
   createOwner,
   createPerson,
+  createSite,
   deactivatePerson,
   installOfficialPlugin,
+  installPlugin,
   issueInstallCode,
   JOBS_ROLE,
+  mergeContacts,
   ORBIO,
   orbioOptions,
   orbioSettings,
@@ -29,7 +35,11 @@ import {
   readNotifications,
   readRoles,
   requestOrbio,
+  requestSurplus,
+  SURPLUS,
   setPersonRoles,
+  surplusOptions,
+  surplusTerms,
   withCompany,
 } from "../../src/index.ts";
 import { createTestDatabase, openFullSession } from "../../src/testing.ts";
@@ -258,6 +268,355 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       expect(mock).toHaveBeenCalledTimes(2);
     } finally {
       mock.mockRestore();
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
+    vi.stubEnv("WEFT_VAULT_KEY", "ab".repeat(32));
+    try {
+      expect(await installOfficialPlugin(business, company, owner, SURPLUS)).toMatchObject({
+        answer: "installed",
+      });
+      const card = (
+        await (await import("../../src/connectors/vault.ts")).listConnectors(scope)
+      ).find((c) => c.plugin === SURPLUS);
+      if (!card) throw Error("missing card");
+      expect(await changeConnector(scope, { ...card, token: "inf_fixture" })).toBe(true);
+      const ref = (await surplusOptions(scope))?.ref;
+      if (!ref) throw Error("missing reference");
+      await expect(surplusOptions({ ...scope, actor: user })).rejects.toMatchObject({
+        code: "42501",
+      });
+      const selection = {
+        id: "example",
+        provider: "sample",
+        input: 1,
+        output: 2,
+        limit: 2200,
+        budget: true,
+        pin: true,
+        fallback: true,
+        accept: true,
+      };
+      const sent: string[] = [];
+      let duringResponse: (() => Promise<void>) | undefined;
+      let duringPrices: (() => Promise<void>) | undefined;
+      let skew = 0;
+      let provider = "sample",
+        price = 1;
+      vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+        if (url.endsWith("/prices")) await duringPrices?.();
+        if (url.endsWith("/prices"))
+          return Response.json({
+            updated_at: new Date(Date.now() + skew).toISOString(),
+            models: [
+              {
+                model: "example",
+                providers: [{ provider: "sample", pricing: { input: price, output: 2 } }],
+              },
+            ],
+          });
+        const body = JSON.parse(String(init.body));
+        sent.push(body.messages[0].content);
+        await duringResponse?.();
+        return Response.json(
+          { model: "example", choices: [{ message: { content: "OK" } }] },
+          { headers: { "x-si-provider-family": provider, "x-si-served-by": "marketplace" } },
+        );
+      });
+      const revision = async () => (await surplusOptions(scope))?.revision ?? null;
+      const enable = async () =>
+        configureSurplus(scope, ref, await revision(), surplusTerms, selection);
+      for (const check of ["accept", "budget", "pin", "fallback"]) {
+        expect(
+          await configureSurplus(scope, ref, null, surplusTerms, { ...selection, [check]: false }),
+        ).toBe(false);
+      }
+      expect(await configureSurplus(scope, ref, null, "old", selection)).toBe(false);
+      expect(sent).toEqual([]);
+      expect(await enable()).toBe(true);
+      expect(sent).toEqual(["Reply OK."]);
+      const req = {
+        revision: (await revision()) ?? "",
+        health: false as const,
+        prompt: "Synthetic",
+      };
+
+      await expect(requestSurplus(scope, { ...req, prompt: "x".repeat(500) })).rejects.toThrow(
+        "ai_budget",
+      );
+      for (skew of [-400000, 90000]) {
+        await expect(requestSurplus(scope, req)).rejects.toThrow("ai_unavailable");
+        expect(await revision()).toBe(req.revision);
+      }
+      skew = 0;
+      expect(await requestSurplus(scope, req)).toMatchObject({ text: "OK" });
+      expect(sent).toEqual(["Reply OK.", "Synthetic"]);
+      provider = "other";
+      await expect(requestSurplus(scope, req)).rejects.toThrow("ai_suspended");
+      await expect(requestSurplus(scope, req)).rejects.toThrow("ai_policy");
+      expect((await readNotifications(business, company, owner)).rows).toContainEqual(
+        expect.objectContaining({ kind: "ai_suspended", expected: "sample", received: "other" }),
+      );
+      expect(await enable()).toBe(false);
+      expect((await surplusOptions(scope))?.state?.status).toBe("suspended");
+      provider = "sample";
+      expect(await enable()).toBe(true);
+      req.revision = (await revision()) ?? "";
+      price = 2;
+      await expect(requestSurplus(scope, req)).rejects.toThrow("ai_policy");
+      price = 1;
+      await expect(requestSurplus(scope, req)).rejects.toThrow("ai_policy");
+      expect(await enable()).toBe(true);
+      req.revision = (await revision()) ?? "";
+      expect(await configureSurplus(scope, ref, req.revision, surplusTerms, null)).toBe(true);
+      await expect(requestSurplus(scope, req)).rejects.toThrow("ai_policy");
+      expect(await enable()).toBe(true);
+      req.revision = (await revision()) ?? "";
+      await expect(requestSurplus(scope, { ...req, revision: randomUUID() })).rejects.toThrow(
+        "ai_policy",
+      );
+      duringResponse = async () => {
+        expect(await configureSurplus(scope, ref, req.revision, surplusTerms, null)).toBe(true);
+      };
+      await expect(requestSurplus(scope, { ...req, prompt: "Withdraw" })).rejects.toThrow(
+        "ai_policy",
+      );
+      duringResponse = undefined;
+      expect(await enable()).toBe(true);
+      req.revision = (await revision()) ?? "";
+      const evidenceDb = await db.connect("admin");
+      await evidenceDb.query("select set_config('weft.company_id',$1,false)", [company]);
+      const pluginId = "com.example.measurements";
+      const proof = "shared.proof",
+        state = "shared.state";
+      const manifest = {
+        format: 2,
+        id: pluginId,
+        publisher: "example",
+        version: "0.1.0",
+        engines: { weft: ">=0.1.0 <1.0.0" },
+        requiresCapabilities: {},
+        providesCapabilities: {},
+        actions: [],
+        data: {
+          grants: [],
+          export: false,
+          search: [],
+          adds: { companyRecordTypes: [proof, state] },
+          companySchemas: {
+            [proof]: { immutable: true },
+            [state]: { publicFields: { use: "text", ref: "text", withdrawn: "boolean" } },
+          },
+          consentEvidence: {
+            proof,
+            state,
+            purposes: ["health", "surplus"],
+            healthPurposes: ["health"],
+            fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn" },
+            ai: {
+              health: "health",
+              providers: { surplus: "surplus" },
+              actions: {
+                describe: {
+                  instruction: "Describe.",
+                  fields: [
+                    { name: "length", unit: "cm", min: 1, max: 20, decimals: 1 },
+                    { name: "side", values: ["left", "right"] },
+                  ],
+                },
+              },
+            },
+          },
+        },
+      };
+      expect(await installPlugin(business, company, owner, JSON.stringify(manifest))).toEqual({
+        answer: "installed",
+      });
+      await changePlugin(business, company, owner, "enable", pluginId);
+      const installation = (
+        await evidenceDb.query(
+          "select id from weft.plugins where plugin_id=$1 and company_id=$2 and state='enabled'",
+          [pluginId, company],
+        )
+      ).rows[0].id;
+      const siteId = await createSite(business, company, owner, "Example");
+      const person = async (n: number, issuer = installation, shared = false) => {
+        const subject = await createContact(business, company, owner, {
+          kind: "person",
+          name: "Example " + n,
+          email: "example" + n + "@example.test",
+          siteId,
+          source: "walk_in",
+        });
+        const sharedKey = randomUUID();
+        const evidence = async (use: string, common?: { id: string; version: number }) => {
+          const ref = shared ? sharedKey : randomUUID();
+          const record = async (resource: string, key: string, value: object) => {
+            const row = (
+              await evidenceDb.query(
+                "insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value) values($1,$2,$3,$4,'state',$5) returning id,version",
+                [company, issuer, resource, key, value],
+              )
+            ).rows[0];
+            await evidenceDb.query(
+              "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'plugin',$2,$3,'email','uncertain',true)",
+              [company, row.id, subject],
+            );
+            return row;
+          };
+          const p = common ?? (await record(proof, ref, {}));
+          const s = await record(state, randomUUID(), { use, ref, withdrawn: false });
+          return { state: s.id, version: s.version, proof: p.id, proofVersion: p.version };
+        };
+        const health = await evidence("health");
+        return {
+          subject,
+          health,
+          provider: await evidence(
+            "surplus",
+            shared ? { id: health.proof, version: health.proofVersion } : undefined,
+          ),
+          values: { length: n as number | string, side: "left" },
+        };
+      };
+      const first = await person(1),
+        secondPerson = await person(2);
+      const sendHealth = (last = secondPerson) =>
+        requestSurplus(scope, {
+          revision: req.revision,
+          health: true,
+          input: { installation, action: "describe", people: [first, last] },
+        });
+      await expect(sendHealth()).rejects.toThrow("ai_policy");
+      expect(
+        await configureSurplus(scope, ref, req.revision, surplusTerms, {
+          ...selection,
+          health: true,
+          limit: 10000,
+        }),
+      ).toBe(true);
+      req.revision = (await revision()) ?? "";
+      const decision = (
+        await evidenceDb.query(
+          "select terms,decided_at,decided_by,supplier,model from weft.ai_provider_decisions where company_id=$1 and decided_by=$2 order by ordinal desc limit 1",
+          [company, owner.id],
+        )
+      ).rows[0];
+      expect(decision).toMatchObject({
+        decided_at: expect.any(Date),
+        decided_by: owner.id,
+        supplier: "sample",
+        model: "example",
+      });
+      expect(JSON.parse(decision.terms)).toMatchObject({
+        version: surplusTerms,
+        approval: { health: true },
+      });
+      expect(await sendHealth()).toMatchObject({ text: "OK" });
+      expect(JSON.parse(sent.at(-1) ?? "")).toEqual({
+        instruction: "Describe.",
+        measurements: [1, 2].map((value) => [
+          { name: "length", value, unit: "cm" },
+          { name: "side", value: "left" },
+        ]),
+      });
+      const before = sent.length;
+      const deny = async (last = secondPerson) => {
+        await expect(sendHealth(last)).rejects.toThrow("ai_policy");
+        expect(sent).toHaveLength(before);
+      };
+      for (const length of ["Example", "2", 0.9, 20.1, 1.23, 19800101, 3471234567]) {
+        await deny({ ...secondPerson, values: { side: "left", length } });
+      }
+      await deny(await person(3, installation, true));
+      const otherId = "com.example.other";
+      expect(
+        await installPlugin(business, company, owner, JSON.stringify({ ...manifest, id: otherId })),
+      ).toEqual({ answer: "installed" });
+      await changePlugin(business, company, owner, "enable", otherId);
+      const other = (
+        await evidenceDb.query(
+          "select id from weft.plugins where company_id=$1 and plugin_id=$2 and state='enabled'",
+          [company, otherId],
+        )
+      ).rows[0].id;
+      await deny(await person(4, other));
+      const restricted = await person(5);
+      await evidenceDb.query("update weft.contacts set assignee=$1 where id=$2", [
+        user.id,
+        restricted.subject,
+      ]);
+      await deny(restricted);
+      const merged = await person(6);
+      await mergeContacts(business, company, owner, (await person(7)).subject, merged.subject);
+      await deny(merged);
+      await changePlugin(business, company, owner, "disable", pluginId);
+      await deny();
+      // valid_evidence also checks activation. Isolate the caller check by
+      // simulating evidence that remains valid after deactivation.
+      const definition = (
+        await evidenceDb.query(
+          "select pg_get_functiondef('weft.valid_evidence(uuid,text,jsonb)'::regprocedure) as sql",
+        )
+      ).rows[0].sql;
+      try {
+        await evidenceDb.query(definition.replace("and p.state='enabled'", ""));
+        await deny();
+      } finally {
+        await evidenceDb.query(definition);
+        await changePlugin(business, company, owner, "enable", pluginId);
+      }
+      await expect(
+        sendHealth({ ...secondPerson, values: { ...secondPerson.values, side: "free text" } }),
+      ).rejects.toThrow("ai_policy");
+      await expect(
+        sendHealth({
+          ...secondPerson,
+          values: { ...secondPerson.values, ...{ email: "contact@example.test" } },
+        }),
+      ).rejects.toThrow("ai_policy");
+      await expect(sendHealth({ ...secondPerson, provider: secondPerson.health })).rejects.toThrow(
+        "ai_policy",
+      );
+      for (const kind of ["health", "provider"] as const) {
+        const binding = secondPerson[kind];
+        await expect(sendHealth({ ...secondPerson, [kind]: undefined })).rejects.toThrow(
+          "ai_policy",
+        );
+        await expect(sendHealth({ ...secondPerson, [kind]: first[kind] })).rejects.toThrow(
+          "ai_policy",
+        );
+        await expect(
+          sendHealth({ ...secondPerson, [kind]: { ...binding, proof: randomUUID() } }),
+        ).rejects.toThrow("ai_policy");
+        const withdraw = (flag: boolean) =>
+          evidenceDb.query(
+            "update weft.plugin_company_records set value=jsonb_set(value,'{withdrawn}',to_jsonb($2::boolean)) where id=$1",
+            [binding.state, flag],
+          );
+        duringPrices = async () => {
+          await withdraw(true);
+        };
+        await expect(sendHealth()).rejects.toThrow("ai_policy");
+        duringPrices = undefined;
+        await expect(sendHealth()).rejects.toThrow("ai_policy");
+        const withdrawal = await evidenceDb.query(
+          "select operation from weft.person_rights where company_id=$1 and subject_id=$2",
+          [company, binding.state],
+        );
+        expect(withdrawal.rows).toEqual([{ operation: kind === "health" ? 4 : 3 }]);
+        await withdraw(false);
+      }
+      expect(sent).toHaveLength(before);
+      expect(await enable()).toBe(true);
+      req.revision = (await revision()) ?? "";
+      await expect(sendHealth()).rejects.toThrow("ai_policy");
+      expect(await changeConnector(scope, { ...card, reference: ref, token: "inf_rotated" })).toBe(
+        true,
+      );
+      await expect(requestSurplus(scope, req)).rejects.toThrow("ai_policy");
+      expect(sent.filter((p) => p === "Synthetic")).toHaveLength(2);
+    } finally {
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
     }

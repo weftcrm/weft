@@ -142,6 +142,26 @@ export interface PluginManifest {
       >
     >;
     readonly consentEvidence?: {
+      readonly ai?: {
+        readonly health: string;
+        readonly providers: Readonly<Partial<Record<"surplus" | "orbio", string>>>;
+        readonly actions: Readonly<
+          Record<
+            string,
+            {
+              readonly instruction: string;
+              readonly fields: readonly {
+                readonly name: string;
+                readonly unit?: string;
+                readonly min?: number;
+                readonly max?: number;
+                readonly decimals?: number;
+                readonly values?: readonly string[];
+              }[];
+            }
+          >
+        >;
+      };
       readonly proof: string;
       readonly state: string;
       readonly purposes: readonly string[];
@@ -283,6 +303,43 @@ export function checkManifestView(
   return issue === undefined ? { ok: true, view } : { ok: false, issue };
 }
 
+// Installation policy. Callers may narrow ranges and precision only.
+const measurementLimits = new Map<string, readonly [number, number, number]>([
+  ["cm", [0, 300, 1]],
+  ["mm", [0, 3000, 1]],
+  ["kg", [0, 700, 1]],
+  ["%", [0, 100, 1]],
+  ["deg", [-180, 180, 1]],
+  ["mmHg", [0, 300, 1]],
+  ["kPa", [0, 100, 2]],
+  ["punti", [0, 100, 1]],
+]);
+function validMeasurement(field: {
+  unit?: string;
+  min?: number;
+  max?: number;
+  decimals?: number;
+  values?: readonly string[];
+}) {
+  const { unit, min, max, decimals, values } = field;
+  if (unit === undefined)
+    return values !== undefined && min === undefined && max === undefined && decimals === undefined;
+  const limits = measurementLimits.get(unit);
+  return (
+    !!limits &&
+    values === undefined &&
+    min !== undefined &&
+    max !== undefined &&
+    decimals !== undefined &&
+    min >= limits[0] &&
+    max <= limits[1] &&
+    min <= max &&
+    decimals <= limits[2] &&
+    Number(min.toFixed(decimals)) === min &&
+    Number(max.toFixed(decimals)) === max
+  );
+}
+
 function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   for (const [index, trigger] of (manifest.sequenceTriggers ?? []).entries()) {
     const filter = trigger.triggerFilter;
@@ -350,6 +407,28 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
       return { code: "reference", path: "manifest.data.companySchemas" };
   }
   if (evidence) {
+    if (evidence.ai) {
+      const { health, providers, actions } = evidence.ai;
+      const purposes = [health, ...Object.values(providers)];
+      if (
+        purposes.length < 2 ||
+        new Set(purposes).size !== purposes.length ||
+        purposes.some((p) => !evidence.purposes.includes(p)) ||
+        !Object.keys(actions).length ||
+        Object.values(actions).some(
+          ({ fields, instruction }) =>
+            !instruction.trim() ||
+            new Set(fields.map((f) => f.name)).size !== fields.length ||
+            fields.some(
+              (f) =>
+                /(^|_)(id|identifier|name|firstname|lastname|fullname|surname|cf|ssn|tax|fiscal|codice_fiscale|birthday|dob|birth|birthdate|email|address|phone|mobile|contact|nome|cognome|nascita|indirizzo|telefono|recapito)(_|$)/.test(
+                  f.name,
+                ) || !validMeasurement(f),
+            ),
+        )
+      )
+        return { code: "reference", path: "manifest.data.consentEvidence.ai" };
+    }
     const fields = companySchemas?.[evidence.state]?.publicFields;
     const { purpose, proofRef, revoked, revokedAt } = evidence.fields;
     if (

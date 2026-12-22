@@ -663,6 +663,16 @@ export { configureOrbio, ORBIO, orbioOptions, orbioSettings, requestOrbio } from
 export { type PersonalExecutor, type PersonalRequest, personalAccount } from "./ai/personal.ts";
 export { personalPrograms, personalProviders, personalQuestionsEnabled } from "./ai/programs.ts";
 export {
+  configureSurplus,
+  requestSurplus,
+  SURPLUS,
+  surplusBudgets,
+  surplusOptions,
+  surplusPrices,
+  surplusSettings,
+  surplusTerms,
+} from "./ai/surplus.ts";
+export {
   APPEARANCE_MODES,
   type Appearance,
   AppearanceInputError,

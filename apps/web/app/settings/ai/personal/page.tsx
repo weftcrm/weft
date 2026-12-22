@@ -7,6 +7,8 @@ import {
   personalPrograms,
   personalProviders,
   personalQuestionsEnabled,
+  SURPLUS,
+  surplusOptions,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
@@ -14,7 +16,6 @@ import { requestTranslator } from "../../../../i18n/request";
 import { isOwner } from "../../../../lib/auth";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool } from "../../../../lib/database";
-import { readPluginMenuView } from "../../../../lib/plugins-menu";
 import { refuseRestricted, requirePerson } from "../../../../lib/visitor";
 import { Room } from "../../../../ui/room";
 import { Submit } from "../../../../ui/submit";
@@ -78,14 +79,14 @@ export default async function PersonalPage({
   const extras = await Promise.all(
     [
       ["Orbio", ORBIO],
-      ["Surplus", "com.weft.surplus"],
+      ["Surplus", SURPLUS],
     ].map(async ([name, id]) => {
       if (id === ORBIO) {
         const active = owner && (await orbioOptions(scope).catch(() => null));
         return { name, href: active ? "/settings/ai#orbio" : null };
       }
-      const view = id ? await readPluginMenuView(scope.actor, id).catch(() => null) : null;
-      return { name, href: view?.publisher === "weft" ? "/plugins/" + view.pluginId : null };
+      const active = owner && (await surplusOptions(scope).catch(() => null));
+      return { name, href: active ? "/settings/ai#surplus" : null };
     }),
   );
   const hasConnectors =
