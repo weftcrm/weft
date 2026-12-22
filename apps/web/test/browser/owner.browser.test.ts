@@ -5189,6 +5189,127 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
   if (!bodyFailed && cleanupError !== undefined) throw cleanupError;
 });
 
+test("lists signed and recovered Meta requests once after reconnecting", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120000);
+  const context = await ownerContext(browser, baseURL, true);
+  const page = await context.newPage();
+  const companyId = process.env.WEFT_COMPANY_ID;
+  if (!companyId) throw new Error("Missing test company");
+  const runtime = createPool(acceptanceDatabase("WEFT_DATABASE_URL", ""));
+  const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL", ""), {
+    role: BUSINESS_ROLE,
+  });
+  const jobs = createPool(acceptanceDatabase("WEFT_JOBS_DATABASE_URL", ""), { role: JOBS_ROLE });
+  try {
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Installa Meta Lead Ads" }).press("Enter");
+    await expectAt(page, /pluginAnswer=installed/);
+    const session = decodeURIComponent((await sessionToken(page)) ?? "").split(".")[0] ?? "";
+    const id = await withCompany(
+      runtime,
+      companyId,
+      async (c) =>
+        (await c.query("select id from weft_auth.users where email=$1", [EMAIL])).rows[0].id,
+    );
+    const actor: PersonActor = { kind: "user", id, credential: { kind: "web", session } };
+    const scope = { companyId, actor, business };
+    const { metaAction, metaTick } = await import("../../../../packages/core/src/meta.ts");
+    const site = await createSite(business, companyId, actor, "Meta example");
+    const sites =
+      (await readTeam(business, companyId, actor)).find((x) => x.id === actor.id)?.siteIds ?? [];
+    await setPersonSites(business, companyId, actor, id, [...sites, site]);
+    await changePlugin(business, companyId, actor, "enable", "com.weft.meta");
+    const config = {
+      page: "100",
+      form: "101",
+      account: "102",
+      label: "Example",
+      site,
+      agent: "",
+      token: "synthetic",
+      mapping: '{"full_name":"name"}',
+    };
+    await metaAction(scope, "app", { secret: "sample", verify: "challenge" });
+    await metaAction(scope, "save", config);
+    const body = JSON.stringify({
+      object: "page",
+      entry: [
+        {
+          id: "100",
+          changes: [
+            { field: "leadgen", value: { page_id: "100", form_id: "101", leadgen_id: "103" } },
+          ],
+        },
+      ],
+    });
+    const response = await context.request.post("/api/connectors/meta", {
+      data: body,
+      headers: {
+        "x-hub-signature-256":
+          "sha256=" + createHmac("sha256", "sample").update(body).digest("hex"),
+      },
+    });
+    expect(response.status()).toBe(200);
+    expect(await response.text()).toBe("");
+    const send: typeof fetch = async (input) => {
+      const key = new URL(String(input)).pathname.split("/").pop();
+      return Response.json(
+        key === "leads"
+          ? { data: [{ id: "103" }, { id: "104" }] }
+          : {
+              id: key,
+              form_id: "101",
+              created_time: "2026-01-01",
+              field_data: [
+                {
+                  name: "full_name",
+                  values: [key === "103" ? "Sample Arrival" : "Sample Recovery"],
+                },
+              ],
+            },
+      );
+    };
+    for (let i = 0; i < 4; i++) await metaTick(jobs, companyId, send);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/settings");
+    await context.setOffline(true);
+    await expect(page.locator("#meta")).toContainText("Sample Arrival");
+    await context.setOffline(false);
+    const queued = page.locator('#meta [id^="queue-"]').filter({ hasText: "Sample Arrival" });
+    await queued.getByRole("link", { name: "Sample Arrival" }).tap();
+    await page.getByRole("link", { name: "Da assegnare", exact: true }).tap();
+    await queued
+      .getByRole("button", { name: /^Assegna a / })
+      .first()
+      .tap();
+    await expect(queued).toHaveCount(0);
+    await page.getByRole("button", { name: "Recupera ora", exact: true }).tap();
+    await expectAt(page, /meta=done/);
+    await metaTick(jobs, companyId, send);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const language = page.getByRole("region", { name: "Lingua", exact: true });
+    await language.getByLabel("Lingua dell'interfaccia").selectOption("en");
+    await language.getByRole("button", { name: "Salva", exact: true }).press("Enter");
+    await expect(page.locator("html")).toHaveAttribute("lang", "en");
+    await expect(page.locator("#meta").getByRole("button", { name: "Recover now" })).toBeVisible();
+    const english = page.getByRole("region", { name: "Language", exact: true });
+    await english.getByLabel("Interface language").selectOption("it");
+    await english.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page.locator("html")).toHaveAttribute("lang", "it");
+    await page.goto("/contacts?q=Sample");
+    for (const name of ["Sample Arrival", "Sample Recovery"])
+      await expect(page.getByRole("link", { name, exact: true })).toHaveCount(1);
+    await metaAction(scope, "remove", config);
+    await changePlugin(business, companyId, actor, "disable", "com.weft.meta");
+    await setPersonSites(business, companyId, actor, id, sites);
+  } finally {
+    await Promise.all([context.close(), runtime.end(), business.end(), jobs.end()]);
+  }
+});
+
 test("reconnects a personal calendar and displays an external move once", async ({
   browser,
   baseURL,

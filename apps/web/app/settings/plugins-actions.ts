@@ -106,6 +106,8 @@ export async function submitPluginAction(form: FormData): Promise<void> {
         answer = (
           await installOfficialPlugin(business, companyId, person, "com.weft.google-calendar")
         ).answer;
+      } else if (action === "meta") {
+        answer = (await installOfficialPlugin(business, companyId, person, "com.weft.meta")).answer;
       } else if (action === "email") {
         answer = (await installOfficialPlugin(business, companyId, person, "com.weft.email"))
           .answer;

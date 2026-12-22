@@ -543,6 +543,7 @@ describe("auth acceptance gate on the web", () => {
       "/api/calendar/callback",
       "/api/connectors",
       "/api/connectors/mail",
+      "/api/connectors/meta",
       "/appearance",
       "/consent",
       "/consent/file",

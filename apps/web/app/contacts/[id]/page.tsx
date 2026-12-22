@@ -31,6 +31,7 @@ import {
   consentOptions,
   contactRelationCursor,
   contactRelationSearch,
+  metaQueued,
   personRights,
 } from "@weft/core";
 import type { Metadata } from "next";
@@ -805,6 +806,10 @@ export default async function ContactPage({
   const done = errorKey(CONTACT_DONE, query.done);
   const back = neighbours?.back ?? CONTACTS_PATH;
   const now = new Date();
+  const queued =
+    pool &&
+    companyId &&
+    (await metaQueued({ business: pool, companyId, actor: person }, contact.id));
   const rights =
     contact.kind === "person" &&
     contact.assigneeId === person.id &&
@@ -822,6 +827,11 @@ export default async function ContactPage({
       name: t("contacts.overview"),
       content: (
         <>
+          {queued && (
+            <a className="button" href={"/settings#queue-" + contact.id}>
+              {locale === "it" ? "Da assegnare" : "Awaiting assignment"}
+            </a>
+          )}
           {done === "created" ? (
             <p className="form__notice record-notice" role="status">
               {t("contacts.done.created")}

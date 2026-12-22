@@ -11,6 +11,7 @@ export const coreStores = [
   "contact",
   "channels",
   "mailOppositions",
+  "metaRequests",
   "custom",
   "notes",
   "activities",
