@@ -49,6 +49,7 @@ import {
   runContactIndexBuild,
   withIndexDdlLock,
 } from "./index-build-worker.ts";
+import { sweepMail } from "./mail/sweep.ts";
 import { sweepNotifications } from "./notifications.ts";
 import { sweepPlugins } from "./plugins.ts";
 
@@ -359,6 +360,7 @@ export async function runOnce(
   // A no-op until migration 0028 grants it.
   await sweepAssistants(pool, companyId);
   await checkAiBudget(pool, companyId);
+  await sweepMail(pool, companyId);
   await sweepNotifications(pool, companyId);
   await sweepPlugins(pool, companyId);
   if (!options.stopAfterClaim) {

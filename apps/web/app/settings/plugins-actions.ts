@@ -96,6 +96,9 @@ export async function submitPluginAction(form: FormData): Promise<void> {
       } else if (action === "conversations") {
         answer = (await installOfficialPlugin(business, companyId, person, CONVERSATIONS_ID))
           .answer;
+      } else if (action === "email") {
+        answer = (await installOfficialPlugin(business, companyId, person, "com.weft.email"))
+          .answer;
       } else if (action === "saluti") {
         answer = (await installOfficialPlugin(business, companyId, person, SALUTI.id)).answer;
       } else if (action === "vendite") {

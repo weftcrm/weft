@@ -25,10 +25,13 @@ import {
   validateSequenceInput,
   validateTemplateInput,
 } from "@weft/plugin-conversations";
+import { parseAttachment } from "@weft/plugin-email/inbound";
+import type { Transport } from "@weft/plugin-email/send";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
+import { dispatchReply } from "./conversation-mail.ts";
 import { performAction } from "./core-actions.ts";
 
 export {
@@ -63,6 +66,8 @@ export interface ConversationMessageRow {
   readonly body: string;
   readonly attachmentFileId: string | null;
   readonly attachments: readonly { readonly id: string; readonly displayName: string }[];
+  readonly skipped?: readonly number[];
+  readonly mailAttachment?: { name: string; data: string };
   readonly origin: string;
   readonly label: string;
   readonly restricted: boolean;
@@ -77,6 +82,7 @@ export interface CrossSiteDuplicateNotice {
 }
 
 export interface ConversationThreadDetail {
+  readonly verified?: boolean;
   readonly id: string;
   readonly channelKind: ChannelKind;
   readonly lineKey: string;
@@ -302,6 +308,8 @@ export async function sendConversationReply(
     readonly clientKey: string;
     readonly body: string;
     readonly attachmentFileId?: string;
+    readonly mailAttachment?: { name: string; data: string };
+    readonly transport?: Transport;
   },
 ): Promise<SendMessageResult> {
   const threadId = optionalUuid(input.threadId, "threadId");
@@ -309,7 +317,8 @@ export async function sendConversationReply(
   const clientKey = validateClientKey(input.clientKey);
   const body = input.body.trim();
   if (body.length === 0 || body.length > 10_000) throw new RangeError("Invalid reply body");
-  return performAction<SendMessageResult>(pool, {
+  const attachment = input.mailAttachment ? parseAttachment(input.mailAttachment) : undefined;
+  const result = await performAction<SendMessageResult>(pool, {
     companyId: company,
     actor,
     via: "web",
@@ -317,6 +326,14 @@ export async function sendConversationReply(
     target: { kind: "user", id: actor.id },
     input: [threadId, clientKey, body, optionalUuid(input.attachmentFileId, "attachmentFileId")],
   });
+  if (result.deduplicated || result.deliveryStatus !== "queued") return result;
+  const status = await dispatchReply(
+    { business: pool, companyId: company, actor },
+    result.messageId,
+    attachment,
+    input.transport,
+  );
+  return status ? { ...result, deliveryStatus: status } : result;
 }
 
 export async function listConversationAlerts(

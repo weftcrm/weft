@@ -1,0 +1,31 @@
+{
+  "format": 2,
+  "id": "com.weft.email",
+  "version": "0.1.0",
+  "publisher": "weft",
+  "engines": {
+    "weft": ">=0.1.0 <1.0.0"
+  },
+  "requiresCapabilities": {
+    "conversations.channel": "1"
+  },
+  "providesCapabilities": {},
+  "data": {
+    "grants": [],
+    "export": false,
+    "search": []
+  },
+  "actions": [],
+  "ui": [],
+  "connectors": [
+    {
+      "id": "conversation_mail",
+      "inbound": ["receive"],
+      "secretRef": "mail_token",
+      "baseUrl": "configured-at-install",
+      "paths": ["/messages"],
+      "methods": ["POST"],
+      "maxBodyKb": 64
+    }
+  ]
+}

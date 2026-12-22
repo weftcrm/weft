@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomBytes } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
+import { GET as overflow } from "../app/api/connectors/mail/route";
 import { POST } from "../app/api/connectors/route";
 
 const receive = vi.hoisted(() => vi.fn());
@@ -33,6 +34,25 @@ it("checks the webhook edge before reading and logs no request data on failure",
   receive.mockRejectedValueOnce(new Error("fixture-body fixture-signature"));
   const response = await POST(request);
   expect(response.status).toBe(503);
+  expect(response.headers.get("retry-after")).toBe("5");
   expect(await response.text()).toBe("");
   expect(log.mock.calls).toEqual([["weft: connectors.unavailable name=Error"]]);
+});
+
+it("returns retry guidance on saturation and counts only marked edge refusals", async () => {
+  const edge = randomBytes(32).toString("hex");
+  vi.stubEnv("WEFT_EDGE_SECRET", edge);
+  const url = "https://example.test/api/connectors/mail";
+  const headers = { "x-weft-edge-secret": edge };
+  receive.mockResolvedValueOnce(503);
+  const retry = await POST(new Request(url, { headers, method: "POST" }));
+  expect(retry.status).toBe(503);
+  expect(retry.headers.get("retry-after")).toBe("5");
+  expect((await overflow(new Request(url, { headers }))).status).toBe(405);
+  receive.mockResolvedValueOnce(413);
+  expect(
+    (await overflow(new Request(url, { headers: { ...headers, "x-weft-mail-overflow": "1" } })))
+      .status,
+  ).toBe(413);
+  expect(receive).toHaveBeenCalledTimes(2);
 });
