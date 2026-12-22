@@ -8846,19 +8846,43 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
         }),
       );
       expect(yes).toEqual(no);
-      const drawing = target.locator("#drawing");
-      await expect(drawing.locator("path")).toHaveCount(17);
-      const width = target.viewportSize()?.width;
-      expect(await drawing.getAttribute("viewBox")).toBe(
-        width === 390 ? "0 0 700 350" : "0 0 1000 293",
-      );
-      for (const path of await drawing.locator("path").all()) {
-        const box = await path.boundingBox();
-        if (!box || !width) throw Error("missing line");
-        expect(box.x).toBeLessThanOrEqual(0);
-        expect(box.x + box.width).toBeGreaterThanOrEqual(width);
-      }
       await expectAccessible(target, "consent");
+    }
+    async function checkCrop(target: Page, narrow: boolean) {
+      const drawing = target.locator("#drawing");
+      await expect(drawing).toHaveAttribute("viewBox", narrow ? "0 0 700 350" : "0 0 1000 293");
+      await expect(drawing.locator("path")).toHaveCount(17);
+      // A stretched path can still touch both edges. Measure the actual transform
+      // against the uniform scale needed to cover the strip, including after rotation.
+      const lines = await drawing.locator("path").evaluateAll((paths) =>
+        paths.map((node) => {
+          const path = node as SVGPathElement;
+          const svg = path.ownerSVGElement;
+          const matrix = path.getScreenCTM();
+          if (!svg || !matrix) throw Error("missing artwork");
+          const strip = svg.getBoundingClientRect();
+          const view = svg.viewBox.baseVal;
+          const scale = Math.max(strip.width / view.width, strip.height / view.height);
+          const box = path.getBoundingClientRect();
+          return {
+            x: matrix.a,
+            y: matrix.d,
+            scale,
+            left: box.left,
+            right: box.right - window.innerWidth,
+            centerX: matrix.e + (matrix.a * view.width) / 2 - strip.left - strip.width / 2,
+            centerY: matrix.f + (matrix.d * view.height) / 2 - strip.top - strip.height / 2,
+          };
+        }),
+      );
+      for (const line of lines) {
+        expect(line.x).toBeCloseTo(line.scale, 4);
+        expect(line.y).toBeCloseTo(line.scale, 4);
+        expect(line.centerX).toBeCloseTo(0, 1);
+        expect(line.centerY).toBeCloseTo(0, 1);
+        expect(line.left).toBeLessThanOrEqual(0.01);
+        expect(line.right).toBeGreaterThanOrEqual(-0.01);
+      }
     }
     await controls();
     await page.getByRole("button", { name: "Mostra QR" }).click();
@@ -8868,6 +8892,17 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     expect(response?.headers()["content-security-policy"]).toContain("frame-ancestors 'none'");
     expect(response?.headers()["referrer-policy"]).toBe("no-referrer");
     await screen(mobile);
+    for (const [width, height, narrow] of [
+      [844, 390, false],
+      [820, 1180, true],
+      [768, 1024, false],
+      [1366, 1024, false],
+      [1920, 1080, false],
+      [390, 844, true],
+    ] as const) {
+      await mobile.setViewportSize({ width, height });
+      await checkCrop(mobile, narrow);
+    }
     await mobile.locator("html").evaluate((root) => {
       root.style.fontSize = "200%";
     });
@@ -8903,6 +8938,7 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     await page.getByRole("button", { name: "Mostra sul tablet e disconnettimi" }).click();
     expect((await (await handoff).allHeaders())["clear-site-data"]).toContain("cache");
     await screen(page);
+    await checkCrop(page, false);
     await page.getByRole("button", { name: "Sì", exact: true }).press("Enter");
     await expect(page.getByText("Grazie, restituisci il tablet")).toBeVisible();
     await expect(page.getByRole("button", { name: "Rivedi la scelta" })).toHaveCount(0);

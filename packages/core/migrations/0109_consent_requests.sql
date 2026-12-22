@@ -259,13 +259,28 @@ end $$;
 revoke all on function weft.sweep_plugins() from public;
 grant execute on function weft.sweep_plugins() to weft_jobs;
 
+-- Only a shared, operator-visible given name is eligible for a family page.
+-- Never infer a compound name from the rest of the contact's display name.
+create function weft.consent_given_name(viewer uuid,c weft.contacts) returns text
+language sql stable set search_path='' as $$
+  select coalesce((
+    select btrim(v.data#>>'{}') from weft.contact_custom_values v
+    join weft.contact_custom_fields f on f.company_id=v.company_id and f.id=v.field_id
+    where v.company_id=c.company_id and v.contact_id=c.id and f.key='given_name'
+      and f.grant_field='custom_fields' and f.grant_field=any(weft.contact_custom_mask(viewer,c.id))
+      and jsonb_typeof(v.data)='string' and length(btrim(v.data#>>'{}')) between 1 and 200
+      and (v.data#>>'{}') !~ '[[:cntrl:]]'
+  ),substring(c.name from '[^[:space:]]+'))
+$$;
+revoke all on function weft.consent_given_name(uuid,weft.contacts) from public;
+
 -- Lock in installation, contact, capability order for issue, revoke and use.
 create function weft.consent_issue(p_subject uuid,p_plugin uuid,p_purpose text,p_channel text,p_role text,
   p_responder uuid,p_birth date,p_hash bytea,p_review boolean) returns uuid
 language plpgsql security definer set search_path='' as $$
 declare tenant uuid:=weft.require_company(); viewer uuid:=weft.require_web_credential();
   p weft.plugins; c weft.contacts; revision uuid; majority date; previous text;
-  ticket uuid:=gen_random_uuid();
+  ticket uuid:=gen_random_uuid(); given text;
   today date:=weft.tax_company_date(statement_timestamp());
 begin
   perform weft.lock_team(weft.require_company());
@@ -298,11 +313,15 @@ begin
         and r.type='family' and a.merged_into is null and a.erased_at is null and weft.company_contact_allowed(viewer,a,true,false) for share;
     if not found then return null; end if;
   end if;
+  if p_role in ('parent','soleParent') and p_channel<>'message' then
+    given:=weft.consent_given_name(viewer,c);
+    if given is null then return null; end if;
+  end if;
   delete from weft.consent_requests where company_id=tenant and plugin=p_plugin and subject=p_subject and purpose=p_purpose;
   insert into weft.consent_requests(id,company_id,plugin,purpose,subject,token_hash,operator,site,responder,
     role,relation_revision,majority,channel,card_hash,previous,expires_at)
   values(ticket,tenant,p.id,p_purpose,c.id,case when p_channel='message' then sha256(convert_to(ticket::text,'UTF8')) else p_hash end,viewer,c.site_id,p_responder,p_role,revision,majority,p_channel,
-    sha256(convert_to(p.manifest::text,'UTF8')),previous,
+    sha256(convert_to(p.manifest::text||coalesce(given,''),'UTF8')),previous,
     clock_timestamp()+case when p_channel='tablet' then interval '10 minutes' else interval '24 hours' end);
   return ticket;
 end $$;
@@ -312,20 +331,24 @@ grant execute on function weft.consent_issue(uuid,uuid,text,text,text,uuid,date,
 create function weft.consent_answer(p_hash bytea,p_answer boolean,p_message text,p_next bytea) returns jsonb
 language plpgsql security definer set search_path='' as $$
 declare tenant uuid:=weft.require_company(); r weft.consent_requests; p weft.plugins;
-  e jsonb; f jsonb; q jsonb; copy jsonb; instant timestamptz;
+  e jsonb; f jsonb; q jsonb; copy jsonb; instant timestamptz; given text;
   proof_id uuid:=gen_random_uuid(); state_id uuid:=gen_random_uuid(); file bytea; state_value jsonb;
 begin
   perform weft.lock_team(weft.require_company());
   perform weft.expire_consent();
   select * into r from weft.consent_requests where company_id=tenant and token_hash=p_hash;
   if not found then return null; end if;
-  select * into p from weft.plugins where company_id=tenant and id=r.plugin and state='enabled'
-    and sha256(convert_to(manifest::text,'UTF8'))=r.card_hash for share;
+  select * into p from weft.plugins where company_id=tenant and id=r.plugin and state='enabled' for share;
   if not found then return null; end if;
-  perform from weft.contacts c join weft_auth.users u on u.id=r.operator and u.deactivated_at is null
+  select case when r.role in ('parent','soleParent') and r.channel<>'message'
+    then weft.consent_given_name(r.operator,c) end into given
+    from weft.contacts c join weft_auth.users u on u.id=r.operator and u.deactivated_at is null
     where c.company_id=tenant and c.id=r.subject and c.site_id=r.site and c.merged_into is null and c.erased_at is null
       and weft.company_contact_allowed(r.operator,c,true,true) for update of c;
-  if not found then return null; end if;
+  -- A changed name or lost field access must never change the text under a live ticket.
+  if not found or sha256(convert_to(p.manifest::text||coalesce(given,''),'UTF8'))<>r.card_hash then
+    return null;
+  end if;
   if r.role='guardian' and not weft.consent_manager(r.operator)
     then return null; end if;
   if r.role<>'self' then
@@ -346,9 +369,8 @@ begin
   q:=p.manifest->'data'->'consentRequests'->r.purpose;
   copy:=case when r.role='self' and r.previous in ('renew','declared')
     then coalesce(q->r.previous,q->r.role) else q->r.role end;
-  if r.role in ('parent','soleParent') and r.channel<>'message' then
-    copy:=jsonb_set(copy,'{question}',to_jsonb((select substring(c.name from '[^[:space:]]+')||' · '||
-      (copy->>'question') from weft.contacts c where c.company_id=tenant and c.id=r.subject)));
+  if given is not null then
+    copy:=jsonb_set(copy,'{question}',to_jsonb(given||' · '||(copy->>'question')));
   end if;
   if p_answer is null then
     return jsonb_build_object('text',copy,'version',q->'version','theme',weft.company_theme_values(tenant),'illustration',q->'illustration',

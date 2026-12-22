@@ -88,9 +88,11 @@ import {
   projectPluginContact,
   projectPluginEvent,
   projectPluginEventForDispatch,
+  publishContactFields,
   RUNTIME_ROLE,
   readAfterSales,
   readContact,
+  readContactCustomFields,
   readConversationThread,
   readPayments,
   readPluginRecord,
@@ -103,6 +105,7 @@ import {
   revokeAsset,
   searchAuditActor,
   setAssetImportLimit,
+  setContactCustomValue,
   setPersonRoles,
   setPersonSites,
   sweepPlugins,
@@ -7228,6 +7231,7 @@ it("records one consent answer and rejects stale links and declarations as evide
     { version: "" },
     { self: { ...copy.self, question: "<script>" } },
     { parent: null },
+    { soleParent: undefined },
   ]) {
     const bad = structuredClone(card);
     Object.assign(bad.data.consentRequests.suggestions, invalid);
@@ -7269,6 +7273,10 @@ it("records one consent answer and rejects stale links and declarations as evide
       [updated, plugin],
     );
   };
+  // Direct database updates must enforce the same requirement as the schema.
+  await expect(changeCard("incomplete", { soleParent: undefined })).rejects.toThrow(
+    "invalid consent request",
+  );
   const replaced = await token();
   await changeCard("2", { self: { ...copy.self, question: "Different?" } });
   expect(await read(replaced)).toBeNull();
@@ -7462,7 +7470,11 @@ it("records one consent answer and rejects stale links and declarations as evide
     name: "Alex Private",
     siteId,
   });
-  const minor = (role: "parent" | "soleParent" | "guardian" = "parent", actor = owner) =>
+  const minor = (
+    role: "parent" | "soleParent" | "guardian" = "parent",
+    actor = owner,
+    review = false,
+  ) =>
     issueConsent(business, company, actor, {
       ...target,
       subject: child,
@@ -7470,7 +7482,7 @@ it("records one consent answer and rejects stale links and declarations as evide
       birth: new Date().getFullYear() - 10 + "-02-01",
       channel: "qr",
       responder: subject,
-      review: false,
+      review,
     });
   expect(await minor()).toBeNull();
   await admin.query(
@@ -7482,8 +7494,44 @@ it("records one consent answer and rejects stale links and declarations as evide
     ...copy.soleParent,
     question: "Alex · " + copy.soleParent.question,
   });
+  // A surname change invalidates an issued link even when the displayed word stays the same.
+  await admin.query("update weft.contacts set name='Alex Example' where id=$1", [child]);
+  expect(await read(sole)).toBeNull();
+  await publishContactFields(
+    business,
+    company,
+    owner,
+    JSON.stringify({
+      $schema: "https://json-schema.org/draft/2020-12/schema",
+      type: "object",
+      properties: { given_name: { type: "string" } },
+      additionalProperties: false,
+    }),
+    "team",
+  );
+  const field = (await readContactCustomFields(business, company, owner, child))?.fields.find(
+    (f) => f.key === "given_name",
+  );
+  if (!field) throw Error("missing given name");
+  const setGiven = (name: string | null) =>
+    setContactCustomValue(
+      business,
+      company,
+      owner,
+      child,
+      field.id,
+      field.access,
+      name && JSON.stringify(name),
+    );
+  await setGiven("Maria Chiara");
+  const compound = (await minor("soleParent"))?.token ?? "";
+  expect((await read(compound))?.text.question).toBe("Maria Chiara · " + copy.soleParent.question);
   const guardian = (await minor("guardian"))?.token ?? "";
   expect((await read(guardian))?.text).toEqual(copy.guardian);
+  const edited = (await minor())?.token ?? "";
+  expect((await read(edited))?.text.question).toBe("Maria Chiara · " + copy.parent.question);
+  await setGiven(null);
+  expect(await answer(edited, "yes")).toBeNull();
   await changeCard("3", { guardian: undefined });
   expect(await minor("guardian")).toBeNull();
   await changeCard("1", {});
@@ -7517,6 +7565,7 @@ it("records one consent answer and rejects stale links and declarations as evide
     child,
   ]);
   expect(await answer(parent, "yes")).toBeNull();
+  await setGiven("Maria Chiara");
   const parentTicket = (await minor())?.token ?? "";
   const parentReview = (await answer(parentTicket, "yes"))?.review ?? "";
   expect(await issue(true, "link", child)).toBeNull();
@@ -7525,12 +7574,53 @@ it("records one consent answer and rejects stale links and declarations as evide
   const [minorProof] = await receipts(child);
   expect(await valid(minorProof, child)).toBe(true);
   expect(JSON.parse(minorProof.body.toString()).text.question).toBe(
-    "Alex · " + copy.parent.question,
+    "Maria Chiara · " + copy.parent.question,
   );
   await assign(subject, sales.id);
   expect(await consentFile(business, company, sales, minorProof.id)).toEqual(minorProof.body);
   expect(await valid(minorProof, subject)).toBe(false);
+  const linkForSales = async () =>
+    (await admin.query("select weft.company_link($1,$2,false) as id", [sales.id, minorProof.proof]))
+      .rows[0].id;
+  expect(await linkForSales()).toBe(subject);
+  await setPersonSites(business, company, owner, sales.id, [siteId]);
+  expect(await linkForSales()).toBeNull();
+  expect(await consentFile(business, company, sales, minorProof.id)).toBeNull();
+  // Even an otherwise valid path through the child cannot bypass the responder's site.
+  await assign(child, sales.id);
+  expect(await linkForSales()).toBeNull();
+  expect(await consentFile(business, company, sales, minorProof.id)).toBeNull();
+  await setPersonSites(business, company, owner, sales.id, [siteId, second]);
+  expect(await linkForSales()).toBe(child);
+  await assign(child, owner.id);
   await assign(subject, owner.id);
+
+  // A shared receipt requires review. Resolve cannot bypass that hold. Roll back
+  // each isolated request to show that only the hold blocked this valid proof.
+  const active = (await minor("parent", owner, true))?.token ?? "";
+  expect(await read(active)).not.toBeNull();
+  for (const person of [subject, child]) {
+    expect(await valid(minorProof, child)).toBe(true);
+    await admin.query("begin");
+    try {
+      await admin.query("select weft.prove_session($1)", [owner.credential.session]);
+      const request = async (op: string) =>
+        (await admin.query("select weft.person_request($1,$2) result", [person, op])).rows[0]
+          .result;
+      expect(await request("erase")).toMatchObject({ review: true });
+      expect(await valid(minorProof, child)).toBe(false);
+      expect(await receipts(child)).toHaveLength(1);
+      expect(await request("resolve")).toMatchObject({ review: true });
+      expect(await valid(minorProof, child)).toBe(false);
+      expect(
+        (await admin.query("select from weft.consent_requests where subject=$1", [child])).rowCount,
+      ).toBe(0);
+    } finally {
+      await admin.query("rollback");
+    }
+    expect(await valid(minorProof, child)).toBe(true);
+    expect(await read(active)).not.toBeNull();
+  }
   await admin.query("update weft.consent_receipts set majority=current_date where subject=$1", [
     child,
   ]);
@@ -7589,6 +7679,15 @@ it("records one consent answer and rejects stale links and declarations as evide
   const flag = (target = display, purpose = "suggestions") =>
     internalDeclaration(business, target, contextToken, purpose);
   expect(await flag()).toBe(true);
+  const caller = { ...display, pluginId: "com.example.courses-caller" };
+  expect(
+    await installPlugin(business, company, owner, JSON.stringify({ ...card, id: caller.pluginId })),
+  ).toEqual({ answer: "installed" });
+  const delegated = await needToken(display, {
+    pluginId: caller.pluginId,
+    token: await needToken(caller),
+  });
+  expect(await internalDeclaration(business, display, delegated, "suggestions")).toBeNull();
   expect(await flag(display, "other")).toBeNull();
   expect(await flag({ ...display, targetId: subject })).toBeNull();
   expect(

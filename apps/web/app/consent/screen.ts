@@ -20,7 +20,7 @@ const styles = `
 * {box-sizing:border-box}
 body {margin:0; color:${ink}; background:${color("bg/surface", "light", WORKSPACE)}; font: 1.125rem/1.5 ${FONT_STACKS[DEFAULT_THEME.font]};overflow-wrap:anywhere}
 main,#choice {display:flex;flex-direction:column;min-height:100svh}
-#drawing {display:block;width:100%;height:39svh;background:${color("bg/chrome", "dark", WORKSPACE)};color:${color("accent/text", "dark", WORKSPACE)}}
+#drawing {display:block;overflow:hidden;width:100%;height:39svh;background:${color("bg/chrome", "dark", WORKSPACE)};color:${color("accent/text", "dark", WORKSPACE)}}
 article {flex:1;display:grid;grid-template-columns:1.25fr 1fr;gap:5vw;padding:4.4vw 5vw;align-items:center}
 h1,h2,p {margin:0;white-space:pre-line}
 h1,h2 {font-size:clamp(2rem,3.9vw,4rem);line-height:1.1;letter-spacing:-.035em;font-weight:600;text-wrap:balance}
@@ -42,6 +42,12 @@ button:focus-visible {outline:3px solid ${color("focus/ring", "light", WORKSPACE
  .pair {--gap:.875rem}
  .pair button {min-height:4.75rem}
  h1,h2 {font-size:1.875rem}
+}
+@media (min-width:40rem) and (max-height:30rem) and (orientation:landscape) {
+ article {grid-template-columns:1.25fr 1fr;padding:1rem 5vw;gap:5vw}
+ section {gap:.625rem}
+ h1,h2 {font-size:1.625rem}
+ .pair button {min-height:4rem}
 }
 `;
 
@@ -65,7 +71,8 @@ function finish(text,review,tablet){
  el("review").hidden=!review;
  present("result","confirmation");
 }
-const narrow=matchMedia("(max-width:48rem)");
+// Pick the closer crop for the 25svh phone strip or 39svh tablet strip.
+const narrow=matchMedia("(max-width:48rem) and (max-aspect-ratio:2/3), (width > 48rem) and (orientation:portrait)");
 function draw({illustration,appearance}){
  const svg=el("drawing");
  svg.toggleAttribute("hidden",!illustration);
@@ -125,7 +132,7 @@ export function screen() {
     `<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>La tua scelta · Weft</title><style nonce="${nonce}">${styles}</style></head>
 <body><main>
 <div id="choice" hidden>
-<svg id="drawing" preserveAspectRatio="none" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"></svg>
+<svg id="drawing" preserveAspectRatio="xMidYMid slice" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"></svg>
 <article><section><p id="previous" hidden></p><h1 id="question" tabindex="-1"></h1><p id="explanation"></p></section>
 <section><div class="pair"><button id="yes">Sì</button><button id="no">No</button></div><p id="decline"></p><button id="more">Come usiamo i dati</button></section></article></div>
 <section id="detail" hidden><h2 tabindex="-1" id="title">Come usiamo i dati</h2><p id="detailText"></p><button id="back">Torna alla domanda</button></section>

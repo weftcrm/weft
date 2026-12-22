@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomBytes } from "node:crypto";
 import { afterEach, expect, it, vi } from "vitest";
+import { GET as receipt } from "../app/consent/file/route";
 import { POST as issue } from "../app/consent/issue/route";
 import { GET, POST } from "../app/consent/route";
 
@@ -11,10 +12,12 @@ vi.mock("../lib/auth", () => ({
 }));
 const visitor = vi.hoisted(() => vi.fn());
 vi.mock("../lib/visitor", () => ({ requirePerson: visitor }));
+const proof = vi.hoisted(() => vi.fn());
 const read = vi.hoisted(() => vi.fn());
 vi.mock("@weft/core", async (original) => ({
   ...(await original<typeof import("@weft/core")>()),
   openConsent: read,
+  consentFile: proof,
   issueConsent: () => ({ token: "example" }),
 }));
 vi.mock("../lib/database", () => ({ businessPool: () => ({}) }));
@@ -22,6 +25,7 @@ vi.mock("../lib/company", () => ({ instanceCompanyId: () => "fixture" }));
 afterEach(() => {
   vi.unstubAllEnvs();
   read.mockReset();
+  proof.mockReset();
   visitor.mockReset();
   logout.mockReset();
 });
@@ -155,5 +159,22 @@ it("uses the peer supplied by the local server when there is no edge", async () 
     expect(await post("203.0.113.1")).toBe(404);
   } finally {
     vi.restoreAllMocks();
+  }
+});
+
+it("keeps both proof downloads and denials out of caches and referrers", async () => {
+  const request = new Request(
+    "https://example.test/consent/file?id=00000000-0000-4000-8000-000000000001",
+  );
+  proof.mockResolvedValueOnce(Buffer.from("{}")).mockResolvedValueOnce(null);
+  for (const status of [200, 404]) {
+    const response = await receipt(request);
+    expect(response.status).toBe(status);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(response.headers.get("content-security-policy")).toContain("default-src 'none'");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    if (status === 200) expect(response.headers.get("content-disposition")).toContain("attachment");
+    else expect(await response.text()).toBe("");
   }
 });
