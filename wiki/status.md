@@ -18,6 +18,10 @@ Export and erasure use the existing message handler, including replay after rest
 
 The opt-in queue contract uses `conversation_queues` and `conversation_threads.claimed_by`. Existing mailboxes keep their original recipient rules. Personal data can occur in `conversation_queues`, `wa_lines`, `wa_events`, `wa_numbers`, `wa_oppositions`, conversation channels, threads, messages, alerts, attachment links, private assets, subject links, notifications and audit records. `wa_keys` holds encrypted account credentials.
 
+## SMS service delivery
+
+Apply [0112](../packages/core/migrations/0112_sms.sql) and refresh the Linux barrier report. The optional official plugin (`com.weft.sms`) provides a generic provider contract with one initial EU adapter (`seven.io`, Germany) for timed verification codes and owner-approved fixed service messages, separate from staff sign-in second factor. Credentials and webhook signing secrets are sealed in the vault; verification codes are stored only as server-keyed HMAC-SHA256 digests and never appear in logs, errors, views or history. Run `pnpm --filter @weft/plugin-sms test`, `packages/core/test/db/sms.db.test.ts` on PostgreSQL 18 and 19, and the SMS scenario in `apps/web/test/browser/owner.browser.test.ts` (uses `apps/web/test/browser/sms-transport.mjs` simulated transport only). See [SMS service delivery](../docs/site/content/docs/crm/sms.mdx).
+
 ## Company knowledge
 
 Stop old processes before applying [0111](../packages/core/migrations/0111_knowledge.sql), then refresh the Linux barrier report. [Company knowledge](../docs/site/content/docs/team/knowledge.mdx) explains the separate visitor and staff searches, PDF reader and revision contract. Run the core knowledge unit and database tests and the owner browser suite. Check that removing a source retires its citation with AI off. The bilingual shop fixture requires at least 90% top-three accuracy separately for Italian and English. The sealed browser suite needs poppler-utils and util-linux to exercise PDF correction and explicit publication. The install workflow runs `packages/core/test/knowledge-pdf-linux.ts` in the built image with networking disabled.

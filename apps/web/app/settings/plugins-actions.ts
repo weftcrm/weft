@@ -11,6 +11,7 @@ import {
   installPlugin,
   ORBIO,
   restorePlugin,
+  SMS_ID,
   SURPLUS,
   setPluginRead,
   setPluginWrite,
@@ -112,6 +113,8 @@ export async function submitPluginAction(form: FormData): Promise<void> {
         answer = (
           await installOfficialPlugin(business, companyId, person, "com.weft.whatsapp-business")
         ).answer;
+      } else if (action === "sms") {
+        answer = (await installOfficialPlugin(business, companyId, person, SMS_ID)).answer;
       } else if (action === "email") {
         answer = (await installOfficialPlugin(business, companyId, person, "com.weft.email"))
           .answer;

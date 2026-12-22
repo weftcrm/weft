@@ -9687,3 +9687,104 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     await Promise.all([business.end(), runtime.end(), phone.close(), tablet.close()]);
   }
 });
+
+test("SMS service delivery shows error, uncertain waiting, and manual resend without leaking codes (S90)", async ({
+  browser,
+}) => {
+  test.setTimeout(120000);
+  const companyId = process.env.WEFT_COMPANY_ID;
+  if (!companyId) throw new Error("Missing test company");
+  const origin = "http://127.0.0.1:3197";
+  const smsTransport = new URL("./sms-transport.mjs", import.meta.url);
+  const app = await startApp(
+    3197,
+    {
+      WEFT_BASE_URL: origin,
+      NODE_OPTIONS: "--import=" + smsTransport.href,
+    },
+    { status: 200 },
+    PACKAGE,
+  );
+  const runtime = createPool(acceptanceDatabase("WEFT_DATABASE_URL", ""));
+  const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL", ""), {
+    role: BUSINESS_ROLE,
+  });
+  const context =
+    marcoState !== undefined
+      ? await ownerContext(browser, origin, true)
+      : await browser.newContext({ baseURL: origin, locale: "it-IT" });
+  const page = await context.newPage();
+  try {
+    if (marcoState === undefined) await signInMarco(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto(origin + "/settings");
+    const installSms = page.getByRole("button", { name: /Installa SMS|Install SMS/ });
+    if ((await installSms.count()) > 0) {
+      await installSms.press("Enter");
+      await expectAt(page, /pluginAnswer=installed/);
+    }
+    const session = decodeURIComponent((await sessionToken(page)) ?? "").split(".")[0] ?? "";
+    const id = await withCompany(
+      runtime,
+      companyId,
+      async (c) =>
+        (await c.query("select id from weft_auth.users where email=$1", [EMAIL])).rows[0].id,
+    );
+    const actor: PersonActor = { kind: "user", id, credential: { kind: "web", session } };
+    await changePlugin(business, companyId, actor, "enable", "com.weft.sms");
+
+    await page.goto(origin + "/settings#sms");
+    const sms = page.locator("#sms");
+    await expect(sms).toBeVisible();
+
+    // Configure provider credentials, country allowlist, and spend cap
+    await sms.locator('input[name="apiKey"]').fill("browser-test-api-key-1234");
+    await sms.locator('input[name="webhookSecret"]').fill("browser-test-webhook-secret-5678");
+    await sms.locator('input[name="countries"]').fill("IT,SM");
+    await sms.locator('input[name="dailyCap"]').fill("5.00");
+    await sms.locator('button[name="op"][value="settings"]').click();
+    await expectAt(page, /sms=saved/);
+    // Never echo secrets back in DOM
+    await expect(sms).not.toContainText("browser-test-api-key-1234");
+    await expect(sms).not.toContainText("browser-test-webhook-secret-5678");
+
+    // Approve fixed verification_code template
+    await sms.locator("details").nth(1).locator("summary").click();
+    await sms.locator('input[name="key"]').fill("sign_code");
+    await sms.locator('input[name="body"]').fill("Verification code: {{code}}.");
+    await sms.locator('button[name="op"][value="template"]').click();
+    await expectAt(page, /sms=saved/);
+
+    // 1. Error case (provider rejects phone ending in 0000)
+    await sms.locator('input[name="phone"]').last().fill("+393401230000");
+    await sms.locator('input[name="targetRef"]').fill("quote:browser-err");
+    await sms.locator('button[name="op"][value="send"]').click();
+    await expectAt(page, /sms=error/);
+    await expect(sms.getByRole("alert")).toBeVisible();
+
+    // 2. Waiting / uncertain case (simulated 503 on phone ending in 5555 — no auto-retry)
+    await sms.locator('input[name="phone"]').last().fill("+393401235555");
+    await sms.locator('input[name="targetRef"]').fill("quote:browser-wait");
+    await sms.locator('button[name="op"][value="send"]').click();
+    await expectAt(page, /sms=waiting/);
+    await expect(sms.getByRole("status")).toBeVisible();
+    await expect(sms).toContainText(/Esito incerto|Uncertain/);
+
+    // 3. Explicit manual resend on mobile viewport (390px) succeeds cleanly
+    await page.setViewportSize({ width: 390, height: 844 });
+    await sms.locator('input[name="phone"]').last().fill("+393401234567");
+    await sms.locator('input[name="targetRef"]').fill("quote:browser-resend");
+    await sms.locator('button[name="op"][value="resend"]').click();
+    await expectAt(page, /sms=sent/);
+    await expect(sms).toContainText("quote:browser-resend");
+    await expect(sms).toContainText("••••4567");
+
+    // Clean up: disconnect and disable plugin
+    await sms.locator("details").first().locator("summary").click();
+    await sms.locator('button[name="op"][value="disconnect"]').click();
+    await expectAt(page, /sms=disconnected/);
+    await changePlugin(business, companyId, actor, "disable", "com.weft.sms");
+  } finally {
+    await Promise.all([context.close(), runtime.end(), business.end(), stopApp(app)]);
+  }
+});

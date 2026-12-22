@@ -2687,6 +2687,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0113_record_assistant.sql",
     "packages/core/migrations/0114_internal_history.sql",
     "packages/core/migrations/0115_plugin_flows.sql",
+    "packages/core/migrations/0112_sms.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6687,6 +6688,17 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.schedules": "Job scheduling and operational references",
     "weft.session_proofs": "Staff accounts and authorization only",
     "weft.sites": "Company settings and budgets",
+    "weft.sms_codes":
+      "Keyed HMAC verification code digests only, no plaintext code or contact PII; active codes expired on erasure",
+    "weft.sms_deliveries":
+      "smsDeliveries exports linked delivery metadata without code or message body; contact_id and phone_last4 cleared on erasure while retaining aggregate spend/rate-limit records",
+    "weft.sms_oppositions":
+      "Keyed HMAC channel suppression digest retained after erasure with no plaintext phone or contact link",
+    "weft.sms_settings":
+      "Company SMS settings, sealed provider credentials, country allowlist, rate limits and daily spend cap only",
+    "weft.sms_templates": "Owner-approved fixed SMS service templates only",
+    "weft.sms_webhook_nonces":
+      "Short-lived webhook replay-protection nonces only, no customer data",
     "weft.task_changes": "taskChanges",
     "weft.tax_regime_checks": "Field definitions and catalog configuration",
     "weft.tax_regime_documents": "Field definitions and catalog configuration",

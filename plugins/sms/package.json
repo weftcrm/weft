@@ -1,0 +1,19 @@
+{
+  "name": "@weft/plugin-sms",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    "./send": "./src/send.ts"
+  },
+  "scripts": {
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"send.test.ts::SMS provider contract and seven.io EU adapter (S90) tracks delivery status without leaking verification codes in logs or errors\""
+  },
+  "dependencies": {
+    "@weft/plugin-manifest": "workspace:*"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}
