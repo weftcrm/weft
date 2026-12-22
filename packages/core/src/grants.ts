@@ -854,6 +854,7 @@ export const READ_DEPENDENCIES = {
     "weft.index_builds",
     "weft.mail_oppositions",
     "weft.mailboxes",
+    "weft.meta_forms",
     "weft.meta_requests",
     "weft.notes",
     "weft.notification_preferences",

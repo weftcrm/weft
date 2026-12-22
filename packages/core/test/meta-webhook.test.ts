@@ -1,0 +1,52 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { createHmac } from "node:crypto";
+import { expect, test } from "vitest";
+import {
+  metaChallenge as challenge,
+  maxBytes,
+  receiveMetaWebhook as receive,
+} from "../src/connectors/meta-webhook.ts";
+
+const secret = Buffer.from("synthetic");
+const body = JSON.stringify({ entry: [] });
+function post(payload: string, signed = body) {
+  return new Request("https://example.test", {
+    method: "POST",
+    body: payload,
+    headers: {
+      "x-hub-signature-256": "sha256=" + createHmac("sha256", secret).update(signed).digest("hex"),
+    },
+  });
+}
+test("authenticates exact bytes before parsing batches", async () => {
+  let saves = 0;
+  expect(
+    await receive(post(body + " "), secret, async () => {
+      saves++;
+    }),
+  ).toBe(403);
+  expect(
+    await receive(post(body), secret, async (batch) => {
+      saves++;
+      expect(batch.toString()).toBe(body);
+    }),
+  ).toBe(200);
+  expect(saves).toBe(1);
+  await expect(
+    receive(post(body), secret, async () => {
+      throw Error("rollback");
+    }),
+  ).rejects.toThrow("rollback");
+});
+test("limits the stream and validates the subscription", async () => {
+  expect(
+    await receive(post("x".repeat(maxBytes + 1)), secret, async () => {
+      throw Error();
+    }),
+  ).toBe(413);
+  const url = new URL(
+    "https://example.test?hub.verify_token=synthetic&hub.mode=subscribe&hub.challenge=12",
+  );
+  expect(challenge(url, secret)).toBe("12");
+  expect(challenge(url, Buffer.from("different"))).toBeNull();
+});

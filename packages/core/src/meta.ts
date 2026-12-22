@@ -85,7 +85,17 @@ type View = {
     | null;
 };
 export function metaQueued(scope: VaultScope, contact: string): Promise<boolean | null> {
-  return web(scope, "queued", { contact });
+  return web(scope, "queued", { contact }).catch((error: unknown) => {
+    // The contact page also runs before the optional intake migration during an upgrade.
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      error.code === "42883" &&
+      error.message.includes("weft.meta_web(")
+    )
+      return null;
+    throw error;
+  });
 }
 export function metaView(scope: VaultScope): Promise<View | null> {
   return web(scope, "view", {});

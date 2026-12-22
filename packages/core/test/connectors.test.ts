@@ -147,6 +147,8 @@ it("caps webhook uploads and read time at the edge before proxying to the app", 
     new URL("../../../deploy/test-server/Caddyfile", import.meta.url),
     "utf8",
   ).split("reverse_proxy app:3000")[0];
+  expect(edge).toContain("@metaWebhook path /api/connectors/meta");
+  expect(edge).toMatch(/request_body @metaWebhook\s*\{\s*max_size 4194304\s*\}/);
   expect(edge).toContain("@webhook path /api/connectors");
   expect(edge).toMatch(/timeouts @webhook\s*\{\s*read_timeout 10s\s*\}/);
   expect(edge).toMatch(/request_body @webhook\s*\{\s*max_size 1048576\s*\}/);
@@ -267,4 +269,26 @@ it("requires the extension, media type and file signature to agree", async () =>
     expect(await read(extension === "pdf" ? "png" : "pdf", bytes)).toBeUndefined();
     expect(await read("bin", bytes)).toBeUndefined();
   }
+});
+
+it("receives a three MiB signed Page delivery under the four MiB edge cap", async () => {
+  const { createHmac } = await import("node:crypto");
+  const { receiveMetaWebhook, maxBytes } = await import("../src/connectors/meta-webhook.ts");
+  expect(maxBytes).toBe(4 * 1024 * 1024);
+  const body = Buffer.alloc(3 * 1024 * 1024, 32);
+  const secret = Buffer.from("synthetic");
+  const request = new Request("https://example.test/api/connectors/meta", {
+    method: "POST",
+    body,
+    headers: {
+      "x-hub-signature-256": "sha256=" + createHmac("sha256", secret).update(body).digest("hex"),
+    },
+  });
+  let stored = 0;
+  expect(
+    await receiveMetaWebhook(request, secret, async (raw) => {
+      stored = raw.length;
+    }),
+  ).toBe(200);
+  expect(stored).toBe(body.length);
 });

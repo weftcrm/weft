@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-export const maxBytes = 1048576;
+export const maxBytes = 4194304;
 
 export function verifyMetaSignature(raw: Buffer, header: string | null, secret: Buffer) {
   return (
