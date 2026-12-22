@@ -6,13 +6,27 @@ As of 2026-12-16, the public install pages name the upgrade span through S47. Th
 
 [Migration 0101](../packages/core/migrations/0101_company_record_access.sql) lets a company-scoped plugin type add `access: "owner"`. Active owners use web sessions and the existing owner import flow. The database checks each resource on mixed cards and protects retained rows across upgrades, rollback and reinstall. Refresh the runner report. See [records without subjects](../docs/site/content/docs/developers/plugins.mdx#records-without-subjects).
 
+## Orbio
+
+Apply [0104](../packages/core/migrations/0104_ai_provider_consent.sql) and refresh the Linux barrier report. The optional official plugin uses the owner’s vault key and a separate, versioned provider/model authorization at `/settings/ai`. Its connector accepts catalogue reads only. The server calls the pinned MIT Incognito SDK (0.1.0-alpha.10, SHA-512 in the lockfile) for encrypted inference. There is no account policy change, model fallback, resale or MCP tool. The owner sees the last reported token counts.
+
+Run the Orbio package tests, core AI and migration tests and sealed owner browser suite. The catalogue envelope is unverified live. Keep health requests disabled until a separate live synthetic check validates the catalogue and attestation. See [AI credits](../docs/site/content/docs/team/ai-credits.mdx).
+
+### Orbio dependency audit
+
+The workspace pins `undici@7.30.5` with SHA-512 integrity in the lockfile. This clears all 18 Undici advisories, including six high severity findings. Both `pnpm audit` and `pnpm audit --prod` still report one low severity finding, [GHSA-848j-6mx2-7j84](https://github.com/advisories/GHSA-848j-6mx2-7j84), for `elliptic@6.6.1` via `@phala/dcap-qvl@0.6.5`. No audit exclusions apply.
+
+We accept this single finding temporarily because no patched release is available and the installed verifier uses Elliptic only for public signature verification. In `@phala/dcap-qvl/src/crypto-compat.js`, the browser branch calls `keyFromPublic` and `key.verify`. The Node server uses `crypto.createVerify`. This integration never signs with Elliptic or passes it Weft private keys.
+
+Recheck the call path and advisory before enabling health data, which remains blocked. Remove the exception once a compatible update fixes or removes the dependency, both audits are clean and simulated attestation tests pass. Reassess immediately if the verifier starts using private keys or signing.
+
 ## Archived message attachments
 
 Apply [0099_conversation_attachments](../packages/core/migrations/0099_conversation_attachments.sql) and refresh the Linux barrier report. The [trusted importer](../docs/site/content/docs/self-hosting/historical-import.mdx#conversations) accepts ordered private originals, including messages with only files. Message, files and receipts commit together. The inbox and outstanding download links check the thread, message and each original on every access. Plugin runtime permissions stay unchanged.
 
 ## Personal AI subscriptions
 
-Full web sessions can open `/settings/ai/personal`. The [installation contract](../docs/site/content/docs/team/personal-ai.mdx) uses one isolated executor for Claude Code, Antigravity CLI, Codex and Grok Build. The executor ships unconfigured. The provider registry supplies the commands. The page also points to the connector vault and visible Orbio and Surplus plugin views. Desktop use awaits the shell. Apply [0103](../packages/core/migrations/0103_personal_accounts.sql) for the account cleanup queue. Both worker paths retry failed erasure after one minute. No MCP catalog change is required. Refresh the Linux barrier report because the connector directory now includes `accounts.ts`.
+Full web sessions can open `/settings/ai/personal`. The [installation contract](../docs/site/content/docs/team/personal-ai.mdx) uses one isolated executor for Claude Code, Antigravity CLI, Codex and Grok Build. The executor ships unconfigured. The provider registry supplies the commands. The page also points to the connector vault and the active Orbio panel for owners and the visible Surplus plugin view. Desktop use awaits the shell. Apply [0103](../packages/core/migrations/0103_personal_accounts.sql) for the account cleanup queue. Both worker paths retry failed erasure after one minute. No MCP catalog change is required. Refresh the Linux barrier report because the connector directory now includes `accounts.ts`.
 
 The core unit suite runs synthetic CLI processes. The AI database test checks user isolation, impersonation, expiry and revocation. The sealed owner browser scenario starts a separate app with a loopback fixture to connect, ask a fixed question and disconnect. The default app shows all four providers unavailable. No real login was tested. Grok status and confinement for Grok, Gemini and ChatGPT still require verification.
 

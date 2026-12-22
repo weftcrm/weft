@@ -18,3 +18,13 @@ A final charge replaces the reservation once, in its original month. A missing r
 ## Choose a region
 
 Generic cloud processing defaults to the European Union. To use the United States, select it, enter the provider ID and acknowledge the transfer outside the EU. Use the adapter’s ID (up to 63 lowercase letters, digits, hyphens or underscores, starting with a letter or digit). Weft records the owner, timestamp, provider and acknowledgement. A different US provider needs a new choice. Generic US providers cannot receive health data. If a provider fails, Weft does not switch providers automatically.
+
+## Orbio with your own key
+
+An owner can install **Orbio** in Settings and save its API key in the connector vault. Open **AI credits**, choose **Load private models**, select one provider and model, review the transfer notice and authorize the selection. This is separate from the monthly credit limit. Orbio bills your account directly. The panel shows the token counts supplied for the last response. The adapter supplies no monetary cost. Credit resale is disabled.
+
+The owner can withdraw approval at any time. Weft records the decision, owner, time, key reference, terms version and pair. A replacement key, changed terms or a different pair requires fresh approval. Weft checks the catalogue again before use. If the selected pair disappears, its approval is withdrawn even if it later returns. An unreadable catalogue blocks requests. Disabling the plugin blocks new requests. A request already handed to the transport cannot be recalled.
+
+Every request uses the [Orbio Incognito adapter](https://www.orbio.so/incognito/setup.md) for local encryption, attestation and receipt verification. Weft does not change the account policy, retry in plaintext or select an alternative model. Health data remains disabled pending a live synthetic catalogue and attestation check. Provider authorization never substitutes for the person's health consent.
+
+The catalogue envelope has **not been verified live**. The decoder accepts an array or one array under `data` or `models`. Each entry must supply a supported provider, model ID and positive integer `maxOutput`. Invalid or ambiguous responses are refused. Current tests use simulated transports only.

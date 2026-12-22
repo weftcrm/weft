@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { createIncognitoClient, type PrivateProvider } from "@orbiodotso/incognito";
+import settings from "../views/settings.json" with { type: "json" };
+
+export { settings };
+export const ORBIO = "com.weft.orbio";
+// Only a live synthetic catalogue and attestation check can clear this release gate.
+export function verifiedForHealth(): boolean {
+  return false;
+}
+export const origin = "https://api.orbio.so";
+const baseURL = origin + "/api/v1";
+export interface Pair {
+  provider: PrivateProvider;
+  id: string;
+  maxOutput: number;
+}
+
+function invalid(): never {
+  throw new Error("ai_unavailable");
+}
+export function decodeCatalog(payload: unknown): Pair[] {
+  if (payload === null || typeof payload !== "object") return invalid();
+  const lists = Array.isArray(payload)
+    ? [payload]
+    : ["data", "models"]
+        .filter((k) => Object.hasOwn(payload, k))
+        .map((k) => Reflect.get(payload, k));
+  if (lists.length !== 1 || !Array.isArray(lists[0])) return invalid();
+  const seen = new Set<string>();
+  return lists[0].map((item: unknown) => {
+    if (!item || typeof item !== "object") return invalid();
+    const { provider, id, maxOutput } = item as Pair;
+    if (
+      !["phala", "near", "orbio-private"].includes(provider) ||
+      typeof id !== "string" ||
+      !/^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,255}$/.test(id) ||
+      !Number.isSafeInteger(maxOutput) ||
+      maxOutput < 1 ||
+      seen.has(provider + " " + id)
+    )
+      return invalid();
+    seen.add(provider + " " + id);
+    return { provider, id, maxOutput };
+  });
+}
+
+export async function catalog(apiKey: string, transport = fetch) {
+  try {
+    const response = await transport(baseURL + "/incognito/models", {
+      headers: { Authorization: "Bearer " + apiKey },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!response.ok) return invalid();
+    return decodeCatalog(await response.json());
+  } catch {
+    return invalid();
+  }
+}
+
+// Only the pinned adapter handles evidence, sealing, receipt verification and decryption.
+// Re-authorize after attestation, immediately before releasing the sealed request.
+export async function infer(
+  apiKey: string,
+  pair: Pair,
+  prompt: string,
+  authorize: () => Promise<boolean>,
+  transport = fetch,
+) {
+  try {
+    const client = createIncognitoClient({
+      apiKey,
+      baseURL,
+      fetch: async (url, init) => {
+        if (String(url) === baseURL + "/chat/completions" && !(await authorize())) return invalid();
+        return transport(url, init);
+      },
+    });
+    const result = await client.request({
+      provider: pair.provider,
+      model: pair.id,
+      maxTokens: pair.maxOutput,
+      prompt,
+    });
+    if (
+      result.provider !== pair.provider ||
+      result.model !== pair.id ||
+      result.evidence.provider !== pair.provider ||
+      result.route
+    )
+      return invalid();
+    return { text: result.text, usage: result.usage };
+  } catch {
+    return invalid();
+  }
+}

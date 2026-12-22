@@ -111,6 +111,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0101_company_record_access.sql",
     "packages/core/migrations/0102_conversation_mail.sql",
     "packages/core/migrations/0103_personal_accounts.sql",
+    "packages/core/migrations/0104_ai_provider_consent.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",

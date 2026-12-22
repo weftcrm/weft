@@ -9,6 +9,7 @@ import {
   changePlugin,
   installOfficialPlugin,
   installPlugin,
+  ORBIO,
   restorePlugin,
   setPluginRead,
   setPluginWrite,
@@ -90,6 +91,8 @@ export async function submitPluginAction(form: FormData): Promise<void> {
         );
       } else if (action === "after-sales") {
         answer = (await installOfficialPlugin(business, companyId, person, AFTER_SALES)).answer;
+      } else if (action === "orbio") {
+        answer = (await installOfficialPlugin(business, companyId, person, ORBIO)).answer;
       } else if (action === "active-customers") {
         answer = (await installOfficialPlugin(business, companyId, person, ACTIVE_CUSTOMERS))
           .answer;

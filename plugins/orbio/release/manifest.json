@@ -1,0 +1,28 @@
+{
+  "format": 2,
+  "id": "com.weft.orbio",
+  "version": "0.1.0",
+  "publisher": "weft",
+  "engines": {
+    "weft": ">=0.1.0 <1.0.0"
+  },
+  "requiresCapabilities": {},
+  "providesCapabilities": {},
+  "data": {
+    "grants": [],
+    "export": false,
+    "search": []
+  },
+  "actions": [],
+  "ui": [],
+  "connectors": [
+    {
+      "id": "orbio",
+      "secretRef": "orbio_key",
+      "baseUrl": "https://api.orbio.so",
+      "methods": ["GET"],
+      "paths": ["/api/v1/incognito/models"],
+      "maxBodyKb": 1
+    }
+  ]
+}

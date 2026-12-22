@@ -1,0 +1,29 @@
+{
+  "terms": "incognito-v1",
+  "en": {
+    "notice": "Orbio bills your own key directly, outside the credit limit. Processing may occur outside the EU. Every request uses Incognito. Health data is disabled pending verification.",
+    "load": "Load private models",
+    "accept": "I authorize Orbio to process data outside the EU with this provider and model under the displayed terms.",
+    "save": "Authorize selection",
+    "remove": "Withdraw authorization",
+    "missing": "Add the Orbio key in Settings to choose a model.",
+    "unavailable": "Private models unavailable. Requests are blocked.",
+    "choose": "Choose a provider and model",
+    "off": "No active authorization.",
+    "input": "Last response · input tokens",
+    "output": "Output tokens"
+  },
+  "it": {
+    "notice": "Orbio addebita direttamente sulla tua chiave, fuori dal tetto crediti. I dati possono essere trattati fuori dall’UE. Ogni richiesta usa Incognito. Dati sanitari disattivati in attesa di verifica.",
+    "load": "Carica modelli privati",
+    "accept": "Autorizzo Orbio a trattare dati fuori dall’UE con questo fornitore e modello alle condizioni mostrate.",
+    "save": "Autorizza selezione",
+    "remove": "Revoca autorizzazione",
+    "missing": "Aggiungi la chiave Orbio nelle impostazioni per scegliere un modello.",
+    "unavailable": "Modelli privati non disponibili. Richieste bloccate.",
+    "choose": "Scegli fornitore e modello",
+    "off": "Nessuna autorizzazione attiva.",
+    "input": "Ultima risposta · token in ingresso",
+    "output": "Token in uscita"
+  }
+}
