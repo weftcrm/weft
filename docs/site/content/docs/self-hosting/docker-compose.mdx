@@ -44,6 +44,10 @@ The MCP service uses the app image, runs `node src/main.ts` from `packages/mcp`,
 
 Migration `0065_plugin_assistant_read` adds `grant_generation` on the company. A grant change increments it. Migration `0066_plugin_mcp_tools` lets the assistant login resolve an enabled official Sales card. The two read-only plugin tools stay hidden until the optional launcher below is installed and the signed barrier report checks pass.
 
+## Optional Personal AI executor
+
+Install the optional executor separately in its own Compose project. The `app` and `work` services read `WEFT_AI_EXECUTOR_URL`, `WEFT_AI_EXECUTOR_KEY` and `WEFT_AI_EXECUTOR_TLS` from `weft.env`. All three default to empty. Follow the [installation settings](/docs/self-hosting/install) and deploy both projects together. Use a private HTTPS address reachable from both containers. Their loopback addresses point inside the containers.
+
 ## The first owner
 
 The install code is shown in a terminal only:

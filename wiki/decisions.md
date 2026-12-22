@@ -2,6 +2,14 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## Personal AI executor
+
+The [optional Compose project](../deploy/personal-ai/README.md) runs separately from Weft. Its gateway requires mutual TLS and a bearer key. No container needs the Docker socket. The executor reuses the existing [account schema](../packages/core/migrations/0103_personal_accounts.sql) through Weft and adds no migration.
+
+Each provider has two sign-in containers separate from short operations, so a sign-in lasting up to 15 minutes leaves status and disconnect available. A company can occupy one slot per provider. The default limits across providers are two sign-ins per company and six per installation. Deploy Weft and the executor together because [connect](../packages/core/src/ai/personal.ts) now requires an opaque company HMAC to enforce those limits.
+
+Status saves refreshed credentials with the original activity time so polling cannot prolong retention. Only Claude passes the [registry](../packages/core/src/ai/programs.ts) checks for the fixed probe. Gemini, ChatGPT and Grok can connect, but questions remain disabled until tools can be reliably disabled.
+
 ## Licence split by path
 
 **2026-12-08.** The core and official plugins are AGPL-3.0-only, the three plugin packages are MIT, and `plugins/*/content` is CC0-1.0. [`license-policy.json`](../license-policy.json) sets the licence of every path, independently of package manifests, and must match [NOTICE](../NOTICE).

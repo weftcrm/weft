@@ -2,6 +2,11 @@
 
 Each lesson comes from a gap that review or testing found. The fixes are on `main`, with regression tests.
 
+## Personal AI executor
+
+- **Check the signed-in message.** The public Grok CLI treats bare `whoami` as prompt text. Even signed out, `models` exits zero. The [runner](../deploy/personal-ai/runner.py) requires an explicit “You are logged in with …” line from `models`. The [offline check](../deploy/personal-ai/offline.py) covers the signed-out case.
+- **Parse stdout and bound both streams.** Diagnostics on stderr can invalidate an otherwise valid JSON reply. The fixed probe parses only stdout and counts both streams toward the same 65,536-byte limit.
+
 ## Licence gate
 
 - **Ban what you cannot verify.** Token scanning of stylesheets was bypassed repeatedly (lists of imports, CSS Modules `composes`, comment markers inside strings). The gate now rejects files with known stylesheet extensions in MIT paths.
