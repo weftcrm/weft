@@ -126,7 +126,7 @@ describe("checkManifest", () => {
   it("keeps consent revocable even when the proof is immutable", () => {
     const proof = "shared.proof",
       state = "shared.state";
-    const check = (immutable: boolean) =>
+    const check = (immutable: boolean, ai?: object) =>
       checkManifest(
         card({
           data: {
@@ -144,12 +144,34 @@ describe("checkManifest", () => {
             consentEvidence: {
               proof,
               state,
-              purposes: ["archive"],
+              purposes: ["archive", "medical", "sharing"],
+              ...(ai ? { ai } : {}),
               fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn" },
             },
           },
         }),
       );
+    const describe = (fields: object[]) => ({ describe: { instruction: "Describe.", fields } });
+    const field = { name: "side", values: ["left", "right"] };
+    const ai = { health: "medical", providers: { surplus: "sharing" }, actions: describe([field]) };
+    expect(check(false, ai).ok).toBe(true);
+    for (const providers of [
+      {},
+      { surplus: "medical" },
+      { surplus: "unknown" },
+      { surplus: "sharing", orbio: "sharing" },
+    ])
+      expect(check(false, { ...ai, providers }).ok).toBe(false);
+    for (const fields of [
+      [],
+      [field, field],
+      [{ name: "text" }],
+      [{ name: "phone", unit: "cm" }],
+      [{ ...field, unit: "cm" }],
+      [{ ...field, values: [] }],
+      [{ ...field, values: ["free text"] }],
+    ])
+      expect(check(false, { ...ai, actions: describe(fields) }).ok).toBe(false);
     expect(check(false).ok).toBe(true);
     expect(check(true)).toMatchObject({
       ok: false,

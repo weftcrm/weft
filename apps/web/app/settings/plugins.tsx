@@ -12,6 +12,7 @@ import {
   type PluginInstallation,
   pluginNeedsReleaseRestore,
   pluginToolSettings,
+  SURPLUS,
   salesOptions,
   VENDITE_ID,
 } from "@weft/core";
@@ -183,6 +184,13 @@ export function PluginsSection({
         <form action={submitPluginAction}>
           <button type="submit" className="button" name="operation" value="orbio">
             {t("settings.plugins.orbio.install")}
+          </button>
+        </form>
+      )}
+      {plugins.some((plugin) => plugin.plugin_id === SURPLUS) ? null : (
+        <form action={submitPluginAction}>
+          <button type="submit" className="button" name="operation" value="surplus">
+            {t("settings.plugins.surplus.install")}
           </button>
         </form>
       )}

@@ -435,6 +435,15 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
     sentences.push(lang === "it" ? `Aggiunge ${list}.` : `Adds ${list}.`);
   }
   if (manifest.data.consentEvidence) {
+    const ai = manifest.data.consentEvidence.ai;
+    if (ai) {
+      const names = joinList(Object.keys(ai.providers).map(declared), lang);
+      sentences.push(
+        lang === "it"
+          ? `Dichiara dati sanitari strutturati per ${names} con due consensi separati.`
+          : `Declares structured health data for ${names} with two separate consents.`,
+      );
+    }
     const purposes = joinList(manifest.data.consentEvidence.purposes.map(declared), lang);
     const health = manifest.data.consentEvidence.healthPurposes;
     if (health?.length) {

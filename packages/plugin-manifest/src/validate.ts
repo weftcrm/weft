@@ -142,6 +142,23 @@ export interface PluginManifest {
       >
     >;
     readonly consentEvidence?: {
+      readonly ai?: {
+        readonly health: string;
+        readonly providers: Readonly<Partial<Record<"surplus" | "orbio", string>>>;
+        readonly actions: Readonly<
+          Record<
+            string,
+            {
+              readonly instruction: string;
+              readonly fields: readonly {
+                readonly name: string;
+                readonly unit?: string;
+                readonly values?: readonly string[];
+              }[];
+            }
+          >
+        >;
+      };
       readonly proof: string;
       readonly state: string;
       readonly purposes: readonly string[];
@@ -350,6 +367,28 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
       return { code: "reference", path: "manifest.data.companySchemas" };
   }
   if (evidence) {
+    if (evidence.ai) {
+      const { health, providers, actions } = evidence.ai;
+      const purposes = [health, ...Object.values(providers)];
+      if (
+        purposes.length < 2 ||
+        new Set(purposes).size !== purposes.length ||
+        purposes.some((p) => !evidence.purposes.includes(p)) ||
+        !Object.keys(actions).length ||
+        Object.values(actions).some(
+          ({ fields, instruction }) =>
+            !instruction.trim() ||
+            new Set(fields.map((f) => f.name)).size !== fields.length ||
+            fields.some(
+              (f) =>
+                /(^|_)(id|identifier|name|firstname|lastname|fullname|surname|dob|birth|birthdate|email|address|phone|mobile|contact|nome|cognome|nascita|indirizzo|telefono|recapito)(_|$)/.test(
+                  f.name,
+                ) || (f.unit === undefined) === (f.values === undefined),
+            ),
+        )
+      )
+        return { code: "reference", path: "manifest.data.consentEvidence.ai" };
+    }
     const fields = companySchemas?.[evidence.state]?.publicFields;
     const { purpose, proofRef, revoked, revokedAt } = evidence.fields;
     if (
