@@ -16,6 +16,7 @@ const state = vi.hoisted(() => ({
   } as {
     data?: {
       adds: { companyRecordTypes: string[] };
+      consentRequests?: Record<string, object>;
       companySchemas?: Record<string, { immutable?: boolean; scope?: "company" }>;
       grants?: { resource: string; op: string; fields: string[] }[];
     };
@@ -93,7 +94,12 @@ function client() {
         state.timeouts.push(sql);
         return { rows: [], command: "SET" };
       }
-      if (sql.includes("prove_session")) {
+      if (sql.includes("consent_live"))
+        return {
+          rows: [{ declared: args?.[3] === state.person ? "renew" : "declared" }],
+          command: "SELECT",
+        };
+      if (sql.includes("prove_session") || sql.includes("bind_assistant")) {
         return { rows: [{ person: state.person }], command: "SELECT" };
       }
       if (sql.includes("plugin_runner_records_person")) {
@@ -313,6 +319,39 @@ it("dispatches paged list, read, versioned write, conflict, manifest-gated rever
     ],
     body: { width: 21 },
   };
+  const writes = state.calls.slice(2);
+  state.manifest.data = { adds: { companyRecordTypes: [] }, consentRequests: { archive: {} } };
+  const consent = {
+    id: "status-read",
+    method: "consent.status",
+    params: { purpose: "archive", subject: state.person },
+  };
+  state.calls = [
+    { ...consent, id: "unknown", params: { purpose: "other" } },
+    consent,
+    ...writes,
+    { id: "external", method: "connectors.call", params: delivery },
+  ];
+  const denied = { ok: false, error: { code: "denied" } };
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toMatchObject([
+    denied,
+    { ok: true, result: "renew" },
+    denied,
+    denied,
+    denied,
+  ]);
+  state.replies = [];
+  state.calls = [consent];
+  expect(
+    await runner.runPluginRecords(
+      { ...target, actor: { ...target.actor, credential: { kind: "assistant", token } } },
+      token,
+    ),
+  ).toBe("complete");
+  expect(state.replies).toMatchObject([denied]);
+  state.replies = [];
+  delete state.manifest.data;
   state.calls = [
     { id: "measurement", method: "connectors.call", params: delivery },
     { id: "status", method: "connectors.status", params: { effect } },

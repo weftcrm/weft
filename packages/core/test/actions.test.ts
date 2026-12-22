@@ -267,6 +267,7 @@ describe("action registry", () => {
       "core.acceptance.changed@1",
       "core.account.unlocked@1",
       "core.account.unlocked@2",
+      "core.asset.declared_read@1",
       "core.asset.downloaded@1",
       "core.asset.import_limit_set@1",
       "core.asset.linked@1",

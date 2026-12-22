@@ -178,10 +178,11 @@ const WEB_PLUGINS = [
   "function weft.calendar_web(op text, data jsonb, secret bytea): EXECUTE",
   "function weft.consent_file(p_receipt uuid): EXECUTE",
   "function weft.consent_internal(p_token bytea, p_plugin text, p_subject uuid, p_purpose text): EXECUTE",
+  "function weft.consent_live(p_token bytea, p_plugin text, p_target uuid, p_subject uuid, p_purpose text): EXECUTE",
   "function weft.consent_options(p_subject uuid): EXECUTE",
   "function weft.consent_issue(p_subject uuid, p_plugin uuid, p_purpose text, p_channel text, p_role text, p_responder uuid, p_birth date, p_hash bytea, p_review boolean): EXECUTE",
   "function weft.consent_answer(p_hash bytea, p_answer boolean, p_message text, p_next bytea): EXECUTE",
-  "function weft.consent_declare(p_subject uuid, p_plugin uuid, p_purpose text, p_reason text, p_session uuid, p_token bytea, p_batch text): EXECUTE",
+  "function weft.consent_declare(p_subject uuid, p_plugin uuid, p_purpose text, p_reason text, p_session uuid, p_token bytea, p_batch text, p_subjects uuid[], p_digest text): EXECUTE",
 
   "function weft.after_sales_queue(p_closed boolean, p_offset integer, p_search text, p_choice_offset integer, p_focus uuid): EXECUTE",
   "function weft.after_sales_day(p_day date): EXECUTE",

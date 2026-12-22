@@ -1,6 +1,14 @@
 // SPDX-License-Identifier: MIT
 
 const messages = {
+  consent_erasure_unavailable: {
+    en: "Automatic erasure on refusal is not available. Remove the promise and disable eraseOnDecline.",
+    it: "La cancellazione automatica al rifiuto non è disponibile. Rimuovi la promessa e disattiva eraseOnDecline.",
+  },
+  consent_name: {
+    en: "Use {givenName} once in a parent or guardian question only.",
+    it: "Usa {givenName} una sola volta nella domanda per genitore, unico genitore o tutore.",
+  },
   connector_asset_type: {
     en: "Choose glb, obj, ply, stl, pdf, png or jpeg and declare only its matching media type.",
     it: "Scegli glb, obj, ply, stl, pdf, png o jpeg e dichiara solo il tipo di contenuto corrispondente.",

@@ -12,7 +12,13 @@ import {
   MAX_RPC_CALLS,
   type PluginClient,
 } from "./client.ts";
-import { PluginRpcError, type RpcRequest, type RpcResponse, type RpcTransport } from "./rpc.ts";
+import {
+  isDisplayRead,
+  PluginRpcError,
+  type RpcRequest,
+  type RpcResponse,
+  type RpcTransport,
+} from "./rpc.ts";
 import { checkedRequest, checkedResponse } from "./wire.ts";
 
 export interface TestHarness {
@@ -33,6 +39,8 @@ function sameToken(left: string, right: string): boolean {
 
 function granted(manifest: PluginManifest, request: RpcRequest): boolean {
   const { params } = request;
+  if (request.method === "consent.status")
+    return Object.hasOwn(manifest.data.consentRequests ?? {}, String(params.purpose));
   if (request.method === "consent.declared")
     return manifest.data.consentRequests?.[String(params.purpose)]?.internalDeclaration === true;
   if (request.method === "connectors.call")
@@ -170,6 +178,7 @@ export function createTestHarness(options?: {
   const token = randomUUID();
   const calls: RpcRequest[] = [];
   const handle = options?.handle;
+  let displayOnly = false;
   const transport: RpcTransport = {
     async send(raw, signal) {
       const request = checkedRequest(raw);
@@ -198,13 +207,15 @@ export function createTestHarness(options?: {
       const permitted = action
         ? emptyList
         : !emptyList && (!checked?.ok || granted(checked.manifest, request));
-      if (!permitted) {
+      if (!permitted || (displayOnly && !isDisplayRead(request.method))) {
         return {
           id,
           ok: false,
           error: { code: "grant", message: "The manifest does not grant this call." },
         };
       }
+      if (request.method === "consent.status" || request.method === "consent.declared")
+        displayOnly = true;
       if (!handle) {
         return {
           id,

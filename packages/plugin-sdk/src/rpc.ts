@@ -12,11 +12,22 @@ export const RPC_METHODS = [
   "connectors.call",
   "connectors.status",
   "consent.declared",
+  "consent.status",
   "numbers.assign",
   "numbers.read",
   "actions.call",
 ] as const;
 export type RpcMethod = (typeof RPC_METHODS)[number];
+
+/** Closed list for the remainder of a web consent display session. */
+export function isDisplayRead(method: RpcMethod): boolean {
+  return (
+    method === "records.list" ||
+    method === "records.read" ||
+    method === "consent.status" ||
+    method === "consent.declared"
+  );
+}
 
 export interface RpcRequest {
   readonly id: string;

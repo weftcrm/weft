@@ -231,6 +231,36 @@ export async function internalDeclaration(
   );
 }
 
+export async function liveConsent(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  purpose: string,
+  bounds?: PluginCallBounds,
+  subject = target.targetId,
+) {
+  const hash = tokenDigest(token);
+  if (
+    !hash ||
+    !validTarget(target) ||
+    target.operation !== PLUGIN_RECORDS ||
+    target.actor.credential.kind !== "web"
+  )
+    return null;
+  return asPluginViewer(
+    pool,
+    target,
+    async (client) =>
+      (
+        await client.query<{ declared: string | null }>(
+          "select weft.consent_live($1,$2,$3,$4,$5) declared",
+          [hash, target.pluginId, target.targetId, subject, purpose],
+        )
+      ).rows[0]?.declared ?? null,
+    bounds,
+  );
+}
+
 /** An explicit projection. An unauthorized field refuses the whole request. */
 export async function projectPluginContact(
   pool: pg.Pool,

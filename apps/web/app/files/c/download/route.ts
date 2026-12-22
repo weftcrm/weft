@@ -5,7 +5,9 @@
 // attachment of a type Weft sniffed, never one the browser sent.
 import {
   attachmentHeaders,
+  consentOptions,
   fileRoot,
+  issueAssetLink,
   openAssetDownload,
   openContactFileDownload,
 } from "@weft/core";
@@ -108,11 +110,19 @@ export async function POST(request: NextRequest): Promise<Response> {
   if (form === undefined) return missing();
   const contact = form.get("contact") ?? "";
   const file = form.get("file") ?? "";
-  const token = form.get("token") ?? "";
+  let token = form.get("token") ?? "";
 
   try {
+    if (contact === "history") {
+      const options = await consentOptions(pool, companyId, actor, form.get("subject") ?? "");
+      if (!options.some((option) => option.originals?.some((original) => original.id === file)))
+        return missing();
+      const link = await issueAssetLink(pool, companyId, actor, file, 300);
+      if (!link) return missing();
+      token = link.split("#")[1] ?? "";
+    }
     const opened =
-      contact === "private"
+      contact === "private" || contact === "history"
         ? await openAssetDownload(pool, companyId, actor, file, token)
         : await openContactFileDownload(pool, companyId, actor, contact, file, token, fileRoot());
     if (opened === undefined) return missing();

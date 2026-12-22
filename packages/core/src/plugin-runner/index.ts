@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { isPluginId } from "@weft/plugin-manifest";
-import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
+import { isDisplayRead, type RpcRequest, type RpcResponse } from "@weft/plugin-sdk";
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import { type RecordPolicy, recordPolicy } from "../authorize.ts";
@@ -11,6 +11,7 @@ import { withCompany } from "../context.ts";
 import {
   internalDeclaration,
   listPluginRecords,
+  liveConsent,
   type PluginContextTarget,
   pluginNumber,
   projectPluginContact,
@@ -376,26 +377,31 @@ async function startPluginRunner(
           const call = request(raw, token);
           if (!(await current(signal))) throw new RunnerError("context_denied");
           const bounds = { signal, statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS };
-          if (call.method === "consent.declared") {
+          if (call.method === "consent.declared" || call.method === "consent.status") {
             const purpose = String(call.params.purpose);
             if (
               target.actor.credential.kind !== "web" ||
-              liveManifest?.data?.consentRequests?.[purpose]?.internalDeclaration !== true
+              !Object.hasOwn(liveManifest?.data?.consentRequests ?? {}, purpose) ||
+              (call.method === "consent.declared" &&
+                liveManifest?.data?.consentRequests?.[purpose]?.internalDeclaration !== true)
             )
               return denied(call);
             displayOnly = true;
-            const declared = await internalDeclaration(
-              pools.business,
-              target,
-              token,
-              purpose,
-              bounds,
-            );
+            const declared =
+              call.method === "consent.status"
+                ? await liveConsent(
+                    pools.business,
+                    target,
+                    token,
+                    purpose,
+                    bounds,
+                    call.params.subject as string | undefined,
+                  )
+                : await internalDeclaration(pools.business, target, token, purpose, bounds);
             if (declared === null || !(await current(signal))) return denied(call);
             return { id: call.id, ok: true, result: declared };
           }
-          if (displayOnly && call.method !== "records.list" && call.method !== "records.read")
-            return denied(call);
+          if (displayOnly && !isDisplayRead(call.method)) return denied(call);
           if (call.method === "records.list") {
             const { resource, fields, limit, cursor } = call.params;
             if (typeof resource !== "string" || !Array.isArray(fields)) {

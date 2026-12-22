@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { createPluginClient } from "./client.ts";
 import { createTestHarness } from "./harness.ts";
-import { PluginRpcError, type RpcTransport } from "./rpc.ts";
+import { isDisplayRead, PluginRpcError, RPC_METHODS, type RpcTransport } from "./rpc.ts";
 
 describe("plugin client", () => {
   it("sends the context token on every call and refuses an action id without a version", async () => {
@@ -671,15 +671,28 @@ describe("paged reads, versioned writes, and call budget", () => {
       yes: "OK",
       no: "No",
     };
+    expect(RPC_METHODS.filter(isDisplayRead)).toEqual([
+      "records.list",
+      "records.read",
+      "consent.declared",
+      "consent.status",
+    ]);
     for (const internalDeclaration of [true, false]) {
       const consentRequests = {
         archive: { version: "1", self: copy, parent: copy, soleParent: copy, internalDeclaration },
       };
       const host = createTestHarness({
         manifest: { ...manifest, data: { ...manifest.data, consentRequests } },
-        handle: () => true,
+        handle: (request) => (request.method === "consent.status" ? "renew" : true),
       });
       await host.run(async (client) => {
+        expect(await client.consentStatus("archive")).toBe("renew");
+        expect(await client.consentStatus("archive", subject)).toBe("renew");
+        await expect(client.consentStatus("archive", "bad")).rejects.toThrow();
+        await expect(
+          client.writeRecord(state, "link", { subject }, "entry", { expectedVersion: 1 }),
+        ).rejects.toMatchObject({ code: "grant" });
+        await expect(client.consentStatus("other")).rejects.toThrow();
         if (internalDeclaration) expect(await client.hasInternalDeclaration("archive")).toBe(true);
         else await expect(client.hasInternalDeclaration("archive")).rejects.toThrow();
         await expect(client.hasInternalDeclaration("other")).rejects.toThrow();

@@ -2065,7 +2065,7 @@ const CORE = createActionRegistry([
         },
       }) as const,
   ),
-  ...["linked", "downloaded", "revoked"].map(
+  ...["linked", "downloaded", "revoked", "declared_read"].map(
     (event) =>
       ({
         id: `core.asset.${event}`,
