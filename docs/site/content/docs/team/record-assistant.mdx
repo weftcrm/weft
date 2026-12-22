@@ -1,0 +1,27 @@
+---
+title: Record assistant
+description: Look up a source, request a draft or log an undoable follow-up call from a contact.
+---
+
+# Record assistant
+
+Open a contact and expand **Record assistant**. Local search and call controls work without a provider. The panel checks the current site, record and permissions on every request. Roles with read access alone cannot log calls.
+
+## Calls
+
+Enter the site's local date and time and select **Log call**. The fixed follow-up title and time go straight to Activities. Choose **Undo call** or undo from History. A cancellation keeps the original entry, marks it cancelled and stops reminders. Only unchanged calls created after the upgrade without an outcome are eligible. Tasks and meetings keep their existing rules.
+
+**Suggest a time** prepares a follow-up for 10 am tomorrow at the site. Check the displayed title and time. Only **Confirm call** on that record can accept that suggestion, once within 15 minutes. A change to permissions, contact scope, visible texts or provider approval can invalidate the suggestion. Reopen the panel and check History before retrying.
+
+## Search and drafts
+
+1. Use **Search locally** to find reviewed company sources. Open a title to read the quotation. You can include one source in a question.
+2. Select an approved provider. Expand **Choose texts to summarise** to review and select each eligible note, message or transcript. The panel offers up to 20 recent notes and 20 recent messages, including transcripts, plus any still accessible texts quoted in the last ten answers. Incoming messages start as uncertain. You can select them only after someone labels them operational, private or restricted. Health-labelled, unknown and shared subject texts are unavailable for ordinary questions. Structured health workflows have [separate requirements](/docs/developers/plugins#structured-health-requests).
+3. Ask a question or request a draft. The provider receives your complete question, the contact type, selected texts and the chosen source, with a fixed instruction. Keep health data out of your question. Previous turns stay in Weft. The request never switches providers or sends a customer message.
+4. Review the answer as untrusted text. **What was sent** shows the prompt. A citation links to the selected revision. Without a source the panel says so. Withdrawing the source removes access to the answer.
+
+## Owner settings
+
+In **Settings**, open **AI credits**. [Approve Orbio or Surplus with your own key](/docs/team/ai-credits). Only owners have provider access by default. Choose additional roles under **Record assistant**. This only grants use of approved providers. Keys and configuration stay with the owner. There is no metered or subscription provider for this panel in this release.
+
+The ten most recent available entries are private to the person and contact. Answers expire after 24 hours by default. Set a lifetime of 1 to 720 hours. Saving settings clears all current conversations and proposals. The worker removes expired content during assistant cleanup. Contact erasure or merge clears that contact's conversation. The audit keeps call facts separately, without questions or replies. Cleanup removes other event metadata after the configured conversation lifetime. Access changes invalidate suggestions. Answers remain available while the contact, selected texts and cited source are accessible and provider use is allowed. A timeout may leave a billable request in flight. Weft never retries automatically.

@@ -68,10 +68,14 @@ async function dispatch(
   prompt: string,
   at: number,
   authorize: () => Promise<boolean> = async () => true,
+  signal?: AbortSignal,
 ) {
   const current = async () =>
     (await providerChoice(scope, ref))?.revision === revision && (await authorize());
-  const result = await useConnector(scope, ref, (_, __, key) => infer(key, a, prompt, at, current));
+  const result = await useConnector(scope, ref, (_, __, key) =>
+    infer(key, a, prompt, at, current, signal),
+  );
+  signal?.throwIfAborted();
   if (!result) throw Error("ai_policy");
   if (!result.ok) {
     await record(scope, ref, revision, "suspended", a, result.received);
@@ -120,6 +124,8 @@ export async function requestSurplus(
     | { health: false; prompt: string; input?: never }
     | { health: true; input: HealthInput; prompt?: never }
   ),
+  beforeSend: () => Promise<boolean> = async () => true,
+  signal?: AbortSignal,
 ) {
   request = structuredClone(request);
   if (typeof request.health !== "boolean" || (!request.health && request.input !== undefined))
@@ -142,9 +148,11 @@ export async function requestSurplus(
   const input = request.input;
   const prompt = health ? await healthPrompt(scope, "surplus", request.input) : request.prompt;
   const authorize = async () =>
-    !health || (!!input && (await healthPrompt(scope, "surplus", input)) === prompt);
+    (!health || (!!input && (await healthPrompt(scope, "surplus", input)) === prompt)) &&
+    (await beforeSend());
   const current = async () => (await providerChoice(scope, ref))?.revision === revision;
-  const prices = await catalog();
+  const prices = await catalog(signal);
+  signal?.throwIfAborted();
   if (!fresh(prices.at)) throw Error("ai_unavailable");
   if (!match(prices.pairs, a)) {
     await record(scope, ref, revision, "prices", a);
@@ -163,7 +171,7 @@ export async function requestSurplus(
       id: SURPLUS,
       region: "US",
       send: async () => ({
-        value: await dispatch(scope, ref, revision, a, prompt, prices.at, authorize),
+        value: await dispatch(scope, ref, revision, a, prompt, prices.at, authorize, signal),
         cost: 0,
       }),
     },

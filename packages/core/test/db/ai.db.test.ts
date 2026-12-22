@@ -337,6 +337,18 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       skew = 0;
       expect(await requestSurplus(scope, req)).toMatchObject({ text: "OK" });
       expect(sent).toEqual(["Reply OK.", "Synthetic"]);
+      const delegated = { ...scope, recordAi: true };
+      const question = { ...req, prompt: "Delegated" };
+      expect(await requestSurplus(delegated, question)).toMatchObject({ text: "OK" });
+      provider = "other";
+      await expect(requestSurplus(delegated, question)).rejects.toThrow("ai_suspended");
+      await expect(requestSurplus(delegated, question)).rejects.toThrow("ai_policy");
+      expect((await readNotifications(business, company, owner)).rows).toContainEqual(
+        expect.objectContaining({ kind: "ai_suspended", expected: "sample", received: "other" }),
+      );
+      provider = "sample";
+      expect(await enable()).toBe(true);
+      req.revision = (await revision()) ?? "";
       provider = "other";
       await expect(requestSurplus(scope, req)).rejects.toThrow("ai_suspended");
       await expect(requestSurplus(scope, req)).rejects.toThrow("ai_policy");
@@ -761,6 +773,7 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       );
       await expect(requestSurplus(scope, req)).rejects.toThrow("ai_policy");
       expect(sent.filter((p) => p === "Synthetic")).toHaveLength(2);
+      expect(sent.filter((p) => p === "Delegated")).toHaveLength(2);
     } finally {
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();

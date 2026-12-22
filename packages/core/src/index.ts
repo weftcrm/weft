@@ -659,6 +659,14 @@ export {
   type TaskChange,
   taskChangeInput,
 } from "./activities.ts";
+export {
+  askRecord,
+  assistantCall,
+  assistantSettings,
+  disclosedPrompt,
+  recordAssistant,
+  searchRecordKnowledge,
+} from "./ai/assistant.ts";
 export { aiSettings, configureAi } from "./ai/budget.ts";
 export { configureOrbio, ORBIO, orbioOptions, orbioSettings, requestOrbio } from "./ai/orbio.ts";
 export { type PersonalExecutor, type PersonalRequest, personalAccount } from "./ai/personal.ts";

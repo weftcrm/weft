@@ -19,6 +19,14 @@ export function providerChoice(
   },
 ) {
   return asViewer(scope.business, scope.companyId, scope.actor, async (client) => {
+    if (scope.recordAi) {
+      if (change?.pair && JSON.parse(change.terms).status === "active") throw Error("ai_policy");
+      const result = await client.query<{ decision: Decision | null }>(
+        "select weft.record_ai_choice($1,$2,$3) decision",
+        [ref, change?.revision, change?.terms],
+      );
+      return result.rows[0]?.decision ?? null;
+    }
     const result = await client.query<{ decision: Decision | null }>(
       "select weft.ai_provider_choice($1,$2,$3,$4,$5) decision",
       [ref, change?.revision, change?.terms, change?.pair?.provider, change?.pair?.id],
@@ -34,7 +42,7 @@ export async function providerConnection(
   origin: string,
 ) {
   return asViewer(scope.business, scope.companyId, scope.actor, async (client) => {
-    const item = (await cards(client, null, null)).find(
+    const item = (await cards(client, null, null, scope.recordAi)).find(
       (c) => c.plugin === plugin && c.row.enabled && c.spec.id === id && c.spec.baseUrl === origin,
     );
     return item ? { ref: item.row.reference } : null;

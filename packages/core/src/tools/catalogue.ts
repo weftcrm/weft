@@ -696,6 +696,8 @@ function exclude(reason: string, refs: string, forms = "", variants: string[] = 
 }
 // These admission classes back dynamic names, never standalone tools.
 export const pluginWrites = [
+  // Inverse only, reachable through history.undo.
+  { action: "core.contact.call_cancelled@1", assistant: "exposed" },
   { action: "core.plugin.record.applied@1", assistant: "exposed" },
   { action: "core.plugin.record.reviewed@1", assistant: "confirmable" },
 ];

@@ -2048,6 +2048,19 @@ test.describe("contacts in a real browser", () => {
     await expect(row.getByText("Completato", { exact: true })).toBeVisible();
     await undo.click();
     await expect(row.getByText("Completato", { exact: true })).toHaveCount(0);
+
+    await page.getByRole("tab", { name: "Panoramica" }).click();
+    const assistant = page.getByRole("region", { name: "Assistente scheda" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assistant.locator("summary").first().press("Enter");
+    await expect(assistant).toContainText("AI non configurata");
+    await assistant.locator('[name="time"]').fill("2031-04-02T09:30");
+    await assistant.getByRole("button", { name: "Registra chiamata" }).click();
+    await expect(assistant).toContainText("Chiamata registrata.");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await assistant.getByRole("button", { name: "Annulla chiamata" }).press("Enter");
+    await expect(assistant).toContainText("Chiamata annullata.");
+    await assistant.locator("summary").first().click();
   });
 
   test("adds no contact on an answer for values changed while the check ran: the next press checks the new ones", async ({

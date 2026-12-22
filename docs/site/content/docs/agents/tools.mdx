@@ -23,6 +23,8 @@ For a change that requires confirmation, the person has 15 minutes to open Weft 
 
 For example, send `contact_merge` with `survivor`, `absorbed` and `request_key` set to `merge-01`. Retry with the same arguments and key. Changing the contacts requires a new key. To intentionally repeat a request, use a fresh key such as `merge-02`. Keys may contain up to 64 characters. Without a key, identical arguments share a request until ten minutes after it ends.
 
+Use `history_undo` on a new, unchanged call from `contact_activity_add` or the record assistant. This cancels the call and preserves its history. A changed call, a task creation or a lost activities grant is denied. A record suggestion requires a separate confirmation in Weft and cannot be accepted by an MCP client.
+
 Ordinary writes run immediately. Check History before repeating a call whose outcome is unknown. All connections for one person share a limit of 30 writes per minute and ten of each kind per ten minutes. For larger status changes use `contact_status_bulk`.
 
 Each operation uses the person's permissions. Record, field and site restrictions still apply. A change that involves several records requires access to all of them. A refused step cancels the entire operation.

@@ -11,6 +11,8 @@ import { asViewer } from "../contacts.ts";
 import { open, seal } from "../two-factor.ts";
 
 export interface VaultScope {
+  /** Restricted server-side lookup for approved inference only. */
+  recordAi?: boolean;
   business: pg.Pool;
   companyId: string;
   actor: PersonActor;
@@ -57,11 +59,14 @@ export async function cards(
   client: pg.PoolClient,
   installation: string | null,
   reference: string | null,
+  recordAi = false,
 ) {
-  const result = await client.query<Row>("select * from weft.connector_cards($1,$2)", [
-    installation,
-    reference,
-  ]);
+  const result = recordAi
+    ? await client.query<Row>("select * from weft.record_ai_cards($1)", [reference])
+    : await client.query<Row>("select * from weft.connector_cards($1,$2)", [
+        installation,
+        reference,
+      ]);
   return result.rows.flatMap((row) => {
     const checked = checkStoredManifest(row.card);
     if (!checked.ok) return [];
@@ -163,10 +168,13 @@ export async function changeConnector(
 
 // Return from asViewer before any DNS lookup or request. This releases both
 // the transaction-scoped team lock and the pool client.
-async function loadConnector({ business, companyId, actor }: VaultScope, reference: string) {
+async function loadConnector(
+  { business, companyId, actor, recordAi }: VaultScope,
+  reference: string,
+) {
   const keys = vaultKeys();
   const [entry] = await asViewer(business, companyId, actor, (client) =>
-    cards(client, null, reference),
+    cards(client, null, reference, recordAi),
   );
   if (!entry) return null;
   const { row, spec } = entry;

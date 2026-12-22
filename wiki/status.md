@@ -2,6 +2,10 @@
 
 As of 2026-12-16, the public install pages name the upgrade span through S47. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
+## Record assistant
+
+Stop old processes before applying [0113](../packages/core/migrations/0113_record_assistant.sql) and refresh the Linux barrier report. Run the core record-assistant tests, MCP writes and the sealed contact browser scenario. With providers disabled, log and undo a call. Verify that changing a role invalidates pending suggestions. The [record assistant guide](../docs/site/content/docs/team/record-assistant.mdx) covers role access and expiry. The shared [question contract](../packages/core/src/ai/question.ts) accepts plain text only. Orbio and Surplus use their existing routes. Metered and personal adapters are simulated in tests. No new MCP tool.
+
 ## WhatsApp Business
 
 Apply [0112](../packages/core/migrations/0112_whatsapp.sql), refresh the Linux barrier report and install the channel after Conversations. [Setup and operator workflow](../docs/site/content/docs/crm/conversations.mdx#whatsapp-business) cover signed events, line delegation, shared queues and private attachments. The jobs worker retrieves media during quarantine. Customer deletions remove originals and outstanding links. Signed marketing preferences apply across accounts in one portfolio, independently of manual opt-outs. Replies use approved template definitions and private contact files. The web and database tests use synthetic messages and a simulated outbound transport.

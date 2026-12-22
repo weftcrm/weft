@@ -1203,3 +1203,54 @@
     padding-inline: 6px;
   }
 }
+
+.record-assistant {
+  min-width: 0;
+  border-block: 1px solid var(--line-default);
+  overflow-wrap: anywhere;
+}
+.record-assistant summary {
+  cursor: pointer;
+  padding-block: var(--space-3);
+  font-weight: 600;
+}
+.record-assistant :where(fieldset, form, article) {
+  display: grid;
+  min-width: 0;
+  gap: var(--space-3);
+  border: none;
+  padding: 0 0 var(--space-3);
+  margin: 0;
+}
+.record-assistant :where(article, form) {
+  border-top: 1px solid var(--line-default);
+  padding-top: var(--space-3);
+}
+.record-assistant :where(p, blockquote, pre) {
+  margin: 0;
+  white-space: pre-wrap;
+  font-size: inherit;
+}
+.record-assistant blockquote {
+  border-inline-start: 2px solid var(--line-strong);
+  padding-inline-start: var(--space-3);
+  unicode-bidi: plaintext;
+}
+.record-assistant :where(select, textarea, input:not([type="checkbox"], [type="radio"])) {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  color: inherit;
+  background: transparent;
+  border: 1px solid var(--line-control);
+  padding: var(--space-2);
+}
+.record-assistant__actions {
+  display: flex;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.record-assistant button {
+  justify-self: start;
+}

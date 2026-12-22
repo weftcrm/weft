@@ -259,6 +259,7 @@
   "history.action.merged": "Contatti uniti",
   "history.action.unmerged": "Unione annullata",
   "history.action.relation": "Relazione modificata",
+  "history.action.cancelCall": "Chiamata annullata",
   "history.action.activity": "Attività programmata",
   "history.action.task": "Compito modificato",
   "history.action.statusCreated": "Stato aggiunto",

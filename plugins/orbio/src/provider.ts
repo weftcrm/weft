@@ -42,13 +42,15 @@ export function decodeCatalog(payload: unknown): Pair[] {
   });
 }
 
-export async function catalog(apiKey: string, transport = fetch) {
+export async function catalog(apiKey: string, transport = fetch, signal?: AbortSignal) {
   try {
     const response = await transport(baseURL + "/incognito/models", {
       headers: { Authorization: "Bearer " + apiKey },
       cache: "no-store",
       redirect: "error",
-      signal: AbortSignal.timeout(10000),
+      signal: signal
+        ? AbortSignal.any([signal, AbortSignal.timeout(10000)])
+        : AbortSignal.timeout(10000),
     });
     if (!response.ok) return invalid();
     return decodeCatalog(await response.json());
@@ -65,7 +67,9 @@ export async function infer(
   prompt: string,
   authorize: () => Promise<boolean>,
   transport = fetch,
+  signal?: AbortSignal,
 ) {
+  const deadline = AbortSignal.timeout(120000);
   try {
     const client = createIncognitoClient({
       apiKey,
@@ -76,7 +80,10 @@ export async function infer(
           if (target.href !== baseURL + "/chat/completions" || !(await authorize()))
             return invalid();
         }
-        return transport(url, { ...init, redirect: "error" });
+        const signals = [deadline];
+        if (signal) signals.push(signal);
+        if (init?.signal) signals.push(init.signal);
+        return transport(url, { ...init, redirect: "error", signal: AbortSignal.any(signals) });
       },
     });
     const result = await client.request({
