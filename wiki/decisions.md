@@ -2,6 +2,14 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## Surplus Intelligence (0108_ai_provider_events)
+
+The optional official `plugins/surplus` plugin (`com.weft.surplus`) binds approval to one catalog provider family and model. Owners must restrict the buyer key and remove priority and fallback keys. The [adapter](../plugins/surplus/src/provider.ts) accepts marketplace routing only, excluding BYOK routes. A fixed synthetic probe must succeed before activation.
+
+[Structured health requests](../packages/core/src/ai/health.ts) default to off. They require separate owner approval, a closed schema and two current proofs per subject covering health processing and sharing with this provider. Withdrawal of either blocks the request.
+
+[Weft](../packages/core/src/ai/surplus.ts) discards incomplete or mismatched replies and suspends the selection to prevent further use of an unverified route. [Migration 0108](../packages/core/migrations/0108_ai_provider_events.sql) records the suspension and creates owner bell notices in one transaction without storing request or response bodies in the notice.
+
 ## Personal data requests and offline revocation replay (0107_person_rights)
 
 **2026-12-22.** [Migration 0107](../packages/core/migrations/0107_person_rights.sql) requires an assigned owner with a web session for export and permanent erasure. Assistants cannot perform either operation. Check current site access along merged paths so a merge cannot widen access. Audit facts identify the actor and outcome without copying personal content.

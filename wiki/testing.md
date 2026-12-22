@@ -370,6 +370,12 @@ Each fresh runner measures two isolated installations. The base is the merge bas
 
 **Test server install** compares the same page and round on the same runner. The load cost is the loaded p95 minus the idle p95, floored at zero. A regression counts when the head cost exceeds the base cost by at least 5 ms and is strictly greater than 1.2 times the base cost. For example, costs of 25 and 30 ms are exactly 20% apart and pass. Costs of 25 and 31 ms cross both limits. [The gate](../apps/web/test/install/mcp-latency.ts) blocks at 14 of 27 such comparisons on either page. Missing or invalid measurements fail the check. It separately warns for each revision if the original idle-to-loaded capacity budget is exceeded in at least 14 pairs. [Latency tests](../apps/web/test/install/mcp-latency.test.ts) and [pressure tests](../apps/web/test/install/mcp-pressure.test.ts) cover these rules and the write spread.
 
+## Surplus Intelligence (0108_ai_provider_events)
+
+[Provider tests](../plugins/surplus/test/provider.test.ts) cover catalog bounds, provider pinning, price freshness, estimated cost limits, truncated replies and model verification against the matching request record. On PostgreSQL 18 and 19, [ai.db.test.ts](../packages/core/test/db/ai.db.test.ts) checks selection, suspension, owner notification and withdrawal of either health or provider consent.
+
+The [sealed owner flow](../apps/web/test/browser/owner.browser.test.ts) covers installation, a missing key, verification and withdrawal. [surplus-transport.mjs](../apps/web/test/browser/surplus-transport.mjs) supplies synthetic responses. The [browser release fixture](../apps/web/test/browser/release-root.ts), [runner gate](../packages/core/src/plugin-runner/gate.ts), migration and plugin database suites, `plugin-barrier.test.ts` and `plugin-private-runner.test.ts` include `0108_ai_provider_events.sql`.
+
 ## Personal data requests (0107_person_rights)
 
 [Unit tests](../packages/core/test/rights.test.ts) require core and extension handlers, exclude shared data and reject malformed, incomplete or stale journals.
