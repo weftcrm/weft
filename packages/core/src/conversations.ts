@@ -33,6 +33,7 @@ import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 import { dispatchReply } from "./conversation-mail.ts";
 import { performAction } from "./core-actions.ts";
+import { sendWebReply } from "./web-lines.ts";
 import { sendWhatsApp, type TemplateInput, type WhatsAppTransport } from "./whatsapp.ts";
 
 export {
@@ -58,6 +59,7 @@ export interface ConversationChannelRow {
 }
 
 export interface ConversationMessageRow {
+  readonly webFailure?: string;
   readonly media?: boolean;
   readonly id: string;
   readonly direction: "inbound" | "outbound";
@@ -87,6 +89,7 @@ export interface ConversationThreadDetail {
   readonly queue?: {
     account: string | null;
     phone: string | null;
+    unverified?: boolean;
     available: boolean;
     mine: boolean;
     manager: boolean;
@@ -344,6 +347,12 @@ export async function sendConversationReply(
   });
   if (result.deduplicated || result.deliveryStatus !== "queued") return result;
   const status =
+    (await sendWebReply(
+      { business: pool, companyId: company, actor },
+      result.messageId,
+      input.whatsappTransport,
+      !!(input.approvedTemplate || input.whatsappUpload || input.mailAttachment),
+    )) ??
     (await sendWhatsApp(
       { business: pool, companyId: company, actor },
       result.messageId,

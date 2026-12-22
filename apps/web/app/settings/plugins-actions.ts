@@ -109,9 +109,14 @@ export async function submitPluginAction(form: FormData): Promise<void> {
         ).answer;
       } else if (action === "meta") {
         answer = (await installOfficialPlugin(business, companyId, person, "com.weft.meta")).answer;
-      } else if (action === "whatsapp-business") {
+      } else if (action === "whatsapp-business" || action === "whatsapp-web") {
         answer = (
-          await installOfficialPlugin(business, companyId, person, "com.weft.whatsapp-business")
+          await installOfficialPlugin(
+            business,
+            companyId,
+            person,
+            action === "whatsapp-web" ? "com.weft.whatsapp-web" : "com.weft.whatsapp-business",
+          )
         ).answer;
       } else if (action === "sms") {
         answer = (await installOfficialPlugin(business, companyId, person, SMS_ID)).answer;

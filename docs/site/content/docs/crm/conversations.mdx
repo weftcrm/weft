@@ -108,3 +108,46 @@ Check the thread after reconnecting. An uncertain result means the provider migh
 The personal data export includes the sender, template and opposition status for visible linked messages with phone access. Erasure and restore replay clear the sender, media and reply identifiers and template alongside the message body. Tenant-specific digests preserve suppression across associated identifiers and prevent duplicate deliveries. An unlinked queue or quarantine entry alone does not establish a person’s identity.
 
 Provider references checked on 2026-12-22 include the [messaging policy](https://business.whatsapp.com/policy), [webhook verification and SHA-256 signatures](https://developers.facebook.com/docs/graph-api/webhooks/getting-started), [Graph API version table](https://developers.facebook.com/docs/graph-api/changelog/versions) for v26.0 and [business-scoped identifiers](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-scoped-user-ids). See also [customer preferences](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/user_preferences/), [sending messages](https://developers.facebook.com/documentation/business-messaging/whatsapp/messages/send-messages), [media](https://developers.facebook.com/documentation/business-messaging/whatsapp/business-phone-numbers/media), [edits](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/edit) and [revocations](https://developers.facebook.com/documentation/business-messaging/whatsapp/webhooks/reference/messages/revoke). Identifier formats may evolve.
+
+## WhatsApp Web
+
+[OpenWA](https://www.open-wa.org/) is an unofficial gateway. WhatsApp can block the number. Use a dedicated number. Each owner acknowledges this risk before adding a line. WhatsApp Business remains a separate plugin. You can run either channel or both after installing Conversations and applying migration 0118.
+
+### Isolate the bridge
+
+Run the [v0.41.2 release](https://github.com/rmyndharis/OpenWA/releases/tag/v0.41.2) as a separate service. Pin the multi-platform manifest to `ghcr.io/rmyndharis/openwa:0.41.2@sha256:2f12b8cdacd25e79d2a106eed1fded3d443b5bfb1806b8d61f12743689bcabf0`. Use a private network shared with the app and controlled outbound access for WhatsApp. Publish no ports. Keep the dashboard and API off the public proxy. Do not mount the Docker socket. Set `WEFT_OPENWA_ORIGIN` on the app to the private HTTP or HTTPS origin without a trailing slash. Configure the Weft vault before adding credentials.
+
+Create one session and one scoped API key per number. Restrict each key using `allowedSessions` and grant only session reads, pairing, connection management and single sends. Turn off gateway automations and MCP. Reserve session management for Weft. Never reassign a session to a different number. Check [the HTTP contract](https://github.com/rmyndharis/OpenWA/blob/v0.41.2/openapi.json) when upgrading.
+
+For each session subscribe to `message.received`, `message.ack` and `message.revoked` at the Weft endpoint `/api/connectors/openwa?session=SESSION_ID`, using a unique random webhook secret. Keep SSRF protection enabled. If needed, allow only the receiver hostname in `SSRF_ALLOWED_HOSTS`. Suppress query strings, headers and bodies in logs. The receiver verifies [X-OpenWA-Signature](https://github.com/rmyndharis/OpenWA/blob/v0.41.2/docs/examples/webhook-signature-verification.md) over the original bytes. Routing and replay protection use the signed body. A successful response for an accepted message follows the database commit. The JSON limit is 4 MiB including base64. Inline PDF, JPEG and PNG files enter the private attachment path. Missing or unsupported media show as unavailable.
+
+### Connect a line
+
+In Settings install WhatsApp Web. In Conversations open WhatsApp Web, add the session ID, dedicated number with country code, site, operators and consent purpose. Enable replies explicitly. Enter the key and webhook secret together. Leave both blank on later edits to keep them. Start the session and request its QR when ready. Scan it under Linked devices. The view clears the image after 15 seconds. Only the owner managing the site can request it. Reconnect or disconnect one line at a time. If the reported number differs from the configured one, sending stops.
+
+A claimed conversation allows an operator reply for 24 hours after the last inbound message. A privacy ID without a resolved phone displays a warning. A STOP or a manual objection applies across linked identifiers and both channels. A conflict between linked contacts requires owner review. Do not merge the contacts automatically. No bulk, promotional or first-contact sends. The internal appointment reminder accepts an appointment reference, expected time, site and language. It rechecks active proof, the appointment and the recipient before dispatch. The sequence scheduler is separate.
+
+The default five messages per rolling minute allows one reply every twelve seconds on average. This limits bursts from multiple operators. The daily UTC allowance starts at 20, then 40, 80, 160, 320, 640 and 1000 from day seven. Weft enforces these limits per line. A higher daily override requires accepting the risk and is audited. Gateway pacing, if enabled, can impose a lower ceiling. A limited or uncertain send never retries automatically. Check the phone before deciding how to follow up.
+
+### Minimize storage
+
+Review the [gateway settings](https://github.com/rmyndharis/OpenWA/blob/v0.41.2/.env.example). Use the following starting values.
+
+```ini
+RESOLVE_LID_TO_PHONE=true
+BAILEYS_SYNC_FULL_HISTORY=false
+MESSAGE_RETENTION_DAYS=1
+AUDIT_RETENTION_DAYS=1
+WEBHOOK_FAILURE_RETENTION_DAYS=1
+WEBHOOK_FAILURE_PAYLOAD_RETENTION_HOURS=0
+WEBHOOK_OUTBOX_RETENTION_DAYS=1
+MEDIA_DOWNLOAD_MAX_BYTES=2500000
+CHAT_MEDIA_ARCHIVE_ENABLED=false
+QUEUE_ENABLED=false
+MCP_ENABLED=false
+LOG_LEVEL=warn
+```
+
+With local SQLite, protect the dedicated encrypted volume mounted at `/app/data`. It includes session credentials under `sessions`, the gateway database `openwa.sqlite`, and local media under `media`. Recent history, inline media, contact mappings, delivery records and audit metadata can remain. Disabling full history still permits recent sync. Retention uses periodic sweeps. Logout unlinks the device and clears local authentication. For removal, also delete the session using the gateway API and check its stored chats, media and backups. For complete retirement stop the isolated service, remove only its dedicated data volume and expire its backups. Never remove a shared volume to erase one session. Weft erasure and gateway cleanup are separate operations.
+
+Live acceptance requires a person with dedicated test numbers. Scan both QR codes, check the displayed phone per session, receive and reply on each, disconnect one, verify the other remains live and inspect Linked devices after logout. Automated checks use simulated HTTP only.

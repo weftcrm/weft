@@ -1,0 +1,21 @@
+{
+  "format": 2,
+  "id": "com.weft.whatsapp-web",
+  "version": "0.1.0",
+  "publisher": "weft",
+  "engines": {
+    "weft": ">=0.1.0 <1.0.0"
+  },
+  "requiresCapabilities": {
+    "conversations.channel": "1"
+  },
+  "providesCapabilities": {},
+  "data": {
+    "grants": [],
+    "export": false,
+    "search": []
+  },
+  "actions": [],
+  "ui": [],
+  "connectors": []
+}

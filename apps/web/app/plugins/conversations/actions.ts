@@ -5,6 +5,7 @@ import {
   CONVERSATIONS_ID,
   changeConversationEnrollment,
   configureMailbox,
+  controlWebLine,
   enrollConversationSequence,
   issueAssetLink,
   linkMail,
@@ -17,6 +18,7 @@ import {
   saveConversationSequence,
   saveConversationTemplate,
   saveConversationWaitRule,
+  saveWebLine,
   sendConversationReply,
   setConversationChannelActive,
   simulateMail,
@@ -469,4 +471,56 @@ export async function whatsappAction(form: FormData) {
     redirect(INBOX_PATH + "?notice=error");
   }
   redirect(thread ? INBOX_PATH + "?thread=" + encodeURIComponent(thread) : INBOX_PATH);
+}
+
+async function lineScope() {
+  const request = await headers();
+  await refuseRestricted(request);
+  const actor = await requirePerson(request);
+  const business = businessPool(),
+    companyId = instanceCompanyId();
+  if (!business || !companyId) redirect(INBOX_PATH);
+  return { business, companyId, actor };
+}
+export async function saveWebLineAction(form: FormData) {
+  const scope = await lineScope();
+  const value = (key: string) => field(form, key);
+  const apiKey = value("apiKey"),
+    secret = value("secret");
+  try {
+    if (
+      !(await saveWebLine(
+        scope,
+        {
+          session: value("session"),
+          phone: value("phone"),
+          site: value("site"),
+          label: value("label"),
+          operators: form.getAll("operator").map(String),
+          delegated: form.has("delegated"),
+          purpose: value("purpose"),
+          minute: Number(value("minute")),
+          daily: value("daily") ? Number(value("daily")) : null,
+          ack: form.has("ack"),
+          risk: form.has("risk"),
+        },
+        apiKey || secret ? { apiKey, secret } : undefined,
+      ))
+    )
+      throw Error();
+  } catch {
+    redirect(INBOX_PATH + "?notice=error");
+  }
+  redirect(INBOX_PATH);
+}
+export async function controlWebLineAction(
+  session: string,
+  action: "status" | "start" | "logout" | "qr",
+) {
+  const scope = await lineScope();
+  try {
+    return await controlWebLine(scope, session, action);
+  } catch {
+    return { status: "failed" };
+  }
 }

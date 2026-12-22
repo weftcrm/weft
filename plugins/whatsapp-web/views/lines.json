@@ -1,0 +1,6 @@
+{
+  "session": "/api/sessions/",
+  "minute": 5,
+  "daily": [20, 40, 80, 160, 320, 640, 1000],
+  "qrLifetimeMs": 15000
+}

@@ -6126,6 +6126,76 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
       await expect(reply.getByText("Ciao Ada")).toBeVisible();
     }
 
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Installa WhatsApp Web" }).tap();
+    await expectAt(page, /pluginAnswer=installed/);
+    await page.goto(path);
+    const lines = page.getByTestId("web-lines");
+    await lines.locator("summary").first().tap();
+    await lines.getByText("Aggiungi linea").tap();
+    const form = lines.locator("form").last();
+    const hook = randomUUID();
+    await form.locator('[name="session"]').fill("sales");
+    await form.locator('[name="label"]').fill("Web sales");
+    await form.locator('[name="phone"]').fill("12025550100");
+    await form.locator('[name="site"]').selectOption({ label: "Milano" });
+    await form.getByLabel("Marco", { exact: true }).check();
+    await form.locator('[name="delegated"]').check();
+    await form.locator('[name="purpose"]').fill("archive");
+    await form.locator('[name="apiKey"]').fill(randomUUID());
+    await form.locator('[name="secret"]').fill(hook);
+    await form.locator('[name="ack"]').check();
+    await form.getByRole("button").press("Enter");
+    await expect(lines.locator('[name="session"][readonly]')).toHaveCount(1);
+    await page.reload();
+    await lines.locator("summary").first().tap();
+    await lines.getByText("Web sales", { exact: true }).tap();
+    await lines.getByRole("button", { name: "Collega o riconnetti" }).tap();
+    await expect(lines.locator("output")).toHaveText("ready");
+    const envelope = JSON.stringify({
+      event: "message.received",
+      sessionId: "sales",
+      idempotencyKey: "browser-in",
+      timestamp: new Date().toISOString(),
+      data: {
+        id: "web-in",
+        from: "123@lid",
+        chatId: "123@lid",
+        to: "12025550100@c.us",
+        fromMe: false,
+        isGroup: false,
+        type: "chat",
+        body: "Question",
+        timestamp: Math.floor(Date.now() / 1000),
+      },
+    });
+    for (let i = 0; i < 2; i++) {
+      const response = await context.request.post("/api/connectors/openwa?session=sales", {
+        data: envelope,
+        headers: {
+          "X-OpenWA-Signature":
+            "sha256=" + createHmac("sha256", hook).update(envelope).digest("hex"),
+        },
+      });
+      expect(response.status()).toBe(204);
+    }
+    await page.goto(path);
+    await page
+      .getByTestId("conversations-thread-list")
+      .getByRole("link", { name: /Web sales/ })
+      .tap();
+    await expect(messages).toHaveCount(1);
+    await page.getByRole("button", { name: "Prendi in carico", exact: true }).tap();
+    await expect(page.getByText("Numero di telefono non verificato.")).toBeVisible();
+    await context.setOffline(true);
+    await replyForm.locator("textarea").fill("Web reply");
+    await context.setOffline(false);
+    await replyForm.getByRole("button", { name: "Invia risposta", exact: true }).press("Enter");
+    await expectAt(page, /notice=sent/);
+    await page.reload();
+    await expect(messages).toHaveCount(2);
+    await expect(messages.last()).toContainText("Web reply");
+
     // Disable plugin and verify inbox is no longer served.
     await page.goto("/settings");
     await page

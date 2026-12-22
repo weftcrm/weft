@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { createHmac } from "node:crypto";
+import { expect, test } from "vitest";
+import { bridge, incoming, verify } from "./src/bridge.ts";
+
+const line = { session: "sales", apiKey: "synthetic", phone: "12025550100" };
+const origin = "https://bridge.example";
+const data = {
+  id: "m1",
+  from: "123@lid",
+  chatId: "123@lid",
+  fromMe: false,
+  isGroup: false,
+  timestamp: 1706868000,
+  body: " STOP ",
+};
+test("verifies the signed session before routing", () => {
+  const raw = Buffer.from(
+    JSON.stringify({
+      event: "message.received",
+      sessionId: "sales",
+      idempotencyKey: "first",
+      data,
+    }),
+  );
+  const signature = "sha256=" + createHmac("sha256", "test").update(raw).digest("hex");
+  expect(verify(raw, signature, "test", "sales")).toEqual({
+    key: "first",
+    event: "message.received",
+    data,
+  });
+  expect(verify(raw, signature, "test", "support")).toBeNull();
+  expect(verify(raw, signature, "other", "sales")).toBeNull();
+  expect(verify(Buffer.concat([raw, Buffer.from(" ")]), signature, "test", "sales")).toBeNull();
+  expect(verify(raw, "", "test", "sales")).toBeNull();
+  expect(incoming(data)).toMatchObject({ user: "123@lid", phone: "", stop: true });
+  expect(incoming({ ...data, senderPhone: "12025550101" })).toMatchObject({
+    user: "123@lid",
+    phone: "12025550101",
+  });
+  for (const unsafe of [
+    { fromMe: true },
+    { isGroup: true },
+    { chatId: "456@lid" },
+    { isStatusBroadcast: true },
+    { timestamp: 1e12 },
+  ])
+    expect(incoming({ ...data, ...unsafe })).toBeNull();
+});
+test("checks session identity before claiming and never retries a lost reply", async () => {
+  let sends = 0,
+    claims = 0;
+  let current = { id: line.session, phone: line.phone, status: "ready" };
+  const client = bridge(origin, line, async (url, init) => {
+    expect(init.redirect).toBe("error");
+    expect(init.headers).toMatchObject({ "X-API-Key": line.apiKey });
+    if (url === origin + "/api/sessions/sales") return Response.json(current);
+    sends++;
+    expect(url).toBe(origin + "/api/sessions/sales/messages/send-text");
+    expect(init.headers).toMatchObject({ "Idempotency-Key": "once" });
+    throw Error("synthetic transport loss");
+  });
+  const send = () => client.send("once", "123@lid", "hello", async () => ++claims === 1);
+  expect(await send()).toEqual({ status: "uncertain" });
+  expect(await send()).toEqual({ status: "blocked" });
+  current = { ...current, id: "support" };
+  expect(await send()).toEqual({ status: "blocked" });
+  current = { ...current, id: "sales", phone: "12025550101" };
+  expect(await send()).toEqual({ status: "blocked" });
+  expect(claims).toBe(2);
+  expect(sends).toBe(1);
+});
+test("restricts pairing to PNG and redacts remote errors", async () => {
+  const qr = "data:image/png;base64,ZmFrZQ==";
+  const urls: string[] = [];
+  const client = bridge(origin, line, async (url) => {
+    urls.push(url);
+    if (url.endsWith("/logout")) throw Error(qr);
+    return Response.json({ status: "qr_ready", id: "sales", qrCode: qr, lastError: line.apiKey });
+  });
+  expect(await client.manage("qr")).toEqual({
+    status: "qr_ready",
+    qr,
+    expires: expect.any(Number),
+  });
+  await expect(client.manage("logout")).rejects.toThrow(/^Line unavailable$/);
+  expect(urls.map((url) => url.slice(origin.length))).toEqual([
+    "/api/sessions/sales",
+    "/api/sessions/sales/qr",
+    "/api/sessions/sales/logout",
+  ]);
+});

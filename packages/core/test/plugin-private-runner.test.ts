@@ -128,6 +128,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0115_plugin_flows.sql",
     "packages/core/migrations/0116_sms.sql",
     "packages/core/migrations/0117_direct_ai.sql",
+    "packages/core/migrations/0118_web_lines.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",

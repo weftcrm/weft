@@ -147,7 +147,8 @@ createServer((request, response) => {
   }
   const consent = /^\/oauth\/(consent|keys)\/?$/.test(pathname);
   const whatsapp = /^\/api\/connectors\/whatsapp\/?$/.test(pathname);
-  const webhook = whatsapp || /^\/api\/connectors\/?$/.test(pathname);
+  const openwa = /^\/api\/connectors\/openwa\/?$/.test(pathname);
+  const webhook = openwa || whatsapp || /^\/api\/connectors\/?$/.test(pathname);
   const mail = /^\/api\/connectors\/mail\/?$/.test(pathname);
   const overflow =
     mail && request.method === "GET" && request.headers["x-weft-mail-overflow"] === "1";
@@ -164,7 +165,8 @@ createServer((request, response) => {
       // can count an oversized event against the live mailbox binding.
       else if (
         webhook &&
-        Number(request.headers["content-length"]) > (whatsapp ? WHATSAPP_BYTES : 1024 * 1024) &&
+        Number(request.headers["content-length"]) >
+          (whatsapp || openwa ? WHATSAPP_BYTES : 1024 * 1024) &&
         !(whatsapp && /^sha256=[a-f0-9]{64}$/.test(String(request.headers["x-hub-signature-256"])))
       )
         status = 413;

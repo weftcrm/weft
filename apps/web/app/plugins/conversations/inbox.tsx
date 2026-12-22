@@ -12,6 +12,7 @@ import {
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
   type MailSettingsView,
+  type WebLine,
   type WhatsAppSettings,
   type WhatsAppTemplate,
 } from "@weft/core";
@@ -25,11 +26,13 @@ import {
   saveSequenceAction,
   saveTemplateAction,
   saveWaitRuleAction,
+  saveWebLineAction,
   sendReplyAction,
   simulateInboundAction,
   toggleChannelAction,
   whatsappAction,
 } from "./actions";
+import { LineControl } from "./line-control";
 import { TemplateEditor } from "./whatsapp-template";
 
 interface ThreadRow {
@@ -91,6 +94,7 @@ export function ConversationsInbox({
   t,
   threads,
   mailbox,
+  web,
   whatsapp,
   waTemplates = [],
   waFiles = [],
@@ -108,6 +112,11 @@ export function ConversationsInbox({
   threads: readonly ThreadRow[];
   waTemplates?: WhatsAppTemplate[];
   waFiles?: { id: string; displayName: string }[];
+  web?: {
+    lines: WebLine[];
+    team: { id: string; name: string | null }[];
+    sites: { id: string; name: string | null }[];
+  } | null;
   whatsapp?:
     | (WhatsAppSettings & {
         team: { id: string; name: string | null }[];
@@ -141,6 +150,121 @@ export function ConversationsInbox({
         </p>
       ) : null}
 
+      {web ? (
+        <details data-testid="web-lines">
+          <summary>WhatsApp Web</summary>
+          {[...web.lines, null].map((line) => (
+            <details key={line?.session ?? "new-line"}>
+              <summary>{line?.label ?? t("webLine.add")}</summary>
+              {line?.conflict ? <p role="alert">{t("webLine.conflict")}</p> : null}
+              {line ? (
+                <LineControl
+                  session={line.session}
+                  labels={{
+                    status: t("webLine.status"),
+                    start: t("webLine.start"),
+                    qr: t("webLine.qr"),
+                    logout: t("webLine.logout"),
+                    expired: t("webLine.expired"),
+                  }}
+                />
+              ) : null}
+              <form className="form" action={saveWebLineAction}>
+                <label>
+                  {t("webLine.label")}
+                  <input name="label" required readOnly={!!line} defaultValue={line?.label} />
+                </label>
+                <label>
+                  {t("webLine.session")}
+                  <input name="session" required readOnly={!!line} defaultValue={line?.session} />
+                </label>
+                <label>
+                  {t("wa.phone")}
+                  <input name="phone" required readOnly={!!line} defaultValue={line?.phone} />
+                </label>
+                <label>
+                  {t("mail.site")}
+                  <select name="site" defaultValue={line?.site}>
+                    {web.sites
+                      .filter((s) => !line || s.id === line.site)
+                      .map((s) => (
+                        <option key={s.id} value={s.id}>
+                          {s.name}
+                        </option>
+                      ))}
+                  </select>
+                </label>
+                <fieldset>
+                  <legend>{t("mail.operator")}</legend>
+                  {web.team.map((p) => (
+                    <label key={p.id}>
+                      <input
+                        type="checkbox"
+                        name="operator"
+                        value={p.id}
+                        defaultChecked={line?.operators.includes(p.id)}
+                      />
+                      {p.name}
+                    </label>
+                  ))}
+                </fieldset>
+                <label>
+                  <input type="checkbox" name="delegated" defaultChecked={line?.delegated} />
+                  {t("wa.delegate")}
+                </label>
+                <label>
+                  {t("mail.purpose")}
+                  <input name="purpose" defaultValue={line?.purpose ?? ""} />
+                </label>
+
+                <label>
+                  {t("webLine.minute")}
+                  <input
+                    type="number"
+                    min="1"
+                    name="minute"
+                    required
+                    defaultValue={line?.minute ?? 5}
+                  />
+                </label>
+                <label>
+                  {t("webLine.daily")}
+                  <input type="number" min="1" name="daily" defaultValue={line?.daily ?? ""} />
+                </label>
+                <label>
+                  <input type="checkbox" name="risk" />
+                  {t("webLine.risk")}
+                </label>
+                <label>
+                  OpenWA API key
+                  <input
+                    name="apiKey"
+                    type="password"
+                    autoComplete="new-password"
+                    required={!line}
+                  />
+                </label>
+                <label>
+                  Webhook secret
+                  <input
+                    name="secret"
+                    type="password"
+                    autoComplete="new-password"
+                    required={!line}
+                  />
+                </label>
+                {!line ? (
+                  <label>
+                    <input type="checkbox" name="ack" required />
+                    {t("webLine.warning")}
+                  </label>
+                ) : null}
+                <button type="submit">{t("webLine.save")}</button>
+              </form>
+            </details>
+          ))}
+        </details>
+      ) : null}
       {whatsapp ? (
         <details>
           <summary>WhatsApp Business ({whatsapp.pending})</summary>
@@ -475,6 +599,11 @@ export function ConversationsInbox({
                     </button>
                   </form>
                 ) : null}
+                {msg.webFailure ? (
+                  <p role="alert">
+                    {msg.webFailure === "limit" ? t("webLine.limit") : t("webLine.blocked")}
+                  </p>
+                ) : null}
                 {msg.skipped?.length ? (
                   <p role="alert">
                     {selected.queue
@@ -533,7 +662,9 @@ export function ConversationsInbox({
                     <select name="target">
                       {selected.queue.operators?.map((id) => (
                         <option key={id} value={id}>
-                          {whatsapp?.team.find((p) => p.id === id)?.name ?? id}
+                          {(selected.channelKind === "whatsapp_web" ? web : whatsapp)?.team.find(
+                            (p) => p.id === id,
+                          )?.name ?? id}
                         </option>
                       ))}
                     </select>
@@ -543,7 +674,8 @@ export function ConversationsInbox({
                   </button>
                 </form>
               ) : null}
-              {selected.queue.mine ? (
+              {selected.queue.mine &&
+              !(selected.channelKind === "whatsapp_web" && selected.queue.unverified) ? (
                 <form action={whatsappAction} className="form">
                   <input type="hidden" name="thread" value={selected.id} />
                   {selected.queue.linked ? (
@@ -581,7 +713,13 @@ export function ConversationsInbox({
               ) : null}
             </section>
           ) : null}
-          {selected.queue?.mine && selected.queue.withinWindow && !selected.contactId ? (
+          {selected.channelKind === "whatsapp_web" && selected.queue?.unverified ? (
+            <p role="status">{t("webLine.unverified")}</p>
+          ) : null}
+          {selected.channelKind === "whatsapp_business" &&
+          selected.queue?.mine &&
+          selected.queue.withinWindow &&
+          !selected.contactId ? (
             <form
               action={"/plugins/conversations/" + selected.id + "/files?key=" + randomUUID()}
               method="post"
@@ -611,7 +749,9 @@ export function ConversationsInbox({
                 </label>
               ) : null}
               <input type="hidden" name="clientKey" value={clientKey} />
-              {selected.queue && selected.contactId ? (
+              {selected.channelKind === "whatsapp_business" &&
+              selected.queue &&
+              selected.contactId ? (
                 <fieldset>
                   <legend>{t("mail.attachment")}</legend>
                   {waFiles.map((f) => (
@@ -624,14 +764,18 @@ export function ConversationsInbox({
                 </fieldset>
               ) : null}
               {selected.queue && !selected.queue.withinWindow ? (
-                <TemplateEditor
-                  templates={waTemplates}
-                  name={selected.contactName ?? ""}
-                  phone={selected.queue.phone ?? ""}
-                  label={t("wa.template")}
-                  preview={t("wa.preview")}
-                  empty={t("wa.empty")}
-                />
+                selected.channelKind === "whatsapp_web" ? (
+                  <p>{t("webLine.closed")}</p>
+                ) : (
+                  <TemplateEditor
+                    templates={waTemplates}
+                    name={selected.contactName ?? ""}
+                    phone={selected.queue.phone ?? ""}
+                    label={t("wa.template")}
+                    preview={t("wa.preview")}
+                    empty={t("wa.empty")}
+                  />
+                )
               ) : (
                 <label>
                   {t("conversations.reply.label")}
