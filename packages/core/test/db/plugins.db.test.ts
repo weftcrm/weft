@@ -6500,7 +6500,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.after_sales": "afterSales",
     "weft.agenda_settings": "Company settings and budgets",
     "weft.ai_accounts": "Staff provider credentials only, independent of customer contacts",
-    "weft.ai_provider_decisions": "Owner authorization for a company provider, no customer content",
+    "weft.ai_provider_decisions":
+      "Company provider approvals and routing events only. No customer identifiers, consent evidence, measurements or prompts.",
     "weft.ai_provider_usage": "Aggregate token counts per provider decision",
     "weft.mailboxes": "Company addresses, site and staff delegation only",
     "weft.mail_oppositions":
@@ -6581,7 +6582,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.notification_emails": "Notification delivery references and staff preferences",
     "weft.notification_mail_sent": "Notification delivery references and staff preferences",
     "weft.notification_preferences": "Notification delivery references and staff preferences",
-    "weft.notifications": "body-free references",
+    "weft.notifications":
+      "Body-free references. AI suspension notices link to the company decision and store provider identifiers only.",
     "weft.oauth_clients": "Staff accounts and authorization only",
     "weft.oauth_grants": "Staff accounts and authorization only",
     "weft.oauth_refresh": "Staff accounts and authorization only",

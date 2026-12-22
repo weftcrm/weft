@@ -385,6 +385,7 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       expect(await enable()).toBe(true);
       req.revision = (await revision()) ?? "";
       const evidenceDb = await db.connect("admin");
+      await evidenceDb.query("select set_config('weft.company_id',$1,false)", [company]);
       const pluginId = "com.example.measurements";
       const proof = "shared.proof",
         state = "shared.state";
@@ -410,6 +411,7 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
             proof,
             state,
             purposes: ["health", "surplus"],
+            healthPurposes: ["health"],
             fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn" },
             ai: {
               health: "health",
@@ -598,6 +600,11 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         await expect(sendHealth()).rejects.toThrow("ai_policy");
         duringPrices = undefined;
         await expect(sendHealth()).rejects.toThrow("ai_policy");
+        const withdrawal = await evidenceDb.query(
+          "select operation from weft.person_rights where company_id=$1 and subject_id=$2",
+          [company, binding.state],
+        );
+        expect(withdrawal.rows).toEqual([{ operation: kind === "health" ? 4 : 3 }]);
         await withdraw(false);
       }
       expect(sent).toHaveLength(before);

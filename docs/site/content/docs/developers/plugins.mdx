@@ -767,7 +767,7 @@ A declarative view in `contact.detail.tab` may include a `model` block rendered 
 
 ## Structured health requests
 
-An enabled caller can declare `data.consentEvidence.ai` alongside its existing proof and state mappings. Set `health` to the health consent purpose and map each destination in `providers` to a separate sharing purpose. All codes must be distinct and listed in `consentEvidence.purposes`. The contract recognizes `surplus` and `orbio`. Only Surplus currently accepts this input.
+An enabled caller can declare `data.consentEvidence.ai` alongside its existing proof and state mappings. Set `health` to a purpose listed in `consentEvidence.healthPurposes` so withdrawal follows the health erasure rules. Map each destination in `providers` to a separate sharing purpose. All codes must be distinct and listed in `consentEvidence.purposes`. The contract recognizes `surplus` and `orbio`. Only Surplus currently accepts this input.
 
 Each entry in `actions` fixes an instruction and the complete set of necessary fields. For example, an action can declare the following schema.
 
