@@ -42,8 +42,12 @@ export function additiveUpgrade(before: PluginManifest, after: PluginManifest) {
     before.id === after.id &&
     (!before.data.consentEvidence ||
       isDeepStrictEqual(before.data.consentEvidence, after.data.consentEvidence)) &&
-    Object.entries(before.data.companySchemas ?? {}).every(([key, schema]) =>
-      isDeepStrictEqual(schema, after.data.companySchemas?.[key]),
+    Object.entries(before.data.companySchemas ?? {}).every(
+      ([key, schema]) =>
+        isDeepStrictEqual(schema, after.data.companySchemas?.[key]) ||
+        (schema.scope === "company" &&
+          schema.access === undefined &&
+          isDeepStrictEqual({ ...schema, access: "owner" }, after.data.companySchemas?.[key])),
     ) &&
     before.publisher === after.publisher &&
     isDeepStrictEqual(before.providesCapabilities, after.providesCapabilities) &&

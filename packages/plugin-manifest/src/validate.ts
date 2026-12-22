@@ -109,6 +109,7 @@ export interface PluginManifest {
         {
           readonly immutable?: boolean;
           readonly scope?: "company";
+          readonly access?: "owner";
           readonly visibility?: "any" | "all";
           readonly publicFields?: Readonly<Record<string, "text" | "boolean" | "timestamp">>;
         }
@@ -308,6 +309,8 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   if (Object.keys(companySchemas ?? {}).some((type) => !adds.companyRecordTypes?.includes(type)))
     return { code: "reference", path: "manifest.data.companySchemas" };
   for (const [type, schema] of Object.entries(companySchemas ?? {})) {
+    if (schema.access !== undefined && schema.scope !== "company")
+      return { code: "reference", path: "manifest.data.companySchemas" };
     if (
       schema.scope === "company" &&
       (schema.visibility !== undefined ||

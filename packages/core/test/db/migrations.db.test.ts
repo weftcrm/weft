@@ -107,6 +107,7 @@ const SHIPPED = [
   "0098_ai_budget",
   "0099_conversation_attachments",
   "0100_model_viewer_assets",
+  "0101_company_record_access",
 ];
 
 const databases: TestDatabase[] = [];

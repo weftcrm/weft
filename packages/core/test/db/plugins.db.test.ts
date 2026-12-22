@@ -2641,6 +2641,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0098_ai_budget.sql",
     "packages/core/migrations/0099_conversation_attachments.sql",
     "packages/core/migrations/0100_model_viewer_assets.sql",
+    "packages/core/migrations/0101_company_record_access.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -5357,10 +5358,10 @@ it("enforces company scope without contacts across writes, imports and pages", a
     ui: [],
     jobs: [],
     data: {
-      adds: { companyRecordTypes: [resource, denied, fixed] },
+      adds: { companyRecordTypes: [resource, denied, fixed], numberSeries: ["ticket"] },
       companySchemas: {
         [resource]: { scope: "company" },
-        [fixed]: { scope: "company", immutable: true },
+        [fixed]: { scope: "company", immutable: true, access: "owner" },
         [denied]: { scope: "company" },
       },
       search: [],
@@ -5397,7 +5398,35 @@ it("enforces company scope without contacts across writes, imports and pages", a
     });
   expect(await create(denied)).toEqual({ status: "denied" });
   expect(await create(resource)).toMatchObject({ status: "saved", version: 1 });
-  expect(await create(fixed)).toMatchObject({ status: "saved" });
+  const saved = await create(fixed);
+  if (saved.status !== "saved") throw Error("Missing private record");
+  expect(
+    await writePluginRecord(business, target, token, {
+      op: "update",
+      resource: fixed,
+      recordKey: "main",
+      expectedVersion: 1,
+      fields: { label: "Revised" },
+    }),
+  ).toMatchObject({ status: "saved", version: 2 });
+  const history = async (person: WebActor) =>
+    asViewer(
+      business,
+      company,
+      person,
+      async (client) =>
+        (await client.query("select weft.record_history_for('user',$1,null) as page", [owner.id]))
+          .rows[0].page,
+    );
+  expect(await history(owner)).toBeNull();
+  expect(await history(sales)).toBeNull();
+  const audit = (person: WebActor) =>
+    searchAuditActor(business, company, person, owner.id, "Check plugin records");
+  expect((await audit(owner)).rows.map((r) => r.id)).toContain(saved.factId);
+  await expect(audit(sales)).rejects.toThrow();
+  expect(
+    await listPluginRecords(business, target, token, { resource: fixed, fields: ["record_key"] }),
+  ).toMatchObject({ status: "ok", items: [{ record_key: "main" }] });
   const update = (resource: string) =>
     writePluginRecord(business, target, token, {
       resource,
@@ -5432,6 +5461,86 @@ it("enforces company scope without contacts across writes, imports and pages", a
       createdAt: "2020-01-01T00:00:00Z",
       ...fields,
     });
+  expect((await apply("private", fixed)).outcome).toBe("applied");
+  await createSite(business, company, owner, "Company records");
+  const sites = (
+    await admin.query("select id from weft.sites where company_id=$1", [company])
+  ).rows.map((r) => r.id);
+  for (const key of ["site_manager", "sales", "read_only", "owner"]) {
+    const role = (await readRoles(business, company, owner)).find((r) => r.readyKey === key);
+    if (!role) throw Error("Missing role");
+    const id = await createPerson(
+      business,
+      company,
+      owner,
+      { name: key, email: `records-${key}@example.test` },
+      hash,
+    );
+    await setPersonRoles(business, company, owner, id, [role.id]);
+    await setPersonSites(business, company, owner, id, sites);
+    const viewer = { ...target, actor: await actor(id) };
+    const bearer = await needToken(viewer);
+    const read = (type: string, recordKey: string) =>
+      readPluginRecord(business, viewer, bearer, type, recordKey, ["value"]);
+    expect(await read(resource, "main")).toMatchObject({ status: "ok" });
+    if (key === "owner") {
+      expect(await read(fixed, "main")).toMatchObject({ status: "ok" });
+      await admin.query("update weft_auth.users set deactivated_at=now() where id=$1", [id]);
+      expect(await read(fixed, "main")).toEqual({ status: "denied" });
+      continue;
+    }
+    expect(
+      await undoPluginRecord(business, viewer, bearer, {
+        resource: fixed,
+        recordKey: "main",
+        factId: saved.factId,
+      }),
+    ).toEqual({ status: "denied" });
+    expect(
+      await writePluginRecord(business, viewer, bearer, {
+        op: "link",
+        resource: fixed,
+        recordKey: "main",
+        expectedVersion: 2,
+        fields: { subject: randomUUID() },
+      }),
+    ).toEqual({ status: "denied" });
+    for (const recordKey of ["main", "private", "absent"]) {
+      expect(await read(fixed, recordKey)).toEqual({ status: "denied" });
+      expect(
+        await writePluginRecord(business, viewer, bearer, {
+          op: "create",
+          resource: fixed,
+          recordKey,
+          fields,
+        }),
+      ).toEqual({ status: "denied" });
+      expect(
+        await writePluginRecord(business, viewer, bearer, {
+          op: "update",
+          resource: fixed,
+          recordKey,
+          expectedVersion: 2,
+          fields: { label: "changed" },
+        }),
+      ).toEqual({ status: "denied" });
+      expect(
+        await pluginNumber(business, viewer, bearer, true, {
+          series: "ticket",
+          resource: fixed,
+          recordId: recordKey,
+          idempotencyKey: randomUUID(),
+        }),
+      ).toEqual({ status: "denied" });
+    }
+    expect(
+      await listPluginRecords(business, viewer, bearer, {
+        resource: fixed,
+        fields: ["record_key"],
+        limit: 1,
+      }),
+    ).toEqual({ status: "denied" });
+  }
   await expect(apply("blocked", denied)).rejects.toMatchObject({ code: "42501" });
   for (let i = 0; i < 65; i++) expect((await apply(`list${i}`)).outcome).toBe("applied");
   expect((await apply("list0")).outcome).toBe("skipped");
@@ -5463,7 +5572,7 @@ it("enforces company scope without contacts across writes, imports and pages", a
         [owner.id],
       )
     ).rowCount,
-  ).toBe(1);
+  ).toBe(2);
   await expect(
     admin.query(
       "update weft.plugins set manifest=manifest #- '{data,companySchemas,prices.list}' where company_id=$1 and plugin_id=$2",
@@ -5471,6 +5580,37 @@ it("enforces company scope without contacts across writes, imports and pages", a
     ),
   ).rejects.toMatchObject({ code: "23514" });
 
+  const narrow =
+    "update weft.plugins set manifest=jsonb_set(manifest,'{data,companySchemas,prices.list,access}','\"owner\"') where company_id=$1 and plugin_id=$2";
+  await admin.query("begin");
+  await admin.query(narrow, [company, pluginId]);
+  await admin.query("rollback");
+  expect(
+    (
+      await admin.query(
+        "select from weft.plugin_company_records where resource=$1 and owner_only",
+        [resource],
+      )
+    ).rowCount,
+  ).toBe(0);
+  await admin.query(narrow, [company, pluginId]);
+  expect(
+    (
+      await admin.query(
+        "select from weft.plugin_company_records where resource=$1 and owner_only",
+        [resource],
+      )
+    ).rowCount,
+  ).toBe(66);
+  await expect(
+    admin.query(
+      "update weft.plugins set manifest=manifest #- '{data,companySchemas,prices.list,access}' where company_id=$1 and plugin_id=$2",
+      [company, pluginId],
+    ),
+  ).rejects.toMatchObject({ code: "23514" });
+  expect(await issuePluginContext(business, { ...target, actor: sales })).toBeNull();
+  await perform("disable", pluginId);
+  expect(await issuePluginContext(business, target)).toBeNull();
   await perform("uninstall", pluginId);
   const base = { ...saluti, id: pluginId, actions: [], ui: [], jobs: [] };
   expect(await installPlugin(business, company, owner, JSON.stringify(base))).toEqual({
@@ -5481,9 +5621,19 @@ it("enforces company scope without contacts across writes, imports and pages", a
   await expect(
     installPlugin(business, company, owner, JSON.stringify(linked)),
   ).rejects.toMatchObject({ code: "23514" });
+  await expect(
+    installPlugin(business, company, owner, JSON.stringify(manifest)),
+  ).rejects.toMatchObject({ code: "23514" });
   const blind = {
     ...manifest,
-    data: { ...manifest.data, grants: manifest.data.grants.filter((g) => g.op === "create") },
+    data: {
+      ...manifest.data,
+      companySchemas: {
+        ...manifest.data.companySchemas,
+        [resource]: { scope: "company", access: "owner" },
+      },
+      grants: manifest.data.grants.filter((g) => g.op === "create"),
+    },
   };
   expect(await installPlugin(business, company, owner, JSON.stringify(blind))).toEqual({
     answer: "restored",

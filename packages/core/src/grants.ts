@@ -819,6 +819,7 @@ export const READ_DEPENDENCIES = {
     "weft.notifications",
     "weft.order_revisions",
     "weft.person_appearance",
+    "weft.plugin_company_records",
     "weft.plugin_contexts",
     "weft.products",
     "weft.plugin_data",
