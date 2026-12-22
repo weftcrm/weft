@@ -481,6 +481,7 @@ it("limits an assistant harness to the action-bound read list", async () => {
   });
   await harness.run(async (client) => {
     await expect(client.listRecords()).resolves.toEqual([{ name: "Contact" }]);
+    await expect(client.hasInternalDeclaration("archive")).rejects.toMatchObject({ code: "grant" });
     await expect(client.readRecord("core.contact", "example", ["name"])).rejects.toMatchObject({
       code: "grant",
     });
@@ -662,6 +663,28 @@ describe("paged reads, versioned writes, and call budget", () => {
         consentEvidence: { state, proof, purposes: ["archive"], fields },
       },
     };
+    const copy = {
+      question: "Ask?",
+      explanation: "Why",
+      decline: "Skip",
+      detail: "More",
+      yes: "OK",
+      no: "No",
+    };
+    for (const internalDeclaration of [true, false]) {
+      const consentRequests = {
+        archive: { version: "1", self: copy, parent: copy, soleParent: copy, internalDeclaration },
+      };
+      const host = createTestHarness({
+        manifest: { ...manifest, data: { ...manifest.data, consentRequests } },
+        handle: () => true,
+      });
+      await host.run(async (client) => {
+        if (internalDeclaration) expect(await client.hasInternalDeclaration("archive")).toBe(true);
+        else await expect(client.hasInternalDeclaration("archive")).rejects.toThrow();
+        await expect(client.hasInternalDeclaration("other")).rejects.toThrow();
+      });
+    }
     for (const revoked of ["use", "missing"]) {
       expect(() =>
         createTestHarness({

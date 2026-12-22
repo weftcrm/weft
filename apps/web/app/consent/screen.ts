@@ -55,11 +55,35 @@ const present = (id,focus) => {
  el(focus).focus();
  window.scrollTo(0,0);
 };
-function finish(text,review){
+function finish(text,review,tablet){
+ if(tablet) {
+  text="Grazie, restituisci il tablet";
+  setTimeout(()=>document.body.replaceChildren(),5000);
+ }
  token=review || "";
  el("confirmation").textContent=text;
  el("review").hidden=!review;
  present("result","confirmation");
+}
+const narrow=matchMedia("(max-width:48rem)");
+function draw({illustration,appearance}){
+ const svg=el("drawing");
+ svg.toggleAttribute("hidden",!illustration);
+ narrow.onchange=()=>{
+  svg.replaceChildren();
+  if(!illustration)return;
+  const phone=narrow.matches && illustration.narrow;
+  svg.setAttribute("viewBox",phone?"0 0 700 350":"0 0 1000 293");
+  for(const line of phone||illustration.wide){
+   const path=document.createElementNS("http://www.w3.org/2000/svg","path");
+   path.setAttribute("d",line.d);
+   path.setAttribute("stroke",line.tone==="highlight"?appearance.highlight:"currentColor");
+   path.setAttribute("stroke-opacity",line.opacity);
+   path.setAttribute("stroke-width",line.width);
+   svg.append(path);
+  }
+ };
+ narrow.onchange();
 }
 async function request(choice){
  if(busy)return;
@@ -68,7 +92,7 @@ async function request(choice){
   const response=await fetch("/consent",{method:"POST",cache:"no-store",credentials:"omit",redirect:"error",headers:{"Content-Type":"application/json"},body:JSON.stringify({token,choice})});
   if(!response.ok) throw Error();
   const data=await response.json();
-  if(choice) return finish(data.confirmation,data.review);
+  if(choice) return finish(data.confirmation,data.review,data.tablet);
   if(data.appearance){
     document.body.style.fontFamily=data.appearance.stack;
     el("drawing").style.color=data.appearance.stroke;
@@ -79,13 +103,7 @@ async function request(choice){
   for(const name of ["question","explanation","decline","detailText"]) el(name).textContent=data.text[name==="detailText"?"detail":name];
   el("previous").hidden=!data.previous;
   el("previous").textContent=data.previous==="yes"?"La tua scelta attuale è Sì.":"La tua scelta attuale è No.";
-  el("drawing").replaceChildren();
-  el("drawing").toggleAttribute("hidden",!data.illustration);
-  for(const d of data.illustration||[]){
-    const path=document.createElementNS("http://www.w3.org/2000/svg","path");
-    path.setAttribute("d",d);
-    el("drawing").append(path);
-  }
+  draw(data);
   present("choice","question");
  }catch{finish("Collegamento non disponibile.");}
  finally{busy=false;}
@@ -107,7 +125,7 @@ export function screen() {
     `<!doctype html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>La tua scelta · Weft</title><style nonce="${nonce}">${styles}</style></head>
 <body><main>
 <div id="choice" hidden>
-<svg id="drawing" viewBox="0 0 1000 300" preserveAspectRatio="xMidYMid slice" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"></svg>
+<svg id="drawing" preserveAspectRatio="none" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2"></svg>
 <article><section><p id="previous" hidden></p><h1 id="question" tabindex="-1"></h1><p id="explanation"></p></section>
 <section><div class="pair"><button id="yes">Sì</button><button id="no">No</button></div><p id="decline"></p><button id="more">Come usiamo i dati</button></section></article></div>
 <section id="detail" hidden><h2 tabindex="-1" id="title">Come usiamo i dati</h2><p id="detailText"></p><button id="back">Torna alla domanda</button></section>

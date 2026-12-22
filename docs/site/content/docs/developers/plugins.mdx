@@ -652,7 +652,7 @@ Binding pins both versions without editing either record. The first binding fixe
 
 ### One-touch requests
 
-Add `data.consentRequests` beside `data.consentEvidence`. Each key must be a declared purpose. The proof type must be immutable. The host renders plain text and optional SVG path data in a fixed 1000 × 300 viewBox. A path can use only absolute M, L, Q, C and Z commands with numbers and separators. Never put contact details, markup, URLs or placeholders for personal data in the copy.
+Add `data.consentRequests` beside `data.consentEvidence`. Each key must be a declared purpose. The proof type must be immutable. The host renders plain text and optional SVG path data in a 1000 × 293 wide viewBox and an optional 700 × 350 narrow viewBox. Each path uses a theme tone (highlight or accent), opacity from 0 to 1 and width from 1 to 3. A path can use only absolute M, L, Q, C and Z commands with numbers and separators. Never put contact details, markup, URLs or placeholders for personal data in the copy.
 
 ```ts
 const self = {
@@ -667,21 +667,27 @@ const consentRequests = {
   archive: {
     version: "1",
     self,
-    parent: { ...self, question: "Possiamo usare le preferenze di tuo figlio?" },
+    parent: { ...self, question: "Possiamo usare le preferenze di tuo figlio?", explanation: "Confermi anche l’accordo dell’altro genitore." },
+    soleParent: { ...self, explanation: "Dichiari di essere l’unico genitore che decide." },
+    renew: { ...self, explanation: "Ora decidi tu." },
+    declared: { ...self, explanation: "Abbiamo già le tue preferenze." },
     guardian: { ...self, question: "Rispondi come tutore per i suggerimenti?" },
-    illustration: ["M300 180 Q400 120 500 180 Q600 120 700 180"],
+    illustration: {
+      wide: [{ d: "M0 180 Q500 20 1000 180", tone: "highlight", width: 2.6, opacity: 1 }],
+      narrow: [{ d: "M0 220 Q350 40 700 220", tone: "accent", width: 2, opacity: 0.9 }]
+    },
     internalDeclaration: true
   }
 };
 ```
 
-Change the version whenever the copy changes. A version cannot be reused with different content. On an assigned contact, choose an adult or a verified family member. The guardian variant requires a manager or owner. The family link and the date of majority are checked again on submission. The operator must verify who is present. A tap does not establish identity.
+Change the version whenever the copy changes. A version cannot be reused with different content, including after reinstallation. The optional renew and declared variants replace self copy at majority and for a historical declaration. On a parent or sole-parent page, the host prefixes the question with the first word of the child’s name. Verify the given name comes first before issuing a link. On an assigned contact, choose an adult or a verified family member. The guardian variant requires a manager or owner. The family link and the date of majority are checked again on submission. The operator must verify who is present. A tap does not establish identity.
 
-Handing over a tablet ends the operator session. Use a dedicated browser profile without other open tabs and device kiosk mode to restrict access outside Weft. A tablet ticket expires after ten minutes. Links and QR codes expire after 24 hours. Issuing another request for the same purpose replaces the first. **Revoke link** cancels the outstanding ticket. A choice can be reviewed using a fresh ticket. A yes also provides a one-time review ticket on the confirmation screen. A no revokes live states and suppresses further prompts. A change back to yes creates a new pair.
+Handing over a tablet ends the operator session. Use a dedicated browser profile without other open tabs or saved passwords and use device kiosk mode to restrict access outside Weft. A tablet ticket expires after ten minutes. The shared screen clears five seconds after an answer and issues no review ticket. Expired tickets are swept by the worker. Links and QR codes expire after 24 hours. Issuing another request for the same purpose replaces the first. **Revoke link** cancels the outstanding ticket. A choice can be reviewed using a fresh ticket. Only a personal link or QR confirmation after a yes offers an immediate review, within the original deadline. A no revokes live states and suppresses further prompts. A change back to yes creates a new pair.
 
-The host API `consentOptions` returns the installation, purpose, current status and any live receipt references for the web viewer. Use the proof and state UUIDs as record keys with version 1. `consentFile` reads the verified UTF-8 JSON bytes. Service confirmation stays disabled. A trusted message adapter can use `issueConsent` with channel `message` and `answerConsent` with `{ messageId, reply: "SÌ" | "NO" }` after matching the sender and request. The public page cannot answer message tickets.
+The host API `consentOptions` returns the installation, purpose, current status and any live receipt references for the web viewer. Use the proof and state UUIDs as record keys with version 1. `consentFile` reads the verified UTF-8 JSON bytes. The owner can download the verified file from the contact page. The responder’s assignee can also read evidence within the site boundaries. Service confirmation stays disabled. A trusted message adapter can use `issueConsent` with channel `message` to obtain a request ID without a bearer token. Pass that ID to `answerConsent(pool, company, requestId, { messageId, reply: "SÌ" })` (or reply `"NO"`) after matching the sender and request. The public page cannot answer message tickets.
 
-Only imported contacts qualify for `declareHistoricalConsent`. It requires an owner web session with second factor, a reason and optionally the original open import session credentials. The declaration is audited. With explicit `internalDeclaration`, the host displays `declared` to the assigned web viewer. This status has no record key, file or consent binding. There is no declaration API for assistants, connectors, outbound messages or third-party exports.
+Only imported contacts qualify for `declareHistoricalConsent`. It requires an owner web session with second factor, a reason and optionally the original open import session credentials. The declaration is audited. With explicit `internalDeclaration`, the host displays `declared` to the assigned web viewer. The SDK method `client.hasInternalDeclaration(purpose)` reads this flag for the current contact only in a direct web records session. After that call the runner permits only display reads. A new decision or withdrawal closes the declaration with date and reason and keeps its history. This status has no record key, file or consent binding. There is no declaration API for assistants, connectors, outbound messages or third-party exports.
 
 ## Signed upgrades and record bindings
 

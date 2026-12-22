@@ -8846,6 +8846,18 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
         }),
       );
       expect(yes).toEqual(no);
+      const drawing = target.locator("#drawing");
+      await expect(drawing.locator("path")).toHaveCount(17);
+      const width = target.viewportSize()?.width;
+      expect(await drawing.getAttribute("viewBox")).toBe(
+        width === 390 ? "0 0 700 350" : "0 0 1000 293",
+      );
+      for (const path of await drawing.locator("path").all()) {
+        const box = await path.boundingBox();
+        if (!box || !width) throw Error("missing line");
+        expect(box.x).toBeLessThanOrEqual(0);
+        expect(box.x + box.width).toBeGreaterThanOrEqual(width);
+      }
       await expectAccessible(target, "consent");
     }
     await controls();
@@ -8868,18 +8880,33 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     await mobile.getByRole("button", { name: "Come usiamo i dati" }).tap();
     await expect(mobile.getByText(copy.detail)).toBeVisible();
     await mobile.getByRole("button", { name: "Torna alla domanda" }).tap();
+    await mobile.getByRole("button", { name: "Sì", exact: true }).tap();
+    await expect(mobile.getByText(copy.yes)).toBeVisible();
+    await page.goto(contact);
+    await page.getByText(copy.question, { exact: true }).click();
+    const file = await page.getByRole("link", { name: "Scarica la prova" }).getAttribute("href");
+    if (!file) throw Error("missing receipt");
+    const downloaded = await page.request.get(file);
+    expect(downloaded.headers()["content-disposition"]).toContain("attachment");
+    expect(downloaded.headers()["cache-control"]).toContain("no-store");
+    expect(await downloaded.json()).toMatchObject({ subject, answer: "yes", text: copy });
+    expect((await mobile.request.get(new URL(file, url).href, { maxRedirects: 0 })).ok()).toBe(
+      false,
+    );
+    await mobile.getByRole("button", { name: "Rivedi la scelta" }).tap();
     await mobile.getByRole("button", { name: "No", exact: true }).tap();
     await expect(mobile.getByText(copy.no)).toBeVisible();
     await mobile.goto(url);
     await expect(mobile.getByText("Collegamento non disponibile.")).toBeVisible();
     await controls();
+    const handoff = page.waitForResponse((r) => new URL(r.url()).pathname === "/consent/issue");
     await page.getByRole("button", { name: "Mostra sul tablet e disconnettimi" }).click();
+    expect((await (await handoff).allHeaders())["clear-site-data"]).toContain("cache");
     await screen(page);
     await page.getByRole("button", { name: "Sì", exact: true }).press("Enter");
-    await expect(page.getByText(copy.yes)).toBeVisible();
-    await page.getByRole("button", { name: "Rivedi la scelta" }).tap();
-    await page.getByRole("button", { name: "No", exact: true }).tap();
-    await expect(page.getByText(copy.no)).toBeVisible();
+    await expect(page.getByText("Grazie, restituisci il tablet")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Rivedi la scelta" })).toHaveCount(0);
+    await expect(page.locator("body")).toBeEmpty({ timeout: 8000 });
     await page.goBack();
     await expect(page.locator("body")).not.toContainText("Private Sample");
     await page.goto(contact);

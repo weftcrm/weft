@@ -702,8 +702,8 @@ export const pluginWrites = [
 export const exclusions = [
   exclude(
     "Only a person can answer a consent request. Historical declarations require the owner and never count as proof.",
-    "consent.declared",
-    "consent consent/issue",
+    "consent.declared consent.revoked",
+    "consent consent/issue consent/file",
   ),
   exclude(
     "Installation, sign-in, passwords, recovery and account protection stay in Weft.",

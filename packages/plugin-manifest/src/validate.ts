@@ -27,14 +27,23 @@ import { renderCheckedSummary, type SummaryLang } from "./summary.ts";
 export type ConsentCopy = Readonly<
   Record<"question" | "explanation" | "decline" | "detail" | "yes" | "no", string>
 >;
+type Strokes = readonly {
+  readonly d: string;
+  readonly tone: "highlight" | "accent";
+  readonly opacity: number;
+  readonly width: number;
+}[];
 export interface ConsentRequest {
   readonly version: string;
   readonly self: ConsentCopy;
   readonly parent: ConsentCopy;
+  readonly soleParent: ConsentCopy;
+  readonly renew?: ConsentCopy;
+  readonly declared?: ConsentCopy;
   readonly guardian?: ConsentCopy;
   readonly internalDeclaration?: boolean;
-  /** SVG path data only, in a 1000 by 300 viewBox. */
-  readonly illustration?: readonly string[];
+  /** Absolute paths, in 1000 × 293 and optional 700 × 350 viewBoxes. */
+  readonly illustration?: { readonly wide: Strokes; readonly narrow?: Strokes };
 }
 
 export interface LineKind {

@@ -288,6 +288,30 @@ export function sampleConsentCard() {
     explanation:
       "Scegliendo Sì dichiari di essere il genitore e di avere il consenso dell’altro genitore.",
   };
+  function lines(width: number, height: number) {
+    return Array.from({ length: 17 }, (_, i) => {
+      const t = i / 16;
+      const d = Array.from({ length: 121 }, (_, k) => {
+        const x = k / 120;
+        const arc = (center: number, spread: number, depth: number) =>
+          depth * Math.exp(-0.5 * ((x - center) / spread) ** 2);
+        const wave =
+          arc(0.2, 0.035, 0.35) +
+          arc(0.33, 0.06, 0.86) +
+          arc(0.53, 0.075, 1) +
+          arc(0.72, 0.07, 0.42) +
+          arc(0.87, 0.05, 0.24);
+        const y = height * (0.3 + 0.62 * t + 0.34 * (1 - t) ** 1.7 * wave);
+        return (k ? "L" : "M") + (x * width).toFixed(1) + " " + y.toFixed(1);
+      }).join("");
+      return {
+        d,
+        tone: i ? "accent" : "highlight",
+        opacity: i ? Number((0.95 - 0.72 * t).toFixed(2)) : 1,
+        width: i ? 1.6 : 2.6,
+      };
+    });
+  }
   const guardian = { ...parent, explanation: "Scegliendo Sì dichiari di essere il tutore." };
   return {
     format: 2,
@@ -323,11 +347,14 @@ export function sampleConsentCard() {
           self,
           parent,
           guardian,
+          soleParent: {
+            ...parent,
+            explanation: "Scegliendo Sì dichiari di essere l’unico genitore che decide.",
+          },
+          renew: { ...self, explanation: "Ora decidi tu. " + self.explanation },
+          declared: { ...self, explanation: "Abbiamo già le tue preferenze. " + self.explanation },
           internalDeclaration: true,
-          illustration: Array.from({ length: 10 }, (_, i) => {
-            const offset = i * 8;
-            return `M500 ${228 - offset} Q425 ${158 - offset} 290 ${175 - offset} L290 ${168 - offset} Q425 ${151 - offset} 500 ${221 - offset} Q575 ${151 - offset} 710 ${168 - offset} L710 ${175 - offset} Q575 ${158 - offset} 500 ${228 - offset} Z`;
-          }),
+          illustration: { wide: lines(1000, 293), narrow: lines(700, 350) },
         },
       },
     },

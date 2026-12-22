@@ -33,6 +33,8 @@ function sameToken(left: string, right: string): boolean {
 
 function granted(manifest: PluginManifest, request: RpcRequest): boolean {
   const { params } = request;
+  if (request.method === "consent.declared")
+    return manifest.data.consentRequests?.[String(params.purpose)]?.internalDeclaration === true;
   if (request.method === "connectors.call")
     return manifest.connectors.some(
       (c) => c.id === params.connector && c.responses?.some((r) => r.action === params.action),

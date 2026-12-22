@@ -31,6 +31,11 @@ export function ConsentControls({
     <details>
       <summary>{option.question}</summary>
       <p>{status[option.status]}</p>
+      {option.receipt ? (
+        <a href={`/consent/file?id=${option.receipt.id}`} download>
+          Scarica la prova
+        </a>
+      ) : null}
       {option.writable ? (
         <form
           onSubmit={async (event) => {
@@ -94,10 +99,11 @@ export function ConsentControls({
                 <option value="">Scegli</option>
                 <option value="self">La persona maggiorenne</option>
                 <option value="parent">Genitore</option>
+                <option value="soleParent">Unico genitore che decide</option>
                 {option.guardian ? <option value="guardian">Tutore</option> : null}
               </select>
             </label>
-            {role === "parent" || role === "guardian" ? (
+            {role === "parent" || role === "soleParent" || role === "guardian" ? (
               <>
                 <label>
                   Familiare verificato

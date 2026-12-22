@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, randomBytes } from "node:crypto";
-import type { ConsentCopy } from "@weft/plugin-manifest";
+import type { ConsentCopy, ConsentRequest } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
@@ -21,7 +21,10 @@ type Target = Pick<ConsentOption, "plugin" | "purpose"> & { subject: string };
 export type ConsentIssue = Target & {
   channel: "link" | "tablet" | "qr" | "message" | "cancel";
   review: boolean;
-} & ({ role: "self" } | { role: "parent" | "guardian"; responder: string; birth: string });
+} & (
+    | { role: "self" }
+    | { role: "parent" | "soleParent" | "guardian"; responder: string; birth: string }
+  );
 
 function secret() {
   return randomBytes(32).toString("base64url");
@@ -95,7 +98,7 @@ export function issueConsent(
   actor: PersonActor,
   input: ConsentIssue,
 ) {
-  const token = secret();
+  const token = input.channel === "message" ? undefined : secret();
   return asViewer(pool, company, actor, async (client) => {
     const { subject, plugin, purpose, role, channel } = input;
     const result = await client.query("select weft.consent_issue($1,$2,$3,$4,$5,$6,$7,$8,$9) ok", [
@@ -106,14 +109,13 @@ export function issueConsent(
       role,
       role === "self" ? subject : input.responder,
       role === "self" ? null : input.birth,
-      digest(token),
+      token && digest(token),
       input.review,
     ]);
-    return result.rows[0]?.ok === true
-      ? channel === "cancel"
-        ? { cancelled: true as const }
-        : { token }
-      : null;
+    const id: string | undefined = result.rows[0]?.ok;
+    if (!id) return null;
+    if (channel === "cancel") return { cancelled: true as const };
+    return token ? { token } : { requestId: id };
   });
 }
 
@@ -121,10 +123,10 @@ export interface ConsentView {
   theme: string[];
   text: ConsentCopy;
   version: string;
-  illustration: string[] | null;
+  illustration: ConsentRequest["illustration"] | null;
   previous: "yes" | "no" | null;
 }
-type Confirmed = { confirmation: string; review?: string };
+type Confirmed = { confirmation: string; review?: string; tablet?: boolean };
 
 async function exchange<T>(
   pool: pg.Pool,
@@ -134,14 +136,14 @@ async function exchange<T>(
   message?: string,
   next?: string,
 ) {
-  if (!/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
+  if (message ? !/^[0-9a-f-]{36}$/.test(token) : !/^[A-Za-z0-9_-]{43}$/.test(token)) return null;
   return withCompany(
     pool,
     company,
     async (client) =>
       (
         await client.query<{ result: T | null }>("select weft.consent_answer($1,$2,$3,$4) result", [
-          digest(token),
+          token && digest(token),
           answer,
           message,
           next && digest(next),
@@ -171,7 +173,7 @@ export async function answerConsent(
     return null;
   const yes = message ? reply.reply === "SÌ" : reply.choice === "yes";
   const review = !message && yes ? secret() : undefined;
-  const result = await exchange<Confirmed>(
+  const result = await exchange<Confirmed & { reviewable?: boolean }>(
     pool,
     company,
     token,
@@ -179,5 +181,8 @@ export async function answerConsent(
     message ? reply.messageId : undefined,
     review,
   );
-  return result && review ? { ...result, review } : result;
+  if (!result) return null;
+  const { confirmation, tablet, reviewable } = result;
+  if (tablet) return { confirmation, tablet };
+  return reviewable && review ? { confirmation, review } : { confirmation };
 }

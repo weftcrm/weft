@@ -51,6 +51,22 @@ function text(pattern: string, maxLength: number, minLength = 1) {
 }
 
 const consentText = (limit: number) => text("^(?=.*\\S)[^<>\\x00-\\x08\\x0b-\\x1f]*$", limit);
+const strokes = {
+  type: "array",
+  minItems: 1,
+  maxItems: 48,
+  items: {
+    type: "object",
+    additionalProperties: false,
+    required: ["d", "tone", "opacity", "width"],
+    properties: {
+      d: text("^M[MLCQZ0-9., -]+$", 2048),
+      tone: { enum: ["highlight", "accent"] },
+      opacity: { type: "number", minimum: 0, maximum: 1 },
+      width: { type: "number", minimum: 1, maximum: 3 },
+    },
+  },
+} as const;
 const consentCopy = {
   type: "object",
   additionalProperties: false,
@@ -176,18 +192,21 @@ export const MANIFEST_SCHEMA = freezeTree({
           additionalProperties: {
             type: "object",
             additionalProperties: false,
-            required: ["version", "self", "parent"],
+            required: ["version", "self", "parent", "soleParent"],
             properties: {
               version: text("^[a-zA-Z0-9._-]+$", 64),
               self: consentCopy,
               parent: consentCopy,
+              soleParent: consentCopy,
+              renew: consentCopy,
+              declared: consentCopy,
               guardian: consentCopy,
               internalDeclaration: { type: "boolean" },
               illustration: {
-                type: "array",
-                minItems: 1,
-                maxItems: 48,
-                items: text("^M[MLCQZ0-9., -]+$", 512),
+                type: "object",
+                additionalProperties: false,
+                required: ["wide"],
+                properties: { wide: strokes, narrow: strokes },
               },
             },
           },

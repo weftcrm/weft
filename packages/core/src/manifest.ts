@@ -556,6 +556,6 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
   {
     version: 109,
     name: "0109_consent_requests",
-    checksum: "5c6d2a9b184d5a26110c14d37ceddc5ee7b44ea3baf70e3bcc8ad2a277822f4a",
+    checksum: "1490e8d97a06188e59d2661805b51ad9fc88c3253b10b11db85abdce5f835bb4",
   },
 ]);

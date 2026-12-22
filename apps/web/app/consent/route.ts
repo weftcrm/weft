@@ -48,7 +48,7 @@ export async function POST(request: Request) {
     !/^[1-9][0-9]{0,2}$/.test(request.headers.get("content-length") ?? "")
   )
     return unavailable();
-  const ip = secret ? request.headers.get("x-weft-client-ip") : "127.0.0.1";
+  const ip = request.headers.get(secret ? "x-weft-client-ip" : "x-weft-peer");
   if (!ip || !isIP(ip) || ip.includes("%")) return unavailable();
   const release = enter("consent", createHash("sha256").update(sourceNetwork(ip)).digest("hex"));
   if (!release) return unavailable(429);
@@ -75,6 +75,7 @@ export async function POST(request: Request) {
         font: theme.font,
         stack: FONT_STACKS[theme.font],
         family: FONT_NAMES[theme.font],
+        highlight: color("text/primary", "dark", workspaceTokens(theme)),
         stroke: color("accent/text", "dark", workspaceTokens(theme)),
       };
       return Response.json({ ...view, appearance }, { headers: privateHeaders });

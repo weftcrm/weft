@@ -2342,6 +2342,16 @@ const CORE = createActionRegistry([
     }),
   ),
   {
+    id: "core.consent.revoked",
+    version: 1,
+    target: "contact",
+    allow: { system: ["policy"] },
+    undo: { kind: "none", reason: "A fresh decision needs a new proof." },
+    async run() {
+      throw new Error("Only database policy can retire consent");
+    },
+  },
+  {
     id: "core.consent.declared",
     version: 1,
     target: "contact",

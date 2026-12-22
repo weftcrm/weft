@@ -14,7 +14,7 @@ export async function POST(request: Request) {
     if (
       !sameOrigin(request.headers, base) ||
       request.headers.get("content-type") !== "application/json" ||
-      Number(request.headers.get("content-length")) > 1024
+      !/^([1-9][0-9]{0,2}|10[01][0-9]|102[0-4])$/.test(request.headers.get("content-length") ?? "")
     )
       return denied();
     const actor = await requirePerson(request.headers);
@@ -25,12 +25,13 @@ export async function POST(request: Request) {
       !company ||
       !pool ||
       !["qr", "link", "tablet", "cancel"].includes(input.channel) ||
-      !["self", "parent", "guardian"].includes(input.role) ||
+      !["self", "parent", "soleParent", "guardian"].includes(input.role) ||
       typeof input.review !== "boolean"
     )
       return denied();
     const issued = await issueConsent(pool, company, actor, input);
     if (!issued) return denied();
+    if (issued.requestId) return denied();
     if (issued.cancelled) return Response.json({ cancelled: true }, { headers: privateHeaders });
     const response = Response.json(
       { url: new URL(`/consent#${issued.token}`, base).href },

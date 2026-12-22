@@ -286,6 +286,7 @@ describe("action registry", () => {
       "core.catalog.variant_created@1",
       "core.company_theme.changed@1",
       "core.consent.declared@1",
+      "core.consent.revoked@1",
       "core.contact.activity_added@1",
       "core.contact.became_customer@1",
       "core.contact.created@1",
