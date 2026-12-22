@@ -52,6 +52,8 @@ services:
     command: [runner.py, OpenAI]
   grok:
     <<: *runner
+    # Linux counts threads here. The launcher restricts Grok to one process.
+    pids_limit: 64
     command: [runner.py, Grok]
 
 volumes:

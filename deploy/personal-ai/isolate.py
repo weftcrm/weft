@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Unprivileged Linux launcher. Fail closed if Landlock ABI 4 is unavailable."""
 import ctypes
+import errno
 import os
 import struct
 import sys
@@ -17,9 +18,37 @@ def checked(value):
     return value
 
 
+def threads_only():
+    """Grok needs more than 32 threads but may never spawn another process."""
+    sec = ctypes.CDLL("libseccomp.so.2")
+    sec.seccomp_init.restype = ctypes.c_void_p
+    context = ctypes.c_void_p(sec.seccomp_init(0x7fff0000))  # SCMP_ACT_ALLOW
+    if not context:
+        raise RuntimeError("seccomp unavailable")
+
+    def deny(name, error, condition=None):
+        number = sec.seccomp_syscall_resolve_name(name)
+        if number < 0:
+            raise RuntimeError("unrecognized syscall")
+        checked(sec.seccomp_rule_add_array(context, 0x50000 | error, number,
+                                           int(condition is not None), condition))
+
+    # clone3 hides flags behind a pointer. Force the libc fallback to clone.
+    deny(b"clone3", errno.ENOSYS)
+    if os.uname().machine == "x86_64":
+        deny(b"fork", errno.EPERM)
+        deny(b"vfork", errno.EPERM)
+    # struct scmp_arg_cmp: argument 0, SCMP_CMP_MASKED_EQ, CLONE_THREAD, zero.
+    deny(b"clone", errno.EPERM, struct.pack("IIQQ", 0, 7, 0x10000, 0))
+    checked(sec.seccomp_load(context))
+    sec.seccomp_release(context)
+
+
 def confine(binary):
     if os.getuid() != 65534 or libc.prctl(39, 0, 0, 0, 0) != 1:  # PR_GET_NO_NEW_PRIVS
         raise RuntimeError("invalid identity")
+    if binary == "/programs/grok":
+        threads_only()
     abi = checked(libc.syscall(CREATE, 0, 0, 1))
     if abi < 4:
         raise RuntimeError("Landlock ABI 4 required")

@@ -4,6 +4,7 @@ import asyncio
 import os
 import secrets
 import ssl
+import subprocess
 import sys
 import time
 from contextlib import suppress
@@ -68,6 +69,23 @@ async def check(provider):
         raise SystemExit("empty home reported a connected account")
     if provider == "Grok":
         assert rc == 0 and b"You are not authenticated." in output
+        subprocess.run([sys.executable, "-B", "-c", """
+import os
+import threading
+from isolate import threads_only
+
+threads_only()
+thread = threading.Thread(target=lambda: None)
+thread.start()
+thread.join()
+try:
+    if os.fork() == 0:
+        os._exit(1)
+except PermissionError:
+    pass
+else:
+    raise AssertionError("child process permitted")
+"""], user=65534, group=65534, extra_groups=[], check=True)
     elif rc != 1:
         raise SystemExit(f"{provider} unexpected signed-out status {rc}")
     await check_sni()

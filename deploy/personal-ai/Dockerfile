@@ -5,7 +5,7 @@ RUN node --input-type=module -e 'import {personalPrograms} from "/programs.ts";c
 
 FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3-aiohttp python3-cryptography ca-certificates libstdc++6 libatomic1 \
+    python3-aiohttp python3-cryptography ca-certificates libstdc++6 libatomic1 libseccomp2 \
     && rm -rf /var/lib/apt/lists/* && mkdir /bus /profiles && chmod 700 /bus /profiles
 WORKDIR /service
 COPY --from=registry /registry.json .
