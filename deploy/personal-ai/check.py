@@ -12,6 +12,7 @@ from protocol import LIMITS, PROGRAMS, PROMPT
 
 root = Path(os.environ["EXECUTOR_DIR"])
 tls = ssl.create_default_context(cafile=str(root / "gateway/ca.crt"))
+tls.verify_flags |= ssl.VERIFY_X509_STRICT
 key = (root / "gateway/bearer").read_text().strip()
 
 
