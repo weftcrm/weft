@@ -53,5 +53,6 @@
 
 - [After-sales](/docs/team/plugins#after-sales) covers optional deliveries, support tickets, filtered order search, paged queues, reassignment, contact audit and personal agenda links. Migration `0089_after_sales` adds `importAfterSales` for the `after_sales` v1 session. No assistant tools.
 
+- [Meta Lead Ads](/docs/crm/meta-leads) covers direct signed Page events, form mapping, duplicate review and recovery every 15 minutes.
 - [Google Calendar](/docs/crm/google-calendar) covers personal consent, private imports, sharing settings, cancellations and reconnecting. No agent tools.
 - [Personal data requests](/docs/crm/contacts#personal-data-requests) covers owner export, erasure and privacy review. [Offline replay](/docs/self-hosting/historical-import#recovering-personal-data-decisions) requires a verified external journal.

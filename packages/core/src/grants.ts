@@ -173,6 +173,8 @@ const READ_MIGRATIONS = [
 ];
 
 const WEB_PLUGINS = [
+  "function weft.meta_web(op text, d jsonb, secret bytea): EXECUTE",
+  "function weft.meta_inbound(events jsonb, proof_key bytea, blocked bytea): EXECUTE",
   "function weft.calendar_web(op text, data jsonb, secret bytea): EXECUTE",
   "function weft.consent_file(p_receipt uuid): EXECUTE",
   "function weft.consent_internal(p_token bytea, p_plugin text, p_subject uuid, p_purpose text): EXECUTE",
@@ -284,6 +286,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
   [INDEXER_ROLE]: [],
   [RUNTIME_ROLE]: [],
   [JOBS_ROLE]: [
+    "function weft.meta_job(ticket uuid, result jsonb): EXECUTE",
     "function weft.calendar_job(v uuid, result jsonb): EXECUTE",
     "function weft.calendar_revoke_job(done uuid): EXECUTE",
     "function weft.mail_sweep(): EXECUTE",
@@ -851,6 +854,8 @@ export const READ_DEPENDENCIES = {
     "weft.index_builds",
     "weft.mail_oppositions",
     "weft.mailboxes",
+    "weft.meta_forms",
+    "weft.meta_requests",
     "weft.notes",
     "weft.notification_preferences",
     "weft.notifications",
