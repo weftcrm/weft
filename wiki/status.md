@@ -14,6 +14,14 @@ The opt-in queue contract uses `conversation_queues` and `conversation_threads.c
 
 Stop old processes before applying [0111](../packages/core/migrations/0111_knowledge.sql), then refresh the Linux barrier report. [Company knowledge](../docs/site/content/docs/team/knowledge.mdx) explains the separate visitor and staff searches, PDF reader and revision contract. Run the core knowledge unit and database tests and the owner browser suite. Check that removing a source retires its citation with AI off. The bilingual shop fixture requires at least 90% top-three accuracy separately for Italian and English. The sealed browser suite needs poppler-utils and util-linux to exercise PDF correction and explicit publication. The install workflow runs `packages/core/test/knowledge-pdf-linux.ts` in the built image with networking disabled.
 
+## One-touch consent (#181)
+
+Apply [0109_consent_requests](../packages/core/migrations/0109_consent_requests.sql) and refresh the runner barrier report. On an assigned contact, [consent controls](../apps/web/app/contacts/[id]/consent.tsx) offer a signed-out tablet, QR code or single-use personal link. Operators can revoke pending links. Authorized viewers can download verified receipts.
+
+Only an owner can [declare historical consent](../packages/core/src/consent.ts) for an imported contact. The declaration is audited. With plugin opt-in, `client.hasInternalDeclaration(purpose)` reads a display flag for the current contact in a web records session. Assistants have no consent tools.
+
+Personal data requests cover pending requests, receipts, refusals and declaration history. Shared evidence requires review. A hold invalidates pending requests. Erasure removes personal receipts and their proof and state, redacts the declaration reason and keeps closed history and minimal refusal data.
+
 ## Personal Google Calendar
 
 Apply [0106](../packages/core/migrations/0106_google_calendar.sql) and refresh the Linux barrier report. The optional official plugin uses a personal vault entry and a 15-minute jobs loop. [Setup and permissions](../docs/site/content/docs/crm/google-calendar.mdx) cover account changes and private events. The [database scenario](../packages/core/test/db/activities.db.test.ts) injects a fake Google transport. The sealed [browser scenario](../apps/web/test/browser/owner.browser.test.ts) disconnects and reconnects across viewport sizes. Neither needs Google credentials.

@@ -2,6 +2,64 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## WhatsApp Business (0112_whatsapp)
+
+**2026-12-22.** [Shared queues](../packages/core/migrations/0112_whatsapp.sql) are opt-in so existing mailboxes keep their recipient rules. Each WhatsApp line has its own queue. The original recipient stays in the history while current assignment or a claim determines who can reply. Sending requires a delegated line and checks for objections. Free-form replies require a customer message within 24 hours. Business-initiated messages require live consent evidence for the configured purpose.
+
+The [channel](../packages/core/src/whatsapp.ts) verifies signed events before processing them. A send enters `uncertain` before the provider call. If the response is lost, a matching receipt can supply the provider message ID and reconcile delivery without sending a duplicate.
+
+## Reviewed company knowledge (0111_knowledge)
+
+**2026-12-22.** [PostgreSQL full-text search](../packages/core/migrations/0111_knowledge.sql) runs without AI or new extensions. Each source selects Italian or English. Search folds accents, matches inflections and normalizes measurements and codes. Ranking combines matching terms and proximity, with greater weight for titles.
+
+Only explicitly published sources reach `weft.knowledge_public`. The separate `weft.knowledge_staff` entry point checks current access. Owners can review all sources. Other staff need both the specified role and site. Only owners can use `weft.knowledge_change`. Replacement or withdrawal invalidates prior revision references in the same transaction. The audit records identifiers, actor and operation without source text. There are no MCP tools.
+
+The Linux app image includes `poppler-utils` and `util-linux`. The [PDF reader](../packages/core/src/knowledge/pdf.ts) runs `pdftotext` under `prlimit` to bound resource use. If the tools are absent or the document is a scan, enter text manually. There is no OCR.
+
+## Meta Lead Ads (0110_meta_leads)
+
+**2026-12-22.** The dedicated [Page webhook](../apps/web/app/api/connectors/meta/route.ts) at `/api/connectors/meta` verifies the signature over the raw body before the [plugin](../plugins/meta/src/leads.ts) reuses the bounded JSON parser. This keeps connector delegations unchanged. The worker checks live owner authority across all routed sites when claiming work and again before committing the response.
+
+[Migration 0110](../packages/core/migrations/0110_meta_leads.sql) scopes `meta_apps`, `meta_forms`, `meta_requests` and `meta_quarantine` to the company. Signed malformed batches stay encrypted in quarantine for 30 days. Webhook delivery and recovery share a company-scoped lead ID digest. Erasure retains the digest so replay cannot recreate the request.
+
+An eligible owner takes technical custody of new contacts awaiting assignment. Existing contacts keep their assignee. Intake sends no outbound messages, creates no consent and exposes no assistant MCP tools.
+
+## One-touch consent (0109_consent_requests)
+
+**2026-12-22 (#181).** [PostgreSQL](../packages/core/migrations/0109_consent_requests.sql) locks the contact and request and rechecks eligibility before consuming a ticket. Concurrent answers cannot both win. A new yes commits restricted proof, state and the exact UTF-8 JSON receipt bytes with their SHA-256 digest together. Downloads verify the original bytes, avoiding changes from reserializing JSON. A no revokes existing bindings for that purpose, including manual evidence, and stores a minimal refusal to suppress further prompts.
+
+Only an owner with a second factor can declare an imported contact’s history. The audit records the reason. Plugins must opt in to internal display. A declaration never grants external access or supplies proof. A decision or withdrawal closes the declaration and preserves its history.
+
+[Tablet handoff](../apps/web/app/consent/issue/route.ts) ends the operator session. The [screen](../apps/web/app/consent/screen.ts) clears five seconds after an answer and issues no review link, so the next user cannot revisit the choice. Agents have no consent tools.
+
+## Surplus Intelligence (0108_ai_provider_events)
+
+**2026-12-22.** The optional official `plugins/surplus` plugin (`com.weft.surplus`) binds approval to one catalog provider family and model. Owners must restrict the buyer key and remove priority and fallback keys. The [adapter](../plugins/surplus/src/provider.ts) accepts marketplace routing only, excluding BYOK routes. A fixed synthetic probe must succeed before activation.
+
+[Structured health requests](../packages/core/src/ai/health.ts) default to off. They require separate owner approval, a closed schema and two current proofs per subject covering health processing and sharing with this provider. Withdrawal of either blocks the request.
+
+[Weft](../packages/core/src/ai/surplus.ts) discards incomplete or mismatched replies and suspends the selection to prevent further use of an unverified route. [Migration 0108](../packages/core/migrations/0108_ai_provider_events.sql) records the suspension and creates owner bell notices in one transaction without storing request or response bodies in the notice.
+
+## Personal data requests and offline revocation replay (0107_person_rights)
+
+**2026-12-22.** [Migration 0107](../packages/core/migrations/0107_person_rights.sql) requires an assigned owner with a web session for export and permanent erasure. Assistants cannot perform either operation. Check current site access along merged paths so a merge cannot widen access. Audit facts identify the actor and outcome without copying personal content.
+
+Shared originals and records, financial documents and plugin data can block erasure. [Records](../apps/web/app/records/page.tsx) lists open privacy reviews and affected modules. Withdrawal of health consent removes originals belonging to one subject and holds shared originals for review. It does not authorize erasing the entire contact.
+
+[Recovery](../packages/core/src/restore.ts) uses `replicateRights` to append opaque journal entries to an external replica. Verify the snapshot independently against the live journal head. Run `replayRights` offline before reopening the restored system. Restore holds separately from completed erasures. If a backup still contains blockers, reopen review instead of deleting shared data.
+
+Erasure removes local Calendar links and appointment history even on disconnected accounts. Rotating sync versions invalidates stale snapshots. Per-account event digests block reimport. Count known Google Calendar copies for manual removal, excluding linked private events and known deletions. Company-scoped SHA-256 mail suppression digests survive erasure so objections still apply. Unlinked quarantine expires independently because a sender address alone cannot establish identity.
+
+The [inventory test](../packages/core/test/db/plugins.db.test.ts) requires a classification for every new relation in a Weft schema so new stores cannot silently escape review.
+
+## Personal AI executor
+
+**2026-12-22.** The [optional Compose project](../deploy/personal-ai/README.md) runs separately from Weft. Its gateway requires mutual TLS and a bearer key. No container needs the Docker socket. The executor reuses the existing [account schema](../packages/core/migrations/0103_personal_accounts.sql) through Weft and adds no migration.
+
+Each provider has two sign-in containers separate from short operations, so a sign-in lasting up to 15 minutes leaves status and disconnect available. A company can occupy one slot per provider. The default limits across providers are two sign-ins per company and six per installation. Deploy Weft and the executor together because [connect](../packages/core/src/ai/personal.ts) requires an opaque company HMAC to enforce those limits.
+
+Status saves refreshed credentials with the original activity time so polling cannot prolong retention. Only Claude passes the [registry](../packages/core/src/ai/programs.ts) checks for the fixed probe. Gemini, ChatGPT and Grok can connect, but questions remain disabled until tools can be reliably disabled.
+
 ## Licence split by path
 
 **2026-12-08.** The core and official plugins are AGPL-3.0-only, the three plugin packages are MIT, and `plugins/*/content` is CC0-1.0. [`license-policy.json`](../license-policy.json) sets the licence of every path, independently of package manifests, and must match [NOTICE](../NOTICE).

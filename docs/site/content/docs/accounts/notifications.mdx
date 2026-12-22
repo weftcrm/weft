@@ -32,6 +32,16 @@ Each task notification shows who assigned the task and when. The bell and the em
 
 Nobody else sees, opens or marks your notifications, the owner included.
 
+## Meta Lead Ads alerts
+
+Each [Meta Lead Ads](/docs/crm/meta-leads) bell alert opens **Meta Lead Ads** in Settings (`/settings#meta`).
+
+- **New request from Meta** (`meta_request`) goes to the contact’s assignee.
+- **Meta contacts awaiting assignment** (`meta_queue`) gives owners a queue summary for contacts they can access.
+- **Review Meta forms** (`meta_review`) asks owners at the site to check an assigned request with a health field or a field that needs review.
+- `meta_expiring` warns owners when access expires within seven days.
+- `meta_blocked` asks owners to check access and site permissions when retrieval stalls. It shows the estimated days left to download leads. Weft repeats the warning weekly while the problem persists.
+
 ## Conversation email alerts
 
 Each active owner gets two kinds of bell notices for [Conversation email](/docs/crm/conversations#conversation-email).
@@ -44,6 +54,12 @@ Both notices open **Conversations** (`/plugins/com.weft.conversations`). They co
 ## AI credit limit
 
 When spending and reservations reach the monthly limit, each active owner gets a bell notice once per company, local calendar month and limit. The notice links to **Settings → AI credits** (`/settings/ai`). It contains no amounts or request text. Task preferences do not affect it, and Weft sends no email. See [AI credits](/docs/team/ai-credits).
+
+## Surplus Intelligence
+
+When Weft suspends a [Surplus Intelligence selection](/docs/team/ai-credits#surplus-intelligence), each active owner receives a bell notice. The notice shows the expected provider and the reported provider, or a dash if the reported provider is unavailable. It contains no request or response body. **AI credits** opens `/settings/ai`.
+
+Only the recipient can see the notice while they remain an owner. Task notification preferences do not affect it. Weft sends no email.
 
 ## Assistant requests
 

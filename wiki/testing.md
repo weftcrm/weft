@@ -131,8 +131,11 @@ pnpm --filter @weft/core exec vitest run test/migration-files.test.ts -t "manife
 
 ## CI
 
+The sealed browser jobs install `poppler-utils` and `util-linux` for PDF review. The test server install job checks the built image without networking using `docker run --rm --network none --entrypoint node weft-app:local /srv/weft/packages/core/test/knowledge-pdf-linux.ts`.
+
 [`.github/workflows/ci.yml`](../.github/workflows/ci.yml) runs on every pull request and on pushes to `main`:
 
+- **Personal AI Linux isolation** (`personal-ai`) checks the [executor](#personal-ai-executor) on Ubuntu 26.04.
 - **Lint, typecheck, unit tests, licences:** `pnpm lint`, `pnpm check:licenses`, `pnpm typecheck`, `pnpm test`.
 - **PostgreSQL 19** and **PostgreSQL 18:** `pnpm test:db`.
 - **Browser tests, PostgreSQL 19** and **Browser tests, PostgreSQL 18:** the sealed browser tests only (`WEFT_BROWSER_RUNS=sealed`). Before pnpm's setup, setup-node's store cache or `pnpm install` read the checkout, the trusted copy's [`scripts/browser-inventory.mjs`](../scripts/browser-inventory.mjs) checks, on the runner's own Node.js, that the checkout still requires every sealed browser test the trusted copy requires, reading the manifests word by word as the guard does. The trusted copy is the pull request's base commit, or the commit pushed to `main`, exported with `git archive` into a new folder of the runner's temporary folder, outside the checkout; a missing file fails the job, with no fallback. No pull request is decided by its own head; the job's log names the trusted commit. [`scripts/check-test-scripts.mjs`](../scripts/check-test-scripts.mjs) runs next. The job then installs Chromium, runs `pnpm db:provision` and then `pnpm db:migrate` for `weft`, `weft_s42`, `weft_consent` and `weft_private`, builds the app, generates and masks a separate `WEFT_VAULT_KEY` for the browser process, sets a sign-in secret, a fixture password, `WEFT_BUSINESS_DATABASE_URL` (as `weft_business`) and `WEFT_JOBS_DATABASE_URL` (as `weft_jobs`) for that run, and runs `pnpm test:browser`. The consent demo in [`owner.browser.test.ts`](../apps/web/test/browser/owner.browser.test.ts) uses the database `weft_consent`, with a separate local issuer and a separate owner, and calls `createOAuthBackchannel` in the test rather than through the edge. [`consent.db.test.ts`](../packages/core/test/db/consent.db.test.ts) covers the browser issuer and the backchannel on PostgreSQL 18 and 19. It keeps no artefact.
@@ -372,6 +375,52 @@ The Compose install check [`mcp.ts`](../apps/web/test/install/mcp.ts) runs from 
 Each fresh runner measures two isolated installations. The base is the merge base of the pull request head and the target commit, or the previous main tip on a push. Runners 1 and 3 measure base first and runner 2 measures head first. [The base script](../apps/web/test/install/measure-base.sh) uses a separate checkout and settings directory. It removes the first installation’s containers, volumes and builder before starting the second. Both use the same external sampling code and their own local certificate authority.
 
 **Test server install** compares the same page and round on the same runner. The load cost is the loaded p95 minus the idle p95, floored at zero. A regression counts when the head cost exceeds the base cost by at least 5 ms and is strictly greater than 1.2 times the base cost. For example, costs of 25 and 30 ms are exactly 20% apart and pass. Costs of 25 and 31 ms cross both limits. [The gate](../apps/web/test/install/mcp-latency.ts) blocks at 14 of 27 such comparisons on either page. Missing or invalid measurements fail the check. It separately warns for each revision if the original idle-to-loaded capacity budget is exceeded in at least 14 pairs. [Latency tests](../apps/web/test/install/mcp-latency.test.ts) and [pressure tests](../apps/web/test/install/mcp-pressure.test.ts) cover these rules and the write spread.
+
+## Company knowledge (0111_knowledge)
+
+- [Unit tests](../packages/core/test/knowledge.test.ts) check source scope, revision validation and PDF guards. The [Linux image test](../packages/core/test/knowledge-pdf-linux.ts) checks extraction, compressed input and rejection of mislabeled, oversized, image-only and recursive files.
+- On PostgreSQL 18 and 19, [database tests](../packages/core/test/db/knowledge.db.test.ts) recheck staff access, isolate audiences and pages and invalidate citations on replacement or withdrawal. The [shop fixture](../packages/core/test/db/knowledge-shop.ts) requires at least 90% top-three recall separately for Italian and English.
+- The [sealed owner scenario](../apps/web/test/browser/owner.browser.test.ts) corrects extracted PDF text, searches without AI, checks explicit publication and retires the cited revision.
+- Include `0111_knowledge.sql` in the [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [migration](../packages/core/test/db/migrations.db.test.ts), [plugin](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures. [Relations](../packages/core/test/db/relations.db.test.ts) checks the three function grants. [Security](../packages/core/test/db/security.db.test.ts) covers the source and audit tables.
+
+## Meta Lead Ads (0110_meta_leads)
+
+- [Webhook tests](../packages/core/test/meta-webhook.test.ts) check subscription verification, signatures over exact bytes before parsing, the 4 MiB boundary, oversized streams and concurrent storage limits.
+- [Plugin tests](../plugins/meta/leads.test.ts) cover numeric Page IDs, mismatched Pages, valid entries beside malformed ones, opaque cursors and separation of invalid answers from contact fields. Health and unmapped answers are discarded.
+- The [database scenario](../packages/core/test/db/meta.db.test.ts) checks durable intake before retrieval, deduplication across retries and recovery, assignment after merges and undo, export, erasure and disabled access.
+- The [owner browser scenario](../apps/web/test/browser/owner.browser.test.ts) installs the plugin, posts a signed event and simulates Graph reads. It follows the mobile contact link back to the queue, assigns the contact, triggers recovery and checks that each contact appears once.
+
+## One-touch consent (0109_consent_requests)
+
+- [Web tests](../apps/web/test/consent.test.ts) cover isolation, rate limits, oversized requests, tablet sign-out and cache and referrer protection for proof downloads and denials. The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) exercises the phone screen and signed-out tablet handoff.
+- [Database tests](../packages/core/test/db/plugins.db.test.ts) cover competing answers, stale tickets, rollback on receipt failure, family eligibility, refusals, declaration limits and personal data handling. [SDK tests](../packages/plugin-sdk/src/rpc.test.ts) check the opt-in flag and reject undeclared purposes.
+- Include `0109_consent_requests.sql` in the [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts), plugin database and [browser release](../apps/web/test/browser/release-root.ts) fixtures. The [migration suite](../packages/core/test/db/migrations.db.test.ts) checks migration order, the [relations suite](../packages/core/test/db/relations.db.test.ts) checks function privileges and the [security suite](../packages/core/test/db/security.db.test.ts) covers the five consent tables.
+
+## Surplus Intelligence (0108_ai_provider_events)
+
+[Provider tests](../plugins/surplus/test/provider.test.ts) cover catalog bounds, provider pinning, price freshness, estimated cost limits, truncated replies and model verification against the matching request record. On PostgreSQL 18 and 19, [ai.db.test.ts](../packages/core/test/db/ai.db.test.ts) checks selection, suspension, owner notification and withdrawal of either health or provider consent.
+
+The [sealed owner flow](../apps/web/test/browser/owner.browser.test.ts) covers installation, a missing key, verification and withdrawal. [surplus-transport.mjs](../apps/web/test/browser/surplus-transport.mjs) supplies synthetic responses. The [browser release fixture](../apps/web/test/browser/release-root.ts), [runner gate](../packages/core/src/plugin-runner/gate.ts), migration and plugin database suites, `plugin-barrier.test.ts` and `plugin-private-runner.test.ts` include `0108_ai_provider_events.sql`.
+
+## Personal data requests (0107_person_rights)
+
+[Unit tests](../packages/core/test/rights.test.ts) require core and extension handlers, exclude shared data and reject malformed, incomplete or stale journals.
+
+In [the core database suites](../packages/core/test/db/plugins.db.test.ts):
+
+- `plugins.db.test.ts` covers assignment, merged contacts across sites, shared originals, Calendar erasure, holds and replay. It compares the personal data inventory with tables, partitioned tables, views, materialized views and foreign tables in schemas matching `weft%`. Classify each new relation and explain exclusions.
+- `security.db.test.ts` includes `person_rights` in its security checks. `migrations.db.test.ts` checks conversion of existing mail suppressions to company-specific digests. `confirmations.db.test.ts` checks exported deals, quotes, orders and payment amounts. `conversations.db.test.ts` distinguishes sole-subject attachments from shared ones.
+- [rights-lock.ts](../packages/core/test/db/rights-lock.ts) holds the team lock on one connection while a writer waits on another. A `NOWAIT` probe detects reversed lock order. `files.db.test.ts`, `import.db.test.ts`, `automation.db.test.ts` and `conversations.db.test.ts` exercise file maintenance, import updates, automation creation and resumption, and plugin cleanup.
+
+The [web acceptance suite](../apps/web/test/db/acceptance.db.test.tsx) includes `/records/export` in its route inventory. The [runner gate](../packages/core/src/plugin-runner/gate.ts), `plugin-barrier.test.ts`, `plugin-private-runner.test.ts` and [browser release fixture](../apps/web/test/browser/release-root.ts) include the migration in their release inputs.
+
+The [owner browser suite](../apps/web/test/browser/owner.browser.test.ts) downloads and reads the JSON export, confirms erasure and checks that zero copies produce no warning. With one Google Calendar copy, the warning appears before erasure and in the result. The remote event remains. Separately, verify **Records → Open privacy reviews** with a held request and check its affected modules and any outstanding Calendar copies.
+
+## Personal AI executor
+
+In [deploy/personal-ai](../deploy/personal-ai/README.md), CI builds [fixture.go](../deploy/personal-ai/fixture.go) as hostile stand-ins for the four programs. [check_containers.py](../deploy/personal-ai/check_containers.py) inspects mounts, network isolation and resource limits on all 13 containers. [check.py](../deploy/personal-ai/check.py) exercises sign-in limits, cancellation, credential refresh, the Claude probe and disconnect against the disposable deployment. CI sets `LOGIN_TOTAL=3` to exercise the installation limit.
+
+[offline.py](../deploy/personal-ai/offline.py) checks the gateway tunnel and runs each pinned program’s status command offline in an empty home. This verifies signed-out behavior only. The [core unit test](../packages/core/test/ai.test.ts) expects Grok’s `models` command. The [sealed owner browser test](../apps/web/test/browser/owner.browser.test.ts) simulates a busy executor, cancellation after reload and manual code entry.
 
 ## Personal MCP keys
 

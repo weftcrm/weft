@@ -60,6 +60,8 @@ When Weft has reached its disk cap, it refuses a new contact or a new note and s
 
 ## A contact's page
 
+For a [Meta Lead Ads](/docs/crm/meta-leads) contact in the queue, select **Awaiting assignment** on **Overview** to open that contact’s queue entry in Settings.
+
 **Overview** opens first. The breadcrumb takes you back to your list. The position and arrows beside it follow its search, filters and order. **K** opens the previous contact and **J** the next one.
 
 The header shows the available actions. **Call** (**C**) opens your phone app. **Email** (**M**) starts a message in your mail app. **Activities** (**T**) opens scheduling. **Note** (**N**) focuses the composer. Open the status badge to see changes. Press **S** to change the status if your role allows it.
@@ -296,14 +298,29 @@ when recording a completed call.
 The worker recalculates at 05:20 UTC or on its first later pass that day. Changes to calls take effect on the next read.
 Disabling the plugin removes the menu entry and closes the list. Agenda keeps the activities.
 
+## One-touch consent
+
+On an assigned contact, open the question for the purpose you need. Select who will answer and verify their identity. A tap alone cannot establish identity.
+
+- Choose **Mostra sul tablet e disconnettimi** to end your session before handing over the tablet. The request expires after 10 minutes. Five seconds after the answer, the screen clears without offering a review link.
+- Choose **Mostra QR** to display a QR code or **Crea collegamento** to create a personal link. The person can answer once on their own device within 24 hours. Keep the link private. A new request for the same purpose replaces the previous one. Choose **Revoca collegamento** to cancel a pending request.
+
+When proof is available, choose **Scarica la prova** near the top of the expanded question, just below the status. Weft verifies the JSON receipt against its SHA-256 checksum. To withdraw consent, the person can answer **No** on a fresh request. This revokes existing consent for that purpose.
+
+For imported contacts, only an owner with two-step verification can [record a historical declaration](/docs/developers/plugins#one-touch-requests) with a reason. Weft audits the declaration. If the plugin opts in, the contact page shows the declaration for internal use only. It provides no proof or permission to share data. A new decision or withdrawal closes the declaration and preserves its history.
+
 ## Personal data requests
 
 On a person's contact page, open **Personal data**. The assigned owner must have a verified web session and belong to the site. Assistants cannot perform either operation.
 
 **Export personal data** downloads JSON in one click. It includes readable contact details, notes, activities and task history, records, conversations and sequence enrollments, deals, quotes, order documents, after-sales history, payment amounts and accessible originals and attachments (base64). Keep the download private. Check the `review` flag before responding to the person. The file omits shared content, third-party details and records requiring a separate plugin handler.
 
+The export includes personal consent receipts as base64-encoded JSON bytes with SHA-256 checksums. It excludes bearer secrets. Shared evidence, such as a receipt involving a parent and child, requires review before disclosure or erasure. A privacy hold invalidates pending consent requests. Erasure removes personal receipts and their proof and state records. It redacts the historical declaration reason and retains closed declaration history and the minimal refusal data needed to suppress further prompts.
+
 For permanent erasure, select the confirmation checkbox and choose **Erase personal data**. A privacy review stops destructive changes for shared records, contracts, payments and plugin data. Open **Records → Open privacy reviews** to see assigned requests and affected modules. After clearing the blockers, confirm and select **Check again and complete erasure**. Repeating the request leaves a single review open. A shared original affected by health withdrawal appears for review without authorizing erasure of the whole contact. The service revokes original links and stops active sequences. Completed erasure replaces the name with a dash, removes contact details and inverse bodies, and queues ordinary attachment bytes for reference-aware cleanup. The remaining reference rejects new writes. Exports and erasure decisions record the owner without copying personal values. Audit facts retain their normal expiry. Merged contacts require site membership along the entire path. An incomplete export sets `review` without identifying omitted subjects.
 
 Private files received through connectors follow the same subject and consent checks as imported originals. Mail exports include attachments on visible linked messages and objections matching visible email addresses. Erasure clears linked message content, attachment data and reply references. A company-specific digest keeps blocking replies to an address that opted out. Mailbox configuration belongs to staff. Quarantined mail has no verified contact link and expires under the mailbox retention policy. A matching sender address alone does not establish identity.
 
-Calendar exports include visible appointments, cancellation status, linked times and change history. Staff credentials, provider IDs and unrelated private events stay private. Erasure removes local links and appointment history even on disconnected accounts. A per-account digest prevents the next sync from importing the same event again. Review any copies held by the calendar provider separately.
+The `metaRequests` section includes linked Meta Lead Ads requests allowed by your site, assignment and field permissions. Each entry contains `lead`, `page`, `form` and `request`. It excludes health flags, review lists and duplicate links. Erasure clears the request details and identifiers, removes request and review alerts and clears duplicate links. A company-specific digest prevents the same lead ID from creating another request.
+
+Calendar exports include visible appointments, cancellation status, linked times and change history. Staff credentials, provider IDs and unrelated private events stay private. Erasure removes local links and appointment history even on disconnected accounts. A per-account digest prevents the next sync from importing the same event again. If any Google Calendar copies remained at the last sync, the erasure confirmation, result and **Open privacy reviews** show the count. It excludes linked private events and known deletions. Remove the copies manually from staff calendars.
