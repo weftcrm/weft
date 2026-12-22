@@ -5,9 +5,11 @@ import * as adapter from "@weft/plugin-orbio";
 import { expect, it, vi } from "vitest";
 import { aiBudget, aiSettings, checkAiBudget, configureAi } from "../../src/ai/budget.ts";
 import {
+  askPersonalHealth,
   cleanupPersonalAccounts,
   type PersonalExecutor,
   personalAccount,
+  personalQuestion,
 } from "../../src/ai/personal.ts";
 import { routeAi } from "../../src/ai/router.ts";
 import {
@@ -180,6 +182,92 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       expect(await personalAccount(scope, "Claude", "connect", { official: executor })).toEqual({
         state: "connected",
       });
+      const generation = "a".repeat(32);
+      let enabled = true,
+        current = true,
+        delivered = true,
+        sent = 0;
+      const ask = {
+        question: "fixture question",
+        context: [{ kind: "note" as const, text: "fixture context" }],
+        maxOutputBytes: 16,
+        signal: new AbortController().signal,
+        authorize: async () => current,
+      };
+      const installation = {
+        official: {
+          ...executor,
+          async run(req, signal) {
+            expect(directories.has(req.directory)).toBe(true);
+            if (req.operation === "status")
+              return { state: "connected", generation, questions: enabled };
+            if (req.operation !== "ask") throw Error();
+            sent++;
+            expect(signal.aborted).toBe(false);
+            expect(req.version).toBe(2);
+            expect(req.generation).toBe(generation);
+            expect(req.person).toMatch(/^[a-f0-9]{64}$/);
+            expect(req.maxOutputBytes).toBe(16);
+            expect(JSON.parse(req.prompt)).toMatchObject({
+              question: ask.question,
+              context: [{ text: "fixture context" }],
+            });
+            return {
+              state: "answered",
+              generation: delivered ? generation : "b".repeat(32),
+              answer: "private answer",
+            };
+          },
+        } satisfies PersonalExecutor,
+      };
+      const adapter = personalQuestion(scope, "Claude", installation);
+      expect(await adapter(ask)).toBe("private answer");
+      enabled = false;
+      await expect(adapter(ask)).rejects.toThrow("ai_policy");
+      enabled = true;
+      await expect(
+        personalQuestion({ ...scope, actor: user }, "Claude", installation)(ask),
+      ).rejects.toThrow();
+      await expect(
+        personalQuestion(
+          { ...scope, actor: { ...user, id: owner.id } },
+          "Claude",
+          installation,
+        )(ask),
+      ).rejects.toThrow();
+      await expect(adapter({ ...ask, signal: AbortSignal.abort() })).rejects.toThrow();
+      let count = 0;
+      await expect(adapter({ ...ask, authorize: async () => ++count < 2 })).rejects.toThrow();
+      expect(sent).toBe(1);
+      count = 0;
+      await expect(adapter({ ...ask, authorize: async () => ++count < 3 })).rejects.toThrow();
+      expect(sent).toBe(2);
+      delivered = false;
+      await expect(adapter(ask)).rejects.toThrow();
+      delivered = true;
+      const siteId = await createSite(business, company, owner, "Test site");
+      const subject = await createContact(business, company, owner, {
+        kind: "person",
+        name: "Example",
+        siteId,
+        source: "walk_in",
+      });
+      const health = (id: string, reader: () => Promise<string | null>) =>
+        askPersonalHealth(scope, "Claude", ask, [id], reader, installation);
+      const visible = async () => "fixture context";
+      expect(await health(subject, visible)).toBe("private answer");
+      await expect(health(randomUUID(), visible)).rejects.toThrow();
+      count = 0;
+      await expect(health(subject, async () => (++count < 4 ? visible() : null))).rejects.toThrow();
+      expect(sent).toBe(4);
+      count = 0;
+      await expect(
+        health(subject, async () => (++count < 5 ? visible() : "changed")),
+      ).rejects.toThrow();
+      expect(sent).toBe(5);
+      current = false;
+      await expect(health(subject, visible)).rejects.toThrow();
+      expect(sent).toBe(5);
       vi.stubEnv("WEFT_VAULT_KEY", "ab".repeat(32));
       await cleanupPersonalAccounts(jobs, company, { official: executor });
       expect(directories.size).toBe(0);

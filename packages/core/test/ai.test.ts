@@ -134,6 +134,7 @@ it("keeps remote login and stdin-only prompt arguments in the official registry"
     "exec",
     "--sandbox",
     "read-only",
+    "--ephemeral",
     "--skip-git-repo-check",
     "--ignore-user-config",
     "-c",

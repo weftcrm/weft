@@ -11,7 +11,8 @@ import sys
 from contextlib import contextmanager, suppress
 from pathlib import Path
 
-from protocol import LIMITS, PROGRAMS, PROMPT, bridge, challenge, valid
+from questions import CANDIDATES, TRIALS, destinations, filtered, profile, receipt
+from protocol import FRAME, LIMITS, PROGRAMS, PROMPT, bridge, challenge, valid
 from store import HOME, TEMP, WORK, Store, clear, prepare
 
 AVAILABLE = {"state": "available"}
@@ -62,6 +63,8 @@ class Job:
         self.remaining = LIMITS["outputBytes"]
         self.cancelled = False
         self.redemption = None
+        self.hosts = None
+        self.observed = set()
 
     async def proxy(self, reader, writer):
         task = asyncio.current_task()
@@ -70,7 +73,16 @@ class Job:
             return
         self.connections.add(task)
         try:
+            header = b""
+            if self.hosts is not None:
+                header = await reader.readuntil(b"\r\n\r\n")
+                match = re.fullmatch(rb"CONNECT ([a-z0-9.-]+):443 HTTP/1\.[01]",
+                                     header.split(b"\r\n", 1)[0])
+                if not match or (host := match[1].decode()) not in self.hosts:
+                    return
+                self.observed.add(host)
             remote = await asyncio.open_unix_connection("/bus/" + self.provider + ".proxy")
+            remote[1].write(header)
             await bridge((reader, writer), remote)
         except Exception:
             pass
@@ -139,7 +151,7 @@ class Job:
                 if self.cancelled:
                     raise asyncio.CancelledError
                 if action == "ask":
-                    process.stdin.write(PROMPT.encode() + b"\n")
+                    process.stdin.write(self.request.get("prompt", PROMPT).encode() + b"\n")
                 if action != "remoteConnect":
                     process.stdin.close()
                 transcript = bytearray() if action == "remoteConnect" else None
@@ -172,7 +184,7 @@ class Job:
             generation = secrets.token_hex(16)
         else:
             generation = self.store.load(self.path)
-        if op == "probe" and self.request["generation"] != generation:
+        if op in ("ask", "probe") and self.request["generation"] != generation:
             return UNAVAILABLE
         # A device flow can complete without an open HTTP request.
         # Its follow-up status still has the ordinary invocation deadline.
@@ -180,6 +192,30 @@ class Job:
             if not signed_in(self.provider, *await self.invoke("status")):
                 return AVAILABLE
         result = dict(state="connected", generation=generation)
+        if op == "status":
+            result["questions"] = bool(destinations(self.provider))
+        if op == "ask":
+            trial = self.request.get("trial")
+            self.hosts = CANDIDATES[self.provider] if trial else destinations(self.provider)
+            if not self.hosts:
+                return UNAVAILABLE
+            before = list(profile())
+            # Commit only the trusted status refresh, before stdin contains any question.
+            self.store.save(self.path, generation, preserve_activity=True)
+            rc, output = await self.invoke("ask")
+            if rc or self.cancelled or self.path.with_suffix(".removed").exists():
+                return UNAVAILABLE
+            answer = filtered(self.provider, output, self.request["maxOutputBytes"], before)
+            if trial:
+                if answer != trial or not self.observed:
+                    return UNAVAILABLE
+                if self.provider not in TRIALS:
+                    return dict(matched=True)
+                return dict(hosts=sorted(self.observed), receipt=receipt(self.provider, self.observed))
+            if self.hosts != destinations(self.provider):
+                return UNAVAILABLE
+            self.path.touch()
+            return dict(state="answered", generation=generation, answer=answer)
         if op == "probe":
             rc, output = await self.invoke("ask")
             answer = json.loads(output)
@@ -221,7 +257,8 @@ def admission():
                 try:
                     fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 except BlockingIOError:
-                    leases[path.stem] = json.load(lease)
+                    directory, company, *person = json.load(lease)
+                    leases[path.stem] = (directory, company, person[0] if person else None)
                 else:
                     path.unlink()
         yield leases
@@ -255,7 +292,7 @@ class Runner:
         # Called under admission. Only trusted PID 1 can access the bus.
         lease = self.lease.open("x")
         fcntl.flock(lease, fcntl.LOCK_EX)
-        json.dump([body["directory"], body.get("company")], lease)
+        json.dump([body["directory"], body.get("company"), body.get("person")], lease)
         lease.flush()
         job = self.active = Job(self.provider, body, self.store)
         job.task = asyncio.create_task(self.execute(job, lease))
@@ -293,13 +330,13 @@ class Runner:
         with admission() as leases:
             if (self.store.root / body["directory"]).with_suffix(".removed").exists():
                 return UNAVAILABLE
-            if any(d == body["directory"] for d, _ in leases.values()):
+            if any(d == body["directory"] for d, _, _ in leases.values()):
                 return BUSY
             # Keep the second login slot available to another company.
             if any(name.startswith(self.provider + "-") and c == body["company"]
-                   for name, (_, c) in leases.items()):
+                   for name, (_, c, _) in leases.items()):
                 return BUSY
-            companies = [c for _, c in leases.values() if c]
+            companies = [c for _, c, _ in leases.values() if c]
             if len(companies) >= self.total or companies.count(body["company"]) >= self.per_company:
                 return BUSY
             job = self.start(body)
@@ -320,7 +357,7 @@ class Runner:
             writer.close()
 
     def pending(self, leases, body):
-        return next((name for name, (directory, company) in leases.items()
+        return next((name for name, (directory, company, _) in leases.items()
                      if company and directory == body["directory"]
                      and name.startswith(self.provider + "-")), None)
 
@@ -362,19 +399,28 @@ class Runner:
             return UNAVAILABLE
         elif op == "status" and not path.exists():
             return AVAILABLE
+        if op == "ask" and self.lock.locked():
+            return BUSY
         async with self.lock:
             if self.active:
                 await asyncio.shield(self.active.task)
             with admission() as leases:
                 if self.pending(leases, body):
                     return PENDING if op == "status" else UNAVAILABLE
+                if op == "ask" and any(p == body["person"] for _, _, p in leases.values()):
+                    return BUSY
                 self.store.expire(path)
                 if op != "disconnect" and revoked.exists():
                     return UNAVAILABLE
                 if not path.is_file():
                     return AVAILABLE
                 job = self.start(body)
-            result = await asyncio.shield(job.task)
+            try:
+                result = await asyncio.shield(job.task)
+            except asyncio.CancelledError:
+                if op == "ask":
+                    job.cancel()
+                raise
             if op == "disconnect":
                 path.unlink(missing_ok=True)
                 return AVAILABLE
@@ -383,10 +429,26 @@ class Runner:
     async def serve(self, reader, writer):
         try:
             async with asyncio.timeout(29):
-                body, attempt = json.loads(await reader.readline())
+                # Third frame element only exists on the root-only local trial channel.
+                frame = json.loads(await reader.readline())
+                body, attempt = frame[:2]
                 if valid(body, attempt) and body["provider"] == self.provider:
                     handler = self.interactive if self.login else self.dispatch
-                    result = await handler(body, attempt)
+                    if body["operation"] == "ask":
+                        if len(frame) == 3:
+                            body["trial"] = frame[2]
+                        # Closing HTTP closes the gateway socket. Cancel queued or active work.
+                        async with asyncio.TaskGroup() as group:
+                            work = group.create_task(handler(body, attempt))
+                            closed = group.create_task(reader.read(1))
+                            await asyncio.wait((work, closed), return_when=asyncio.FIRST_COMPLETED)
+                            if closed.done():
+                                work.cancel()
+                                return
+                            closed.cancel()
+                        result = work.result()
+                    else:
+                        result = await handler(body, attempt)
                     writer.write(json.dumps(result).encode() + b"\n")
                     await writer.drain()
         except Exception:
@@ -401,12 +463,12 @@ class Runner:
         with admission() as leases:
             if self.name in leases:
                 raise RuntimeError("slot already active")
-        async with await asyncio.start_unix_server(self.serve, socket):
+        async with await asyncio.start_unix_server(self.serve, socket, limit=FRAME):
             if self.login:
                 await asyncio.Future()
             while True:
                 with admission() as leases:
-                    self.store.purge({d for d, _ in leases.values()})
+                    self.store.purge({d for d, _, _ in leases.values()})
                 await asyncio.sleep(3600)
 
 

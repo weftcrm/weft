@@ -6128,7 +6128,7 @@ async function checkPersonalAi(browser: Browser) {
     for await (const chunk of req) body += chunk;
     const { version, directory, operation, generation, prompt, provider, code, company } =
       JSON.parse(body);
-    if (version !== 1 || !/^[a-f0-9]{64}$/.test(directory)) {
+    if (version !== (operation === "ask" ? 2 : 1) || !/^[a-f0-9]{64}$/.test(directory)) {
       res.writeHead(400).end();
       return;
     }
@@ -6169,7 +6169,7 @@ async function checkPersonalAi(browser: Browser) {
         }
       }
       await mkdir(profile, { recursive: true, mode: 0o700 });
-      await writeFile(file, randomUUID());
+      await writeFile(file, randomUUID().replaceAll("-", ""));
     }
     if (operation === "status" && pending === directory) {
       res.end(JSON.stringify({ state: "pending" }));
@@ -6182,11 +6182,17 @@ async function checkPersonalAi(browser: Browser) {
     res.end(
       JSON.stringify({
         state: current && !code ? "connected" : "available",
+        questions: provider === "Claude",
         generation: current,
+        ...(operation === "ask" && { state: "answered" }),
         answer:
-          operation === "probe" && generation === current && prompt === "Reply with exactly OK."
-            ? "OK"
-            : null,
+          operation === "ask" &&
+          generation === current &&
+          JSON.parse(prompt).question === "Riga sintetica?"
+            ? "<em>Risposta privata</em>"
+            : operation === "probe" && generation === current && prompt === "Reply with exactly OK."
+              ? "OK"
+              : null,
       }),
     );
   });
@@ -6224,6 +6230,10 @@ async function checkPersonalAi(browser: Browser) {
     await card.getByRole("button", { name: "Prova connessione" }).click();
     await expect(page.getByText("Il fornitore ha risposto correttamente.")).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
+    await card.getByLabel("La tua domanda").fill("Riga sintetica?");
+    await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
+    await expect(card.getByText("<em>Risposta privata</em>")).toBeVisible();
+    expect(page.url()).not.toContain("sintetica");
     await expectAccessible(page, "Personal AI on phone");
     await card.getByRole("button", { name: "Scollega" }).tap();
     await expect(card.getByRole("button", { name: "Collega", exact: true })).toBeVisible();

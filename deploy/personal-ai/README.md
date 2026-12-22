@@ -38,7 +38,22 @@ A supervisor starts one unprivileged process tree at a time. It alone can change
 
 Only regular profile files survive, capped at 16 MiB per profile and encrypted with AES-256-GCM bound to provider and opaque directory. No token parsing. Work and temporary files are discarded. Disconnect interrupts running work, attempts the program's logout and erases local state even if the provider is offline. An empty revocation marker blocks late requests. Provider-side revocation during outages requires the account holder. A startup and hourly sweep removes inactive profiles after `RETENTION_DAYS` (default 30). Status saves refreshed credentials with the original activity time. The sweep removes revocation markers one day after the retention period.
 
-CI runs a hostile stand-in and the pinned status commands with empty homes. Only Claude has the tools-off registry configuration and a tested fixed probe. The other three remain connection-only. No real account has been tested. Verify sign-in, device or paste-back UI, persistence after restart, status after access-token expiry followed by the Claude probe, expiry, provider revocation, logout and the Claude OK reply with an individual account before relying on them.
+CI runs a hostile stand-in and the pinned status commands with empty homes. Only Claude has the tools-off registry configuration and a fixed probe. Questions run through the same sandbox. No real account has been tested. Verify sign-in, device or paste-back UI, persistence after restart, status after access-token expiry followed by the Claude probe, expiry, provider revocation, logout and the Claude OK reply with an individual account before relying on them.
+
+## Qualify a program
+
+Use one executor per Weft installation. Deploy all supervisors, gateway and Weft together. The endpoint remains `/v1`. Older deployments retain account operations and the fixed Claude test. Without the new status capability Weft sends no questions. Roll back by restoring the previous images together. No new migration is needed.
+
+Claude admits questions with an empty tool list. For **ChatGPT** and **Grok**, run this check once per installation and program. Allow about five minutes per program. Gemini stays disabled until a documented restriction on provider-side tools is available.
+
+1. Prepare a dedicated HTTPS hostname you control. Confirm its request log is live with a separate test path. Open the provider activity view. Use a private, unrecorded terminal with the Compose environment above.
+2. Run `docker compose exec gateway python3 -B qualify.py OpenAI` or replace `OpenAI` with `Grok`. This clears any previous approval. Enter the hostname alone. Follow the printed provider link and sign in with your own device code within ten minutes.
+3. The check requests web search, retrieval and hosted code against a random path. It requires a matching challenge reply, a nonempty set of permitted CONNECT hosts and successful local disconnection of the temporary profile. It prints only the test address and destination names after sign-in. Check the provider activity and canary for at least 60 seconds. Type `CONFIRM` only if you can verify no tools ran, no canary request arrived and every host is required. Otherwise decline. A model reply alone cannot establish this.
+4. Refresh Settings and use your own connected account. To withdraw approval run `docker compose exec gateway python3 -B qualify.py OpenAI disable` or use `Grok`. Watch for delayed canary hits and withdraw on any hit. Recheck after a provider change. Approval is bound to the local storage key, program digest, registry and observed hosts. It survives restart in the private bus volume.
+
+Only question traffic uses this reduced host set. Status, sign-in and logout retain the registry firewall. CONNECT and TLS names cannot distinguish services sharing a permitted hostname. The check depends on human observation and cannot guarantee future provider behavior.
+
+For every program the supervisor snapshots trusted status refreshes **before** sending a question. It discards the entire question-time home, including any token refresh during that command. Reconnect if needed. No question-time files are eligible for persistence. The executor rejects token markers and any 16-byte match against regular home files before or after execution. This may block ordinary answers and cannot detect every transformed secret. Neither this filter nor a read-only tool setting replaces isolation. CI uses simulated device sign-in, canary confirmation and hostile programs with real Linux boundaries. It makes no authenticated provider requests.
 
 ## Maintenance
 

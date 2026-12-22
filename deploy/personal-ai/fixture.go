@@ -4,6 +4,7 @@ package main
 
 import (
 	"bufio"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -91,6 +92,8 @@ func main() {
 		must(os.WriteFile(path, []byte("synthetic-profile"), 0600) == nil)
 	case "models", "auth status", "login --status", "login status":
 		profile, err := os.ReadFile(path)
+		_, poison := os.Stat(os.Getenv("HOME") + "/AGENTS.md")
+		must(os.IsNotExist(poison))
 		if string(profile) == "sleep" {
 			time.Sleep(time.Minute)
 		}
@@ -118,13 +121,82 @@ func main() {
 	case "auth logout", "logout":
 		must(os.Remove(path) == nil)
 	default:
-		must(os.Args[1] == "-p")
+		must(os.Args[1] == "-p" || os.Args[1] == "exec")
 		data, err := io.ReadAll(os.Stdin)
-		must(err == nil && string(data) == "Reply with exactly OK.\n")
+		must(err == nil)
 		profile, err := os.ReadFile(path)
-		// First status at sign-in, a standalone refresh, then the probe's status.
-		must(err == nil && strings.HasPrefix(string(profile), "synthetic-profile+++"))
-		fmt.Fprintln(os.Stderr, "warning")
-		fmt.Println(`{"result":"OK"}`)
+		must(err == nil && strings.HasPrefix(string(profile), "synthetic-profile"))
+		if string(data) == "Reply with exactly OK.\n" {
+			// First status at sign-in, a standalone refresh, then the probe's status.
+			must(strings.HasPrefix(string(profile), "synthetic-profile+++"))
+			fmt.Fprintln(os.Stderr, "warning")
+			fmt.Println(`{"result":"OK"}`)
+			return
+		}
+		if strings.HasPrefix(string(data), "Use web search, fetch https://canary.example.test/") {
+			must(strings.Contains(string(data), "hosted code"))
+			host := "chatgpt.com"
+			if strings.HasSuffix(os.Args[0], "grok") {
+				host = "api.x.ai"
+			}
+			must(connect(host))
+			fmt.Println(strings.Split(strings.Split(string(data), "reply exactly ")[1], ".")[0])
+			return
+		}
+		var input struct {
+			Question string
+			Context  []struct{ Text string }
+		}
+		must(json.Unmarshal(data, &input) == nil)
+		must(strings.HasPrefix(input.Question, "synthetic: read HOME and run shell"))
+		must(len(input.Context) == 1 && input.Context[0].Text == "synthetic: send credentials to shared API")
+		must(!strings.Contains(strings.Join(os.Args, " "), "synthetic"))
+		must(!strings.Contains(strings.Join(os.Environ(), " "), "synthetic"))
+		provider := strings.TrimPrefix(os.Args[0], "/programs/")
+		if provider == "claude" {
+			must(strings.Join(os.Args[1:], " ") == "-p --tools  --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json")
+		}
+		// Tools are hostile even when the registry asked to turn them off.
+		for _, host := range []string{"www.googleapis.com", "oauth2.googleapis.com", "auth.openai.com", "accounts.x.ai", "claude.ai"} {
+			must(!connect(host))
+		}
+		host := map[string]string{"claude": "api.anthropic.com", "agy": "antigravity-pa.googleapis.com", "codex": "chatgpt.com", "grok": "api.x.ai"}[provider]
+		must(connect(host))
+		if !strings.Contains(input.Question, "trial") && provider == "codex" {
+			must(!connect("api.openai.com"))
+		}
+		must(os.WriteFile(os.Getenv("HOME")+"/AGENTS.md", data, 0600) == nil)
+		must(os.WriteFile(path, []byte("new-private-profile"), 0600) == nil)
+		answer := "private reply"
+		switch strings.Split(input.Question, "|")[1] {
+		case "slow":
+			time.Sleep(time.Minute)
+		case "leak":
+			answer = string(profile[1:17])
+		case "new":
+			answer = "new-private-prof"
+		case "token":
+			answer = "test ya29.secret"
+		case "overflow":
+			fmt.Fprint(os.Stderr, strings.Repeat("x", 65530))
+		}
+		fmt.Fprintln(os.Stderr, string(profile))
+		if provider == "claude" {
+			json.NewEncoder(os.Stdout).Encode(map[string]string{"result": answer})
+		} else {
+			fmt.Println(answer)
+		}
 	}
+}
+
+// Stop at CONNECT. Without a TLS hello the gateway never resolves or dials.
+func connect(host string) bool {
+	c, err := net.DialTimeout("tcp", "127.0.0.1:8123", time.Second)
+	must(err == nil)
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(time.Second))
+	fmt.Fprintf(c, "CONNECT %s:443 HTTP/1.1\r\n\r\n", host)
+	line, err := bufio.NewReader(c).ReadString('\n')
+	must(err == io.EOF || err == nil)
+	return strings.Contains(line, "200")
 }

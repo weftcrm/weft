@@ -20,6 +20,7 @@ import { refuseRestricted, requirePerson } from "../../../../lib/visitor";
 import { Room } from "../../../../ui/room";
 import { Submit } from "../../../../ui/submit";
 
+import { Ask } from "./ask";
 import { Connect } from "./connect";
 
 async function access() {
@@ -108,7 +109,7 @@ export default async function PersonalPage({
       {result === "verified" && <p role="status">{t("personal.verified")}</p>}
       {result === "busy" && <p role="alert">{t("personal.busy")}</p>}
       {result === "failed" && <p role="alert">{t("personal.failed")}</p>}
-      {cards.map(({ provider, state }) => (
+      {cards.map(({ provider, state, questions }) => (
         <section
           className="room__section"
           key={provider}
@@ -117,10 +118,19 @@ export default async function PersonalPage({
           <h2 className="room__heading">{personalPrograms[provider].label}</h2>
           {state === "connected" ? (
             <>
-              {personalQuestionsEnabled(provider) ? (
+              {personalQuestionsEnabled(provider) && (
                 <form action={change.bind(null, provider, "probe")}>
                   <Submit label={t("personal.probe")} />
                 </form>
+              )}
+              {questions ? (
+                <Ask
+                  provider={provider}
+                  label={t("personal.question")}
+                  send={t("personal.send")}
+                  cancel={t("personal.stop")}
+                  failed={t("personal.askFailed")}
+                />
               ) : (
                 <p className="room__text">{t("personal.questionsPending")}</p>
               )}

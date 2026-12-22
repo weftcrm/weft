@@ -6,8 +6,10 @@ import { request as https } from "node:https";
 import type pg from "pg";
 import { accountDirectory, newDirectory } from "../connectors/accounts.ts";
 import { type VaultScope, vaultKeys } from "../connectors/vault.ts";
+import { canReadContact } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import { personalProviders, personalQuestionsEnabled } from "./programs.ts";
+import { type AiQuestion, askQuestion, type QuestionAdapter, questionPrompt } from "./question.ts";
 import { routeAi } from "./router.ts";
 
 type Provider = (typeof personalProviders)[number];
@@ -15,22 +17,36 @@ type Operation = "status" | "connect" | "disconnect" | "probe";
 type State = "busy" | "pending" | "available" | "connected" | "unavailable" | "verified" | "failed";
 export interface PersonalResult {
   state: State;
+  questions?: true;
   challenge?: { address: string; device?: string; next?: string };
 }
 
 /** The trusted installation service owns login and encrypted storage. It must
  * isolate each directory, enforce limits and delete it on disconnect. A probe
  * must atomically match the live generation, including after logout/relogin. */
-export interface PersonalRequest {
-  version: 1;
+interface Target {
   provider: Provider;
   directory: string;
-  company?: string;
-  operation: Operation;
   limits: typeof limits;
-  generation?: string;
-  prompt?: string;
 }
+export type PersonalRequest = Target &
+  (
+    | {
+        version: 1;
+        company?: string;
+        operation: Operation;
+        generation?: string;
+        prompt?: string;
+      }
+    | {
+        version: 2;
+        operation: "ask";
+        person: string;
+        generation: string;
+        prompt: string;
+        maxOutputBytes: number;
+      }
+  );
 export interface PersonalExecutor {
   run: (
     request: PersonalRequest,
@@ -57,14 +73,9 @@ function service(endpoint?: string, secret?: string): PersonalExecutor | undefin
   return {
     loginOrigin: url.origin,
     async run(request, signal, login) {
-      // The executor reports account state. Only a probe runs a model.
+      // The executor reports account state. Probes run only on tools-off programs.
       // Cleanup must remain possible even when a program is no longer admitted.
-      if (
-        request.operation !== "disconnect" &&
-        request.operation !== "status" &&
-        request.operation !== "connect" &&
-        !personalQuestionsEnabled(request.provider)
-      )
+      if (request.operation === "probe" && !personalQuestionsEnabled(request.provider))
         return { state: "unavailable" };
       if (
         login &&
@@ -98,7 +109,8 @@ function service(endpoint?: string, secret?: string): PersonalExecutor | undefin
             let size = 0;
             response.on("data", (chunk: Buffer) => {
               size += chunk.length;
-              if (size > limits.outputBytes) response.destroy(new Error("personal_size"));
+              if (size > (request.operation === "ask" ? 512 * 1024 : limits.outputBytes))
+                response.destroy(new Error("personal_size"));
               else chunks.push(chunk);
             });
             response.on("end", () => {
@@ -279,7 +291,9 @@ export async function personalAccount(
     if (reply.state === "unavailable") return { state: "unavailable" };
     if (reply.state === "available" && operation !== "connect") return { state: "available" };
     if (directory && reply.state === "connected" && operation !== "disconnect")
-      return { state: "connected" };
+      return reply.questions === true
+        ? { state: "connected", questions: true }
+        : { state: "connected" };
     return { state: "failed" };
   } catch {
     return { state: "failed" };
@@ -331,5 +345,137 @@ export async function cleanupPersonalAccounts(
         // Keep the row for retry. Executor errors may contain private information.
       }
     }),
+  );
+}
+
+/** Server-only. The caller supplies live authorization for the exact context.
+ * Account lookup revalidates the full session even when context is empty. */
+export function personalQuestion(
+  scope: VaultScope,
+  provider: Provider,
+  installation = personalInstallation(),
+): QuestionAdapter {
+  return (request) => sendPersonal(scope, provider, request, installation);
+}
+
+async function sendPersonal(
+  scope: VaultScope,
+  provider: Provider,
+  request: AiQuestion,
+  installation: PersonalInstallation,
+  authorizeHealth?: () => Promise<boolean>,
+) {
+  try {
+    const executor = installation.official;
+    if (!executor || !personalProviders.includes(provider)) throw Error();
+    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(limits.timeoutMs)]);
+    const directory = await accountDirectory(scope, provider);
+    if (!directory) throw Error();
+    const target = { provider, directory, limits };
+    const person = createHmac("sha256", vaultKeys().directoryKey)
+      .update("personal-ask-v2:" + scope.actor.id.toLowerCase())
+      .digest("hex");
+    const current = async () =>
+      (await accountDirectory(scope, provider)) === directory &&
+      (!authorizeHealth || (await authorizeHealth()) === true) &&
+      (await request.authorize()) === true;
+    let generation: string | undefined;
+    const adapter: QuestionAdapter = async (input) =>
+      routeAi({
+        health: !!authorizeHealth,
+        ...(authorizeHealth && { authorizeHealth }),
+        payment: {
+          kind: "personal",
+          async connectionActive() {
+            const status = await executor.run(
+              { ...target, version: 1, operation: "status" },
+              signal,
+            );
+            if (
+              !status ||
+              typeof status !== "object" ||
+              !("state" in status) ||
+              status.state !== "connected" ||
+              !("questions" in status) ||
+              status.questions !== true ||
+              !("generation" in status) ||
+              typeof status.generation !== "string" ||
+              !/^[0-9a-f]{32}$/.test(status.generation)
+            )
+              return false;
+            generation = status.generation;
+            return true;
+          },
+        },
+        provider: {
+          region: "US",
+          async send() {
+            const prompt = questionPrompt(input);
+            if (!generation || !(await current())) throw Error();
+            signal.throwIfAborted();
+            const result = await executor.run(
+              {
+                ...target,
+                version: 2,
+                operation: "ask",
+                generation,
+                person,
+                prompt,
+                maxOutputBytes: input.maxOutputBytes,
+              },
+              signal,
+            );
+            if (
+              !result ||
+              typeof result !== "object" ||
+              !("state" in result) ||
+              result.state !== "answered" ||
+              !("generation" in result) ||
+              result.generation !== generation ||
+              !("answer" in result) ||
+              typeof result.answer !== "string"
+            )
+              throw Error();
+            return { value: result.answer, cost: 0 };
+          },
+        },
+      });
+    return await askQuestion(adapter, { ...request, signal, authorize: current });
+  } catch {
+    throw new Error("ai_policy");
+  }
+}
+
+/** Personal subscriptions permit health data without a separate transfer grant.
+ * A trusted field reader must reproduce exactly what this viewer can read now.
+ * Never accept a client-supplied snapshot or use the ordinary text entry point. */
+export async function askPersonalHealth(
+  scope: VaultScope,
+  provider: Provider,
+  request: Omit<AiQuestion, "context">,
+  subjects: readonly string[],
+  readVisibleFields: (viewer: VaultScope, subject: string) => Promise<string | null>,
+  installation = personalInstallation(),
+) {
+  const ids = [...subjects];
+  if (!ids.length || ids.length > 32) throw new Error("ai_policy");
+  const read = async () => {
+    const context = [];
+    for (const id of ids) {
+      if (!(await canReadContact(scope.business, scope.companyId, scope.actor, id))) return null;
+      const text = await readVisibleFields(scope, id);
+      if (!text?.trim()) return null;
+      context.push({ kind: "record" as const, text });
+    }
+    return context;
+  };
+  const context = await read();
+  if (!context) throw new Error("ai_policy");
+  return sendPersonal(
+    scope,
+    provider,
+    { ...request, context },
+    installation,
+    async () => JSON.stringify(await read()) === JSON.stringify(context),
   );
 }

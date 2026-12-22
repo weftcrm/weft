@@ -17,6 +17,7 @@ DESTINATIONS = {
              "code.grok.com", "cli-chat-proxy.grok.com"},
 }
 LIMITS = dict(timeoutMs=30000, memoryMiB=1024, processes=32, diskMiB=512, outputBytes=65536)
+FRAME = 512 * 1024
 PROMPT = "Reply with exactly OK."
 
 
@@ -24,7 +25,7 @@ def valid(body, attempt):
     base = {"version", "directory", "provider", "operation", "limits"}
     if not isinstance(body, dict) or not base <= body.keys():
         return False
-    if (body["version"] != 1 or type(body["version"]) is not int
+    if (body["version"] != (2 if body["operation"] == "ask" else 1) or type(body["version"]) is not int
             or body["limits"] != LIMITS or body["provider"] not in PROGRAMS
             or not re.fullmatch("[0-9a-f]{64}", body["directory"])):
         return False
@@ -36,6 +37,14 @@ def valid(body, attempt):
     if attempt:
         return (op == "connect" and set(body) == base | {"code"}
                 and re.fullmatch(r"[!-~]{0,2048}", body["code"]))
+    if op == "ask":
+        return (set(body) == base | {"prompt", "generation", "person", "maxOutputBytes"}
+                and re.fullmatch("[0-9a-f]{32}", body["generation"])
+                and re.fullmatch("[0-9a-f]{64}", body["person"])
+                and type(body["maxOutputBytes"]) is int
+                and 1 <= body["maxOutputBytes"] <= LIMITS["outputBytes"]
+                and isinstance(body["prompt"], str) and body["prompt"].strip()
+                and "\x00" not in body["prompt"] and len(body["prompt"].encode()) <= 65536)
     if op == "probe":
         return (set(body) == base | {"prompt", "generation"} and body["prompt"] == PROMPT
                 and re.fullmatch("[0-9a-f]{32}", body["generation"]))

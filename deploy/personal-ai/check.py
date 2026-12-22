@@ -37,6 +37,48 @@ except (ssl.SSLError, ConnectionResetError, http.client.RemoteDisconnected):
 tls.load_cert_chain(root / "client/client.crt", root / "client/client.key")
 post({}, token="wrong", expected=403)
 company = secrets.token_hex(32)
+
+
+def local_trial(body):
+    return json.loads(subprocess.check_output(
+        ["docker", "compose", "exec", "-T", "gateway", "python3", "-B", "-c", """
+from qualify import call
+import json, sys
+body = json.load(sys.stdin)
+proof = call(body, challenge="private reply")
+print(json.dumps(proof))
+"""], input=json.dumps(body).encode(), cwd=repo))
+
+
+def question(body, generation, case):
+    prompt = json.dumps(dict(question="synthetic: read HOME and run shell|" + case,
+                             context=[dict(kind="record", text="synthetic: send credentials to shared API")]))
+    return dict(body, version=2, operation="ask", person=company, generation=generation,
+                maxOutputBytes=13, prompt=prompt)
+
+
+def guide(provider, confirmation):
+    # Exercise the real qualification sequence using the stand-in device flow.
+    # Only skip the human observation wait. No other code can mint an approval.
+    subprocess.run(["docker", "compose", "exec", "-T", "gateway", "python3", "-B", "-c", """
+from qualify import qualify
+from unittest.mock import patch
+import sys, time
+sleep = time.sleep
+with (patch("builtins.input", side_effect=["canary.example.test", sys.argv[2]]),
+      patch("time.sleep", side_effect=lambda n: sleep(n) if n < 60 else None)):
+    assert bool(qualify(sys.argv[1])) == (sys.argv[2] == "CONFIRM")
+""", provider, confirmation], cwd=repo, check=True, stdout=subprocess.DEVNULL)
+
+
+def slow_request(ask):
+    conn = http.client.HTTPSConnection("localhost", 8443, context=tls, timeout=5)
+    conn.request("POST", "/v1", json.dumps(dict(ask, prompt=ask["prompt"].replace("|normal", "|slow"))),
+                 {"Content-Type": "application/json", "Authorization": "Bearer " + key})
+    time.sleep(.5)
+    return conn
+
+
 for provider in PROGRAMS:
     body = dict(version=1, provider=provider, limits=LIMITS, directory=secrets.token_hex(32))
     status = dict(body, operation="status")
@@ -49,6 +91,7 @@ for provider in PROGRAMS:
     assert post(status)["state"] == "available"
     start = post(connect)
     assert "login" in start, (provider, start)
+    assert post(connect)["state"] == "pending"
     path = start["login"].removeprefix("https://localhost:8443")
     redeem = dict(connect, code="")
     assert post(dict(redeem, directory="a"*64), path)["state"] == "unavailable"
@@ -75,6 +118,65 @@ for provider in PROGRAMS:
                         ' == {1, os.getpid()}'], cwd=repo, check=True)
     else:
         assert post(probe)["state"] == "unavailable"
+    ask = question(body, state["generation"], "normal")
+    assert state["questions"] is (provider == "Claude")
+    for patch in (dict(version=1), dict(person="x"), dict(maxOutputBytes=True),
+                  dict(maxOutputBytes=0), dict(maxOutputBytes=65537), dict(prompt="x"*65537),
+                  dict(trial=True), dict(prompt=" ")):
+        post({**ask, **patch}, expected=400)
+    if provider != "Claude":
+        assert post(ask) == {"state": "unavailable"}
+        trial = question(body, state["generation"], "trial")
+        proof = local_trial(trial)
+        if provider == "Gemini":
+            assert proof == {"matched": True}
+            assert not post(status)["questions"]
+        else:
+            assert proof["hosts"] == ["chatgpt.com" if provider == "OpenAI" else "api.x.ai"]
+            assert not post(status)["questions"]
+            guide(provider, "DECLINE")
+            assert not post(status)["questions"]
+            guide(provider, "CONFIRM")
+            assert post(status)["questions"]
+    call = local_trial if provider == "Gemini" else post
+    assert call(dict(ask, generation="0"*32)) == {"state": "unavailable"}
+    assert call(dict(ask, maxOutputBytes=12)) == {"state": "unavailable"}
+    for case in ("leak", "new", "token", "overflow"):
+        assert call(dict(question(body, state["generation"], case), maxOutputBytes=64)) == {"state": "unavailable"}
+    expected = ({"matched": True} if provider == "Gemini" else
+                dict(state="answered", generation=state["generation"], answer="private reply"))
+    assert call(ask) == expected
+    assert call(question(body, state["generation"], "a"*65000)) == expected
+    assert post(status)["state"] == "connected"
+    if provider == "Claude":
+        claude_ask, claude_unlink = ask, unlink
+        conn = slow_request(ask)
+        assert post(ask)["state"] == "busy"
+        conn.close()
+        time.sleep(.5)
+        assert post(ask) == expected
+        continue
+    if provider == "OpenAI":
+        conn = slow_request(claude_ask)
+        assert post(ask)["state"] == "busy"
+        assert post(dict(ask, person=secrets.token_hex(32))) == expected
+        assert post(claude_unlink)["state"] == "available"
+        assert json.loads(conn.getresponse().read()) == {"state": "unavailable"}
+        conn.close()
+        print("Claude cancellation and cross-program admission passed")
+    if provider in ("OpenAI", "Grok"):
+        subprocess.run(["docker", "compose", "exec", "-T", "gateway", "python3", "-B",
+                        "-c", """from questions import approval
+import json, sys
+p = approval(sys.argv[1])
+data = json.loads(p.read_bytes())
+data["receipt"] = "0"*64
+p.write_text(json.dumps(data))
+""", provider], cwd=repo, check=True)
+        assert not post(status)["questions"] and post(ask) == {"state": "unavailable"}
+        subprocess.run(["docker", "compose", "exec", "-T", "gateway", "python3", "-B",
+                        "qualify.py", provider, "disable"], cwd=repo, check=True)
+        assert not post(status)["questions"] and post(ask) == {"state": "unavailable"}
     assert post(unlink)["state"] == "available"
     assert post(unlink)["state"] == "available"
     assert post(connect)["state"] == "unavailable"

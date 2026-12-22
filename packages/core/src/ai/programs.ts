@@ -43,6 +43,7 @@ export const personalPrograms = {
       "exec",
       "--sandbox",
       "read-only",
+      "--ephemeral",
       "--skip-git-repo-check",
       "--ignore-user-config",
       "-c",
