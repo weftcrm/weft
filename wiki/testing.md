@@ -370,6 +370,20 @@ Each fresh runner measures two isolated installations. The base is the merge bas
 
 **Test server install** compares the same page and round on the same runner. The load cost is the loaded p95 minus the idle p95, floored at zero. A regression counts when the head cost exceeds the base cost by at least 5 ms and is strictly greater than 1.2 times the base cost. For example, costs of 25 and 30 ms are exactly 20% apart and pass. Costs of 25 and 31 ms cross both limits. [The gate](../apps/web/test/install/mcp-latency.ts) blocks at 14 of 27 such comparisons on either page. Missing or invalid measurements fail the check. It separately warns for each revision if the original idle-to-loaded capacity budget is exceeded in at least 14 pairs. [Latency tests](../apps/web/test/install/mcp-latency.test.ts) and [pressure tests](../apps/web/test/install/mcp-pressure.test.ts) cover these rules and the write spread.
 
+## Personal data requests (0107_person_rights)
+
+[Unit tests](../packages/core/test/rights.test.ts) require core and extension handlers, exclude shared data and reject malformed, incomplete or stale journals.
+
+In [the core database suites](../packages/core/test/db/plugins.db.test.ts):
+
+- `plugins.db.test.ts` covers assignment, merged contacts across sites, shared originals, Calendar erasure, holds and replay. It compares the personal data inventory with tables, partitioned tables, views, materialized views and foreign tables in schemas matching `weft%`. Classify each new relation and explain exclusions.
+- `security.db.test.ts` includes `person_rights` in its security checks. `migrations.db.test.ts` checks conversion of existing mail suppressions to company-specific digests. `confirmations.db.test.ts` checks exported deals, quotes, orders and payment amounts. `conversations.db.test.ts` distinguishes sole-subject attachments from shared ones.
+- [rights-lock.ts](../packages/core/test/db/rights-lock.ts) holds the team lock on one connection while a writer waits on another. A `NOWAIT` probe detects reversed lock order. `files.db.test.ts`, `import.db.test.ts`, `automation.db.test.ts` and `conversations.db.test.ts` exercise file maintenance, import updates, automation creation and resumption, and plugin cleanup.
+
+The [web acceptance suite](../apps/web/test/db/acceptance.db.test.tsx) includes `/records/export` in its route inventory. The [runner gate](../packages/core/src/plugin-runner/gate.ts), `plugin-barrier.test.ts`, `plugin-private-runner.test.ts` and [browser release fixture](../apps/web/test/browser/release-root.ts) include the migration in their release inputs.
+
+The [owner browser suite](../apps/web/test/browser/owner.browser.test.ts) downloads and reads the JSON export, confirms erasure and checks that zero copies produce no warning. With one Google Calendar copy, the warning appears before erasure and in the result. The remote event remains. Separately, verify **Records → Open privacy reviews** with a held request and check its affected modules and any outstanding Calendar copies.
+
 ## Personal AI executor
 
 In [deploy/personal-ai](../deploy/personal-ai/README.md), CI builds [fixture.go](../deploy/personal-ai/fixture.go) as hostile stand-ins for the four programs. [check_containers.py](../deploy/personal-ai/check_containers.py) inspects mounts, network isolation and resource limits on all 13 containers. [check.py](../deploy/personal-ai/check.py) exercises sign-in limits, cancellation, credential refresh, the Claude probe and disconnect against the disposable deployment. CI sets `LOGIN_TOTAL=3` to exercise the installation limit.

@@ -2,6 +2,18 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## Personal data requests and offline revocation replay (0107_person_rights)
+
+**2026-12-22.** [Migration 0107](../packages/core/migrations/0107_person_rights.sql) requires an assigned owner with a web session for export and permanent erasure. Assistants cannot perform either operation. Check current site access along merged paths so a merge cannot widen access. Audit facts identify the actor and outcome without copying personal content.
+
+Shared originals and records, financial documents and plugin data can block erasure. [Records](../apps/web/app/records/page.tsx) lists open privacy reviews and affected modules. Withdrawal of health consent removes originals belonging to one subject and holds shared originals for review. It does not authorize erasing the entire contact.
+
+[Recovery](../packages/core/src/restore.ts) uses `replicateRights` to append opaque journal entries to an external replica. Verify the snapshot independently against the live journal head. Run `replayRights` offline before reopening the restored system. Restore holds separately from completed erasures. If a backup still contains blockers, reopen review instead of deleting shared data.
+
+Erasure removes local Calendar links and appointment history even on disconnected accounts. Rotating sync versions invalidates stale snapshots. Per-account event digests block reimport. Count known Google Calendar copies for manual removal, excluding linked private events and known deletions. Company-scoped SHA-256 mail suppression digests survive erasure so objections still apply. Unlinked quarantine expires independently because a sender address alone cannot establish identity.
+
+The [inventory test](../packages/core/test/db/plugins.db.test.ts) requires a classification for every new relation in a Weft schema so new stores cannot silently escape review.
+
 ## Personal AI executor
 
 The [optional Compose project](../deploy/personal-ai/README.md) runs separately from Weft. Its gateway requires mutual TLS and a bearer key. No container needs the Docker socket. The executor reuses the existing [account schema](../packages/core/migrations/0103_personal_accounts.sql) through Weft and adds no migration.

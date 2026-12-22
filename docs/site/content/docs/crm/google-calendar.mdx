@@ -26,6 +26,8 @@ Google events from the next 90 days appear privately. The window refreshes daily
 
 ## Review and disconnect
 
+[Erasing a person’s data](/docs/crm/contacts#personal-data-requests) removes local appointment links and history even for disconnected accounts. A per-account digest prevents the same event from being imported again. Weft shows how many Google Calendar copies remained at the last sync, excluding linked private events and known deletions. Remove those copies manually from staff calendars.
+
 In Settings, review concurrent edits and choose which time to keep. Confirm a deletion to stop reminders and remove the appointment from the agenda. A service case or delivery returns to assigned. You can restore a cancelled call or meeting.
 
 Disconnecting removes the local credential, cursor and private events. Reconnecting the same account resumes existing links. Switching accounts starts separate links and leaves copies in the old calendar. Weft [requests revocation from Google](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke). If Google is unreachable, the worker retries with an encrypted token for up to three days. You can also [remove access in Google](https://myaccount.google.com/connections). Disabling the plugin or removing an account’s access queues revocation in the worker.
