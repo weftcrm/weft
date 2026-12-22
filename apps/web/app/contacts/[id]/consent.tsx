@@ -7,7 +7,7 @@ import { useState } from "react";
 const status = {
   declared: "Dichiarato dal titolare, prova non disponibile",
   yes: "Consenso valido",
-  no: "No",
+  no: "Consenso rifiutato",
   revoked: "Consenso revocato",
   renew: "Serve una nuova scelta personale",
   none: "Nessuna scelta",

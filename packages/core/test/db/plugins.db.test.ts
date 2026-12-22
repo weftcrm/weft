@@ -7470,7 +7470,7 @@ it("records one consent answer and rejects stale links and declarations as evide
   expect(await answer(review, "no")).toEqual({ confirmation: copy.self.no, choiceDate });
   expect(await valid(row)).toBe(false);
   expect((await receipts())[0].service_confirmation).toBe("cancelled");
-  expect((await options())?.status).toBe("no");
+  expect((await options())?.status).toBe("revoked");
   expect(await issue()).toBeNull();
   expect(
     (
@@ -7884,6 +7884,9 @@ it("records one consent answer and rejects stale links and declarations as evide
     return liveConsent(business, context, await needToken(context), "suggestions");
   };
   expect(await status(agreed)).toBe("none");
+  const firstRefusal = await another("refusal");
+  await answer(await token(false, "link", firstRefusal), "no");
+  expect(await status(firstRefusal)).toBe("no");
   expect(await status(child)).toBe("renew");
   expect(await declare(agreed)).toBe(true);
   expect(await declare(withdrawn)).toBe(true);
@@ -8054,7 +8057,7 @@ it("records one consent answer and rejects stale links and declarations as evide
     [external],
   );
   expect(await ended(withdrawn)).toBe("revoked");
-  expect(await status(withdrawn)).toBe("revoked");
+  expect(await status(withdrawn)).toBe("no");
   expect(await view(shared, joint)).toBeUndefined();
   await admin.query("delete from weft.plugin_company_records where id=$1", [external]);
   expect((await options(withdrawn))?.status).toBe("none");
@@ -8108,6 +8111,8 @@ it("records one consent answer and rejects stale links and declarations as evide
   ).toEqual([{ reason: "—", ended_by: "yes" }]);
   await outside(legacy, true);
   expect((await options(legacy))?.status).toBe("yes");
+  await answer(await token(true, "link", legacy), "no");
+  expect(await status(legacy)).toBe("revoked");
 
   const disappearing = await createContact(business, company, owner, {
     kind: "person",

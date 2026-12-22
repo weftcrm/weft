@@ -1172,3 +1172,5 @@ The host requires agreement between extension, MIME type and file signature or p
 **Reason:** The same strict evidence functions protect AI transfers, connector responses, messages and exports. The internal exception belongs only to discovery, core viewing and authenticated downloads. Plugin code can request a [status for display](../packages/plugin-sdk/src/client.ts) without receiving the original or the receipt text. The database test inventories callers of the internal functions and interrupts an active download after a refusal.
 
 Consent questions may place `{givenName}` once in parent, sole-parent or guardian wording. The server verifies the name again before storing the rendered question and returns the company date for the confirmation. The manifest rejects `eraseOnDecline: true` until purpose-specific erasure is available. Refusal closes the declaration and blocks further reads.
+
+The web panel and SDK share `weft.consent_status`. A refusal after proven consent for that subject, installation and purpose returns `revoked`. A first refusal or one after a declaration alone returns `no`. Both block reads.

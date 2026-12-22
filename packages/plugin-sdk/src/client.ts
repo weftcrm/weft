@@ -72,6 +72,7 @@ export interface PluginClient {
   }): Promise<unknown>;
   /** Only the current contact in an internal web display. Never evidence. */
   hasInternalDeclaration(purpose: string): Promise<boolean>;
+  /** A refusal after proof is revoked. A first refusal or one after declaration alone is no. */
   consentStatus(purpose: string): Promise<"yes" | "declared" | "no" | "revoked" | "renew" | "none">;
   connectorStatus(effect: string): Promise<unknown>;
   callAction(ref: string, input: Readonly<Record<string, unknown>>): Promise<unknown>;

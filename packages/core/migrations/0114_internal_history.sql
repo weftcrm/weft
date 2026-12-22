@@ -358,3 +358,32 @@ begin
     execute replace(definition,patch.needle,patch.replacement);
   end loop;
 end $migration$;
+
+-- A refusal always wins. Distinguish withdrawal of proven consent from a
+-- refusal with no earlier proof. Never use historical evidence to grant access.
+create or replace function weft.consent_status(c uuid,p weft.plugins,k text)
+returns text language plpgsql stable set search_path='' as $$
+declare e jsonb := p.manifest#>'{data,consentEvidence}'; f jsonb := e->'fields'; status text;
+  refused boolean := exists(select from weft.consent_refusals
+    where company_id=p.company_id and plugin=p.id and subject=c and purpose=k);
+begin
+  select case
+    when not refused and bool_or(weft.valid_evidence(c,k,jsonb_build_object('state',s.id,'version',s.version,
+        'proof',d.id,'proofVersion',d.version))) then 'yes'
+    when not refused and bool_or(r.majority<=weft.tax_company_date(statement_timestamp()) and s.version=1) then 'renew'
+    when bool_or((r.subject=c and r.proof=d.id) or (r.id is null and s.version>1 and exists(
+      select from weft.record_subjects proof where proof.company_id=s.company_id and proof.kind='plugin'
+        and proof.record_id=d.id and proof.subject_id=c and proof.ended_at is null))) then 'revoked'
+    when refused or count(*)>0 then 'no' end into status
+    from weft.plugin_company_records s
+    join weft.record_subjects l on l.company_id=s.company_id and l.record_id=s.id and l.kind='plugin' and l.subject_id=c
+    left join weft.plugin_company_records d on d.company_id=s.company_id and d.plugin=s.plugin
+      and d.resource=e->>'proof' and d.record_key=s.value->>(f->>'proofRef')
+    left join weft.consent_receipts r on r.company_id=s.company_id and r.state=s.id
+    where s.company_id=p.company_id and s.plugin=p.id and s.resource=e->>'state' and s.value->>(f->>'purpose')=k;
+  if status is not null then return status; end if;
+  if p.manifest->'data'->'consentRequests'->k->'internalDeclaration'='true' and exists(
+    select from weft.consent_declarations where company_id=p.company_id and subject=c and plugin=p.id and purpose=k and ended_at is null)
+    then return 'declared'; end if;
+  return 'none';
+end $$;
