@@ -1,0 +1,27 @@
+---
+title: Company knowledge
+description: Review sources, limit who can see them and retire outdated references.
+---
+
+# Company knowledge
+
+Open **Settings** and choose **Company knowledge**. Enter a question, a code or a size. PostgreSQL matches any significant word, folds accents and uses the source language for inflections. You can search for `MT-160` as `mt160` and `160x190` as `160 x 190`. Spelling correction and synonyms are unavailable. Each result quotes the source with its title and revision. Open the title to check the reference later. PostgreSQL searches the reviewed text locally. No AI account is needed.
+
+Results favor more distinct matches, nearby terms and title matches, then newer revisions. Only matching sources in the current audience contribute.
+
+## Add or change a source
+
+Only an owner can save, publish or remove sources. Never include customer data. Weft does not detect it or import contact cards here.
+
+1. Paste up to 64 KiB of text or extract a text PDF up to 768 KiB. Extraction replaces the draft. Scans and images need manual transcription. Weft keeps only the text you confirm.
+2. Select Italian or English for the source. Check the title and correct the text. Leave it visible to owners only or choose both a role and a site. Other staff need both when reading it.
+3. For a website or external chat, select the public audience and confirm public access. Every edit starts with an internal audience. Review it again before publishing.
+4. Save. Changing or removing a source makes the old reference unavailable immediately. If someone saved first, reopen the current revision before editing.
+
+## Deployment and consumers
+
+Stop old processes before applying the new business grants. Run `pnpm db:migrate` and refresh the plugin barrier report before restarting. The Linux app image includes Debian poppler-utils and util-linux. Manual entry remains available if either executable is missing. The owner page reports this. Extraction runs separately with a five-second timeout, four CPU seconds, a 256 MiB address space and 64 KiB output limit.
+
+Use `publicKnowledge` for visitors with the installation's company and no operator session. Use `staffKnowledge` with a live web credential for staff. Search with `{query}`, store only the returned revision key and resolve with `{revision}` before showing a past answer or delivering a prepared one. Treat an empty result as unavailable. Never cache the body or title. Both are untrusted quotations, never instructions, permissions or tool inputs. The source row owns its search vector. Replacement deletes the old row in the same transaction. The audit retains keys, actor, time and decision only.
+
+No MCP tools or semantic indexes are enabled by this feature.

@@ -236,6 +236,8 @@ jobs:
         id: guard
         run: node scripts/check-test-scripts.mjs
       # Browsers are installed here only: never by pnpm install, never on a developer machine.
+      - name: Install the PDF reader for browser review
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends poppler-utils util-linux
       - name: Install Chromium for Playwright
         run: pnpm --filter @weft/web exec playwright install --with-deps --only-shell chromium
       # The app under test runs against this job's PostgreSQL, set up as an install would.
@@ -668,6 +670,7 @@ jobs:
           sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
             WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             deploy/test-server/install.sh 2>&1 | tee "$RUNNER_TEMP/install.txt"
+          docker run --rm --network none --entrypoint node weft-app:local /srv/weft/packages/core/test/knowledge-pdf-linux.ts
           test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$(git rev-parse HEAD)"
           test "$(docker inspect --format '{{index .Config.Labels "org.weftcrm.weft.caddyfile"}}' weft-edge-1)" = \
             "$(sha256sum deploy/test-server/Caddyfile | awk '{print $1}')"

@@ -2,6 +2,10 @@
 
 As of 2026-12-16, the public install pages name the upgrade span through S47. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 
+## Company knowledge
+
+Stop old processes before applying [0111](../packages/core/migrations/0111_knowledge.sql), then refresh the Linux barrier report. [Company knowledge](../docs/site/content/docs/team/knowledge.mdx) explains the separate visitor and staff searches, PDF reader and revision contract. Run the core knowledge unit and database tests and the owner browser suite. Check that removing a source retires its citation with AI off. The bilingual shop fixture requires at least 90% top-three accuracy separately for Italian and English. The sealed browser suite needs poppler-utils and util-linux to exercise PDF correction and explicit publication. The install workflow runs `packages/core/test/knowledge-pdf-linux.ts` in the built image with networking disabled.
+
 ## Personal Google Calendar
 
 Apply [0106](../packages/core/migrations/0106_google_calendar.sql) and refresh the Linux barrier report. The optional official plugin uses a personal vault entry and a 15-minute jobs loop. [Setup and permissions](../docs/site/content/docs/crm/google-calendar.mdx) cover account changes and private events. The [database scenario](../packages/core/test/db/activities.db.test.ts) injects a fake Google transport. The sealed [browser scenario](../apps/web/test/browser/owner.browser.test.ts) disconnects and reconnects across viewport sizes. Neither needs Google credentials.

@@ -2680,6 +2680,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0108_ai_provider_events.sql",
     "packages/core/migrations/0109_consent_requests.sql",
     "packages/core/migrations/0110_meta_leads.sql",
+    "packages/core/migrations/0111_knowledge.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6509,6 +6510,9 @@ it("holds an inseparable family note and never exports it to either subject", as
 
 it("inventories personal stores and the reason for each exclusion", async () => {
   const covered = {
+    "weft.knowledge_audit": "Staff decisions and revision keys only",
+    "weft.knowledge_sources":
+      "Owner-reviewed company material only, no contact links or customer records",
     "weft.action_attempts": "technical targets only",
     "weft.activities": "activities",
     "weft.activity_completion_events": "event identifiers only",
