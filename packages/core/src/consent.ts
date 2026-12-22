@@ -14,6 +14,7 @@ export interface ConsentOption {
   question: string;
   guardian: boolean;
   receipt: { id: string; proof: string; state: string; sha256: string } | null;
+  originals?: { id: string; name: string }[];
   writable: boolean;
   status: "none" | "declared" | "yes" | "no" | "renew" | "revoked";
 }
@@ -72,6 +73,7 @@ export function declareHistoricalConsent(
   target: Target,
   reason: string,
   session?: ImportSessionCredentials,
+  roster?: { subjects: string[]; sha256: string },
 ) {
   return asViewer(
     pool,
@@ -79,16 +81,21 @@ export function declareHistoricalConsent(
     actor,
     async (client) =>
       (
-        await client.query("select weft.consent_declare($1,$2,$3,$4,$5,$6,$7) ok", [
-          target.subject,
-          target.plugin,
-          target.purpose,
-          reason,
-          session?.sessionId,
-          session && hashImportToken(session.token),
-          session?.batchKey,
-        ])
-      ).rows[0]?.ok === true,
+        await client.query<{ ok: string | null }>(
+          "select weft.consent_declare($1,$2,$3,$4,$5,$6,$7,$8,$9) ok",
+          [
+            target.subject,
+            target.plugin,
+            target.purpose,
+            reason,
+            session?.sessionId,
+            session && hashImportToken(session.token),
+            session?.batchKey,
+            roster?.subjects,
+            roster?.sha256,
+          ],
+        )
+      ).rows[0]?.ok ?? false,
   );
 }
 
@@ -126,7 +133,7 @@ export interface ConsentView {
   illustration: ConsentRequest["illustration"] | null;
   previous: "yes" | "no" | null;
 }
-type Confirmed = { confirmation: string; review?: string; tablet?: boolean };
+type Confirmed = { confirmation: string; choiceDate?: string; review?: string; tablet?: boolean };
 
 async function exchange<T>(
   pool: pg.Pool,
@@ -182,7 +189,9 @@ export async function answerConsent(
     review,
   );
   if (!result) return null;
-  const { confirmation, tablet, reviewable } = result;
-  if (tablet) return { confirmation, tablet };
-  return reviewable && review ? { confirmation, review } : { confirmation };
+  const { confirmation, tablet, reviewable, choiceDate } = result;
+  if (message) return { confirmation };
+  const replyData = choiceDate ? { confirmation, choiceDate } : { confirmation };
+  if (tablet) return { ...replyData, tablet };
+  return reviewable && review ? { ...replyData, review } : replyData;
 }

@@ -7,7 +7,7 @@ import { useState } from "react";
 const status = {
   declared: "Dichiarato dal titolare, prova non disponibile",
   yes: "Consenso valido",
-  no: "No",
+  no: "Consenso rifiutato",
   revoked: "Consenso revocato",
   renew: "Serve una nuova scelta personale",
   none: "Nessuna scelta",
@@ -31,6 +31,14 @@ export function ConsentControls({
     <details>
       <summary>{option.question}</summary>
       <p>{status[option.status]}</p>
+      {option.originals?.map((file) => (
+        <form key={file.id} action="/files/c/download" method="post">
+          <input type="hidden" name="contact" value="history" />
+          <input type="hidden" name="subject" value={subject} />
+          <input type="hidden" name="file" value={file.id} />
+          <button type="submit">Scarica originale · {file.name}</button>
+        </form>
+      ))}
       {option.receipt ? (
         <a href={`/consent/file?id=${option.receipt.id}`} download>
           Scarica la prova

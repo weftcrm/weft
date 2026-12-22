@@ -17,13 +17,15 @@ export interface AssetImport {
   displayName: string;
   sha256: string;
   bytes: Uint8Array;
-  consent?: {
-    purpose: string;
-    state: string;
-    version: number;
-    proof: string;
-    proofVersion: number;
-  };
+  consent?:
+    | { purpose: string; historyPlugin: string }
+    | {
+        purpose: string;
+        state: string;
+        version: number;
+        proof: string;
+        proofVersion: number;
+      };
 }
 
 export async function setAssetImportLimit(
@@ -56,13 +58,19 @@ function prepareOriginal(input: AssetImport) {
     displayName: cleanFileName(input.displayName),
     sha256: input.sha256,
     mediaType,
-    consent: input.consent && {
-      purpose: input.consent.purpose,
-      state: validateImportUuid(input.consent.state, "state"),
-      version: input.consent.version,
-      proof: validateImportUuid(input.consent.proof, "proof"),
-      proofVersion: input.consent.proofVersion,
-    },
+    consent:
+      input.consent && "historyPlugin" in input.consent
+        ? {
+            purpose: input.consent.purpose,
+            historyPlugin: validateImportUuid(input.consent.historyPlugin, "historyPlugin"),
+          }
+        : input.consent && {
+            purpose: input.consent.purpose,
+            state: validateImportUuid(input.consent.state, "state"),
+            version: input.consent.version,
+            proof: validateImportUuid(input.consent.proof, "proof"),
+            proofVersion: input.consent.proofVersion,
+          },
   };
   return {
     sourceTable: validateSourceTable(input.sourceTable),

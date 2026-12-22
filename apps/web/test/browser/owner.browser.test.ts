@@ -65,18 +65,21 @@ import {
 } from "@playwright/test";
 import {
   addContactActivity,
+  answerConsent,
   BUSINESS_ROLE,
   changeAutomation,
   changeConnector,
   changePlugin,
   closeImportSession,
   configureSurplus,
+  consentOptions,
   createContact,
   createOwnerWithImportedPasswordHash,
   createPerson,
   createPool,
   createPrivatePluginPackage,
   createSite,
+  declareHistoricalConsent,
   deliverPendingEffects,
   encodePrivateTrustConfig,
   INDEXER_ROLE,
@@ -89,6 +92,7 @@ import {
   isCompanySetUp,
   isNativeScryptHash,
   issueAssetLink,
+  issueConsent,
   issueInstallCode,
   JOBS_ROLE,
   listConnectors,
@@ -9160,6 +9164,83 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     expect(await installPlugin(business, company, actor, JSON.stringify(card))).toEqual({
       answer: "installed",
     });
+    const history = await openImportSession(business, company, actor, {
+      source: "archived",
+      adapterKind: "contacts",
+      batchKey: "archive",
+    });
+    const legacy = (
+      await importContact(business, company, actor, history, {
+        sourceKey: "1",
+        sourceTable: "contacts",
+        kind: "person",
+        name: "Archived",
+        siteId,
+        createdById: id,
+        assigneeId: id,
+      })
+    ).targetId;
+    if (!legacy) throw Error("missing contact");
+    const option = (await consentOptions(business, company, actor, legacy)).find(
+      (o) => o.pluginId === card.id,
+    );
+    if (!option) throw Error("missing purpose");
+    const target = { subject: legacy, plugin: option.plugin, purpose: option.purpose };
+    expect(
+      await declareHistoricalConsent(business, company, actor, target, "Archive", history, {
+        subjects: [legacy],
+        sha256: createHash("sha256").update(legacy).digest("hex"),
+      }),
+    ).toBe(createHash("sha256").update(legacy).digest("hex"));
+    await closeImportSession(business, company, actor, history, "completed");
+    const assets = await openImportSession(business, company, actor, {
+      source: "archived",
+      adapterKind: "private_assets",
+      batchKey: "originals",
+    });
+    const bytes = Buffer.from("%PDF-1.4\nArchive\n%%EOF");
+    const asset = await importAsset(business, company, actor, assets, {
+      sourceTable: "originals",
+      sourceKey: "1",
+      authorId: id,
+      createdAt: "2026-12-20T10:00:00Z",
+      subjects: [legacy],
+      purpose: "consent",
+      displayName: "original.pdf",
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      bytes,
+      consent: { purpose: option.purpose, historyPlugin: option.plugin },
+    });
+    await closeImportSession(business, company, actor, assets, "completed");
+    if (asset.outcome !== "applied") throw Error("missing original");
+    // Keep the download POST out of the tablet's back stack. The handoff
+    // clears the cache and going back must never resubmit a file request.
+    const archivePage = await tablet.newPage();
+    await archivePage.goto(`/contacts/${legacy}`);
+    await archivePage.getByText(copy.question, { exact: true }).click();
+    const pending = archivePage.waitForEvent("download");
+    await archivePage.getByRole("button", { name: "Scarica originale · original.pdf" }).click();
+    expect((await readFile(await (await pending).path())).equals(bytes)).toBe(true);
+    const href = await issueAssetLink(business, company, actor, asset.targetId);
+    if (!href) throw Error("missing link");
+    await archivePage.goto(href);
+    const button = archivePage.locator('form[action="/files/c/download"] button');
+    await expect(button).toBeEnabled();
+    const issued = await issueConsent(business, company, actor, {
+      ...target,
+      channel: "link",
+      role: "self",
+      review: false,
+    });
+    if (!issued?.token) throw Error("missing decision link");
+    expect(await answerConsent(business, company, issued.token, { choice: "no" })).toBeTruthy();
+    const rejected = archivePage.waitForResponse(
+      (r) => new URL(r.url()).pathname === "/files/c/download",
+    );
+    await button.click();
+    expect((await rejected).status()).toBe(404);
+    await archivePage.waitForURL("**/files/c/download", { waitUntil: "domcontentloaded" });
+    await archivePage.close();
     const contact = `/contacts/${subject}`;
     await page.setViewportSize({ width: 1024, height: 768 });
     async function controls() {
@@ -9250,6 +9331,7 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     await mobile.getByRole("button", { name: "Torna alla domanda" }).tap();
     await mobile.getByRole("button", { name: "Sì", exact: true }).tap();
     await expect(mobile.getByText(copy.yes)).toBeVisible();
+    await expect(mobile.locator("#choice-date")).toHaveCount(0);
     await page.goto(contact);
     await page.getByText(copy.question, { exact: true }).click();
     const file = await page.getByRole("link", { name: "Scarica la prova" }).getAttribute("href");
@@ -9264,6 +9346,7 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     await mobile.getByRole("button", { name: "Rivedi la scelta" }).tap();
     await mobile.getByRole("button", { name: "No", exact: true }).tap();
     await expect(mobile.getByText(copy.no)).toBeVisible();
+    await expect(mobile.locator("#choice-date")).toHaveCount(0);
     await mobile.goto(url);
     await expect(mobile.getByText("Collegamento non disponibile.")).toBeVisible();
     await controls();
@@ -9274,6 +9357,7 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     await checkCrop(page, false);
     await page.getByRole("button", { name: "Sì", exact: true }).press("Enter");
     await expect(page.getByText("Grazie, restituisci il tablet")).toBeVisible();
+    await expect(page.locator("#choice-date")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Rivedi la scelta" })).toHaveCount(0);
     await expect(page.locator("body")).toBeEmpty({ timeout: 8000 });
     await page.goBack();

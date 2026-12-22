@@ -42,6 +42,7 @@ export interface ConsentRequest {
   readonly declared?: ConsentCopy;
   readonly guardian?: ConsentCopy;
   readonly internalDeclaration?: boolean;
+  readonly eraseOnDecline?: boolean;
   /** Absolute paths, in 1000 × 293 and optional 700 × 350 viewBoxes. */
   readonly illustration?: { readonly wide: Strokes; readonly narrow?: Strokes };
 }
@@ -467,7 +468,34 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
     )
       return { code: "reference", path: "manifest.data.consentEvidence" };
   }
-  for (const purpose of Object.keys(manifest.data.consentRequests ?? {})) {
+  for (const [purpose, request] of Object.entries(manifest.data.consentRequests ?? {})) {
+    const path = `manifest.data.consentRequests.${purpose}`;
+    if (request.eraseOnDecline) return { code: "consent_erasure_unavailable", path };
+    for (const variant of [
+      "self",
+      "declared",
+      "renew",
+      "parent",
+      "soleParent",
+      "guardian",
+    ] as const) {
+      for (const [field, content] of Object.entries(request[variant] ?? {})) {
+        if (
+          ((field === "decline" || field === "no") && /cancellazion/i.test(content)) ||
+          /cancelliamo|cancelleremo|eliminiamo|elimineremo|rimuoviamo|rimuoveremo|verranno cancellat|saranno cancellat|vengono cancellat|we['’]ll (delet|eras|remov)|data (is|are) (delet|eras|remov)|will (be )?(delet|eras|remov)|we (delet|eras|remov)/i.test(
+            content,
+          )
+        )
+          return { code: "consent_erasure_unavailable", path: `${path}.${variant}.${field}` };
+        if (
+          /[{}]/.test(content) &&
+          (!["parent", "soleParent", "guardian"].includes(variant) ||
+            field !== "question" ||
+            !/^[^{}]*[{]givenName[}][^{}]*$/.test(content))
+        )
+          return { code: "consent_name", path: `${path}.${variant}.${field}` };
+      }
+    }
     if (
       !evidence?.purposes.includes(purpose) ||
       companySchemas?.[evidence.proof]?.immutable !== true
