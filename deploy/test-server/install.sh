@@ -389,8 +389,15 @@ install -m 644 "$here/Caddyfile" "$WEFT_HOME/Caddyfile"
 # Compose tracks the bind mount path, not its contents. Include the digest in
 # the service configuration so step 8 replaces Caddy when its rules change.
 caddy_hash="$(sha256sum < "$WEFT_HOME/Caddyfile" | awk '{print $1}')"
-mail_bytes="$(sed -n 's/^export const MAIL_BYTES = \([0-9]*\);$/\1/p' "$here/../../packages/core/src/connectors/inbound.ts")"
-[[ "$mail_bytes" =~ ^[1-9][0-9]*$ ]] || fail "missing mail body limit"
+# The installer can provision a pre-connector checkout during an upgrade.
+# Without an inbound module there is no mail route to enlarge.
+inbound="$here/../../packages/core/src/connectors/inbound.ts"
+if [[ -f "$inbound" ]] && grep -q '^export const MAIL_BYTES ' "$inbound"; then
+  mail_bytes="$(sed -n 's/^export const MAIL_BYTES = \([0-9]*\);$/\1/p' "$inbound")"
+  [[ "$mail_bytes" =~ ^[1-9][0-9]*$ ]] || fail "missing mail body limit"
+else
+  mail_bytes=1048576
+fi
 sed -i "s/@MAIL_BYTES@/$mail_bytes/g;s/@CADDYFILE_SHA256@/$caddy_hash/" "$WEFT_HOME/compose.yaml"
 install -m 700 "$here/weft-disk.sh" "$WEFT_HOME/weft-disk.sh"
 if [ -n "$COMPOSE_EXTRA" ]; then
