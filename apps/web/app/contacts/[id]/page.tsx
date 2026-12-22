@@ -60,6 +60,7 @@ import { FormLink } from "../../../ui/form-link";
 import { Icon } from "../../../ui/icon";
 import { FormError, Input, Select } from "../../../ui/input";
 import { command } from "../../../ui/page-commands";
+import { RecordAssistant } from "../../../ui/record-assistant";
 import { Room } from "../../../ui/room";
 import { Submit } from "../../../ui/submit";
 import { changePhoneAction } from "../../history/actions";
@@ -842,6 +843,7 @@ export default async function ContactPage({
               {firstActivities ? (
                 <Upcoming locale={locale} activities={firstActivities} now={now} back={back} />
               ) : null}
+              <RecordAssistant key={contact.id} contact={contact.id} locale={locale} />
               {contact.canNote ? (
                 <NoteForm locale={locale} contact={contact.id} back={back} />
               ) : null}

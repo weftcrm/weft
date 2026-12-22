@@ -1289,7 +1289,25 @@ const CONTACT_NOTE_ADDED: ActionDef<NoteInput> = {
 };
 
 /** Schedules a call, meeting or task under the contact's activity grant. */
-const CONTACT_ACTIVITY_ADDED: ActionDef<ActivityInput> = {
+const CONTACT_CALL_CANCELLED: ActionDef<{ fact: string }> = {
+  id: "core.contact.call_cancelled",
+  version: 1,
+  target: "contact",
+  allow: {
+    system: [],
+    grant: { resource: "contact", operation: "update", fields: ["activities"] },
+  },
+  undo: { kind: "none", reason: "The cancelled call remains in history." },
+  statements: { cancel: "select weft.cancel_unchanged_call($1,$2,$3)" },
+  async run(data, call) {
+    await data.run("cancel", [call.callId, call.target.id, call.input.fact]);
+    return {};
+  },
+};
+
+const CONTACT_ACTIVITY_ADDED: ActionDef<
+  ActivityInput & { assistant?: { op: "request" | "confirm"; stamp: string; id?: string } }
+> = {
   id: "core.contact.activity_added",
   version: 1,
   target: "contact",
@@ -1297,14 +1315,33 @@ const CONTACT_ACTIVITY_ADDED: ActionDef<ActivityInput> = {
     system: [],
     grant: { resource: "contact", operation: "update", fields: ["activities"] },
   },
-  undo: { kind: "none", reason: "The scheduling fact stays with the contact." },
+  undo: { kind: "inverse", action: "core.contact.call_cancelled@1" },
   statements: {
     protected_text: "select weft.add_subject_text($1,$2,$3,$4,$5,$6,$7)",
+    assistant_call: "select weft.record_ai($1,$2,$3) as event",
     with_outcome: "select weft.activity_with_outcome($1,$2,$3,$4,$5,$6,$7,$8)",
     add_activity: "select weft.contact_add_activity($1, $2, $3, $4, $5, $6)",
   },
   async run(data, call) {
     const { kind, title, localTime, assignee } = call.input;
+    if (call.input.assistant) {
+      const { op, stamp, id } = call.input.assistant;
+      if (
+        kind !== "call" ||
+        assignee !== null ||
+        call.input.policy ||
+        call.input.outcome ||
+        !["request", "confirm"].includes(op)
+      )
+        throw Error("invalid_call");
+      const result = await data.run("assistant_call", [
+        call.target.id,
+        op,
+        { stamp, id, fact: call.callId, values: { title, time: localTime } },
+      ]);
+      if (!result.rows[0]?.event) throw Error("stale_call");
+      return { output: call.callId };
+    }
     if (call.input.outcome) {
       await data.run("with_outcome", [
         call.callId,
@@ -2096,6 +2133,7 @@ const CORE = createActionRegistry([
   CONTACT_CREATED,
   CONTACT_NOTE_ADDED,
   CONTACT_ACTIVITY_ADDED,
+  CONTACT_CALL_CANCELLED,
   CONTACT_TASK_CHANGED,
   CONTACT_STATUS_CHANGED,
   CONTACT_STATUS_CHANGED_MANY,

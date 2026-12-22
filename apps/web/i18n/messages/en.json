@@ -259,6 +259,7 @@
   "history.action.merged": "Contacts merged",
   "history.action.unmerged": "Merge undone",
   "history.action.relation": "Relation changed",
+  "history.action.cancelCall": "Call cancelled",
   "history.action.activity": "Activity scheduled",
   "history.action.task": "Task changed",
   "history.action.statusCreated": "Status added",

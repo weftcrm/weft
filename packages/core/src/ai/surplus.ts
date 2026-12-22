@@ -120,6 +120,7 @@ export async function requestSurplus(
     | { health: false; prompt: string; input?: never }
     | { health: true; input: HealthInput; prompt?: never }
   ),
+  beforeSend: () => Promise<boolean> = async () => true,
 ) {
   request = structuredClone(request);
   if (typeof request.health !== "boolean" || (!request.health && request.input !== undefined))
@@ -142,7 +143,8 @@ export async function requestSurplus(
   const input = request.input;
   const prompt = health ? await healthPrompt(scope, "surplus", request.input) : request.prompt;
   const authorize = async () =>
-    !health || (!!input && (await healthPrompt(scope, "surplus", input)) === prompt);
+    (!health || (!!input && (await healthPrompt(scope, "surplus", input)) === prompt)) &&
+    (await beforeSend());
   const current = async () => (await providerChoice(scope, ref))?.revision === revision;
   const prices = await catalog();
   if (!fresh(prices.at)) throw Error("ai_unavailable");

@@ -397,6 +397,22 @@ it("attributes every ordinary contact edit and only undoes eligible changes", as
       .error,
   ).toBeTruthy();
   await plain("contact_task_change", { contact, task, revision: task, operation: "complete" });
+  await plain("contact_activity_add", {
+    contact,
+    kind: "call",
+    title: "Follow up",
+    localTime: "2030-01-03T11:00",
+  });
+  const phoneCall = (
+    await admin.query("select id from weft.activities where contact_id=$1 and kind='call'", [
+      contact,
+    ])
+  ).rows[0].id;
+  await plain("history_undo", { kind: "contact", record: contact, fact: phoneCall });
+  expect(
+    (await admin.query("select calendar_cancelled from weft.activities where id=$1", [phoneCall]))
+      .rows[0].calendar_cancelled,
+  ).toBe(true);
   await plain("contact_relation_set", { contact, related, type: "family" });
   for (const access of ["team", "owner"] as const) {
     await publishContactFields(
@@ -458,7 +474,7 @@ it("attributes every ordinary contact edit and only undoes eligible changes", as
     [connection],
   );
   expect(facts.rows).toEqual(
-    Array(13).fill({
+    Array(15).fill({
       credential: "assistant",
       via: "mcp",
       actor_name: f.web.id,
@@ -1345,3 +1361,52 @@ it("rejects a stale review at equal totals, including changed currency, tax and 
     (await f.admin.query("select status from weft.quotes where id=$1", [quote])).rows[0].status,
   ).toBe("cancelled");
 });
+
+it.each(["Claude Code", "Codex"])(
+  "keeps the record assistant private for the %s client profile",
+  async (name) => {
+    const extra = {
+      _meta: {
+        "io.modelcontextprotocol/protocolVersion": modern,
+        "io.modelcontextprotocol/clientInfo": { name, version: "1" },
+        "io.modelcontextprotocol/clientCapabilities": { elicitation: { url: {} } },
+      },
+    };
+    const invoke = (tool: string | null, args: unknown = {}) => call(tool, args, modern, extra);
+    const tools = (await invoke(null)).result?.tools?.map((t) => t.name) ?? [];
+    expect(tools).toContain("history_undo");
+    expect(tools).not.toContain("record_ai_settings");
+    const record = { kind: "contact", record: f.contact };
+    expect((await invoke("history_list", record)).data.rows).toBeInstanceOf(Array);
+    expect(
+      (
+        await invoke("contact_activity_add", {
+          contact: f.contact,
+          kind: "call",
+          localTime: "2030-01-03T11:00",
+          title: "Follow up",
+        })
+      ).data.status,
+    ).toBe("done");
+    const fact = (
+      await f.admin.query("select id from weft.activities where contact_id=$1 and kind='call'", [
+        f.contact,
+      ])
+    ).rows[0].id;
+    expect((await invoke("history_undo", { ...record, fact })).data.status).toBe("done");
+    expect((await invoke("history_undo", { ...record, fact })).data.error).toBeTruthy();
+    const pending = await invoke(bulk, { contacts: [f.contact, await contact("Second")], status });
+    const id = pending.result?.inputRequests?.review.params.elicitationId;
+    expect(id).toBeTruthy();
+    await f.admin.query("update weft.assistant_confirmations set expires_at=now() where id=$1", [
+      id,
+    ]);
+    expect((await reviewConfirmation(...web(), id ?? "")).state).toBe("expired");
+    await f.admin.query(
+      "update weft.assistant_connections set state='revoked', revoked_at=now() where id=$1",
+      [f.connection],
+    );
+    expect((await invoke("history_list", record)).http).toBe(401);
+  },
+  60000,
+);

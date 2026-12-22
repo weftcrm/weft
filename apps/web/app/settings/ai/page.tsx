@@ -2,11 +2,13 @@
 
 import {
   aiSettings,
+  assistantSettings,
   configureAi,
   configureOrbio,
   configureSurplus,
   orbioOptions,
   orbioSettings,
+  readRoles,
   surplusBudgets,
   surplusOptions,
   surplusPrices,
@@ -16,6 +18,7 @@ import {
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
+import type { MessageKey } from "../../../i18n/translate";
 import { isOwner } from "../../../lib/auth";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
@@ -37,6 +40,16 @@ async function access() {
     company = instanceCompanyId();
   if (!pool || !company || !(await isOwner(person))) notFound();
   return { pool, company, person };
+}
+
+async function saveAssistant(revision: string | null, data: FormData) {
+  "use server";
+  const { pool, company, person } = await access();
+  const saved = await assistantSettings(
+    { business: pool, companyId: company, actor: person },
+    { revision, roles: data.getAll("role").map(String), hours: Number(data.get("hours")) },
+  ).catch(() => null);
+  redirect(saved ? "/settings/ai?saved=1" : "/settings/ai?refused=1");
 }
 
 async function save(revision: string | null, data: FormData) {
@@ -271,6 +284,13 @@ export default async function AiPage({
   const { pool, company, person } = await access();
   const t = await requestTranslator();
   const query = await searchParams;
+  const it = (await requestLocale()) === "it";
+  const accessPolicy = await assistantSettings({
+    business: pool,
+    companyId: company,
+    actor: person,
+  }).catch(() => null);
+  const roles = accessPolicy ? await readRoles(pool, company, person) : [];
   const info = await aiSettings(pool, company, person);
   return (
     <Room
@@ -342,6 +362,52 @@ export default async function AiPage({
         </form>
       </section>
       {await renderSurplus({ pool, company, person })}
+      {accessPolicy && (
+        <section className="room__section">
+          <h2 className="room__heading">{it ? "Assistente scheda" : "Record assistant"}</h2>
+          <form className="form" action={saveAssistant.bind(null, accessPolicy.revision)}>
+            <fieldset>
+              <legend>
+                {it
+                  ? "Ruoli che possono usare i fornitori autorizzati"
+                  : "Roles allowed to use approved providers"}
+              </legend>
+              {roles
+                .filter((role) => role.readyKey !== "owner")
+                .map((role) => (
+                  <label key={role.id}>
+                    <input
+                      name="role"
+                      type="checkbox"
+                      value={role.id}
+                      defaultChecked={accessPolicy.roles.includes(role.id)}
+                    />
+                    {role.readyKey
+                      ? t(("settings.team.role." + role.readyKey) as MessageKey)
+                      : role.name}
+                  </label>
+                ))}
+            </fieldset>
+            <label>
+              {it ? "Durata delle conversazioni in ore" : "Conversation lifetime in hours"}
+              <input
+                name="hours"
+                type="number"
+                min="1"
+                max="720"
+                defaultValue={accessPolicy.hours}
+                required
+              />
+            </label>
+            <p>
+              {it
+                ? "Salvare elimina conversazioni e proposte in corso."
+                : "Saving clears current conversations and suggestions."}
+            </p>
+            <Submit label={it ? "Salva accesso assistente" : "Save assistant access"} />
+          </form>
+        </section>
+      )}
       {await renderOrbio({ pool, company, person }, query.catalog === "1")}
     </Room>
   );

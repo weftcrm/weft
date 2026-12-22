@@ -112,6 +112,7 @@ export async function requestOrbio(
     | { health: false; prompt: string; input?: never }
     | { health: true; input: HealthInput; prompt?: never }
   ),
+  beforeSend: () => Promise<boolean> = async () => true,
 ) {
   request = structuredClone(request);
   if (typeof request.health !== "boolean" || (!request.health && request.input !== undefined))
@@ -154,7 +155,8 @@ export async function requestOrbio(
             key,
             pair,
             prompt,
-            async () => (await current()) && (!request.health || (await health())),
+            async () =>
+              (await current()) && (!request.health || (await health())) && (await beforeSend()),
           ),
         );
         if (!value) throw new Error("ai_policy");

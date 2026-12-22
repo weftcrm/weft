@@ -289,6 +289,7 @@ describe("action registry", () => {
       "core.consent.revoked@1",
       "core.contact.activity_added@1",
       "core.contact.became_customer@1",
+      "core.contact.call_cancelled@1",
       "core.contact.created@1",
       "core.contact.custom_value_changed@1",
       "core.contact.data_erased@1",
