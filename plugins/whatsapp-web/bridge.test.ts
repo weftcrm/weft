@@ -90,3 +90,40 @@ test("restricts pairing to PNG and redacts remote errors", async () => {
     "/api/sessions/sales/logout",
   ]);
 });
+test("sends a single direct reply with the expected key and refuses other targets", async () => {
+  const writes: RequestInit[] = [];
+  const client = bridge(origin, line, async (_url, init) => {
+    if (init.method === "GET")
+      return Response.json({ id: line.session, phone: line.phone, status: "ready" });
+    writes.push(init);
+    return new Response(null, { status: 429 });
+  });
+  for (const target of ["", "123@g.us", "status@broadcast", "123@c.us/extra"])
+    expect(await client.send("message", target, "Hello", async () => true)).toEqual({
+      status: "blocked",
+    });
+  expect(await client.send("message", "123@c.us", "Hello", async () => true)).toEqual({
+    status: "limited",
+  });
+  expect(writes).toMatchObject([
+    {
+      redirect: "error",
+      headers: { "X-API-Key": line.apiKey, "Idempotency-Key": "message" },
+      body: JSON.stringify({ chatId: "123@c.us", text: "Hello" }),
+    },
+  ]);
+  expect(() => bridge(origin, { ...line, session: "../support" })).toThrow();
+  expect(() => bridge(origin + "/elsewhere", line)).toThrow();
+});
+test("rejects executable QR formats and never returns diagnostic fields", async () => {
+  const client = bridge(origin, line, async () =>
+    Response.json({
+      id: "sales",
+      status: "qr_ready",
+      qrCode: "data:image/svg+xml;base64,ZmFrZQ==",
+      lastError: line.apiKey,
+    }),
+  );
+  expect(await client.manage("status")).toEqual({ status: "qr_ready" });
+  await expect(client.manage("qr")).rejects.toThrow(/^Line unavailable$/);
+});
