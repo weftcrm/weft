@@ -540,7 +540,7 @@ async function mailTextsFromWorker(
 /** Signs Marco in with the password and the next code of the app. */
 async function signInMarco(page: Page): Promise<void> {
   await signInWithPassword(page);
-  const step = marco.lastStep + 1;
+  const step = Math.max(marco.lastStep + 1, totpStep(Date.now()));
   while (totpStep(Date.now()) + 1 < step) await page.waitForTimeout(1_000);
   marco.lastStep = step;
   await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(marco.secret, step));
