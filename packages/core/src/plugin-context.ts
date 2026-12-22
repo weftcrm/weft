@@ -237,6 +237,7 @@ export async function liveConsent(
   token: string,
   purpose: string,
   bounds?: PluginCallBounds,
+  subject = target.targetId,
 ) {
   const hash = tokenDigest(token);
   if (
@@ -252,8 +253,8 @@ export async function liveConsent(
     async (client) =>
       (
         await client.query<{ declared: string | null }>(
-          "select weft.consent_live($1,$2,$3,$4) declared",
-          [hash, target.pluginId, target.targetId, purpose],
+          "select weft.consent_live($1,$2,$3,$4,$5) declared",
+          [hash, target.pluginId, target.targetId, subject, purpose],
         )
       ).rows[0]?.declared ?? null,
     bounds,

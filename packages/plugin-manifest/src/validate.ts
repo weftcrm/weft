@@ -481,7 +481,8 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
     ] as const) {
       for (const [field, content] of Object.entries(request[variant] ?? {})) {
         if (
-          /cancelliamo|cancelleremo|eliminiamo|elimineremo|rimuoviamo|rimuoveremo|verranno cancellat|saranno cancellat|will (be )?(delet|eras|remov)|we (delet|eras|remov)/i.test(
+          ((field === "decline" || field === "no") && /cancellazion/i.test(content)) ||
+          /cancelliamo|cancelleremo|eliminiamo|elimineremo|rimuoviamo|rimuoveremo|verranno cancellat|saranno cancellat|vengono cancellat|we['’]ll (delet|eras|remov)|data (is|are) (delet|eras|remov)|will (be )?(delet|eras|remov)|we (delet|eras|remov)/i.test(
             content,
           )
         )

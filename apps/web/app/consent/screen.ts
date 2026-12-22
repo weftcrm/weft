@@ -61,14 +61,13 @@ const present = (id,focus) => {
  el(focus).focus();
  window.scrollTo(0,0);
 };
-function finish(text,review,tablet,choiceDate){
+function finish(text,review,tablet){
  if(tablet) {
   text="Grazie, restituisci il tablet";
   setTimeout(()=>document.body.replaceChildren(),5000);
  }
  token=review || "";
  el("confirmation").textContent=text;
- el("choice-date").textContent=choiceDate?"Scelta del "+choiceDate.split("-").reverse().join("/"):"";
  el("review").hidden=!review;
  present("result","confirmation");
 }
@@ -100,7 +99,7 @@ async function request(choice){
   const response=await fetch("/consent",{method:"POST",cache:"no-store",credentials:"omit",redirect:"error",headers:{"Content-Type":"application/json"},body:JSON.stringify({token,choice})});
   if(!response.ok) throw Error();
   const data=await response.json();
-  if(choice) return finish(data.confirmation,data.review,data.tablet,data.choiceDate);
+  if(choice) return finish(data.confirmation,data.review,data.tablet);
   if(data.appearance){
     document.body.style.fontFamily=data.appearance.stack;
     el("drawing").style.color=data.appearance.stroke;
@@ -137,7 +136,7 @@ export function screen() {
 <article><section><p id="previous" hidden></p><h1 id="question" tabindex="-1"></h1><p id="explanation"></p></section>
 <section><div class="pair"><button id="yes">Sì</button><button id="no">No</button></div><p id="decline"></p><button id="more">Come usiamo i dati</button></section></article></div>
 <section id="detail" hidden><h2 tabindex="-1" id="title">Come usiamo i dati</h2><p id="detailText"></p><button id="back">Torna alla domanda</button></section>
-<section id="result" hidden><h2 tabindex="-1" id="confirmation" role="status"></h2><p id="choice-date"></p><button id="review">Rivedi la scelta</button></section>
+<section id="result" hidden><h2 tabindex="-1" id="confirmation" role="status"></h2><button id="review">Rivedi la scelta</button></section>
 </main><script nonce="${nonce}">${script}</script></body></html>`,
     {
       headers: {

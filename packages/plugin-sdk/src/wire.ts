@@ -226,7 +226,10 @@ export function checkedRequest(input: unknown): RpcRequest {
       break;
     case "consent.status":
     case "consent.declared":
-      exactKeys(params, ["purpose"]);
+      if (request.method === "consent.status" && Object.hasOwn(params, "subject")) {
+        exactKeys(params, ["purpose", "subject"]);
+        if (!isUuid(params.subject)) protocol();
+      } else exactKeys(params, ["purpose"]);
       if (typeof params.purpose !== "string" || !/^[a-z][a-z0-9_.-]{0,63}$/.test(params.purpose))
         protocol();
       break;

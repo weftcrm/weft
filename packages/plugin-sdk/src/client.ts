@@ -73,7 +73,10 @@ export interface PluginClient {
   /** Only the current contact in an internal web display. Never evidence. */
   hasInternalDeclaration(purpose: string): Promise<boolean>;
   /** A refusal after proof is revoked. A first refusal or one after declaration alone is no. */
-  consentStatus(purpose: string): Promise<"yes" | "declared" | "no" | "revoked" | "renew" | "none">;
+  consentStatus(
+    purpose: string,
+    subject?: string,
+  ): Promise<"yes" | "declared" | "no" | "revoked" | "renew" | "none">;
   connectorStatus(effect: string): Promise<unknown>;
   callAction(ref: string, input: Readonly<Record<string, unknown>>): Promise<unknown>;
 }
@@ -181,8 +184,11 @@ export function createPluginClient(
     callConnector(input) {
       return send("connectors.call", { ...input });
     },
-    async consentStatus(purpose) {
-      const result = await send("consent.status", { purpose });
+    async consentStatus(purpose, subject) {
+      const result = await send(
+        "consent.status",
+        subject === undefined ? { purpose } : { purpose, subject },
+      );
       if (
         result === "yes" ||
         result === "declared" ||

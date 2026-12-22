@@ -73,6 +73,7 @@ export function declareHistoricalConsent(
   target: Target,
   reason: string,
   session?: ImportSessionCredentials,
+  roster?: { subjects: string[]; sha256: string },
 ) {
   return asViewer(
     pool,
@@ -80,16 +81,21 @@ export function declareHistoricalConsent(
     actor,
     async (client) =>
       (
-        await client.query("select weft.consent_declare($1,$2,$3,$4,$5,$6,$7) ok", [
-          target.subject,
-          target.plugin,
-          target.purpose,
-          reason,
-          session?.sessionId,
-          session && hashImportToken(session.token),
-          session?.batchKey,
-        ])
-      ).rows[0]?.ok === true,
+        await client.query<{ ok: string | null }>(
+          "select weft.consent_declare($1,$2,$3,$4,$5,$6,$7,$8,$9) ok",
+          [
+            target.subject,
+            target.plugin,
+            target.purpose,
+            reason,
+            session?.sessionId,
+            session && hashImportToken(session.token),
+            session?.batchKey,
+            roster?.subjects,
+            roster?.sha256,
+          ],
+        )
+      ).rows[0]?.ok ?? false,
   );
 }
 

@@ -687,6 +687,8 @@ describe("paged reads, versioned writes, and call budget", () => {
       });
       await host.run(async (client) => {
         expect(await client.consentStatus("archive")).toBe("renew");
+        expect(await client.consentStatus("archive", subject)).toBe("renew");
+        await expect(client.consentStatus("archive", "bad")).rejects.toThrow();
         await expect(
           client.writeRecord(state, "link", { subject }, "entry", { expectedVersion: 1 }),
         ).rejects.toMatchObject({ code: "grant" });

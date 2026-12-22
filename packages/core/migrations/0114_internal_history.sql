@@ -1,25 +1,26 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- Seal the contacts imported so far on the first successful declaration.
+-- Seal the explicit eligible subset on the first successful declaration.
 -- The unique index covers closed sessions too. No later batch can take over.
 alter table weft.import_sessions add column consent_subjects uuid[],
   add column consent_digest bytea;
 create unique index consent_roster on weft.import_sessions(company_id) where consent_subjects is not null;
 
-create or replace function weft.consent_declare(p_subject uuid,p_plugin uuid,p_purpose text,p_reason text,
-  p_session uuid,p_token bytea,p_batch text) returns boolean
+drop function weft.consent_declare(uuid,uuid,text,text,uuid,bytea,text);
+create function weft.consent_declare(p_subject uuid,p_plugin uuid,p_purpose text,p_reason text,
+  p_session uuid,p_token bytea,p_batch text,p_subjects uuid[],p_digest text) returns text
 language plpgsql security definer set search_path='' as $$
 declare tenant uuid := weft.require_company(); viewer uuid := weft.import_require_owner();
-  p weft.plugins; fact uuid:=gen_random_uuid(); declaration uuid;
+  p weft.plugins; fact uuid:=gen_random_uuid(); declaration uuid; ids uuid[]; digest bytea;
 begin
   perform weft.lock_team(tenant);
-  if p_session is null then return false; end if;
+  if p_session is null then return null; end if;
   if exists(select from weft.import_sessions where company_id=tenant and consent_subjects is not null
-      and id<>p_session) then return false; end if;
-  if p_batch is null then return false; end if;
+      and id<>p_session) then return null; end if;
+  if p_batch is null then return null; end if;
   perform weft.import_require_open_session(p_session,p_token,'contacts',p_batch);
   select * into p from weft.plugins where company_id=tenant and id=p_plugin and state='enabled'
     and manifest->'data'->'consentRequests'->p_purpose->'internalDeclaration'='true' for share;
-  if not found then return false; end if;
+  if not found then return null; end if;
   perform from weft.contacts c where c.company_id=tenant and c.id=p_subject and c.kind='person'
     and c.merged_into is null and c.erased_at is null and weft.company_contact_allowed(viewer,c,false,true)
     and exists(select from weft.import_records i where i.company_id=tenant and i.target_kind='contact'
@@ -27,38 +28,54 @@ begin
       and i.session_id=p_session) for update;
   if not found or weft.rights_pending(p_subject) or weft.consent_status(p_subject,p,p_purpose)<>'none'
     or exists(select from weft.consent_declarations where company_id=tenant and subject=p_subject
-      and plugin=p_plugin and purpose=p_purpose) then return false; end if;
-  update weft.import_sessions set consent_subjects=r.ids,
-      consent_digest=sha256(convert_to(array_to_string(r.ids,','),'UTF8'))
-    from (select array_agg(distinct target_id order by target_id) ids from weft.import_records
-      where company_id=tenant and session_id=p_session and target_kind='contact'
-        and target_id is not null and outcome in ('applied','updated','skipped')) r
-    where company_id=tenant and id=p_session and consent_subjects is null;
-  if not exists(select from weft.import_sessions where company_id=tenant and id=p_session
-      and p_subject=any(consent_subjects)) then return false; end if;
+      and plugin=p_plugin and purpose=p_purpose) then return null; end if;
+  if p_subjects is not null then
+    select array_agg(distinct id order by id) into ids from unnest(p_subjects) as roster(id);
+    digest:=sha256(convert_to(array_to_string(ids,','),'UTF8'));
+    if ids is null or array_position(ids,null) is not null or not p_subject=any(ids)
+      or p_digest is distinct from encode(digest,'hex')
+      or exists(select unnest(ids) except select target_id from weft.import_records
+        where company_id=tenant and session_id=p_session and target_kind='contact'
+          and outcome in ('applied','updated','skipped')) then return null; end if;
+    update weft.import_sessions set consent_subjects=ids,consent_digest=digest
+      where company_id=tenant and id=p_session and consent_subjects is null;
+  end if;
+  select consent_digest into digest from weft.import_sessions where company_id=tenant and id=p_session
+    and p_subject=any(consent_subjects) and (p_digest is null or encode(consent_digest,'hex')=p_digest)
+    and (p_subjects is null or consent_subjects=ids);
+  if digest is null then return null; end if;
   insert into weft.consent_declarations(company_id,subject,plugin,purpose,declared_by,reason)
     values(tenant,p_subject,p_plugin,p_purpose,viewer,p_reason) returning id into declaration;
   perform weft.open_action_attempt(fact,'user',viewer::text,'web','core.consent.declared',1,'contact',p_subject,'plugin_actions',30);
   perform weft.write_action_fact(fact,'succeeded','user',viewer::text,'web','core.consent.declared',1,'contact',p_subject,
     jsonb_build_object('declaration',declaration,'installation',p_plugin,'purpose',p_purpose,'reason',p_reason,'import',p_session));
   perform weft.close_attempt_row(fact);
-  return true;
+  return encode(digest,'hex');
 end $$;
-create or replace function weft.consent_live(p_token bytea,p_plugin text,p_subject uuid,p_purpose text)
+revoke all on function weft.consent_declare(uuid,uuid,text,text,uuid,bytea,text,uuid[],text) from public;
+grant execute on function weft.consent_declare(uuid,uuid,text,text,uuid,bytea,text,uuid[],text) to weft_business;
+
+create function weft.consent_pending(person uuid) returns boolean language sql stable set search_path='' as $$
+  select weft.rights_pending($1) or exists(select from weft.consent_receipts r
+    where r.company_id=weft.require_company() and r.subject=$1 and weft.rights_pending(r.responder))
+$$;
+revoke all on function weft.consent_pending(uuid) from public;
+
+create function weft.consent_live(p_token bytea,p_plugin text,p_target uuid,p_subject uuid,p_purpose text)
 returns text language plpgsql stable security definer set search_path='' as $$
 declare viewer uuid:=weft.require_web_credential(); ctx weft.plugin_contexts;
 begin
-  ctx:=weft.plugin_context_for(p_token,viewer,p_plugin,'core.plugin.records@1',p_subject,clock_timestamp());
+  ctx:=weft.plugin_context_for(p_token,viewer,p_plugin,'core.plugin.records@1',p_target,clock_timestamp());
   if ctx.id is null or cardinality(ctx.plugin_chain)<>1 then return null; end if;
   return (select weft.consent_status(c.id,p,p_purpose)
     from weft.plugins p join weft.contacts c on c.company_id=p.company_id
     where p.company_id=weft.require_company() and p.plugin_id=p_plugin and p.state='enabled'
       and p.manifest->'data'->'consentRequests' ? p_purpose
-      and not weft.rights_pending(c.id) and c.id=p_subject and c.merged_into is null and c.erased_at is null and weft.company_contact_allowed(viewer,c,true,false));
+      and not weft.consent_pending(c.id) and c.id=p_subject and c.merged_into is null and c.erased_at is null and weft.company_contact_allowed(viewer,c,true,false));
 end $$;
 
-revoke all on function weft.consent_live(bytea,text,uuid,text) from public;
-grant execute on function weft.consent_live(bytea,text,uuid,text) to weft_business;
+revoke all on function weft.consent_live(bytea,text,uuid,uuid,text) from public;
+grant execute on function weft.consent_live(bytea,text,uuid,uuid,text) to weft_business;
 
 -- A historical installation reference never becomes a proof binding.
 alter table weft.private_assets add column history_plugin uuid, add column history_viewer uuid;
@@ -71,7 +88,7 @@ returns text language sql stable set search_path='' as $$
   select weft.consent_status($1,p,$3) from weft.plugins p
     where p.company_id=weft.require_company() and p.id=$2 and p.state='enabled'
       and p.manifest->'data'->'consentRequests'->$3->'internalDeclaration'='true'
-      and not weft.rights_pending($1)
+      and not weft.consent_pending($1)
 $$;
 revoke all on function weft.history_status(uuid,uuid,text) from public;
 
@@ -174,24 +191,42 @@ end $$;
 -- Keep asset_visible strict for connectors, messages and data exports.
 create function weft.internal_asset(item uuid) returns boolean
 language plpgsql volatile set search_path='' as $$
-declare viewer uuid:=weft.require_web_credential(); allowed boolean; declared boolean;
+declare viewer uuid:=weft.require_web_credential(); allowed boolean;
 begin
   if weft.asset_visible(item) then return true; end if;
   select bool_and((s.ended_at is null and c.site_id=any(weft.person_sites(viewer))
       and c.assignee=viewer and c.merged_into is null and c.erased_at is null
       and 'files'=any(weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee))
-      and h.status in ('yes','declared')) is true),bool_or(h.status='declared')
-    into allowed,declared
+      and h.status in ('yes','declared')) is true)
+    into allowed
     from weft.private_assets a join weft.record_subjects s on s.company_id=a.company_id and s.record_id=a.id
     left join weft.contacts c on c.company_id=s.company_id and c.id=s.subject_id
     cross join lateral (select weft.history_status(c.id,a.history_plugin,a.consent_purpose) status) h
     where a.company_id=weft.require_company() and a.id=item and a.revoked_at is null and s.kind='asset'
       and a.purpose='consent' and a.history_plugin is not null
       and not exists(select from weft.conversation_attachments where company_id=a.company_id and id=item);
-  if allowed and declared then perform weft.asset_trace(item,'declared_read'); end if;
   return allowed is true;
 end $$;
 revoke all on function weft.internal_asset(uuid) from public;
+-- Exactly one declared-read fact per successful opening, including joint files.
+create function weft.trace_original(item uuid,download boolean) returns void
+language plpgsql set search_path='' as $$
+declare viewer uuid:=weft.require_web_credential(); subject uuid; fact uuid:=gen_random_uuid();
+begin
+  select s.subject_id into subject from weft.private_assets a join weft.record_subjects s
+    on s.company_id=a.company_id and s.kind='asset' and s.record_id=a.id
+    where a.company_id=weft.require_company() and a.id=item and a.history_plugin is not null
+      and weft.history_status(s.subject_id,a.history_plugin,a.consent_purpose)='declared'
+    order by s.subject_id limit 1;
+  if found then
+    perform weft.open_action_attempt(fact,'user',viewer::text,'web','core.asset.declared_read',1,'contact',subject,'asset',30);
+    perform weft.write_action_fact(fact,'succeeded','user',viewer::text,'web','core.asset.declared_read',1,'contact',subject,null);
+    perform weft.close_attempt_row(fact);
+  elsif download then perform weft.asset_trace(item,'downloaded');
+  end if;
+end $$;
+revoke all on function weft.trace_original(uuid,boolean) from public;
+
 create or replace function weft.contact_private_assets(p_contact uuid)
 returns table(id uuid, display_name text, media_type text, byte_size integer)
 language plpgsql volatile security definer set search_path = '' as $$
@@ -236,6 +271,7 @@ begin
        and a.revoked_at is null
        and coalesce(p_offset, 0) between 0 and octet_length(a.original) - 1
        and (p_offset is not null or sha256(a.original) = a.fingerprint);
+  if found and p_offset is null then perform weft.trace_original(p_asset,false); end if;
 end $$;
 create or replace function weft.asset_link(p_asset uuid,p_hash bytea,p_seconds integer) returns boolean
 language plpgsql volatile security definer set search_path='' as $$
@@ -266,7 +302,23 @@ begin
     where a.company_id=weft.require_company() and a.id=p_asset and a.revoked_at is null
       and a.link_hash=p_hash and a.expires_at>clock_timestamp();
   if found then
-    perform weft.asset_trace(p_asset,'downloaded');
+    perform weft.trace_original(p_asset,true);
+  end if;
+end $$;
+
+create or replace function weft.asset_chunk(p_asset uuid,p_hash bytea,p_offset integer)
+returns table(display_name text,media_type text,byte_size integer,chunk bytea)
+language plpgsql volatile security definer set search_path='' as $$
+begin
+  if weft.asset_authorized(p_asset,p_hash) is not true then return; end if;
+  return query select a.display_name,a.media_type,octet_length(a.original),
+    substr(a.original,coalesce(p_offset,0)+1,65536) from weft.private_assets a
+    where a.company_id=weft.require_company() and a.id=p_asset and a.link_hash=p_hash
+      and a.revoked_at is null and a.expires_at>clock_timestamp()
+      and coalesce(p_offset,0) between 0 and octet_length(a.original)-1
+      and (p_offset is not null or sha256(a.original)=a.fingerprint);
+  if found and p_offset is null then
+    perform weft.trace_original(p_asset,true);
   end if;
 end $$;
 
@@ -289,7 +341,7 @@ begin
       limit 1),'writable',weft.company_contact_allowed(viewer,c,true,true)))
     from weft.contacts c join weft.plugins p on p.company_id=c.company_id and p.state='enabled'
     cross join lateral jsonb_each(p.manifest#>'{data,consentRequests}') as request(k,q)
-    where c.company_id=weft.require_company() and c.id=p_subject and c.merged_into is null and c.erased_at is null and c.kind='person'
+    where c.company_id=weft.require_company() and c.id=p_subject and c.merged_into is null and c.erased_at is null and c.kind='person' and not weft.consent_pending(c.id)
       and (weft.company_contact_allowed(viewer,c,true,false) or
         (weft.audit_search_owner() and weft.company_contact_allowed(viewer,c,false,false)) or
         exists(select from weft.consent_receipts r join weft.plugin_company_records d on d.id=r.proof
@@ -309,7 +361,7 @@ begin
   end if;
   foreach variant in array array['self','declared','renew','parent','soleParent','guardian'] loop
     for field,content in select key,value from jsonb_each_text(card->variant) loop
-      if content ~* '(cancelliamo|cancelleremo|eliminiamo|elimineremo|rimuoviamo|rimuoveremo|verranno cancellat|saranno cancellat|will (be )?(delet|eras|remov)|we (delet|eras|remov))' then
+      if (field in ('decline','no') and content ~* 'cancellazion') or content ~* '(cancelliamo|cancelleremo|eliminiamo|elimineremo|rimuoviamo|rimuoveremo|verranno cancellat|saranno cancellat|vengono cancellat|we[''’]ll (delet|eras|remov)|data (is|are) (delet|eras|remov)|will (be )?(delet|eras|remov)|we (delet|eras|remov))' then
         return 'Automatic erasure on refusal is not available';
       end if;
       if content ~ '[{}]' and (variant not in ('parent','soleParent','guardian') or field<>'question'
@@ -371,10 +423,11 @@ begin
     when not refused and bool_or(weft.valid_evidence(c,k,jsonb_build_object('state',s.id,'version',s.version,
         'proof',d.id,'proofVersion',d.version))) then 'yes'
     when not refused and bool_or(r.majority<=weft.tax_company_date(statement_timestamp()) and s.version=1) then 'renew'
-    when bool_or((r.subject=c and r.proof=d.id) or (r.id is null and s.version>1 and exists(
-      select from weft.record_subjects proof where proof.company_id=s.company_id and proof.kind='plugin'
-        and proof.record_id=d.id and proof.subject_id=c and proof.ended_at is null))) then 'revoked'
-    when refused or count(*)>0 then 'no' end into status
+    when refused or bool_or(s.value->(f->>'revoked')='true' or s.value->>(f->>'revokedAt') is not null)
+      then case when bool_or((r.subject=c and r.proof=d.id) or exists(
+        select from weft.record_subjects proof where proof.company_id=s.company_id and proof.kind='plugin'
+          and proof.record_id=d.id and proof.subject_id=c)) then 'revoked' else 'no' end
+    end into status
     from weft.plugin_company_records s
     join weft.record_subjects l on l.company_id=s.company_id and l.record_id=s.id and l.kind='plugin' and l.subject_id=c
     left join weft.plugin_company_records d on d.company_id=s.company_id and d.plugin=s.plugin

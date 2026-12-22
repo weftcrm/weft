@@ -387,9 +387,17 @@ async function startPluginRunner(
             )
               return denied(call);
             displayOnly = true;
-            const declared = await (call.method === "consent.status"
-              ? liveConsent
-              : internalDeclaration)(pools.business, target, token, purpose, bounds);
+            const declared =
+              call.method === "consent.status"
+                ? await liveConsent(
+                    pools.business,
+                    target,
+                    token,
+                    purpose,
+                    bounds,
+                    call.params.subject as string | undefined,
+                  )
+                : await internalDeclaration(pools.business, target, token, purpose, bounds);
             if (declared === null || !(await current(signal))) return denied(call);
             return { id: call.id, ok: true, result: declared };
           }

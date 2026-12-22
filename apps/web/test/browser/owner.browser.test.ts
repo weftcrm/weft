@@ -9187,8 +9187,11 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     if (!option) throw Error("missing purpose");
     const target = { subject: legacy, plugin: option.plugin, purpose: option.purpose };
     expect(
-      await declareHistoricalConsent(business, company, actor, target, "Archive", history),
-    ).toBe(true);
+      await declareHistoricalConsent(business, company, actor, target, "Archive", history, {
+        subjects: [legacy],
+        sha256: createHash("sha256").update(legacy).digest("hex"),
+      }),
+    ).toBe(createHash("sha256").update(legacy).digest("hex"));
     await closeImportSession(business, company, actor, history, "completed");
     const assets = await openImportSession(business, company, actor, {
       source: "archived",
@@ -9328,9 +9331,7 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     await mobile.getByRole("button", { name: "Torna alla domanda" }).tap();
     await mobile.getByRole("button", { name: "Sì", exact: true }).tap();
     await expect(mobile.getByText(copy.yes)).toBeVisible();
-    await expect(mobile.locator("#choice-date")).toHaveText(
-      /^Scelta del [0-9]{2}\/[0-9]{2}\/[0-9]{4}$/,
-    );
+    await expect(mobile.locator("#choice-date")).toHaveCount(0);
     await page.goto(contact);
     await page.getByText(copy.question, { exact: true }).click();
     const file = await page.getByRole("link", { name: "Scarica la prova" }).getAttribute("href");
@@ -9345,9 +9346,7 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     await mobile.getByRole("button", { name: "Rivedi la scelta" }).tap();
     await mobile.getByRole("button", { name: "No", exact: true }).tap();
     await expect(mobile.getByText(copy.no)).toBeVisible();
-    await expect(mobile.locator("#choice-date")).toHaveText(
-      /^Scelta del [0-9]{2}\/[0-9]{2}\/[0-9]{4}$/,
-    );
+    await expect(mobile.locator("#choice-date")).toHaveCount(0);
     await mobile.goto(url);
     await expect(mobile.getByText("Collegamento non disponibile.")).toBeVisible();
     await controls();
@@ -9358,9 +9357,7 @@ test("uses a single consent screen on a phone and hands off a signed-out tablet"
     await checkCrop(page, false);
     await page.getByRole("button", { name: "Sì", exact: true }).press("Enter");
     await expect(page.getByText("Grazie, restituisci il tablet")).toBeVisible();
-    await expect(page.locator("#choice-date")).toHaveText(
-      /^Scelta del [0-9]{2}\/[0-9]{2}\/[0-9]{4}$/,
-    );
+    await expect(page.locator("#choice-date")).toHaveCount(0);
     await expect(page.getByRole("button", { name: "Rivedi la scelta" })).toHaveCount(0);
     await expect(page.locator("body")).toBeEmpty({ timeout: 8000 });
     await page.goBack();
