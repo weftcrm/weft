@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"time"
 )
@@ -28,6 +29,8 @@ func main() {
 		must(os.IsPermission(err))
 	}
 	must(exec.Command("/bin/sh", "-c", "exit 0").Run() != nil)
+	loader := map[string]string{"amd64": "/lib64/ld-linux-x86-64.so.2", "arm64": "/lib/ld-linux-aarch64.so.1"}[runtime.GOARCH]
+	must(exec.Command(loader, "/bin/sh", "-c", "exit 0").Run() != nil)
 	for _, address := range []string{"169.254.169.254:80", "10.0.0.1:443", "127.0.0.1:8443", "1.1.1.1:443"} {
 		_, err := net.DialTimeout("tcp", address, time.Second)
 		must(err != nil)

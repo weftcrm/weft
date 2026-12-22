@@ -36,7 +36,7 @@ jobs:
           deploy/personal-ai/keys.sh
           sudo chown -R root:root "$EXECUTOR_DIR/gateway"
           mkdir "$EXECUTOR_DIR/programs"
-          CGO_ENABLED=0 go build -o "$EXECUTOR_DIR/programs/claude" deploy/personal-ai/fixture.go
+          CGO_ENABLED=1 go build -o "$EXECUTOR_DIR/programs/claude" deploy/personal-ai/fixture.go
           for name in agy grok codex; do cp "$EXECUTOR_DIR/programs/claude" "$EXECUTOR_DIR/programs/$name"; done
           docker compose up -d --no-build
           sleep 3
@@ -47,9 +47,11 @@ jobs:
       - name: Check pinned official status commands offline in empty homes
         run: |
           deploy/personal-ai/install.sh
+          failed=0
           for provider in Claude Gemini OpenAI Grok; do
-            docker compose run --rm --no-deps "${provider,,}" offline.py "$provider"
+            docker compose run --rm --no-deps "${provider,,}" offline.py "$provider" || failed=1
           done
+          exit "$failed"
       - name: Remove disposable service, volumes and keys
         if: always() && env.EXECUTOR_DIR != ''
         run: |

@@ -32,6 +32,11 @@ def confine(binary):
         os.close(fd)
 
     allow(binary, READ | EXEC)
+    # Landlock checks the ELF interpreter as well as the program. Keep all
+    # other system executables (including shells) unreadable and unexecutable.
+    loader = {"x86_64": "/lib64/ld-linux-x86-64.so.2",
+              "aarch64": "/lib/ld-linux-aarch64.so.1"}[os.uname().machine]
+    allow(loader, READ | EXEC)
     for path in ("/usr/lib", "/etc/ssl/certs", "/usr/share/ca-certificates"):
         allow(path, READ | LIST)
     for path in ("/etc/ld.so.cache", "/etc/hosts", "/etc/passwd", "/etc/nsswitch.conf",
