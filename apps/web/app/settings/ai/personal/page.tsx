@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
   listConnectors,
+  ORBIO,
+  orbioOptions,
   personalAccount,
   personalPrograms,
   personalProviders,
@@ -51,17 +53,22 @@ export default async function PersonalPage({
       ...(await personalAccount(scope, provider, "status")),
     })),
   );
+  const owner = await isOwner(scope.actor);
   const extras = await Promise.all(
     [
-      ["Orbio", "com.weft.orbio"],
+      ["Orbio", ORBIO],
       ["Surplus", "com.weft.surplus"],
     ].map(async ([name, id]) => {
+      if (id === ORBIO) {
+        const active = owner && (await orbioOptions(scope).catch(() => null));
+        return { name, href: active ? "/settings/ai#orbio" : null };
+      }
       const view = id ? await readPluginMenuView(scope.actor, id).catch(() => null) : null;
       return { name, href: view?.publisher === "weft" ? "/plugins/" + view.pluginId : null };
     }),
   );
   const hasConnectors =
-    (await isOwner(scope.actor)) &&
+    owner &&
     (await listConnectors(scope)
       .then((items) => items.some((item) => item.enabled || item.reference))
       .catch(() => false));

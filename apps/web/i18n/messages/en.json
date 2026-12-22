@@ -1353,6 +1353,7 @@
   "settings.plugins.state.disabled": "Disabled",
   "settings.plugins.state.uninstalled_retained": "Removed. Data is retained.",
   "settings.plugins.afterSales.install": "Install After-sales",
+  "settings.plugins.orbio.install": "Install Orbio",
   "settings.plugins.activeCustomers.install": "Install Active customers",
   "settings.plugins.conversations.install": "Install Conversations",
   "conversations.channel.all": "All channels",

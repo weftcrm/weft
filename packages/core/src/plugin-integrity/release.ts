@@ -43,6 +43,16 @@ export const OFFICIAL_RELEASE = [
     }
   },
   {
+    "id": "com.weft.orbio",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "orbio",
+    "digest": "b58705e82bb0604c4008bdf22f300a7c2bb6785c1c72fb9311c150a6c7b5b256",
+    "files": {
+      "manifest.json": "69f861025361dd9f560fa9509aac73c47b058f4bafa5c6949c41d58ac07ae597"
+    }
+  },
+  {
     "id": "com.example.saluti",
     "publisher": "example",
     "version": "1.3.0",

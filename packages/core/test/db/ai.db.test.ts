@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { randomUUID } from "node:crypto";
+import * as adapter from "@weft/plugin-orbio";
 import { expect, it, vi } from "vitest";
 import { aiBudget, aiSettings, checkAiBudget, configureAi } from "../../src/ai/budget.ts";
 import {
@@ -7,18 +9,26 @@ import {
   type PersonalExecutor,
   personalAccount,
 } from "../../src/ai/personal.ts";
+import { routeAi } from "../../src/ai/router.ts";
 import {
   BUSINESS_ROLE,
+  changeConnector,
+  configureOrbio,
   createOwner,
   createPerson,
   deactivatePerson,
+  installOfficialPlugin,
   issueInstallCode,
   JOBS_ROLE,
+  ORBIO,
+  orbioOptions,
+  orbioSettings,
   type PersonActor,
   personalProviders,
   RUNTIME_ROLE,
   readNotifications,
   readRoles,
+  requestOrbio,
   setPersonRoles,
   withCompany,
 } from "../../src/index.ts";
@@ -167,6 +177,90 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
     } finally {
       vi.unstubAllEnvs();
     }
+    const scope = { business, companyId: company, actor: owner };
+    const pair = { provider: "phala", id: "example/model", maxOutput: 42 } as const;
+    const terms = orbioSettings.terms;
+    vi.stubEnv("WEFT_VAULT_KEY", "ab".repeat(32));
+    let listed = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => Response.json(listed ? [pair] : [])),
+    );
+    const mock = vi
+      .spyOn(adapter, "infer")
+      .mockImplementation(async (_key, model, _prompt, authorize) => {
+        expect(model).toEqual(pair);
+        expect(await authorize()).toBe(true);
+        return { text: "answer", usage: { promptTokens: 2, completionTokens: 1 } };
+      });
+    try {
+      expect(await installOfficialPlugin(business, company, owner, ORBIO)).toMatchObject({
+        answer: "installed",
+      });
+      const card = (
+        await (await import("../../src/connectors/vault.ts")).listConnectors(scope)
+      ).find((c) => c.plugin === ORBIO);
+      if (!card) throw new Error("Missing card");
+      expect(await changeConnector(scope, { ...card, token: "synthetic" })).toBe(true);
+      const ref = (await orbioOptions(scope))?.ref;
+      if (!ref) throw new Error("Missing reference");
+      await expect(orbioOptions({ ...scope, actor: user })).rejects.toMatchObject({
+        code: "42501",
+      });
+      const selection = { ...pair, accepted: true };
+      expect(await configureOrbio(scope, ref, null, terms, { ...selection, accepted: false })).toBe(
+        false,
+      );
+      expect(await configureOrbio(scope, ref, null, "obsolete", selection)).toBe(false);
+      expect(await configureOrbio(scope, ref, null, terms, selection)).toBe(true);
+      expect(await configureOrbio(scope, ref, null, terms, selection)).toBe(false);
+      const revision = (await orbioOptions(scope))?.decision?.revision;
+      if (!revision) throw new Error("Missing decision");
+      const req = { prompt: "fixture", revision, health: false };
+      await expect(
+        requestOrbio(scope, { ...req, health: true, authorizeHealth: async () => true }),
+      ).rejects.toThrow("ai_policy");
+      expect(mock).not.toHaveBeenCalled();
+      expect(await requestOrbio(scope, req)).toMatchObject({
+        text: "answer",
+        usage: { completionTokens: 1 },
+      });
+      expect((await orbioOptions(scope))?.decision?.usage).toEqual({ input: 2, output: 1 });
+      expect((await aiSettings(business, company, owner)).spent).toBe(0);
+      const gate = vi.spyOn(adapter, "verifiedForHealth").mockReturnValue(true);
+      try {
+        await expect(
+          requestOrbio(scope, { ...req, health: true, authorizeHealth: async () => false }),
+        ).rejects.toThrow("ai_policy");
+        expect(mock).toHaveBeenCalledOnce();
+        const consent = vi.fn(async () => true);
+        expect(
+          await requestOrbio(scope, { ...req, health: true, authorizeHealth: consent }),
+        ).toMatchObject({ text: "answer" });
+        expect(consent).toHaveBeenCalledTimes(2);
+      } finally {
+        gate.mockRestore();
+      }
+      listed = false;
+      await expect(requestOrbio(scope, req)).rejects.toThrow("ai_policy");
+      listed = true;
+      await expect(requestOrbio(scope, req)).rejects.toThrow("ai_policy");
+      const withdrawn = (await orbioOptions(scope))?.decision;
+      expect(withdrawn?.provider).toBeNull();
+      expect(await configureOrbio(scope, ref, withdrawn?.revision ?? null, terms, selection)).toBe(
+        true,
+      );
+      const again = (await orbioOptions(scope))?.decision;
+      expect(await configureOrbio(scope, ref, again?.revision ?? null, terms, null)).toBe(true);
+      await expect(
+        requestOrbio(scope, { ...req, revision: again?.revision ?? "" }),
+      ).rejects.toThrow("ai_policy");
+      expect(mock).toHaveBeenCalledTimes(2);
+    } finally {
+      mock.mockRestore();
+      vi.unstubAllEnvs();
+      vi.unstubAllGlobals();
+    }
     const second = await actor(
       await createPerson(
         business,
@@ -301,6 +395,30 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
     expect(await budget.reserve(randomUUID(), 12, "US", false, "example-us")).toBe(true);
     await checkAiBudget(jobs, company);
     expect(await bell(owner)).toHaveLength(3);
+    // Isolated server-only credit path. No resale, exchange rate or customer key.
+    expect(
+      await configureAi(business, company, owner, {
+        ...(await read()),
+        provider: "orbio",
+        enabled: true,
+        acknowledged: true,
+        ceiling: 30,
+      }),
+    ).toBe(true);
+    const send = vi.fn(async () => ({ value: "fixture", cost: 3 }));
+    const metered = {
+      payment: { kind: "credits", id: randomUUID(), maximum: 6, budget },
+      health: false,
+      selected: "US",
+      selectedProvider: "orbio",
+      acknowledged: true,
+      provider: { id: "orbio", region: "US", send },
+    } as const;
+    const before = (await read()).spent;
+    expect(await routeAi(metered)).toBe("fixture");
+    await expect(routeAi(metered)).rejects.toThrow("ai_budget");
+    expect(send).toHaveBeenCalledOnce();
+    expect((await read()).spent).toBe(before + 3);
   } finally {
     await db.drop();
   }
