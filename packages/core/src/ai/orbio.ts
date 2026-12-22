@@ -163,11 +163,12 @@ export async function requestOrbio(
         // A statistics failure cannot undo an already delivered request.
         const { promptTokens, completionTokens } = value.usage;
         await asViewer(scope.business, scope.companyId, scope.actor, (client) =>
-          client.query("select weft.ai_provider_tokens($1,$2,$3)", [
-            decision.revision,
-            promptTokens,
-            completionTokens,
-          ]),
+          client.query(
+            scope.recordAi
+              ? "select weft.record_ai_tokens($1,$2,$3)"
+              : "select weft.ai_provider_tokens($1,$2,$3)",
+            [decision.revision, promptTokens, completionTokens],
+          ),
         ).catch(() => undefined);
         return { value, cost: 0 };
       },

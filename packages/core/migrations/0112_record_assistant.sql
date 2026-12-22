@@ -138,8 +138,10 @@ begin
     where p.company_id=weft.require_company() and p.state='enabled'
       and (p_reference is null or k.id=p_reference)
       and (p.manifest->>'id',k.connector) in (('com.weft.orbio','orbio'),('com.weft.surplus','surplus'))
-      and (select d.supplier from weft.ai_provider_decisions d where d.company_id=p.company_id
-        and d.credential=k.id order by d.ordinal desc limit 1) is not null
+      and (select d.supplier is not null and case when k.connector='surplus'
+          then d.terms::jsonb->>'status'='active' else true end
+        from weft.ai_provider_decisions d where d.company_id=p.company_id
+        and d.credential=k.id order by d.ordinal desc limit 1)
     for share of p;
 end $$;
 
@@ -157,12 +159,33 @@ begin
       if (version::jsonb->>'status' in ('prices','suspended')) is not true then return null; end if;
       version:=(d.terms::jsonb || jsonb_build_object('status',version::jsonb->>'status',
         'received',left(version::jsonb->>'received',128)))::text;
-    else version:=d.terms; end if;
-    insert into weft.ai_provider_decisions(company_id,credential,terms) values(tenant,ref,version);
+      insert into weft.ai_provider_decisions(company_id,credential,terms,supplier,model)
+        values(tenant,ref,version,d.supplier,d.model);
+    else
+      insert into weft.ai_provider_decisions(company_id,credential,terms) values(tenant,ref,d.terms);
+    end if;
     return null;
   end if;
   return jsonb_build_object('revision',d.id,'terms',d.terms,'provider',d.supplier,'id',d.model);
 end $$;
+
+-- Preserve adapter-reported usage without exposing owner settings or allowing
+-- arbitrary revisions to be updated through the delegated path.
+create function weft.record_ai_tokens(revision uuid,inbound integer,outbound integer)
+returns void language plpgsql security definer set search_path='' as $$
+declare tenant uuid:=weft.require_company(); viewer uuid:=weft.require_web_credential();
+begin
+  if not exists(select from weft.record_ai_events e
+      where e.company_id=tenant and e.person=viewer and e.operation='send' and e.destination=revision)
+    or not exists(select from weft.record_ai_cards(null) a where a.connector='orbio'
+      and (weft.record_ai_choice(a.reference,null,null)->>'revision')::uuid=revision)
+    then return; end if;
+  insert into weft.ai_provider_usage(company_id,id,input_count,output_count)
+    values(tenant,revision,inbound,outbound)
+    on conflict(company_id,id) do update set input_count=inbound,output_count=outbound;
+end $$;
+revoke all on function weft.record_ai_tokens(uuid,integer,integer) from public;
+grant execute on function weft.record_ai_tokens(uuid,integer,integer) to weft_business;
 
 -- One web credential, one current contact and its live projection. Only
 -- single-subject, ordinary texts can be individually selected for export.
@@ -203,7 +226,8 @@ begin
     (select jsonb_agg(d.id order by d.ordinal) from weft.ai_provider_decisions d where d.company_id=tenant)));
   if op='view' then
     insert into weft.record_ai_events(company_id,person,contact,operation) values(tenant,viewer,p_contact,'view');
-    return jsonb_build_object('stamp',stamp,'canCall',can_call,'texts',texts,'kind',c.kind,
+    return jsonb_build_object('stamp',stamp,'canCall',can_call,'texts',
+      case when weft.record_ai_allowed(viewer) then texts else '[]'::jsonb end,'kind',c.kind,
       'suggested',(select to_char((clock_timestamp() at time zone coalesce(s.time_zone,b.time_zone))::date+1,'YYYY-MM-DD')||'T10:00'
         from weft.sites s join weft.companies b on b.id=s.company_id where s.id=c.site_id),
       'enabled',weft.record_ai_allowed(viewer),'hours',coalesce(policy.hours,24),

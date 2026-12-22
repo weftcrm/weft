@@ -1908,17 +1908,6 @@ test.describe("contacts in a real browser", () => {
     await page.goto("/contacts");
     await page.getByRole("link", { name: "Anna", exact: true }).click();
     const anna = new URL(page.url()).pathname;
-    const assistant = page.getByRole("region", { name: "Assistente scheda" });
-    await page.setViewportSize({ width: 390, height: 844 });
-    await assistant.locator("summary").press("Enter");
-    await expect(assistant).toContainText("AI non configurata");
-    await assistant.locator('[name="time"]').fill("2031-04-02T09:30");
-    await assistant.getByRole("button", { name: "Registra chiamata" }).click();
-    await expect(assistant).toContainText("Chiamata registrata.");
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await assistant.getByRole("button", { name: "Annulla chiamata" }).press("Enter");
-    await expect(assistant).toContainText("Chiamata annullata.");
-    await assistant.locator("summary").first().click();
     const activity = page.getByRole("form", { name: "Programma attività" });
     // The slot read finishes after hydration. The server HTML alone has no key listener.
     await expect(
@@ -1944,6 +1933,18 @@ test.describe("contacts in a real browser", () => {
     );
     await expect(contactActivities).toContainText("Europe/Rome");
     await expect(contactActivities).toContainText("Risposto");
+
+    const assistant = page.getByRole("region", { name: "Assistente scheda" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await assistant.locator("summary").press("Enter");
+    await expect(assistant).toContainText("AI non configurata");
+    await assistant.locator('[name="time"]').fill("2031-04-02T09:30");
+    await assistant.getByRole("button", { name: "Registra chiamata" }).click();
+    await expect(assistant).toContainText("Chiamata registrata.");
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await assistant.getByRole("button", { name: "Annulla chiamata" }).press("Enter");
+    await expect(assistant).toContainText("Chiamata annullata.");
+    await assistant.locator("summary").first().click();
 
     await page.locator("summary").filter({ hasText: "Assegna compito" }).click();
     await page.getByLabel("Cerca per nome dell’assegnatario").fill("Luca");

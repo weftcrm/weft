@@ -1288,7 +1288,7 @@ const CONTACT_NOTE_ADDED: ActionDef<NoteInput> = {
   },
 };
 
-/** Schedules a call, meeting or task under the contact's activity grant. */
+/** Logically cancels an unchanged call using the history inverse. */
 const CONTACT_CALL_CANCELLED: ActionDef<{ fact: string }> = {
   id: "core.contact.call_cancelled",
   version: 1,
@@ -1305,6 +1305,7 @@ const CONTACT_CALL_CANCELLED: ActionDef<{ fact: string }> = {
   },
 };
 
+/** Schedules a call, meeting or task under the contact's activity grant. */
 const CONTACT_ACTIVITY_ADDED: ActionDef<
   ActivityInput & { assistant?: { op: "request" | "confirm"; stamp: string; id?: string } }
 > = {

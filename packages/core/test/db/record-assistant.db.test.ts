@@ -154,6 +154,7 @@ it("rechecks record access, separates untrusted replies from calls and consumes 
       mock.mockResolvedValueOnce({ text: attack, usage: { promptTokens: 2, completionTokens: 1 } });
       const question = { revision, stamp: view.stamp, selected, source, question: "Summarise" };
       await askRecord(staff, contact, question, AbortSignal.timeout(10000));
+      expect((await orbioOptions(scope))?.decision?.usage).toEqual({ input: 2, output: 1 });
       const prompt = mock.mock.calls.at(-1)?.[2];
       expect(prompt).not.toContain("Other text");
       expect(JSON.parse(prompt ?? "").context.map((x: { text: string }) => x.text)).toEqual([

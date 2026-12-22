@@ -25,7 +25,7 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
     document.addEventListener("visibilitychange", hide);
     const expiry = Math.min(...(view?.turns.map((turn) => Date.parse(turn.expires)) ?? []));
     const timer = Number.isFinite(expiry)
-      ? setTimeout(close, Math.max(0, expiry - Date.now()))
+      ? setTimeout(close, Math.min(2147483647, Math.max(0, expiry - Date.now())))
       : undefined;
     return () => {
       clearTimeout(timer);

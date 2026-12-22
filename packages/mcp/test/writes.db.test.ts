@@ -1395,7 +1395,21 @@ it.each(["Claude Code", "Codex"])(
     ).rows[0].id;
     expect((await invoke("history_undo", { ...record, fact })).data.status).toBe("done");
     expect((await invoke("history_undo", { ...record, fact })).data.error).toBeTruthy();
-    const pending = await invoke(bulk, { contacts: [f.contact, await contact("Second")], status });
+    const inverse = await f.admin.query(
+      "select credential,via,connection,actor_name from weft.audit_facts where action_id='core.contact.call_cancelled' and outcome='succeeded'",
+    );
+    expect(inverse.rows).toEqual([
+      { credential: "assistant", via: "mcp", connection: f.connection, actor_name: f.web.id },
+    ]);
+    const review = await invoke(bulk, { contacts: [f.contact, await contact("Second")], status });
+    const confirmation = review.result?.inputRequests?.review.params.elicitationId ?? "";
+    expect(confirmation).toBeTruthy();
+    await approve(confirmation);
+    expect((await invoke("confirmation_result", { confirmation })).data.status).toBe("done");
+    const pending = await invoke(bulk, {
+      contacts: [await contact("Third"), await contact("Fourth")],
+      status,
+    });
     const id = pending.result?.inputRequests?.review.params.elicitationId;
     expect(id).toBeTruthy();
     await f.admin.query("update weft.assistant_confirmations set expires_at=now() where id=$1", [
