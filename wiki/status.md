@@ -4,7 +4,7 @@ As of 2026-12-16, the public install pages name the upgrade span through S47. Th
 
 ## Record assistant
 
-Stop old processes before applying [0112](../packages/core/migrations/0112_record_assistant.sql) and refresh the Linux barrier report. Run the core record-assistant tests, MCP writes and the sealed contact browser scenario. With providers disabled, log and undo a call. Verify that changing a role invalidates pending suggestions. The [record assistant guide](../docs/site/content/docs/team/record-assistant.mdx) covers role access and expiry. The shared [question contract](../packages/core/src/ai/question.ts) accepts plain text only. Orbio and Surplus use their existing routes. Metered and personal adapters are simulated in tests. No new MCP tool.
+Stop old processes before applying [0113](../packages/core/migrations/0113_record_assistant.sql) and refresh the Linux barrier report. Run the core record-assistant tests, MCP writes and the sealed contact browser scenario. With providers disabled, log and undo a call. Verify that changing a role invalidates pending suggestions. The [record assistant guide](../docs/site/content/docs/team/record-assistant.mdx) covers role access and expiry. The shared [question contract](../packages/core/src/ai/question.ts) accepts plain text only. Orbio and Surplus use their existing routes. Metered and personal adapters are simulated in tests. No new MCP tool.
 
 ## WhatsApp Business
 
