@@ -70,6 +70,7 @@ export interface ActivityInput {
 }
 
 export interface Activity {
+  readonly cancelled?: boolean;
   readonly imported?: boolean;
   readonly originalAuthorName?: string | null;
   readonly originalOccurredAt?: string;

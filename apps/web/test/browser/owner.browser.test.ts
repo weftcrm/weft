@@ -63,6 +63,7 @@ import {
   test,
 } from "@playwright/test";
 import {
+  addContactActivity,
   BUSINESS_ROLE,
   changeAutomation,
   changePlugin,
@@ -95,6 +96,7 @@ import {
   readContactStatuses,
   readPrintedText,
   readRoles,
+  readTeam,
   recordInstallation,
   resetLinkKey,
   revokeAsset,
@@ -5178,6 +5180,124 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
     }
   }
   if (!bodyFailed && cleanupError !== undefined) throw cleanupError;
+});
+
+test("reconnects a personal calendar and displays an external move once", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120000);
+  const context = await ownerContext(browser, baseURL, true);
+  const page = await context.newPage();
+  const companyId = process.env.WEFT_COMPANY_ID;
+  if (!companyId) throw new Error("Missing test company");
+  const runtime = createPool(acceptanceDatabase("WEFT_DATABASE_URL", ""));
+  const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL", ""), {
+    role: BUSINESS_ROLE,
+  });
+  const jobs = createPool(acceptanceDatabase("WEFT_JOBS_DATABASE_URL", ""), { role: JOBS_ROLE });
+  const previous = [process.env.WEFT_CALENDAR_CLIENT_ID, process.env.WEFT_CALENDAR_CLIENT_SECRET];
+  try {
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Installa Google Calendar" }).press("Enter");
+    await expectAt(page, /pluginAnswer=installed/);
+    const session = decodeURIComponent((await sessionToken(page)) ?? "").split(".")[0] ?? "";
+    const id = await withCompany(
+      runtime,
+      companyId,
+      async (c) =>
+        (await c.query("select id from weft_auth.users where email=$1", [EMAIL])).rows[0].id,
+    );
+    const actor: PersonActor = { kind: "user", id, credential: { kind: "web", session } };
+    const scope = { companyId, actor, business };
+    const { calendarConsent, calendarComplete, calendarTick, calendarView } = await import(
+      "../../../../packages/core/src/calendar.ts"
+    );
+    process.env.WEFT_CALENDAR_CLIENT_ID = "fixture";
+    process.env.WEFT_CALENDAR_CLIENT_SECRET = "fixture";
+    const remote = new Map<string, Record<string, unknown>>();
+    const send: typeof fetch = async (url, init) => {
+      const path = new URL(String(url));
+      if (path.hostname === "oauth2.googleapis.com")
+        return Response.json({
+          access_token: "fixture",
+          refresh_token: "fixture",
+          scope: "https://www.googleapis.com/auth/calendar.events.owned",
+        });
+      if (path.hostname === "openidconnect.googleapis.com")
+        return Response.json({ sub: "example" });
+      if (init?.method === "POST") {
+        const row = JSON.parse(String(init.body));
+        if (remote.has(row.id)) throw new Error("Duplicate insert");
+        remote.set(row.id, { ...row, etag: "1" });
+        return Response.json(remote.get(row.id));
+      }
+      if (path.search) return Response.json({ items: [], nextSyncToken: "next" });
+      return Response.json(remote.get(path.pathname.split("/").at(-1) ?? ""));
+    };
+    const connect = async () => {
+      const { url, ticket } = await calendarConsent(scope);
+      if (
+        !(await calendarComplete(
+          scope,
+          ticket,
+          new URL(url).searchParams.get("state") ?? "",
+          "fixture",
+          send,
+        ))
+      )
+        throw new Error("Missing connection");
+      await calendarTick(jobs, companyId, send);
+      await page.goto("/settings");
+      await expect(page.locator("#calendar")).toContainText("Calendario collegato");
+    };
+    const siteId = await createSite(business, companyId, actor, "Calendar example");
+    const sites =
+      (await readTeam(business, companyId, actor)).find((x) => x.id === actor.id)?.siteIds ?? [];
+    await setPersonSites(business, companyId, actor, id, [...sites, siteId]);
+    const contact = await createContact(business, companyId, actor, {
+      name: "Calendar example",
+      kind: "person",
+      siteId,
+    });
+    await addContactActivity(business, companyId, actor, contact, {
+      kind: "meeting",
+      title: "Example",
+      assignee: null,
+      localTime: "2036-02-01T10:00",
+    });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await connect();
+    const view = await calendarView(scope);
+    const pair = Object.entries(view?.links ?? {}).find(
+      ([, link]) => view?.items[link.item]?.site === "Calendar example",
+    );
+    if (!pair) throw new Error("Missing linked appointment");
+    const key = pair[0];
+    await page.getByRole("button", { name: "Scollega", exact: true }).tap();
+    await expectAt(page, /calendar=done/);
+    await expect(page.locator("#calendar")).not.toContainText("Calendario collegato");
+    await context.setOffline(true);
+    await expect(page.locator("#calendar")).toBeVisible();
+    await context.setOffline(false);
+    remote.set(key, {
+      id: key,
+      etag: "2",
+      start: { dateTime: "2036-02-02T15:15:00Z" },
+      end: { dateTime: "2036-02-02T16:15:00Z" },
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await connect();
+    await expect(page.locator("#calendar")).toContainText("15:15");
+    await setPersonSites(business, companyId, actor, id, sites);
+  } finally {
+    for (const [i, key] of ["WEFT_CALENDAR_CLIENT_ID", "WEFT_CALENDAR_CLIENT_SECRET"].entries()) {
+      const value = previous[i];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await Promise.all([context.close(), runtime.end(), business.end(), jobs.end()]);
+  }
 });
 
 test("assigns, schedules and resolves an after-sales ticket", async ({ browser, baseURL }) => {

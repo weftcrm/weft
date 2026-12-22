@@ -171,6 +171,7 @@ const READ_MIGRATIONS = [
 ];
 
 const WEB_PLUGINS = [
+  "function weft.calendar_web(op text, data jsonb, secret bytea): EXECUTE",
   "function weft.after_sales_queue(p_closed boolean, p_offset integer, p_search text, p_choice_offset integer, p_focus uuid): EXECUTE",
   "function weft.after_sales_day(p_day date): EXECUTE",
   "function weft.after_sales_change(p_input jsonb): EXECUTE",
@@ -273,6 +274,8 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
   [INDEXER_ROLE]: [],
   [RUNTIME_ROLE]: [],
   [JOBS_ROLE]: [
+    "function weft.calendar_job(v uuid, result jsonb): EXECUTE",
+    "function weft.calendar_revoke_job(done uuid): EXECUTE",
     "function weft.mail_sweep(): EXECUTE",
     "function weft.ai_check(): EXECUTE",
     "function weft.ai_cleanup(p_key text, p_done uuid): EXECUTE",

@@ -1,0 +1,19 @@
+{
+  "name": "@weft/plugin-google-calendar",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    "./sync": "./src/sync.ts"
+  },
+  "scripts": {
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"sync.test.ts::preserves cancellations and detects concurrent moves\""
+  },
+  "dependencies": {
+    "@weft/plugin-manifest": "workspace:*"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}

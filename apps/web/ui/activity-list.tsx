@@ -49,7 +49,9 @@ export function ActivityList({
           </span>
           <div className="timeline__body">
             <strong>{entry.title}</strong>
-            {entry.outcome ? (
+            {entry.cancelled ? (
+              <span> · {locale.startsWith("it") ? "Annullato" : "Cancelled"}</span>
+            ) : entry.outcome ? (
               <span> · {locale.startsWith("it") ? entry.outcome.it : entry.outcome.en}</span>
             ) : null}
             <div className="timeline__meta">
@@ -73,7 +75,7 @@ export function ActivityList({
                 <span className="badge badge--green">{t("activities.completed")}</span>
               ) : null}
             </div>
-            {controls?.(entry)}
+            {!entry.cancelled && controls?.(entry)}
           </div>
         </li>
       ))}

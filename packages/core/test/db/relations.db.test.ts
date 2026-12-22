@@ -411,6 +411,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       "function weft.ai_settings(): EXECUTE",
       "function weft.ai_configure(expected uuid, active boolean, cap integer, destination text, acknowledged boolean, provider text): EXECUTE",
       "function weft.automation_list(): EXECUTE",
+      "function weft.calendar_web(op text, data jsonb, secret bytea): EXECUTE",
       "function weft.inbound_change(p_plugin uuid, p_connector text, p_action text, p_old uuid, p_new uuid, p_key text, p_sealed bytea, p_hash bytea): EXECUTE",
       "function weft.inbound_list(): EXECUTE",
       "function weft.inbound_attempt(p_reference uuid, p_action text): EXECUTE",
