@@ -329,6 +329,7 @@ describe("action registry", () => {
       "core.conversations.queue.claim@1",
       "core.conversations.queue.join@1",
       "core.conversations.queue.link@1",
+      "core.conversations.queue.merge_review@1",
       "core.conversations.queue.oppose@1",
       "core.conversations.queue.release@1",
       "core.conversations.queue.save@1",

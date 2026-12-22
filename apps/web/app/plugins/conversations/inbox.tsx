@@ -700,7 +700,7 @@ export function ConversationsInbox({
               {selected.queue.conflict ? <p role="alert">{t("webLine.conflict")}</p> : null}
               {selected.queue.manager &&
               selected.state === "open" &&
-              (selected.queue.reviewed || (selected.queue.conflict && !selected.queue.linked))
+              (selected.queue.conflict ? !selected.queue.linked : selected.queue.reviewed)
                 ? decision(selected.id, selected.queue.contacts)
                 : null}
               {selected.queue.manager && !selected.queue.linked ? (

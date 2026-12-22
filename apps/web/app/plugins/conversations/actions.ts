@@ -442,15 +442,15 @@ export async function whatsappAction(form: FormData) {
     companyId = instanceCompanyId();
   if (!business || !companyId) redirect(INBOX_PATH);
   const value = (key: string) => field(form, key);
-  const op = value("operation"),
-    thread = value("thread");
+  const op = value("operation");
+  let thread = value("thread");
   const app = value("app"),
     verify = value("verify"),
     token = value("token");
   try {
     if (op === "media") await whatsappMedia({ business, companyId, actor }, value("message"));
-    else
-      await whatsappManage(
+    else {
+      const result = await whatsappManage(
         { business, companyId, actor },
         op,
         {
@@ -468,6 +468,8 @@ export async function whatsappAction(form: FormData) {
         },
         op === "save" && (app || verify || token) ? { app, verify, token } : undefined,
       );
+      if (op === "resolve" && typeof result === "string") thread = result;
+    }
   } catch {
     redirect(INBOX_PATH + "?notice=error");
   }

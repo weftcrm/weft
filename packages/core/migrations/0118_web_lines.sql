@@ -42,6 +42,55 @@ returns boolean language sql stable set search_path='' as $$
 $$;
 revoke all on function weft.web_candidate(uuid,weft.conversation_queues,weft.contacts) from public;
 
+-- A contact decision must never transfer private history to a different audience.
+-- Keep the old bindings, including attachment and disclosure reviews. The new
+-- thread has neither a reply window nor proof of a prior inbound message.
+create function weft.web_restart(prior weft.conversation_threads,pending boolean)
+returns weft.conversation_threads language plpgsql set search_path='' as $$
+declare fresh weft.conversation_threads;
+begin
+ update weft.conversation_threads set state='archived',archived_at=now(),awaiting_reply=false,web_conflict=false
+ where company_id=prior.company_id and id=prior.id;
+ update weft.conversation_messages set delivery_status='failed',web_failure='blocked'
+ where company_id=prior.company_id and thread_id=prior.id and delivery_status='queued';
+ -- A simultaneous number conflict can already have its own pending history.
+ if pending then
+ select * into fresh from weft.conversation_threads where company_id=prior.company_id
+ and channel_id=prior.channel_id and wa_peer=prior.wa_peer and peer_phone=prior.peer_phone
+ and state='open' and web_conflict and contact_id is null;
+ if found then return fresh; end if;
+ end if;
+ insert into weft.conversation_threads(company_id,channel_id,received_by,wa_peer,peer_phone,peer_name,web_conflict,web_reviewed)
+ values(prior.company_id,prior.channel_id,prior.received_by,prior.wa_peer,prior.peer_phone,prior.peer_phone,pending,not pending)
+ returning * into fresh;
+ return fresh;
+end $$;
+revoke all on function weft.web_restart(weft.conversation_threads,boolean) from public;
+
+-- Merge and undo move phone channels before changing merged_into. Reopen review
+-- in that transaction, even if the line is disabled or no message arrives.
+-- This automatic hold is a policy fact, independent of the merge credential.
+insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,keep_days)
+ values('core.conversations.queue.merge_review',1,'conversation_thread','{policy}',365);
+create function weft.web_merge_review() returns trigger language plpgsql set search_path='' as $$
+declare prior weft.conversation_threads; fresh weft.conversation_threads;
+begin
+ for prior in select t.* from weft.conversation_threads t where t.company_id=new.company_id
+ and t.state='open' and t.web_reviewed and t.contact_id=coalesce(old.merged_into,new.id)
+ and (new.merged_into is not null or not exists(
+ select from weft.queue_matches(t.peer_phone) c where c.id=t.contact_id)) for update loop
+ fresh:=weft.web_restart(prior,true);
+ perform weft.write_action_fact(gen_random_uuid(),'succeeded','system','policy','cli',
+ 'core.conversations.queue.merge_review',1,'conversation_thread',fresh.id,
+ jsonb_build_object('target',fresh.id,'previous',prior.id,'operator',weft.require_person(),
+ 'operation',case when new.merged_into is null then 'unmergeReview' else 'mergeReview' end));
+ end loop;
+ return new;
+end $$;
+revoke all on function weft.web_merge_review() from public;
+create trigger web_merge_review after update of merged_into on weft.contacts
+ for each row when (new.merged_into is distinct from old.merged_into) execute function weft.web_merge_review();
+
 -- Amend only the provider boundaries of the shared implementation. Fail the
 -- migration if the expected function body changed instead of losing a guard.
 do $patch$
@@ -50,6 +99,12 @@ begin
  for r in select * from (values
  ('conversation_thread_visible(uuid,weft.conversation_threads)','not weft.wa_enabled()',
  'not exists(select from weft.wa_lines where company_id=q.company_id and channel_id=q.channel_id and weft.wa_active(account))'),
+ -- A merge into another assignee's contact cannot give them the archived history.
+ ('conversation_thread_visible(uuid,weft.conversation_threads)','holder:=weft.queue_holder(thread_row,q);',
+ $s$if thread_row.state='archived' and thread_row.web_reviewed and exists(
+ select from weft.contacts c where c.company_id=thread_row.company_id and c.id=thread_row.contact_id
+ and c.merged_into is not null and c.assignee is distinct from viewer) then return false; end if;
+ holder:=weft.queue_holder(thread_row,q);$s$),
  ('erase_subject(uuid)','wa_peer=null','wa_peer=null,web_conflict=false,web_reviewed=false'),
  ('erase_subject(uuid)','wa_template=null','wa_template=null,web_appointment=null,web_failure=null'),
  ('wa_deliver(weft.wa_events)','not weft.wa_enabled()','not weft.wa_active(item.account)'),
@@ -66,15 +121,17 @@ begin
  -- non-link. A duplicate contact or a changed assignee cannot pick a new thread.
  ('wa_deliver(weft.wa_events)','order by t.last_message_at desc limit 1;',
  $s$order by t.last_message_at desc limit 1;
- if item.account like 'web:%' and ev->>'review' is distinct from 'pending' then
+ if item.account like 'web:%' then
  declare decision weft.conversation_threads;
  begin
  select * into decision from weft.conversation_threads t where t.company_id=tenant and t.channel_id=q.channel_id
- and t.wa_peer=peer and t.peer_phone=phone and t.state='open' and t.web_reviewed;
+ and t.wa_peer=peer and t.peer_phone=phone and t.state='open'
+ and ((t.web_reviewed and ev->>'review' is distinct from 'pending') or (t.web_conflict and t.contact_id is null))
+ order by t.web_conflict desc limit 1;
  if found then
  tid:=decision.id;
  recipient:=weft.queue_holder(decision,q);
- cid:=weft.conversation_contact(decision.contact_id);
+ cid:=decision.contact_id;
  end if;
  end;
  end if;$s$),
@@ -94,7 +151,8 @@ begin
  ('wa_manage(text,jsonb,bytea)','if op=''oppose'' then',
  $s$if op='resolve' then
  if not weft.wa_active('web:') or t.state<>'open' or t.peer_phone is null
- or (not t.web_reviewed and (not t.web_conflict or t.contact_id is not null))
+ or (t.web_conflict and t.contact_id is not null)
+ or (not t.web_reviewed and not t.web_conflict)
  or weft.mail_operator(viewer,q.site_id) is not true or weft.conversation_manager(viewer) is not true
  or not exists(select from weft.wa_lines where company_id=tenant and channel_id=q.channel_id and web_since is not null)
  then raise insufficient_privilege; end if;
@@ -102,22 +160,12 @@ begin
  update weft.conversation_threads set state='archived',archived_at=now(),web_conflict=false
  where company_id=tenant and channel_id=t.channel_id and wa_peer=t.wa_peer and id<>t.id
  and state='open' and web_conflict and contact_id is not null;
- if t.contact_id is not null then
- -- Remove the mistaken WhatsApp bindings before binding the corrected contact.
- -- Revoke prior disclosure decisions and cancel any staged service message.
- for m in select 'conversation_message' as kind,id from weft.conversation_messages
- where company_id=tenant and thread_id=t.id
- union all select 'asset',x.id from weft.conversation_attachments x join weft.conversation_messages msg
- on (msg.company_id,msg.id)=(x.company_id,x.message_id) where msg.company_id=tenant and msg.thread_id=t.id loop
- delete from weft.record_reviews where company_id=tenant and kind=m.kind and record_id=m.id;
- delete from weft.record_subjects where company_id=tenant and kind=m.kind and record_id=m.id
- and origin='whatsapp' and weft.conversation_contact(subject_id)=weft.conversation_contact(t.contact_id);
- end loop;
- update weft.conversation_messages set delivery_status='failed',web_failure='blocked'
- where company_id=tenant and thread_id=t.id and delivery_status='queued' and web_appointment is not null;
- end if;
- update weft.conversation_threads set web_reviewed=true,web_conflict=false,contact_id=null
+ if t.contact_id is not null and t.contact_id is distinct from target then
+ t:=weft.web_restart(t,false);
+ else
+ update weft.conversation_threads set web_reviewed=true,web_conflict=false
  where company_id=tenant and id=t.id;
+ end if;
  perform weft.web_audit(t.id,case when target is null then 'unlinked' else 'confirmed' end);
  if target is null then return to_jsonb(t.id); end if;
  elsif op='link' and (t.web_conflict or t.web_reviewed) then raise insufficient_privilege;
@@ -125,6 +173,12 @@ begin
  if op='oppose' then$s$),
  ('wa_manage(text,jsonb,bytea)','elsif op=''link'' and holder=viewer and t.contact_id is null then',
  $s$elsif op='resolve' or (op='link' and holder=viewer and t.contact_id is null) then$s$),
+ ('wa_manage(text,jsonb,bytea)','insert into weft.wa_numbers values',
+ $s$if op='resolve' and t.contact_id=target then
+ perform weft.mail_audit('queue.link',t.id,null,target);
+ return to_jsonb(t.id);
+ end if;
+ insert into weft.wa_numbers values$s$),
  ('wa_manage(text,jsonb,bytea)','c.id=target and weft.queue_contact(viewer,c)',
  $s$c.id=target and case when op='resolve' then weft.web_candidate(viewer,q,c) else weft.queue_contact(viewer,c) end$s$),
  ('conversation_thread_read(uuid)',
@@ -138,7 +192,7 @@ begin
  ('wa_manage(text,jsonb,bytea)','jsonb_build_array(target)),false);',
  $s$jsonb_build_array(target)),op='resolve');$s$),
  ('wa_manage(text,jsonb,bytea)','if not found or other.state=''archived''',
- $s$if not found or t.web_reviewed or other.web_reviewed or other.state='archived'$s$),
+ $s$if not found or t.web_reviewed or other.web_reviewed or t.web_conflict or other.web_conflict or other.state='archived'$s$),
  ('wa_manage(text,jsonb,bytea)','perform weft.mail_audit(''queue.''||op',
  $s$if op='resolve' then op:='link'; end if;
  perform weft.mail_audit('queue.'||op$s$),
@@ -178,7 +232,7 @@ begin
  from weft.queue_matches(t.peer_phone) a where weft.web_candidate(viewer,b,a))))
  from weft.conversation_threads t join weft.conversation_queues b using(company_id,channel_id)
  join weft.conversation_channels c on c.company_id=t.company_id and c.id=t.channel_id
- where t.company_id=tenant and t.web_reviewed and t.contact_id is not null and t.state='open'
+ where t.company_id=tenant and t.web_reviewed and not t.web_conflict and t.contact_id is not null and t.state='open'
  and weft.mail_operator(viewer,b.site_id) and weft.conversation_thread_visible(viewer,t) is not true),'[]');
  end if;
  if not weft.conversation_owner(viewer) then return null; end if;
@@ -266,10 +320,14 @@ begin
  if peer is not null and number is not null then
  insert into weft.wa_numbers(company_id,channel_id,identity_key,phone)
  values(tenant,l.channel_id,weft.wa_key(tenant,peer),weft.wa_key(tenant,'p:'||number)) on conflict do nothing;
- -- A reviewed pair stays separate unless a manager explicitly linked it.
+ -- Pending review survives merges and undo even when the number matches again.
  if exists(select from weft.conversation_threads t where t.company_id=tenant and t.channel_id=l.channel_id
+ and t.wa_peer=peer and t.peer_phone=number and t.state='open' and t.web_conflict and t.contact_id is null) then
+ event:=event||jsonb_build_object('review','pending');
+ -- A reviewed pair stays separate unless a manager explicitly linked it.
+ elsif exists(select from weft.conversation_threads t where t.company_id=tenant and t.channel_id=l.channel_id
  and t.wa_peer=peer and t.peer_phone=number and t.state='open' and t.web_reviewed
- and (t.contact_id is null or exists(select from weft.queue_matches(number) c where c.id=weft.conversation_contact(t.contact_id)))) then
+ and (t.contact_id is null or exists(select from weft.queue_matches(number) c where c.id=t.contact_id))) then
  if exists(select from weft.conversation_threads t where t.company_id=tenant and t.channel_id=l.channel_id
  and t.wa_peer=peer and t.peer_phone=number and t.state='open' and t.web_reviewed and t.contact_id is null)
  then event:=event||jsonb_build_object('review','unlinked'); end if;
