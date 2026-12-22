@@ -71,11 +71,28 @@ with (patch("builtins.input", side_effect=["canary.example.test", sys.argv[2]]),
 """, provider, confirmation], cwd=repo, check=True, stdout=subprocess.DEVNULL)
 
 
+def check_processes(running):
+    # Inspect from outside the PID namespace so cleanup cannot kill the check.
+    container = subprocess.check_output(["docker", "compose", "ps", "-q", "claude"],
+                                        cwd=repo, text=True).strip()
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        lines = subprocess.check_output(["docker", "top", container, "-eo", "pid,args"],
+                                        text=True).splitlines()[1:]
+        if running:
+            if len(lines) == 3 and any(line.endswith("claude resistant") for line in lines):
+                return
+        elif len(lines) == 1 and "runner.py" in lines[0]:
+            return
+        time.sleep(.1)
+    raise AssertionError("unexpected question process tree")
+
+
 def slow_request(ask):
-    conn = http.client.HTTPSConnection("localhost", 8443, context=tls, timeout=5)
+    conn = http.client.HTTPSConnection("localhost", 8443, context=tls, timeout=32)
     conn.request("POST", "/v1", json.dumps(dict(ask, prompt=ask["prompt"].replace("|normal", "|slow"))),
                  {"Content-Type": "application/json", "Authorization": "Bearer " + key})
-    time.sleep(.5)
+    check_processes(True)
     return conn
 
 
@@ -153,15 +170,22 @@ for provider in PROGRAMS:
         conn = slow_request(ask)
         assert post(ask)["state"] == "busy"
         conn.close()
-        time.sleep(.5)
+        check_processes(False)
         assert post(ask) == expected
+        started = time.monotonic()
+        conn = slow_request(ask)
+        assert json.loads(conn.getresponse().read()) == {"state": "uncertain"}
+        assert 27 < time.monotonic() - started < 31
+        conn.close()
+        check_processes(False)
         continue
     if provider == "OpenAI":
         conn = slow_request(claude_ask)
         assert post(ask)["state"] == "busy"
         assert post(dict(ask, person=secrets.token_hex(32))) == expected
         assert post(claude_unlink)["state"] == "available"
-        assert json.loads(conn.getresponse().read()) == {"state": "unavailable"}
+        assert json.loads(conn.getresponse().read()) == {"state": "uncertain"}
+        check_processes(False)
         conn.close()
         print("Claude cancellation and cross-program admission passed")
     if provider in ("OpenAI", "Grok"):

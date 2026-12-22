@@ -355,7 +355,23 @@ export function personalQuestion(
   provider: Provider,
   installation = personalInstallation(),
 ): QuestionAdapter {
-  return (request) => sendPersonal(scope, provider, request, installation);
+  return async (request) => {
+    // Refuse classified records before questionPrompt projects away metadata.
+    // Only the dedicated health reader may supply protected fields.
+    if (
+      Object.keys(request).some(
+        (key) => !["question", "context", "maxOutputBytes", "signal", "authorize"].includes(key),
+      ) ||
+      typeof request.question !== "string" ||
+      !Array.isArray(request.context) ||
+      request.context.some(
+        (part) => !part || Object.keys(part).some((key) => key !== "kind" && key !== "text"),
+      )
+    )
+      throw new Error("ai_policy");
+    const context = request.context.map(({ kind, text }) => ({ kind, text }));
+    return sendPersonal(scope, provider, { ...request, context }, installation);
+  };
 }
 
 async function sendPersonal(
@@ -365,10 +381,13 @@ async function sendPersonal(
   installation: PersonalInstallation,
   authorizeHealth?: () => Promise<boolean>,
 ) {
+  let dispatchSignal: AbortSignal | undefined;
+  let received = false;
   try {
     const executor = installation.official;
     if (!executor || !personalProviders.includes(provider)) throw Error();
     const signal = AbortSignal.any([request.signal, AbortSignal.timeout(limits.timeoutMs)]);
+    signal.throwIfAborted();
     const directory = await accountDirectory(scope, provider);
     if (!directory) throw Error();
     const target = { provider, directory, limits };
@@ -413,6 +432,8 @@ async function sendPersonal(
             const prompt = questionPrompt(input);
             if (!generation || !(await current())) throw Error();
             signal.throwIfAborted();
+            // From here a lost response cannot establish whether the provider ran.
+            dispatchSignal = signal;
             const result = await executor.run(
               {
                 ...target,
@@ -425,10 +446,16 @@ async function sendPersonal(
               },
               signal,
             );
+            signal.throwIfAborted();
             if (
               !result ||
               typeof result !== "object" ||
               !("state" in result) ||
+              result.state === "uncertain"
+            )
+              throw Error();
+            received = true;
+            if (
               result.state !== "answered" ||
               !("generation" in result) ||
               result.generation !== generation ||
@@ -442,7 +469,8 @@ async function sendPersonal(
       });
     return await askQuestion(adapter, { ...request, signal, authorize: current });
   } catch {
-    throw new Error("ai_policy");
+    const uncertain = dispatchSignal && (!received || dispatchSignal.aborted);
+    throw new Error(uncertain ? "ai_uncertain" : "ai_policy");
   }
 }
 

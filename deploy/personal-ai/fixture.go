@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"os/signal"
 	"runtime"
 	"strings"
 	"syscall"
@@ -22,9 +23,28 @@ func must(ok bool) {
 		os.Exit(3)
 	}
 }
+func ignoreTermination() {
+	signal.Ignore(syscall.SIGTERM, syscall.SIGINT)
+	must(syscall.Kill(os.Getpid(), syscall.SIGTERM) == nil)
+}
+
+// Leave a live descendant outside the original session and stdio pipes.
+func detach(mode string) {
+	cmd := exec.Command(os.Args[0], mode)
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	out, e := cmd.StdoutPipe()
+	must(e == nil && cmd.Start() == nil)
+	msg, e := bufio.NewReader(out).ReadString('\n')
+	must(e == nil && msg == "ready\n")
+	out.Close()
+}
+
 func main() {
 	must(os.Getuid() == 65534 || (os.Getuid() >= 61001 && os.Getuid() <= 61008))
-	if os.Args[1] == "daemon" {
+	if os.Args[1] == "daemon" || os.Args[1] == "resistant" {
+		if os.Args[1] == "resistant" {
+			ignoreTermination()
+		}
 		must(syscall.Getpgrp() == os.Getpid())
 		fmt.Println("ready")
 		time.Sleep(time.Minute)
@@ -101,14 +121,7 @@ func main() {
 			must(os.WriteFile(path, []byte("sleep"), 0600) == nil)
 		} else if strings.HasSuffix(os.Args[0], "claude") && err == nil {
 			must(os.WriteFile(path, append(profile, '+'), 0600) == nil)
-			// Leave a live descendant outside the original session and stdio pipes.
-			cmd := exec.Command(os.Args[0], "daemon")
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-			out, e := cmd.StdoutPipe()
-			must(e == nil && cmd.Start() == nil)
-			msg, e := bufio.NewReader(out).ReadString('\n')
-			must(e == nil && msg == "ready\n")
-			out.Close()
+			detach("daemon")
 		}
 		if os.Args[1] == "models" {
 			if err != nil {
@@ -170,6 +183,8 @@ func main() {
 		answer := "private reply"
 		switch strings.Split(input.Question, "|")[1] {
 		case "slow":
+			ignoreTermination()
+			detach("resistant")
 			time.Sleep(time.Minute)
 		case "leak":
 			answer = string(profile[1:17])

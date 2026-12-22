@@ -236,12 +236,103 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         )(ask),
       ).rejects.toThrow();
       await expect(adapter({ ...ask, signal: AbortSignal.abort() })).rejects.toThrow();
-      let count = 0;
-      await expect(adapter({ ...ask, authorize: async () => ++count < 2 })).rejects.toThrow();
-      expect(sent).toBe(1);
-      count = 0;
-      await expect(adapter({ ...ask, authorize: async () => ++count < 3 })).rejects.toThrow();
-      expect(sent).toBe(2);
+      // A late refusal cannot undo a send. Check transport order and count as well as the result.
+      for (const revokeAt of ["status", "ask"] as const) {
+        const events: string[] = [];
+        current = true;
+        const revoke = personalQuestion(scope, "Claude", {
+          official: {
+            ...executor,
+            async run(req, signal) {
+              events.push(req.operation);
+              if (req.operation === revokeAt) current = false;
+              return installation.official.run(req, signal);
+            },
+          },
+        });
+        await expect(
+          revoke({
+            ...ask,
+            authorize: async () => {
+              events.push("authorize");
+              return current;
+            },
+          }),
+        ).rejects.toThrow("ai_policy");
+        expect(events).toEqual(
+          revokeAt === "status"
+            ? ["authorize", "status", "authorize"]
+            : ["authorize", "status", "authorize", "ask", "authorize"],
+        );
+        expect(sent).toBe(revokeAt === "status" ? 1 : 2);
+      }
+      current = true;
+      // The ordinary path must not silently project away a health classification.
+      for (const marked of [
+        { ...ask, health: true },
+        { ...ask, context: [{ kind: "note" as const, label: "health", text: "fixture context" }] },
+        { ...ask, context: [{ kind: "health", text: "fixture context" }] } as never,
+      ]) {
+        await expect(adapter(marked)).rejects.toThrow("ai_policy");
+        expect(sent).toBe(2);
+      }
+      // Abort after dispatch. The executor observes the signal but refuses to settle until released.
+      const controller = new AbortController();
+      let release = () => {};
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const calls: string[] = [];
+      const stubborn = personalQuestion(scope, "Claude", {
+        official: {
+          ...executor,
+          async run(req, signal) {
+            calls.push(req.operation);
+            if (req.operation === "status") return installation.official.run(req, signal);
+            signal.addEventListener("abort", () => calls.push("cancel"), { once: true });
+            controller.abort(new DOMException("deadline", "TimeoutError"));
+            await blocked;
+            calls.push("late");
+            return { state: "answered", generation, answer: "late" };
+          },
+        },
+      });
+      try {
+        await expect(stubborn({ ...ask, signal: controller.signal })).rejects.toThrow(
+          "ai_uncertain",
+        );
+        expect(calls).toEqual(["status", "ask", "cancel"]);
+      } finally {
+        release();
+      }
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(calls).toEqual(["status", "ask", "cancel", "late"]);
+      const deadline = personalQuestion(scope, "Claude", {
+        official: {
+          ...executor,
+          async run(req, signal) {
+            calls.push(req.operation);
+            if (req.operation === "status") return installation.official.run(req, signal);
+            return { state: "uncertain" };
+          },
+        },
+      });
+      await expect(deadline(ask)).rejects.toThrow("ai_uncertain");
+      expect(calls.slice(4)).toEqual(["status", "ask"]);
+      const expiry = new AbortController();
+      let authorizations = 0;
+      const beforeExpiry = sent;
+      await expect(
+        adapter({
+          ...ask,
+          signal: expiry.signal,
+          authorize: async () => {
+            if (++authorizations === 3) expiry.abort(new DOMException("deadline", "TimeoutError"));
+            return true;
+          },
+        }),
+      ).rejects.toThrow("ai_uncertain");
+      expect(sent - beforeExpiry).toBe(1);
       delivered = false;
       await expect(adapter(ask)).rejects.toThrow();
       delivered = true;
@@ -257,17 +348,17 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       const visible = async () => "fixture context";
       expect(await health(subject, visible)).toBe("private answer");
       await expect(health(randomUUID(), visible)).rejects.toThrow();
-      count = 0;
+      let count = 0;
       await expect(health(subject, async () => (++count < 4 ? visible() : null))).rejects.toThrow();
-      expect(sent).toBe(4);
+      expect(sent).toBe(5);
       count = 0;
       await expect(
         health(subject, async () => (++count < 5 ? visible() : "changed")),
       ).rejects.toThrow();
-      expect(sent).toBe(5);
+      expect(sent).toBe(6);
       current = false;
       await expect(health(subject, visible)).rejects.toThrow();
-      expect(sent).toBe(5);
+      expect(sent).toBe(6);
       vi.stubEnv("WEFT_VAULT_KEY", "ab".repeat(32));
       await cleanupPersonalAccounts(jobs, company, { official: executor });
       expect(directories.size).toBe(0);

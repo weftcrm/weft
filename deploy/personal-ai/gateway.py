@@ -95,7 +95,8 @@ async def handle(request):
                 result["login"] = origin + "/login/" + result["login"]
             return web.json_response(result, headers=headers)
     except Exception:
-        return web.json_response({"state": "unavailable"}, headers=headers)
+        state = "uncertain" if body["operation"] == "ask" else "unavailable"
+        return web.json_response({"state": state}, headers=headers)
 
 
 async def proxies(app):

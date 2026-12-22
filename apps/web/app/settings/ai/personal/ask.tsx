@@ -8,12 +8,14 @@ export function Ask({
   send,
   cancel,
   failed,
+  uncertain,
 }: {
   provider: string;
   label: string;
   send: string;
   cancel: string;
   failed: string;
+  uncertain: string;
 }) {
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
@@ -41,14 +43,17 @@ export function Ask({
             body: JSON.stringify({ provider, question: field.value }),
             signal: controller.signal,
           });
-          if (!response.ok) throw Error();
+          if (!response.ok) {
+            setAnswer(response.status === 403 ? failed : uncertain);
+            return;
+          }
           const text = await response.text();
           if (!controller.signal.aborted) {
             field.value = "";
             setAnswer(text);
           }
         } catch {
-          if (!controller.signal.aborted) setAnswer(failed);
+          setAnswer(uncertain);
         } finally {
           active.current = null;
           setBusy(false);
@@ -63,7 +68,14 @@ export function Ask({
         {send}
       </button>
       {busy && (
-        <button className="button" type="button" onClick={() => active.current?.abort()}>
+        <button
+          className="button"
+          type="button"
+          onClick={() => {
+            active.current?.abort();
+            setAnswer(uncertain);
+          }}
+        >
           {cancel}
         </button>
       )}

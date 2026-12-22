@@ -6119,6 +6119,8 @@ async function checkPersonalAi(browser: Browser) {
   const root = await mkdtemp(join(tmpdir(), "personal-ai-"));
   let busy = true;
   let pending = "";
+  let asks = 0;
+  let closed = false;
   const fixture = createFixture(async (req, res) => {
     if (req.headers.authorization !== "Bearer " + key) {
       res.writeHead(403).end();
@@ -6178,6 +6180,19 @@ async function checkPersonalAi(browser: Browser) {
     if (operation !== "status" && pending === directory) pending = "";
     if (operation === "disconnect") await rm(profile, { recursive: true, force: true });
     const current = await readFile(file, "utf8").catch(() => undefined);
+    if (operation === "ask") {
+      asks++;
+      if (JSON.parse(prompt).question === "Attendi") {
+        res.on("close", () => {
+          closed = true;
+        });
+        return;
+      }
+      if (JSON.parse(prompt).question === "Scadenza") {
+        res.end(JSON.stringify({ state: "uncertain" }));
+        return;
+      }
+    }
     res.setHeader("content-type", "application/json");
     res.end(
       JSON.stringify({
@@ -6235,6 +6250,23 @@ async function checkPersonalAi(browser: Browser) {
     await expect(card.getByText("<em>Risposta privata</em>")).toBeVisible();
     expect(page.url()).not.toContain("sintetica");
     await expectAccessible(page, "Personal AI on phone");
+    const marked = await context.request.post("/settings/ai/personal/ask", {
+      headers: { origin },
+      data: { provider: "Claude", question: "Riga sintetica?", health: true },
+    });
+    expect(marked.status()).toBe(403);
+    expect(asks).toBe(1);
+    await card.getByLabel("La tua domanda").fill("Attendi");
+    await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
+    await expect.poll(() => asks).toBe(2);
+    await card.getByRole("button", { name: "Annulla domanda" }).tap();
+    await expect.poll(() => closed).toBe(true);
+    await expect(card.getByText(/Esito incerto/)).toBeVisible();
+    await card.getByLabel("La tua domanda").fill("Scadenza");
+    await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
+    await expect.poll(() => asks).toBe(3);
+    await expect(card.getByText(/Esito incerto/)).toBeVisible();
+    expect(asks).toBe(3);
     await card.getByRole("button", { name: "Scollega" }).tap();
     await expect(card.getByRole("button", { name: "Collega", exact: true })).toBeVisible();
     for (const name of ["Gemini", "ChatGPT", "Grok"]) {

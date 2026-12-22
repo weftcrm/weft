@@ -130,6 +130,7 @@ export default async function PersonalPage({
                   send={t("personal.send")}
                   cancel={t("personal.stop")}
                   failed={t("personal.askFailed")}
+                  uncertain={t("personal.uncertain")}
                 />
               ) : (
                 <p className="room__text">{t("personal.questionsPending")}</p>

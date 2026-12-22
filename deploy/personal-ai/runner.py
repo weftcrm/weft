@@ -62,6 +62,7 @@ class Job:
         self.connections = set()
         self.remaining = LIMITS["outputBytes"]
         self.cancelled = False
+        self.submitted = False
         self.redemption = None
         self.hosts = None
         self.observed = set()
@@ -152,6 +153,7 @@ class Job:
                     raise asyncio.CancelledError
                 if action == "ask":
                     process.stdin.write(self.request.get("prompt", PROMPT).encode() + b"\n")
+                    self.submitted = self.request["operation"] == "ask"
                 if action != "remoteConnect":
                     process.stdin.close()
                 transcript = bytearray() if action == "remoteConnect" else None
@@ -232,7 +234,10 @@ class Job:
         try:
             async with asyncio.timeout(timeout):
                 result = await self.execute()
-        except (Exception, asyncio.CancelledError):
+        except (TimeoutError, asyncio.CancelledError):
+            if self.submitted:
+                result = {"state": "uncertain"}
+        except Exception:
             pass
         finally:
             if self.redemption:

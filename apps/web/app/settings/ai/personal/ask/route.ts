@@ -21,7 +21,9 @@ export async function POST(request: Request) {
     const companyId = instanceCompanyId();
     // Only the person's own typed question. No record identifiers or client
     // assertions of access, context, identity, generation or destination URL.
-    const { provider, question } = await request.json();
+    const body = await request.json();
+    if (Object.keys(body).some((key) => key !== "provider" && key !== "question")) throw Error();
+    const { provider, question } = body;
     if (
       !business ||
       !companyId ||
@@ -40,7 +42,8 @@ export async function POST(request: Request) {
       authorize: async () => (await requirePerson(request.headers)).id === actor.id,
     });
     return new Response(answer, { headers });
-  } catch {
-    return new Response(null, { status: 403, headers });
+  } catch (error) {
+    const status = error instanceof Error && error.message === "ai_uncertain" ? 504 : 403;
+    return new Response(null, { status, headers });
   }
 }
