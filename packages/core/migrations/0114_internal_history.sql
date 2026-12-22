@@ -26,7 +26,7 @@ begin
     and exists(select from weft.import_records i where i.company_id=tenant and i.target_kind='contact'
       and i.target_id=c.id and i.outcome in ('applied','updated','skipped')
       and i.session_id=p_session) for update;
-  if not found or weft.rights_pending(p_subject) or weft.consent_status(p_subject,p,p_purpose)<>'none'
+  if not found or weft.consent_pending(p_subject) or weft.consent_status(p_subject,p,p_purpose)<>'none'
     or exists(select from weft.consent_declarations where company_id=tenant and subject=p_subject
       and plugin=p_plugin and purpose=p_purpose) then return null; end if;
   if p_subjects is not null then
@@ -374,11 +374,25 @@ begin
 end $$;
 revoke all on function weft.consent_copy_issue(jsonb) from public;
 
+-- Freeze the proof classification when refusing. For pre-upgrade refusals
+-- without a snapshot we can only use surviving historical links.
+alter table weft.consent_refusals add column had_proof boolean;
+
 -- Preserve the existing request locks, token and proof transaction.
 do $migration$
 declare patch record; definition text;
 begin
   for patch in select * from (values
+    ('consent_internal',$old$and c.id=p_subject and c.merged_into is null$old$,
+      $new$and not weft.consent_pending(c.id) and c.id=p_subject and c.merged_into is null$new$),
+    ('consent_issue',$old$weft.rights_pending(p_subject)$old$,
+      $new$weft.consent_pending(p_subject)$new$),
+    ('consent_answer',$old$weft.rights_pending(r.subject)$old$,
+      $new$weft.consent_pending(r.subject)$new$),
+    ('consent_answer',$old$decided_at=excluded.decided_at;$old$,
+      $new$decided_at=excluded.decided_at;
+    update weft.consent_refusals set had_proof=weft.consent_status(r.subject,p,r.purpose)='revoked'
+      where company_id=tenant and subject=r.subject and plugin=p.id and purpose=r.purpose and had_proof is null;$new$),
     ('consent_pin',$old$    insert into weft.consent_versions$old$,
       $new$    if weft.consent_copy_issue(r.value) is not null and
         (tg_op='INSERT' or new.manifest is distinct from old.manifest or new.state='enabled') then
@@ -416,9 +430,12 @@ end $migration$;
 create or replace function weft.consent_status(c uuid,p weft.plugins,k text)
 returns text language plpgsql stable set search_path='' as $$
 declare e jsonb := p.manifest#>'{data,consentEvidence}'; f jsonb := e->'fields'; status text;
-  refused boolean := exists(select from weft.consent_refusals
-    where company_id=p.company_id and plugin=p.id and subject=c and purpose=k);
+  refused boolean; prior_proof boolean;
 begin
+  select had_proof into prior_proof from weft.consent_refusals
+    where company_id=p.company_id and plugin=p.id and subject=c and purpose=k;
+  refused:=found;
+  if prior_proof is not null then return case when prior_proof then 'revoked' else 'no' end; end if;
   select case
     when not refused and bool_or(weft.valid_evidence(c,k,jsonb_build_object('state',s.id,'version',s.version,
         'proof',d.id,'proofVersion',d.version))) then 'yes'

@@ -4,6 +4,7 @@ import { resolve4 } from "node:dns/promises";
 import { EventEmitter } from "node:events";
 import { request } from "node:https";
 import { Readable } from "node:stream";
+import { selectedContext } from "../../src/ai/policy.ts";
 import {
   changeDelegation,
   connectorStatus,
@@ -7728,6 +7729,9 @@ it("records one consent answer and rejects stale links and declarations as evide
       await hold(person, operation);
       expect(await directStatus(child)).toBe("none");
       expect(await childStatus()).toBeNull();
+      expect(
+        await internalDeclaration(business, childContext, childToken, "suggestions"),
+      ).toBeNull();
       expect(await options(child)).toBeUndefined();
       expect(
         (
@@ -7839,7 +7843,9 @@ it("records one consent answer and rejects stale links and declarations as evide
   const withdrawn = await another("3");
   const shared = await another("shared");
   const excluded = await another("excluded");
-  const roster = [legacy, agreed, withdrawn, shared].sort();
+  const dependent = await another("dependent");
+  const absorbed = await another("absorbed");
+  const roster = [legacy, agreed, withdrawn, shared, dependent, absorbed].sort();
   const seal = (subjects: string[]) => ({
     subjects,
     sha256: createHash("sha256")
@@ -8005,7 +8011,12 @@ it("records one consent answer and rejects stale links and declarations as evide
   ).toBeNull();
   const status = async (targetId: string) => {
     const context = { ...display, targetId };
-    return liveConsent(business, context, await needToken(context), "suggestions");
+    const key = await needToken(context);
+    try {
+      return await liveConsent(business, context, key, "suggestions");
+    } finally {
+      await releasePluginContext(business, context, key);
+    }
   };
   expect(await status(agreed)).toBe("none");
   const firstRefusal = await another("refusal");
@@ -8024,6 +8035,56 @@ it("records one consent answer and rejects stale links and declarations as evide
   ).toBe(eligible.sha256);
   expect(await declare(withdrawn)).toBe(eligible.sha256);
   expect(await declare(shared)).toBe(eligible.sha256);
+  expect(await declare(absorbed)).toBe(eligible.sha256);
+  const linkFamily = async (responder: string) => {
+    await admin.query(
+      "insert into weft.contact_relations(company_id,first_id,second_id,type) values($1,least($2::uuid,$3::uuid),greatest($2,$3),'family')",
+      [company, dependent, responder],
+    );
+  };
+  await linkFamily(excluded);
+  await linkFamily(firstRefusal);
+  const requestFor = (responder: string, review = false) =>
+    issueConsent(business, company, owner, {
+      ...target,
+      subject: dependent,
+      role: "parent",
+      birth: new Date().getFullYear() - 10 + "-02-01",
+      channel: "qr",
+      responder,
+      review,
+    });
+  const initial = (await requestFor(excluded))?.token;
+  if (!initial) throw Error("missing family request");
+  expect(await answer(initial, "yes")).not.toBeNull();
+  const reviewByOther = (await requestFor(firstRefusal, true))?.token;
+  if (!reviewByOther) throw Error("missing review");
+  await hold(excluded);
+  expect(await directStatus(dependent)).toBe("none");
+  expect(await declare(dependent)).toBe(false);
+  expect(await requestFor(firstRefusal)).toBeNull();
+  await releaseHold(excluded);
+  expect(await status(dependent)).toBe("yes");
+  expect(await read(reviewByOther)).not.toBeNull();
+  const [familyProof] = await receipts(dependent);
+  await closeLink(familyProof.proof, true);
+  const pendingToken = (await requestFor(firstRefusal))?.token;
+  if (!pendingToken) throw Error("missing second family request");
+  await hold(excluded);
+  expect(await read(pendingToken)).toBeNull();
+  expect(await answer(pendingToken, "no")).toBeNull();
+  await releaseHold(excluded);
+  expect(await read(pendingToken)).not.toBeNull();
+  expect(await declare(dependent)).toBe(eligible.sha256);
+  const dependentContext = { ...display, targetId: dependent };
+  const dependentToken = await needToken(dependentContext);
+  const dependentFlag = () =>
+    internalDeclaration(business, dependentContext, dependentToken, "suggestions");
+  expect(await dependentFlag()).toBe(true);
+  await hold(excluded);
+  expect(await dependentFlag()).toBeNull();
+  await releaseHold(excluded);
+  expect(await dependentFlag()).toBe(true);
   await closeImportSession(business, company, owner, history, "completed");
   const later = await openImportSession(business, company, owner, {
     source: "later",
@@ -8079,6 +8140,7 @@ it("records one consent answer and rejects stale links and declarations as evide
   const model = await historical([legacy, shared]);
   const joint = await historical([shared, withdrawn]);
   const solo = await historical([shared]);
+  const combined = await historical([absorbed, shared]);
   await closeImportSession(business, company, owner, files, "completed");
   const view = (subject: string, id: string) =>
     openPrivateModelAsset(business, company, owner, subject, id, "obj");
@@ -8089,6 +8151,17 @@ it("records one consent answer and rejects stale links and declarations as evide
         [company],
       )
     ).rowCount;
+  const assistant = await asViewer(
+    business,
+    company,
+    owner,
+    async (c) =>
+      (await c.query("select weft.record_ai($1,'view',null) projection", [legacy])).rows[0]
+        .projection,
+  );
+  expect(assistant).toMatchObject({ enabled: true, texts: [] });
+  expect(JSON.stringify(assistant)).not.toContain("historical.obj");
+  expect(() => selectedContext(assistant.texts, [model], assistant.kind)).toThrow("stale_text");
   expect(await reads()).toBe(0);
   expect(await view(legacy, model)).toBeDefined();
   expect((await options(legacy))?.originals).toEqual([{ id: model, name: "historical.obj" }]);
@@ -8131,6 +8204,9 @@ it("records one consent answer and rejects stale links and declarations as evide
     expect(await issueAssetLink(business, company, owner, model)).toBeUndefined();
   };
   await hold(legacy);
+  expect(
+    await internalDeclaration(business, display, await needToken(display), "suggestions"),
+  ).toBeNull();
   expect(await status(legacy)).toBeNull();
   expect(await options(legacy)).toBeUndefined();
   await blocked();
@@ -8194,12 +8270,12 @@ it("records one consent answer and rejects stale links and declarations as evide
   const proved = await view(shared, solo);
   expect(proved?.model.triangleCount).toBe(1);
 
-  const outside = async (id: string, proof: boolean) => {
+  const outside = async (id: string, proof: boolean, withdrawn = false) => {
     const state = randomUUID(),
       ref = randomUUID();
     await admin.query(
       "insert into weft.plugin_company_records(company_id,id,plugin,resource,record_key,label,value) values($1,$2,$3,'courses.state',$2::uuid::text,'Example',$4)",
-      [company, state, plugin, { use: "suggestions", ref, withdrawn: false }],
+      [company, state, plugin, { use: "suggestions", ref, withdrawn }],
     );
     const link = async (record: string) =>
       admin.query(
@@ -8216,6 +8292,13 @@ it("records one consent answer and rejects stale links and declarations as evide
     }
     return state;
   };
+  // An incomplete pair arriving after a first refusal never changes its meaning.
+  const late = await outside(firstRefusal, true, true);
+  expect(await status(firstRefusal)).toBe("no");
+  await admin.query("update weft.plugin_company_records set value=value-'withdrawn' where id=$1", [
+    late,
+  ]);
+  expect(await status(firstRefusal)).toBe("no");
   const manual = await createContact(business, company, owner, {
     kind: "person",
     siteId,
@@ -8309,6 +8392,38 @@ it("records one consent answer and rejects stale links and declarations as evide
   expect((await options(legacy))?.status).toBe("yes");
   await answer(await token(true, "link", legacy), "no");
   expect(await status(legacy)).toBe("revoked");
+
+  const survivor = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Survivor",
+    siteId,
+  });
+  const oldLink = (await issueAssetLink(business, company, owner, combined))?.split("#")[1];
+  if (!oldLink) throw Error("missing joint link");
+  const inaccessible = async () => {
+    for (const id of [absorbed, shared, survivor]) {
+      expect(await listContactPrivateAssets(business, company, owner, id)).not.toContainEqual(
+        expect.objectContaining({ id: combined }),
+      );
+      expect(await view(id, combined)).toBeUndefined();
+    }
+    expect(await openAssetDownload(business, company, owner, combined, oldLink)).toBeUndefined();
+    expect(await issueAssetLink(business, company, owner, combined)).toBeUndefined();
+  };
+  expect(await view(shared, combined)).toBeDefined();
+  await admin.query(
+    "update weft.record_subjects set ended_at=now() where record_id=$1 and subject_id=$2 and kind='asset'",
+    [combined, absorbed],
+  );
+  await inaccessible();
+  await admin.query(
+    "update weft.record_subjects set ended_at=null where record_id=$1 and subject_id=$2 and kind='asset'",
+    [combined, absorbed],
+  );
+  expect(await view(shared, combined)).toBeDefined();
+  await mergeContacts(business, company, owner, survivor, absorbed);
+  expect(await status(survivor)).toBe("none");
+  await inaccessible();
 
   const disappearing = await createContact(business, company, owner, {
     kind: "person",
