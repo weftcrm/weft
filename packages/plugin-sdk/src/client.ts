@@ -72,6 +72,7 @@ export interface PluginClient {
   }): Promise<unknown>;
   /** Only the current contact in an internal web display. Never evidence. */
   hasInternalDeclaration(purpose: string): Promise<boolean>;
+  consentStatus(purpose: string): Promise<"yes" | "declared" | "no" | "revoked" | "renew" | "none">;
   connectorStatus(effect: string): Promise<unknown>;
   callAction(ref: string, input: Readonly<Record<string, unknown>>): Promise<unknown>;
 }
@@ -178,6 +179,19 @@ export function createPluginClient(
     },
     callConnector(input) {
       return send("connectors.call", { ...input });
+    },
+    async consentStatus(purpose) {
+      const result = await send("consent.status", { purpose });
+      if (
+        result === "yes" ||
+        result === "declared" ||
+        result === "no" ||
+        result === "revoked" ||
+        result === "renew" ||
+        result === "none"
+      )
+        return result;
+      throw new PluginRpcError("protocol", "Invalid consent status.");
     },
     async hasInternalDeclaration(purpose) {
       return (await send("consent.declared", { purpose })) === true;

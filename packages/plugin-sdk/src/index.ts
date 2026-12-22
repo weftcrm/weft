@@ -25,6 +25,7 @@ export {
   type WriteRecordOptions,
 } from "./client.ts";
 export {
+  isDisplayRead,
   PluginRpcError,
   RPC_METHODS,
   type RpcFailure,

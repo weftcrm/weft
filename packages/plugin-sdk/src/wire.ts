@@ -224,6 +224,7 @@ export function checkedRequest(input: unknown): RpcRequest {
       }
       if (Object.hasOwn(params, "cursor") && !isRecordKey(params.cursor)) protocol();
       break;
+    case "consent.status":
     case "consent.declared":
       exactKeys(params, ["purpose"]);
       if (typeof params.purpose !== "string" || !/^[a-z][a-z0-9_.-]{0,63}$/.test(params.purpose))

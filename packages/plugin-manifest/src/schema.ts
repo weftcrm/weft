@@ -202,6 +202,7 @@ export const MANIFEST_SCHEMA = freezeTree({
               declared: consentCopy,
               guardian: consentCopy,
               internalDeclaration: { type: "boolean" },
+              eraseOnDecline: { type: "boolean" },
               illustration: {
                 type: "object",
                 additionalProperties: false,

@@ -10,7 +10,7 @@ import {
   dispatchResponse,
 } from "../../src/connectors/responses.ts";
 import { vaultKeys } from "../../src/connectors/vault.ts";
-import { internalDeclaration } from "../../src/plugin-context.ts";
+import { internalDeclaration, liveConsent } from "../../src/plugin-context.ts";
 
 vi.mock("node:dns/promises", () => ({ resolve4: vi.fn() }));
 vi.mock("node:https", () => ({ request: vi.fn() }));
@@ -2683,6 +2683,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0111_knowledge.sql",
     "packages/core/migrations/0112_whatsapp.sql",
     "packages/core/migrations/0113_record_assistant.sql",
+    "packages/core/migrations/0114_internal_history.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -7304,6 +7305,23 @@ it("records one consent answer and rejects stale links and declarations as evide
   await expect(changeCard("incomplete", { soleParent: undefined })).rejects.toThrow(
     "invalid consent request",
   );
+  for (const invalid of [
+    { eraseOnDecline: true },
+    {
+      declared: {
+        ...copy.declared,
+        decline: "Se scegli No li cancelliamo e puoi comprare lo stesso.",
+      },
+    },
+    { self: { ...copy.self, question: "{givenName}?" } },
+    { parent: { ...copy.parent, question: "{givenName} {givenName}?" } },
+    { guardian: { ...copy.guardian, detail: "{givenName}" } },
+  ]) {
+    const bad = structuredClone(card);
+    Object.assign(bad.data.consentRequests.suggestions, invalid);
+    expect(checkManifestJson(JSON.stringify(bad)).ok).toBe(false);
+    await expect(changeCard("unsafe", invalid)).rejects.toThrow(/erasure|givenName/);
+  }
   const replaced = await token();
   await changeCard("2", { self: { ...copy.self, question: "Different?" } });
   expect(await read(replaced)).toBeNull();
@@ -7412,7 +7430,8 @@ it("records one consent answer and rejects stale links and declarations as evide
   const answers = await race;
   expect(answers.filter(Boolean)).toHaveLength(1);
   expect(await read(current)).toBeNull();
-  expect(answers.find(Boolean)).toEqual({ tablet: true, confirmation: copy.self.yes });
+  const choiceDate = expect.stringMatching(/^\d{4}-\d{2}-\d{2}$/);
+  expect(answers.find(Boolean)).toEqual({ tablet: true, confirmation: copy.self.yes, choiceDate });
   expect(await stored()).toBeUndefined();
   const personal = await token(true);
   const deadline = (await stored()).expires_at;
@@ -7448,7 +7467,7 @@ it("records one consent answer and rejects stale links and declarations as evide
       ])
     ).rows[0].valid;
   expect(await valid(row)).toBe(true);
-  expect(await answer(review, "no")).toEqual({ confirmation: copy.self.no });
+  expect(await answer(review, "no")).toEqual({ confirmation: copy.self.no, choiceDate });
   expect(await valid(row)).toBe(false);
   expect((await receipts())[0].service_confirmation).toBe("cancelled");
   expect((await options())?.status).toBe("no");
@@ -7632,6 +7651,17 @@ it("records one consent answer and rejects stale links and declarations as evide
   ]);
   expect(await answer(parent, "yes")).toBeNull();
   await setGiven("Maria Chiara");
+  const named = { question: "Le preferenze di {givenName}?" };
+  await changeCard("named", {
+    parent: { ...copy.parent, ...named },
+    soleParent: { ...copy.soleParent, ...named },
+    guardian: { ...copy.guardian, ...named },
+  });
+  for (const role of ["soleParent", "guardian", "parent"] as const) {
+    const ticket = (await minor(role))?.token ?? "";
+    expect((await read(ticket))?.text.question).toBe("Le preferenze di Maria Chiara?");
+  }
+  expect(await minor("parent", owner, false, "message")).toBeNull();
   const parentTicket = (await minor())?.token ?? "";
   const parentReview = (await answer(parentTicket, "yes"))?.review ?? "";
   expect(await issue(true, "link", child)).toBeNull();
@@ -7640,8 +7670,9 @@ it("records one consent answer and rejects stale links and declarations as evide
   const [minorProof] = await receipts(child);
   expect(await valid(minorProof, child)).toBe(true);
   expect(JSON.parse(minorProof.body.toString()).text.question).toBe(
-    "Maria Chiara · " + copy.parent.question,
+    "Le preferenze di Maria Chiara?",
   );
+  await changeCard("1", {});
   await assign(subject, sales.id);
   expect(await consentFile(business, company, sales, minorProof.id)).toEqual(minorProof.body);
   expect(await valid(minorProof, subject)).toBe(false);
@@ -7715,6 +7746,23 @@ it("records one consent answer and rejects stale links and declarations as evide
   });
   const legacy = imported.targetId;
   if (!legacy) throw Error("missing imported person");
+  const another = async (key: string) => {
+    const person = await importContact(business, company, owner, history, {
+      sourceKey: key,
+      sourceTable: "contacts",
+      kind: "person",
+      name: "Imported " + key,
+      siteId,
+      createdById: owner.id,
+      assigneeId: owner.id,
+    });
+    if (!person.targetId) throw Error("missing subject");
+
+    return person.targetId;
+  };
+  const agreed = await another("2");
+  const withdrawn = await another("3");
+  const shared = await another("shared");
   const declare = (id: string, actor = owner) =>
     declareHistoricalConsent(
       business,
@@ -7733,6 +7781,30 @@ it("records one consent answer and rejects stale links and declarations as evide
   await assign(legacy, owner.id);
   const before = await token(false, "link", legacy);
   expect(await declare(legacy)).toBe(true);
+  expect(await declare(await another("late"))).toBe(false);
+  const roster = [legacy, agreed, withdrawn, shared].sort();
+  expect(
+    (
+      await admin.query(
+        "select consent_subjects,consent_digest from weft.import_sessions where id=$1",
+        [history.sessionId],
+      )
+    ).rows,
+  ).toEqual([
+    {
+      consent_subjects: roster,
+      consent_digest: createHash("sha256").update(roster.join(",")).digest(),
+    },
+  ]);
+  expect(
+    await declareHistoricalConsent(
+      business,
+      company,
+      owner,
+      { ...target, subject: agreed },
+      "History",
+    ),
+  ).toBe(false);
   expect(await read(before)).toBeNull();
   await changeCard("4", { internalDeclaration: false });
   expect((await options(legacy))?.status).toBe("none");
@@ -7750,6 +7822,7 @@ it("records one consent answer and rejects stale links and declarations as evide
   const flag = (target = display, purpose = "suggestions") =>
     internalDeclaration(business, target, contextToken, purpose);
   expect(await flag()).toBe(true);
+  expect(await liveConsent(business, display, contextToken, "suggestions")).toBe("declared");
   const caller = { ...display, pluginId: "com.example.courses-caller" };
   expect(
     await installPlugin(business, company, owner, JSON.stringify({ ...card, id: caller.pluginId })),
@@ -7778,8 +7851,153 @@ it("records one consent answer and rejects stale links and declarations as evide
       )
     ).rowCount,
   ).toBe(1);
+  // Inventory the live SQL entry points. A new caller needs an explicit review.
+  const surfaces =
+    await admin.query(`select proname from pg_proc where pronamespace='weft'::regnamespace
+    and prosrc ~ 'weft[.](internal_asset|history_status|asset_authorized|asset_view_chunk|contact_private_assets|asset_download|asset_chunk|consent_live)[(]'
+    order by proname`);
+  expect(surfaces.rows.map((row) => row.proname)).toEqual([
+    "asset_authorized",
+    "asset_chunk",
+    "asset_download",
+    "asset_link",
+    "asset_view_chunk",
+    "consent_options",
+    "contact_private_assets",
+    "import_original",
+    "internal_asset",
+  ]);
+  expect(await liveConsent(business, display, delegated, "suggestions")).toBeNull();
+  expect(
+    await liveConsent(business, { ...display, targetId: subject }, contextToken, "suggestions"),
+  ).toBeNull();
+  expect(
+    await liveConsent(
+      business,
+      { ...display, actor: { ...owner, credential: { kind: "assistant", token: contextToken } } },
+      contextToken,
+      "suggestions",
+    ),
+  ).toBeNull();
+  const status = async (targetId: string) => {
+    const context = { ...display, targetId };
+    return liveConsent(business, context, await needToken(context), "suggestions");
+  };
+  expect(await status(agreed)).toBe("none");
+  expect(await status(child)).toBe("renew");
+  expect(await declare(agreed)).toBe(true);
+  expect(await declare(withdrawn)).toBe(true);
+  expect(await declare(shared)).toBe(true);
+  await closeImportSession(business, company, owner, history, "completed");
+  const later = await openImportSession(business, company, owner, {
+    source: "later",
+    adapterKind: "contacts",
+    batchKey: "batch",
+  });
+  const added = await importContact(business, company, owner, later, {
+    sourceKey: "4",
+    sourceTable: "contacts",
+    kind: "person",
+    name: "Later",
+    siteId,
+    createdById: owner.id,
+    assigneeId: owner.id,
+  });
+  if (!added.targetId) throw Error("missing subject");
+  expect(
+    await declareHistoricalConsent(
+      business,
+      company,
+      owner,
+      { ...target, subject: added.targetId },
+      "History",
+      later,
+    ),
+  ).toBe(false);
+  await closeImportSession(business, company, owner, later, "completed");
+  const files = await openImportSession(business, company, owner, {
+    source: "models",
+    adapterKind: "private_assets",
+    batchKey: "batch",
+  });
+  const bytes = Buffer.from("v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3\n" + "# padding\n".repeat(7000));
+  const historical = async (subjects: string[], purpose = "suggestions") => {
+    const result = await importAsset(business, company, owner, files, {
+      sourceTable: "models",
+      sourceKey: randomUUID(),
+      authorId: owner.id,
+      createdAt: "2026-12-20T10:00:00Z",
+      subjects,
+      purpose: "consent",
+      displayName: "historical.obj",
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      bytes,
+      consent: { purpose, historyPlugin: plugin },
+    });
+    if (result.outcome !== "applied") throw Error("missing model");
+    return result.targetId;
+  };
+  await expect(historical([legacy, added.targetId])).rejects.toThrow();
+  await expect(historical([legacy], "other")).rejects.toThrow();
+  const model = await historical([legacy, shared]);
+  const joint = await historical([shared, withdrawn]);
+  const solo = await historical([shared]);
+  await closeImportSession(business, company, owner, files, "completed");
+  const view = (subject: string, id: string) =>
+    openPrivateModelAsset(business, company, owner, subject, id, "obj");
+  expect(await view(legacy, model)).toBeDefined();
+  expect((await options(legacy))?.originals).toEqual([{ id: model, name: "historical.obj" }]);
+  // External consumers must still see neither an authorized original nor a proof.
+  await admin.query("begin");
+  try {
+    await admin.query("select weft.prove_session($1)", [owner.credential.session]);
+    expect(
+      (
+        await admin.query(
+          "select weft.asset_visible(id) visible, bindings from weft.private_assets where id=$1",
+          [model],
+        )
+      ).rows,
+    ).toEqual([{ visible: false, bindings: {} }]);
+  } finally {
+    await admin.query("rollback");
+  }
+  await setPersonSites(business, company, owner, owner.id, [second]);
+  expect(await view(legacy, model)).toBeUndefined();
+  await setPersonSites(business, company, owner, owner.id, [siteId, second]);
+  await changeCard("4", { internalDeclaration: false });
+  expect(await view(legacy, model)).toBeUndefined();
+  await changeCard("1", {});
+  await assign(shared, sales.id);
+  expect(await view(legacy, model)).toBeUndefined();
+  await assign(shared, owner.id);
+  expect(await listContactPrivateAssets(business, company, sales, legacy)).toEqual([]);
+  expect(await listContactPrivateAssets(business, company, owner, legacy)).toMatchObject([
+    { id: model },
+  ]);
+  expect(
+    (
+      await admin.query(
+        "select from weft.audit_facts where target_id=$1 and action_id='core.asset.declared_read'",
+        [legacy],
+      )
+    ).rowCount,
+  ).toBeGreaterThan(0);
+  const key = (await issueAssetLink(business, company, owner, model))?.split("#")[1];
+  if (!key) throw Error("missing link");
+  const download = () => openAssetDownload(business, company, owner, model, key);
+  await assign(legacy, sales.id);
+  await assign(shared, sales.id);
+  expect(await listContactPrivateAssets(business, company, sales, legacy)).toMatchObject([
+    { id: model },
+  ]);
+  expect(await openAssetDownload(business, company, sales, model, key)).toBeUndefined();
+  await assign(legacy, owner.id);
+  await assign(shared, owner.id);
+  const reader = (await download())?.body.getReader();
+  expect((await reader?.read())?.value?.length).toBe(65536);
   await answer(await token(false, "link", legacy), "no");
-  expect(await declare(legacy)).toBe(false);
+  await expect(declare(legacy)).rejects.toThrow("import_session_closed");
   expect((await options(legacy))?.status).toBe("no");
   const ended = async (id: string) =>
     (
@@ -7789,25 +8007,25 @@ it("records one consent answer and rejects stale links and declarations as evide
       )
     ).rows[0]?.ended_by;
   expect(await ended(legacy)).toBe("no");
-  expect(await flag()).toBe(false);
-  const another = async (key: string) => {
-    const person = await importContact(business, company, owner, history, {
-      sourceKey: key,
-      sourceTable: "contacts",
-      kind: "person",
-      name: "Imported " + key,
-      siteId,
-      createdById: owner.id,
-      assigneeId: owner.id,
-    });
-    if (!person.targetId) throw Error("missing subject");
-    expect(await declare(person.targetId)).toBe(true);
-    return person.targetId;
-  };
-  const agreed = await another("2");
+  expect(
+    await internalDeclaration(business, display, await needToken(display), "suggestions"),
+  ).toBe(false);
+  expect(await status(legacy)).toBe("no");
+  await expect(reader?.read()).rejects.toThrow();
+  expect(await download()).toBeUndefined();
+  expect(await view(shared, model)).toBeUndefined();
   await answer(await token(false, "link", agreed), "yes");
   expect(await ended(agreed)).toBe("yes");
-  const withdrawn = await another("3");
+  await answer(await token(false, "link", shared), "yes");
+  expect(await ended(shared)).toBe("yes");
+  expect(await status(shared)).toBe("yes");
+  expect(await view(shared, joint)).toBeDefined();
+  await changeCard("4", { internalDeclaration: false });
+  expect(await view(shared, solo)).toBeUndefined();
+  await changeCard("1", {});
+  const proved = await view(shared, solo);
+  expect(proved?.model.triangleCount).toBe(1);
+
   const outside = async (id: string, proof: boolean) => {
     const state = randomUUID(),
       ref = randomUUID();
@@ -7836,6 +8054,8 @@ it("records one consent answer and rejects stale links and declarations as evide
     [external],
   );
   expect(await ended(withdrawn)).toBe("revoked");
+  expect(await status(withdrawn)).toBe("revoked");
+  expect(await view(shared, joint)).toBeUndefined();
   await admin.query("delete from weft.plugin_company_records where id=$1", [external]);
   expect((await options(withdrawn))?.status).toBe("none");
   // Subject exports carry exact self evidence, never another person's receipt or a bearer.
@@ -7888,7 +8108,7 @@ it("records one consent answer and rejects stale links and declarations as evide
   ).toEqual([{ reason: "—", ended_by: "yes" }]);
   await outside(legacy, true);
   expect((await options(legacy))?.status).toBe("yes");
-  await closeImportSession(business, company, owner, history, "completed");
+
   const disappearing = await createContact(business, company, owner, {
     kind: "person",
     name: "Other",

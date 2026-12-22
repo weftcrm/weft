@@ -1164,3 +1164,11 @@ The host requires agreement between extension, MIME type and file signature or p
 **2026-12-22.** The [callback](../apps/web/app/api/calendar/callback/route.ts) requires a signed-in person and a consent cookie. The [core](../packages/core/src/calendar.ts) checks the person-bound ticket, state and expiry before exchanging the code. It seals the refresh token for that person and calendar account. The [plugin](../plugins/google-calendar/src/sync.ts) tracks linked appointments separately from private events. [Migration 0106](../packages/core/migrations/0106_google_calendar.sql) clears the credential, cursor and private events on disconnect but retains the links.
 
 **Reason:** Consent is personal. Keeping links separate lets the same account reconnect without creating duplicate appointments.
+
+## Historical declarations stay inside the web viewer
+
+**2026-12-22.** [Migration 0114](../packages/core/migrations/0114_internal_history.sql) seals one roster per company on the first successful declaration in the owner’s contacts session. The private asset importer stores the installation and purpose separately from proof bindings. The core viewer resolves each subject at read time and records declared reads without filenames. A new proof takes effect on the existing original.
+
+**Reason:** The same strict evidence functions protect AI transfers, connector responses, messages and exports. The internal exception belongs only to discovery, core viewing and authenticated downloads. Plugin code can request a [status for display](../packages/plugin-sdk/src/client.ts) without receiving the original or the receipt text. The database test inventories callers of the internal functions and interrupts an active download after a refusal.
+
+Consent questions may place `{givenName}` once in parent, sole-parent or guardian wording. The server verifies the name again before storing the rendered question and returns the company date for the confirmation. The manifest rejects `eraseOnDecline: true` until purpose-specific erasure is available. Refusal closes the declaration and blocks further reads.
