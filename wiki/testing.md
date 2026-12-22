@@ -501,6 +501,13 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - [Plugin tests](../packages/core/test/db/plugins.db.test.ts) recheck private links, originals, chunks, both visibility modes and number access after site removal. [Write tests](../packages/core/test/db/plugin-writes.db.test.ts) invalidate pending confirmation and [MCP reads](../packages/mcp/test/reads.db.test.ts) hide files.
 - The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [barrier tests](../packages/core/test/plugin-barrier.test.ts), [private runner tests](../packages/core/test/plugin-private-runner.test.ts) and [browser release fixture](../apps/web/test/browser/release-root.ts) include `0097_subject_sites.sql`.
 
+## Metered AI (0098_ai_budget)
+
+- [Routing tests](../packages/core/test/ai.test.ts) cover the EU default, provider-specific US acknowledgement, refusal of US health transfers, reservation before dispatch and no retry after an uncertain result.
+- On PostgreSQL 18 and 19, [budget tests](../packages/core/test/db/ai.db.test.ts) cover owner access, stale settings, competing reservations, one settlement after disabling AI, the US consent record, the six-hour check and owner-only bell alerts by month and limit. [Migration](../packages/core/test/db/migrations.db.test.ts), [grant](../packages/core/test/db/relations.db.test.ts) and [security](../packages/core/test/db/security.db.test.ts) tests check migration order, function access and forced row-level security.
+- [Notification tests](../apps/web/test/notifications.test.tsx) check the AI settings link and mark-as-read action in English and Italian. [Acceptance tests](../apps/web/test/db/acceptance.db.test.tsx) restrict the link and page to owners. The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) enables metering, checks synthetic spend and accessibility at phone width, then disables metering without a provider.
+- The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0098_ai_budget.sql`.
+
 ## Not covered here
 
 ChatGPT, Grok and Claude are not part of this file's automated commands. Claude is not verified. Device results belong in [push-acceptance.md](./push-acceptance.md) and stay blank until a phone is tested.

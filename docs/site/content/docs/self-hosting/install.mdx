@@ -210,6 +210,8 @@ For push, generate a VAPID pair once at installation. Give `WEFT_VAPID_PUBLIC_KE
 
 When sending fails before Weft started to hand over the message itself, the mail is marked as not sent. When the answer is lost after Weft started to hand over the message, Weft cannot know whether the server accepted it: it marks that mail as unknown and never sends it again. The mail may or may not have arrived.
 
+Both `work` and `retain` check the monthly [AI credit limit](/docs/team/ai-credits) when metered AI is enabled. They share a six-hour interval. Saving AI settings makes the next check due immediately. The check alerts active owners in the bell without sending email.
+
 ### Automation rules
 
 Each worker pass checks one due rule, oldest deadline first. With the default one-second
@@ -268,6 +270,8 @@ as `core.plugin.data.created` against the plugin, with the rule, contact and res
 person in the audit details. It does not appear in the contact history.
 
 ### Retention
+
+`retain` also runs the [AI credit check](#the-work-command) even when `work` is stopped.
 
 `retain` deletes stored files whose retention window has ended, and removes notifications read more than 30 days ago or made more than 90 days ago, 100 at a time, so notifications expire on an install with mail off too. An upload that is not published yet is published when its saved bytes are present and match the recorded size, and the contact has fewer than 10 published files. If the contact already has 10, that upload is abandoned even when the bytes match. One that has waited an hour without those bytes is abandoned. It does not send mail and does not run the job queue. Run it next to the app, from `packages/core`:
 
