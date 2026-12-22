@@ -46,7 +46,7 @@ jobs:
           docker compose exec -T gateway cat registry.json > "$EXECUTOR_DIR/registry.json"
           (cd "$EXECUTOR_DIR" && sudo env EXECUTOR_DIR="$EXECUTOR_DIR" EXECUTOR_ORIGIN="$EXECUTOR_ORIGIN" \
             COMPOSE_FILE="$COMPOSE_FILE" python3 -B "$GITHUB_WORKSPACE/deploy/personal-ai/check.py")
-          if docker compose logs | grep -Eq 'ABCD-EFGH|synthetic'; then exit 1; fi
+          if docker compose logs | grep -Eq 'ABCD-EFGH|synthetic|private reply'; then exit 1; fi
           docker compose down -v
       - name: Check pinned official status commands offline in empty homes
         run: |

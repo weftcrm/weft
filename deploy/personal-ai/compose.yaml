@@ -59,6 +59,25 @@ services:
     pids_limit: 64
     command: [runner.py, Grok]
 
+  # Each replica owns its PID namespace, scratch space and one question.
+  claude-ask:
+    <<: *runner
+    scale: ${QUESTION_SLOTS:-2}
+    command: [runner.py, Claude, ask]
+  gemini-ask:
+    <<: *runner
+    scale: ${QUESTION_SLOTS:-2}
+    command: [runner.py, Gemini, ask]
+  openai-ask:
+    <<: *runner
+    scale: ${QUESTION_SLOTS:-2}
+    command: [runner.py, OpenAI, ask]
+  grok-ask:
+    <<: *runner
+    pids_limit: 64
+    scale: ${QUESTION_SLOTS:-2}
+    command: [runner.py, Grok, ask]
+
   # Independent PID namespaces and tmpfs mounts for human-paced sign-in.
   claude-login-1:
     <<: *runner

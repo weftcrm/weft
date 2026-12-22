@@ -45,7 +45,8 @@ def threads_only():
 
 
 def confine(binary):
-    if os.getuid() not in (65534, *range(61001, 61009)) or libc.prctl(39, 0, 0, 0, 0) != 1:  # PR_GET_NO_NEW_PRIVS
+    allowed = (65534, *range(61001, 61009), *range(62001, 62033))
+    if os.getuid() not in allowed or libc.prctl(39, 0, 0, 0, 0) != 1:  # PR_GET_NO_NEW_PRIVS
         raise RuntimeError("invalid identity")
     if binary == "/programs/grok":
         threads_only()

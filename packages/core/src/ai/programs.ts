@@ -5,11 +5,14 @@
  * Requests name a provider only. Never accept executable paths or arguments over HTTP. */
 export const personalPrograms = {
   Claude: {
+    questions: true,
     remoteConnect: ["auth", "login"],
     ask: [
       "-p",
       "--tools",
       "",
+      "--disallowedTools",
+      "mcp__*",
       "--strict-mcp-config",
       "--disable-slash-commands",
       "--no-session-persistence",
@@ -26,6 +29,7 @@ export const personalPrograms = {
     disconnect: ["auth", "logout"],
   },
   Gemini: {
+    questions: false,
     remoteConnect: ["login", "--no-browser"],
     ask: ["-p", "--disable-slash-commands", "--sandbox"],
     toolsDisabled: false,
@@ -38,11 +42,13 @@ export const personalPrograms = {
     disconnect: ["logout"],
   },
   OpenAI: {
+    questions: true,
     remoteConnect: ["login", "--device-auth"],
     ask: [
       "exec",
       "--sandbox",
       "read-only",
+      "--ephemeral",
       "--skip-git-repo-check",
       "--ignore-user-config",
       "-c",
@@ -59,6 +65,7 @@ export const personalPrograms = {
     disconnect: ["logout"],
   },
   Grok: {
+    questions: true,
     remoteConnect: ["login", "--device-auth"],
     ask: [
       "-p",
