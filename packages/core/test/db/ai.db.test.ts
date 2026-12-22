@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import * as adapter from "@weft/plugin-orbio";
 import { expect, it, vi } from "vitest";
 import { aiBudget, aiSettings, checkAiBudget, configureAi } from "../../src/ai/budget.ts";
+import { healthPrompt } from "../../src/ai/health.ts";
 import {
   askPersonalHealth,
   cleanupPersonalAccounts,
@@ -620,12 +621,17 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
           consentEvidence: {
             proof,
             state,
-            purposes: ["health", "surplus", "orbio"],
+            purposes: ["health", "surplus", "orbio", "openai", "mistral"],
             healthPurposes: ["health"],
             fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn" },
             ai: {
               health: "health",
-              providers: { surplus: "surplus", orbio: "orbio" },
+              providers: {
+                surplus: "surplus",
+                orbio: "orbio",
+                openai: "openai",
+                mistral: "mistral",
+              },
               actions: {
                 describe: {
                   instruction: "Describe.",
@@ -706,6 +712,10 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         await person(12, installation, false, "orbio"),
       ];
       const input = { installation, action: "describe", people };
+      const eu = { ...input, people: [await person(13, installation, false, "openai")] };
+      await expect(healthPrompt(scope, "openai", eu)).resolves.toContain('"value":13');
+      await expect(healthPrompt(scope, "mistral", eu)).rejects.toThrow("ai_policy");
+      await expect(healthPrompt(scope, "openai", input)).rejects.toThrow("ai_policy");
       const send = async (data = input) =>
         requestOrbio(scope, { revision: await active(), health: true, input: data });
       const delivered: string[] = [];

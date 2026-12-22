@@ -87,3 +87,13 @@ The optional executor stores encrypted session profiles and forwards questions t
 - [Codex authentication](https://developers.openai.com/codex/auth/) supports signing in with ChatGPT. OpenAI instructs developers to use API keys for programmatic CLI workflows such as CI/CD and to keep Codex execution out of untrusted or public environments.
 
 The desktop adapters check installed executables. They can invoke the login and status commands for Claude Code, Antigravity CLI and Codex. Grok desktop sign-in awaits a parser for its status message. The desktop shell will provide trusted paths and private profiles. Use from the desktop app will arrive with that shell.
+
+## Direct billing with an API key
+
+In **Your API key**, the owner opens **Provider and region**. Select one destination for the company and save its key in the vault. Open **Load models and manage access**, choose a model, set an output limit of 1–8192 tokens and select at least one role. Include the owner role if owners should use it. **Test with fixed text and activate** sends “Reply with OK.” This can incur a charge. Saving changes suspends the previous selection until the test succeeds. Remove the key to change provider or rotate it. Removal cannot recall a request already sent.
+
+The last completed call shows input and output tokens and, when reported by xAI, USD. A missing result can still cost money. Check the supplier invoice for totals. Weft credits do not apply. The model list comes from the chosen endpoint. Some models may reject text, regional processing or the selected cap. There is no automatic retry or alternative provider.
+
+OpenAI and Mistral default to European endpoints. Check the project’s regional eligibility and contract first. US and global destinations require explicit acceptance when storing the key. Google’s Gemini Developer API uses a global endpoint and may process data outside the US too. Only European OpenAI and Mistral settings offer structured health processing. This starts disabled and requires a compatible installed schema and separate current evidence for health and that provider for each person. Never put health data into ordinary questions.
+
+This page configures access and tests the connection. Applications must integrate the server question or structured health API separately. Tests use synthetic services. Verify billing, regional processing, model access and key restrictions with the supplier before production.

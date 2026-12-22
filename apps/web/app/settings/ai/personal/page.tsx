@@ -160,6 +160,7 @@ export default async function PersonalPage({
       <section className="room__section">
         <h2 className="room__heading">{t("personal.key")}</h2>
         <p className="room__text">{t("personal.keyInfo")}</p>
+        {owner && <a href="/settings/ai#direct">{t("direct.destination")}</a>}
         {hasConnectors && <a href="/settings#settings-connectors">{t("vault.title")}</a>}
       </section>
       <section className="room__section">

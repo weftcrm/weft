@@ -26,7 +26,7 @@ Before enabling customer requests, make `weft.sms_customer_start` and `weft.sms_
 
 ## Company knowledge
 
-Stop old processes before applying [0111](../packages/core/migrations/0111_knowledge.sql), then refresh the Linux barrier report. [Company knowledge](../docs/site/content/docs/team/knowledge.mdx) explains the separate visitor and staff searches, PDF reader and revision contract. Run the core knowledge unit and database tests and the owner browser suite. Check that removing a source retires its citation with AI off. The bilingual shop fixture requires at least 90% top-three accuracy separately for Italian and English. The sealed browser suite needs poppler-utils and util-linux to exercise PDF correction and explicit publication. The install workflow runs `packages/core/test/knowledge-pdf-linux.ts` in the built image with networking disabled.
+Stop old processes before applying [0111](../packages/core/migrations/0112_direct_ai.sql), then refresh the Linux barrier report. [Company knowledge](../docs/site/content/docs/team/knowledge.mdx) explains the separate visitor and staff searches, PDF reader and revision contract. Run the core knowledge unit and database tests and the owner browser suite. Check that removing a source retires its citation with AI off. The bilingual shop fixture requires at least 90% top-three accuracy separately for Italian and English. The sealed browser suite needs poppler-utils and util-linux to exercise PDF correction and explicit publication. The install workflow runs `packages/core/test/knowledge-pdf-linux.ts` in the built image with networking disabled.
 
 ## One-touch consent (#181)
 

@@ -19,7 +19,7 @@ export type HealthInput = {
 // validated measurements/categories cross the network boundary.
 export async function healthPrompt(
   scope: VaultScope,
-  destination: "surplus" | "orbio",
+  destination: "surplus" | "orbio" | "openai" | "mistral",
   input: HealthInput,
 ) {
   if (

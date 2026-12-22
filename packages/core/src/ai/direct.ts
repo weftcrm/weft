@@ -1,0 +1,248 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { randomUUID } from "node:crypto";
+import { type VaultScope, vaultKeys } from "../connectors/vault.ts";
+import { asViewer } from "../contacts.ts";
+import { open, seal } from "../two-factor.ts";
+import { type DirectId, directProviders, generate, modelsFor } from "./direct-http.ts";
+import { type HealthInput, healthPrompt } from "./health.ts";
+import { type AiQuestion, askQuestion, questionPrompt } from "./question.ts";
+import { routeAi } from "./router.ts";
+
+export type { DirectId };
+export const directDestinations = Object.keys(directProviders) as DirectId[];
+type Usage = { input: number; output: number; ticks: number | null };
+type Settings = {
+  revision: string;
+  id: DirectId;
+  acknowledged: boolean;
+  active: boolean;
+  model: string;
+  limit: number;
+  roles: string[];
+  health: boolean;
+  usage: Usage | null;
+};
+function db<T>(
+  s: VaultScope,
+  op: string,
+  revision: string | null = null,
+  request: string | null = null,
+  data?: unknown,
+  secret?: Buffer,
+) {
+  return asViewer(
+    s.business,
+    s.companyId,
+    s.actor,
+    async (c) =>
+      (
+        await c.query("select weft.direct_ai($1,$2,$3,$4,$5) result", [
+          op,
+          revision,
+          request,
+          data,
+          secret,
+        ])
+      ).rows[0]?.result as T | null,
+  );
+}
+export const availableDirect = (s: VaultScope) =>
+  db<Pick<Settings, "revision" | "id" | "model" | "limit" | "health">>(s, "available");
+export const directSettings = (s: VaultScope) => db<Settings>(s, "read");
+export const removeDirect = (s: VaultScope, revision: string) => db<boolean>(s, "remove", revision);
+const binding = (s: VaultScope, v: Settings) =>
+  JSON.stringify([
+    "direct",
+    s.companyId,
+    v.id,
+    v.revision,
+    v.model,
+    v.limit,
+    v.roles,
+    v.health,
+    v.active,
+    v.acknowledged,
+  ]);
+async function save(s: VaultScope, expected: string | null, v: Settings, key: string) {
+  const plain = Buffer.from(key);
+  try {
+    return await db<boolean>(
+      s,
+      "save",
+      expected,
+      null,
+      v,
+      seal(vaultKeys().key, plain, binding(s, v)),
+    );
+  } finally {
+    plain.fill(0);
+  }
+}
+export async function connectDirect(
+  s: VaultScope,
+  revision: string | null,
+  id: DirectId,
+  key: string,
+  accepted: boolean,
+) {
+  if (
+    !Object.hasOwn(directProviders, id) ||
+    !/^[a-zA-Z0-9._~+/-]{8,4096}=*$/.test(key) ||
+    key.length > 4096 ||
+    (directProviders[id].region === "US" && accepted !== true)
+  )
+    return false;
+  return save(
+    s,
+    revision,
+    {
+      revision: randomUUID(),
+      id,
+      acknowledged: directProviders[id].region === "US" && accepted === true,
+      model: "",
+      limit: 512,
+      roles: [],
+      health: false,
+      active: false,
+      usage: null,
+    },
+    key,
+  );
+}
+async function credential(s: VaultScope, revision: string, op: "test" | "claim", request?: string) {
+  const row = await db<Settings & { cipher: string }>(s, op, revision, request);
+  if (!row || !Object.hasOwn(directProviders, row.id)) throw Error("ai_policy");
+  const plain = open(vaultKeys().key, Buffer.from(row.cipher, "hex"), binding(s, row));
+  if (!plain) throw Error("ai_policy");
+  try {
+    return {
+      id: row.id,
+      acknowledged: row.acknowledged,
+      model: row.model,
+      limit: row.limit,
+      health: row.health,
+      key: plain.toString(),
+    };
+  } finally {
+    plain.fill(0);
+  }
+}
+export async function directModels(s: VaultScope, revision: string) {
+  const { id, key } = await credential(s, revision, "test");
+  return modelsFor(id, key);
+}
+async function dispatch(
+  v: Awaited<ReturnType<typeof credential>>,
+  prompt: string,
+  signal: AbortSignal,
+  health: boolean,
+  authorize: () => Promise<boolean>,
+) {
+  const { id, key, model, limit } = v;
+  const region = directProviders[id].region;
+  return routeAi({
+    payment: { kind: "own-key" },
+    health,
+    selected: region,
+    acknowledged: v.acknowledged,
+    selectedProvider: id,
+    authorizeHealth: async (r) => r === "EU" && v.health && (await authorize()),
+    provider: {
+      id,
+      region,
+      send: async () => {
+        if ((await authorize()) !== true) throw Error("ai_policy");
+        return { cost: 0, value: await generate(id, key, model, prompt, limit, signal) };
+      },
+    },
+  });
+}
+export async function activateDirect(
+  s: VaultScope,
+  revision: string,
+  selection: Pick<Settings, "model" | "limit" | "roles" | "health">,
+) {
+  const { model, limit, roles, health } = selection;
+  const { id, key, acknowledged } = await credential(s, revision, "test");
+  if (
+    !Number.isSafeInteger(limit) ||
+    limit < 1 ||
+    limit > 8192 ||
+    !roles.length ||
+    roles.some((r) => !/^[0-9a-f-]{36}$/.test(r)) ||
+    (health && directProviders[id].region !== "EU") ||
+    !(await modelsFor(id, key)).includes(model)
+  )
+    return false;
+  const testing = {
+    acknowledged,
+    id,
+    revision: randomUUID(),
+    model,
+    limit,
+    roles,
+    health,
+    active: false,
+    usage: null,
+  };
+  if (!(await save(s, revision, testing, key))) return false;
+  const current = async () => (await directSettings(s))?.revision === testing.revision;
+  const { text, input, output, ticks } = await dispatch(
+    { ...testing, key },
+    "Reply with OK.",
+    new AbortController().signal,
+    false,
+    current,
+  );
+  if (text.trim() !== "OK") return false;
+  return save(
+    s,
+    testing.revision,
+    { ...testing, active: true, revision: randomUUID(), usage: { input, output, ticks } },
+    key,
+  );
+}
+type Call = { revision: string; requestId: string };
+async function run(
+  s: VaultScope,
+  { revision, requestId }: Call,
+  q: AiQuestion | HealthInput,
+  signal: AbortSignal,
+) {
+  const v = await credential(s, revision, "claim", requestId);
+  const current = async () => !!(await db(s, "use", revision));
+  const prepare = async () => {
+    if ("question" in q) return questionPrompt(q);
+    if (!v.health || (v.id !== "openai" && v.id !== "mistral")) throw Error("ai_policy");
+    return healthPrompt(s, v.id, q);
+  };
+  const prompt = await prepare();
+  const authorize = async () =>
+    ("question" in q ? (await q.authorize()) === true : true) &&
+    (await prepare()) === prompt &&
+    (await current());
+  const { text, input, output, ticks } = await dispatch(
+    v,
+    prompt,
+    signal,
+    !("question" in q),
+    authorize,
+  );
+  if (
+    !(await authorize()) ||
+    !(await db(s, "finish", revision, requestId, { input, output, ticks }))
+  )
+    throw Error("ai_policy");
+  return text;
+}
+export function questionDirect(s: VaultScope, call: Call, question: AiQuestion) {
+  return askQuestion((q) => run(s, call, q, q.signal), question);
+}
+export function healthDirect(s: VaultScope, call: Call, input: HealthInput, signal: AbortSignal) {
+  return run(
+    s,
+    call,
+    { installation: input.installation, action: input.action, people: input.people },
+    signal,
+  );
+}

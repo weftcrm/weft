@@ -1,14 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 import {
+  activateDirect,
   aiSettings,
   assistantSettings,
   configureAi,
   configureOrbio,
   configureSurplus,
+  connectDirect,
+  type DirectId,
+  directDestinations,
+  directModels,
+  directSettings,
   orbioOptions,
   orbioSettings,
   readRoles,
+  removeDirect,
   surplusBudgets,
   surplusOptions,
   surplusPrices,
@@ -276,10 +283,160 @@ async function renderSurplus({ pool, company, person }: Awaited<ReturnType<typeo
   );
 }
 
+async function directAction(
+  op: "connect" | "activate" | "remove",
+  revision: string | null,
+  data: FormData,
+) {
+  "use server";
+  const { pool: business, company: companyId, person: actor } = await access();
+  const scope = { business, companyId, actor };
+  const ok = await (async () => {
+    if (op === "connect")
+      return connectDirect(
+        scope,
+        revision,
+        String(data.get("destination")) as DirectId,
+        String(data.get("secret") ?? ""),
+        data.has("acceptUS"),
+      );
+    if (!revision) return false;
+    if (op === "remove") return removeDirect(scope, revision);
+    return activateDirect(scope, revision, {
+      model: String(data.get("model")),
+      roles: data.getAll("roles").map(String),
+      health: data.has("medical"),
+      limit: Number(data.get("tokens")),
+    });
+  })().catch(() => false);
+  redirect("/settings/ai?" + (ok ? "saved=1" : "refused=1") + "#direct");
+}
+async function renderDirect(
+  { pool, company, person }: Awaited<ReturnType<typeof access>>,
+  load: boolean,
+) {
+  const scope = { business: pool, companyId: company, actor: person };
+  const state = await directSettings(scope);
+  const t = await requestTranslator();
+  const models = state && load ? await directModels(scope, state.revision).catch(() => []) : null;
+  const roles = models ? await readRoles(pool, company, person) : [];
+  const names = {
+    openai: "OpenAI · EU",
+    openaiUS: "OpenAI · US",
+    mistral: "Mistral · EU",
+    mistralUS: "Mistral · US",
+    anthropic: "Anthropic · US",
+    google: "Google · Global",
+    xai: "xAI · US",
+  };
+  return (
+    <section className="room__section" id="direct">
+      <h2 className="room__heading">{t("personal.key")}</h2>
+      <p className="room__text">{t("direct.info")}</p>
+      {state ? (
+        <>
+          <p>
+            {names[state.id]} · {state.active ? state.model : t("direct.pending")}
+          </p>
+          {state.usage && (
+            <p>
+              {t("direct.usage")} {state.usage.input} / {state.usage.output}{" "}
+              {state.usage.ticks !== null && " · USD " + state.usage.ticks / 1e10}
+            </p>
+          )}
+          {models?.length ? (
+            <form className="form" action={directAction.bind(null, "activate", state.revision)}>
+              <label className="field">
+                {t("direct.model")}
+                <select className="field__input" name="model" defaultValue={state.model} required>
+                  <option value="">—</option>
+                  {models.map((m) => (
+                    <option key={m}>{m}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="field">
+                {t("direct.limit")}
+                <input
+                  className="field__input"
+                  type="number"
+                  required
+                  min={1}
+                  max={8192}
+                  defaultValue={state.limit}
+                  name="tokens"
+                />
+              </label>
+              <fieldset>
+                <legend>{t("direct.roles")}</legend>
+                {roles.map((r) => (
+                  <label key={r.id}>
+                    <input
+                      type="checkbox"
+                      name="roles"
+                      value={r.id}
+                      defaultChecked={state.roles.includes(r.id)}
+                    />
+                    {r.name ?? t(("settings.team.role." + r.readyKey) as MessageKey)}
+                  </label>
+                ))}
+              </fieldset>
+              {(state.id === "openai" || state.id === "mistral") && (
+                <label>
+                  <input type="checkbox" name="medical" defaultChecked={state.health} />
+                  {t("direct.health")}
+                </label>
+              )}
+              <Submit label={t("direct.test")} />
+            </form>
+          ) : (
+            <>
+              {models && <p role="alert">{t("ai.refused")}</p>}
+              <a href="/settings/ai?models=1#direct">{t("direct.load")}</a>
+            </>
+          )}
+          <form action={directAction.bind(null, "remove", state.revision)}>
+            <Submit label={t("direct.remove")} />
+          </form>
+        </>
+      ) : (
+        <form className="form" action={directAction.bind(null, "connect", null)}>
+          <label className="field">
+            {t("direct.destination")}
+            <select className="field__input" name="destination">
+              {directDestinations.map((id) => (
+                <option key={id} value={id}>
+                  {names[id]}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="field">
+            {t("direct.key")}
+            <input
+              className="field__input"
+              type="password"
+              autoComplete="new-password"
+              name="secret"
+              required
+              minLength={8}
+              maxLength={4096}
+            />
+          </label>
+          <label>
+            <input name="acceptUS" type="checkbox" />
+            {t("direct.transfer")}
+          </label>
+          <Submit label={t("direct.save")} />
+        </form>
+      )}
+    </section>
+  );
+}
 export default async function AiPage({
   searchParams,
 }: {
-  searchParams: Promise<{ refused?: string; saved?: string; catalog?: string }>;
+  searchParams: Promise<{ refused?: string; saved?: string; models?: string; catalog?: string }>;
 }) {
   const { pool, company, person } = await access();
   const t = await requestTranslator();
@@ -361,6 +518,7 @@ export default async function AiPage({
           <Submit primary label={t("ai.save")} />
         </form>
       </section>
+      {await renderDirect({ pool, company, person }, query.models === "1")}
       {await renderSurplus({ pool, company, person })}
       {accessPolicy && (
         <section className="room__section">

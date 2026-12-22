@@ -277,6 +277,8 @@ describe("row-level security", () => {
       "deal_moves",
       "deal_stages",
       "deals",
+      "direct_calls",
+      "direct_keys",
       "document_counters",
       "document_numbers",
       "document_series",
