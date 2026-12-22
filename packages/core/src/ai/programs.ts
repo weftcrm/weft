@@ -75,7 +75,7 @@ export const personalPrograms = {
     statusVerified: false,
     label: "Grok",
     program: "grok",
-    status: ["whoami"],
+    status: ["models"],
     connect: ["login"],
     disconnect: ["logout"],
   },

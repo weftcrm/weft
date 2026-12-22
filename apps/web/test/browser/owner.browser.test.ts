@@ -5795,7 +5795,7 @@ async function checkPersonalAi(browser: Browser) {
     }
     let body = "";
     for await (const chunk of req) body += chunk;
-    const { version, directory, operation, generation, prompt } = JSON.parse(body);
+    const { version, directory, operation, generation, prompt, provider, code } = JSON.parse(body);
     if (version !== 1 || !/^[a-f0-9]{64}$/.test(directory)) {
       res.writeHead(400).end();
       return;
@@ -5803,6 +5803,29 @@ async function checkPersonalAi(browser: Browser) {
     const profile = join(root, directory);
     const file = join(profile, "generation");
     if (operation === "connect") {
+      if (provider === "Claude") {
+        res.setHeader("content-type", "application/json");
+        if (req.url === "/") {
+          res.end(
+            JSON.stringify({ login: "http://" + req.headers.host + "/login/" + "a".repeat(32) }),
+          );
+          return;
+        }
+        if (req.url === "/login/" + "a".repeat(32) && code === "") {
+          res.end(
+            JSON.stringify({
+              address: "https://claude.ai/oauth/authorize",
+              manual: true,
+              next: "b".repeat(32),
+            }),
+          );
+          return;
+        }
+        if (req.url !== "/login/" + "b".repeat(32) || code !== "synthetic") {
+          res.writeHead(400).end();
+          return;
+        }
+      }
       await mkdir(profile, { recursive: true, mode: 0o700 });
       await writeFile(file, randomUUID());
     }
@@ -5811,7 +5834,7 @@ async function checkPersonalAi(browser: Browser) {
     res.setHeader("content-type", "application/json");
     res.end(
       JSON.stringify({
-        state: current ? "connected" : "available",
+        state: current && !code ? "connected" : "available",
         generation: current,
         answer:
           operation === "probe" && generation === current && prompt === "Reply with exactly OK."
@@ -5838,6 +5861,12 @@ async function checkPersonalAi(browser: Browser) {
     await page.getByRole("link", { name: "Abbonamenti AI personali" }).press("Enter");
     const card = page.getByRole("region", { name: "Claude", exact: true });
     await card.getByRole("button", { name: "Collega", exact: true }).press("Enter");
+    await expect(card.getByRole("link", { name: "Apri la pagina di accesso" })).toHaveAttribute(
+      "href",
+      "https://claude.ai/oauth/authorize",
+    );
+    await card.getByLabel("Codice ricevuto dal fornitore").fill("synthetic");
+    await card.getByRole("button", { name: "Verifica accesso" }).click();
     await card.getByRole("button", { name: "Prova connessione" }).click();
     await expect(page.getByText("Il fornitore ha risposto correttamente.")).toBeVisible();
     await page.setViewportSize({ width: 390, height: 844 });
