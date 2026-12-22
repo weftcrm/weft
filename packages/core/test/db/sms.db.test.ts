@@ -1037,6 +1037,20 @@ it("enforces per-phone, per-actor, per-site, and per-company SMS rate limits ind
     const audit = JSON.stringify((await admin.query("select * from weft.audit_content")).rows);
     expect(audit).toContain("****0123");
     expect(audit).not.toContain(probe.phone);
+    // Bracket local midnight with equal costs. UTC would include either both or neither.
+    await admin.query("update weft.companies set time_zone='Pacific/Auckland' where id=$1", [
+      company,
+    ]);
+    await admin.query(`with ranked as (select id,row_number() over(order by id) as i from weft.sms_deliveries)
+      update weft.sms_deliveries d set created_at=date_trunc('day',clock_timestamp(),'Pacific/Auckland')
+      + case when ranked.i=1 then interval '1 second' else interval '-1 second' end
+      from ranked where ranked.id=d.id`);
+    expect((await smsView(ownerScope))?.spentTodayCents).toBe(5);
+    await saveSmsSettings(ownerScope, { ...config, maxPerActorDay: 1 });
+    expect(await sendSmsConnectionTest(ownerScope, probe)).toMatchObject({ error: "actor_day" });
+    await saveSmsSettings(ownerScope, { ...config, maxPerActorDay: 2 });
+    expect(await sendSmsConnectionTest(ownerScope, probe)).toMatchObject({ ok: true });
+    await admin.query("update weft.companies set time_zone='UTC' where id=$1", [company]);
     const yesterday = () =>
       admin.query("update weft.sms_deliveries set created_at=clock_timestamp()-interval '2 days'");
     await yesterday();

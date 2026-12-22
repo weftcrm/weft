@@ -1051,7 +1051,6 @@ export { bindSalesProvider, resolveSalesProvider, salesOptions } from "./sales-b
 export {
   addSmsOpposition,
   disconnectSms,
-  normalizeSmsPhone,
   pinnedSmsTransport,
   type SendSmsNoticeInput,
   type SendSmsResult,

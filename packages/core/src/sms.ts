@@ -61,7 +61,7 @@ export function smsCodeDigest(
     .digest();
 }
 
-async function resolveSmsTransport(override?: SmsTransport): Promise<SmsTransport> {
+export async function resolveSmsTransport(override?: SmsTransport): Promise<SmsTransport> {
   if (override) return override;
   const hooked = (globalThis as { __weftSmsTransport?: SmsTransport }).__weftSmsTransport;
   if (process.env.WEFT_SMS_TEST_TRANSPORT === "1") {
@@ -383,7 +383,6 @@ function inSmsScope<T>(scope: SmsScope, work: (client: pg.PoolClient) => Promise
     : asViewer(scope.business, scope.companyId, scope.actor, work);
 }
 
-export { normalizeSmsPhone };
 export interface SendSmsCodeInput {
   effectKey?: string;
   templateKey: string;
