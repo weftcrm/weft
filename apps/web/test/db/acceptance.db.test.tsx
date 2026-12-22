@@ -375,7 +375,8 @@ describe("auth acceptance gate on the web", () => {
     expectHolds(renderToStaticMarkup(await SettingsPage(props)), "/settings/ai");
     expectHolds(renderToStaticMarkup(await AiPage(props)), "Metered AI off");
     as(await signIn(GIULIA));
-    expectLacks(renderToStaticMarkup(await SettingsPage(props)), "/settings/ai");
+    expectLacks(renderToStaticMarkup(await SettingsPage(props)), 'href="/settings/ai"');
+    expectHolds(renderToStaticMarkup(await SettingsPage(props)), "/settings/ai/personal");
     await expectEnds(AiPage(props), { notFound: true });
   });
   it("only opens the automation list for the owner", async () => {
@@ -520,6 +521,7 @@ describe("auth acceptance gate on the web", () => {
       "/settings",
       "/settings/acceptance",
       "/settings/ai",
+      "/settings/ai/personal",
       "/settings/appearance",
       "/settings/automation",
       "/setup",

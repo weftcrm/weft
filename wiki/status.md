@@ -10,6 +10,12 @@ As of 2026-12-16, the public install pages name the upgrade span through S47. Th
 
 Apply [0099_conversation_attachments](../packages/core/migrations/0099_conversation_attachments.sql) and refresh the Linux barrier report. The [trusted importer](../docs/site/content/docs/self-hosting/historical-import.mdx#conversations) accepts ordered private originals, including messages with only files. Message, files and receipts commit together. The inbox and outstanding download links check the thread, message and each original on every access. Plugin runtime permissions stay unchanged.
 
+## Personal AI subscriptions
+
+Full web sessions can open `/settings/ai/personal`. The [installation contract](../docs/site/content/docs/team/personal-ai.mdx) uses one isolated executor for Claude Code, Antigravity CLI, Codex and Grok Build. The executor ships unconfigured. The provider registry supplies the commands. The page also points to the connector vault and visible Orbio and Surplus plugin views. Desktop use awaits the shell. Apply [0103](../packages/core/migrations/0103_personal_accounts.sql) for the account cleanup queue. Both worker paths retry failed erasure after one minute. No MCP catalog change is required. Refresh the Linux barrier report because the connector directory now includes `accounts.ts`.
+
+The core unit suite runs synthetic CLI processes. The AI database test checks user isolation, impersonation, expiry and revocation. The sealed owner browser scenario starts a separate app with a loopback fixture to connect, ask a fixed question and disconnect. The default app shows all four providers unavailable. No real login was tested. Grok status and confinement for Grok, Gemini and ChatGPT still require verification.
+
 ## Metered AI
 
 Apply [0098](../packages/core/migrations/0098_ai_budget.sql) and refresh the Linux barrier report. The owner manages credits at `/settings/ai`. The jobs role reserves and settles credits and checks the limit every six hours. Both worker paths call the check. The bell alerts every active owner once per company, local month and limit. A separate event record prevents duplicates after bell cleanup. No mail is queued. The settings audit records the US provider ID, acknowledgement, owner and time. Metered US reservations must match that provider. Reservations count in their original company-local month. Only a confirmed final cost releases the balance. Generic US routing always refuses health data. No provider or MCP tool is installed.

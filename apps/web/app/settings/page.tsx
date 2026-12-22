@@ -286,6 +286,8 @@ export default async function SettingsPage({
       label: t("settings.password.heading"),
       icon: "lock",
     });
+  if (full && person)
+    personal.push({ href: "/settings/ai/personal", label: t("personal.title"), icon: "message" });
   if (assistants)
     personal.push({ href: "#settings-assistants", label: t("assist.mine"), icon: "message" });
   const company: SettingsLink[] = [];

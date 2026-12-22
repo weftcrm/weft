@@ -1,0 +1,133 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {
+  listConnectors,
+  personalAccount,
+  personalPrograms,
+  personalProviders,
+  personalQuestionsEnabled,
+} from "@weft/core";
+import { headers } from "next/headers";
+import { notFound, redirect } from "next/navigation";
+import { requestTranslator } from "../../../../i18n/request";
+import { isOwner } from "../../../../lib/auth";
+import { instanceCompanyId } from "../../../../lib/company";
+import { businessPool } from "../../../../lib/database";
+import { readPluginMenuView } from "../../../../lib/plugins-menu";
+import { refuseRestricted, requirePerson } from "../../../../lib/visitor";
+import { Room } from "../../../../ui/room";
+import { Submit } from "../../../../ui/submit";
+
+async function access() {
+  const request = await headers();
+  await refuseRestricted(request);
+  const actor = await requirePerson(request);
+  const business = businessPool(),
+    companyId = instanceCompanyId();
+  if (!business || !companyId) notFound();
+  return { actor, business, companyId };
+}
+
+async function change(
+  provider: (typeof personalProviders)[number],
+  action: "connect" | "disconnect" | "probe",
+) {
+  "use server";
+  const result = await personalAccount(await access(), provider, action);
+  if (result.login) redirect(result.login);
+  redirect("/settings/ai/personal?result=" + result.state);
+}
+
+export default async function PersonalPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ result?: string }>;
+}) {
+  const scope = await access(),
+    t = await requestTranslator();
+  const { result } = await searchParams;
+  const cards = await Promise.all(
+    personalProviders.map(async (provider) => ({
+      provider,
+      ...(await personalAccount(scope, provider, "status")),
+    })),
+  );
+  const extras = await Promise.all(
+    [
+      ["Orbio", "com.weft.orbio"],
+      ["Surplus", "com.weft.surplus"],
+    ].map(async ([name, id]) => {
+      const view = id ? await readPluginMenuView(scope.actor, id).catch(() => null) : null;
+      return { name, href: view?.publisher === "weft" ? "/plugins/" + view.pluginId : null };
+    }),
+  );
+  const hasConnectors =
+    (await isOwner(scope.actor)) &&
+    (await listConnectors(scope)
+      .then((items) => items.some((item) => item.enabled || item.reference))
+      .catch(() => false));
+  return (
+    <Room
+      variant="editor"
+      title={t("personal.title")}
+      intro={t("personal.intro")}
+      before={
+        <a className="back" href="/settings">
+          {t("settings.title")}
+        </a>
+      }
+    >
+      {result === "verified" && <p role="status">{t("personal.verified")}</p>}
+      {result === "failed" && <p role="alert">{t("personal.failed")}</p>}
+      {cards.map(({ provider, state }) => (
+        <section
+          className="room__section"
+          key={provider}
+          aria-label={personalPrograms[provider].label}
+        >
+          <h2 className="room__heading">{personalPrograms[provider].label}</h2>
+          {state === "connected" ? (
+            <>
+              {personalQuestionsEnabled(provider) ? (
+                <form action={change.bind(null, provider, "probe")}>
+                  <Submit label={t("personal.probe")} />
+                </form>
+              ) : (
+                <p className="room__text">{t("personal.questionsPending")}</p>
+              )}
+              <form action={change.bind(null, provider, "disconnect")}>
+                <Submit label={t("personal.disconnect")} />
+              </form>
+            </>
+          ) : state === "available" ? (
+            <form action={change.bind(null, provider, "connect")}>
+              <Submit label={t("personal.connect")} />
+            </form>
+          ) : (
+            <p className="room__text">
+              {t(state === "failed" ? "personal.failed" : "personal.unavailable")}
+            </p>
+          )}
+        </section>
+      ))}
+      <section className="room__section">
+        <h2 className="room__heading">{t("personal.key")}</h2>
+        <p className="room__text">{t("personal.keyInfo")}</p>
+        {hasConnectors && <a href="/settings#settings-connectors">{t("vault.title")}</a>}
+      </section>
+      <section className="room__section">
+        <h2 className="room__heading">{t("personal.plugins")}</h2>
+        {extras.map(({ name, href }) => (
+          <p key={name} className="room__text">
+            {href ? (
+              <a href={href}>{name}</a>
+            ) : (
+              <>
+                {name} · {t("personal.missing")}
+              </>
+            )}
+          </p>
+        ))}
+      </section>
+    </Room>
+  );
+}

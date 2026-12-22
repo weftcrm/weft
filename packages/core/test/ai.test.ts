@@ -65,3 +65,145 @@ it("reserves before dispatch, never retries an uncertain call and settles the re
   expect(await routeAi({ ...request, payment: { ...request.payment, id: "second" } })).toBe("ok");
   expect(budget.settle).toHaveBeenCalledWith("second", 3);
 });
+
+it("runs official login commands in a private desktop profile with no inherited API keys", async () => {
+  const { mkdtemp, writeFile, rm } = await import("node:fs/promises");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { desktopAccount } = await import("../src/ai/desktop.ts");
+  const profile = await mkdtemp(join(tmpdir(), "personal-"));
+  try {
+    vi.stubEnv("OPENAI_API_KEY", "synthetic");
+    for (const [provider, login, status, logout] of [
+      ["Claude", "auth login", "auth status", "auth logout"],
+      ["Gemini", "login", "login --status", "logout"],
+      ["OpenAI", "login", "login status", "logout"],
+      ["Grok", "login", "whoami", "logout"],
+    ] as const) {
+      const path = join(profile, provider);
+      await writeFile(
+        path,
+        `#!/usr/bin/env node
+const fs=require("node:fs");
+const action=process.argv.slice(2).join(" ");
+if(process.env.OPENAI_API_KEY || fs.realpathSync(process.env.HOME)===process.cwd() || fs.readdirSync(".").length)process.exit(1);
+process.chdir(process.env.HOME);
+if(action===${JSON.stringify(login)})fs.writeFileSync("active","yes");
+else if(action===${JSON.stringify(status)})process.exit(fs.existsSync("active")?0:1);
+else if(action===${JSON.stringify(logout)})fs.unlinkSync("active");
+else if(action!=="--version")process.exit(1);
+`,
+        { mode: 0o700 },
+      );
+      const cli = desktopAccount(provider, path, profile);
+      expect(await cli.available()).toBe(true);
+      expect(await cli.connected()).toBe(false);
+      expect(await cli.connect()).toBe(provider !== "Grok");
+      if (provider === "Grok") continue;
+      expect(await cli.disconnect()).toBe(true);
+      expect(await cli.connected()).toBe(false);
+    }
+    expect(await desktopAccount("Claude", join(profile, "missing"), profile).available()).toBe(
+      false,
+    );
+  } finally {
+    vi.unstubAllEnvs();
+    await rm(profile, { recursive: true, force: true });
+  }
+});
+
+it("keeps remote login and stdin-only prompt arguments in the official registry", async () => {
+  const { personalPrograms: p } = await import("../src/ai/programs.ts");
+  expect(p.Claude.remoteConnect).toEqual(["auth", "login"]);
+  expect(p.Gemini.remoteConnect).toEqual(["login", "--no-browser"]);
+  for (const entry of [p.OpenAI, p.Grok])
+    expect(entry.remoteConnect).toEqual(["login", "--device-auth"]);
+  for (const entry of Object.values(p)) expect(entry.prompt).toBe("stdin");
+  expect(p.Claude.ask).toEqual([
+    "-p",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--no-session-persistence",
+    "--output-format",
+    "json",
+  ]);
+  expect(p.Gemini.ask).toEqual(["-p", "--disable-slash-commands", "--sandbox"]);
+  expect(p.OpenAI.ask).toEqual([
+    "exec",
+    "--sandbox",
+    "read-only",
+    "--skip-git-repo-check",
+    "--ignore-user-config",
+    "-c",
+    'web_search="disabled"',
+    "-",
+  ]);
+  expect(p.Grok.ask).toEqual([
+    "-p",
+    "--tools",
+    "",
+    "--disable-web-search",
+    "--no-subagents",
+    "--no-memory",
+    "--max-turns",
+    "1",
+  ]);
+  expect(p.Grok.statusVerified).toBe(false);
+  expect(
+    Object.values(p)
+      .filter((entry) => entry.toolsDisabled)
+      .map((entry) => entry.program),
+  ).toEqual(["claude"]);
+});
+
+it("sends account operations over HTTP for every program but only probes Claude", async () => {
+  const { createServer } = await import("node:http");
+  const { personalInstallation } = await import("../src/ai/personal.ts");
+  const seen: string[] = [];
+  const fixture = createServer(async (req, res) => {
+    if (req.method !== "POST" || req.headers.authorization !== "Bearer fixture") {
+      res.writeHead(403).end();
+      return;
+    }
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const { operation, provider } = JSON.parse(body);
+    seen.push(provider + "/" + operation);
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ state: operation === "disconnect" ? "available" : "connected" }));
+  });
+  await new Promise<void>((resolve) => fixture.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = fixture.address();
+    if (!address || typeof address === "string") throw new Error("Missing HTTP fixture");
+    vi.stubEnv("WEFT_AI_EXECUTOR_URL", "http://127.0.0.1:" + address.port);
+    vi.stubEnv("WEFT_AI_EXECUTOR_KEY", "fixture");
+    const executor = personalInstallation().official;
+    if (!executor) throw new Error("Missing transport");
+    const limits = {
+      timeoutMs: 30000,
+      memoryMiB: 1024,
+      processes: 32,
+      diskMiB: 512,
+      outputBytes: 65536,
+    } as const;
+    for (const provider of ["Claude", "Gemini", "OpenAI", "Grok"] as const) {
+      for (const operation of ["connect", "status", "probe", "disconnect"] as const) {
+        const blocked = operation === "probe" && provider !== "Claude";
+        const reply = await executor.run(
+          { version: 1, directory: "a".repeat(64), provider, operation, limits },
+          AbortSignal.timeout(2000),
+        );
+        expect(reply).toEqual({
+          state: blocked ? "unavailable" : operation === "disconnect" ? "available" : "connected",
+        });
+        expect(seen.splice(0)).toEqual(blocked ? [] : [provider + "/" + operation]);
+      }
+    }
+  } finally {
+    vi.unstubAllEnvs();
+    fixture.close();
+  }
+});
