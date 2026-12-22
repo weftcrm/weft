@@ -72,7 +72,7 @@ The manifest check is syntactic. A DNS name can resolve to a private or loopback
 
 In Settings, the owner connects an enabled installation to the declared origin or enters one for `configured-at-install`. Verify the displayed origin before entering a Bearer token. Rotation keeps that origin and replaces the opaque reference. Disconnect to change the origin. Successful changes record the actor, installation, connector name and operation in history. The audit entry contains neither the token nor its reference. Disabling blocks use, and uninstalling or replacing the manifest removes stored credentials.
 
-The manifest's `secretRef` names a slot, never a credential. The core binds each encrypted token to the company, installation, connector, slot, origin, reference and key identifier. Its internal dispatcher checks an owner web session, the current reference, the method, the literal route and the body limit. It releases the database connection before DNS and checks the live reference again after resolution. Revocation blocks new requests but cannot recall a request already authorized. Bodies must be JSON. The dispatcher injects authorization itself, makes one attempt with a five-second timeout and returns only success or failure. A timeout can leave the outcome unknown. Check the provider before marking an uncertain effect verified. No plugin RPC or assistant tool grants access to the vault.
+The manifest's `secretRef` names a slot, never a credential. The core binds each encrypted token to the company, installation, connector, slot, origin, reference and key identifier. For boolean delivery, the internal dispatcher checks an owner web session, the current reference, the method, the literal route and the body limit. It releases the database connection before DNS and checks the live reference again after resolution. Revocation blocks new requests but cannot recall a request already authorized. Bodies must be JSON. The dispatcher injects authorization itself, makes one attempt with a five-second timeout and returns only success or failure. A timeout can leave the outcome unknown. Check the provider before marking an uncertain effect verified. No plugin RPC or assistant tool grants access to the vault.
 
 ### Bounded connector replies
 
@@ -436,7 +436,7 @@ inline declaration, remove it and restore it from the updated card.
   `app.menu` view (other than `com.weft.vendite`) appear in the sidebar menu
   and open at `/plugins/<pluginId>`. List rows accept literal `title` and
   optional `detail` text. The `model` block renders a core-managed 3D viewer
-  for authorized private assets in `contact.detail.tab` only (omitted in
+  for authorized private assets in `contact.detail.tab` only (the manifest rejects them in
   `app.menu` views); see [Declarative 3D model viewer](#declarative-3d-model-viewer).
   Every label, hint, description, option label and empty-state key needs a
   message in both `en` and `it`.
@@ -708,7 +708,9 @@ and effect records.
 For outbound dispatch, supply one stable company-wide UUID in `effect`. Weft sends it
 as `Idempotency-Key`. A preflight failure before reservation permits another attempt
 with the same key. Weft commits an uncertain entry before transport and marks it sent
-on a 2xx response. A lost reply or crash leaves the entry for owner review in Settings.
+on a 2xx response for boolean delivery. [Bounded connector replies](#bounded-connector-replies)
+require HTTP 200, a valid reply and a successful authorization recheck before commit.
+If the effect remains uncertain, the owner can review it in Settings.
 After five seconds the owner can close it after checking the provider. The key stays reserved until plugin purge.
 
 ## Temporal sequence filters

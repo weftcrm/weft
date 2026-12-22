@@ -89,6 +89,10 @@ As an owner, open **Settings**. Under **Connectors**, find the [connector declar
 2. To replace the token for the same origin, enter the new token and choose **Rotate token**. The previous credential reference stops working.
 3. Choose **Disconnect** to remove the stored credential. You can disconnect even if the plugin is disabled.
 
+If the plugin declares [bounded connector replies](/docs/developers/plugins#bounded-connector-replies), each action starts with delegation off. After connecting, choose **Delegate to assignees** next to the action name. To turn it off, choose **Revoke delegation to assignees** for that action. Rotating the token clears all delegations for the connector.
+
+Delegation does not replace consent or access checks. The sender, including an owner, must be assigned to every contact in the request and have access to each contact’s site and files.
+
 History records the operation and connector ID without the token or its credential reference.
 
 ## Manage inbound webhooks
