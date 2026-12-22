@@ -3667,6 +3667,13 @@ describe("conversations on PostgreSQL (S83)", () => {
             throw Error("lost");
           },
         });
+      await admin.query("update weft.conversation_messages set imported=true where thread_id=$1", [
+        thread,
+      ]);
+      expect((await send("web.first")).deliveryStatus).toBe("failed");
+      await admin.query("update weft.conversation_messages set imported=false where thread_id=$1", [
+        thread,
+      ]);
       expect((await send("web.once")).deliveryStatus).toBe("uncertain");
       expect((await send("web.once")).deduplicated).toBe(true);
       expect((await send("web.limit")).deliveryStatus).toBe("failed");
@@ -3860,6 +3867,35 @@ describe("conversations on PostgreSQL (S83)", () => {
           [plugin],
         );
       }
+      // Two contacts for the same privacy ID require review. Other chats remain usable.
+      const other = await createContact(business, COMPANY, giulia, {
+        kind: "person",
+        name: "Other",
+        siteId: milanoSiteId,
+        source: "website",
+        phone: "+12025550156",
+      });
+      const opaque = { ...msg, from: "98765@lid", chatId: "98765@lid" };
+      await receive(0, { ...opaque, id: "known", senderPhone: "12025550156" });
+      await receive(0, { ...opaque, id: "conflict", senderPhone: number });
+      expect((await webLines(scope))?.find((row) => row.session === "sales")?.conflict).toBe(true);
+      const known = (await listConversationThreads(business, COMPANY, giulia)).rows.find(
+        (row) => row.contactId === other,
+      )!;
+      expect(
+        (
+          await sendConversationReply(business, COMPANY, giulia, {
+            threadId: known.id,
+            clientKey: "web.conflict",
+            body: "Reply",
+            whatsappTransport: transport,
+          })
+        ).deliveryStatus,
+      ).toBe("failed");
+      expect((await send("web.unrelated")).deliveryStatus).toBe("uncertain");
+      await admin.query("update weft.conversation_threads set web_conflict=false where id=$1", [
+        verified,
+      ]);
       await receive(1, { ...msg, id: "stop", body: "STOP" });
       expect((await send("web.blocked")).deliveryStatus).toBe("failed");
       await receive(1, { ...msg, id: "resolve", senderPhone: number });
@@ -3885,7 +3921,7 @@ describe("conversations on PostgreSQL (S83)", () => {
           )
         ).rows[0].wa_removed,
       ).toBe(true);
-      expect(count).toBe(1);
+      expect(count).toBe(2);
     } finally {
       vi.unstubAllEnvs();
     }

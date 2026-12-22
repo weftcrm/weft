@@ -8,8 +8,8 @@ alter table weft.wa_lines drop constraint wa_lines_account_check,
  (account ~ '^web:[A-Za-z0-9-]{1,128}$' and phone_id ~ '^web:[1-9][0-9]{1,19}$')),
  add column web_since timestamptz,
  add column web_minute integer check(web_minute>0),
- add column web_daily integer check(web_daily>0),
- add column web_conflict boolean not null default false;
+ add column web_daily integer check(web_daily>0);
+alter table weft.conversation_threads add column web_conflict boolean not null default false;
 create unique index wa_one_session on weft.wa_lines(company_id,account) where account like 'web:%';
 alter table weft.conversation_messages add column web_attempt timestamptz,
  add column web_failure text, add column web_appointment jsonb;
@@ -31,6 +31,7 @@ begin
  for r in select * from (values
  ('conversation_thread_visible(uuid,weft.conversation_threads)','not weft.wa_enabled()',
  'not exists(select from weft.wa_lines where company_id=q.company_id and channel_id=q.channel_id and weft.wa_active(account))'),
+ ('erase_subject(uuid)','wa_peer=null','wa_peer=null,web_conflict=false'),
  ('erase_subject(uuid)','wa_template=null','wa_template=null,web_appointment=null,web_failure=null'),
  ('wa_deliver(weft.wa_events)','not weft.wa_enabled()','not weft.wa_active(item.account)'),
  ('wa_ingest(text,uuid,jsonb)','if weft.wa_deliver(item) then',
@@ -74,7 +75,8 @@ begin
  if op='settings' then
  return coalesce((select jsonb_agg(jsonb_build_object('session',substr(account,5),'phone',substr(phone_id,5),
  'label',c.label,'site',q1.site_id,'operators',q1.operators,'purpose',q1.purpose,'delegated',q1.delegated,
- 'minute',web_minute,'daily',web_daily,'conflict',web_conflict))
+ 'minute',web_minute,'daily',web_daily,'conflict',exists(
+ select from weft.conversation_threads t where t.company_id=l.company_id and t.channel_id=l.channel_id and t.web_conflict)))
  from weft.wa_lines l join weft.conversation_queues q1 using(company_id,channel_id)
  join weft.conversation_channels c on c.company_id=l.company_id and c.id=l.channel_id
  where l.company_id=tenant and l.web_since is not null and q1.site_id=any(weft.person_sites(viewer))),'[]');
@@ -132,7 +134,7 @@ grant execute on function weft.web_line(text,jsonb,bytea) to weft_business;
 -- Replays cannot restore an attachment after erasure.
 create function weft.web_receive(acct text,ver uuid,delivery text,event jsonb,media bytea)
 returns void language plpgsql security definer set search_path='' as $$
-declare tenant uuid:=weft.require_company(); l weft.wa_lines; peer text; number text;
+declare tenant uuid:=weft.require_company(); l weft.wa_lines; peer text; number text; conflict boolean:=false;
 begin
  perform weft.lock_team(tenant);
  select * into strict l from weft.wa_lines where company_id=tenant and account=acct and web_since is not null;
@@ -149,7 +151,7 @@ begin
  values(tenant,l.channel_id,weft.wa_key(tenant,peer),weft.wa_key(tenant,'p:'||number)) on conflict do nothing;
  if exists(select from weft.conversation_threads t join weft.queue_matches(number) c on c.id<>t.contact_id
  where t.company_id=tenant and t.wa_peer=peer) then
- update weft.wa_lines set web_conflict=true where company_id=tenant and channel_id=l.channel_id;
+ conflict:=true;
  perform weft.mail_notice('wa_waiting');
  event:=event||jsonb_build_object('phone','');
  end if;
@@ -163,6 +165,11 @@ begin
  end if;
  if media is not null then event:=event||jsonb_build_object('inline',encode(media,'base64')); end if;
  perform weft.wa_ingest(acct,ver,jsonb_build_array(event));
+ if conflict then
+ update weft.conversation_threads t set web_conflict=true where t.company_id=tenant
+ and t.wa_peer in (peer,'p:'||number) and exists(select from weft.wa_lines b where b.company_id=tenant
+ and b.channel_id=t.channel_id and b.web_since is not null);
+ end if;
 end $$;
 revoke all on function weft.web_receive(text,uuid,text,jsonb,bytea) from public;
 grant execute on function weft.web_receive(text,uuid,text,jsonb,bytea) to weft_business;
@@ -238,7 +245,7 @@ begin
  and channel_id=l.channel_id and direction='inbound' and not imported and not wa_removed)
  or weft.wa_allowed(viewer,t,m.web_appointment is not null) is not true
  or (m.web_appointment is not null and weft.web_reminder(t,m.web_appointment) is distinct from m.body)
- or m.attachment_file_id is not null or l.web_conflict then reason:='blocked';
+ or m.attachment_file_id is not null or t.web_conflict then reason:='blocked';
  elsif op='preview' then
  return jsonb_build_object('account',l.account,'phone',substr(l.phone_id,5),'body',m.body,
  'chat',case when t.wa_peer like 'u:%' then substr(t.wa_peer,3) else t.peer_phone||'@c.us' end);
