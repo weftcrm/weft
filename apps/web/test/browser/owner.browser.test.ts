@@ -9709,13 +9709,10 @@ test("SMS service delivery shows error, uncertain waiting, and manual resend wit
   const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL", ""), {
     role: BUSINESS_ROLE,
   });
-  const context =
-    marcoState !== undefined
-      ? await ownerContext(browser, origin, true)
-      : await browser.newContext({ baseURL: origin, locale: "it-IT" });
+  const context = await browser.newContext({ baseURL: origin, locale: "it-IT" });
   const page = await context.newPage();
   try {
-    if (marcoState === undefined) await signInMarco(page);
+    await signInMarco(page);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto(origin + "/settings");
     const installSms = page.getByRole("button", { name: /Installa SMS|Install SMS/ });
