@@ -355,6 +355,7 @@ it("rejects foreign tenant connections and confirmations on attempts, receipts a
   }
 });
 
+// Shared-runner CI duration reached 4190 ms, including database creation.
 it("keeps web and system attribution when upgrading a populated database", async () => {
   const old = await createTestDatabase({ migrate: false });
   try {
@@ -395,7 +396,7 @@ it("keeps web and system attribution when upgrading a populated database", async
   } finally {
     await old.drop();
   }
-});
+}, 15_000);
 
 it("closes failed and expired calls without a credential and accepts a lost commit reply once", async () => {
   const { actor, connection } = await issue();

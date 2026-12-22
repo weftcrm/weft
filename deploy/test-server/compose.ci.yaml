@@ -8,3 +8,10 @@ services:
     ports:
       - "127.0.0.1:55432:5432"
     networks: [internal, public]
+  # CI checks reach the site on 127.0.0.1. A wildcard bind of 443 fails when
+  # the runner already listens on that port. !override replaces the public
+  # ports from compose.yaml; without it Compose keeps both binds.
+  edge:
+    ports: !override
+      - "127.0.0.1:80:80"
+      - "127.0.0.1:443:443"

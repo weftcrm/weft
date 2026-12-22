@@ -573,8 +573,10 @@ jobs:
           s23="$RUNNER_TEMP/weft-s23"
           git fetch --no-tags --depth=1 origin "$base"
           git worktree add --detach "$s23" "$base"
+          # The S23 overlay does not replace the public edge ports. Use this
+          # revision's CI overlay so the install binds 443 on loopback only.
           sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
-            WEFT_COMPOSE_EXTRA="$s23/deploy/test-server/compose.ci.yaml" \
+            WEFT_COMPOSE_EXTRA="$GITHUB_WORKSPACE/deploy/test-server/compose.ci.yaml" \
             "$s23/deploy/test-server/install.sh" >"$RUNNER_TEMP/s23.txt" 2>&1 || { tail -n 30 "$RUNNER_TEMP/s23.txt"; exit 1; }
           tail -n 15 "$RUNNER_TEMP/s23.txt"
           # It installed over the stopped run's database, from migration 0014 on.

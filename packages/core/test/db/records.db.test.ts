@@ -430,6 +430,7 @@ it("bounds JSON numbers before rendering and counts the same compact bytes at th
   await expect(checkDb(deep)).rejects.toMatchObject({ code: "22023", message: "record_limit" });
 });
 
+// Shared-runner CI duration reached 4274 ms.
 it("enforces every contract limit at the boundary and one past it", async () => {
   const limits = (await catalog())?.limits;
   if (!limits) throw new Error("Missing contract limits");
@@ -496,7 +497,7 @@ it("enforces every contract limit at the boundary and one past it", async () => 
   for (let n = existing; n < limits.types; n++) await define(`Tipo ${n}`);
   expect((await catalog())?.types.length).toBe(limits.types);
   await expect(define("Oltre il limite")).rejects.toEqual(new RecordInputError("limit"));
-});
+}, 15_000);
 
 it("removes expired record audit data without affecting its saved values", async () => {
   const v = await latest(scopeType);

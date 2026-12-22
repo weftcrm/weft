@@ -7,6 +7,8 @@ set -euo pipefail
 [[ "$WEFT_HOME" == /weft-ci/weft && "$LATENCY_BASE" =~ ^[0-9a-f]{40}$ ]]
 [[ "$1" == first || "$1" == last ]]
 harness="$PWD/apps/web/test/install"
+# The base checkout can predate the CI port overlay. Use this revision's file.
+compose_extra="$PWD/deploy/test-server/compose.ci.yaml"
 
 retire_instance() {
   sudo systemctl stop weft-disk.timer weft-disk.service
@@ -23,7 +25,7 @@ git worktree add --detach "$RUNNER_TEMP/weft-base" "$LATENCY_BASE"
 cd "$RUNNER_TEMP/weft-base"
 pnpm install --frozen-lockfile
 sudo WEFT_HOME="$WEFT_HOME" WEFT_SITE_ADDRESS="$WEFT_SITE_ADDRESS" WEFT_EDGE_TLS="$WEFT_EDGE_TLS" \
-  WEFT_COMPOSE_EXTRA="$PWD/deploy/test-server/compose.ci.yaml" deploy/test-server/install.sh
+  WEFT_COMPOSE_EXTRA="$compose_extra" deploy/test-server/install.sh
 test "$(docker run --rm --network none --entrypoint printenv weft-app:local WEFT_VERSION)" = "$LATENCY_BASE"
 sudo sed -nE 's/^[A-Z_]+_(PASSWORD|SECRET)=(.+)$/\2/p' "$WEFT_HOME/weft.env" |
   while IFS= read -r value; do echo "::add-mask::$value"; done

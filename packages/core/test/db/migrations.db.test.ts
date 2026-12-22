@@ -212,6 +212,7 @@ describe("migration runner", () => {
     ]);
   });
 
+  // Shared-runner CI duration reached 4004 ms, including database creation.
   it("keeps existing mail suppressions as company-scoped digests on upgrade", async () => {
     const database = await emptyDatabase();
     const migrator = await database.connect(MIGRATOR_ROLE);
@@ -226,7 +227,7 @@ describe("migration runner", () => {
       address=weft.mail_suppression_key(gen_random_uuid(),'stop@example.test') as cross_company
       from weft.mail_oppositions`);
     expect(result.rows).toEqual([{ size: 32, matches: true, cross_company: false }]);
-  });
+  }, 15_000);
 
   it("applies the shipped migrations in order as weft_migrator, which owns every table", async () => {
     const database = await emptyDatabase();

@@ -357,6 +357,8 @@ describe("lockout on the web", () => {
     expectLacks(anonymous, 'id="settings-lockout"');
   });
 
+  // Shared-runner CI duration reached 4947 ms. Repeated password checks can
+  // exceed the default five seconds.
   it("locks Giulia after five wrong passwords: then her right one gets the answer of a wrong one, and opens nothing", async () => {
     const answers: string[] = [];
     for (let i = 0; i < 5; i++) answers.push(await answer(await signIn(GIULIA.email, WRONG)));
@@ -384,8 +386,10 @@ describe("lockout on the web", () => {
     expect(notices.rows[0]?.n).toBe(1);
     // Every refusal is recorded, the two of the locked account included.
     expect(await refusedSignIns()).toBe(7);
-  });
+  }, 15_000);
 
+  // Shared-runner CI duration reached 4751 ms. Repeated password checks can
+  // exceed the default five seconds.
   it("resets the count when a right password opens a session, and counts nothing for an address without an account", async () => {
     for (let i = 0; i < 4; i++) await signIn(LUCA.email, WRONG);
     expect((await signIn(LUCA.email, LUCA.password)).status).toBe(200);
@@ -404,7 +408,7 @@ describe("lockout on the web", () => {
     // Recorded all the same, as a refusal on the company.
     expect(await refusedSignIns()).toBe(facts + 1);
     await admin.query("delete from weft_auth.sign_in_failures where user_id = $1", [ids.luca]);
-  });
+  }, 15_000);
 
   it("lets Marco see Giulia blocked and unlock her; Giulia cannot unlock anyone", async () => {
     const owner = await settings(cookies.marco);

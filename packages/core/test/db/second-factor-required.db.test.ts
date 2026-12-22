@@ -1309,6 +1309,7 @@ describe("the upgrade from S10", () => {
     }
   }
 
+  // Shared-runner CI duration reached 4050 ms, including database creation.
   it("adds the fields of S11 to the owner's bundles and keeps every field another migration added", async () => {
     await atS10(async ({ company, admin: s10admin, finish }) => {
       // The S10 follow-up (0012_grants_followup) gave the owner "lock" before
@@ -1352,8 +1353,9 @@ describe("the upgrade from S10", () => {
         });
       }
     });
-  });
+  }, 15_000);
 
+  // Shared-runner CI duration reached 4316 ms, including database creation.
   it("keeps the owner's lock of the S10 follow-up: after both migrations the owner reads the thresholds and the locked accounts, and unlocks", async () => {
     await atS10(async (s10) => {
       const code = await issueInstallCode(s10.runtime, s10.company);
@@ -1401,8 +1403,9 @@ describe("the upgrade from S10", () => {
       ).toBe(true);
       expect((await lockedAccounts(s10.business, s10.company, marco)).length).toBe(0);
     });
-  });
+  }, 15_000);
 
+  // Shared-runner CI duration reached 4061 ms, including database creation.
   it("keeps a company whose owner role passed to a person who has not enrolled: she enrols, and the team opens for her", async () => {
     await atS10(async (s10) => {
       const code = await issueInstallCode(s10.runtime, s10.company);
@@ -1468,5 +1471,5 @@ describe("the upgrade from S10", () => {
       )?.id as string;
       await setPersonRoles(s10.business, s10.company, giulia, marcoId, [sales]);
     });
-  });
+  }, 15_000);
 });

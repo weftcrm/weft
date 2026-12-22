@@ -104,6 +104,7 @@ async function seedSearch(db: TestDatabase, f: Fixture) {
   return { version, record, second, field, value };
 }
 
+// Shared-runner CI duration reached 4174 ms, including database creation.
 it("runs every read as the delegated person and binds pagination to the connection", async () => {
   const db = await createTestDatabase();
   try {
@@ -174,8 +175,9 @@ it("runs every read as the delegated person and binds pagination to the connecti
   } finally {
     await db.drop();
   }
-});
+}, 15_000);
 
+// Shared-runner CI duration reached 4373 ms, including database creation.
 it("keeps notes inside the JSON page and continues without duplicates", async () => {
   const db = await createTestDatabase();
   try {
@@ -194,7 +196,7 @@ it("keeps notes inside the JSON page and continues without duplicates", async ()
   } finally {
     await db.drop();
   }
-});
+}, 15_000);
 
 it("applies site and field masks, file visibility and role revocation to reads", async () => {
   const db = await createTestDatabase();
