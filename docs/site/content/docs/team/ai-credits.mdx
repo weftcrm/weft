@@ -44,3 +44,9 @@ Only the owner adapter can send text via `POST https://api.surplusintelligence.a
 Health data starts off. To allow structured measurements, select the separate health authorization when approving the provider and model. Weft records your decision with the key, provider, model, time and terms version. Surplus lacks the attestation and encryption of Orbio Incognito. Another provider could receive the question before Weft detects a mismatch. Withdraw authorization to stop use, then approve again without the health option to enable ordinary text only.
 
 Every person must have current evidence of consent to health processing and separate consent to sharing with this AI service. A missing or revoked consent blocks the entire request without fallback. Only a fixed instruction, [bounded measurements](/docs/developers/plugins#structured-health-requests) and choices from closed lists can be sent. Limits reduce errors but cannot detect every number entered in the wrong field. Health requests exclude names, birth dates, identifiers and contact details. Free text is unsupported because it can include other people's data. The plugin adds no agent tools. Tests use synthetic responses only.
+
+## Record assistant
+
+Only the owner opens this page. Under **Record assistant**, choose additional roles that may use approved providers. Owners already have that access, so the owner role is not listed. This grant covers use of approved providers only. Keys and configuration stay with the owner.
+
+Set **Conversation lifetime in hours** from 1 to 720. The default is 24. Saving clears current conversations and suggestions. See [Record assistant](/docs/team/record-assistant) for the panel on a contact.
