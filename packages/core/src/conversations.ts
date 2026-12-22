@@ -91,6 +91,7 @@ export interface ConversationThreadDetail {
     phone: string | null;
     conflict?: boolean;
     reviewed?: boolean;
+    cover?: boolean;
     unverified?: boolean;
     available: boolean;
     mine: boolean;

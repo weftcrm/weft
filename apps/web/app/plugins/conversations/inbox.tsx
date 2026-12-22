@@ -677,7 +677,7 @@ export function ConversationsInbox({
               <button type="submit">{t("mail.save")}</button>
             </form>
           ) : null}
-          {selected.queue ? (
+          {selected.queue && !(selected.queue.cover && selected.state === "archived") ? (
             <section>
               <form action={whatsappAction}>
                 <input type="hidden" name="thread" value={selected.id} />
@@ -724,6 +724,7 @@ export function ConversationsInbox({
                 </form>
               ) : null}
               {selected.queue.mine &&
+              !selected.queue.cover &&
               !selected.queue.reviewed &&
               !selected.queue.conflict &&
               !(selected.channelKind === "whatsapp_web" && selected.queue.unverified) ? (
@@ -790,7 +791,9 @@ export function ConversationsInbox({
               <button type="submit">{t("conversations.reply.submit")}</button>
             </form>
           ) : null}
-          {!selected.queue || selected.queue.mine ? (
+          {!selected.queue ||
+          (selected.queue.mine &&
+            !(selected.channelKind === "whatsapp_web" && selected.state === "archived")) ? (
             <form className="form" action={sendReplyAction} data-testid="conversations-reply-form">
               <input type="hidden" name="threadId" value={selected.id} />
               {selected.lineKey.startsWith("mail_") ? (
