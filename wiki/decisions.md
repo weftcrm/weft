@@ -2,6 +2,14 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
+## Meta Lead Ads (0110_meta_leads)
+
+**2026-12-22.** The dedicated [Page webhook](../apps/web/app/api/connectors/meta/route.ts) at `/api/connectors/meta` verifies the signature over the raw body before the [plugin](../plugins/meta/src/leads.ts) reuses the bounded JSON parser. This keeps connector delegations unchanged. The worker checks live owner authority across all routed sites when claiming work and again before committing the response.
+
+[Migration 0110](../packages/core/migrations/0110_meta_leads.sql) scopes `meta_apps`, `meta_forms`, `meta_requests` and `meta_quarantine` to the company. Signed malformed batches stay encrypted in quarantine for 30 days. Webhook delivery and recovery share a company-scoped lead ID digest. Erasure retains the digest so replay cannot recreate the request.
+
+An eligible owner takes technical custody of new contacts awaiting assignment. Existing contacts keep their assignee. Intake sends no outbound messages, creates no consent and exposes no assistant MCP tools.
+
 ## One-touch consent (0109_consent_requests)
 
 **2026-12-22 (#181).** [PostgreSQL](../packages/core/migrations/0109_consent_requests.sql) locks the contact and request and rechecks eligibility before consuming a ticket. Concurrent answers cannot both win. A new yes commits restricted proof, state and the exact UTF-8 JSON receipt bytes with their SHA-256 digest together. Downloads verify the original bytes, avoiding changes from reserializing JSON. A no revokes existing bindings for that purpose, including manual evidence, and stores a minimal refusal to suppress further prompts.

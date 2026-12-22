@@ -370,6 +370,13 @@ Each fresh runner measures two isolated installations. The base is the merge bas
 
 **Test server install** compares the same page and round on the same runner. The load cost is the loaded p95 minus the idle p95, floored at zero. A regression counts when the head cost exceeds the base cost by at least 5 ms and is strictly greater than 1.2 times the base cost. For example, costs of 25 and 30 ms are exactly 20% apart and pass. Costs of 25 and 31 ms cross both limits. [The gate](../apps/web/test/install/mcp-latency.ts) blocks at 14 of 27 such comparisons on either page. Missing or invalid measurements fail the check. It separately warns for each revision if the original idle-to-loaded capacity budget is exceeded in at least 14 pairs. [Latency tests](../apps/web/test/install/mcp-latency.test.ts) and [pressure tests](../apps/web/test/install/mcp-pressure.test.ts) cover these rules and the write spread.
 
+## Meta Lead Ads (0110_meta_leads)
+
+- [Webhook tests](../packages/core/test/meta-webhook.test.ts) check subscription verification, signatures over exact bytes before parsing, the 4 MiB boundary, oversized streams and concurrent storage limits.
+- [Plugin tests](../plugins/meta/leads.test.ts) cover numeric Page IDs, mismatched Pages, valid entries beside malformed ones, opaque cursors and separation of invalid answers from contact fields. Health and unmapped answers are discarded.
+- The [database scenario](../packages/core/test/db/meta.db.test.ts) checks durable intake before retrieval, deduplication across retries and recovery, assignment after merges and undo, export, erasure and disabled access.
+- The [owner browser scenario](../apps/web/test/browser/owner.browser.test.ts) installs the plugin, posts a signed event and simulates Graph reads. It follows the mobile contact link back to the queue, assigns the contact, triggers recovery and checks that each contact appears once.
+
 ## One-touch consent (0109_consent_requests)
 
 - [Web tests](../apps/web/test/consent.test.ts) cover isolation, rate limits, oversized requests, tablet sign-out and cache and referrer protection for proof downloads and denials. The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) exercises the phone screen and signed-out tablet handoff.
