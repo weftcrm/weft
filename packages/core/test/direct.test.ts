@@ -94,3 +94,39 @@ it.each([
   await expect(call("openai")).rejects.toThrow(/^ai_(rate|unavailable)$/);
   expect(mock).toHaveBeenCalledOnce();
 });
+it("removes escaped key material from model IDs and rejects raw echoes", async () => {
+  vi.stubGlobal(
+    "fetch",
+    async () =>
+      new Response('{"data":[{"id":"synthetic\\u002dkey"},{"id":"safe"}]}', {
+        headers: { "content-type": "application/json" },
+      }),
+  );
+  expect(await modelsFor("openai", secret)).toEqual(["safe"]);
+  vi.stubGlobal("fetch", async () => Response.json({ ...chat, metadata: secret }));
+  await expect(call("openai")).rejects.toThrow("ai_unavailable");
+});
+it.each(["global", undefined])(
+  "refuses ambiguous Anthropic geography %s",
+  async (inference_geo) => {
+    vi.stubGlobal("fetch", async () =>
+      Response.json({
+        usage: { input_tokens: 2, output_tokens: 1, inference_geo },
+        stop_reason: "end_turn",
+        content: [{ type: "text", text: "OK" }],
+      }),
+    );
+    await expect(call("anthropic")).rejects.toThrow("ai_unavailable");
+  },
+);
+it("scales the deadline with the token limit and caps it", async () => {
+  const deadline = vi.spyOn(AbortSignal, "timeout");
+  try {
+    vi.stubGlobal("fetch", async () => Response.json(chat));
+    for (const limit of [20, 8192])
+      await generate("openai", secret, "fixture", "private", limit, new AbortController().signal);
+    expect(deadline.mock.calls).toEqual([[30600], [240000]]);
+  } finally {
+    deadline.mockRestore();
+  }
+});

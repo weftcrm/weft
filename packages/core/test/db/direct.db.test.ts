@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
+import * as health from "../../src/ai/health.ts";
+import { vaultKeys } from "../../src/connectors/vault.ts";
+import { asViewer } from "../../src/contacts.ts";
 import {
   activateDirect,
   availableDirect,
@@ -9,6 +13,7 @@ import {
   createOwner,
   createPerson,
   directSettings,
+  directTotals,
   healthDirect,
   issueInstallCode,
   type PersonActor,
@@ -20,6 +25,7 @@ import {
   withCompany,
 } from "../../src/index.ts";
 import { createTestDatabase, openFullSession } from "../../src/testing.ts";
+import { seal } from "../../src/two-factor.ts";
 
 it("binds paid calls to a tested destination, role and single operation", async () => {
   const db = await createTestDatabase();
@@ -137,7 +143,167 @@ it("binds paid calls to a tested destination, role and single operation", async 
         ),
       ).rejects.toThrow("ai_policy");
       expect(send).toHaveBeenCalledTimes(3);
-      expect(await removeDirect(scope, active.revision)).toBe(true);
+      const sql = async (
+        op: string,
+        revision: string | null,
+        request: string | null = null,
+        payload?: unknown,
+        cipher?: Buffer,
+      ) =>
+        asViewer(
+          business,
+          company,
+          op === "save" ? owner : user,
+          async (c) =>
+            (
+              await c.query("select weft.direct_ai($1,$2,$3,$4,$5) value", [
+                op,
+                revision,
+                request,
+                payload,
+                cipher,
+              ])
+            ).rows[0].value,
+        );
+      await setPersonRoles(business, company, owner, user.id, [role.id]);
+      expect(await sql("use", active.revision)).toBe(true);
+      const operation = randomUUID();
+      const { receipt } = await sql("claim", active.revision, operation);
+      expect(await sql("finish", active.revision, operation, { receipt })).toBe(true);
+      expect(
+        await sql("finish", active.revision, operation, { receipt, input: 1, output: 1 }),
+      ).toBe(false);
+      const ask = (authorize = question.authorize) =>
+        questionDirect(staff, { ...call, requestId: randomUUID() }, { ...question, authorize });
+      let checks = 0;
+      send.mockClear();
+      await expect(
+        ask(async () => {
+          if (++checks === 2) await setPersonRoles(business, company, owner, user.id, []);
+          return true;
+        }),
+      ).rejects.toThrow("ai_policy");
+      expect(send).not.toHaveBeenCalled();
+      await setPersonRoles(business, company, owner, user.id, [role.id]);
+      checks = 0;
+      await expect(ask(async () => ++checks !== 3)).rejects.toThrow("ai_policy");
+      expect(send).toHaveBeenCalledOnce();
+      const reply = (content: string, reason = "stop") =>
+        Response.json({
+          choices: [{ finish_reason: reason, message: { content } }],
+          usage: { prompt_tokens: 2, completion_tokens: 1 },
+        });
+      for (const response of [reply(key), reply("cut", "length")]) {
+        send.mockResolvedValueOnce(response);
+        await expect(ask()).rejects.toThrow();
+      }
+      expect((await directSettings(scope))?.usage?.input).toBe(10);
+      const held: string[] = [];
+      let release = () => {};
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const hold = async (url: string) => {
+        held.push(url);
+        await gate;
+        return reply("done");
+      };
+      send.mockImplementationOnce(hold).mockImplementationOnce(hold);
+      const inflight = [ask(), ask()];
+      try {
+        await vi.waitFor(() => expect(held).toHaveLength(2), { timeout: 5000 });
+        await expect(ask()).rejects.toThrow("ai_busy");
+      } finally {
+        release();
+        await Promise.all(inflight);
+      }
+      const abort = new AbortController();
+      let transport: AbortSignal | null | undefined;
+      send.mockImplementationOnce(async (_, init) => {
+        transport = init.signal;
+        return new Promise<Response>((_, reject) =>
+          init.signal?.addEventListener("abort", () => reject(Error("cancelled"))),
+        );
+      });
+      const cancelled = questionDirect(
+        staff,
+        { ...call, requestId: randomUUID() },
+        { ...question, signal: abort.signal },
+      );
+      await vi.waitFor(() => expect(transport).toBeTruthy());
+      abort.abort();
+      await expect(cancelled).rejects.toThrow();
+      expect(transport?.aborted).toBe(true);
+      send.mockImplementationOnce(async () => {
+        await removeDirect(scope, active.revision);
+        return reply("discard");
+      });
+      await expect(ask()).rejects.toThrow("ai_policy");
+      expect(await directTotals(scope)).toMatchObject([
+        { revision: active.revision, input: 16, output: 8 },
+      ]);
+      send.mockClear();
+      for (const id of ["openaiUS", "mistralUS", "anthropic", "google", "xai"] as const) {
+        expect(await connectDirect(scope, null, id, key, true)).toBe(true);
+        const revision = (await directSettings(scope))?.revision ?? "";
+        expect(await activateDirect(scope, revision, { ...config, health: true })).toBe(false);
+        expect(send).not.toHaveBeenCalled();
+        await removeDirect(scope, revision);
+      }
+      // Even a correctly sealed but inconsistent legacy row must fail before reading evidence.
+      const bad = {
+        ...config,
+        revision: randomUUID(),
+        id: "openaiUS",
+        health: true,
+        active: true,
+        acknowledged: true,
+      };
+      const aad = JSON.stringify([
+        "direct",
+        company,
+        bad.id,
+        bad.revision,
+        bad.model,
+        bad.limit,
+        bad.roles,
+        true,
+        true,
+        true,
+      ]);
+      expect(await sql("save", null, null, bad, seal(vaultKeys().key, Buffer.from(key), aad))).toBe(
+        true,
+      );
+      const schema = vi.spyOn(health, "healthPrompt").mockResolvedValue("validated");
+      try {
+        await expect(
+          healthDirect(
+            staff,
+            { revision: bad.revision, requestId: randomUUID() },
+            { installation: randomUUID(), action: "describe", people: [] },
+            question.signal,
+          ),
+        ).rejects.toThrow("ai_policy");
+        expect(schema).not.toHaveBeenCalled();
+      } finally {
+        schema.mockRestore();
+      }
+      await removeDirect(scope, bad.revision);
+      for (const text of [null, " ", "OK.", "Ok", "reachable"]) {
+        await connectDirect(scope, null, "openai", key, false);
+        const revision = (await directSettings(scope))?.revision ?? "";
+        send
+          .mockResolvedValueOnce(Response.json({ data: [{ id: "fixture" }] }))
+          .mockResolvedValueOnce(text === null ? new Response(null, { status: 503 }) : reply(text));
+        const result = activateDirect(scope, revision, config);
+        if (text?.trim()) expect(await result).toBe(true);
+        else
+          await expect(result).rejects.toThrow(text === null ? "ai_unavailable" : "ai_unexpected");
+        const state = await directSettings(scope);
+        expect(state?.active).toBe(!!text?.trim());
+        await removeDirect(scope, state?.revision ?? "");
+      }
+
       expect(await directSettings(scope)).toBeNull();
     } finally {
       vi.unstubAllGlobals();

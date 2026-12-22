@@ -14,16 +14,20 @@ import {
 } from "../../src/ai/personal.ts";
 import { routeAi } from "../../src/ai/router.ts";
 import {
+  activateDirect,
   BUSINESS_ROLE,
   changeConnector,
   changePlugin,
   configureOrbio,
   configureSurplus,
+  connectDirect,
   createContact,
   createOwner,
   createPerson,
   createSite,
   deactivatePerson,
+  directSettings,
+  healthDirect,
   installOfficialPlugin,
   installPlugin,
   issueInstallCode,
@@ -37,10 +41,12 @@ import {
   RUNTIME_ROLE,
   readNotifications,
   readRoles,
+  removeDirect,
   requestOrbio,
   requestSurplus,
   SURPLUS,
   setPersonRoles,
+  setPersonSites,
   surplusOptions,
   surplusTerms,
   withCompany,
@@ -716,6 +722,71 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       await expect(healthPrompt(scope, "openai", eu)).resolves.toContain('"value":13');
       await expect(healthPrompt(scope, "mistral", eu)).rejects.toThrow("ai_policy");
       await expect(healthPrompt(scope, "openai", input)).rejects.toThrow("ai_policy");
+      const staff = { ...scope, actor: user };
+      const sales = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+      if (!sales) throw Error("missing sales");
+      await setPersonRoles(business, company, owner, user.id, [sales.id]);
+      await setPersonSites(business, company, owner, user.id, [siteId]);
+      for (const destination of ["orbio", "surplus"] as const) {
+        await expect(healthPrompt(staff, destination, input)).rejects.toMatchObject({
+          code: "42501",
+        });
+      }
+      const original = globalThis.fetch;
+      const direct = vi.fn(async (_url: string, options: RequestInit) =>
+        Response.json(
+          options.body
+            ? {
+                choices: [{ finish_reason: "stop", message: { content: "OK." } }],
+                usage: { prompt_tokens: 2, completion_tokens: 1 },
+              }
+            : { data: [{ id: "fixture" }] },
+        ),
+      );
+      vi.stubGlobal("fetch", direct);
+      try {
+        expect(await connectDirect(scope, null, "openai", "synthetic-secret", false)).toBe(true);
+        const pending = (await directSettings(scope))?.revision ?? "";
+        expect(
+          await activateDirect(scope, pending, {
+            roles: [sales.id],
+            health: true,
+            limit: 64,
+            model: "fixture",
+          }),
+        ).toBe(true);
+        const revision = (await directSettings(scope))?.revision ?? "";
+        const medical = () =>
+          healthDirect(
+            staff,
+            { revision, requestId: randomUUID() },
+            eu,
+            new AbortController().signal,
+          );
+        await expect(medical()).rejects.toThrow("ai_policy");
+        await evidenceDb.query("update weft.contacts set assignee=$1 where id=$2", [
+          user.id,
+          eu.people[0]?.subject,
+        ]);
+        await expect(healthPrompt(staff, "mistral", eu)).rejects.toThrow("ai_policy");
+        await expect(medical()).resolves.toBe("OK.");
+        expect(direct).toHaveBeenCalledTimes(3);
+        expect(direct.mock.calls[2]?.[1].body).not.toContain(eu.people[0]?.subject);
+        direct.mockImplementationOnce(async () => {
+          await setPersonSites(business, company, owner, user.id, []);
+          return Response.json({
+            choices: [{ finish_reason: "stop", message: { content: "discard" } }],
+            usage: { prompt_tokens: 2, completion_tokens: 1 },
+          });
+        });
+        await expect(medical()).rejects.toThrow("ai_policy");
+        await expect(medical()).rejects.toThrow("ai_policy");
+        expect(direct).toHaveBeenCalledTimes(4);
+        await removeDirect(scope, revision);
+      } finally {
+        vi.stubGlobal("fetch", original);
+        await setPersonRoles(business, company, owner, user.id, []);
+      }
       const send = async (data = input) =>
         requestOrbio(scope, { revision: await active(), health: true, input: data });
       const delivered: string[] = [];

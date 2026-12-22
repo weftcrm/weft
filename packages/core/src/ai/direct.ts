@@ -48,6 +48,8 @@ function db<T>(
 }
 export const availableDirect = (s: VaultScope) =>
   db<Pick<Settings, "revision" | "id" | "model" | "limit" | "health">>(s, "available");
+export const directTotals = (s: VaultScope) =>
+  db<(Usage & { supplier: DirectId; revision: string })[]>(s, "totals");
 export const directSettings = (s: VaultScope) => db<Settings>(s, "read");
 export const removeDirect = (s: VaultScope, revision: string) => db<boolean>(s, "remove", revision);
 const binding = (s: VaultScope, v: Settings) =>
@@ -110,13 +112,20 @@ export async function connectDirect(
   );
 }
 async function credential(s: VaultScope, revision: string, op: "test" | "claim", request?: string) {
-  const row = await db<Settings & { cipher: string }>(s, op, revision, request);
+  const row = await db<Settings & { cipher: string; receipt: string; busy?: boolean }>(
+    s,
+    op,
+    revision,
+    request,
+  );
+  if (row?.busy) throw Error("ai_busy");
   if (!row || !Object.hasOwn(directProviders, row.id)) throw Error("ai_policy");
   const plain = open(vaultKeys().key, Buffer.from(row.cipher, "hex"), binding(s, row));
   if (!plain) throw Error("ai_policy");
   try {
     return {
       id: row.id,
+      receipt: row.receipt,
       acknowledged: row.acknowledged,
       model: row.model,
       limit: row.limit,
@@ -137,6 +146,7 @@ async function dispatch(
   signal: AbortSignal,
   health: boolean,
   authorize: () => Promise<boolean>,
+  record: (u: Usage) => void,
 ) {
   const { id, key, model, limit } = v;
   const region = directProviders[id].region;
@@ -152,7 +162,7 @@ async function dispatch(
       region,
       send: async () => {
         if ((await authorize()) !== true) throw Error("ai_policy");
-        return { cost: 0, value: await generate(id, key, model, prompt, limit, signal) };
+        return { cost: 0, value: await generate(id, key, model, prompt, limit, signal, record) };
       },
     },
   });
@@ -187,20 +197,44 @@ export async function activateDirect(
   };
   if (!(await save(s, revision, testing, key))) return false;
   const current = async () => (await directSettings(s))?.revision === testing.revision;
-  const { text, input, output, ticks } = await dispatch(
-    { ...testing, key },
-    "Reply with OK.",
-    new AbortController().signal,
-    false,
-    current,
+  const probe = await db<{ busy?: boolean; receipt: string }>(
+    s,
+    "probe",
+    testing.revision,
+    testing.revision,
   );
-  if (text.trim() !== "OK") return false;
+  if (probe?.busy) throw Error("ai_busy");
+  if (!probe?.receipt) return false;
+  let usage: Usage | null = null;
+  try {
+    await dispatch(
+      { ...testing, key, receipt: probe.receipt },
+      "Reply with OK.",
+      new AbortController().signal,
+      false,
+      current,
+      (u) => {
+        usage = u;
+      },
+    );
+  } finally {
+    await settle(s, testing.revision, testing.revision, probe.receipt, usage);
+  }
   return save(
     s,
     testing.revision,
-    { ...testing, active: true, revision: randomUUID(), usage: { input, output, ticks } },
+    { ...testing, active: true, revision: randomUUID(), usage: null },
     key,
   );
+}
+async function settle(
+  s: VaultScope,
+  revision: string,
+  request: string,
+  receipt: string,
+  usage: Usage | null,
+) {
+  if (!(await db(s, "finish", revision, request, { receipt, ...usage }))) throw Error("ai_policy");
 }
 type Call = { revision: string; requestId: string };
 async function run(
@@ -209,31 +243,31 @@ async function run(
   q: AiQuestion | HealthInput,
   signal: AbortSignal,
 ) {
+  // A stalled authorization must never dispatch after the six-minute slot expires.
+  const deadline = AbortSignal.any([signal, AbortSignal.timeout(300000)]);
   const v = await credential(s, revision, "claim", requestId);
-  const current = async () => !!(await db(s, "use", revision));
-  const prepare = async () => {
-    if ("question" in q) return questionPrompt(q);
-    if (!v.health || (v.id !== "openai" && v.id !== "mistral")) throw Error("ai_policy");
-    return healthPrompt(s, v.id, q);
-  };
-  const prompt = await prepare();
-  const authorize = async () =>
-    ("question" in q ? (await q.authorize()) === true : true) &&
-    (await prepare()) === prompt &&
-    (await current());
-  const { text, input, output, ticks } = await dispatch(
-    v,
-    prompt,
-    signal,
-    !("question" in q),
-    authorize,
-  );
-  if (
-    !(await authorize()) ||
-    !(await db(s, "finish", revision, requestId, { input, output, ticks }))
-  )
-    throw Error("ai_policy");
-  return text;
+  let usage: Usage | null = null;
+  try {
+    const current = async () => !!(await db(s, "use", revision));
+    const prepare = async () => {
+      if ("question" in q) return questionPrompt(q);
+      if (!v.health || (v.id !== "openai" && v.id !== "mistral")) throw Error("ai_policy");
+      return healthPrompt(s, v.id, q);
+    };
+    const prompt = await prepare();
+    const authorize = async () =>
+      ("question" in q ? (await q.authorize()) === true : true) &&
+      (await prepare()) === prompt &&
+      (await current());
+    const { text } = await dispatch(v, prompt, deadline, !("question" in q), authorize, (u) => {
+      usage = u;
+    });
+    deadline.throwIfAborted();
+    if (!(await authorize())) throw Error("ai_policy");
+    return text;
+  } finally {
+    await settle(s, revision, requestId, v.receipt, usage);
+  }
 }
 export function questionDirect(s: VaultScope, call: Call, question: AiQuestion) {
   return askQuestion((q) => run(s, call, q, q.signal), question);

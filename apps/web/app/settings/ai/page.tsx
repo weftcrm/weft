@@ -12,6 +12,7 @@ import {
   directDestinations,
   directModels,
   directSettings,
+  directTotals,
   orbioOptions,
   orbioSettings,
   readRoles,
@@ -308,16 +309,23 @@ async function directAction(
       health: data.has("medical"),
       limit: Number(data.get("tokens")),
     });
-  })().catch(() => false);
+  })().catch((e) => {
+    if (e instanceof Error && e.message === "ai_unexpected")
+      redirect("/settings/ai?directError=unexpected#direct");
+    if (e instanceof Error && e.message === "ai_busy")
+      redirect("/settings/ai?directError=busy#direct");
+    return false;
+  });
   redirect(ok ? "/settings/ai?saved=1#direct" : "/settings/ai?directError=1#direct");
 }
 async function renderDirect(
   { pool, company, person }: Awaited<ReturnType<typeof access>>,
   load: boolean,
-  failed: boolean,
+  failed: string | undefined,
 ) {
   const scope = { business: pool, companyId: company, actor: person };
   const state = await directSettings(scope);
+  const history = await directTotals(scope);
   const t = await requestTranslator();
   const models = state && load ? await directModels(scope, state.revision).catch(() => []) : null;
   const roles = models ? await readRoles(pool, company, person) : [];
@@ -334,7 +342,30 @@ async function renderDirect(
     <section className="room__section" id="direct">
       <h2 className="room__heading">{t("personal.key")}</h2>
       <p className="room__text">{t("direct.info")}</p>
-      {failed && <p role="alert">{t("direct.error")}</p>}
+      {failed && (
+        <p role="alert">
+          {t(
+            failed === "unexpected"
+              ? "direct.unexpected"
+              : failed === "busy"
+                ? "direct.busy"
+                : "direct.error",
+          )}
+        </p>
+      )}
+      {history?.some((item) => item.revision !== state?.revision) && (
+        <details>
+          <summary>{t("direct.previous")}</summary>
+          {history
+            .filter((item) => item.revision !== state?.revision)
+            .map((item) => (
+              <p key={item.revision}>
+                {names[item.supplier]} · {item.revision.slice(0, 8)} · {item.input} / {item.output}{" "}
+                {item.ticks !== null && " · USD " + item.ticks / 1e10}
+              </p>
+            ))}
+        </details>
+      )}
       {state ? (
         <>
           <p>
@@ -526,13 +557,7 @@ export default async function AiPage({
           <Submit primary label={t("ai.save")} />
         </form>
       </section>
-      {
-        await renderDirect(
-          { pool, company, person },
-          query.models === "1",
-          query.directError === "1",
-        )
-      }
+      {await renderDirect({ pool, company, person }, query.models === "1", query.directError)}
       {await renderSurplus({ pool, company, person })}
       {accessPolicy && (
         <section className="room__section">

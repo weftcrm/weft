@@ -34,8 +34,9 @@ type Wire = {
     thoughtsTokenCount?: number;
   };
 };
+class InvalidReply extends Error {}
 function requireValid(value: unknown): asserts value {
-  if (!value) throw Error("ai_response");
+  if (!value) throw new InvalidReply("ai_response");
 }
 const common = {
   headers: (key: string) => ({ authorization: "Bearer " + key }),
@@ -130,16 +131,19 @@ async function exchange(
   path: string,
   signal: AbortSignal,
   body?: unknown,
+  limit = 0,
+  record?: (u: Usage) => void,
 ): Promise<Wire> {
   const response = await fetch(a.origin + path, {
     method: body ? "POST" : "GET",
     headers: { ...a.headers(key), "content-type": "application/json" },
     body: body ? JSON.stringify(body) : null,
-    signal: AbortSignal.any([signal, AbortSignal.timeout(30000)]),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(Math.min(240000, 30000 + 30 * limit))]),
     redirect: "error",
     cache: "no-store",
   });
   if (response.status === 429) throw Error("ai_rate");
+  if (!response.ok) throw Error("ai_unavailable");
   requireValid(
     response.status === 200 &&
       response.headers.get("content-type")?.split(";")[0] === "application/json" &&
@@ -152,9 +156,35 @@ async function exchange(
     requireValid(size <= 1048576);
     chunks.push(Buffer.from(part));
   }
-  const raw = new TextDecoder("utf8", { fatal: true }).decode(Buffer.concat(chunks));
+  let raw: string, wire: Wire;
+  try {
+    raw = new TextDecoder("utf8", { fatal: true }).decode(Buffer.concat(chunks));
+    wire = JSON.parse(raw);
+  } catch {
+    throw new InvalidReply("ai_response");
+  }
+  requireValid(wire && typeof wire === "object");
+  if (record) {
+    const u = wire.usage,
+      g = wire.usageMetadata;
+    const input =
+      a === directProviders.google
+        ? g?.promptTokenCount
+        : a === directProviders.anthropic
+          ? u?.input_tokens
+          : u?.prompt_tokens;
+    const output =
+      a === directProviders.google
+        ? g?.candidatesTokenCount + (g?.thoughtsTokenCount ?? 0)
+        : a === directProviders.anthropic
+          ? u?.output_tokens
+          : u?.completion_tokens;
+    const ticks = a === directProviders.xai ? (u?.cost_in_usd_ticks ?? null) : null;
+    if (count(input) && count(output) && (ticks === null || count(ticks)))
+      record({ input, output, ticks });
+  }
   requireValid(!raw.includes(key));
-  return JSON.parse(raw);
+  return wire;
 }
 export async function modelsFor(id: DirectId, key: string) {
   try {
@@ -177,6 +207,7 @@ export async function generate(
   prompt: string,
   limit: number,
   signal: AbortSignal,
+  record?: (u: Usage) => void,
 ) {
   try {
     requireValid(
@@ -189,7 +220,7 @@ export async function generate(
     const a = directProviders[id];
     const [path, body] = a.build(model, prompt, limit);
     signal.throwIfAborted();
-    const answer = a.parse(await exchange(a, key, path, signal, body));
+    const answer = a.parse(await exchange(a, key, path, signal, body, limit, record));
     const { input, output, ticks, text } = answer;
     requireValid(
       count(input) &&
@@ -197,13 +228,14 @@ export async function generate(
         output <= limit &&
         (ticks === null || count(ticks)) &&
         typeof text === "string" &&
-        text.trim() &&
-        !text.includes(key) &&
+        text.replace(/[\p{Cc}\p{Bidi_Control}]/gu, "").trim() &&
+        !text.replace(/(?![\n\t])[\p{Cc}\p{Bidi_Control}]/gu, "").includes(key) &&
         !text.includes("\0") &&
         Buffer.byteLength(text) <= 65536,
     );
     return answer;
   } catch (e) {
+    if (e instanceof InvalidReply && record) throw Error("ai_unexpected");
     throw Error(e instanceof Error && e.message === "ai_rate" ? "ai_rate" : "ai_unavailable");
   }
 }
