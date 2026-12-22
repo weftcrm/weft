@@ -6543,6 +6543,12 @@ it("inventories personal stores and the reason for each exclusion", async () => 
       "Item history exported and erased, account and company settings belong to staff",
     "weft.calendar_revocations":
       "Encrypted provider revocation queue with no subject or event data",
+    "weft.consent_requests": "Ticket metadata exported and removed on hold or erasure",
+    "weft.consent_receipts":
+      "Personal evidence and state exported and erased, shared evidence reviewed",
+    "weft.consent_declarations": "History exported and reason redacted on erasure",
+    "weft.consent_refusals": "Exported with minimal suppression retained",
+    "weft.consent_versions": "Plugin identifier, purpose, version and copy digest only",
     "weft.companies": "Company settings and budgets",
     "weft.company_themes": "Company settings and budgets",
     "weft.connector_effects":
@@ -7662,6 +7668,54 @@ it("records one consent answer and rejects stale links and declarations as evide
   expect(await ended(withdrawn)).toBe("revoked");
   await admin.query("delete from weft.plugin_company_records where id=$1", [external]);
   expect((await options(withdrawn))?.status).toBe("none");
+  // Subject exports carry exact self evidence, never another person's receipt or a bearer.
+  const rights = async (id: string, operation: "export" | "erase") =>
+    asViewer(
+      business,
+      company,
+      owner,
+      async (c) =>
+        (await c.query("select weft.person_request($1,$2) result", [id, operation])).rows[0].result,
+    );
+  expect(await rights(child, "export")).toMatchObject({ review: true, consents: { receipts: [] } });
+  const parentExport = await rights(subject, "export");
+  expect(parentExport.review).toBe(true);
+  expect(parentExport.consents.receipts).toHaveLength(2);
+  expect(await rights(legacy, "export")).toMatchObject({
+    consents: { refusals: [{ version: "1" }], declarations: [{ endedBy: "no" }] },
+  });
+  const [yesFile] = await receipts(agreed);
+  const reviewKey = await token(true, "link", agreed);
+  const own = await rights(agreed, "export");
+  expect(own).toMatchObject({
+    review: false,
+    consents: {
+      declarations: [{ endedBy: "yes" }],
+      requests: [{ channel: "link" }],
+      receipts: [{ sha256: yesFile.digest.toString("hex") }],
+    },
+  });
+  expect(Buffer.from(own.consents.receipts[0].file, "base64")).toEqual(yesFile.body);
+  expect(JSON.stringify(own)).not.toContain(reviewKey);
+  expect(await rights(agreed, "erase")).toMatchObject({ review: false });
+  expect(await read(reviewKey)).toBeNull();
+  expect(await receipts(agreed)).toHaveLength(0);
+  expect(await issue(false, "link", agreed)).toBeNull();
+  expect(
+    (
+      await admin.query("select from weft.plugin_company_records where id in ($1,$2)", [
+        yesFile.proof,
+        yesFile.state,
+      ])
+    ).rowCount,
+  ).toBe(0);
+  expect(
+    (
+      await admin.query("select reason,ended_by from weft.consent_declarations where subject=$1", [
+        agreed,
+      ])
+    ).rows,
+  ).toEqual([{ reason: "—", ended_by: "yes" }]);
   await outside(legacy, true);
   expect((await options(legacy))?.status).toBe("yes");
   await closeImportSession(business, company, owner, history, "completed");
@@ -7681,4 +7735,6 @@ it("records one consent answer and rejects stale links and declarations as evide
   const abandoned = await token(false, "link", deleted);
   await admin.query("delete from weft.contacts where id=$1", [deleted]);
   expect(await read(abandoned)).toBeNull();
+  expect(await rights(subject, "erase")).toMatchObject({ review: true });
+  expect(await receipts(child)).toHaveLength(1);
 });

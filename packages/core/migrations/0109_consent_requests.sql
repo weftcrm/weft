@@ -107,7 +107,7 @@ returns boolean language sql stable set search_path='' as $$
   select weft.bound_evidence($1,$2,$3) and not exists(
     select from weft.consent_receipts r where r.company_id=weft.require_company()
       and (r.proof=($3->>'proof')::uuid or r.state=($3->>'state')::uuid)
-      and (r.subject<>$1 or r.state<>($3->>'state')::uuid or r.proof<>($3->>'proof')::uuid
+      and (weft.rights_pending(r.subject) or weft.rights_pending(r.responder) or r.subject<>$1 or r.state<>($3->>'state')::uuid or r.proof<>($3->>'proof')::uuid
         or ($3->>'version')::integer<>1 or ($3->>'proofVersion')::integer<>1
         or r.majority<=weft.tax_company_date(statement_timestamp())))
 $$;
@@ -143,9 +143,9 @@ alter function weft.company_link(uuid,uuid,boolean) rename to original_company_l
 create function weft.company_link(viewer uuid,item uuid,writing boolean) returns uuid
 language sql stable set search_path='' as $$
   select case when r.id is null or writing then weft.original_company_link(viewer,item,writing)
-    when a.site_id=any(weft.person_sites(viewer)) and a.merged_into is null then
+    when a.site_id=any(weft.person_sites(viewer)) and a.merged_into is null and a.erased_at is null then
       coalesce(weft.original_company_link(viewer,item,false),
-        case when weft.company_contact_allowed(viewer,a,true,false) and c.merged_into is null
+        case when weft.company_contact_allowed(viewer,a,true,false) and c.merged_into is null and c.erased_at is null
           and c.site_id=any(weft.person_sites(viewer)) then a.id end) end
     from (select weft.require_company() tenant) t
     left join weft.consent_receipts r on r.company_id=t.tenant and item in (r.proof,r.state)
@@ -174,7 +174,7 @@ begin
       limit 1),'writable',weft.company_contact_allowed(viewer,c,true,true)))
     from weft.contacts c join weft.plugins p on p.company_id=c.company_id and p.state='enabled'
     cross join lateral jsonb_each(p.manifest#>'{data,consentRequests}') as request(k,q)
-    where c.company_id=weft.require_company() and c.id=p_subject and c.merged_into is null and c.kind='person'
+    where c.company_id=weft.require_company() and c.id=p_subject and c.merged_into is null and c.erased_at is null and c.kind='person'
       and (weft.company_contact_allowed(viewer,c,true,false) or
         (weft.audit_search_owner() and weft.company_contact_allowed(viewer,c,false,false)) or
         exists(select from weft.consent_receipts r join weft.plugin_company_records d on d.id=r.proof
@@ -205,11 +205,13 @@ begin
     and manifest->'data'->'consentRequests'->p_purpose->'internalDeclaration'='true' for share;
   if not found then return false; end if;
   perform from weft.contacts c where c.company_id=tenant and c.id=p_subject and c.kind='person'
-    and c.merged_into is null and weft.company_contact_allowed(viewer,c,false,true)
+    and c.merged_into is null and c.erased_at is null and weft.company_contact_allowed(viewer,c,false,true)
     and exists(select from weft.import_records i where i.company_id=tenant and i.target_kind='contact'
       and i.target_id=c.id and i.outcome in ('applied','updated','skipped')
       and (p_session is null or i.session_id=p_session)) for update;
-  if not found or weft.consent_status(p_subject,p,p_purpose)<>'none' then return false; end if;
+  if not found or weft.rights_pending(p_subject) or weft.consent_status(p_subject,p,p_purpose)<>'none'
+    or exists(select from weft.consent_declarations where company_id=tenant and subject=p_subject
+      and plugin=p_plugin and purpose=p_purpose) then return false; end if;
   insert into weft.consent_declarations(company_id,subject,plugin,purpose,declared_by,reason)
     values(tenant,p_subject,p_plugin,p_purpose,viewer,p_reason) returning id into declaration;
   perform weft.open_action_attempt(fact,'user',viewer::text,'web','core.consent.declared',1,'contact',p_subject,'plugin_actions',30);
@@ -226,7 +228,7 @@ language plpgsql stable security definer set search_path='' as $$
 declare viewer uuid:=weft.require_web_credential();
 begin
   return (select r.body from weft.consent_receipts r
-    join weft.contacts c on c.company_id=r.company_id and c.id=r.subject and c.merged_into is null
+    join weft.contacts c on c.company_id=r.company_id and c.id=r.subject and c.merged_into is null and c.erased_at is null
     join weft.plugin_company_records d on d.company_id=r.company_id and d.id=r.proof
     join weft.plugins p on p.company_id=d.company_id and p.id=d.plugin and p.state='enabled'
     where r.company_id=weft.require_company() and r.id=p_receipt
@@ -241,15 +243,16 @@ grant execute on function weft.consent_file(uuid) to weft_business;
 
 create index consent_expiry on weft.consent_requests(company_id,expires_at);
 create function weft.expire_consent() returns void language sql set search_path='' as $$
-  delete from weft.consent_requests where id in (
+  delete from weft.consent_requests where company_id=weft.require_company() and id in (
     select id from weft.consent_requests where company_id=weft.require_company()
-      and expires_at<=statement_timestamp() order by expires_at limit 100 for update skip locked)
+      and expires_at<=statement_timestamp() order by expires_at limit 100 for update skip locked);
 $$;
 revoke all on function weft.expire_consent() from public;
 alter function weft.sweep_plugins() rename to sweep_plugin_installations;
 revoke all on function weft.sweep_plugin_installations() from weft_jobs;
 create function weft.sweep_plugins() returns integer language plpgsql security definer set search_path='' as $$
 begin
+  perform weft.lock_team(weft.require_company());
   perform weft.expire_consent();
   return weft.sweep_plugin_installations();
 end $$;
@@ -271,12 +274,13 @@ begin
     and (manifest#>'{data,consentRequests}') ? p_purpose for share;
   if not found then return null; end if;
   select * into c from weft.contacts a where company_id=tenant and id=p_subject and kind='person'
-    and merged_into is null and weft.company_contact_allowed(viewer,a,true,true) for update;
+    and merged_into is null and erased_at is null and weft.company_contact_allowed(viewer,a,true,true) for update;
   if not found then return null; end if;
   if p_channel='cancel' then
     delete from weft.consent_requests where company_id=tenant and plugin=p_plugin and subject=p_subject and purpose=p_purpose;
     return case when found then ticket end;
   end if;
+  if weft.rights_pending(p_subject) or weft.rights_pending(p_responder) then return null; end if;
   previous:=weft.consent_status(p_subject,p,p_purpose);
   if p_role not in ('self','parent','soleParent','guardian') or p_review is distinct from (previous in ('yes','no','revoked')) or
     (p.manifest->'data'->'consentRequests'->p_purpose ? p_role) is not true then return null; end if;
@@ -291,7 +295,7 @@ begin
     select r.revision into revision from weft.contact_relations r
       join weft.contacts a on a.company_id=r.company_id and a.id=p_responder
       where r.company_id=tenant and r.first_id=least(p_subject,p_responder) and r.second_id=greatest(p_subject,p_responder)
-        and r.type='family' and a.merged_into is null and weft.company_contact_allowed(viewer,a,true,false) for share;
+        and r.type='family' and a.merged_into is null and a.erased_at is null and weft.company_contact_allowed(viewer,a,true,false) for share;
     if not found then return null; end if;
   end if;
   delete from weft.consent_requests where company_id=tenant and plugin=p_plugin and subject=p_subject and purpose=p_purpose;
@@ -319,7 +323,7 @@ begin
     and sha256(convert_to(manifest::text,'UTF8'))=r.card_hash for share;
   if not found then return null; end if;
   perform from weft.contacts c join weft_auth.users u on u.id=r.operator and u.deactivated_at is null
-    where c.company_id=tenant and c.id=r.subject and c.site_id=r.site and c.merged_into is null
+    where c.company_id=tenant and c.id=r.subject and c.site_id=r.site and c.merged_into is null and c.erased_at is null
       and weft.company_contact_allowed(r.operator,c,true,true) for update of c;
   if not found then return null; end if;
   if r.role='guardian' and not weft.consent_manager(r.operator)
@@ -328,12 +332,12 @@ begin
     perform from weft.contact_relations l join weft.contacts a on a.company_id=l.company_id and a.id=r.responder
       where l.company_id=tenant and l.revision=r.relation_revision and l.type='family'
         and l.first_id=least(r.subject,r.responder) and l.second_id=greatest(r.subject,r.responder)
-        and a.merged_into is null and weft.company_contact_allowed(r.operator,a,true,false) for share;
+        and a.merged_into is null and a.erased_at is null and weft.company_contact_allowed(r.operator,a,true,false) for share;
     if not found then return null; end if;
   end if;
   perform from weft.consent_requests where company_id=tenant and id=r.id and token_hash=p_hash for update;
   instant:=clock_timestamp();
-  if not found or r.expires_at<=instant or r.majority<=weft.tax_company_date(instant)
+  if not found or weft.rights_pending(r.subject) or weft.rights_pending(r.responder) or r.expires_at<=instant or r.majority<=weft.tax_company_date(instant)
     or (r.role='self' and exists(select from weft.consent_receipts m where m.company_id=tenant
       and m.subject=r.subject and m.majority>weft.tax_company_date(instant)))
     or r.previous<>weft.consent_status(r.subject,p,r.purpose)
@@ -472,7 +476,88 @@ begin
     from weft.plugins p join weft.contacts c on c.company_id=p.company_id
     where p.company_id=weft.require_company() and p.plugin_id=p_plugin and p.state='enabled'
       and p.manifest->'data'->'consentRequests'->p_purpose->'internalDeclaration'='true'
-      and c.id=p_subject and c.merged_into is null and weft.company_contact_allowed(viewer,c,true,false));
+      and c.id=p_subject and c.merged_into is null and c.erased_at is null and weft.company_contact_allowed(viewer,c,true,false));
 end $$;
 revoke all on function weft.consent_internal(bytea,text,uuid,text) from public;
 grant execute on function weft.consent_internal(bytea,text,uuid,text) to weft_business;
+
+-- Personal rights. Each request is private to the subject and responder.
+-- A family receipt is shared. It needs review before disclosure or erasure.
+do $$
+declare tab text;
+begin
+  foreach tab in array array['consent_requests','consent_refusals','consent_receipts','consent_declarations'] loop
+    execute format('create trigger rights_lock before insert or update or delete on weft.%I
+      for each statement execute function weft.rights_write_lock()',tab);
+    execute format('create trigger rights_guard before insert or update on weft.%I
+      for each row execute function weft.guard_erased(''subject'',''responder'')',tab);
+  end loop;
+end $$;
+
+create function weft.own_consent_record(person uuid,item uuid) returns boolean
+language sql stable set search_path='' as $$
+  select exists(select from weft.consent_receipts r where r.company_id=weft.require_company()
+    and r.subject=person and r.responder=person and item in (r.proof,r.state)
+    and not weft.rights_shared(person,'plugin',r.proof) and not weft.rights_shared(person,'plugin',r.state))
+$$;
+revoke all on function weft.own_consent_record(uuid,uuid) from public;
+
+create function weft.consent_export(people uuid[]) returns jsonb
+language sql stable set search_path='' as $$
+  select jsonb_build_object(
+    'requests',array(select jsonb_build_object('purpose',purpose,'expires',expires_at,'channel',channel)
+      from weft.consent_requests where company_id=weft.require_company() and subject=any(people) and subject=responder),
+    'receipts',array(select jsonb_build_object('file',encode(r.body,'base64'),'sha256',encode(r.digest,'hex'),
+        'revoked',s.value->(p.manifest#>>'{data,consentEvidence,fields,revoked}'))
+      from weft.consent_receipts r join weft.plugin_company_records s on s.company_id=r.company_id and s.id=r.state
+      join weft.plugins p on p.company_id=s.company_id and p.id=s.plugin
+      where r.company_id=weft.require_company() and r.subject=any(people) and weft.own_consent_record(r.subject,r.state)),
+    'refusals',array(select jsonb_build_object('purpose',purpose,'at',decided_at,'version',version)
+      from weft.consent_refusals where company_id=weft.require_company() and subject=any(people)),
+    'declarations',array(select jsonb_build_object('purpose',purpose,'at',declared_at,'reason',reason,
+        'endedAt',ended_at,'endedBy',ended_by)
+      from weft.consent_declarations where company_id=weft.require_company() and subject=any(people)))
+$$;
+revoke all on function weft.consent_export(uuid[]) from public;
+
+-- Extend the guarded rights entry points in place. Fail the migration if a
+-- previous guard changed. Recovery uses these same hold and erasure routines.
+do $migration$
+declare patch record; definition text;
+begin
+  for patch in select * from (values
+    ('rights_modules', $old$s.kind in ('sales_revision','plugin')$old$,
+      $new$s.kind='sales_revision' or (s.kind='plugin' and not weft.own_consent_record($1,s.record_id))$new$),
+    ('rights_modules', $old$union all select 'plugin' from weft.plugin_data$old$,
+      $new$union all select 'plugin' from weft.consent_receipts where company_id=weft.require_company()
+        and $1 in (subject,responder) and not weft.own_consent_record($1,state)
+      union all select 'plugin' from weft.plugin_data$new$),
+    ('person_request', $old$(s.kind='plugin' or weft.rights_shared$old$,
+      $new$((s.kind='plugin' and not weft.own_consent_record(s.subject_id,s.record_id)) or weft.rights_shared$new$),
+    ('person_request', $old$perform weft.rights_trace(p_subject,'exported');$old$,
+      $new$review:=review or exists(select from weft.consent_receipts where company_id=tenant
+        and responder=any(visible) and subject<>responder)
+        or exists(select from weft.consent_requests where company_id=tenant and subject<>responder
+          and (subject=any(visible) or responder=any(visible)));
+      perform weft.rights_trace(p_subject,'exported');$new$),
+    ('person_request', $old$'merged',array(select$old$,
+      $new$'consents',weft.consent_export(visible),
+      'merged',array(select$new$),
+    ('hold_subject', $old$update weft.private_assets a set$old$,
+      $new$delete from weft.consent_requests where company_id=tenant and p_subject in (subject,responder);
+      update weft.private_assets a set$new$),
+    ('erase_subject', $old$delete from weft.record_subjects where company_id=tenant and subject_id=p_subject;$old$,
+      $new$-- Keep only closed history without personal free text and the minimal refusal on the erased identity.
+      update weft.consent_declarations set reason='—',ended_at=coalesce(ended_at,clock_timestamp()),
+        ended_by=coalesce(ended_by,'revoked') where company_id=tenant and subject=p_subject;
+      delete from weft.plugin_company_records d using weft.consent_receipts r
+        where d.company_id=tenant and r.company_id=tenant and r.subject=p_subject and r.responder=p_subject
+          and d.id in (r.proof,r.state);
+      delete from weft.record_subjects where company_id=tenant and subject_id=p_subject;$new$)
+  ) changes(fn,needle,replacement) loop
+    select pg_get_functiondef(p.oid) into strict definition from pg_proc p
+      where p.pronamespace='weft'::regnamespace and p.proname=patch.fn;
+    if strpos(definition,patch.needle)=0 then raise exception 'Missing rights guard in %',patch.fn; end if;
+    execute replace(definition,patch.needle,patch.replacement);
+  end loop;
+end $migration$;
