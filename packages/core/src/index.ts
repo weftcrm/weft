@@ -10,6 +10,7 @@ export {
   readAfterSales,
 } from "./after-sales.ts";
 export { type RecordPolicy, recordPolicy, restrictedText } from "./authorize.ts";
+export { calendarAction, calendarComplete, calendarConsent, calendarView } from "./calendar.ts";
 export {
   CONVERSATIONS_ID,
   type ConversationAlertRow,

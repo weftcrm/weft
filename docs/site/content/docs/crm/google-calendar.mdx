@@ -1,0 +1,33 @@
+---
+title: Google Calendar
+description: Connect a personal calendar, choose shared fields and review schedule changes.
+---
+
+Install **Google Calendar** in Settings. Each person must authorize their primary calendar separately, including after a historical import. An owner cannot connect on someone else's behalf.
+
+## Setup
+
+Google setup checked on 22 December 2026.
+
+1. Apply migration `0106_google_calendar`. In your Google Cloud project enable the Calendar API. In Google Auth Platform, [configure the consent screen](https://developers.google.com/workspace/guides/configure-oauth-consent). Enter the app name, support address and developer contact under Branding. Choose Internal for a single eligible Workspace organization or External for other accounts.
+2. In Data Access request only `openid` for account identity and [`calendar.events.owned`](https://developers.google.com/workspace/calendar/api/auth) for events on calendars the person owns. Weft uses only the primary calendar. There are no calendar tools for agents.
+3. For an external app in Testing, add each test account under Audience > Test users. Google [limits testing to 100 users](https://support.google.com/cloud/answer/15549945). With this Calendar scope [refresh tokens expire after seven days](https://developers.google.com/identity/protocols/oauth2#expiration). Reconnect in Settings when access expires.
+4. For general external use, publish the app to production under Audience. Complete [Google's sensitive scope verification](https://developers.google.com/identity/protocols/oauth2/production-readiness/sensitive-scope-verification) for `calendar.events.owned` unless an exemption applies. Prepare a verified domain, homepage, privacy policy, scope justification and demonstration for review. Publishing alone does not complete verification.
+5. Under Clients create an OAuth client of type **Web application**. Register the exact public HTTPS origin followed by `/api/calendar/callback` as an authorized redirect URI.
+6. In the private `weft.env` used by `deploy/test-server/compose.yaml`, set `WEFT_CALENDAR_CLIENT_ID` and `WEFT_CALENDAR_CLIENT_SECRET`. Keep the existing shared `WEFT_VAULT_KEY`. Compose sets `WEFT_BASE_URL` from `WEFT_SITE_ADDRESS`. Recreate both services with `docker compose --env-file weft.env up -d app work` in the Compose directory. For other deployments supply the same values and public origin to both processes.
+
+## What syncs
+
+Every 15 minutes Weft exports your future calls, meetings, scheduled service visits and deliveries, including appointments beyond 90 days. The default title is Weft. The owner can enable appointment type, contact name and site name independently. Each change is recorded. Notes, addresses and conversation text stay in Weft.
+
+Calls default to 30 minutes. Other appointments default to 60 minutes. The owner can change these defaults. Changing a duration in Google replaces the default for that appointment.
+
+Google events from the next 90 days appear privately. The window refreshes daily. Choose an assigned contact at one of your sites to create a neutral meeting. For an all-day event, choose a local time and duration first. The external text stays private.
+
+## Review and disconnect
+
+In Settings, review concurrent edits and choose which time to keep. Confirm a deletion to stop reminders and remove the appointment from the agenda. A service case or delivery returns to assigned. You can restore a cancelled call or meeting.
+
+Disconnecting removes the local credential, cursor and private events. Reconnecting the same account resumes existing links. Switching accounts starts separate links and leaves copies in the old calendar. Weft [requests revocation from Google](https://developers.google.com/identity/protocols/oauth2/web-server#tokenrevoke). If Google is unreachable, the worker retries with an encrypted token for up to three days. You can also [remove access in Google](https://myaccount.google.com/connections). Disabling the plugin or removing an account’s access queues revocation in the worker.
+
+Settings shows when sync began failing. Temporary failures back off from 15 minutes to six hours. A longer Google retry interval can extend the wait to a day. If Google reports expired or revoked access, reconnect in Settings.

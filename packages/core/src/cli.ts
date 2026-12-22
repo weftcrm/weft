@@ -69,6 +69,7 @@
 import pg from "pg";
 import { checkAiBudget } from "./ai/budget.ts";
 import { cleanupPersonalAccounts } from "./ai/personal.ts";
+import { calendarTick, runCalendar } from "./calendar.ts";
 import { sweepStoredFiles } from "./files.ts";
 import { loadFixture } from "./fixture.ts";
 import { createPool } from "./index.ts";
@@ -232,6 +233,8 @@ async function main(command: string | undefined): Promise<void> {
             ? 0
             : await deliverPendingEffects(pool, companyId, deliver);
           if (push && !work.stopAfterClaim) await deliverPush(pool, companyId, push);
+          if (process.env.WEFT_CALENDAR_CLIENT_ID && !work.stopAfterClaim)
+            await calendarTick(pool, companyId);
           report(result, delivered);
           return;
         }
@@ -240,6 +243,9 @@ async function main(command: string | undefined): Promise<void> {
         process.on("SIGINT", stop);
         process.on("SIGTERM", stop);
         const sending = push ? runPush(pool, companyId, push, controller.signal) : undefined;
+        const calendar = process.env.WEFT_CALENDAR_CLIENT_ID
+          ? runCalendar(pool, companyId, controller.signal)
+          : undefined;
         try {
           await runWorker(pool, companyId, {
             ...work,
@@ -250,6 +256,7 @@ async function main(command: string | undefined): Promise<void> {
         } finally {
           controller.abort();
           await sending;
+          await calendar;
         }
       } finally {
         await Promise.all([pool.end(), indexer.end()]);

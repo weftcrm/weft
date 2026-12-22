@@ -2662,6 +2662,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0103_personal_accounts.sql",
     "packages/core/migrations/0104_ai_provider_consent.sql",
     "packages/core/migrations/0105_connector_responses.sql",
+    "packages/core/migrations/0106_google_calendar.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
