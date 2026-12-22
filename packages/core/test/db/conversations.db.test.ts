@@ -28,6 +28,7 @@ import {
   revokeMailbox,
   verifyMail,
 } from "../../src/conversation-mail.ts";
+import { performAction } from "../../src/core-actions.ts";
 import { writeOriginal } from "../../src/import/assets.ts";
 import { hashImportToken } from "../../src/import/session.ts";
 import {
@@ -4802,6 +4803,14 @@ describe("conversations on PostgreSQL (S83)", () => {
         expect(await read(first, cover)).toBeNull();
         await inaccessible();
       }
+      expect(
+        (
+          await admin.query(
+            "select from weft.audit_content where body->>'target'=$1 and body->>'operation'='recoveryRead'",
+            [linked],
+          )
+        ).rowCount,
+      ).toBeGreaterThan(0);
       // Even if the only operator loses access, the site reviewers can recover the queue.
       await saveWebLine(scope, { ...line, operators: [first.id] });
       await setPersonSites(business, COMPANY, owner, first.id, [torinoSiteId]);
@@ -4826,7 +4835,18 @@ describe("conversations on PostgreSQL (S83)", () => {
           (t) => t.id,
         ),
       ).toContain(linked);
-      expect(await exportFor(survivor)).toMatchObject({ review: true, messages: [] });
+      // The export includes readable coverage in the merge tree, never the hidden decision.
+      const merged = await exportFor(survivor);
+      expect(merged.review).toBe(true);
+      expect(merged.messages.map((m: { body: string }) => m.body).sort()).toEqual([
+        "deactivated",
+        "deactivated-again",
+        "holiday",
+        "holiday-again",
+        "no-operators",
+        "site",
+        "site-again",
+      ]);
       // Without a retained second ID, only the pending pair prevents an automatic link.
       const pending = await deliver("pending-after-merge");
       expect(await read(giulia, pending)).toMatchObject({
@@ -4908,6 +4928,146 @@ describe("conversations on PostgreSQL (S83)", () => {
       await checkReaders(pending, [first]);
       await checkReaders(latest, [owner]);
       await checkReaders(corrected, everyone);
+
+      // Each decision owns its coverage for person rights only, even after archival.
+      for (const [index, end] of ["return", "correction", "merge", "conflict", "erase"].entries()) {
+        await saveWebLine(scope, line);
+        const number = "1202555018" + (4 + index);
+        const identity = { phone: number, user: "884" + index + "@lid" };
+        await deliver("seed-" + end, { phone: number, user: "885" + index + "@lid" });
+        const subject = await contact(owner, "Subject " + end, number);
+        const decision = await deliver("confirm-" + end, identity);
+        await decide(decision, subject);
+        await saveWebLine(scope, { ...line, operators: [second.id] });
+        const cover = await deliver(
+          "cover-" + end,
+          { ...identity, name: end + ".pdf", mime: "application/pdf" },
+          true,
+        );
+        await whatsappManage({ ...scope, actor: second }, "claim", { thread: cover });
+        const original = (await read(second, cover))!.messages[0]!.attachments[0]!.id;
+        expect(await read(second, decision)).toBeNull();
+        expect(await read(first, cover)).toBeNull();
+        // Stage a real reply before transport claim.
+        await performAction(business, {
+          companyId: COMPANY,
+          actor: second,
+          via: "web",
+          action: "core.conversations.message.sent@1",
+          target: { kind: "user", id: second.id },
+          input: [cover, randomUUID(), "queued-" + end, null],
+        });
+        const status = async () =>
+          (
+            await admin.query(
+              "select delivery_status from weft.conversation_messages where thread_id=$1 and direction='outbound'",
+              [cover],
+            )
+          ).rows[0].delivery_status;
+        expect(await status()).toBe("queued");
+        const visible = {
+          messages: expect.arrayContaining([
+            expect.objectContaining({ body: "cover-" + end }),
+            expect.objectContaining({ body: "queued-" + end }),
+          ]),
+          originals: [
+            expect.objectContaining({
+              name: end + ".pdf",
+              bytes: Buffer.from("%PDF-1.4 example").toString("base64"),
+            }),
+          ],
+        };
+        expect(await exportFor(subject)).toMatchObject({ ...visible, review: false });
+        if (end === "return") {
+          await changePlugin(business, COMPANY, owner, "disable", web);
+          expect(await exportFor(subject)).toMatchObject({
+            review: true,
+            messages: [],
+            originals: [],
+          });
+          await changePlugin(business, COMPANY, owner, "enable", web);
+          await saveWebLine(scope, line);
+          expect(await deliver("returned-" + end, identity)).toBe(decision);
+        } else if (end === "correction") {
+          await decide(decision, null);
+        } else if (end === "merge") {
+          const parent = await contact(owner, "Parent");
+          await mergeContacts(business, COMPANY, owner, parent, subject);
+          expect(await exportFor(parent)).toMatchObject(visible);
+          await unmergeContacts(business, COMPANY, owner, parent, subject);
+        } else if (end === "conflict") {
+          await admin.query("delete from weft.contact_channels where contact_id=$1", [subject]);
+          await contact(second, "New holder", number);
+          const pending = await deliver("conflicting", identity);
+          expect((await read(giulia, pending))?.queue?.conflict).toBe(true);
+        } else {
+          // A separate subject binding must not be exported or erased with this person.
+          await deliver(
+            "other-person",
+            { ...identity, name: "other.pdf", mime: "application/pdf" },
+            true,
+          );
+          await admin.query(
+            `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+             select company_id,'conversation_message',id,$1,'whatsapp','uncertain',true
+             from weft.conversation_messages where external_id='other-person'`,
+            [previous],
+          );
+          const mixed = await exportFor(subject);
+          expect(mixed).toMatchObject({ ...visible, review: true });
+          expect(mixed.messages).not.toContainEqual(
+            expect.objectContaining({ body: "other-person" }),
+          );
+        }
+        if (end !== "erase") {
+          expect((await read(second, cover))?.state).toBe("archived");
+          expect(await status()).toBe("failed");
+          expect(await exportFor(subject)).toMatchObject(visible);
+        }
+        if (end === "return") {
+          await admin.query("update weft.private_assets set revoked_at=now() where id=$1", [
+            original,
+          ]);
+          expect(await exportFor(subject)).toMatchObject({
+            review: true,
+            messages: visible.messages,
+            originals: [],
+          });
+        }
+        const { personRights } = await import("../../src/rights.ts");
+        expect(await personRights(business, COMPANY, owner, subject, "erase")).toEqual({
+          review: false,
+        });
+        expect(await status()).toBe("failed");
+        expect(await read(second, cover)).toBeNull();
+        expect(
+          (
+            await admin.query(
+              "select state,peer_name,peer_phone,wa_peer,web_cover from weft.conversation_threads where id=$1",
+              [cover],
+            )
+          ).rows,
+        ).toEqual([
+          { state: "closed", peer_name: null, peer_phone: null, wa_peer: null, web_cover: null },
+        ]);
+        expect(
+          (await admin.query("select from weft.private_assets where id=$1", [original])).rowCount,
+        ).toBe(0);
+        expect(
+          (
+            await admin.query(
+              `select m.body,m.external_id,x.id is not null as attached
+           from weft.conversation_messages m left join weft.conversation_attachments x on x.message_id=m.id
+           where m.thread_id=$1 and (m.body<>'—' or m.external_id is not null or x.id is not null)`,
+              [cover],
+            )
+          ).rows,
+        ).toEqual(
+          end === "erase"
+            ? [{ body: "other-person", external_id: "other-person", attached: true }]
+            : [],
+        );
+      }
     } finally {
       vi.unstubAllEnvs();
     }

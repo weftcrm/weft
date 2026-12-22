@@ -57,6 +57,26 @@ create function weft.web_end_cover(tenant uuid,decision uuid) returns void langu
 $$;
 revoke all on function weft.web_end_cover(uuid,uuid) from public;
 
+-- Coverage stays unlinked for queue access. Only person rights follow the
+-- original decision, including after either thread is archived.
+create function weft.web_covers(subjects uuid[]) returns uuid[] language sql stable set search_path='' as $$
+ select array(select t.id from weft.conversation_threads t join weft.conversation_threads d
+ on (d.company_id,d.id)=(t.company_id,t.web_cover)
+ where t.company_id=weft.require_company() and d.contact_id=any(subjects))
+$$;
+revoke all on function weft.web_covers(uuid[]) from public;
+
+-- Queue originals have no subject bindings of their own. Never take another
+-- person's material along with the rest of the coverage conversation.
+create function weft.web_cover_assets(covers uuid[],subject uuid) returns setof uuid language sql stable set search_path='' as $$
+ select x.id from weft.conversation_messages m join weft.conversation_attachments x
+ on (x.company_id,x.message_id)=(m.company_id,m.id)
+ where m.company_id=weft.require_company() and m.thread_id=any(covers)
+ and not weft.rights_shared(subject,'conversation_message',m.id)
+ and not weft.rights_shared(subject,'asset',x.id)
+$$;
+revoke all on function weft.web_cover_assets(uuid[],uuid) from public;
+
 -- Preserve the actual subject of a reviewed archive in list, detail and holder checks.
 create function weft.web_thread_contact(t weft.conversation_threads) returns uuid language sql stable set search_path='' as $$
  select case when t.web_reviewed and t.state='archived' then t.contact_id else weft.conversation_contact(t.contact_id) end
@@ -184,12 +204,37 @@ begin
  for subject in with recursive path(id) as ($s$),
  -- Hidden ancestors already set review in the contact tree. Check every channel
  -- within the visible branches, including empty threads and disabled providers.
+ ('person_request(uuid,text)','visible uuid[];', 'visible uuid[]; covers uuid[];'),
  ('person_request(uuid,text)','excluded:=array(select v.row_id',
- $s$review:=review or exists(select from weft.conversation_threads t
- where t.company_id=tenant and t.contact_id=any(visible)
- and (t.web_corrected or (weft.conversations_enabled() and weft.conversation_thread_visible(viewer,t)) is not true));
+ $s$covers:=weft.web_covers(visible);
+ review:=review or exists(select from weft.conversation_threads t
+ where t.company_id=tenant and (t.contact_id=any(visible) or t.id=any(covers))
+ and (t.web_corrected or (weft.conversations_enabled() and weft.conversation_thread_visible(viewer,t)) is not true))
+ or exists(select from weft.conversation_messages m where m.company_id=tenant and m.thread_id=any(covers)
+ and weft.rights_shared(p_subject,'conversation_message',m.id));
  excluded:=array(select v.row_id$s$),
- ('erase_subject(uuid)','wa_peer=null','wa_peer=null,web_conflict=false,web_reviewed=false,web_corrected=false'),
+ ('person_request(uuid,text)','where t.company_id=tenant and t.contact_id=any(visible) and weft.conversations_enabled()',
+ 'where t.company_id=tenant and (t.contact_id=any(visible) or t.id=any(covers)) and weft.conversations_enabled()'),
+ ('person_request(uuid,text)', 'and not weft.rights_shared(t.contact_id,''conversation_message'',m.id)',
+ 'and not weft.rights_shared(coalesce(t.contact_id,p_subject),''conversation_message'',m.id)'),
+ ('person_request(uuid,text)','review:=review or exists(select from weft.conversation_attachments x',
+ $s$originals:=originals||array(select id from weft.web_cover_assets(covers,p_subject) id where weft.asset_visible(id));
+ review:=review or exists(select from weft.conversation_attachments x$s$),
+ ('person_request(uuid,text)','t.contact_id=any(visible) and not x.id=any(originals)',
+ '(t.contact_id=any(visible) or t.id=any(covers)) and not x.id=any(originals)'),
+ ('erase_subject(uuid)','declare tenant uuid:=weft.require_company();',
+ 'declare tenant uuid:=weft.require_company(); covers uuid[]:=weft.web_covers(array[p_subject]);'),
+ ('erase_subject(uuid)','update weft.conversation_messages set body=',
+ $s$with removed as (
+ delete from weft.conversation_attachments where company_id=tenant
+ and id in (select weft.web_cover_assets(covers,p_subject)) returning id)
+ delete from weft.private_assets where company_id=tenant and id in (select id from removed);
+ update weft.conversation_messages set body=$s$),
+ ('erase_subject(uuid)','thread_id in(select id from weft.conversation_threads where contact_id=erase_subject.p_subject)',
+ $s$(thread_id in(select id from weft.conversation_threads where contact_id=erase_subject.p_subject)
+ or (thread_id=any(covers) and not weft.rights_shared(p_subject,'conversation_message',id)))$s$),
+ ('erase_subject(uuid)','and contact_id=erase_subject.p_subject;', 'and (contact_id=erase_subject.p_subject or id=any(covers));'),
+ ('erase_subject(uuid)','wa_peer=null','wa_peer=null,web_cover=null,web_conflict=false,web_reviewed=false,web_corrected=false'),
  ('erase_subject(uuid)','wa_template=null','wa_template=null,web_appointment=null,web_failure=null'),
  ('wa_deliver(weft.wa_events)','awaiting_reply=true where company_id=tenant and id=tid;',
  $s$awaiting_reply=true where company_id=tenant and id=tid and (item.account not like 'web:%' or state<>'archived');$s$),
@@ -321,6 +366,9 @@ begin
  ('wa_manage(text,jsonb,bytea)','where company_id=tenant and payload','where company_id=tenant and account not like ''web:%'' and payload'),
  ('wa_manage(text,jsonb,bytea)','from weft.wa_keys where company_id=tenant)','from weft.wa_keys where company_id=tenant and account not like ''web:%'')'),
  ('wa_dispatch(text,uuid,jsonb)','channel_id=m.channel_id;','channel_id=m.channel_id and account not like ''web:%'';'),
+ ('conversation_thread_read(uuid)','holder:=weft.queue_holder(t,q);',
+ $s$holder:=weft.queue_holder(t,q);
+ if holder is null and t.web_reviewed and t.contact_id is not null then perform weft.web_audit(t.id,'recoveryRead'); end if;$s$),
  ('conversation_thread_read(uuid)', '''skipped'',m.mail_skipped','''webFailure'',m.web_failure,''skipped'',m.mail_skipped'),
  ('conversation_thread_read(uuid)', '''available'',holder is null','''conflict'',t.web_conflict,''reviewed'',t.web_reviewed,''unverified'',t.peer_phone is null,''cover'',t.web_cover is not null,''available'',holder is null and (not t.web_reviewed or t.contact_id is null) and (t.web_cover is null or t.state=''open'')')
  ) changes(signature,needle,replacement) loop
