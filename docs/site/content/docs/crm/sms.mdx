@@ -17,7 +17,7 @@ Weft defines a generic `SmsProvider` contract (`plugins/sms/src/send.ts`) and sh
 
 ## Setup
 
-Apply migration `0113_sms`. Give the app `WEFT_VAULT_KEY`. In **Settings**, install and enable **SMS**. Only an owner can configure credentials, allowed countries, rate limits, daily spend caps or approved templates.
+Apply migration `0116_sms`. Give the app `WEFT_VAULT_KEY`. In **Settings**, install and enable **SMS**. Only an owner can configure credentials, allowed countries, rate limits, daily spend caps or approved templates.
 
 1. Open **Settings → SMS** and enter the provider API key and webhook signing secret. Both are sealed in the vault and never echoed back.
 2. Set the allowed destination countries (ISO 3166-1 alpha-2 codes, e.g. `IT,SM`) and a positive daily spend cap in EUR. Sending fails closed until both are configured.

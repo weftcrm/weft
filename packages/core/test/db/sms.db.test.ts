@@ -1304,7 +1304,7 @@ it("enforces per-phone, per-actor, per-site, and per-company SMS rate limits ind
 // A changed upstream function must not silently inject the rights handler twice.
 it("aborts SMS rights integration on ambiguous insertion points", async () => {
   const migration = await readFile(
-    new URL("../../migrations/0113_sms.sql", import.meta.url),
+    new URL("../../migrations/0116_sms.sql", import.meta.url),
     "utf8",
   );
   const patch = migration.slice(migration.indexOf("do $migration$"));
