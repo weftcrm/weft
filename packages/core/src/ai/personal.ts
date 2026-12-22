@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { accountDirectory } from "../connectors/accounts.ts";
-import type { VaultScope } from "../connectors/vault.ts";
-import { personalProviders } from "./programs.ts";
+
+import type pg from "pg";
+import { accountDirectory, newDirectory } from "../connectors/accounts.ts";
+import { type VaultScope, vaultKeys } from "../connectors/vault.ts";
+import { withCompany } from "../context.ts";
+import { personalPrograms, personalProviders } from "./programs.ts";
 import { routeAi } from "./router.ts";
 
 type Provider = (typeof personalProviders)[number];
@@ -20,7 +23,7 @@ export interface PersonalRequest {
   provider: Provider;
   directory: string;
   operation: Operation;
-  limits: { timeoutMs: number; memoryMiB: number; processes: number; diskMiB: number };
+  limits: typeof limits;
   generation?: string;
   prompt?: string;
 }
@@ -46,6 +49,13 @@ function service(endpoint?: string, secret?: string): PersonalExecutor | undefin
   return {
     loginOrigin: url.origin,
     async run(request, signal) {
+      const program = personalPrograms[request.provider];
+      // Cleanup must remain possible even when a program is no longer admitted.
+      if (
+        request.operation !== "disconnect" &&
+        (!program?.statusVerified || !program.toolsDisabled)
+      )
+        return { state: "unavailable" };
       const result = await fetch(url, {
         method: "POST",
         cache: "no-store",
@@ -88,15 +98,23 @@ export async function personalAccount(
   const executor = installation.official;
   if (!executor) return { state: "unavailable" };
   try {
-    const directory = await accountDirectory(scope, provider);
-    const limits = { timeoutMs: 30000, memoryMiB: 1024, processes: 32, diskMiB: 512 };
+    const directory = await accountDirectory(
+      scope,
+      provider,
+      operation === "probe" || operation === "status" ? "read" : operation,
+    );
+    if (!directory && operation === "probe") return { state: "failed" };
+    if (!directory && operation === "disconnect") return { state: "available" };
+    if (!directory && operation === "connect") return { state: "failed" };
     const signal = AbortSignal.timeout(limits.timeoutMs);
     const call = async (action: Operation, generation?: string) => {
       const reply = await executor.run(
         {
           version: 1,
           provider,
-          directory,
+          directory:
+            directory ??
+            newDirectory(scope.companyId, scope.actor.id, provider, vaultKeys().directoryKey),
           operation: action,
           limits,
           ...(generation && { generation, prompt: "Reply with exactly OK." }),
@@ -153,9 +171,58 @@ export async function personalAccount(
     }
     if (reply.state === "unavailable") return { state: "unavailable" };
     if (reply.state === "available" && operation !== "connect") return { state: "available" };
-    if (reply.state === "connected" && operation !== "disconnect") return { state: "connected" };
+    if (directory && reply.state === "connected" && operation !== "disconnect")
+      return { state: "connected" };
     return { state: "failed" };
   } catch {
     return { state: "failed" };
   }
+}
+
+const limits = Object.freeze({
+  timeoutMs: 30000,
+  memoryMiB: 1024,
+  processes: 32,
+  diskMiB: 512,
+  outputBytes: 65536,
+});
+
+/** The committed lease survives executor outages. No network I/O in a transaction.
+ * Disconnect is idempotent and tombstones the directory, including pending logins. */
+export async function cleanupPersonalAccounts(
+  pool: pg.Pool,
+  company: string,
+  installation = personalInstallation(),
+) {
+  const executor = installation.official;
+  if (!executor) return;
+  const key = process.env.WEFT_VAULT_KEY ? vaultKeys().id : null;
+  const batch = await withCompany(pool, company, async (client) => {
+    const ready = await client.query(
+      "select to_regprocedure('weft.ai_cleanup(text,uuid)') is not null as ok",
+    );
+    if (!ready.rows[0]?.ok) return [];
+    return (
+      await client.query<{ id: string; provider: Provider; directory: string }>(
+        "select * from weft.ai_cleanup($1,null)",
+        [key],
+      )
+    ).rows;
+  });
+  await Promise.all(
+    batch.map(async ({ id, provider, directory }) => {
+      try {
+        const reply = await executor.run(
+          { version: 1, provider, directory, operation: "disconnect", limits },
+          AbortSignal.timeout(limits.timeoutMs),
+        );
+        if (reply && typeof reply === "object" && "state" in reply && reply.state === "available")
+          await withCompany(pool, company, (client) =>
+            client.query("select * from weft.ai_cleanup(null,$1)", [id]),
+          );
+      } catch {
+        // Keep the row for retry. Executor errors may contain private information.
+      }
+    }),
+  );
 }

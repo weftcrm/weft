@@ -2,11 +2,16 @@
 import { randomUUID } from "node:crypto";
 import { expect, it, vi } from "vitest";
 import { aiBudget, aiSettings, checkAiBudget, configureAi } from "../../src/ai/budget.ts";
-import { type PersonalExecutor, personalAccount } from "../../src/ai/personal.ts";
+import {
+  cleanupPersonalAccounts,
+  type PersonalExecutor,
+  personalAccount,
+} from "../../src/ai/personal.ts";
 import {
   BUSINESS_ROLE,
   createOwner,
   createPerson,
+  deactivatePerson,
   issueInstallCode,
   JOBS_ROLE,
   type PersonActor,
@@ -113,6 +118,48 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         directories.clear();
         expect(await account(user, "probe")).toEqual({ state: "failed" });
       }
+      await cleanupPersonalAccounts(jobs, company, { official: executor });
+      const former = await actor(
+        await createPerson(
+          business,
+          company,
+          owner,
+          { name: "Leo", email: "former@example.test" },
+          hash,
+        ),
+      );
+      const formerScope = { business, companyId: company, actor: former };
+      for (const provider of personalProviders)
+        expect(
+          await personalAccount(formerScope, provider, "connect", { official: executor }),
+        ).toEqual({ state: "connected" });
+      await deactivatePerson(business, company, owner, former.id);
+      expect(await personalAccount(formerScope, "Claude", "probe", { official: executor })).toEqual(
+        { state: "failed" },
+      );
+      let failed = 0;
+      await cleanupPersonalAccounts(jobs, company, {
+        official: {
+          ...executor,
+          async run() {
+            failed++;
+            throw new Error("offline");
+          },
+        },
+      });
+      expect(failed).toBe(personalProviders.length);
+      expect(directories.size).toBe(personalProviders.length);
+      const admin = await db.connect("admin");
+      await admin.query("update weft.ai_accounts set retry_at=now() where retry_at is not null");
+      await cleanupPersonalAccounts(jobs, company, { official: executor });
+      expect(directories.size).toBe(0);
+      expect(await personalAccount(scope, "Claude", "connect", { official: executor })).toEqual({
+        state: "connected",
+      });
+      vi.stubEnv("WEFT_VAULT_KEY", "ab".repeat(32));
+      await cleanupPersonalAccounts(jobs, company, { official: executor });
+      expect(directories.size).toBe(0);
+      expect((await admin.query("select count(*)::int n from weft.ai_accounts")).rows[0].n).toBe(0);
     } finally {
       vi.unstubAllEnvs();
     }
@@ -250,6 +297,42 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
     expect(await budget.reserve(randomUUID(), 12, "US", false, "example-us")).toBe(true);
     await checkAiBudget(jobs, company);
     expect(await bell(owner)).toHaveLength(3);
+  } finally {
+    await db.drop();
+  }
+}, 30000);
+
+it("queues erasure before the next worker tick when a user or company disappears", async () => {
+  const db = await createTestDatabase();
+  try {
+    const admin = await db.connect("admin"),
+      company = randomUUID(),
+      person = randomUUID();
+    // Seed a bare tenant without the unrelated default roles, stages and grants.
+    await admin.query("begin");
+    await admin.query("set local session_replication_role=replica");
+    await admin.query("insert into weft.companies(id,name) values($1,'Retired')", [company]);
+    await admin.query("commit");
+    await admin.query(
+      "insert into weft_auth.users(id,name,email,created_at,updated_at) values($1,'Test','removed@example.test',now(),now())",
+      [person],
+    );
+    await admin.query(
+      "insert into weft.ai_accounts(company_id,person,provider,key_id,directory) values($1,$2,'Claude',repeat('a',32),repeat('a',64)),($1,$3,'Grok',repeat('b',32),repeat('b',64))",
+      [company, person, randomUUID()],
+    );
+    const queued = async () =>
+      (await admin.query("select count(*)::int n from weft.ai_accounts where retry_at is not null"))
+        .rows[0].n;
+    await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+    await admin.query("delete from weft_auth.users where id=$1", [person]);
+    expect(await queued()).toBe(1);
+    await admin.query("delete from weft.companies where id=$1", [company]);
+    expect(await queued()).toBe(2);
+    await cleanupPersonalAccounts(db.pool(JOBS_ROLE), company, {
+      official: { loginOrigin: "https://example.test", run: async () => ({ state: "available" }) },
+    });
+    expect(await queued()).toBe(0);
   } finally {
     await db.drop();
   }

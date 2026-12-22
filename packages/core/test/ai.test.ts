@@ -86,7 +86,8 @@ it("runs official login commands in a private desktop profile with no inherited 
         `#!/usr/bin/env node
 const fs=require("node:fs");
 const action=process.argv.slice(2).join(" ");
-if(process.env.OPENAI_API_KEY || fs.realpathSync(process.env.HOME)!==process.cwd())process.exit(1);
+if(process.env.OPENAI_API_KEY || fs.realpathSync(process.env.HOME)===process.cwd() || fs.readdirSync(".").length)process.exit(1);
+process.chdir(process.env.HOME);
 if(action===${JSON.stringify(login)})fs.writeFileSync("active","yes");
 else if(action===${JSON.stringify(status)})process.exit(fs.existsSync("active")?0:1);
 else if(action===${JSON.stringify(logout)})fs.unlinkSync("active");
@@ -97,7 +98,8 @@ else if(action!=="--version")process.exit(1);
       const cli = desktopAccount(provider, path, profile);
       expect(await cli.available()).toBe(true);
       expect(await cli.connected()).toBe(false);
-      expect(await cli.connect()).toBe(true);
+      expect(await cli.connect()).toBe(provider !== "Grok");
+      if (provider === "Grok") continue;
       expect(await cli.disconnect()).toBe(true);
       expect(await cli.connected()).toBe(false);
     }
@@ -108,4 +110,51 @@ else if(action!=="--version")process.exit(1);
     vi.unstubAllEnvs();
     await rm(profile, { recursive: true, force: true });
   }
+});
+
+it("keeps remote login and stdin-only prompt arguments in the official registry", async () => {
+  const { personalPrograms: p } = await import("../src/ai/programs.ts");
+  expect(p.Claude.remoteConnect).toEqual(["auth", "login"]);
+  expect(p.Gemini.remoteConnect).toEqual(["login", "--no-browser"]);
+  for (const entry of [p.OpenAI, p.Grok])
+    expect(entry.remoteConnect).toEqual(["login", "--device-auth"]);
+  for (const entry of Object.values(p)) expect(entry.prompt).toBe("stdin");
+  expect(p.Claude.ask).toEqual([
+    "-p",
+    "--tools",
+    "",
+    "--strict-mcp-config",
+    "--disable-slash-commands",
+    "--no-session-persistence",
+    "--output-format",
+    "json",
+  ]);
+  expect(p.Gemini.ask).toEqual(["-p", "--disable-slash-commands", "--sandbox"]);
+  expect(p.OpenAI.ask).toEqual([
+    "exec",
+    "--sandbox",
+    "read-only",
+    "--skip-git-repo-check",
+    "--ignore-user-config",
+    "--no-subagents",
+    "-c",
+    'web_search="disabled"',
+    "-",
+  ]);
+  expect(p.Grok.ask).toEqual([
+    "-p",
+    "--tools",
+    "",
+    "--disable-web-search",
+    "--no-subagents",
+    "--no-memory",
+    "--max-turns",
+    "1",
+  ]);
+  expect(p.Grok.statusVerified).toBe(false);
+  expect(
+    Object.values(p)
+      .filter((entry) => entry.toolsDisabled)
+      .map((entry) => entry.program),
+  ).toEqual(["claude"]);
 });

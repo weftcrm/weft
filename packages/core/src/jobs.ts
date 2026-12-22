@@ -39,6 +39,7 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { refreshCalls } from "./active-customers.ts";
 import { checkAiBudget } from "./ai/budget.ts";
+import { cleanupPersonalAccounts } from "./ai/personal.ts";
 import { runAutomation } from "./automation/engine.ts";
 import { holdConnection, withCompany } from "./context.ts";
 import { runConversationSequences } from "./conversations.ts";
@@ -361,6 +362,7 @@ export async function runOnce(
   await sweepAssistants(pool, companyId);
   await checkAiBudget(pool, companyId);
   await sweepMail(pool, companyId);
+  await cleanupPersonalAccounts(pool, companyId);
   await sweepNotifications(pool, companyId);
   await sweepPlugins(pool, companyId);
   if (!options.stopAfterClaim) {
