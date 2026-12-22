@@ -512,6 +512,7 @@ describe("auth acceptance gate on the web", () => {
       "/contacts/new",
       "/files/c",
       "/forgot-password",
+      "/knowledge",
       "/notifications",
       "/notifications/[id]",
       "/oauth/consent/[rid]",

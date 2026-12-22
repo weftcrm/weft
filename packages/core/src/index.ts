@@ -873,6 +873,14 @@ export {
   validateSessionBatchKey,
 } from "./import/session.ts";
 export {
+  changeKnowledge,
+  type KnowledgeQuote,
+  type KnowledgeSource,
+  publicKnowledge,
+  staffKnowledge,
+} from "./knowledge/index.ts";
+export { knowledgePdf } from "./knowledge/pdf.ts";
+export {
   isNotificationKind,
   isNotificationLocale,
   markAllNotificationsRead,

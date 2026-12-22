@@ -140,3 +140,9 @@ packages/plugin-ui/tools/ucd-17.0.0.txt and
 packages/plugin-ui/src/view-characters.ts both derive from these data.
 The Unicode data are copyright © 1991-2026 Unicode, Inc., and licensed under
 the Unicode License v3. See packages/plugin-ui/UNICODE-LICENSE.txt.
+
+The test-server image installs Debian's poppler-utils (Poppler, GPL-2 or
+GPL-3) and util-linux as separate command-line programs. See the package
+copyright files in /usr/share/doc/poppler-utils/ and /usr/share/doc/util-linux/
+in the image for individual notices and terms. Debian publishes the sources at
+https://sources.debian.org/src/poppler/ and https://sources.debian.org/src/util-linux/.
