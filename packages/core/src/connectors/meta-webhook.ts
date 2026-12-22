@@ -33,6 +33,7 @@ export async function receiveMetaWebhook(
   request: Request,
   secret: Buffer,
   store: (body: Buffer) => Promise<void>,
+  oversized?: () => Promise<void>,
 ) {
   if (
     request.method !== "POST" ||
@@ -42,22 +43,43 @@ export async function receiveMetaWebhook(
     !/^sha256=[a-f0-9]{64}$/.test(request.headers.get("x-hub-signature-256") ?? "")
   )
     return 403;
-  if (Number(request.headers.get("content-length")) > maxBytes) return 413;
+  const declared = Number(request.headers.get("content-length"));
+  if (declared > (oversized ? maxBytes * 2 : maxBytes)) return 413;
   if (busy >= 2) return 503;
   busy++;
   const reader = request.body.getReader();
   try {
     const raw = Buffer.allocUnsafe(maxBytes);
     let length = 0;
+    let overflow: ReturnType<typeof createHmac> | undefined;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
+      // An edge may cut the stream at the limit. Only a complete, verified
+      // request can increment a tenant counter. Never buffer the excess.
+      if (length + value.length > maxBytes && oversized && length + value.length <= maxBytes * 2) {
+        overflow ??= createHmac("sha256", secret).update(raw.subarray(0, length));
+        overflow.update(value);
+        length += value.length;
+        continue;
+      }
       if (length + value.length > maxBytes) {
         void reader.cancel().catch(() => {});
         return 413;
       }
       raw.set(value, length);
       length += value.length;
+    }
+    if (overflow) {
+      if (
+        secret.length &&
+        timingSafeEqual(
+          overflow.digest(),
+          Buffer.from(request.headers.get("x-hub-signature-256")!.slice(7), "hex"),
+        )
+      )
+        await oversized?.();
+      return 413;
     }
     const body = raw.subarray(0, length);
     if (!verifyMetaSignature(body, request.headers.get("x-hub-signature-256"), secret)) return 403;

@@ -50,3 +50,43 @@ test("limits the stream and validates the subscription", async () => {
   expect(challenge(url, secret)).toBe("12");
   expect(challenge(url, Buffer.from("different"))).toBeNull();
 });
+test("accepts exactly four MiB and bounds concurrent stores", async () => {
+  const payload = "x".repeat(4 * 1024 * 1024);
+  expect(
+    await receive(post(payload, payload), secret, async (raw) => {
+      expect(raw.length).toBe(4194304);
+    }),
+  ).toBe(200);
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const hold = () => receive(post(body), secret, () => gate);
+  const first = hold(),
+    second = hold();
+  try {
+    expect(await receive(post(body), secret, async () => {})).toBe(503);
+  } finally {
+    release();
+    await Promise.all([first, second]);
+  }
+});
+test("counts only completely authenticated oversized bodies", async () => {
+  const payload = "x".repeat(maxBytes + 1);
+  let counted = 0;
+  for (const signed of [body, payload]) {
+    expect(
+      await receive(
+        post(payload, signed),
+        secret,
+        async () => {
+          throw Error("unexpected store");
+        },
+        async () => {
+          counted++;
+        },
+      ),
+    ).toBe(413);
+    expect(counted).toBe(signed === body ? 0 : 1);
+  }
+});
