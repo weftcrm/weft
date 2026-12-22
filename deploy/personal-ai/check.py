@@ -259,7 +259,7 @@ for provider in PROGRAMS:
                 dict(state="answered", generation=state["generation"], answer="private reply"))
     if provider == "Claude":
         assert call(question(body, state["generation"], "error")) == {"state": "unanswered"}
-        assert call(dict(question(body, state["generation"], "ordinary"), maxOutputBytes=64)) == dict(
+        assert call(dict(question(body, state["generation"], "plain-text"), maxOutputBytes=64)) == dict(
             expected, answer="risk-free plan                desk-task")
         # JSON escaping expands this valid 36 KiB answer beyond the default stream limit.
         assert call(dict(question(body, state["generation"], "unicode"), maxOutputBytes=36000)) == dict(

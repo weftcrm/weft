@@ -202,7 +202,7 @@ func main() {
 			answer = "aaaaaaaaaaaaaaaa"
 		case "unicode":
 			answer = strings.Repeat("界", 12000)
-		case "ordinary":
+		case "plain-text":
 			answer = "risk-free plan                desk-task"
 		case "revoke":
 			time.Sleep(4 * time.Second)
