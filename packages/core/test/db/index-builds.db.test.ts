@@ -426,17 +426,7 @@ it("keeps reserved values and restores search visibility on the original contact
 
 it("keeps the DDL role isolated and can provision and migrate the installation again", async () => {
   await migrateS22();
-  // Advisory locks belong to one database. createTestDatabase provisions on
-  // DATABASE_URL, so this second provision must use that same database.
-  // The throwaway admin connection takes a different lock, and ALTER ROLE
-  // can then fail with "tuple concurrently updated".
-  const rolesAdmin = new pg.Client({ connectionString: process.env.DATABASE_URL });
-  await rolesAdmin.connect();
-  try {
-    await provisionRoles(rolesAdmin);
-  } finally {
-    await rolesAdmin.end();
-  }
+  await provisionRoles(admin);
   await migrateS22();
   await expect(
     withCompany(indexer, company, (client) => client.query("select name from weft.contacts")),
