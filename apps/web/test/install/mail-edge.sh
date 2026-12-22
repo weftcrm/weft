@@ -32,3 +32,5 @@ test "$(probe 2097152 /mail)" = '2097152:200'
 test "$(probe "$limit" /mail)" = "$limit:200"
 test "$(probe 1048577 '')" = ':413'
 test "$(probe "$((limit+1))" /mail)" = 'counted:413'
+test "$(probe 4194304 /whatsapp)" = '4194304:200'
+test "$(probe 4194305 /whatsapp)" = ':413'

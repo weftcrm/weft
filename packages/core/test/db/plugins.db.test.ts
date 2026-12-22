@@ -2681,6 +2681,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0109_consent_requests.sql",
     "packages/core/migrations/0110_meta_leads.sql",
     "packages/core/migrations/0111_knowledge.sql",
+    "packages/core/migrations/0112_whatsapp.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6528,6 +6529,14 @@ it("inventories personal stores and the reason for each exclusion", async () => 
       "metaRequests exports linked requests and erases their contents and review links. Queued requests have a contact and use the same handlers. Only a tenant digest prevents redelivery after erasure",
     "weft.meta_quarantine":
       "Unlinked malformed envelopes have no verified contact identity. Sealed for recovery and expire like unlinked mail",
+    "weft.conversation_queues": "Company sites and staff delegation only",
+    "weft.wa_lines": "Company provider account and line configuration only",
+    "weft.wa_keys": "Sealed company credentials only",
+    "weft.wa_numbers": "Tenant-scoped suppression digests only, resolved for linked messages",
+    "weft.wa_oppositions":
+      "Visible message matches exported, suppression digest retained on erasure",
+    "weft.wa_events":
+      "Unlinked quarantine expires in mail_sweep. A phone alone cannot establish identity. Delivered payloads are emptied and message IDs digested",
     "weft.mailboxes": "Company addresses, site and staff delegation only",
     "weft.mail_oppositions":
       "Visible channel matches exported, suppression digest retained after erasure",

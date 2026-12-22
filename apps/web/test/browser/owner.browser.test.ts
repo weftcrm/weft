@@ -5987,6 +5987,118 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
       await page.getByText("Configura casella", { exact: true }).tap();
     await expect(existing.getByRole("checkbox")).not.toBeChecked();
 
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Installa WhatsApp Business" }).tap();
+    await expectAt(page, /pluginAnswer=installed/);
+    await page.goto(path);
+    await page.locator("summary").filter({ hasText: "WhatsApp Business" }).tap();
+    const wa = page
+      .locator("form")
+      .filter({ has: page.locator('input[name="app"]') })
+      .first();
+    const secret = randomUUID();
+    await wa.locator('[name="account"]').fill("101");
+    await wa.locator('[name="line"]').fill("202");
+    await wa.locator('[name="site"]').selectOption({ label: "Milano" });
+    await wa.getByLabel("Marco", { exact: true }).check();
+    await wa.locator('[name="purpose"]').fill("archive");
+    await wa.locator('[name="delegated"]').check();
+    await wa.locator('[name="app"]').fill(secret);
+    await wa.locator('[name="verify"]').fill(randomUUID());
+    await wa.locator('[name="token"]').fill(randomUUID());
+    await wa.getByRole("button").tap();
+    await expect(page.locator('input[name="line"][readonly][value="202"]')).toHaveCount(1);
+    {
+      const body = JSON.stringify({
+        entry: [
+          {
+            id: "101",
+            changes: [
+              {
+                field: "messages",
+                value: {
+                  metadata: { phone_number_id: "202" },
+                  messages: [
+                    {
+                      from: "1234567",
+                      id: "wamid.example",
+                      type: "text",
+                      text: { body: "Synthetic question" },
+                      timestamp: String(Math.floor(Date.now() / 1000)),
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+        ],
+      });
+      const incoming = await context.request.post("/api/connectors/whatsapp?account=101", {
+        data: body,
+        headers: {
+          "x-hub-signature-256":
+            "sha256=" + createHmac("sha256", secret).update(body).digest("hex"),
+        },
+      });
+      expect(incoming.status()).toBe(200);
+      await page.goto(path);
+      await page
+        .getByTestId("conversations-thread-list")
+        .getByRole("link", { name: /WhatsApp 202/ })
+        .tap({ timeout: 10000 });
+      await expect(messages).toContainText("Synthetic question");
+      await page
+        .getByRole("button", { name: "Prendi in carico", exact: true })
+        .tap({ timeout: 10000 });
+      const reply = page.getByTestId("conversations-reply-form");
+      await expect(reply).toBeVisible();
+      await context.setOffline(true);
+      await reply.locator("textarea").fill("Synthetic answer");
+      await context.setOffline(false);
+      await reply
+        .getByRole("button", { name: "Invia risposta", exact: true })
+        .tap({ timeout: 10000 });
+      await expectAt(page, /notice=sent/);
+      await expect(messages.last()).toContainText("Synthetic answer");
+      const upload = page.getByTestId("wa-upload");
+      const sample = Buffer.alloc(5000000);
+      sample.write("%PDF-1.4 sample");
+      await upload
+        .locator('input[type="file"]')
+        .setInputFiles({ name: "sample.pdf", mimeType: "text/plain", buffer: sample });
+      await upload.locator('button[type="submit"]').tap({ timeout: 10000 });
+      await expect(messages.last()).toContainText("sample.pdf", { timeout: 15000 });
+      await expectAt(page, /notice=sent/);
+      const old = JSON.parse(body);
+      Object.assign(old.entry[0].changes[0].value.messages[0], {
+        from: "111222333",
+        id: "wamid.old",
+        timestamp: "1700000000",
+      });
+      const older = JSON.stringify(old);
+      expect(
+        (
+          await context.request.post("/api/connectors/whatsapp?account=101", {
+            data: older,
+            headers: {
+              "x-hub-signature-256":
+                "sha256=" + createHmac("sha256", secret).update(older).digest("hex"),
+            },
+          })
+        ).status(),
+      ).toBe(200);
+      await page.goto(path);
+      await page
+        .getByTestId("conversations-thread-list")
+        .getByRole("link", { name: /111222333/ })
+        .tap({ timeout: 10000 });
+      await page
+        .getByRole("button", { name: "Prendi in carico", exact: true })
+        .tap({ timeout: 10000 });
+      await reply.locator('input[name="waValue.0.nome"]').fill("Ada");
+      await expect(reply.getByText("Ciao Ada")).toBeVisible();
+    }
+
     // Disable plugin and verify inbox is no longer served.
     await page.goto("/settings");
     await page
@@ -7477,6 +7589,25 @@ test("refuses Giulia's quote changes once the barrier report is stale, and keeps
   }
 });
 
+// These late scenarios share the owner's rolling duplicate-check budget.
+// Confirm only the explicit rate warning. A real match must fail the fixture.
+async function submitUniqueContact(page: Page) {
+  const created = new RegExp(`${CONTACT_PAGE.source}\\?done=created$`);
+  const warning = page.getByTestId("duplicate-warning");
+  await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
+  await expect
+    .poll(async () => created.test(page.url()) || (await warning.isVisible()), {
+      timeout: 20_000,
+      message: "contact created or duplicate check completed",
+    })
+    .toBe(true);
+  if (await warning.isVisible()) {
+    await expect(warning.filter({ hasText: "Troppi controlli dei doppioni" })).toBeVisible();
+    await page.getByRole("button", { name: "Crea comunque" }).click();
+  }
+  await expectAt(page, created, { timeout: 20_000 });
+}
+
 test("keeps the last contact on a full page reachable during multiple selection", async ({
   browser,
   baseURL,
@@ -7492,8 +7623,7 @@ test("keeps the last contact on a full page reachable during multiple selection"
       await page.getByLabel("Sede").selectOption({ label: "Milano" });
       await page.getByLabel("Nome", { exact: true }).fill(`Vetrina ${suffix}`);
       await page.getByLabel("Email").fill(`vetrina${suffix}@example.test`);
-      await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
-      await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+      await submitUniqueContact(page);
     }
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto("/contacts?q=Vetrina");
@@ -8729,8 +8859,7 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
       await page.getByLabel("Nome", { exact: true }).fill(name);
       await page.getByLabel("Sede").selectOption({ label: "Milano" });
       await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
-      await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
-      await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+      await submitUniqueContact(page);
       const contactPath = new URL(page.url()).pathname;
       return contactPath;
     };
@@ -8960,15 +9089,8 @@ test("exports the assigned person in one click and confirms erasure", async ({
     await page.getByLabel("Tipo").selectOption({ label: "Persona" });
     await page.getByLabel("Nome", { exact: true }).fill("Rights Example");
     await page.getByLabel("Sede").selectOption({ label: "Milano" });
-    await page.getByRole("button", { name: "Aggiungi il contatto" }).click();
-    // The sealed run shares the owner's duplicate-check budget. Only
-    // acknowledge the rate limit, never an actual matching person.
+    await submitUniqueContact(page);
     const rights = page.getByText("Dati personali", { exact: true });
-    const limit = page
-      .getByTestId("duplicate-warning")
-      .filter({ hasText: "Troppi controlli dei doppioni" });
-    await expect(rights.or(limit)).toBeVisible();
-    if (await limit.isVisible()) await page.getByRole("button", { name: "Crea comunque" }).click();
     await rights.tap();
     await expect(page.getByText(/Copie degli appuntamenti ancora/)).toHaveCount(0);
     const downloaded = page.waitForEvent("download");

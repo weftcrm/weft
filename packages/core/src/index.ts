@@ -734,6 +734,7 @@ export {
 export { dispatchConnector } from "./connectors/dispatch.ts";
 export { pendingEffects, verifyEffect } from "./connectors/effects.ts";
 export { changeInbound, listInbound, receiveInbound } from "./connectors/inbound.ts";
+export { maxBytes as WHATSAPP_BYTES } from "./connectors/meta-webhook.ts";
 export { changeDelegation } from "./connectors/responses.ts";
 export { changeConnector, listConnectors } from "./connectors/vault.ts";
 export * from "./consent.ts";
@@ -1034,3 +1035,11 @@ export { openRights, personRights, rightsRegistry } from "./rights.ts";
 export { bindSalesProvider, resolveSalesProvider, salesOptions } from "./sales-bindings.ts";
 export { MONEY_CAP, RATE_CAP, rateBpsAt, taxLine } from "./tax.ts";
 export { officialTaxProviders } from "./tax-content.ts";
+export {
+  listApproved,
+  type WhatsAppSettings,
+  type WhatsAppTemplate,
+  whatsappManage,
+  whatsappMedia,
+  whatsappWebhook,
+} from "./whatsapp.ts";

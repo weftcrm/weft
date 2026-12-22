@@ -1986,7 +1986,19 @@ const CORE = createActionRegistry([
   teamImport("site", ["name"]),
   teamImport("person", ["name", "email"]),
   INSTALLED,
-  ...["mailbox.saved", "mail.linked", "mail.verified", "mail.opposed"].map(
+  ...[
+    "queue.assign",
+    "queue.claim",
+    "queue.join",
+    "queue.link",
+    "queue.oppose",
+    "queue.release",
+    "queue.save",
+    "mailbox.saved",
+    "mail.linked",
+    "mail.verified",
+    "mail.opposed",
+  ].map(
     (event): ActionDef<readonly unknown[]> => ({
       id: `core.conversations.${event}`,
       version: 1,

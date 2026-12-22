@@ -5,6 +5,9 @@
 // and S60 historical archive import with zero outbound effects.
 
 import { createHash, createHmac, randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SimulatedChannelAdapter } from "@weft/plugin-conversations";
 import type { reply } from "@weft/plugin-email/send";
 import type pg from "pg";
@@ -30,6 +33,7 @@ import { hashImportToken } from "../../src/import/session.ts";
 import {
   AFTER_SALES,
   addContactActivity,
+  attachContactFile,
   BUSINESS_ROLE,
   CONVERSATIONS_ID,
   changeAfterSales,
@@ -43,6 +47,7 @@ import {
   createSite,
   enrollConversationSequence,
   ensureDefaultConversationChannels,
+  fileObjectPath,
   importAfterSales,
   importConversation,
   importConversationSequence,
@@ -87,6 +92,13 @@ import {
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
+import {
+  collectWhatsAppMedia,
+  listApproved,
+  whatsappManage,
+  whatsappMedia,
+  whatsappWebhook,
+} from "../../src/whatsapp.ts";
 import { underErasureLock } from "./rights-lock.ts";
 
 let database: TestDatabase;
@@ -2641,6 +2653,845 @@ describe("conversations on PostgreSQL (S83)", () => {
     }
   });
 
+  it("claims a shared queue once and reconciles early receipts without replay", {
+    timeout: 30000,
+  }, async () => {
+    vi.stubEnv("WEFT_VAULT_KEY", randomBytes(32).toString("hex"));
+    try {
+      const scope = { business, companyId: COMPANY, actor: owner };
+      expect(
+        (await installOfficialPlugin(business, COMPANY, owner, "com.weft.whatsapp-business"))
+          .answer,
+      ).toBe("installed");
+      await setPersonSites(business, COMPANY, owner, giulia.id, [milanoSiteId]);
+      const config = {
+        account: "100",
+        line: "200",
+        site: milanoSiteId,
+        operators: [giulia.id, owner.id],
+        delegated: true,
+        purpose: "archive",
+      };
+      const app = randomUUID();
+      await whatsappManage(scope, "save", config, {
+        app,
+        verify: randomUUID(),
+        token: randomUUID(),
+      });
+      const webhook = async (
+        event: unknown,
+        key: string = app,
+        account = "100",
+        line = "200",
+        field = "messages",
+        binding = "100",
+      ) => {
+        const body = JSON.stringify({
+          entry: [
+            {
+              id: account,
+              changes: [
+                {
+                  field,
+                  value: { metadata: { phone_number_id: line }, ...(event as object) },
+                },
+              ],
+            },
+          ],
+        });
+        return whatsappWebhook(
+          scope,
+          new Request("https://example.test/api/connectors/whatsapp?account=" + binding, {
+            method: "POST",
+            body,
+            headers: {
+              "x-hub-signature-256":
+                "sha256=" + createHmac("sha256", key).update(body).digest("hex"),
+            },
+          }),
+        );
+      };
+      const pages = vi.fn(async (url: string) => {
+        const u = new URL(url);
+        expect(u.origin).toBe("https://graph.facebook.com");
+        expect(u.searchParams.get("status")).toBe("APPROVED");
+        const after = u.searchParams.get("after");
+        if (after) expect(after).toBe("next+page");
+        return Response.json({
+          data: [
+            { name: after ? "second" : "first", language: "it", status: "APPROVED" },
+            { name: "hidden", language: "it", status: "PAUSED" },
+          ],
+          ...(!after
+            ? { paging: { next: "https://example.test/wrong", cursors: { after: "next+page" } } }
+            : {}),
+        });
+      });
+      expect((await listApproved("100", scope, pages)).map((t) => t.name)).toEqual([
+        "first",
+        "second",
+      ]);
+      const over = "x".repeat(4194305);
+      for (const key of [app, "wrong"]) {
+        expect(
+          await whatsappWebhook(
+            scope,
+            new Request("https://example.test/api/connectors/whatsapp?account=100", {
+              method: "POST",
+              body: over,
+              headers: {
+                "x-hub-signature-256":
+                  "sha256=" + createHmac("sha256", key).update(over).digest("hex"),
+              },
+            }),
+          ),
+        ).toBe(413);
+        expect(await whatsappManage(scope, "settings")).toMatchObject({ oversize: 1 });
+      }
+      const identity = { wa_id: "16505550123", user_id: "US.1234", parent_user_id: "US.ENT.2345" };
+      const pref = (
+        value: string,
+        timestamp: number,
+        detail = "User requested to " + value + " marketing messages",
+      ) =>
+        webhook(
+          {
+            messaging_product: "whatsapp",
+            contacts: [identity],
+            user_preferences: [
+              { ...identity, category: "marketing_messages", value, detail, timestamp },
+            ],
+          },
+          app,
+          "100",
+          "200",
+          "user_preferences",
+        );
+      const opposed = async (key: string) =>
+        (
+          await admin.query(
+            "select from weft.wa_oppositions where company_id=$1 and identity_key=weft.wa_key($1,$2) and (manual or stopped)",
+            [COMPANY, key],
+          )
+        ).rowCount;
+      await pref("stop", 1731705720);
+      expect(await opposed("p:" + identity.wa_id)).toBe(1);
+      expect(await opposed("u:" + identity.user_id)).toBe(1);
+      await pref("resume", 1731705721, "Automatic change");
+      expect(await opposed("u:" + identity.user_id)).toBe(1);
+      await pref("resume", 1731705721);
+      await pref("stop", 1731705720);
+      expect(await opposed("p:" + identity.wa_id)).toBe(0);
+      expect(await opposed("u:" + identity.user_id)).toBe(0);
+      const event = {
+        messages: [
+          {
+            from: "1234567",
+            id: "wamid.in",
+            type: "text",
+            text: { body: "example" },
+            timestamp: String(Math.floor(Date.now() / 1000)),
+          },
+        ],
+      };
+      expect(await webhook(event, "invalid")).toBe(403);
+      expect(await webhook(event, app, "101")).toBe(403);
+      const old = (
+        await admin.query("select version from weft.wa_keys where company_id=$1", [COMPANY])
+      ).rows[0].version;
+      await whatsappManage(scope, "save", config, {
+        app,
+        verify: randomUUID(),
+        token: randomUUID(),
+      });
+      await expect(
+        asViewer(business, COMPANY, owner, (c) =>
+          c.query("select weft.wa_ingest('100',$1,'[]')", [old]),
+        ),
+      ).rejects.toThrow();
+      expect(
+        (await admin.query("select from weft.wa_events where company_id=$1", [COMPANY])).rowCount,
+      ).toBe(0);
+      await webhook({
+        statuses: [
+          {
+            id: "wamid.stop",
+            status: "failed",
+            recipient_id: identity.wa_id,
+            recipient_user_id: identity.user_id,
+            errors: [{ code: 131050 }],
+          },
+        ],
+      });
+      expect(await opposed("p:" + identity.wa_id)).toBe(1);
+      expect(await webhook({ ...event, padding: "x".repeat(3100000) })).toBe(200);
+      expect(await webhook(event)).toBe(200);
+      expect(await webhook(event)).toBe(200);
+      const threads = (await listConversationThreads(business, COMPANY, giulia)).rows.filter((t) =>
+        t.lineKey.startsWith("wa_"),
+      );
+      expect(threads).toHaveLength(1);
+      const thread = threads[0]!.id;
+      expect(await readConversationThread(business, COMPANY, luca, thread)).toBeNull();
+      const claims = await Promise.allSettled(
+        [giulia, owner].map((actor) => whatsappManage({ ...scope, actor }, "claim", { thread })),
+      );
+      expect(claims.filter((c) => c.status === "fulfilled")).toHaveLength(1);
+      const actor = claims[0]?.status === "fulfilled" ? giulia : owner;
+      const transport = vi.fn(async () => {
+        for (const status of ["read", "sent", "delivered", "read"])
+          expect(await webhook({ statuses: [{ id: "wamid.out", status }] })).toBe(200);
+        return Response.json({ messages: [{ id: "wamid.out" }] });
+      });
+      const send = (clientKey: string) =>
+        sendConversationReply(business, COMPANY, actor, {
+          threadId: thread,
+          body: "reply",
+          clientKey,
+          whatsappTransport: transport,
+        });
+      const first = await send("whatsapp.001");
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(
+        (await readConversationThread(business, COMPANY, actor, thread))?.messages.map(
+          (m) => m.deliveryStatus,
+        ),
+      ).toEqual(["received", "read"]);
+      await send("whatsapp.001");
+      expect(transport).toHaveBeenCalledTimes(1);
+      const invoke = (op: string, mid: string) =>
+        asViewer(
+          business,
+          COMPANY,
+          actor,
+          async (c) =>
+            (
+              await c.query("select weft.wa_dispatch($1,$2,$3) as value", [
+                op,
+                mid,
+                { clientKey: randomUUID() },
+              ])
+            ).rows[0].value,
+        );
+      expect(await invoke("claim", first.messageId)).toBeNull();
+      const dropped = vi.fn(async () => {
+        throw Error("uncertain");
+      });
+      const uncertain = () =>
+        sendConversationReply(business, COMPANY, actor, {
+          threadId: thread,
+          body: "test",
+          clientKey: "lost-answer",
+          whatsappTransport: dropped,
+        });
+      expect((await uncertain()).deliveryStatus).toBe("uncertain");
+      expect((await uncertain()).deduplicated).toBe(true);
+      expect(dropped).toHaveBeenCalledTimes(1);
+      const lost = await uncertain();
+      await whatsappManage(scope, "save", { ...config, delegated: false });
+      await expect(invoke("live", lost.messageId)).rejects.toThrow();
+      await whatsappManage(scope, "save", config);
+      for (const mode of ["delegate", "key", "settled"]) {
+        const raceKey = randomUUID();
+        const race = vi.fn(async () => {
+          if (mode === "settled")
+            await admin.query(
+              "update weft.conversation_messages set delivery_status='failed' where client_key=$1",
+              [raceKey],
+            );
+          else if (mode === "delegate")
+            await whatsappManage(scope, "save", { ...config, delegated: false });
+          else
+            await whatsappManage(scope, "save", config, {
+              app,
+              verify: randomUUID(),
+              token: randomUUID(),
+            });
+          return Response.json({ id: "333" });
+        });
+        expect(
+          (
+            await sendConversationReply(business, COMPANY, actor, {
+              threadId: thread,
+              body: "receipt",
+              clientKey: raceKey,
+              whatsappUpload: { name: "example.pdf", bytes: Buffer.from("%PDF-1.4 example") },
+              whatsappTransport: race,
+            })
+          ).deliveryStatus,
+        ).toBe("uncertain");
+        expect(race).toHaveBeenCalledTimes(1);
+        await whatsappManage(scope, "save", config);
+      }
+      const asActor = { ...scope, actor };
+      await whatsappManage(asActor, "release", { thread });
+      await whatsappManage(scope, "assign", { thread, target: giulia.id });
+      const asGiulia = { ...scope, actor: giulia };
+      const incoming = {
+        ...event.messages[0],
+        id: "wamid.pdf",
+        type: "document",
+        document: { id: "456", filename: "example.pdf" },
+      };
+      await webhook({ messages: [incoming] });
+      const last = (await readConversationThread(business, COMPANY, giulia, thread))?.messages.find(
+        (m) => m.externalId === "wamid.pdf",
+      );
+      if (!last?.media) throw Error("Missing attachment");
+      const media = vi.fn(async (url: string) =>
+        url.includes("graph.facebook.com")
+          ? Response.json({ url: "https://lookaside.fbsbx.com/example" })
+          : new Response("%PDF-1.4 sample"),
+      );
+      await expect(whatsappMedia({ ...scope, actor: luca }, last.id, media)).rejects.toThrow();
+      expect(media).not.toHaveBeenCalled();
+      const jobs = database.pool(JOBS_ROLE);
+      await collectWhatsAppMedia(jobs, COMPANY, media);
+      expect(media).toHaveBeenCalledTimes(2);
+      expect(
+        (
+          await admin.query(
+            "select display_name,media_type from weft.private_assets where display_name='example.pdf'",
+          )
+        ).rows[0],
+      ).toMatchObject({ media_type: "application/pdf" });
+      await webhook({ messages: [{ ...incoming, id: "wamid.large" }] });
+      await collectWhatsAppMedia(jobs, COMPANY, async () => {
+        throw RangeError("oversize");
+      });
+      expect(
+        (await readConversationThread(business, COMPANY, giulia, thread))?.messages.find(
+          (m) => m.externalId === "wamid.large",
+        )?.skipped,
+      ).toHaveLength(1);
+      await webhook({
+        messages: [
+          {
+            ...incoming,
+            id: "wamid.hostile",
+            document: { id: "991", filename: "../a.html", mime_type: "image/jpeg" },
+          },
+        ],
+      });
+      await collectWhatsAppMedia(jobs, COMPANY, media);
+      expect(
+        (await admin.query("select media_type from weft.private_assets where display_name='a.pdf'"))
+          .rows[0],
+      ).toMatchObject({ media_type: "application/pdf" });
+      await webhook({ messages: [{ ...incoming, id: "wamid.missing" }] });
+      const missing = vi.fn(async () => new Response(null, { status: 404 }));
+      await collectWhatsAppMedia(jobs, COMPANY, missing);
+      expect(missing).toHaveBeenCalledTimes(1);
+      const notices = async () =>
+        (
+          await admin.query(
+            "select from weft.notifications where kind='wa_waiting' and recipient=$1",
+            [owner.id],
+          )
+        ).rowCount!;
+      const before = await notices();
+      await admin.query(
+        "update weft.conversation_messages set wa_retry=now(),wa_attempts=15 where external_id='wamid.missing'",
+      );
+      await collectWhatsAppMedia(jobs, COMPANY, missing);
+      expect(missing).toHaveBeenCalledTimes(2);
+      expect(await notices()).toBe(before + 1);
+      expect(
+        (await readConversationThread(business, COMPANY, giulia, thread))?.messages.find(
+          (m) => m.externalId === "wamid.missing",
+        )?.skipped,
+      ).toHaveLength(1);
+      const update = (operation: string, time: number, body: string) =>
+        webhook({
+          messages: [
+            {
+              ...event.messages[0],
+              text: undefined,
+              id: "edit" + time + operation,
+              type: operation,
+              timestamp: String(time),
+              [operation]: { original_message_id: "wamid.in", message: { text: { body } } },
+            },
+          ],
+        });
+      const original = async () =>
+        (await readConversationThread(business, COMPANY, giulia, thread))?.messages.find(
+          (m) => m.externalId === "wamid.in",
+        )?.body;
+      await update("edit", 42, "latest");
+      await update("edit", 41, "stale");
+      expect(await original()).toBe("[Modificato] latest");
+      await update("revoke", 43, "");
+      await update("edit", 44, "restored");
+      expect(await original()).toBe("[Messaggio eliminato]");
+      await webhook({
+        messages: ["location", "contacts", "reaction", "unsupported", "future"].map((type) => ({
+          ...event.messages[0],
+          id: "wamid." + type,
+          type,
+          text: undefined,
+          location: { latitude: 0, longitude: 10 },
+          contacts: [{ name: { formatted_name: "Fixture" } }],
+        })),
+      });
+      expect(
+        (await readConversationThread(business, COMPANY, giulia, thread))?.messages.map(
+          (m) => m.body,
+        ),
+      ).toEqual(
+        expect.arrayContaining([
+          "[Posizione] 0 · 10",
+          "[Contatto] Fixture",
+          "[Reazione rimossa]",
+          "[Messaggio non supportato: future]",
+          "[Messaggio non supportato: unsupported]",
+        ]),
+      );
+      expect(
+        (await readConversationThread(business, COMPANY, giulia, thread))?.messages.find(
+          (m) => m.id === last.id,
+        )?.attachments,
+      ).toHaveLength(1);
+      const revoke = (original: string, from = "1234567") =>
+        webhook({
+          messages: [
+            {
+              ...event.messages[0],
+              from,
+              id: "revoke." + original + "." + from,
+              type: "revoke",
+              revoke: { original_message_id: original },
+            },
+          ],
+        });
+      const pdf = async () =>
+        (await readConversationThread(business, COMPANY, giulia, thread))?.messages.find(
+          (m) => m.id === last.id,
+        );
+      const asset = (await pdf())?.attachments[0]?.id;
+      if (!asset) throw Error("Missing file");
+      const token = (await issueAssetLink(business, COMPANY, giulia, asset))?.split("#")[1];
+      if (!token) throw Error("Missing link");
+      expect(await openAssetDownload(business, COMPANY, giulia, asset, token)).toBeDefined();
+      await revoke("wamid.pdf");
+      expect((await pdf())?.attachments).toHaveLength(0);
+      expect(await openAssetDownload(business, COMPANY, giulia, asset, token)).toBeUndefined();
+      expect(await issueAssetLink(business, COMPANY, giulia, asset)).toBeUndefined();
+      expect(
+        (await admin.query("select from weft.private_assets where id=$1", [asset])).rowCount,
+      ).toBe(0);
+      await revoke("wamid.before");
+      await webhook({ messages: [{ ...incoming, id: "wamid.before" }] });
+      expect(
+        (
+          await admin.query(
+            "select wa_media,wa_removed from weft.conversation_messages where external_id='wamid.before'",
+          )
+        ).rows[0],
+      ).toEqual({ wa_media: null, wa_removed: true });
+      await webhook({ messages: [{ ...incoming, id: "wamid.race" }] });
+      await collectWhatsAppMedia(jobs, COMPANY, async (url) => {
+        if (url.includes("lookaside")) await revoke("wamid.race");
+        return media(url);
+      });
+      expect(
+        (
+          await admin.query(
+            "select wa_media,wa_lease,body from weft.conversation_messages where external_id='wamid.race'",
+          )
+        ).rows[0],
+      ).toEqual({ wa_media: null, wa_lease: null, body: "[Messaggio eliminato]" });
+      expect(
+        (await readConversationThread(business, COMPANY, giulia, thread))?.messages.find(
+          (m) => m.externalId === "wamid.race",
+        )?.attachments,
+      ).toHaveLength(0);
+      const contact = await createContact(business, COMPANY, giulia, {
+        kind: "person",
+        name: "Shared Number",
+        siteId: milanoSiteId,
+        source: "website",
+        phone: "+1 234 567",
+      });
+      await whatsappManage(asGiulia, "link", { thread, target: contact });
+      expect(await readConversationThread(business, COMPANY, owner, thread)).toBeNull();
+      const root = await mkdtemp(join(tmpdir(), "wa-files-"));
+      vi.stubEnv("WEFT_FILE_ROOT", root);
+      try {
+        const bytes = Buffer.alloc(5000000);
+        bytes.write("%PDF-1.4 example");
+        const tempPath = join(root, randomUUID());
+        await writeFile(tempPath, bytes);
+        const attachmentFileId = await attachContactFile(
+          runtime,
+          business,
+          COMPANY,
+          giulia,
+          contact,
+          {
+            displayName: "offer.pdf",
+            tempPath,
+            byteSize: bytes.length,
+            mediaType: "application/pdf",
+            sha256: createHash("sha256").update(bytes).digest(),
+          },
+          root,
+        );
+        const upload = vi.fn(async (url: string, options: RequestInit) => {
+          if (url.endsWith("/media")) {
+            const file = (options.body as FormData).get("file") as File;
+            expect(file.size).toBe(bytes.length);
+            expect(file.type).toBe("application/pdf");
+            expect(file.name).toBe("offer.pdf");
+            return Response.json({ id: "891" });
+          }
+          expect(JSON.parse(String(options.body))).toMatchObject({
+            type: "document",
+            document: { id: "891", filename: "offer.pdf" },
+          });
+          return Response.json({ messages: [{ id: "wamid.offer" }] });
+        });
+        const sendFile = () =>
+          sendConversationReply(business, COMPANY, giulia, {
+            threadId: thread,
+            body: "Offer",
+            clientKey: randomUUID(),
+            attachmentFileId,
+            whatsappTransport: upload,
+          });
+        expect((await sendFile()).deliveryStatus).toBe("sent");
+        expect(upload).toHaveBeenCalledTimes(2);
+        const grants = await admin.query(
+          "select id,fields from weft.role_grants where role_id in(select id from weft.roles where ready_key='site_manager') and resource='contact' and operation='read'",
+        );
+        try {
+          await admin.query(
+            "update weft.role_grants set fields=array_remove(fields,'files') where id=any($1)",
+            [grants.rows.map((g) => g.id)],
+          );
+          await expect(sendFile()).rejects.toThrow();
+          expect(upload).toHaveBeenCalledTimes(2);
+        } finally {
+          for (const row of grants.rows)
+            await admin.query("update weft.role_grants set fields=$1 where id=$2", [
+              row.fields,
+              row.id,
+            ]);
+        }
+        const path = fileObjectPath(root, COMPANY, createHash("sha256").update(bytes).digest());
+        bytes[100] = 1;
+        await writeFile(path, bytes);
+        await expect(sendFile()).rejects.toThrow("File changed");
+        bytes[100] = 0;
+        await writeFile(path, bytes);
+        expect(upload).toHaveBeenCalledTimes(2);
+        await admin.query("update weft.contacts set assignee=$1 where id=$2", [owner.id, contact]);
+        await expect(sendFile()).rejects.toThrow();
+        expect(upload).toHaveBeenCalledTimes(2);
+        await admin.query("update weft.contacts set assignee=$1 where id=$2", [giulia.id, contact]);
+      } finally {
+        await rm(root, { recursive: true });
+      }
+      await admin.query(
+        "update weft.conversation_threads set wa_last=now()-interval '24 hours' where id=$1",
+        [thread],
+      );
+      const probe = (template: boolean, transportImpl: typeof fetch) =>
+        sendConversationReply(business, COMPANY, giulia, {
+          threadId: thread,
+          body: "approved",
+          clientKey: randomUUID(),
+          whatsappTransport: transportImpl,
+          ...(template ? { approvedTemplate: { name: "approved", language: "it" } } : {}),
+        });
+      await expect(probe(false, transport)).rejects.toThrow();
+      await expect(probe(true, transport)).rejects.toThrow();
+      const evidence = {
+        state: "wa.state",
+        proof: "wa.proof",
+        purposes: ["archive"],
+        fields: { purpose: "use", proofRef: "proof", revoked: "withdrawn", revokedAt: "when" },
+      };
+      const plugin = (
+        await admin.query(
+          "update weft.plugins set manifest=jsonb_set(manifest,'{data,consentEvidence}',$2) where company_id=$1 and plugin_id='com.weft.conversations' returning id",
+          [COMPANY, evidence],
+        )
+      ).rows[0].id;
+      for (const resource of ["wa.proof", "wa.state"]) {
+        const record = (
+          await admin.query(
+            "insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value) values($1,$2,$3,$3,'evidence',$4) returning id",
+            [COMPANY, plugin, resource, { use: "archive", withdrawn: false, proof: "wa.proof" }],
+          )
+        ).rows[0].id;
+        await admin.query(
+          "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'plugin',$2,$3,'whatsapp','uncertain',true)",
+          [COMPANY, record, contact],
+        );
+      }
+      let approved = false;
+      const meta = vi.fn(async (url: Parameters<typeof fetch>[0]) =>
+        String(url).includes("message_templates")
+          ? Response.json({
+              data: [
+                { name: "approved", language: "it", status: approved ? "APPROVED" : "PAUSED" },
+              ],
+            })
+          : Response.json({ messages: [{ id: "wamid.template" }] }),
+      );
+      await expect(probe(true, meta)).rejects.toThrow();
+      expect(meta).toHaveBeenCalledTimes(1);
+      approved = true;
+      expect((await probe(true, meta)).deliveryStatus).toBe("sent");
+      expect(meta).toHaveBeenCalledTimes(3);
+      await whatsappManage(scope, "save", { ...config, operators: [owner.id] });
+      await webhook({ messages: [{ ...event.messages[0], id: "wamid.private" }] });
+      const waiting = (await listConversationThreads(business, COMPANY, owner)).rows.find(
+        (r) => r.lineKey.startsWith("wa_") && r.contactId === null,
+      );
+      if (!waiting) throw Error("Missing anonymous queue entry");
+      expect(await readConversationThread(business, COMPANY, owner, waiting.id)).toMatchObject({
+        contactId: null,
+        contactName: "1234567",
+        crossSiteDuplicate: null,
+      });
+      await whatsappManage(scope, "claim", { thread: waiting.id });
+      await whatsappManage(scope, "save", config);
+      await webhook({ messages: [{ ...event.messages[0], id: "wamid.refresh" }] });
+      await admin.query("select set_config('weft.company_id',$1,false)", [COMPANY]);
+      await admin.query(
+        "update weft.plugin_company_records set value=jsonb_set(value,'{withdrawn}','true') where plugin=$1 and resource='wa.state'",
+        [plugin],
+      );
+      await admin.query("reset weft.company_id");
+      await expect(probe(false, meta)).rejects.toThrow();
+      await expect(
+        sendConversationReply(business, COMPANY, owner, {
+          threadId: waiting.id,
+          body: "revoked",
+          clientKey: randomUUID(),
+          whatsappTransport: meta,
+        }),
+      ).rejects.toThrow();
+      expect(meta).toHaveBeenCalledTimes(3);
+      await admin.query(
+        "update weft.plugins set manifest=manifest#-'{data,consentEvidence}' where id=$1",
+        [plugin],
+      );
+      await webhook({
+        messages: [{ ...event.messages[0], id: "wamid.phone", from_user_id: "opaque" }],
+      });
+      await whatsappManage(scope, "save", { ...config, line: "201" });
+      const bsuid = {
+        ...event.messages[0],
+        id: "wamid.cross",
+        from: undefined,
+        from_user_id: "opaque",
+      };
+      await webhook({ messages: [bsuid] }, app, "100", "201");
+      const cross = (await listConversationThreads(business, COMPANY, giulia)).rows.find(
+        (r) => r.channelLabel === "WhatsApp 201",
+      );
+      if (!cross) throw Error("Missing second line");
+      await whatsappManage(asGiulia, "claim", { thread: cross.id });
+      const reply = vi.fn(async (_url: string, options: RequestInit) => {
+        const body = JSON.parse(String(options.body));
+        expect(body.recipient).toBe("opaque");
+        expect(body.to).toBeUndefined();
+        return Response.json({
+          contacts: [{ user_id: "opaque" }],
+          messages: [{ id: "wamid.crossreply" }],
+        });
+      });
+      const replyCross = () =>
+        sendConversationReply(business, COMPANY, giulia, {
+          threadId: cross.id,
+          clientKey: randomUUID(),
+          body: "answer",
+          whatsappTransport: reply,
+        });
+      expect((await replyCross()).deliveryStatus).toBe("sent");
+      await whatsappManage(
+        scope,
+        "save",
+        { ...config, account: "102", line: "202" },
+        { app, verify: randomUUID(), token: randomUUID() },
+      );
+      const preference = (user_id: string, value: string, timestamp: number) =>
+        webhook(
+          {
+            user_preferences: [
+              {
+                user_id,
+                category: "marketing_messages",
+                value,
+                detail: "User requested to " + value + " marketing messages",
+                timestamp,
+              },
+            ],
+          },
+          app,
+          "102",
+          "202",
+          "user_preferences",
+          "102",
+        );
+      await preference("different-portfolio", "stop", 100);
+      expect(await opposed("u:different-portfolio")).toBe(1);
+      expect(await opposed("u:opaque")).toBe(0);
+      await preference("opaque", "stop", 101);
+      await expect(replyCross()).rejects.toThrow();
+      await preference("opaque", "resume", 102);
+      expect(await opposed("u:opaque")).toBe(0);
+      await whatsappManage(asGiulia, "oppose", { thread });
+      await preference("opaque", "resume", 103);
+      await expect(replyCross()).rejects.toThrow();
+      expect(reply).toHaveBeenCalledTimes(1);
+      await webhook({
+        messages: [
+          { ...event.messages[0], id: "wamid.no-phone", from: undefined, from_user_id: "opaque" },
+        ],
+      });
+      const opaque = (await listConversationThreads(business, COMPANY, giulia)).rows.find(
+        (r) => r.channelLabel === "WhatsApp 200" && r.contactId === null,
+      );
+      if (!opaque) throw Error("Missing opaque sender");
+      await whatsappManage(asGiulia, "claim", { thread: opaque.id });
+      await expect(
+        sendConversationReply(business, COMPANY, giulia, {
+          threadId: opaque.id,
+          clientKey: "opposed-opaque",
+          body: "test",
+          whatsappTransport: transport,
+        }),
+      ).rejects.toThrow();
+      const blocked = () =>
+        sendConversationReply(business, COMPANY, giulia, {
+          threadId: thread,
+          body: "test",
+          clientKey: "blocked-answer",
+          whatsappTransport: transport,
+        });
+      await expect(blocked()).rejects.toThrow();
+      await whatsappManage(scope, "save", { ...config, operators: [giulia.id] });
+      await setPersonSites(business, COMPANY, owner, giulia.id, [torinoSiteId]);
+      await webhook({ messages: [{ ...incoming, id: "wamid.pending" }] });
+      expect(await whatsappManage(scope, "settings")).toMatchObject({ pending: 1 });
+      media.mockClear();
+      await collectWhatsAppMedia(jobs, COMPANY, media);
+      expect(media).toHaveBeenCalledTimes(2);
+      await webhook({ messages: [{ ...incoming, id: "wamid.quarantine" }] });
+      await collectWhatsAppMedia(jobs, COMPANY, media);
+      expect(
+        (
+          await admin.query(
+            "select from weft.wa_events where payload->>'id'='wamid.quarantine' and media_bytes is not null",
+          )
+        ).rowCount,
+      ).toBe(1);
+      await revoke("wamid.quarantine");
+      expect(
+        (
+          await admin.query(
+            "select from weft.wa_events where payload->>'id'='wamid.quarantine' and media_bytes is not null",
+          )
+        ).rowCount,
+      ).toBe(0);
+      await setPersonSites(business, COMPANY, owner, giulia.id, [milanoSiteId]);
+      await whatsappManage(scope, "save", config);
+      expect(await whatsappManage(scope, "settings")).toMatchObject({ pending: 0 });
+      expect(
+        (await readConversationThread(business, COMPANY, giulia, thread))?.messages.find(
+          (m) => m.externalId === "wamid.pending",
+        )?.attachments,
+      ).toHaveLength(1);
+      expect(
+        (
+          await admin.query(
+            "select count(*)::int as n from weft.wa_events where media_bytes is not null",
+          )
+        ).rows[0].n,
+      ).toBe(0);
+      expect(
+        (await readConversationThread(business, COMPANY, giulia, thread))?.messages.filter(
+          (m) => m.externalId === "wamid.pending",
+        ),
+      ).toHaveLength(1);
+      await whatsappManage(scope, "save", { ...config, delegated: false });
+      await expect(send("whatsapp.002")).rejects.toThrow();
+      expect(transport).toHaveBeenCalledTimes(1);
+      await admin.query("update weft.contacts set assignee=$1 where id=$2", [owner.id, contact]);
+      const request = (op: string) =>
+        asViewer(
+          business,
+          COMPANY,
+          owner,
+          async (c) =>
+            (await c.query("select weft.person_request($1,$2) as result", [contact, op])).rows[0]
+              .result,
+        );
+      expect((await request("export")).messages).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            whatsapp: expect.objectContaining({ sender: "1234567", opposed: true }),
+          }),
+        ]),
+      );
+      expect(await request("erase")).toMatchObject({ review: true });
+      // Simulate the evidence provider completing its separate review.
+      await admin.query("delete from weft.record_subjects where kind='plugin' and subject_id=$1", [
+        contact,
+      ]);
+      expect(await request("resolve")).toMatchObject({ review: false });
+      expect(
+        (
+          await admin.query(
+            `select t.wa_peer,t.peer_phone,m.wa_media,m.wa_template,m.wa_parent,m.external_id,m.body
+        from weft.conversation_threads t join weft.conversation_messages m on t.id=m.thread_id
+        where t.id=$1 and (t.wa_peer is not null or t.peer_phone is not null or m.wa_media is not null
+        or m.wa_template is not null or m.wa_parent is not null or m.external_id is not null or m.body<>'—')`,
+            [thread],
+          )
+        ).rows,
+      ).toEqual([]);
+      expect(
+        (
+          await admin.query(
+            "select from weft.wa_oppositions where company_id=$1 and identity_key=weft.wa_key($1,'p:1234567')",
+            [COMPANY],
+          )
+        ).rowCount,
+      ).toBe(1);
+      expect(
+        (
+          await admin.query(
+            "select from weft.wa_events where company_id=$1 and (payload is not null or external_id like 'wamid.%')",
+            [COMPANY],
+          )
+        ).rowCount,
+      ).toBe(0);
+      await webhook({ messages: [{ type: "text", from: "1234567" }] });
+      expect(await whatsappManage(scope, "settings")).toMatchObject({ unprocessed: 1 });
+      expect(await whatsappManage({ ...scope, actor: giulia }, "export")).toBeNull();
+      const entry = String(await whatsappManage(scope, "export"));
+      expect(JSON.parse(Buffer.from(entry.slice(65), "base64").toString())).toMatchObject({
+        from: "1234567",
+      });
+      expect(await whatsappManage(scope, "export", { after: entry.slice(0, 64) })).toBeNull();
+      await webhook({ messages: [{ ...incoming, from: "9876543", id: "wamid.protected" }] });
+      await revoke("wamid.protected", "9999999");
+      expect(
+        (
+          await admin.query(
+            "select wa_removed from weft.conversation_messages where external_id='wamid.protected'",
+          )
+        ).rows[0].wa_removed,
+      ).toBe(false);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
   it("quarantines blocked mail and threads redelivery, replies and bounces by mailbox", async () => {
     vi.stubEnv("WEFT_VAULT_KEY", randomBytes(32).toString("hex"));
     const scope = { business, companyId: COMPANY, actor: owner };
