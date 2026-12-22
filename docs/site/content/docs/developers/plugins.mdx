@@ -386,7 +386,7 @@ for an accepted slot stays valid and displays no tab. A declaration with
 `lineKind` also stays reference-only. To update an S26 installation with the
 inline declaration, remove it and restore it from the updated card.
 
-- Use the core `button`, `list` and `field` blocks from `@weft/plugin-ui`.
+- Use the core `button`, `list`, `field` and `model` blocks from `@weft/plugin-ui`.
   Buttons without an `action` stay disabled. A button with `action` names a
   declared non-core plugin action (`id@version`) in `manifest.actions`. When
   a view in `contact.detail.tab` or `app.menu` includes at least one button
@@ -396,8 +396,11 @@ inline declaration, remove it and restore it from the updated card.
   `POST /plugins/<pluginId>/actions`. Enabled plugins with an inline
   `app.menu` view (other than `com.weft.vendite`) appear in the sidebar menu
   and open at `/plugins/<pluginId>`. List rows accept literal `title` and
-  optional `detail` text. Every label, hint, option label and empty-state
-  key needs a message in both `en` and `it`.
+  optional `detail` text. The `model` block renders a core-managed 3D viewer
+  for authorized private assets in `contact.detail.tab` only (omitted in
+  `app.menu` views); see [Declarative 3D model viewer](#declarative-3d-model-viewer).
+  Every label, hint, description, option label and empty-state key needs a
+  message in both `en` and `it`.
 - Each view has 1–8 blocks with up to 8 rows or options per block, a fixed
   shape with no child blocks, and up to 64 messages per language. Text is
   limited to 256 Unicode code points per value. The manifest's 64 KiB and

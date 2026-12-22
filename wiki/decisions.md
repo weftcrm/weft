@@ -1052,3 +1052,43 @@ The `sequence_lifecycle` system actor records enrollment, recalculation and stop
 Both plugin visibility modes require every linked site when linking records, reading or assigning numbers and reusing SDK contexts. Delegated plugin reads, confirmation and undo also check membership. Subject history checks every contact along a merge path. Linked conversations and after-sales queues require current site access. Sequence enrollment and dispatch check the author’s membership even without a thread.
 
 Team assigns a new site to its creator in the creation transaction. Owners can remove themselves. Existing site assignments stay unchanged.
+
+## Declarative 3D model viewer for private assets (0100_model_viewer_assets)
+
+**2026-12-22.** `model` is a core-rendered declarative block in `@weft/plugin-ui` ([`parse.ts`](../packages/plugin-ui/src/parse.ts), [`view.ts`](../packages/plugin-ui/src/view.ts)) rendered only in `contact.detail.tab` and omitted in `app.menu` views ([`blocks.tsx`](../apps/web/ui/blocks.tsx)). Plugins supply only declarative metadata (`label`, `description`, `empty`, `format` and optional lowercase UUID `assetId`) with no plugin CSS or JavaScript.
+
+[Migration 0100](../packages/core/migrations/0100_model_viewer_assets.sql) adds `weft.contact_private_assets(uuid)` and `weft.asset_view_chunk(uuid, uuid, integer)` for `weft_business`. Both delegate to `weft.asset_visible` on every call—enforcing web credentials, site membership on every subject, assignment, file field grants, non-revocation and, for consent-bound assets (operational assets bypass consent checks), live consent evidence—while verifying active `record_subjects` linkage without touching existing download capability links. Only `weft.asset_view_chunk` with a `NULL` offset verifies `sha256` integrity against `a.fingerprint`.
+
+[`POST /files/model`](../apps/web/app/files/model/route.ts) checks same-origin headers, contact visibility, the live enabled plugin declaration and the resolved contact asset, reads 64 KiB chunks in separate transactions, and returns parsed, normalized geometry from [`model-assets.ts`](../packages/core/src/model-assets.ts) within hard bounds (`8 MiB`, `100,000` vertices, `100,000` triangles and `100,000` points) with `cache-control: private, no-store`, `x-content-type-options: nosniff` and `referrer-policy: no-referrer`. Raw bytes are never sent to the browser, and revoked, out-of-site, unconsented or disabled-plugin requests return identical 404 responses.
+
+The core viewer ([`model-viewer.tsx`](../apps/web/ui/model-viewer.tsx)) clears loaded geometry on `pagehide` and revalidates access on bfcache `pageshow` and `visibilitychange`, so revoked private assets never reopen from browser history or background tabs.
+
+**Reason:** Private 3D assets must stay behind the same subject, site and consent boundary as private downloads without exposing raw binaries, widening plugin execution, or invalidating existing download links.
+
+## Owner-only company records (0101_company_record_access)
+
+**2026-12-22.** [Migration 0101](../packages/core/migrations/0101_company_record_access.sql) adds `owner_only` on `weft.plugin_company_records` (`check (not owner_only or company_scoped)`) and optional `access: "owner"` on company-scoped types in `data.companySchemas` ([`schema.ts`](../packages/plugin-manifest/src/schema.ts), [`validate.ts`](../packages/plugin-manifest/src/validate.ts) and `weft.plugin_card_shape`). Other `access` values and subject-bound types declaring `access` are rejected.
+
+Active web owner admission (`weft.record_web_owner`, checking a non-deactivated user with the ready `owner` role and a `web` credential proof) is enforced in PostgreSQL on `weft.plugin_context_rights`, `weft.company_access`, `weft.company_record`, `weft.plugin_record_list` and `weft.history_fact_visible` alongside the plugin’s field grants. Mixed cards can still issue contexts for unrestricted company resources while each resource is checked on read, write, list and audit history. Historical import continues to require the existing owner import session (`weft.import_require_owner()`).
+
+Access tightens monotonically across upgrades, rollback and reinstall. [`additiveUpgrade`](../packages/core/src/plugin-integrity/upgrade.ts) allows adding `access: "owner"` to a company-scoped type and forbids removing it. `weft.pin_record_access` sets `owner_only` on insert, and `weft.keep_record_access` marks existing rows `owner_only = true` when a type is narrowed and raises `23514` (`record access cannot widen`) if a manifest update, rollback or reinstall over retained `owner_only` rows would remove the restriction. [`restorePlugin`](../packages/core/src/plugins.ts) maps that guard to `restore_would_widen_access`, leaving the current version installed.
+
+**Reason:** Owner-only company plugin records must stay enforced in the database independently of plugin code and must not silently reopen to non-owners through a rollback or reinstall.
+
+## Conversation email and delegated replies (`0102_conversation_mail`)
+
+**2026-12-22.** [Migration 0102](../packages/core/migrations/0102_conversation_mail.sql) separates gateway delivery, sender verification and permission to reply.
+
+- **Bound attachment traffic.** [Mail ingress](../packages/core/src/connectors/inbound.ts) accepts up to 40 MiB of JSON on `POST /api/connectors/mail` for base64 attachments while `/api/connectors` keeps its 1 MiB cap. Two deliveries can run per process. Excess requests receive 503 with `Retry-After: 5`. For a 413, the [edge](../deploy/test-server/Caddyfile) sends a bodyless GET with `X-Weft-Mail-Overflow: 1` so Weft can count the failure without forwarding the oversized body. The edge strips that header from normal requests.
+- **Prevent forged references from joining a thread.** Only an aligned DMARC pass reported by the gateway (`authenticated: true`) can join a matching open, verified thread. A missing or false value starts a separate unverified thread. Before replying, the operator must independently verify the sender or explicitly link a matching contact.
+- **Limit delegation to replies.** A verified thread needs a non-imported inbound message and a mailbox with a declared `consentPurpose`. Delegation excludes campaigns and first contact. Checking purpose-specific revocations by email address and mailbox site also covers unlinked threads. [Outbound delivery](../packages/core/src/conversation-mail.ts) commits a durable claim before transport and retains it on an uncertain outcome to prevent automatic retries from sending duplicate replies.
+
+## Optional Orbio Incognito provider and dependency audit (0104_ai_provider_consent)
+
+**2026-12-22.** The optional official [`plugins/orbio`](../plugins/orbio/package.json) plugin (`com.weft.orbio`) and [migration 0104](../packages/core/migrations/0104_ai_provider_consent.sql) separate plugin installation, the connector vault key (`orbio_key`) and versioned owner provider/model transfer authorization at `/settings/ai` (`weft.ai_provider_decisions` and `weft.ai_provider_usage`, gated by `weft.ai_provider_choice` and `weft.ai_provider_tokens`).
+
+[`orbio.ts`](../packages/core/src/ai/orbio.ts) refuses stale terms at use time before calling the catalogue, rechecks the Incognito catalogue before use and withdraws approval if the selected provider/model disappears, and records a withdrawal during a successful catalogue load when terms have changed. [`provider.ts`](../plugins/orbio/src/provider.ts) uses the pinned MIT `@orbiodotso/incognito@0.1.0-alpha.10` SDK (SHA-512 integrity in `pnpm-lock.yaml`) for local encryption, attestation and receipt verification without automatic fallback, plaintext retry, account policy changes, credit resale or MCP tools. Health data remains disabled (`verifiedForHealth()` returns `false`) pending a live synthetic catalogue and attestation verification.
+
+The workspace pins `undici@7.30.5` in [`pnpm-workspace.yaml`](../pnpm-workspace.yaml) (SHA-512 integrity in the lockfile) and temporarily accepts low-severity advisory [GHSA-848j-6mx2-7j84](https://github.com/advisories/GHSA-848j-6mx2-7j84) (`elliptic@6.6.1` via `@phala/dcap-qvl@0.6.5`) because no patched release is available and the verifier uses Elliptic only for public signature verification (browser branch `keyFromPublic` and `key.verify`; Node uses `crypto.createVerify`), never signing or handling Weft private keys.
+
+**Reason:** Separating installation, key custody and versioned transfer consent ensures no prompt is sent without explicit, revocable owner approval for the exact provider, model and terms, while keeping health data closed until live catalogue and attestation checks pass.

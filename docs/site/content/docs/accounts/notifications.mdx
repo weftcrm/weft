@@ -32,6 +32,15 @@ Each task notification shows who assigned the task and when. The bell and the em
 
 Nobody else sees, opens or marks your notifications, the owner included.
 
+## Conversation email alerts
+
+Each active owner gets two kinds of bell notices for [Conversation email](/docs/crm/conversations#conversation-email).
+
+- **Blocked mailbox** (`mail_blocked`). The first message that enters quarantine for a recipient address triggers a notice. Further messages to that address trigger no new notice until its quarantine clears.
+- **Expiring quarantine** (`mail_expiring`). Each cleanup pass checks for pending messages that expire within 24 hours or are overdue. If any have no previous expiry warning, you get one notice for the whole group. Each message triggers this warning only once.
+
+Both notices open **Conversations** (`/plugins/com.weft.conversations`). They contain no addresses, subjects or message text. Task preferences do not affect them. Weft sends no email for either notice.
+
 ## AI credit limit
 
 When spending and reservations reach the monthly limit, each active owner gets a bell notice once per company, local calendar month and limit. The notice links to **Settings → AI credits** (`/settings/ai`). It contains no amounts or request text. Task preferences do not affect it, and Weft sends no email. See [AI credits](/docs/team/ai-credits).
