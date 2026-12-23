@@ -3,6 +3,7 @@ import {
   type ContractRecord,
   contactRelationCursor,
   listContractRecords,
+  openPurposeErasures,
   openRights,
   type RecordTypesView,
   readContractRecord,
@@ -12,7 +13,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import type { ReactNode } from "react";
 import { requestLocale } from "../../i18n/request";
-import { type Translate, translator } from "../../i18n/translate";
+import { type MessageKey, type Translate, translator } from "../../i18n/translate";
 import { errorKey } from "../../lib/forms";
 import { historyContext, historyFor } from "../../lib/history";
 import { Icon } from "../../ui/icon";
@@ -21,7 +22,12 @@ import { command } from "../../ui/page-commands";
 import { Room } from "../../ui/room";
 import { viewer } from "../contacts/read";
 import { HistorySection } from "../history/section";
-import { erasePersonAction, saveRecordAction } from "./actions";
+import {
+  decidePurposeErasureAction,
+  decidePurposeItemAction,
+  erasePersonAction,
+  saveRecordAction,
+} from "./actions";
 import { JsonEditor } from "./json-editor";
 
 export const dynamic = "force-dynamic";
@@ -70,6 +76,79 @@ function Submit({ children, primary }: { children: ReactNode; primary?: boolean 
     <button className={primary ? "button button--primary" : "button"} type="submit">
       {children}
     </button>
+  );
+}
+
+// One owner decision on a review: erase now (with confirmation) or keep with
+// a written reason.
+function PurposeDecision({
+  action,
+  field,
+  id,
+  erase,
+  t,
+}: {
+  action: (form: FormData) => Promise<void>;
+  field: "item" | "erasure";
+  id: string;
+  erase: boolean;
+  t: Translate;
+}) {
+  return (
+    <div className="form form--inline">
+      {erase ? (
+        <form action={action} className="form">
+          <input type="hidden" name={field} value={id} />
+          <input type="hidden" name="decision" value="erase" />
+          <label>
+            <input type="checkbox" name="confirm" required value="yes" />
+            {t("rights.purposeEraseConfirm")}
+          </label>
+          <Submit>{t("rights.purposeErase")}</Submit>
+        </form>
+      ) : null}
+      <form action={action} className="form">
+        <input type="hidden" name={field} value={id} />
+        <input type="hidden" name="decision" value="keep" />
+        <label>
+          {t("rights.purposeNote")}
+          <textarea className="field__input" name="note" required maxLength={500} rows={2} />
+        </label>
+        <Submit>{t("rights.purposeKeep")}</Submit>
+      </form>
+    </div>
+  );
+}
+
+// A withdrawal of a state of several people whose withdrawer nobody knows:
+// the owner sees the names and chooses one. Nothing is chosen in advance.
+function WithdrawerChoice({
+  action,
+  people,
+  t,
+}: {
+  action: (form: FormData) => Promise<void>;
+  people: readonly { id: string; name: string }[];
+  t: Translate;
+}) {
+  return (
+    <form action={action} className="form">
+      <input type="hidden" name="decision" value="erase" />
+      <fieldset>
+        <legend>{t("rights.purposeWithdrawerChoose")}</legend>
+        {people.map((person) => (
+          <label key={person.id}>
+            <input type="radio" name="erasure" required value={person.id} />
+            {person.name}
+          </label>
+        ))}
+      </fieldset>
+      <label>
+        <input type="checkbox" name="confirm" required value="yes" />
+        {t("rights.purposeEraseConfirm")}
+      </label>
+      <Submit>{t("rights.purposeErase")}</Submit>
+    </form>
   );
 }
 
@@ -259,6 +338,13 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
     anchor === undefined ? null : await historyFor(person, kind, anchor, query.historyAfter);
   const requests =
     recordId === null && typeId === null ? await openRights(pool, companyId, person) : [];
+  const erasures =
+    recordId === null && typeId === null ? await openPurposeErasures(pool, companyId, person) : [];
+  const erasureStatus: Record<string, string> = {
+    done: t("rights.purposeDone"),
+    progress: t("rights.purposeProgress"),
+    review: t("rights.purposeReview"),
+  };
   const labels: Record<string, string> = {
     merge: t("rights.merge"),
     quotes: t("rights.quotes"),
@@ -301,9 +387,70 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
       title={item !== null ? t("records.record") : (chosen?.name ?? t("records.title"))}
       intro={item === null ? t("records.intro") : t("records.pinned", { number: item.version })}
     >
-      {requests.length > 0 && (
+      {(requests.length > 0 || erasures.length > 0) && (
         <section id="privacy">
           <h2>{t("rights.pending")}</h2>
+          {erasures.map((erasure) => (
+            <article key={erasure.id}>
+              <p>
+                <Link href={`/contacts/${erasure.subject_id}`}>
+                  {t("rights.purposeOutcome", {
+                    name: erasure.subject_name,
+                    plugin: erasure.plugin_name,
+                    purpose: erasure.purpose,
+                    status: erasureStatus[erasure.status] ?? t("rights.purposeProgress"),
+                  })}
+                </Link>
+              </p>
+              {erasure.reason ? (
+                <p>{t(`rights.purposeReason.${erasure.reason}` as MessageKey)}</p>
+              ) : null}
+              {erasure.note ? <p>{t("rights.purposeKept", { note: erasure.note })}</p> : null}
+              {erasure.files_reminder ? <p>{t("rights.purposeFiles")}</p> : null}
+              {erasure.other_plugins.length > 0 ? (
+                <p>{t("rights.purposeOthers", { plugins: erasure.other_plugins.join(", ") })}</p>
+              ) : null}
+              {erasure.withdrawal !== null &&
+              erasures.find((other) => other.withdrawal === erasure.withdrawal) === erasure ? (
+                <WithdrawerChoice
+                  action={decidePurposeErasureAction}
+                  people={erasures
+                    .filter((other) => other.withdrawal === erasure.withdrawal)
+                    .map((other) => ({ id: other.id, name: other.subject_name }))}
+                  t={t}
+                />
+              ) : null}
+              {erasure.status === "review" && erasure.reason && !erasure.note ? (
+                <PurposeDecision
+                  action={decidePurposeErasureAction}
+                  field="erasure"
+                  id={erasure.id}
+                  erase={erasure.reason === "merge_close"}
+                  t={t}
+                />
+              ) : null}
+              {erasure.items.map((item) => (
+                <div key={item.id}>
+                  <p>
+                    {t(`rights.purposeItem.${item.kind}` as MessageKey)}
+                    {item.reason
+                      ? ` · ${t(`rights.purposeItemReason.${item.reason}` as MessageKey)}`
+                      : ""}
+                  </p>
+                  {item.note ? <p>{t("rights.purposeKept", { note: item.note })}</p> : null}
+                  {item.outcome === "review" ? (
+                    <PurposeDecision
+                      action={decidePurposeItemAction}
+                      field="item"
+                      id={item.id}
+                      erase
+                      t={t}
+                    />
+                  ) : null}
+                </div>
+              ))}
+            </article>
+          ))}
           {requests.map(({ subject_id, modules, erasure, calendar_copies }) => (
             <article key={subject_id}>
               <Link href={`/contacts/${subject_id}`}>{subject_id}</Link>

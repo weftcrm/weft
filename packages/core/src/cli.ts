@@ -88,7 +88,7 @@ import { migrate } from "./migrate.ts";
 import { loadShippedMigrations } from "./migration-files.ts";
 import { sweepNotifications } from "./notifications.ts";
 import { CompanySetUpError, INSTALL_CODE_VALID_HOURS, issueInstallCode } from "./owner.ts";
-import { sweepPlugins } from "./plugins.ts";
+import { sweepPlugins, sweepPurposeErasures } from "./plugins.ts";
 import { deliverPush, pushSettings, runPush } from "./push-worker.ts";
 import { INDEXER_ROLE, JOBS_ROLE, provisionDatabase, provisionRoles, ROLES } from "./roles.ts";
 
@@ -310,6 +310,12 @@ async function main(command: string | undefined): Promise<void> {
         } catch {
           console.error("weft worker: plugin retention could not finish");
           if (once) throw new Error("plugin retention could not finish");
+        }
+        try {
+          await sweepPurposeErasures(pool, companyId);
+        } catch {
+          console.error("weft worker: purpose erasure could not finish");
+          if (once) throw new Error("purpose erasure could not finish");
         }
       };
       try {

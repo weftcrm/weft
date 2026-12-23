@@ -989,11 +989,16 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         privateRequest.mockRejectedValueOnce(Error("ai_unavailable"));
         await expect(send()).rejects.toThrow("ai_unavailable");
         for (const kind of ["health", "provider"] as const) {
+          // Toggles the withdrawn flag without starting the purpose erasure, so the
+          // same evidence can be restored for the next check.
           const revoke = async (flag: boolean) => {
             await evidenceDb.query(
-              "update weft.plugin_company_records set value=jsonb_set(value,'{withdrawn}',to_jsonb($2::boolean)) where id=$1",
+              `with off as (select set_config('session_replication_role','replica',true))
+               update weft.plugin_company_records set value=jsonb_set(value,'{withdrawn}',to_jsonb($2::boolean))
+               from off where id=$1`,
               [last[kind].state, flag],
             );
+            await evidenceDb.query("select set_config('session_replication_role','origin',false)");
           };
           // A withdrawal during catalogue loading must stop the router before infer.
           models.mockImplementationOnce(async () => {
@@ -1142,11 +1147,18 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         await expect(
           sendHealth({ ...secondPerson, [kind]: { ...binding, proof: randomUUID() } }),
         ).rejects.toThrow("ai_policy");
-        const withdraw = (flag: boolean) =>
-          evidenceDb.query(
-            "update weft.plugin_company_records set value=jsonb_set(value,'{withdrawn}',to_jsonb($2::boolean)) where id=$1",
+        // Putting the flag back skips the triggers: a real withdrawal cannot be undone,
+        // and its queued purpose erasure would refuse the write.
+        const withdraw = async (flag: boolean) => {
+          await evidenceDb.query(
+            `with off as (select set_config('session_replication_role',
+               case when $2::boolean then 'origin' else 'replica' end,true))
+             update weft.plugin_company_records set value=jsonb_set(value,'{withdrawn}',to_jsonb($2::boolean))
+             from off where id=$1`,
             [binding.state, flag],
           );
+          await evidenceDb.query("select set_config('session_replication_role','origin',false)");
+        };
         duringPrices = async () => {
           await withdraw(true);
         };
@@ -1158,6 +1170,12 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
           [company, binding.state],
         );
         expect(withdrawal.rows).toEqual([{ operation: kind === "health" ? 4 : 3 }]);
+        // The test puts the evidence back, so it also drops the erasure the
+        // health withdrawal queued for this person.
+        await evidenceDb.query(
+          "delete from weft.purpose_erasures where company_id=$1 and status='queued'",
+          [company],
+        );
         await withdraw(false);
       }
       expect(sent).toHaveLength(before);

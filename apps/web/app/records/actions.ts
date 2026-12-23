@@ -4,6 +4,8 @@
 import {
   ActionDeniedError,
   contactRelationCursor,
+  decidePurposeErasure,
+  decidePurposeItem,
   personRights,
   RecordInputError,
   recordCommand,
@@ -57,4 +59,50 @@ export async function erasePersonAction(form: FormData) {
   const copies =
     "calendarCopies" in result && result.calendarCopies ? `&copies=${result.calendarCopies}` : "";
   redirect(`/contacts/${subject}?rights=${result.review ? "review" : "erased"}${copies}`);
+}
+
+// The owner closes a review: "erase" needs the confirmation, "keep" needs a
+// written reason. The database checks both again.
+function purposeDecision(form: FormData) {
+  const decision = form.get("decision");
+  const note = form.get("note");
+  const text = typeof note === "string" && note.trim() !== "" ? note.trim().slice(0, 500) : null;
+  if (decision === "erase" && form.get("confirm") === "yes")
+    return { decision: "erase" as const, note: null };
+  if (decision === "keep" && text !== null) return { decision: "keep" as const, note: text };
+  return null;
+}
+
+export async function decidePurposeItemAction(form: FormData) {
+  const person = await requirePerson(await headers());
+  const context = historyContext();
+  const item = contactRelationCursor(form.get("item"));
+  const chosen = purposeDecision(form);
+  if (context && item && chosen)
+    await decidePurposeItem(
+      context.pool,
+      context.companyId,
+      person,
+      item,
+      chosen.decision,
+      chosen.note,
+    );
+  redirect("/records#privacy");
+}
+
+export async function decidePurposeErasureAction(form: FormData) {
+  const person = await requirePerson(await headers());
+  const context = historyContext();
+  const erasure = contactRelationCursor(form.get("erasure"));
+  const chosen = purposeDecision(form);
+  if (context && erasure && chosen)
+    await decidePurposeErasure(
+      context.pool,
+      context.companyId,
+      person,
+      erasure,
+      chosen.decision,
+      chosen.note,
+    );
+  redirect("/records#privacy");
 }

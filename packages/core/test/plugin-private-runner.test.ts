@@ -134,6 +134,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0121_flow_structure.sql",
     "packages/core/migrations/0122_quote_signature.sql",
     "packages/core/migrations/0123_quote_letters.sql",
+    "packages/core/migrations/0124_purpose_erasure.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
