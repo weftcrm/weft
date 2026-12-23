@@ -58,6 +58,10 @@ isolate
 dc up -d --wait db
 person open --allow-delivery </dev/null
 test "$(running)" = "$all"
+# No container can gain privileges. Only the database writes to its own image layer.
+test "$(dc ps -q | xargs docker inspect -f '{{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}} {{if .HostConfig.PidsLimit}}limited{{end}}' | sort -u)" = \
+  '[ALL] [no-new-privileges:true] limited'
+test "$(dc ps -q | xargs docker inspect -f '{{if not .HostConfig.ReadonlyRootfs}}{{index .Config.Labels "com.docker.compose.service"}}{{end}}' | xargs)" = db
 server sync
 server seal
 closed
