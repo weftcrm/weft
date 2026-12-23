@@ -3,6 +3,7 @@
 import "./flow.css";
 import {
   activeFields,
+  blockSides,
   type Decisions,
   type FlowBlock,
   type FlowOption,
@@ -10,12 +11,13 @@ import {
   type FlowValues,
   fieldPersons,
   invalidField,
+  printedParts,
   shownValues,
   usesStructure,
   type ViewContent,
   visibleBlocks,
 } from "@weft/plugin-ui";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { Locale } from "../../i18n/locale";
 import { translator } from "../../i18n/translate";
@@ -688,42 +690,25 @@ function Editor({
   const frozen = template ? visibleBlocks(template, saved?.values ?? {}) : blocks;
   const translate = (k: string) => template?.messages[locale][k] ?? label(k);
   function display(data: FlowValues, review?: Decisions, side?: string) {
-    let group = "";
     return (
-      <dl className="flow-list">
-        {frozen.map((b) => {
-          if (b.side) group = b.side;
-          if (
-            !b.name ||
-            (side && group && side !== group) ||
-            (review && b.protected && state?.mode === "revoked")
-          )
-            return null;
-          if (signed && (saved?.removed?.includes(b.name) || saved?.closed?.includes(b.name)))
-            return review ? null : (
-              <div key={b.name}>
-                <dt>{translate(b.label)}</dt>
-                <dd>
-                  {t(
-                    saved?.removed?.includes(b.name)
-                      ? "plugins.flow.removed"
-                      : "plugins.flow.closedValue",
-                  )}
-                </dd>
-              </div>
-            );
-          const v = data[b.name],
-            d = review?.[b.name];
-          if (v === undefined || v === "" || d?.action === "exclude" || (review && b.review && !d))
-            return null;
-          return (
-            <div key={b.name}>
-              <dt>{translate(b.label)}</dt>
-              <dd>{d?.action === "correct" ? d.text : show(b, v, translate)}</dd>
-            </div>
-          );
-        })}
-      </dl>
+      <SheetList
+        blocks={frozen}
+        data={data}
+        review={review}
+        side={side}
+        revoked={state?.mode === "revoked"}
+        gone={(name) =>
+          !signed
+            ? undefined
+            : saved?.removed?.includes(name)
+              ? t("plugins.flow.removed")
+              : saved?.closed?.includes(name)
+                ? t("plugins.flow.closedValue")
+                : undefined
+        }
+        translate={translate}
+        show={(b, v) => show(b, v, translate)}
+      />
     );
   }
   const reviews = fields.filter((b) => b.review && b.name && String(values[b.name] ?? "").trim());
@@ -732,7 +717,6 @@ function Editor({
     if (b.side) groups.push({ heading: b, items: [] });
     else groups.at(-1)?.items.push(b);
   const preview = frozen.find((b) => b.component === "preview");
-  const parts = frozen.filter((b) => b.side);
   const stamp = saved ? (
     <p className="flow-stamp">
       {t("plugins.flow.signed", { number: saved.number })} ·{" "}
@@ -1115,32 +1099,96 @@ function Editor({
       )}
       {printing && saved && (
         <article>
-          {(printing === "print" && parts.length ? parts : [undefined]).map((part) => (
-            <section key={part?.side ?? "all"}>
-              <h2>
-                {template?.title[locale] ?? content.title[locale]} {part && translate(part.label)}
-              </h2>
-              {stamp}
-              {state?.lineRemoved && <p>{t("plugins.flow.lineRemoved")}</p>}
-              {display(
-                saved.values,
-                printing === "print" ? saved.decisions : undefined,
-                part?.side,
-              )}
-              {printing === "internal" && !flow.binding && (
-                <dl className="flow-list">
-                  {saved.output.summary.map(([k, v]) => (
-                    <div key={k}>
-                      <dt>{k}</dt>
-                      <dd>{v}</dd>
-                    </div>
-                  ))}
-                </dl>
-              )}
-            </section>
-          ))}
+          <PrintParts blocks={frozen} split={printing === "print"}>
+            {(part) => (
+              <>
+                <h2>
+                  {template?.title[locale] ?? content.title[locale]} {part && translate(part.label)}
+                </h2>
+                {stamp}
+                {state?.lineRemoved && <p>{t("plugins.flow.lineRemoved")}</p>}
+                {display(
+                  saved.values,
+                  printing === "print" ? saved.decisions : undefined,
+                  part?.side,
+                )}
+                {printing === "internal" && !flow.binding && (
+                  <dl className="flow-list">
+                    {saved.output.summary.map(([k, v]) => (
+                      <div key={k}>
+                        <dt>{k}</dt>
+                        <dd>{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </>
+            )}
+          </PrintParts>
         </article>
       )}
     </dialog>
   );
+}
+
+/**
+ * The values of a sheet as a list. With a side, only that side and the blocks
+ * outside any side: a side ends at the next side or the next step.
+ */
+export function SheetList(props: {
+  blocks: FlowBlock[];
+  data: FlowValues;
+  review?: Decisions | undefined;
+  side?: string | undefined;
+  revoked: boolean;
+  /** The text shown instead of a removed or closed value, if it is one. */
+  gone: (name: string) => string | undefined;
+  translate: (key: string) => string;
+  show: (b: FlowBlock, v: FlowValues[string] | undefined) => string;
+}) {
+  const { blocks, data, review, side, translate } = props;
+  const sides = blockSides(blocks);
+  return (
+    <dl className="flow-list">
+      {blocks.map((b, i) => {
+        const group = sides[i];
+        if (
+          !b.name ||
+          (side && group && side !== group) ||
+          (review && b.protected && props.revoked)
+        )
+          return null;
+        const gone = props.gone(b.name);
+        if (gone)
+          return review ? null : (
+            <div key={b.name}>
+              <dt>{translate(b.label)}</dt>
+              <dd>{gone}</dd>
+            </div>
+          );
+        const v = data[b.name],
+          d = review?.[b.name];
+        if (v === undefined || v === "" || d?.action === "exclude" || (review && b.review && !d))
+          return null;
+        return (
+          <div key={b.name}>
+            <dt>{translate(b.label)}</dt>
+            <dd>{d?.action === "correct" ? d.text : props.show(b, v)}</dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+/** One printed section for each side, each side once even when it returns in later steps. */
+export function PrintParts(props: {
+  blocks: FlowBlock[];
+  split: boolean;
+  children: (part: FlowBlock | undefined) => ReactNode;
+}) {
+  const parts = props.split ? printedParts(props.blocks).map((p) => p.head) : [];
+  return (parts.length ? parts : [undefined]).map((part) => (
+    <section key={part?.side ?? "all"}>{props.children(part)}</section>
+  ));
 }

@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
+  blockSides,
   checkManifestJson,
   checkValues,
   FLOW_LIMITS,
@@ -10,6 +11,7 @@ import {
   fieldPersons,
   invalidField,
   MAX_MANIFEST_BYTES,
+  printedParts,
   shownValues,
   visibleBlocks,
 } from "@weft/plugin-manifest";
@@ -449,6 +451,48 @@ it("ends each side at its step, lets a side return with its person and lists con
   expect(shown({ model: "plus", origin: "typed" })).toContain("edge");
   expect(shown({ model: "plus", origin: "survey" })).not.toContain("edge");
   expect(shown({ model: "basic", origin: "typed" })).not.toContain("edge");
+});
+
+it("prints a side that returns in three steps once, with its fields of every step", async () => {
+  const s = await structured();
+  const two = { field: "layout", in: ["two"] };
+  // Side B in step 2, step 4 and a last step of its own; step 3 starts with no side.
+  s.blocks.push(
+    { component: "step", label: s.label("bOnly") } as never,
+    { component: "side", label: "sideB", side: "B", when: two, person: "person_b" } as never,
+    {
+      component: "text",
+      label: s.label("bLast"),
+      name: "b_last",
+      maxLength: 40,
+      review: "optional",
+    } as never,
+  );
+  expect(s.check()).toMatchObject({ ok: true });
+  const shown = visibleBlocks(s.flow, { layout: "two" });
+  const sides = blockSides(shown);
+  const side = (name: string) => sides[shown.findIndex((b) => b.name === name)];
+  // A step ends the side before it, and a field after a step belongs to no side.
+  expect([side("code"), side("note"), side("subject_note"), side("global")]).toEqual([
+    "A",
+    "B",
+    undefined,
+    undefined,
+  ]);
+  expect([side("b_more"), side("b_last")]).toEqual(["B", "B"]);
+  // What each printed part holds: one part per side, each side once.
+  const printed = printedParts(shown).map((p) => [
+    p.head.side,
+    p.blocks.flatMap((b) => (b.name && b.component !== "side" ? [b.name] : [])),
+  ]);
+  expect(printed.map(([head]) => head)).toEqual(["A", "B"]);
+  const [a, b] = printed.map(([, names]) => names as string[]);
+  expect(a).toEqual(expect.arrayContaining(["code", "subject_note", "global"]));
+  for (const n of ["note", "b_more", "b_last"]) expect(a).not.toContain(n);
+  expect(b).toEqual(expect.arrayContaining(["note", "subject_note", "global", "b_more", "b_last"]));
+  expect(b).not.toContain("code");
+  // The keys of the printed sections are unique.
+  expect(new Set(printed.map(([head]) => head)).size).toBe(printed.length);
 });
 
 it("refuses a side twice in a step, a returning side with another person and wider conditions", async () => {

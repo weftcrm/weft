@@ -229,6 +229,30 @@ export function fieldPersons(flow: Pick<Flow, "blocks">) {
   return owners;
 }
 
+/** The side of each block, in order: a side runs until the next side or the next step. */
+export function blockSides(blocks: readonly FlowBlock[]) {
+  let side: string | undefined;
+  return blocks.map((b) => {
+    if (b.component === "step") side = undefined;
+    else if (b.side) side = b.side;
+    return side;
+  });
+}
+
+/**
+ * The printed parts of a sheet: one for each side, where that side first appears,
+ * with every block of that side in any step and the blocks outside any side.
+ */
+export function printedParts(blocks: readonly FlowBlock[]) {
+  const sides = blockSides(blocks);
+  return blocks
+    .filter((b, i) => b.side && sides.indexOf(b.side) === i)
+    .map((head) => ({
+      head,
+      blocks: blocks.filter((_, i) => !sides[i] || sides[i] === head.side),
+    }));
+}
+
 /** The step index of each field, counting steps from zero. */
 export function fieldSteps(flow: Pick<Flow, "blocks">) {
   const steps = new Map<string, number>();

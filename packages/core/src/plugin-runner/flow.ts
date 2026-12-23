@@ -422,41 +422,39 @@ export async function pluginFlow(
   const context = initial.context;
   const steps = fieldSteps(flow);
   const owner = ownerOf(flow, values, context.subject);
+  const toWire = (o: object) =>
+    JSON.parse(JSON.stringify(o, (_, v) => (typeof v === "bigint" ? String(v) : v)));
+  const shortLine = object(context.line)
+    ? {
+        id: context.line.id,
+        kind: context.line.kind,
+        quantity: context.line.quantity,
+        money: context.line.money,
+      }
+    : context.line;
+  const totals = target.historical
+    ? (context.document as { money: unknown }).money
+    : context.document
+      ? quoteDocumentOf(context.document).totals
+      : null;
+  const picking = flow.blocks.some((b) => b.component === "pick");
   const wire = (extra: object) =>
-    JSON.parse(
-      JSON.stringify(
-        {
-          ...context,
-          document: undefined,
-          ...(flow.blocks.some((b) => b.component === "pick") && { catalog: undefined }),
-          ...((initial.mode === "manual" || !subjectOpen) && object(context.line)
-            ? {
-                line: {
-                  id: context.line.id,
-                  kind: context.line.kind,
-                  quantity: context.line.quantity,
-                  money: context.line.money,
-                },
-              }
-            : {}),
-          sheets: Object.fromEntries(
-            Object.entries(context.sheets ?? {}).map(([k, v]) => [
-              k,
-              { ...v, digest: undefined, owners: undefined },
-            ]),
-          ),
-          totals: target.historical
-            ? (context.document as { money: unknown }).money
-            : context.document
-              ? quoteDocumentOf(context.document).totals
-              : null,
-          mode: initial.mode,
-          previous: initial.saved && { ...initial.saved, template: undefined, author: undefined },
-          ...extra,
-        },
-        (_, v) => (typeof v === "bigint" ? String(v) : v),
+    toWire({
+      ...context,
+      document: undefined,
+      ...(picking && { catalog: undefined }),
+      ...((manual || !subjectOpen) && { line: shortLine }),
+      sheets: Object.fromEntries(
+        Object.entries(context.sheets ?? {}).map(([k, v]) => [
+          k,
+          { ...v, digest: undefined, owners: undefined },
+        ]),
       ),
-    );
+      totals,
+      mode: initial.mode,
+      previous: initial.saved && { ...initial.saved, template: undefined, author: undefined },
+      ...extra,
+    });
   // Proposals for one step: declared prefills read from a chosen sheet or a picked
   // record, then the plugin's own `propose` operation. Never confirmed by themselves.
   const shownNow = new Set(visibleBlocks(flow, values).flatMap((b) => (b.name ? [b.name] : [])));
@@ -468,6 +466,71 @@ export async function pluginFlow(
     return inputs.get(k)?.protected && flow.purpose && who
       ? { subject: who, purpose: flow.purpose }
       : undefined;
+  };
+  type Owner = { subject: string; purpose: string } | undefined;
+  // The whole context a `propose` call receives, built from one allow-list: every
+  // part names its owner and goes only when `allowed` accepts that owner. A part
+  // not listed here, such as one added to the snapshot later, never reaches it.
+  const proposeContext = (at: number, allowed: (o: Owner) => boolean) => {
+    // The line body and the linked records belong to the subject, for this purpose.
+    const subjectPart: Owner =
+      flow.purpose && context.subject
+        ? { subject: String(context.subject), purpose: flow.purpose }
+        : undefined;
+    const subjectData = allowed(subjectPart) && subjectOpen && !manual;
+    const saved = savedSheet;
+    const savedOwner = (k: string): Owner =>
+      saved?.owners?.[k] ??
+      ([...(saved?.template?.blocks ?? []), ...flow.blocks].some((b) => b.name === k && b.protected)
+        ? subjectPart
+        : undefined);
+    return toWire({
+      // Ids and company data, owned by no person.
+      actor: context.actor,
+      subject: context.subject,
+      subjects: (context as { subjects?: unknown }).subjects,
+      scope: context.scope,
+      owner: context.owner,
+      people: context.people,
+      mode: initial.mode,
+      totals,
+      ...(!picking && allowed(undefined) && { catalog: context.catalog }),
+      picks: Object.fromEntries(
+        Object.entries(context.picks ?? {}).filter(() => allowed(undefined)),
+      ),
+      line: subjectData ? context.line : shortLine,
+      ...(subjectData && { source: context.source }),
+      sheets: Object.fromEntries(
+        Object.entries(context.sheets ?? {}).map(([k, v]) => [
+          k,
+          {
+            id: v.id,
+            number: v.number,
+            version: v.version,
+            at: v.at,
+            values: Object.fromEntries(
+              Object.entries(v.values ?? {}).filter(([f]) => allowed(v.owners?.[f])),
+            ),
+          },
+        ]),
+      ),
+      // The saved sheet: its own values by owner; the values it once read from other
+      // sheets, its output and its decisions are never part of a proposal.
+      previous: saved && {
+        id: saved.id,
+        number: saved.number,
+        version: saved.version,
+        at: saved.at,
+        values: Object.fromEntries(
+          Object.entries(saved.values).filter(([k]) => allowed(savedOwner(k))),
+        ),
+        decisions: {},
+        output: { summary: [], rows: [] },
+      },
+      phase: "propose",
+      step: at,
+      decisions: {},
+    });
   };
   async function propose(at: number): Promise<FlowValues | "unavailable"> {
     const known = proposals.get(at);
@@ -503,44 +566,11 @@ export async function pluginFlow(
         first && only.every((o) => o?.subject === first.subject && o.purpose === first.purpose)
           ? first
           : undefined;
-      const allowed = (o: { subject: string; purpose: string } | undefined) =>
+      const allowed = (o: Owner) =>
         !o || (mine !== undefined && o.subject === mine.subject && o.purpose === mine.purpose);
       const earlier = Object.fromEntries(
         Object.entries(values).filter(([k]) => (steps.get(k) ?? 0) < at && allowed(ownOwner(k))),
       );
-      const sheets = Object.fromEntries(
-        Object.entries(context.sheets ?? {}).map(([k, v]) => [
-          k,
-          {
-            ...v,
-            digest: undefined,
-            owners: undefined,
-            values: Object.fromEntries(
-              Object.entries(v.values ?? {}).filter(([f]) => allowed(v.owners?.[f])),
-            ),
-          },
-        ]),
-      );
-      const saved = savedSheet;
-      const previous = saved && {
-        ...saved,
-        template: undefined,
-        author: undefined,
-        values: Object.fromEntries(
-          Object.entries(saved.values).filter(([k]) =>
-            allowed(
-              saved.owners?.[k] ??
-                ([...(saved.template?.blocks ?? []), ...flow.blocks].some(
-                  (b) => b.name === k && b.protected,
-                ) && flow.purpose
-                  ? { subject: String(context.subject), purpose: flow.purpose }
-                  : undefined),
-            ),
-          ),
-        ),
-        decisions: {},
-        output: { summary: [], rows: [] },
-      };
       let result: unknown;
       const answer = await runHostedPlugin(
         business,
@@ -553,7 +583,7 @@ export async function pluginFlow(
           operation: flow.propose,
           values: earlier,
           interaction: {
-            context: wire({ phase: "propose", step: at, decisions: {}, previous, sheets }),
+            context: proposeContext(at, allowed),
             result: (v) => {
               result = v;
             },

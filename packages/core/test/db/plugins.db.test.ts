@@ -11766,7 +11766,10 @@ it("reads sheets, links people, hides answers, proposes values and pages a catal
  * engine 0.1.1 part: a sheet per side, a protected value per person, a side that
  * returns in a later step, and a protected subject field after a person's side.
  */
-async function reviewHarness(mutate: (manifest: Record<string, any>) => void = () => {}) {
+async function reviewHarness(
+  mutate: (manifest: Record<string, any>) => void = () => {},
+  body = "Line body",
+) {
   const { workshopFiles } = await import("../../../../examples/workshop/package.ts");
   const {
     addQuoteLine,
@@ -11902,7 +11905,7 @@ async function reviewHarness(mutate: (manifest: Record<string, any>) => void = (
   if (installed.answer !== "installed") throw Error("install " + JSON.stringify(installed));
   const verified = await loadPrivatePlugin(jobs, tenant, pluginId, null, options);
   if (verified?.answer !== "verified") throw Error("unverified " + verified?.answer);
-  const generation = verified.revision;
+  let generation = verified.revision;
   const plugin: string = (
     await admin.query("select id from weft.plugins where company_id=$1 and plugin_id=$2", [
       tenant,
@@ -11970,7 +11973,7 @@ async function reviewHarness(mutate: (manifest: Record<string, any>) => void = (
     kind: "vendite.product",
     priceId: price.id,
     category: "standard",
-    body: "Line body",
+    body,
     quantity: 1,
   });
   const row = { slot: "sales.quote.line", quote, line: lineId, revision: 1 };
@@ -11996,6 +11999,27 @@ async function reviewHarness(mutate: (manifest: Record<string, any>) => void = (
           ])
         ).rows[0].r,
     );
+  // Installs a later version of the same package: confirmed sheets keep their template.
+  const upgrade = async (change: (manifest: Record<string, any>) => void, version: string) => {
+    const next = JSON.parse(files["manifest.json"]);
+    change(next);
+    next.version = version;
+    const raw = JSON.stringify(
+      createPrivatePluginPackage({
+        companyId: tenant,
+        files: { ...files, "manifest.json": JSON.stringify(next) },
+        publisherPrivateKey: publisher.privateKey,
+        reviewerPrivateKey: reviewer.privateKey,
+      }),
+    );
+    const later = inspectPrivatePluginPackage(raw, tenant, trust, "en");
+    if (!later.ok) throw Error(later.answer + " " + JSON.stringify(later));
+    const done = await installPrivatePlugin(...base, raw, later.preview.consentDigest, options);
+    if (done.answer !== "upgraded") throw Error("upgrade " + JSON.stringify(done));
+    const loaded = await loadPrivatePlugin(jobs, tenant, pluginId, null, options);
+    if (loaded?.answer !== "verified") throw Error("unverified " + loaded?.answer);
+    generation = loaded.revision;
+  };
   const cleanup = async () => {
     launch.mockRestore();
     barrier.mockRestore();
@@ -12027,9 +12051,170 @@ async function reviewHarness(mutate: (manifest: Record<string, any>) => void = (
     inputs,
     company,
     direct,
+    upgrade,
     cleanup,
   };
 }
+
+it("gives propose only what one person allows, in every part of its input", async () => {
+  const two = { field: "layout", in: ["two"] };
+  // A last step that holds only Bob's protected field: side B returns a third time.
+  const h = await reviewHarness((manifest) => {
+    const line = manifest.ui[1].content;
+    line.flow.blocks.splice(
+      line.flow.blocks.findIndex((b: { name?: string }) => b.name === "b_more") + 1,
+      0,
+      { component: "step", label: "bOnly" },
+      { component: "side", label: "sideB", side: "B", when: two, person: "person_b" },
+      {
+        component: "note",
+        label: "bPrivate",
+        name: "b_private",
+        maxLength: 300,
+        review: "optional",
+        protected: true,
+        prefill: { from: "survey_b", field: "note" },
+      },
+    );
+    for (const lang of ["en", "it"])
+      Object.assign(line.messages[lang], { bOnly: "Only B", bPrivate: "Private B" });
+  }, "ALICE_BODY_MARK");
+  const { call, open, consent, row, contact, relative, inputs } = h;
+  try {
+    await consent("yes", contact);
+    await consent("yes", relative);
+    // Alice's linked record, Alice's and Bob's sheets: each holds its own marker.
+    const linked = await admin.query(
+      "insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value) values($1,$2,'workshop.sample','own','Sample','\"ALICE_SOURCE_MARK\"') returning id",
+      [h.tenant, h.plugin],
+    );
+    await admin.query(
+      "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'plugin',$2,$3,'plugin','restricted',true)",
+      [h.tenant, linked.rows[0].id, contact],
+    );
+    const alice = await h.survey(contact, "ALICE_SHEET_MARK");
+    const bob = await h.survey(relative, "BOB_SHEET_MARK");
+    const chosen = {
+      origin: "survey",
+      survey: alice.id,
+      survey_b: bob.id,
+      width: 42,
+      finish: "ash",
+      layout: "two",
+      person_a: contact,
+      person_b: relative,
+      code: "A",
+      global: "G",
+      b_more: "M",
+    };
+    // A saved sheet: its protected values are the previous answers of each person.
+    const first = await open(row);
+    const saved = {
+      ...chosen,
+      note: "BOB_SAVED_MARK",
+      subject_note: "ALICE_SAVED_MARK",
+      b_private: "BOB_SAVED_MARK",
+    };
+    const ready = await call(row, { ...first, phase: "calculate", values: saved, decisions: {} });
+    expect(ready.status).toBe("ok");
+    const signed = await call(row, {
+      ...first,
+      phase: "confirm",
+      values: saved,
+      decisions: Object.fromEntries(
+        ["code", "note", "subject_note", "global", "b_more", "b_private"].map((n) => [
+          n,
+          { action: "include" },
+        ]),
+      ),
+      request: randomUUID(),
+      basis: ready.basis,
+    });
+    if (!signed.saved) throw Error("missing sheet " + JSON.stringify(signed));
+    const lineOpen = await open(row);
+    const values = {
+      ...chosen,
+      note: "BOB_VALUE_MARK",
+      subject_note: "ALICE_VALUE_MARK",
+      b_private: "BOB_VALUE_MARK",
+    };
+    const marks = {
+      alice: ["ALICE_SOURCE_MARK", "ALICE_BODY_MARK", "ALICE_SHEET_MARK", "ALICE_SAVED_MARK"],
+      bob: ["BOB_SHEET_MARK", "BOB_SAVED_MARK", "BOB_VALUE_MARK"],
+    };
+    const seen = async (step: number) => {
+      const before = inputs.length;
+      expect(await call(row, { ...lineOpen, phase: "propose", step, values })).toMatchObject({
+        status: "ok",
+      });
+      expect(inputs.length).toBe(before + 1);
+      const text = JSON.stringify(inputs.at(-1));
+      return [...marks.alice, ...marks.bob, "ALICE_VALUE_MARK"].filter((m) => text.includes(m));
+    };
+    // Unprotected fields only (steps 1 and 4), or a mix of people (step 2): no marker.
+    expect(await seen(0)).toEqual([]);
+    expect(await seen(1)).toEqual([]);
+    expect(await seen(3)).toEqual([]);
+    // Alice's field only: her record, the line body, her sheet and her saved value.
+    expect(await seen(2)).toEqual(marks.alice);
+    // Bob's field only: his sheet, his saved value and his earlier value, nothing of Alice.
+    expect(await seen(4)).toEqual(marks.bob);
+    // A sheet without owner rows, as before 0121: its protected values stay the subject's.
+    await admin.query("delete from weft.plugin_sheet_owners where sheet=$1", [signed.saved.id]);
+    await admin.query("update weft.plugin_sheets set payload=payload-'owners' where id=$1", [
+      signed.saved.id,
+    ]);
+    expect(await seen(0)).toEqual([]);
+    // The calculation gets the whole shown flow and the subject's line and record.
+    await call(row, { ...lineOpen, phase: "calculate", values, decisions: {} });
+    const whole = JSON.stringify(inputs.at(-1));
+    for (const m of ["ALICE_SOURCE_MARK", "ALICE_BODY_MARK", "ALICE_VALUE_MARK", "BOB_VALUE_MARK"])
+      expect(whole).toContain(m);
+  } finally {
+    await h.cleanup();
+  }
+});
+
+it("never proposes a value that an older template of its sheet protected", async () => {
+  // Version 1: the survey's finish is protected, and the line does not read it.
+  const h = await reviewHarness((manifest) => {
+    manifest.ui[0].content.flow.blocks.find(
+      (b: { name?: string }) => b.name === "finish",
+    ).protected = true;
+    delete manifest.ui[1].content.flow.blocks.find((b: { name?: string }) => b.name === "finish")
+      .prefill;
+  });
+  const { call, open, consent, row, contact, inputs } = h;
+  try {
+    await consent("yes", contact);
+    const alice = await h.survey(contact, "Alice note", 50);
+    // Version 2: finish is no longer protected, and the line now proposes it from the survey.
+    await h.upgrade((manifest) => {
+      delete manifest.ui[0].content.flow.blocks.find((b: { name?: string }) => b.name === "finish")
+        .protected;
+      manifest.ui[1].content.flow.blocks.find(
+        (b: { name?: string }) => b.name === "finish",
+      ).prefill = { from: "survey", field: "finish" };
+    }, "1.1.0");
+    const lineOpen = await open(row);
+    const before = inputs.length;
+    const out = await call(row, {
+      ...lineOpen,
+      phase: "propose",
+      step: 0,
+      values: { origin: "survey", survey: alice.id },
+    });
+    // The sheet was confirmed with finish protected: it stays Alice's, never a proposal
+    // for a field that no longer protects it, and the plugin does not read it.
+    expect(out).toMatchObject({ status: "ok", proposals: { width: 50 } });
+    expect(out.proposals).not.toHaveProperty("finish");
+    expect(inputs.length).toBe(before + 1);
+    const sheets = inputs.at(-1)?.context.sheets as Record<string, { values: object }> | undefined;
+    expect(sheets?.survey?.values).toEqual({ width: 50 });
+  } finally {
+    await h.cleanup();
+  }
+});
 
 it("keeps each protected value with its person in proposals, owners, later steps and the archive", async () => {
   const h = await reviewHarness();

@@ -5,6 +5,7 @@
  * `weft plugin check` is `src/cli.ts`.
  */
 export {
+  blockSides,
   CONTACT_SLOTS,
   checkValues,
   conditionsOf,
@@ -25,6 +26,7 @@ export {
   invalidField,
   MENU_SLOTS,
   type PickedRecord,
+  printedParts,
   type SourceSheet,
   shownValues,
   usesStructure,
