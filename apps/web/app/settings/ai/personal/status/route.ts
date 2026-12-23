@@ -4,10 +4,15 @@ import { sameOrigin } from "../../../../../lib/access";
 import { authSettings } from "../../../../../lib/auth";
 import { instanceCompanyId } from "../../../../../lib/company";
 import { businessPool } from "../../../../../lib/database";
-import { refuseRestricted, requirePerson } from "../../../../../lib/visitor";
+import { requirePerson } from "../../../../../lib/visitor";
 
-/** States the sign-in card polls for. Anything else reads as failed. */
-const STATES = ["pending", "connected", "available", "expired", "unavailable", "busy"];
+/** What the executor itself reported. A sign-in the program ended without a
+ * connection reads as "available" (its attempt is gone and nothing is stored). */
+const STATES = ["pending", "connected", "available", "expired", "unavailable"];
+/** Everything else is "retry": personalAccount's "failed" stands for a timeout, a
+ * stopped or unreachable executor or an unreadable reply, and "busy" for a full
+ * executor. Neither says the sign-in ended, so the card keeps asking. */
+const RETRY = "retry";
 
 /** The signed-in person's own connection only: the account lookup is bound to the
  * session, and the body names a provider and nothing else. No code, attempt or
@@ -25,7 +30,7 @@ export async function POST(request: Request) {
       Number(request.headers.get("content-length") ?? Infinity) > 256
     )
       throw Error();
-    await refuseRestricted(request.headers);
+    // requirePerson refuses a restricted session as well as an anonymous visitor.
     const actor = await requirePerson(request.headers);
     const business = businessPool();
     const companyId = instanceCompanyId();
@@ -43,8 +48,11 @@ export async function POST(request: Request) {
       { actor, business, companyId },
       body.provider,
       "status",
+      undefined,
+      undefined,
+      request.signal,
     );
-    return new Response(JSON.stringify({ state: STATES.includes(state) ? state : "failed" }), {
+    return new Response(JSON.stringify({ state: STATES.includes(state) ? state : RETRY }), {
       headers,
     });
   } catch {

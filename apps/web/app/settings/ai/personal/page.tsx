@@ -13,7 +13,7 @@ import {
 import { requestTranslator } from "../../../../i18n/request";
 import { isOwner } from "../../../../lib/auth";
 import { Room } from "../../../../ui/room";
-import { Submit } from "../../../../ui/submit";
+import { FormPending, Submit } from "../../../../ui/submit";
 
 import { changeAccount, connectAccount } from "./actions";
 import { Ask } from "./ask";
@@ -96,6 +96,9 @@ export default async function PersonalPage({
           pending: t("personal.pending"),
           timeout: t("personal.timeout"),
           cancel: t("personal.cancel"),
+          cancelFailed: t("personal.cancelFailed"),
+          failed: t("personal.result.failed"),
+          retrying: t("personal.retrying"),
           opens: t("personal.opens"),
         };
         const probe = `personal-probe-${provider}`,
@@ -135,12 +138,12 @@ export default async function PersonalPage({
             {outcome}
             {state === "connected" ? (
               <>
-                <form id={probe} action={changeAccount.bind(null, provider, "probe")} hidden />
-                <form
-                  id={unlink}
-                  action={changeAccount.bind(null, provider, "disconnect")}
-                  hidden
-                />
+                <form id={probe} action={changeAccount.bind(null, provider, "probe")} hidden>
+                  <FormPending />
+                </form>
+                <form id={unlink} action={changeAccount.bind(null, provider, "disconnect")} hidden>
+                  <FormPending />
+                </form>
                 {questions ? (
                   <Ask
                     provider={provider}

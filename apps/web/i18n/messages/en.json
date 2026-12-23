@@ -185,6 +185,8 @@
   "personal.stepConfirm": "On the {provider} page, check that the code is the same and confirm.",
   "personal.waiting": "Waiting for confirmation. You do not need to press anything here.",
   "personal.timeout": "Time is up. Cancel and try again.",
+  "personal.retrying": "Not responding, trying again.",
+  "personal.cancelFailed": "Cancelling did not work. Try again.",
   "personal.retry": "Try again",
   "personal.questionHint": "Write any question",
   "personal.note": "This is only a test: the program sees no contacts or other CRM data.",

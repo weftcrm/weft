@@ -1,11 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
-import { useRouter } from "next/navigation";
+import { unstable_rethrow, useRouter } from "next/navigation";
 import { type ReactNode, useActionState, useEffect, useId, useRef, useState } from "react";
 import { Submit } from "../../../../ui/submit";
 import { delay, pollStatus, readPastedCode, statusRequest, submitOnce } from "./signin";
 
-type Challenge = { address: string; next?: string; device?: string; confirm?: true } | null;
+/** What the server action answers: the steps of a sign-in, a refused code, or a
+ * cancel that did not go through (the steps stay). */
+type Challenge = {
+  address?: string;
+  next?: string;
+  device?: string;
+  confirm?: true;
+  failed?: true;
+  cancelFailed?: true;
+} | null;
+type Steps = { address: string; next?: string; device?: string; confirm?: true };
 
 /** Texts of one card, already translated with the provider's name. */
 export type ConnectTexts = {
@@ -31,6 +41,9 @@ export type ConnectTexts = {
   pending: string;
   timeout: string;
   cancel: string;
+  cancelFailed: string;
+  failed: string;
+  retrying: string;
   opens: string;
 };
 
@@ -48,30 +61,40 @@ function Step({ mark, done, children }: { mark: string; done?: boolean; children
   );
 }
 
-/** Polls the person's own status while a device sign-in or a reloaded attempt is open. */
-function useWaiting(provider: string, active: boolean) {
+/** Polls the person's own status while a device sign-in or a reloaded attempt is
+ * open. Stopping (cancel, unmount, pagehide) aborts the request in flight, and an
+ * answer that still arrives afterwards is ignored. */
+function useWaiting(provider: string, active: boolean, ended: () => void) {
   const router = useRouter();
   const [timedOut, setTimedOut] = useState(false);
+  const [trouble, setTrouble] = useState(false);
+  const onEnd = useRef(ended);
+  onEnd.current = ended;
   useEffect(() => {
     if (!active) return;
     const controller = new AbortController();
     const stop = () => controller.abort();
     window.addEventListener("pagehide", stop);
-    pollStatus({ provider, signal: controller.signal, request: statusRequest, wait: delay }).then(
-      (end) => {
-        if (end === "timeout") setTimedOut(true);
-        else if (end !== "stopped")
-          router.replace(
-            `/settings/ai/personal?result=${end === "connected" ? "connected" : "incomplete"}&provider=${provider}`,
-          );
-      },
-    );
+    pollStatus({
+      provider,
+      signal: controller.signal,
+      request: statusRequest,
+      wait: delay,
+      trouble: setTrouble,
+    }).then((end) => {
+      if (controller.signal.aborted || end === "stopped") return;
+      if (end === "timeout") return setTimedOut(true);
+      onEnd.current();
+      router.replace(
+        `/settings/ai/personal?result=${end === "connected" ? "connected" : "incomplete"}&provider=${provider}`,
+      );
+    });
     return () => {
       window.removeEventListener("pagehide", stop);
       controller.abort();
     };
   }, [provider, active, router]);
-  return timedOut;
+  return { timedOut, trouble };
 }
 
 export function Connect({
@@ -95,27 +118,65 @@ export function Connect({
   texts: ConnectTexts;
   initial: "available" | "expired" | "pending";
 }) {
-  const [details, submit] = useActionState(action, null);
-  const heading = (
+  const [state, submit, pending] = useActionState(
+    async (previous: Challenge, form: FormData): Promise<Challenge> => {
+      try {
+        return await action(previous, form);
+      } catch (error) {
+        // Navigation (redirect) passes through. A cancel that never reached the
+        // server is reported on the card instead of leaving it stuck.
+        unstable_rethrow(error);
+        if (form.get("cancel") === "1") return { ...(previous ?? {}), cancelFailed: true };
+        throw error;
+      }
+    },
+    null,
+  );
+  // Steps whose polling ended, or whose cancel went through, stay off screen
+  // until the next answer.
+  const [endedFor, setEndedFor] = useState<Challenge>(null);
+  // Polling stops as soon as a cancel is submitted. A cancel that went through
+  // redirects and leaves the answer unchanged; one that failed returns a new answer.
+  const [cancelling, setCancelling] = useState(false);
+  const cancelFrom = useRef<{ state: Challenge; sent: boolean } | null>(null);
+  useEffect(() => {
+    const from = cancelFrom.current;
+    if (!from) return;
+    if (pending) {
+      from.sent = true;
+      return;
+    }
+    // The render right after the click can come before the request starts.
+    if (!from.sent) return;
+    if (from.state === state) setEndedFor(state);
+    cancelFrom.current = null;
+    setCancelling(false);
+  }, [pending, state]);
+  const live = state && state !== endedFor ? state : null;
+  const steps: Steps | null = live?.address ? (live as Steps) : null;
+  return (
     <>
       {/* The badge sits beside the heading, so the heading names only the program. */}
       <div className="signin-card__heading">
         <h2 className="room__heading">{label}</h2>
-        {details ? signingIn : badge}
+        {steps ? signingIn : badge}
       </div>
       {/* A new attempt replaces the result of the previous one. */}
-      {!details && outcome}
-    </>
-  );
-  return (
-    <>
-      {heading}
+      {!live && outcome}
       <ConnectBody
         provider={provider}
-        details={details}
+        state={live}
+        steps={steps}
         submit={submit}
+        pending={pending}
         texts={texts}
-        initial={initial}
+        initial={!live && endedFor ? "available" : initial}
+        ended={() => setEndedFor(state)}
+        cancelling={cancelling}
+        cancel={() => {
+          cancelFrom.current = { state, sent: false };
+          setCancelling(true);
+        }}
       />
     </>
   );
@@ -123,61 +184,106 @@ export function Connect({
 
 function ConnectBody({
   provider,
-  details,
+  state,
+  steps,
   submit,
+  pending,
   texts,
   initial,
+  ended,
+  cancelling,
+  cancel: startCancel,
 }: {
   provider: string;
-  details: Challenge;
+  state: Challenge;
+  steps: Steps | null;
   submit: (form: FormData) => void;
+  pending: boolean;
   texts: ConnectTexts;
   initial: "available" | "expired" | "pending";
+  ended: () => void;
+  cancelling: boolean;
+  cancel: () => void;
 }) {
-  const waiting = !!details?.device || (!details && initial === "pending");
-  const timedOut = useWaiting(provider, waiting);
+  const reloaded = !steps && !state?.failed && initial === "pending";
+  const waiting = (!!steps?.device || reloaded) && !cancelling;
+  const { timedOut, trouble } = useWaiting(provider, waiting, ended);
   const cancel = (
-    <form action={submit} className="signin__cancel">
-      <button className="button button--ghost" type="submit" name="cancel" value="1">
+    // Polling stops before the cancel request leaves.
+    <form
+      action={submit}
+      className="signin__cancel"
+      onSubmit={(event) => {
+        if (cancelling) return event.preventDefault();
+        startCancel();
+      }}
+    >
+      <input type="hidden" name="cancel" value="1" />
+      {state?.cancelFailed && !cancelling && (
+        <p className="signin__notice signin__notice--bad" role="alert">
+          {texts.cancelFailed}
+        </p>
+      )}
+      <button
+        className="button button--ghost"
+        type="submit"
+        disabled={cancelling}
+        aria-busy={cancelling}
+      >
         {texts.cancel}
       </button>
     </form>
   );
-  if (!details && initial !== "pending")
+  if (!steps && !reloaded)
     return (
       <form action={submit} className="signin">
+        {state?.failed && (
+          <p className="signin__notice signin__notice--bad" role="alert">
+            {texts.failed}
+          </p>
+        )}
         <p className="room__text">{initial === "expired" ? texts.expired : texts.offer}</p>
         <Submit primary label={initial === "expired" ? texts.reconnect : texts.connect} />
       </form>
     );
-  if (!details)
+  if (!steps)
     return (
       <div className="signin">
         <p className="room__text">{texts.pending}</p>
-        <Waiting texts={texts} timedOut={timedOut} />
+        <Waiting texts={texts} timedOut={timedOut} trouble={trouble} />
         {cancel}
       </div>
     );
   return (
     <div className="signin">
-      {details.next ? (
-        <Paste details={details} submit={submit} texts={texts} />
+      {steps.next ? (
+        <Paste steps={steps} submit={submit} pending={pending} texts={texts} />
       ) : (
-        <Device details={details} texts={texts} timedOut={timedOut} />
+        <Device steps={steps} texts={texts} timedOut={timedOut} trouble={trouble} />
       )}
       {cancel}
     </div>
   );
 }
 
-function Waiting({ texts, timedOut }: { texts: ConnectTexts; timedOut: boolean }) {
+function Waiting({
+  texts,
+  timedOut,
+  trouble,
+}: {
+  texts: ConnectTexts;
+  timedOut: boolean;
+  trouble: boolean;
+}) {
   return timedOut ? (
     <p className="signin__notice signin__notice--bad" role="alert">
       {texts.timeout}
     </p>
   ) : (
     <p className="signin__notice" role="status">
-      <span className="signin__spinner" aria-hidden="true" /> {texts.waiting}
+      <span className="signin__spinner" aria-hidden="true" />{" "}
+      {/* Several unanswered reads in a row: still asking, the code stays above. */}
+      {trouble ? texts.retrying : texts.waiting}
     </p>
   );
 }
@@ -193,12 +299,14 @@ function Opens({ label, texts }: { label: string; texts: ConnectTexts }) {
 }
 
 function Paste({
-  details,
+  steps,
   submit,
+  pending,
   texts,
 }: {
-  details: NonNullable<Challenge>;
+  steps: Steps;
   submit: (form: FormData) => void;
+  pending: boolean;
   texts: ConnectTexts;
 }) {
   const id = useId();
@@ -206,19 +314,29 @@ function Paste({
   const field = useRef<HTMLInputElement>(null);
   const [opened, setOpened] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
+  // One guard for every way the form leaves (paste, the button, Enter, a double
+  // click), held from the submit until the answer arrives.
+  const submitting = useRef(false);
+  const reading = useRef(false);
+  const [busy, setBusy] = useState(false);
   const once = useRef(
     submitOnce((code) => {
       if (field.current) field.current.value = code;
       form.current?.requestSubmit();
     }),
   );
+  useEffect(() => {
+    if (pending) return;
+    submitting.current = false;
+    once.current.reset();
+  }, [pending]);
   return (
     <ol className="signin__steps">
       <Step mark="1" done={opened}>
         <p className="signin__text">{texts.stepOpen}</p>
         <a
           className="button"
-          href={details.address}
+          href={steps.address}
           target="_blank"
           rel="noopener noreferrer"
           onClick={() => setOpened(true)}
@@ -228,19 +346,41 @@ function Paste({
       </Step>
       <Step mark="2">
         <p className="signin__text">{texts.stepPaste}</p>
-        <form ref={form} action={submit} className="signin__paste">
+        <form
+          ref={form}
+          action={submit}
+          className="signin__paste"
+          onSubmit={(event) => {
+            if (submitting.current || pending) {
+              event.preventDefault();
+              return;
+            }
+            submitting.current = true;
+          }}
+        >
           <button
             className="button button--primary signin__wide"
             type="button"
+            disabled={busy || pending}
+            aria-busy={busy || pending}
             onClick={async () => {
-              // The only place the clipboard is read: after this click.
-              const read = await readPastedCode(navigator.clipboard);
-              if ("code" in read) {
-                setMessage(null);
-                once.current.offer(read.code);
-              } else {
-                setMessage("refused" in read ? texts.refused : texts.invalid);
-                field.current?.focus();
+              // A read still running is not started twice.
+              if (reading.current || submitting.current || pending) return;
+              reading.current = true;
+              setBusy(true);
+              try {
+                // The only place the clipboard is read: after this click.
+                const read = await readPastedCode(navigator.clipboard);
+                if ("code" in read) {
+                  setMessage(null);
+                  once.current.offer(read.code);
+                } else {
+                  setMessage("refused" in read ? texts.refused : texts.invalid);
+                  field.current?.focus();
+                }
+              } finally {
+                reading.current = false;
+                setBusy(false);
               }
             }}
           >
@@ -256,6 +396,7 @@ function Paste({
             <label className="field__label" htmlFor={id}>
               {texts.code}
             </label>
+            {/* Read-only while sending, not disabled, so the code stays in the form data. */}
             <input
               ref={field}
               id={id}
@@ -266,6 +407,7 @@ function Paste({
               spellCheck={false}
               required
               maxLength={2048}
+              readOnly={pending}
               onPaste={(event) => {
                 const text = event.clipboardData.getData("text");
                 if (once.current.offer(text)) event.preventDefault();
@@ -279,16 +421,18 @@ function Paste({
 }
 
 function Device({
-  details,
+  steps,
   texts,
   timedOut,
+  trouble,
 }: {
-  details: NonNullable<Challenge>;
+  steps: Steps;
   texts: ConnectTexts;
   timedOut: boolean;
+  trouble: boolean;
 }) {
   const [copyFailed, setCopyFailed] = useState(false);
-  const code = details.device ?? "";
+  const code = steps.device ?? "";
   return (
     <ol className="signin__steps">
       <Step mark="1">
@@ -298,7 +442,7 @@ function Device({
         </p>
         <a
           className="button button--primary signin__wide"
-          href={details.address}
+          href={steps.address}
           target="_blank"
           rel="noopener noreferrer"
           onClick={() => {
@@ -308,7 +452,7 @@ function Device({
             else clipboard.writeText(code).catch(() => setCopyFailed(true));
           }}
         >
-          <Opens label={details.confirm ? texts.confirmOpen : texts.copyOpen} texts={texts} />
+          <Opens label={steps.confirm ? texts.confirmOpen : texts.copyOpen} texts={texts} />
         </a>
         {copyFailed && (
           <p className="signin__notice signin__notice--bad" role="alert">
@@ -317,8 +461,8 @@ function Device({
         )}
       </Step>
       <Step mark="2">
-        <p className="signin__text">{details.confirm ? texts.stepConfirm : texts.stepType}</p>
-        <Waiting texts={texts} timedOut={timedOut} />
+        <p className="signin__text">{steps.confirm ? texts.stepConfirm : texts.stepType}</p>
+        <Waiting texts={texts} timedOut={timedOut} trouble={trouble} />
       </Step>
     </ol>
   );

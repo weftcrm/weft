@@ -185,6 +185,8 @@
   "personal.stepConfirm": "Sulla pagina di {provider} controlla che il codice sia lo stesso e conferma.",
   "personal.waiting": "In attesa della conferma. Non devi premere nulla qui.",
   "personal.timeout": "Tempo scaduto. Annulla e riprova.",
+  "personal.retrying": "Il collegamento non risponde, riprovo.",
+  "personal.cancelFailed": "Annullamento non riuscito. Riprova.",
   "personal.retry": "Riprova",
   "personal.questionHint": "Scrivi una domanda qualsiasi",
   "personal.note": "Qui è solo una prova: il programma non vede contatti né altri dati del CRM.",

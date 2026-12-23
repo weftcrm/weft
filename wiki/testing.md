@@ -481,7 +481,9 @@ The simpler sign-in has its own checks. [check.py](../deploy/personal-ai/check.p
 
 - The clipboard is read only inside the click handler, and a refused or missing clipboard leaves the field usable.
 - A pasted code submits once.
-- Polling runs every 3 seconds with a body of `{"provider": …}` only, stops on a final state, on abort or after 15 minutes, never has two requests in flight and goes on through errors.
+- Polling runs every 3 seconds with a body of `{"provider": …}` only, stops on a final state, on abort or after 15 minutes, never has two requests in flight and goes on through errors. `retry`, an error status or no answer keeps the sign-in; after 3 in a row the card says it is retrying. It asks nothing while the tab is hidden, asks once when it is visible again, and the limit keeps running.
+- The status route test also joins the real route with `pollStatus` and `statusRequest`, so the states the route answers and the ones the poller expects cannot drift apart. It checks the content type, the length, a restricted session, the closed list of states, `cache-control: private, no-store` and that the request's abort signal reaches the executor call. `visitor-restricted.test.ts` proves that `requirePerson` refuses a restricted session by itself.
+- The browser check double-clicks **Incolla e verifica** and **Prova connessione** and counts one server action for each, and checks that no status read follows a cancel.
 - The status route answers only the signed-in person's own connection and refuses a code or unknown keys.
 - No redirect address or log line carries the code.
 

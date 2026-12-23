@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { Icon } from "./icon";
 import { ModifierKey } from "./modifier-key";
@@ -29,7 +30,9 @@ export function Submit({
   /** A quiet button, for an action such as disconnecting. */
   ghost?: boolean;
 }) {
-  const { pending } = useFormStatus();
+  const { pending: inside } = useFormStatus();
+  const outside = useOutsidePending(form);
+  const pending = inside || outside.pending;
   return (
     <button
       type="submit"
@@ -44,6 +47,7 @@ export function Submit({
       aria-label={shortLabel === undefined ? undefined : label}
       disabled={disabled || pending}
       aria-busy={pending || disabled}
+      onClick={outside.guard}
       {...(quick && reference ? command("submit", label, undefined, reference) : {})}
     >
       {undo ? <Icon name="undo" size={15} /> : null}
@@ -56,4 +60,48 @@ export function Submit({
       ) : null}
     </button>
   );
+}
+
+const PENDING = "weft:pending";
+
+/** useFormStatus sees only the form around the button, so a button outside its
+ * form learns the pending state from FormPending inside that form. The submit
+ * listener marks it busy at once, so a second press before the next render is
+ * refused too. */
+function useOutsidePending(id: string | undefined) {
+  const [pending, setPending] = useState(false);
+  const busy = useRef(false);
+  useEffect(() => {
+    const form = id ? document.getElementById(id) : null;
+    if (!form) return;
+    const sent = () => {
+      busy.current = true;
+      setPending(true);
+    };
+    const changed = (event: Event) => {
+      const now = (event as CustomEvent<boolean>).detail;
+      busy.current = now;
+      setPending(now);
+    };
+    form.addEventListener("submit", sent);
+    form.addEventListener(PENDING, changed);
+    return () => {
+      form.removeEventListener("submit", sent);
+      form.removeEventListener(PENDING, changed);
+    };
+  }, [id]);
+  const guard = (event: MouseEvent) => {
+    if (busy.current) event.preventDefault();
+  };
+  return { pending, guard };
+}
+
+/** Put inside a form whose Submit button sits elsewhere (the form prop). */
+export function FormPending() {
+  const { pending } = useFormStatus();
+  const mark = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    mark.current?.closest("form")?.dispatchEvent(new CustomEvent(PENDING, { detail: pending }));
+  }, [pending]);
+  return <span ref={mark} hidden />;
 }

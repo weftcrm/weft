@@ -31,7 +31,10 @@ export async function connectAccount(
   known(provider);
   const scope = await personalScope();
   if (form.get("cancel") === "1") {
-    await personalAccount(scope, provider, "disconnect");
+    const cancelled = await personalAccount(scope, provider, "disconnect");
+    // A failed cancel keeps the steps on screen and says so; the person can retry.
+    if (cancelled.state !== "available")
+      return { ...(previous ?? {}), cancelFailed: true as const };
     redirect("/settings/ai/personal");
   }
   const login = previous?.next
@@ -42,5 +45,7 @@ export async function connectAccount(
   if (result.state === "busy") done(provider, "busy");
   if (result.state === "connected" || (login && result.state === "available"))
     done(provider, "connected");
+  // A refused code ended its attempt: the card offers a new sign-in in place.
+  if (login) return { failed: true as const };
   done(provider, "failed");
 }

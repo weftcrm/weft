@@ -164,6 +164,8 @@ export async function personalAccount(
   operation: Operation,
   installation = personalInstallation(),
   login?: { attempt: string; code: string },
+  /** Ends the executor call early, for example when the browser stops waiting. */
+  abort?: AbortSignal,
 ): Promise<PersonalResult> {
   if (
     !personalProviders.includes(provider) ||
@@ -188,7 +190,8 @@ export async function personalAccount(
         !/^[!-~]{1,2048}$/.test(login.code))
     )
       return { state: "failed" };
-    const signal = AbortSignal.timeout(operation === "status" ? 6000 : limits.timeoutMs);
+    const deadline = AbortSignal.timeout(operation === "status" ? 6000 : limits.timeoutMs);
+    const signal = abort ? AbortSignal.any([deadline, abort]) : deadline;
     const call = async (action: Operation, generation?: string) => {
       const reply = await executor.run(
         {
@@ -447,6 +450,8 @@ async function sendPersonal(
     const executor = installation.official;
     if (!executor || !personalProviders.includes(provider) || !personalPrograms[provider].questions)
       throw Error();
+    // The size limit applies to the prompt this route really sends, before any call.
+    if (Buffer.byteLength(build(request)) > 65536) throw Error();
     // The status check and the question each have their own deadline, so a
     // slow status never shortens the time the provider has to answer.
     const status = AbortSignal.any([request.signal, AbortSignal.timeout(limits.timeoutMs)]);

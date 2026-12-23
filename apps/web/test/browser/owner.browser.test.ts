@@ -6427,9 +6427,12 @@ async function checkPersonalAi(browser: Browser) {
     });
     const addresses: string[] = [];
     const statusBodies: string[] = [];
+    // Server action posts, to count how many times one press really submits.
+    let actionPosts = 0;
     page.on("request", (request) => {
       if (!request.url().startsWith(origin)) return;
       addresses.push(request.url());
+      if (request.method() === "POST" && request.headers()["next-action"]) actionPosts++;
       if (new URL(request.url()).pathname === "/settings/ai/personal/status")
         statusBodies.push(request.postData() ?? "");
     });
@@ -6446,6 +6449,12 @@ async function checkPersonalAi(browser: Browser) {
     await page.reload();
     await expect(card.getByText(/Completa l’accesso dal fornitore/)).toBeVisible();
     await card.getByRole("button", { name: "Annulla accesso" }).click();
+    await expect(card.getByRole("button", { name: "Collega Claude" })).toBeVisible();
+    // The cancel stopped the polling: no further status read for Claude.
+    const claudeReads = () => statusBodies.filter((body) => body.includes("Claude")).length;
+    const readsAfterCancel = claudeReads();
+    await page.waitForTimeout(3500);
+    expect(claudeReads()).toBe(readsAfterCancel);
     await card.getByRole("button", { name: "Collega Claude" }).click();
     await expect(card.getByRole("link", { name: /^Apri Claude/ })).toHaveAttribute(
       "href",
@@ -6454,10 +6463,17 @@ async function checkPersonalAi(browser: Browser) {
     await expect(card.getByLabel("Codice di Claude")).toBeVisible();
     // The clipboard is read only by the click, once, and the valid code submits itself.
     expect(await clipboard("reads")).toBe("");
-    await card.getByRole("button", { name: "Incolla e verifica" }).click();
+    // A double click reads the clipboard once and submits the code once.
+    const beforePaste = actionPosts;
+    await card.getByRole("button", { name: "Incolla e verifica" }).dblclick();
     await expect(card.getByText("Collegato.")).toBeVisible();
-    await card.getByRole("button", { name: "Prova connessione" }).click();
+    expect(actionPosts - beforePaste).toBe(1);
+    // The button outside its hidden form is held while the test runs, so a double
+    // click sends one test.
+    const beforeProbe = actionPosts;
+    await card.getByRole("button", { name: "Prova connessione" }).dblclick();
     await expect(card.getByText("Il fornitore ha risposto correttamente.")).toBeVisible();
+    expect(actionPosts - beforeProbe).toBe(1);
     expect(await clipboard("reads")).toBe("r");
     await page.setViewportSize({ width: 390, height: 844 });
     await card.getByLabel("Domanda di prova").fill("Riga sintetica?");

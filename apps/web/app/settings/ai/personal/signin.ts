@@ -45,15 +45,24 @@ export function submitOnce(send: (code: string) => void) {
 
 export const POLL_EVERY_MS = 3000;
 export const POLL_LIMIT_MS = 15 * 60 * 1000;
+/** Unanswered reads in a row before the card says the connection is not responding. */
+export const TROUBLE_AFTER = 3;
 export type PollEnd = "connected" | "ended" | "timeout" | "stopped";
 
+/** The only answers that end a sign-in. "pending" keeps waiting; "retry", an
+ * error status or no answer at all is a temporary fault and keeps asking. */
+const ENDED = ["available", "expired", "unavailable"];
+
 /** Asks for the status of one provider until it is final, the deadline passes or
- * the signal aborts. One request at a time: the next waits for the previous. */
+ * the signal aborts. One request at a time: the next waits for the previous.
+ * While the page is hidden it asks nothing; the deadline keeps running. */
 export async function pollStatus({
   provider,
   signal,
   request,
   wait,
+  visible = whenVisible,
+  trouble = () => {},
   now = Date.now,
   every = POLL_EVERY_MS,
   limit = POLL_LIMIT_MS,
@@ -62,13 +71,21 @@ export async function pollStatus({
   signal: AbortSignal;
   request: (body: string, signal: AbortSignal) => Promise<string | null>;
   wait: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** Resolves when the page is visible, the time is up or the signal aborts. */
+  visible?: (ms: number, signal: AbortSignal) => Promise<void>;
+  /** Called with true after TROUBLE_AFTER unanswered reads in a row, false once one answers. */
+  trouble?: (on: boolean) => void;
   now?: () => number;
   every?: number;
   limit?: number;
 }): Promise<PollEnd> {
   const start = now();
   const body = JSON.stringify({ provider });
+  let missed = 0;
   while (!signal.aborted) {
+    if (now() - start >= limit) return "timeout";
+    await visible(limit - (now() - start), signal);
+    if (signal.aborted) return "stopped";
     if (now() - start >= limit) return "timeout";
     let state: string | null = null;
     try {
@@ -78,10 +95,35 @@ export async function pollStatus({
     }
     if (signal.aborted) return "stopped";
     if (state === "connected") return "connected";
-    if (state && state !== "pending") return "ended";
+    if (state && ENDED.includes(state)) return "ended";
+    if (state === "pending") {
+      if (missed >= TROUBLE_AFTER) trouble(false);
+      missed = 0;
+    } else if (++missed === TROUBLE_AFTER) trouble(true);
     await wait(every, signal).catch(() => {});
   }
   return "stopped";
+}
+
+/** Resolves at once on a visible page, otherwise when it becomes visible again,
+ * after `ms` or on abort, whichever comes first. */
+export function whenVisible(ms: number, signal: AbortSignal) {
+  return new Promise<void>((resolve) => {
+    if (typeof document === "undefined" || document.visibilityState !== "hidden" || signal.aborted)
+      return resolve();
+    const done = () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
+      signal.removeEventListener("abort", done);
+      resolve();
+    };
+    const check = () => {
+      if (document.visibilityState !== "hidden") done();
+    };
+    const timer = setTimeout(done, Math.max(0, ms));
+    document.addEventListener("visibilitychange", check);
+    signal.addEventListener("abort", done, { once: true });
+  });
 }
 
 let previous: Promise<unknown> = Promise.resolve();
