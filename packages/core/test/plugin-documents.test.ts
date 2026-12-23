@@ -39,6 +39,8 @@ it("refuses malformed pages, markup, links, controls, non-policy text and excess
     { pages: [[]] },
     { pages: [["Oak"]], file: "x" },
     { pages: ["Oak"] },
+    { pages: [["a\u2028b"]] },
+    { pages: [["a\u2029b"]] },
     { pages: [[3]] },
     { pages: [[null]] },
     { pages: [[" "]] },

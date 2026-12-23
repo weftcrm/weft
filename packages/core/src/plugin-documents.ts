@@ -129,7 +129,9 @@ export function documentPages(output: unknown, allowed?: ReadonlySet<string>): s
       if (
         typeof line !== "string" ||
         !line.trim() ||
-        /[<>\p{Cc}\p{Cf}]|(?:[a-z][\w+.-]*:\/\/|www\.|mailto:|data:|javascript:)/iu.test(line) ||
+        /[<>\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|(?:[a-z][\w+.-]*:\/\/|www\.|mailto:|data:|javascript:)/iu.test(
+          line,
+        ) ||
         (allowed && !allowed.has(line))
       )
         throw Error("invalid document");
