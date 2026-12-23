@@ -107,9 +107,9 @@ insert into weft.contact_channels(company_id,contact_id,kind,value)
 update weft.contact_channels set value='+390000000005';
 update weft.contact_channels set value='+390000000003';
 -- Work that waited, and may have been done after the backup.
-insert into weft.jobs(company_id,kind,payload) values ('$company','sample.outside','{}');
-insert into weft.external_effects(company_id,effect_key,payload,idempotency_key)
- values ('$company','sample.outside','{"template":"sample"}','sample');
+insert into weft.jobs(company_id,kind,payload,state) values ('$company','sample.outside','{}','queued');
+insert into weft.external_effects(company_id,effect_key,payload,idempotency_key,state)
+ values ('$company','sample.outside','{"template":"sample"}','sample','pending');
 -- Normal states of a healthy company: a request that waits for a person, an
 -- erasure in progress, an upload whose bytes never arrived.
 select weft.replay_right(gen_random_uuid(),1,5,id) from weft.contacts where name='hold';
