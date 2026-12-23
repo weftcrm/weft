@@ -3,7 +3,12 @@ import type pg from "pg";
 import { withCompany } from "./context.ts";
 import { coreStores } from "./rights.ts";
 
-type Entry = { id: string; ordinal: number; operation: 1 | 2 | 3 | 4 | 5 | 6 | 7; subject: string };
+type Entry = {
+  id: string;
+  ordinal: number;
+  operation: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  subject: string;
+};
 /**
  * What a plugin declared for one purpose when an erasure was carried out. It
  * names record types and fields, never a person or a value. Its id is the hash
@@ -20,7 +25,7 @@ export function validateJournal(entries: readonly Entry[], head: number) {
         !uuid.test(entry.id) ||
         !uuid.test(entry.subject) ||
         entry.ordinal !== i + 1 ||
-        ![1, 2, 3, 4, 5, 6, 7].includes(entry.operation),
+        ![1, 2, 3, 4, 5, 6, 7, 8].includes(entry.operation),
     ) ||
     new Set(entries.map((entry) => entry.id)).size !== entries.length
   )

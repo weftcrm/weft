@@ -142,6 +142,7 @@ import {
   type TestDatabase,
 } from "../../src/testing.ts";
 import { publicConfig, signReport } from "../barrier/sign-report.ts";
+import { applyMutant } from "./purpose-erasure.mutants.ts";
 
 vi.mock("../../src/plugin-runner/artefact-store.ts", { spy: true });
 
@@ -207,6 +208,7 @@ beforeAll(async () => {
   if (role === undefined) throw new Error("Missing ready Sales role");
   await setPersonRoles(business, company, owner, personId, [role.id]);
   sales = await actor(personId);
+  await applyMutant(admin, process.env.WEFT_PURPOSE_MUTANT);
 });
 
 afterAll(async () => {
@@ -3324,6 +3326,107 @@ it("asks the owner before an update or a rollback erases less for a purpose", as
   expect((await current())?.version).toBe("1.1.0");
 });
 
+// A catalogue card that comes back over a retained plugin passes the same
+// check in the database as a signed update. Only an owner can accept, and
+// only for the transaction of that change.
+it("asks the owner before a catalogue reinstall erases less for a purpose", async () => {
+  const pluginId = "com.example.catalogue.erasure";
+  const card = sampleConsentCard();
+  const json = (version: string, proof: "record" | "none") =>
+    JSON.stringify({
+      ...card,
+      id: pluginId,
+      version,
+      data: {
+        ...card.data,
+        purposeErasure: {
+          version: 1,
+          records: [
+            { resource: "courses.proof", purpose: "suggestions", erase: proof },
+            { resource: "courses.state", purpose: "suggestions", erase: "record" },
+          ],
+        },
+      },
+    });
+  const current = async () =>
+    (await listPlugins(business, company, owner))?.find((p) => p.plugin_id === pluginId);
+  const proof = async () =>
+    (
+      await admin.query<{ erase: string }>(
+        `select manifest#>>'{data,purposeErasure,records,0,erase}' as erase from weft.plugins
+         where company_id=$1 and plugin_id=$2`,
+        [company, pluginId],
+      )
+    ).rows[0]?.erase;
+  expect(await installPlugin(business, company, owner, json("1.0.0", "record"))).toEqual({
+    answer: "installed",
+  });
+  // A catalogue card never replaces an installed one.
+  expect(await installPlugin(business, company, owner, json("1.1.0", "none"))).toEqual({
+    answer: "install_conflict",
+  });
+  expect(await proof()).toBe("record");
+  // A reinstall of the retained plugin that erases less.
+  expect(await changePlugin(business, company, owner, "uninstall", pluginId)).toEqual({
+    answer: "uninstalled",
+  });
+  expect((await current())?.state ?? "uninstalled_retained").toBe("uninstalled_retained");
+  expect(await installPlugin(business, company, owner, json("1.0.0", "none"))).toEqual({
+    answer: "erasure_review",
+  });
+  expect(await proof()).toBe("record");
+  // Someone who is not the owner cannot accept.
+  expect(
+    await asViewer(
+      business,
+      company,
+      sales,
+      async (client) =>
+        (
+          await client.query<{ accepted: boolean }>(
+            "select weft.accept_weaker_erasure($1) as accepted",
+            [pluginId],
+          )
+        ).rows[0]?.accepted,
+    ),
+  ).toBe(false);
+  expect(
+    await installPlugin(business, company, sales, json("1.0.0", "none"), {
+      acceptWeakerErasure: true,
+    }),
+  ).not.toEqual({ answer: "installed" });
+  expect(await proof()).toBe("record");
+  // An acceptance holds only for its own transaction.
+  await asViewer(business, company, owner, (client) =>
+    client.query("select weft.accept_weaker_erasure($1)", [pluginId]),
+  );
+  expect(await installPlugin(business, company, owner, json("1.0.0", "none"))).toEqual({
+    answer: "erasure_review",
+  });
+  expect(
+    await installPlugin(business, company, owner, json("1.0.0", "none"), {
+      acceptWeakerErasure: true,
+    }),
+  ).toEqual({ answer: "restored" });
+  expect(await proof()).toBe("none");
+  // Erasing more needs no acceptance.
+  expect(await changePlugin(business, company, owner, "uninstall", pluginId)).toEqual({
+    answer: "uninstalled",
+  });
+  expect(await installPlugin(business, company, owner, json("1.2.0", "record"))).toEqual({
+    answer: "restored",
+  });
+  expect(await proof()).toBe("record");
+  // A direct change of the stored card in the database is checked too.
+  await expect(
+    admin.query(
+      `update weft.plugins set manifest=jsonb_set(manifest,'{data,purposeErasure,records,0,erase}','"none"')
+       where company_id=$1 and plugin_id=$2`,
+      [company, pluginId],
+    ),
+  ).rejects.toThrow(/erasure_review/);
+});
+
 it("rolls back interrupted signed upgrades and preserves records across upgrade and restore", async () => {
   const publisher = generateKeyPairSync("ed25519"),
     rotated = generateKeyPairSync("ed25519"),
@@ -3866,9 +3969,24 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
         resource,
         recordKey,
         fields: { label: "Example", value: resource === proof ? "private" : value },
-        policy: { subjects },
+        policy: { subjects: resource === proof ? subjects : [target.targetId] },
       }),
     ).toMatchObject({ status: "saved" });
+  }
+  // A consent state names one person since 0121. This one comes from before
+  // and covers both subjects.
+  await admin.query("alter table weft.record_subjects disable trigger consent_state_one_subject");
+  try {
+    await admin.query(
+      `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+       select r.company_id,'plugin',r.id,s,'plugin','restricted',true
+         from weft.plugin_company_records r join weft.plugins p on p.id=r.plugin,
+           unnest($3::uuid[]) s
+        where p.plugin_id=$1 and r.resource=$2 and r.record_key='decision'`,
+      [pluginId, state, subjects.slice(1)],
+    );
+  } finally {
+    await admin.query("alter table weft.record_subjects enable trigger consent_state_one_subject");
   }
   const rewriteProof = (expectedVersion: number) =>
     write({
@@ -3986,7 +4104,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
       resource: state,
       recordKey: "alternative",
       fields: { label: "Alternative", value: { ...value, use: "other" } },
-      policy: { subjects },
+      policy: { subjects: [target.targetId] },
     }),
   ).toMatchObject({ status: "saved" });
   expect(
@@ -4037,6 +4155,30 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   for (const resource of [proof, state]) {
     bearer = await newContext();
     for (const op of ["link", "unlink"] as const) {
+      if (resource === state) {
+        // A consent state names one person: a new person is refused, and the
+        // state still does not cover the extra contact.
+        if (op === "unlink") continue;
+        expect(
+          await write({
+            op,
+            resource,
+            recordKey: "decision",
+            fields: { subject: extra },
+            expectedVersion: stateVersion,
+          }),
+        ).toEqual({ status: "denied" });
+        await expect(
+          importAsset(business, company, owner, secondSession, {
+            ...input,
+            sourceKey: "partial",
+            subjects: [target.targetId, extra],
+            purpose: "consent",
+            consent: { ...consent, proofVersion, version: stateVersion },
+          }),
+        ).rejects.toThrow("file_malformed");
+        continue;
+      }
       const token = (await issue())?.split("#")[1];
       if (!token) throw new Error("Missing link");
       const expectedVersion = resource === proof ? proofVersion++ : stateVersion++;
@@ -4049,18 +4191,6 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
           expectedVersion,
         }),
       ).toMatchObject({ status: "saved", version: expectedVersion + 1 });
-      if (resource === state && op === "link") {
-        // The state covers both subjects, but the proof no longer covers extra.
-        await expect(
-          importAsset(business, company, owner, secondSession, {
-            ...input,
-            sourceKey: "partial",
-            subjects: [target.targetId, extra],
-            purpose: "consent",
-            consent: { ...consent, proofVersion, version: stateVersion },
-          }),
-        ).rejects.toThrow("file_malformed");
-      }
       expect(await open(token)).toBeUndefined();
       expect(await issue()).toBeUndefined();
       for (const subject of subjects)
@@ -4553,7 +4683,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
           label: "Fresh consent",
           value: resource === proof ? "replacement" : { ...value, ref: "new-proof" },
         },
-        policy: { subjects },
+        policy: { subjects: resource === proof ? subjects : [target.targetId] },
       }),
     ).toMatchObject({ status: "saved" });
   }
@@ -6657,6 +6787,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
       "Personal evidence and state exported and erased, shared evidence reviewed",
     "weft.consent_declarations": "History exported and reason redacted on erasure",
     "weft.consent_refusals": "Exported with minimal suppression retained",
+    "weft.consent_withdrawers":
+      "Who withdrew a state bound to several people, removed with the person on erasure",
     "weft.consent_versions": "Plugin identifier, purpose, version and copy digest only",
     "weft.companies": "Company settings and budgets",
     "weft.company_themes": "Company settings and budgets",
@@ -6750,6 +6882,10 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.purpose_erasures": "Purpose erasure jobs and owner outcomes without protected values",
     "weft.purpose_holds": "Paths blocked for reading during review, without the values",
     "weft.purpose_runs": "Engine run marker for the current transaction, no person data",
+    "weft.purpose_weaker_accepts":
+      "Owner acceptance of a weaker card for one transaction, no person data",
+    "weft.purpose_writers":
+      "Target of one plugin write for its transaction only, removed when the write ends",
     "weft.push_devices": "Notification delivery references and staff preferences",
     "weft.push_queue": "Notification delivery references and staff preferences",
     "weft.quote_line_facts": "Staging and print metadata without original bytes",

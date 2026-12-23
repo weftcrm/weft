@@ -13,13 +13,19 @@ export interface Mutant {
   readonly to: string;
   /** Why the change cannot alter behaviour, for a mutant no test can catch. */
   readonly equivalent?: string;
-  /** A migration text mutant runs this test instead of the purpose suite. */
+  /** Runs this test instead of the purpose suite: a migration text mutant, or
+   * a function mutant only another suite can catch. */
   readonly suite?: { readonly file: string; readonly test: string };
 }
 
 const MIGRATION_TEST = {
   file: "test/db/migrations.db.test.ts",
   test: "classifies old refusals once",
+};
+
+const PLUGINS_TEST = {
+  file: "test/db/plugins.db.test.ts",
+  test: "catalogue reinstall",
 };
 
 const m = (fn: string, from: string, to: string, equivalent?: string): Mutant =>
@@ -65,8 +71,8 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   collect_links: m(
     "weft.purpose_collect(uuid)",
-    "and s.kind='plugin' and s.record_id=d.id and s.subject_id=any(tree) and s.ended_at is null))",
-    "and false))",
+    "and s.kind='plugin' and s.record_id=d.id and s.subject_id=any(tree) and s.ended_at is null)\n          -- A record of nobody",
+    "and false)\n          -- A record of nobody",
   ),
   collect_none: m(
     "weft.purpose_collect(uuid)",
@@ -149,8 +155,8 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   replay_snapshot: m(
     "weft.replay_right(uuid,bigint,integer,uuid)",
-    "'withdrawal', prior.id, item);",
-    "'withdrawal', prior.id, weft.purpose_snapshot(installation, p_purpose));",
+    "case when head=4 then prior.id end, item);",
+    "case when head=4 then prior.id end, weft.purpose_snapshot(installation, p_purpose));",
   ),
   restore_declaration: m(
     "weft.replay_right(uuid,bigint,integer,uuid)",
@@ -225,8 +231,8 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   stopped_review: m(
     "weft.purpose_stopped(uuid,text,uuid[])",
-    "and e.status in ('queued','running')\n      and weft.purpose_tree",
-    "and e.status in ('queued','running','review')\n      and weft.purpose_tree",
+    "and (e.status in ('queued','running') or",
+    "and (e.status in ('queued','running','review') or",
   ),
   stopped_none: m(
     "weft.purpose_stopped(uuid,text,uuid[])",
@@ -303,8 +309,13 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   merge_close_journal: m(
     "weft.decide_purpose_erasure(uuid,text,text)",
-    "    perform weft.rights_append(7, snap);\n    update weft.purpose_erasures set decided_by",
-    "    update weft.purpose_erasures set decided_by",
+    "operation=6\n        order by ordinal desc limit 1), snap);\n    perform weft.rights_append(7, snap);",
+    "operation=6\n        order by ordinal desc limit 1), snap);",
+  ),
+  withdrawer_decided_journal: m(
+    "weft.decide_purpose_erasure(uuid,text,text)",
+    "operation=8\n        order by ordinal desc limit 1), snap);\n    perform weft.rights_append(7, snap);",
+    "operation=8\n        order by ordinal desc limit 1), snap);",
   ),
   merge_health: m(
     "weft.capture_merge_close()",
@@ -425,6 +436,142 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "started := weft.purpose_engine_begin();",
     "started := false;",
   ),
+  // P6: a manifest that erases less needs the owner's acceptance in the same
+  // transaction, on every path that writes it.
+  weaker_guard: m(
+    "weft.purpose_keep_erasure()",
+    "if weft.purpose_erasure_weaker(old.manifest, new.manifest) and not exists(",
+    "if false and not exists(",
+  ),
+  weaker_accept: m(
+    "weft.purpose_keep_erasure()",
+    "and a.plugin_id=new.plugin_id and a.xact=pg_current_xact_id()) then",
+    "and false) then",
+  ),
+  weaker_rank: m(
+    "weft.purpose_erasure_weaker(jsonb,jsonb)",
+    "if now is null or now<was then return true; end if;",
+    "if now is null then return true; end if;",
+  ),
+  weaker_xact: {
+    ...m(
+      "weft.purpose_keep_erasure()",
+      "and a.plugin_id=new.plugin_id and a.xact=pg_current_xact_id()) then",
+      "and a.plugin_id=new.plugin_id) then",
+    ),
+    suite: PLUGINS_TEST,
+  },
+  weaker_owner: {
+    ...m(
+      "weft.accept_weaker_erasure(text)",
+      "if not weft.require_erasure_owner() then return false; end if;",
+      "",
+    ),
+    suite: PLUGINS_TEST,
+  },
+  // P3b: an owner ID is another person's only when that person is a live
+  // subject of the item.
+  known_subject: m("weft.purpose_known(uuid[],uuid[])", "and c.id=any(coalesce($1,'{}'))", ""),
+  known_erased: m("weft.purpose_known(uuid[],uuid[])", "and c.erased_at is null", ""),
+  whose_known: m(
+    "weft.purpose_whose(jsonb,text[],uuid[],boolean,uuid[])",
+    "when found_id::uuid = any(coalesce(known,'{}')) then 'other' else 'unknown' end;",
+    "else 'other' end;",
+  ),
+  // P3e: only the person whose withdrawal was recorded.
+  writer_row: m(
+    "weft.company_record(bytea,text,uuid,text,text,text,text[],jsonb,integer,uuid)",
+    "  if p_op='update' then\n    select d.* into item",
+    "  if false then\n    select d.* into item",
+  ),
+  withdrawer_pick: m(
+    "weft.capture_withdrawal()",
+    "if writer=any(people) then withdrawers := array[writer]; end if;",
+    "withdrawers := people;",
+  ),
+  withdrawer_record: m(
+    "weft.capture_withdrawal()",
+    "            insert into weft.consent_withdrawers(company_id,state_id,subject_id)\n              values(new.company_id,new.id,person) on conflict do nothing;",
+    "            null;",
+  ),
+  withdrawer_review: m(
+    "weft.capture_withdrawal()",
+    "          perform weft.open_withdrawer_review(person, new.plugin, withdrawn_purpose, journal, snap);",
+    "          null;",
+  ),
+  withdrawer_stop: m(
+    "weft.purpose_stopped(uuid,text,uuid[])",
+    " or (e.status='review' and e.reason='withdrawer_unknown')",
+    "",
+  ),
+  withdrawer_status: m(
+    "weft.consent_status(uuid,weft.plugins,text)",
+    "\n      and not weft.withdrawn_by_others(s.id,c);",
+    ";",
+  ),
+  withdrawer_decided: m(
+    "weft.decide_purpose_erasure(uuid,text,text)",
+    "    perform weft.rights_append(8, e.subject_id);",
+    "",
+  ),
+  replay_named: m(
+    "weft.replay_right(uuid,bigint,integer,uuid)",
+    "    named := named || prior.subject_id;",
+    "    null;",
+  ),
+  replay_withdrawers: m(
+    "weft.replay_right(uuid,bigint,integer,uuid)",
+    "    if found and prior.operation=4 and cardinality(weft.purpose_subjects(prior.subject_id))>1 then",
+    "    if false then",
+  ),
+  one_subject: m(
+    "weft.consent_state_one_subject()",
+    "    raise exception 'a consent state names one person' using errcode='WPS01';",
+    "    null;",
+  ),
+  // Suspicions: one hold per record, a retry from the record as it is, and
+  // no item left pending.
+  orphan_collect: m(
+    "weft.purpose_collect(uuid)",
+    "          or (d.contact_id is null and not exists(",
+    "          or (false and not exists(",
+  ),
+  orphan_shared: m(
+    "weft.purpose_item_apply(uuid)",
+    "    shared := coalesce(cardinality(people),0)=0 or exists(select from unnest(people) x where not x=any(tree));\n    cut := weft.purpose_cut(d.value,",
+    "    shared := exists(select from unnest(people) x where not x=any(tree));\n    cut := weft.purpose_cut(d.value,",
+  ),
+  held_elsewhere: m(
+    "weft.purpose_item_apply(uuid)",
+    "    if weft.purpose_held_elsewhere(d.id, p_item) then",
+    "    if false then",
+  ),
+  held_elsewhere_whole: m(
+    "weft.purpose_item_apply(uuid)",
+    "    if weft.purpose_held_elsewhere(c.id, p_item) then",
+    "    if false then",
+  ),
+  held_elsewhere_sheet: m(
+    "weft.purpose_item_apply(uuid)",
+    "    if weft.purpose_held_elsewhere(s.id, p_item) then",
+    "    if false then",
+  ),
+  retry_run: m(
+    "weft.decide_purpose_item(uuid,text,text)",
+    "  retry := p_decision='erase' and item.kind",
+    "  retry := false and item.kind",
+  ),
+  retry_wait: m(
+    "weft.decide_purpose_item(uuid,text,text)",
+    "  if retry and weft.purpose_held_elsewhere(item.record_id, p_item) then return false; end if;",
+    "",
+  ),
+  run_pending: m(
+    "weft.purpose_item_run(uuid)",
+    "    update weft.purpose_erasure_items set outcome='review', reason='failed', updated_at=clock_timestamp()\n      where company_id=tenant and id=p_item and outcome='pending';",
+    "",
+    "Every branch of weft.purpose_item_apply ends with weft.purpose_item_done or raises: no item leaves it pending. The guard keeps a future branch from looping the sweep.",
+  ),
   // Old refusals are classified once by the migration. These change the
   // text of the migration itself, so the migration test catches them.
   classify: {
@@ -450,7 +597,8 @@ export async function applyMutant(admin: pg.Client, name: string | undefined) {
   if (!name) return;
   const mutant = MUTANTS[name];
   if (!mutant) throw Error(`unknown mutant ${name}`);
-  if (mutant.suite) return;
+  // A migration text mutant changes the file, not an installed function.
+  if (!mutant.fn.includes("(")) return;
   const found = await admin.query<{ def: string }>(
     "select pg_get_functiondef($1::regprocedure) as def",
     [mutant.fn],

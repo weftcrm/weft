@@ -24,8 +24,9 @@ its owner the same way. `purposeErasureComplete(manifest, purpose)` is true
 only when every record type is declared for the purpose, every protected
 flow block is a declared part, and the consent proof and state are erased.
 Cards may set `eraseOnDecline`, or promise erasure in their wording, only
-when that check is true. An update or a rollback that erases less for a
-purpose needs the owner's acceptance when it is installed. Storage
+when that check is true. Any new card that erases less for a purpose
+(an update, a rollback, a reinstall of a retained plugin) needs the owner's
+acceptance when it is installed; the database checks it. Storage
 callers must bound the size of that value. Use `checkManifestJson` for raw
 wire text to check its size, depth and duplicate keys.
 `checkManifestView(declaration)` checks only an individual view.

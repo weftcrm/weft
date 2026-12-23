@@ -6,12 +6,13 @@
 -- stored item ends erased, kept with the owner's written reason, or in review.
 -- A part that cannot be told apart is moved out of the record into a hold that
 -- nobody reads, and the item waits for the owner. Another person's part stays.
--- The journal stays opaque: operation 6 stores a declaration id and operation 7
--- the id of the content-addressed declaration snapshot used for the erasure.
+-- The journal stays opaque: operation 6 stores a declaration id, operation 7
+-- the id of the content-addressed declaration snapshot used for the erasure,
+-- and operation 8, right before 7, the contact whose withdrawal it erases.
 
 alter table weft.person_rights drop constraint person_rights_operation_check;
 alter table weft.person_rights add constraint person_rights_operation_check
-  check (operation in (1,2,3,4,5,6,7));
+  check (operation in (1,2,3,4,5,6,7,8));
 
 -- Content-addressed snapshots of what a plugin declared, without personal data.
 create table weft.purpose_declarations (
@@ -36,7 +37,7 @@ create table weft.purpose_erasures (
   source text not null check (source in ('withdrawal','declared_no','merge_close','owner')),
   journal_id uuid,
   status text not null check (status in ('queued','running','done','review')),
-  reason text check (reason in ('merge_close','declaration_missing','declaration_incomplete')),
+  reason text check (reason in ('merge_close','declaration_missing','declaration_incomplete','withdrawer_unknown')),
   declaration_id uuid,
   files_reminder boolean not null default false,
   note text check (length(note) between 1 and 500),
@@ -113,6 +114,54 @@ create table weft.purpose_runs (
 alter table weft.purpose_runs enable row level security;
 alter table weft.purpose_runs force row level security;
 create policy purpose_runs_tenant on weft.purpose_runs
+  using (company_id=weft.current_company_id()) with check (company_id=weft.current_company_id());
+
+-- The contact a plugin context writes for, for the length of one write. Only
+-- the record write of the owner role puts it here and removes it again, so a
+-- withdrawal on a state with several people names the person who withdrew.
+create table weft.purpose_writers (
+  company_id uuid not null,
+  id uuid not null default gen_random_uuid(),
+  xact xid8 not null,
+  record_id uuid not null,
+  subject_id uuid not null,
+  primary key (company_id, xact, record_id),
+  unique (company_id, id)
+);
+alter table weft.purpose_writers enable row level security;
+alter table weft.purpose_writers force row level security;
+create policy purpose_writers_tenant on weft.purpose_writers
+  using (company_id=weft.current_company_id()) with check (company_id=weft.current_company_id());
+
+-- Who withdrew a state bound to several people. When a state has rows here,
+-- its withdrawal counts only for these people; the others keep their consent.
+create table weft.consent_withdrawers (
+  company_id uuid not null,
+  id uuid not null default gen_random_uuid(),
+  state_id uuid not null,
+  subject_id uuid not null,
+  created_at timestamptz not null default clock_timestamp(),
+  primary key (company_id, state_id, subject_id),
+  unique (company_id, id)
+);
+alter table weft.consent_withdrawers enable row level security;
+alter table weft.consent_withdrawers force row level security;
+create policy consent_withdrawers_tenant on weft.consent_withdrawers
+  using (company_id=weft.current_company_id()) with check (company_id=weft.current_company_id());
+
+-- The owner's acceptance of a card that erases less, for one plugin and the
+-- length of one transaction. Only weft.accept_weaker_erasure writes here.
+create table weft.purpose_weaker_accepts (
+  company_id uuid not null,
+  id uuid not null default gen_random_uuid(),
+  plugin_id text not null,
+  xact xid8 not null,
+  primary key (company_id, plugin_id, xact),
+  unique (company_id, id)
+);
+alter table weft.purpose_weaker_accepts enable row level security;
+alter table weft.purpose_weaker_accepts force row level security;
+create policy purpose_weaker_accepts_tenant on weft.purpose_weaker_accepts
   using (company_id=weft.current_company_id()) with check (company_id=weft.current_company_id());
 
 create function weft.purpose_engine_active() returns boolean
@@ -365,7 +414,8 @@ $$;
 revoke all on function weft.consent_pending(uuid) from public;
 
 -- New processing of a resource stops while the erasure of one of these people
--- for that plugin is queued or running, unless the resource is declared as not
+-- for that plugin is queued or running, or waits for the owner because the
+-- core cannot tell who withdrew, unless the resource is declared as not
 -- belonging to the purpose. Other people, plugins and purposes go on.
 create function weft.purpose_stopped(installation uuid, p_resource text, persons uuid[]) returns boolean
 language sql stable set search_path='' as $$
@@ -373,7 +423,7 @@ language sql stable set search_path='' as $$
     select from weft.purpose_erasures e
       left join weft.purpose_declarations d on d.company_id=e.company_id and d.id=e.declaration_id
     where e.company_id=weft.current_company_id() and e.plugin=installation
-      and e.status in ('queued','running')
+      and (e.status in ('queued','running') or (e.status='review' and e.reason='withdrawer_unknown'))
       and weft.purpose_tree(e.subject_id) && persons
       and coalesce(weft.purpose_entry(d.body, p_resource)->>'erase','undeclared')<>'none')
 $$;
@@ -391,6 +441,15 @@ language sql stable set search_path='' as $$
   select exists(select from weft.purpose_holds where company_id=weft.current_company_id() and record_id=$1)
 $$;
 revoke all on function weft.purpose_held(uuid) from public;
+
+-- Parts of this record that another item holds may be anybody's: the item
+-- waits for the owner instead of cutting what is left.
+create function weft.purpose_held_elsewhere(record uuid, p_item uuid) returns boolean
+language sql stable set search_path='' as $$
+  select exists(select from weft.purpose_holds where company_id=weft.current_company_id()
+    and record_id=$1 and item_id<>$2)
+$$;
+revoke all on function weft.purpose_held_elsewhere(uuid,uuid) from public;
 
 create function weft.purpose_declaration_id(body jsonb) returns uuid
 language sql immutable set search_path='' as $$
@@ -433,11 +492,40 @@ begin
 end $$;
 revoke all on function weft.enqueue_purpose_erasure(uuid,uuid,text,text,uuid,uuid) from public;
 
+-- A state bound to several people whose withdrawal names nobody: nothing is
+-- erased. Each person's erasure waits for the owner, and new processing of
+-- the purpose's records stops for them until the owner decides.
+create function weft.open_withdrawer_review(person uuid, installation uuid, p_purpose text,
+  journal uuid, snapshot uuid)
+returns void language plpgsql set search_path='' as $$
+declare tenant uuid:=weft.require_company(); name text;
+begin
+  perform weft.lock_team(tenant);
+  select plugin_id into name from weft.plugins where company_id=tenant and id=installation;
+  insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,journal_id,status,reason,declaration_id)
+    values(tenant,person,installation,coalesce(name,'removed'),p_purpose,'withdrawal',journal,'review','withdrawer_unknown',snapshot)
+  on conflict (company_id,subject_id,plugin,purpose) do update
+    set status=case when weft.purpose_erasures.status in ('queued','running') then weft.purpose_erasures.status
+          else 'review' end,
+        reason=case when weft.purpose_erasures.status in ('queued','running') then weft.purpose_erasures.reason
+          else 'withdrawer_unknown' end,
+        source=case when weft.purpose_erasures.status in ('queued','running') then weft.purpose_erasures.source
+          else 'withdrawal' end,
+        journal_id=case when weft.purpose_erasures.status in ('queued','running') then weft.purpose_erasures.journal_id
+          else excluded.journal_id end,
+        declaration_id=case when weft.purpose_erasures.status in ('queued','running')
+          then weft.purpose_erasures.declaration_id else excluded.declaration_id end,
+        note=case when weft.purpose_erasures.status in ('queued','running') then weft.purpose_erasures.note end,
+        decided_by=null, plugin_name=coalesce(name, weft.purpose_erasures.plugin_name), updated_at=clock_timestamp();
+end $$;
+revoke all on function weft.open_withdrawer_review(uuid,uuid,text,uuid,uuid) from public;
+
 -- Trigger functions cannot be invoked with PERFORM. Repeat the S69a body, then
 -- enqueue purpose erasure in the same transaction as the journal write, and
 -- journal the snapshot right after the withdrawal.
 create or replace function weft.capture_withdrawal() returns trigger language plpgsql set search_path='' as $$
 declare spec jsonb; revoked text; health boolean; person uuid; withdrawn_purpose text; journal uuid; snap uuid;
+  people uuid[]; writer uuid; withdrawers uuid[] := '{}';
 begin
   select manifest#>'{data,consentEvidence}' into spec from weft.plugins where id=new.plugin and company_id=new.company_id;
   revoked:=spec#>>'{fields,revoked}';
@@ -456,10 +544,30 @@ begin
       select id into journal from weft.person_rights
         where company_id=new.company_id and subject_id=new.id and operation=4 order by ordinal desc limit 1;
       snap := weft.purpose_snapshot(new.plugin, withdrawn_purpose);
-      for person in select s.subject_id from weft.record_subjects s
-        where s.company_id=new.company_id and s.kind='plugin' and s.record_id=new.id and s.ended_at is null loop
-        perform weft.enqueue_purpose_erasure(person, new.plugin, withdrawn_purpose, 'withdrawal', journal, snap);
-      end loop;
+      people := weft.purpose_subjects(new.id);
+      -- Only the person who withdrew: the state's only person, or the person
+      -- the plugin context wrote for. Nobody is erased by a guess.
+      if cardinality(people)=1 then
+        withdrawers := people;
+      else
+        select w.subject_id into writer from weft.purpose_writers w
+          where w.company_id=new.company_id and w.xact=pg_current_xact_id() and w.record_id=new.id;
+        if writer=any(people) then withdrawers := array[writer]; end if;
+      end if;
+      if cardinality(withdrawers)>0 then
+        foreach person in array withdrawers loop
+          if cardinality(people)>1 then
+            insert into weft.consent_withdrawers(company_id,state_id,subject_id)
+              values(new.company_id,new.id,person) on conflict do nothing;
+          end if;
+          perform weft.rights_append(8, person);
+          perform weft.enqueue_purpose_erasure(person, new.plugin, withdrawn_purpose, 'withdrawal', journal, snap);
+        end loop;
+      else
+        foreach person in array people loop
+          perform weft.open_withdrawer_review(person, new.plugin, withdrawn_purpose, journal, snap);
+        end loop;
+      end if;
       perform weft.rights_append(7, snap);
     end if;
   end if;
@@ -552,6 +660,91 @@ create trigger purpose_write_stop before insert or update or delete on weft.plug
   for each row execute function weft.purpose_write_stop();
 create trigger purpose_write_stop before insert or update or delete on weft.plugin_sheets
   for each row execute function weft.purpose_write_stop();
+
+-- An update, a reinstall, a rollback or a restore that erases less for a
+-- purpose needs the owner's acceptance in the same transaction. Every path
+-- that replaces a manifest writes weft.plugins.manifest, so the check sits on
+-- that column. Erasing less: a declaration, a type or a part goes, a type
+-- erases less (record, then parts, then none), or a part changes its owner.
+create function weft.purpose_same_owner(a jsonb, b jsonb) returns boolean
+language sql immutable set search_path='' as $$
+  select a->'owner' is not distinct from b->'owner' and a->'person' is not distinct from b->'person'
+    and a->'file' is not distinct from b->'file'
+$$;
+revoke all on function weft.purpose_same_owner(jsonb,jsonb) from public;
+
+create function weft.purpose_erasure_weaker(before jsonb, after jsonb) returns boolean
+language plpgsql immutable set search_path='' as $$
+declare r jsonb; m jsonb; part jsonb; kept jsonb; was integer; now integer;
+begin
+  if jsonb_typeof(before#>'{data,purposeErasure}') is distinct from 'object' then return false; end if;
+  if jsonb_typeof(after#>'{data,purposeErasure}') is distinct from 'object' then return true; end if;
+  for r in select value from jsonb_array_elements(coalesce(before#>'{data,purposeErasure,records}','[]')) loop
+    m := null;
+    select value into m from jsonb_array_elements(coalesce(after#>'{data,purposeErasure,records}','[]'))
+      where value->>'resource'=r->>'resource' and value->>'purpose'=r->>'purpose' limit 1;
+    if m is null then return true; end if;
+    was := case r->>'erase' when 'none' then 0 when 'parts' then 1 when 'record' then 2 end;
+    now := case m->>'erase' when 'none' then 0 when 'parts' then 1 when 'record' then 2 end;
+    if now is null or now<was then return true; end if;
+    if now=was and r->>'erase'='record' and not weft.purpose_same_owner(r,m) then return true; end if;
+    if now=was and r->>'erase'='parts' then
+      for part in select value from jsonb_array_elements(coalesce(r->'parts','[]')) loop
+        kept := null;
+        select value into kept from jsonb_array_elements(coalesce(m->'parts','[]'))
+          where value->>'path'=part->>'path' limit 1;
+        if kept is null or not weft.purpose_same_owner(part,kept) then return true; end if;
+      end loop;
+    end if;
+  end loop;
+  return false;
+end $$;
+revoke all on function weft.purpose_erasure_weaker(jsonb,jsonb) from public;
+
+create function weft.accept_weaker_erasure(p_plugin text) returns boolean
+language plpgsql security definer set search_path='' as $$
+begin
+  if not weft.require_erasure_owner() then return false; end if;
+  insert into weft.purpose_weaker_accepts(company_id,plugin_id,xact)
+    values(weft.require_company(),p_plugin,pg_current_xact_id()) on conflict do nothing;
+  return true;
+end $$;
+revoke all on function weft.accept_weaker_erasure(text) from public;
+grant execute on function weft.accept_weaker_erasure(text) to weft_business;
+
+create function weft.purpose_keep_erasure() returns trigger language plpgsql set search_path='' as $$
+begin
+  if weft.purpose_erasure_weaker(old.manifest, new.manifest) and not exists(
+      select from weft.purpose_weaker_accepts a where a.company_id=new.company_id
+        and a.plugin_id=new.plugin_id and a.xact=pg_current_xact_id()) then
+    raise exception 'erasure_review' using errcode='WPE01';
+  end if;
+  return new;
+end $$;
+revoke all on function weft.purpose_keep_erasure() from public;
+create trigger purpose_keep_erasure before update of manifest on weft.plugins
+  for each row when (old.manifest is distinct from new.manifest)
+  execute function weft.purpose_keep_erasure();
+
+-- A consent state names exactly one person: a second person is refused when the
+-- state is created and when a person is linked to it later.
+create function weft.consent_state_one_subject() returns trigger language plpgsql set search_path='' as $$
+begin
+  if new.kind is distinct from 'plugin' or new.ended_at is not null then return new; end if;
+  if exists(select from weft.plugin_company_records d join weft.plugins p
+      on p.company_id=d.company_id and p.id=d.plugin
+      where d.company_id=new.company_id and d.id=new.record_id
+        and d.resource=p.manifest#>>'{data,consentEvidence,state}')
+    and exists(select from weft.record_subjects s where s.company_id=new.company_id and s.kind='plugin'
+      and s.record_id=new.record_id and s.ended_at is null and s.subject_id<>new.subject_id
+      and s.id is distinct from new.id) then
+    raise exception 'a consent state names one person' using errcode='WPS01';
+  end if;
+  return new;
+end $$;
+revoke all on function weft.consent_state_one_subject() from public;
+create trigger consent_state_one_subject before insert or update of subject_id, ended_at on weft.record_subjects
+  for each row execute function weft.consent_state_one_subject();
 
 -- A company record gets its people after the insert: stop the link instead.
 create function weft.purpose_subject_stop() returns trigger language plpgsql set search_path='' as $$
@@ -661,9 +854,28 @@ alter function weft.company_record(bytea,text,uuid,text,text,text,text[],jsonb,i
 create function weft.company_record(p_token bytea,p_plugin text,p_target uuid,p_op text,p_resource text,
   p_key text,p_read text[],p_fields jsonb,p_version integer,p_receipt uuid) returns jsonb
 language plpgsql volatile set search_path='' as $$
-declare result jsonb; item weft.plugin_company_records%rowtype;
+declare result jsonb; item weft.plugin_company_records%rowtype; tenant uuid:=weft.require_company();
 begin
-  result := weft.company_record_before_purpose($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);
+  -- The context's target, checked by the write below, names who withdraws a
+  -- state bound to several people. It lasts for this write only.
+  if p_op='update' then
+    select d.* into item from weft.plugin_company_records d
+      join weft.plugins p on p.company_id=d.company_id and p.id=d.plugin
+      where d.company_id=tenant and p.plugin_id=p_plugin and d.resource=p_resource and d.record_key=p_key;
+    if found then
+      insert into weft.purpose_writers(company_id,xact,record_id,subject_id)
+        values(tenant,pg_current_xact_id(),item.id,p_target)
+        on conflict (company_id,xact,record_id) do update set subject_id=excluded.subject_id;
+    end if;
+  end if;
+  begin
+    result := weft.company_record_before_purpose($1,$2,$3,$4,$5,$6,$7,$8,$9,$10);
+  exception when sqlstate 'WPS01' then
+    result := '{"status":"denied"}';
+  end;
+  if p_op='update' then
+    delete from weft.purpose_writers where company_id=tenant and xact=pg_current_xact_id();
+  end if;
   if p_op is distinct from 'read' or result->>'status' is distinct from 'ok' then return result; end if;
   select d.* into item from weft.plugin_company_records d
     join weft.plugins p on p.company_id=d.company_id and p.id=d.plugin
@@ -786,9 +998,21 @@ begin
 end $$;
 revoke all on function weft.purpose_owner_path(text[],text[],text[]) from public;
 
+-- The other people of an item: its current subjects that are live contacts of
+-- this company, outside the erased person's tree.
+create function weft.purpose_known(people uuid[], tree uuid[]) returns uuid[]
+language sql stable set search_path='' as $$
+  select coalesce(array_agg(c.id order by c.id), '{}') from weft.contacts c
+    where c.company_id=weft.current_company_id() and c.id=any(coalesce($1,'{}'))
+      and not c.id=any(coalesce($2,'{}')) and c.erased_at is null
+$$;
+revoke all on function weft.purpose_known(uuid[],uuid[]) from public;
+
 -- Whose part this is: 'mine', 'other' or 'unknown'. Without an owner the part
 -- belongs to the item's only person; with several people it cannot be told apart.
-create function weft.purpose_whose(v jsonb, owner text[], tree uuid[], shared boolean) returns text
+-- An owner ID is another person's only when that person is a current subject
+-- of the item; any other ID cannot be told apart.
+create function weft.purpose_whose(v jsonb, owner text[], tree uuid[], shared boolean, known uuid[]) returns text
 language plpgsql immutable set search_path='' as $$
 declare found_id text;
 begin
@@ -799,15 +1023,16 @@ begin
   if found_id !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then
     raise exception 'purpose value' using errcode='WPV01';
   end if;
-  return case when found_id::uuid = any(tree) then 'mine' else 'other' end;
+  return case when found_id::uuid = any(tree) then 'mine'
+    when found_id::uuid = any(coalesce(known,'{}')) then 'other' else 'unknown' end;
 end $$;
-revoke all on function weft.purpose_whose(jsonb,text[],uuid[],boolean) from public;
+revoke all on function weft.purpose_whose(jsonb,text[],uuid[],boolean,uuid[]) from public;
 
 -- Decide each part of one value. Result: whole ('erase', 'other', 'hold') for
 -- a whole-record entry; else the value without the erased and held parts, the
 -- parts to hold, the files to erase and a review reason.
 create function weft.purpose_cut(v jsonb, entry jsonb, tree uuid[], shared boolean, sheet boolean,
-  protected text[] default null)
+  protected text[] default null, known uuid[] default null)
 returns jsonb language plpgsql immutable set search_path='' as $$
 declare parts jsonb; part jsonb; concrete text[]; pattern text[]; owner text[]; whose text;
   plan jsonb := '[]'; step jsonb; holds jsonb := '[]'; files jsonb := '[]';
@@ -819,7 +1044,7 @@ begin
   if not sheet and entry->>'erase'='record' then
     owner := case when entry ? 'owner' then string_to_array(entry->>'owner','.')
       when entry ? 'person' then array[entry->>'person'] end;
-    whose := weft.purpose_whose(base, owner, tree, shared);
+    whose := weft.purpose_whose(base, owner, tree, shared, known);
     return case whose when 'mine' then '{"whole":"erase"}'::jsonb
       when 'other' then '{"whole":"other"}'::jsonb
       else '{"whole":"hold","review":"shared"}'::jsonb end;
@@ -848,7 +1073,7 @@ begin
       whose := weft.purpose_whose(base,
         case when owner is null then null when part ? 'person' then owner
           else weft.purpose_owner_path(pattern, concrete, owner) end,
-        tree, shared);
+        tree, shared, known);
       if whose='other' then continue; end if;
       if whose='mine' and part->'file'='true'::jsonb then
         if jsonb_typeof(base #> concrete) is distinct from 'string'
@@ -875,7 +1100,7 @@ begin
     'erased', (select coalesce(jsonb_agg(s->'path'),'[]') from jsonb_array_elements(plan) s
       where not (s->>'hold')::boolean));
 end $$;
-revoke all on function weft.purpose_cut(jsonb,jsonb,uuid[],boolean,boolean,text[]) from public;
+revoke all on function weft.purpose_cut(jsonb,jsonb,uuid[],boolean,boolean,text[],uuid[]) from public;
 
 -- Erase a stored file that belongs to the purpose: for real, with its links,
 -- and its bytes are dropped without a restore window.
@@ -976,9 +1201,15 @@ begin
   if item.kind='record' then
     select * into d from weft.plugin_data where company_id=tenant and id=item.record_id for update;
     if not found then perform weft.purpose_item_done(p_item,'erased',null); return; end if;
+    if weft.purpose_held_elsewhere(d.id, p_item) then
+      perform weft.purpose_item_done(p_item,'review','shared'); return;
+    end if;
     people := array(select distinct x from unnest(weft.purpose_subjects(d.id)||array_remove(array[d.contact_id],null)) x);
-    shared := exists(select from unnest(people) x where not x=any(tree));
-    cut := weft.purpose_cut(d.value, weft.purpose_entry(snap,d.resource), tree, shared, false);
+    -- A record of nobody belongs to nobody: none of its parts is the person's
+    -- without an owner that says so.
+    shared := coalesce(cardinality(people),0)=0 or exists(select from unnest(people) x where not x=any(tree));
+    cut := weft.purpose_cut(d.value, weft.purpose_entry(snap,d.resource), tree, shared, false, null,
+      weft.purpose_known(people, tree));
     perform weft.purpose_apply_value(p_item, 'record', d.id, d.value, cut, tree);
   elsif item.kind='company' then
     select * into c from weft.plugin_company_records where company_id=tenant and id=item.record_id for update;
@@ -997,13 +1228,20 @@ begin
       perform weft.purpose_item_done(p_item,'kept','withdrawal');
       return;
     end if;
+    if weft.purpose_held_elsewhere(c.id, p_item) then
+      perform weft.purpose_item_done(p_item,'review','shared'); return;
+    end if;
     people := weft.purpose_subjects(c.id);
-    shared := exists(select from unnest(people) x where not x=any(tree));
-    cut := weft.purpose_cut(c.value, weft.purpose_entry(snap,c.resource), tree, shared, false);
+    shared := coalesce(cardinality(people),0)=0 or exists(select from unnest(people) x where not x=any(tree));
+    cut := weft.purpose_cut(c.value, weft.purpose_entry(snap,c.resource), tree, shared, false, null,
+      weft.purpose_known(people, tree));
     perform weft.purpose_apply_value(p_item, 'company', c.id, c.value, cut, tree);
   elsif item.kind='sheet' then
     select * into s from weft.plugin_sheets where company_id=tenant and id=item.record_id for update;
     if not found then perform weft.purpose_item_done(p_item,'erased',null); return; end if;
+    if weft.purpose_held_elsewhere(s.id, p_item) then
+      perform weft.purpose_item_done(p_item,'review','shared'); return;
+    end if;
     people := array(select distinct x from unnest(weft.purpose_subjects(s.id)||array_remove(array[s.subject_id],null)) x);
     shared := exists(select from unnest(people) x where not x=any(tree));
     -- A sheet of an undeclared type outside the purpose's flows: nothing says
@@ -1012,7 +1250,7 @@ begin
     protected := array(select b->>'name' from jsonb_array_elements(coalesce(s.payload#>'{template,blocks}','[]')) b
       where b->'protected'='true'::jsonb and b ? 'name' and coalesce(s.payload->'values','{}') ? (b->>'name'));
     cut := weft.purpose_cut(coalesce(s.payload->'values','{}'), weft.purpose_entry(snap,s.resource),
-      tree, shared or undeclared, true, protected);
+      tree, shared or undeclared, true, protected, weft.purpose_known(people, tree));
     if undeclared and cut->>'review' is not null then cut := jsonb_set(cut, '{review}', '"undeclared"'); end if;
     if not (cut->>'changed')::boolean then
       delete from weft.purpose_erasure_items where company_id=tenant and id=p_item;
@@ -1089,6 +1327,10 @@ declare tenant uuid:=weft.require_company(); code text; item weft.purpose_erasur
 begin
   begin
     perform weft.purpose_item_apply(p_item);
+    -- An item the engine could not settle never stays pending: the sweep
+    -- would run it again and again.
+    update weft.purpose_erasure_items set outcome='review', reason='failed', updated_at=clock_timestamp()
+      where company_id=tenant and id=p_item and outcome='pending';
   exception when others then
     get stacked diagnostics code = returned_sqlstate;
     select * into item from weft.purpose_erasure_items where company_id=tenant and id=p_item;
@@ -1135,14 +1377,21 @@ begin
     select tenant,p_erasure,'record',d.id,d.resource,d.record_key,'pending' from weft.plugin_data d
       where d.company_id=tenant and d.plugin=e.plugin
         and (d.contact_id=any(tree) or exists(select from weft.record_subjects s where s.company_id=tenant
-          and s.kind='plugin' and s.record_id=d.id and s.subject_id=any(tree) and s.ended_at is null))
+          and s.kind='plugin' and s.record_id=d.id and s.subject_id=any(tree) and s.ended_at is null)
+          -- A record of nobody that names the person in its value.
+          or (d.contact_id is null and not exists(select from weft.record_subjects s where s.company_id=tenant
+            and s.kind='plugin' and s.record_id=d.id and s.ended_at is null)
+            and exists(select from unnest(tree) t where strpos(d.value::text, t::text)>0)))
         and coalesce(weft.purpose_entry(snap,d.resource)->>'erase','undeclared')<>'none'
     on conflict do nothing;
   insert into weft.purpose_erasure_items(company_id,erasure_id,kind,record_id,resource,record_key,outcome)
     select tenant,p_erasure,'company',d.id,d.resource,d.record_key,'pending' from weft.plugin_company_records d
       where d.company_id=tenant and d.plugin=e.plugin and not d.company_scoped
-        and exists(select from weft.record_subjects s where s.company_id=tenant
+        and (exists(select from weft.record_subjects s where s.company_id=tenant
           and s.kind='plugin' and s.record_id=d.id and s.subject_id=any(tree) and s.ended_at is null)
+          or (not exists(select from weft.record_subjects s where s.company_id=tenant
+            and s.kind='plugin' and s.record_id=d.id and s.ended_at is null)
+            and exists(select from unnest(tree) t where strpos(d.value::text, t::text)>0)))
         and coalesce(weft.purpose_entry(snap,d.resource)->>'erase','undeclared')<>'none'
         -- Consent evidence of another purpose is not this purpose's data.
         and (d.resource is distinct from state_res or d.value->>purpose_field=e.purpose)
@@ -1205,14 +1454,15 @@ revoke all on function weft.purpose_json(text) from public;
 
 -- One history binding of a plugin record change, without the protected values.
 -- An erased or held record loses its previous value and cannot be undone.
-create function weft.purpose_redact_binding(b jsonb, entry jsonb, tree uuid[], cut_parts boolean) returns jsonb
+create function weft.purpose_redact_binding(b jsonb, entry jsonb, tree uuid[], cut_parts boolean,
+  known uuid[] default null) returns jsonb
 language plpgsql immutable set search_path='' as $$
 declare cut jsonb;
 begin
   if b is null or jsonb_typeof(b->'previous') is distinct from 'object' then return b; end if;
   if cut_parts and entry->>'erase'='parts' then
     begin
-      cut := weft.purpose_cut(b#>'{previous,value}', entry, tree, true, false);
+      cut := weft.purpose_cut(b#>'{previous,value}', entry, tree, true, false, null, known);
       return jsonb_set(b, '{previous,value}', coalesce(cut->'value','{}'::jsonb));
     exception when others then null;
     end;
@@ -1220,7 +1470,7 @@ begin
   return (b - 'previous') || jsonb_build_object('previous', null)
     || case when b ? 'op' then '{"op":"erased"}'::jsonb else '{}'::jsonb end;
 end $$;
-revoke all on function weft.purpose_redact_binding(jsonb,jsonb,uuid[],boolean) from public;
+revoke all on function weft.purpose_redact_binding(jsonb,jsonb,uuid[],boolean,uuid[]) from public;
 
 -- Previous values in history and undo, for the items of this erasure: record
 -- changes from plugins and from the assistant, and the assistant's own undo.
@@ -1228,7 +1478,7 @@ create function weft.purpose_redact_history(p_erasure uuid) returns void
 language plpgsql set search_path='' as $$
 declare tenant uuid:=weft.require_company(); e weft.purpose_erasures%rowtype; snap jsonb; tree uuid[];
   item weft.purpose_erasure_items%rowtype; fact record; texts text[]; changed boolean; b jsonb; i integer;
-  entry jsonb; parts boolean;
+  entry jsonb; parts boolean; known uuid[];
 begin
   select * into e from weft.purpose_erasures where company_id=tenant and id=p_erasure;
   select body into snap from weft.purpose_declarations where company_id=tenant and id=e.declaration_id;
@@ -1236,6 +1486,9 @@ begin
   for item in select * from weft.purpose_erasure_items where company_id=tenant and erasure_id=p_erasure
       and kind in ('record','company') and outcome in ('erased','review') loop
     entry := weft.purpose_entry(snap, item.resource);
+    known := weft.purpose_known(weft.purpose_subjects(item.record_id)
+      || array(select d.contact_id from weft.plugin_data d where d.company_id=tenant and d.id=item.record_id
+        and d.contact_id is not null), tree);
     -- A record cut by parts keeps its other parts in history; a whole one loses all.
     parts := entry->>'erase'='parts'
       and (exists(select from weft.plugin_data where company_id=tenant and id=item.record_id)
@@ -1247,7 +1500,7 @@ begin
       where ac.company_id=tenant and f.action_id like 'core.plugin.record.%'
         and ac.body->>'installation'=e.plugin::text and ac.body->>'resource'=item.resource
         and ac.body->>'record_key'=item.record_key and jsonb_typeof(ac.body->'previous')='object' loop
-      update weft.audit_content set body=weft.purpose_redact_binding(fact.body, entry, tree, parts)
+      update weft.audit_content set body=weft.purpose_redact_binding(fact.body, entry, tree, parts, known)
         where company_id=tenant and id=fact.id;
     end loop;
     for fact in select ac.id, ac.body from weft.audit_content ac join weft.audit_facts f
@@ -1259,7 +1512,7 @@ begin
       for i in 1..coalesce(cardinality(texts),0) loop
         b := weft.purpose_json(texts[i]);
         if b->>'id'=item.record_id::text then
-          texts[i] := weft.purpose_redact_binding(b, entry, tree, parts)::text;
+          texts[i] := weft.purpose_redact_binding(b, entry, tree, parts, known)::text;
           changed := true;
         end if;
       end loop;
@@ -1276,7 +1529,7 @@ begin
       for i in 1..coalesce(cardinality(texts),0) loop
         b := weft.purpose_json(texts[i]);
         if b->>'id'=item.record_id::text then
-          texts[i] := weft.purpose_redact_binding(b, entry, tree, parts)::text;
+          texts[i] := weft.purpose_redact_binding(b, entry, tree, parts, known)::text;
           changed := true;
         end if;
       end loop;
@@ -1389,36 +1642,68 @@ begin
 end $$;
 revoke all on function weft.purpose_declaration_restore(jsonb) from public;
 
--- Replay: operation 6 is a marker; operation 7 erases again with the snapshot
--- recorded when the erasure was carried out.
+-- Replay: operation 6 is a marker; operation 8 names who withdrew; operation 7
+-- erases again with the snapshot recorded when the erasure was carried out,
+-- for the people named right before it, or else the state's only person.
 alter function weft.replay_right(uuid,bigint,integer,uuid) rename to replay_right_before_purpose;
 create function weft.replay_right(event uuid, seq bigint, op integer, item uuid) returns boolean
 language plpgsql set search_path='' as $$
 declare tenant uuid:=weft.require_company(); prior weft.person_rights%rowtype; snap jsonb;
   installation uuid; p_purpose text; person uuid; decl weft.consent_declarations%rowtype;
-  ids uuid[] := '{}';
+  ids uuid[] := '{}'; named uuid[] := '{}'; people uuid[]; at bigint := seq; head integer;
 begin
-  if op not in (6,7) then
+  if op not in (6,7,8) then
     return weft.replay_right_before_purpose(event, seq, op, item);
   end if;
   perform weft.lock_team(tenant);
   insert into weft.person_rights(company_id,id,ordinal,operation,subject_id) values(tenant,event,seq,op,item);
   if op=6 then return true; end if;
+  if op=8 then
+    -- Right after a withdrawal of a state with several people: who withdrew.
+    loop
+      select * into prior from weft.person_rights where company_id=tenant and ordinal<at
+        order by ordinal desc limit 1;
+      exit when not found or prior.operation<>8;
+      at := prior.ordinal;
+    end loop;
+    if found and prior.operation=4 and cardinality(weft.purpose_subjects(prior.subject_id))>1 then
+      insert into weft.consent_withdrawers(company_id,state_id,subject_id)
+        values(tenant,prior.subject_id,item) on conflict do nothing;
+    end if;
+    return true;
+  end if;
   select body into snap from weft.purpose_declarations where company_id=tenant and id=item;
   if not found then
     raise exception 'purpose erasure declaration unavailable' using errcode='WPD01';
   end if;
   installation := (snap->>'plugin')::uuid;
   p_purpose := snap->>'purpose';
-  select * into prior from weft.person_rights where company_id=tenant and ordinal<seq
-    and operation in (4,6) order by ordinal desc limit 1;
-  if prior.operation=4 then
-    for person in select subject_id from weft.record_subjects
-      where company_id=tenant and kind='plugin' and record_id=prior.subject_id and ended_at is null loop
-      perform weft.enqueue_purpose_erasure(person, installation, p_purpose, 'withdrawal', prior.id, item);
+  -- The people named right before this snapshot, then what they follow.
+  loop
+    select * into prior from weft.person_rights where company_id=tenant and ordinal<at
+      order by ordinal desc limit 1;
+    exit when not found or prior.operation<>8;
+    named := named || prior.subject_id;
+    at := prior.ordinal;
+  end loop;
+  head := case when found then prior.operation end;
+  if cardinality(named)>0 then
+    foreach person in array named loop
+      perform weft.enqueue_purpose_erasure(person, installation, p_purpose,
+        case when head=4 then 'withdrawal' else 'owner' end, case when head=4 then prior.id end, item);
       ids := ids || person;
     end loop;
-  elsif prior.operation=6 then
+  elsif head=4 then
+    people := weft.purpose_subjects(prior.subject_id);
+    if cardinality(people)=1 then
+      perform weft.enqueue_purpose_erasure(people[1], installation, p_purpose, 'withdrawal', prior.id, item);
+      ids := people;
+    else
+      foreach person in array coalesce(people,'{}') loop
+        perform weft.open_withdrawer_review(person, installation, p_purpose, prior.id, item);
+      end loop;
+    end if;
+  elsif head=6 then
     select * into decl from weft.consent_declarations where company_id=tenant and id=prior.subject_id;
     if found then
       perform weft.enqueue_purpose_erasure(decl.subject, installation, p_purpose, 'declared_no', prior.id, item);
@@ -1596,7 +1881,7 @@ revoke all on function weft.purpose_settle(uuid) from public;
 create function weft.decide_purpose_item(p_item uuid, p_decision text, p_note text) returns boolean
 language plpgsql security definer set search_path='' as $$
 declare tenant uuid:=weft.require_company(); viewer uuid; item weft.purpose_erasure_items%rowtype;
-  e weft.purpose_erasures%rowtype; started boolean;
+  e weft.purpose_erasures%rowtype; started boolean; retry boolean;
 begin
   viewer := weft.import_require_owner();
   perform weft.lock_team(tenant);
@@ -1609,8 +1894,21 @@ begin
   if not found then return false; end if;
   select * into e from weft.purpose_erasures where company_id=tenant and id=item.erasure_id for update;
   if e.status<>'review' or not weft.purpose_owner_scope(viewer, e.subject_id) then return false; end if;
+  retry := p_decision='erase' and item.kind in ('record','company','sheet') and (item.reason='failed'
+    or not exists(select from weft.purpose_holds where company_id=tenant and item_id=p_item));
+  -- What another item holds is decided there first.
+  if retry and weft.purpose_held_elsewhere(item.record_id, p_item) then return false; end if;
   started := weft.purpose_engine_begin();
-  if p_decision='erase' then
+  if retry then
+    -- A failed item, or one that waited for another item's hold, is erased
+    -- again from what the record holds now. It may come back for review.
+    perform weft.purpose_release(p_item);
+    update weft.purpose_erasure_items set outcome='pending', reason=null, updated_at=clock_timestamp()
+      where company_id=tenant and id=p_item;
+    perform weft.purpose_item_run(p_item);
+    update weft.purpose_erasure_items set decided_by=viewer, decided_at=clock_timestamp()
+      where company_id=tenant and id=p_item and outcome='erased';
+  elsif p_decision='erase' then
     perform weft.purpose_purge(p_item);
     update weft.purpose_erasure_items set outcome='erased', decided_by=viewer, decided_at=clock_timestamp(),
       updated_at=clock_timestamp() where company_id=tenant and id=p_item;
@@ -1632,6 +1930,7 @@ grant execute on function weft.decide_purpose_item(uuid,text,text) to weft_busin
 create function weft.decide_purpose_erasure(p_id uuid, p_decision text, p_note text) returns boolean
 language plpgsql security definer set search_path='' as $$
 declare tenant uuid:=weft.require_company(); viewer uuid; e weft.purpose_erasures%rowtype; decl uuid; snap uuid;
+  state uuid;
 begin
   viewer := weft.import_require_owner();
   perform weft.lock_team(tenant);
@@ -1642,6 +1941,23 @@ begin
   select * into e from weft.purpose_erasures where company_id=tenant and id=p_id and status='review' for update;
   if not found or e.reason is null or e.note is not null
     or not weft.purpose_owner_scope(viewer, e.subject_id) then return false; end if;
+  if p_decision='erase' and e.reason='withdrawer_unknown' then
+    -- The owner says this person withdrew: journal who, then erase as a
+    -- withdrawal would have, with the declaration installed now.
+    select subject_id into state from weft.person_rights where company_id=tenant and id=e.journal_id and operation=4;
+    if state is not null and cardinality(weft.purpose_subjects(state))>1 then
+      insert into weft.consent_withdrawers(company_id,state_id,subject_id)
+        values(tenant,state,e.subject_id) on conflict do nothing;
+    end if;
+    perform weft.rights_append(8, e.subject_id);
+    snap := weft.purpose_snapshot(e.plugin, e.purpose);
+    perform weft.enqueue_purpose_erasure(e.subject_id, e.plugin, e.purpose, 'owner',
+      (select id from weft.person_rights where company_id=tenant and subject_id=e.subject_id and operation=8
+        order by ordinal desc limit 1), snap);
+    perform weft.rights_append(7, snap);
+    update weft.purpose_erasures set decided_by=viewer where company_id=tenant and id=p_id;
+    return true;
+  end if;
   if p_decision='erase' then
     if e.reason<>'merge_close' then return false; end if;
     -- Journal it like a declared No, so that a restore erases it again.
@@ -1723,14 +2039,29 @@ language sql stable set search_path='' as $$
 $$;
 revoke all on function weft.purpose_withdrawn(uuid) from public;
 
+-- A state bound to several people whose withdrawers are known: the others
+-- never read it as their withdrawal.
+create function weft.withdrawn_by_others(state uuid, person uuid) returns boolean
+language sql stable set search_path='' as $$
+  select exists(select from weft.consent_withdrawers w where w.company_id=weft.current_company_id()
+      and w.state_id=$1)
+    and not exists(select from weft.consent_withdrawers w where w.company_id=weft.current_company_id()
+      and w.state_id=$1 and w.subject_id=$2)
+$$;
+revoke all on function weft.withdrawn_by_others(uuid,uuid) from public;
+
 do $status$
 declare definition text; needle text := 'then case when bool_or((r.subject=c and r.proof=d.id) or exists(';
+  scope text := $old$where s.company_id=p.company_id and s.plugin=p.id and s.resource=e->>'state' and s.value->>(f->>'purpose')=k;$old$;
 begin
   select pg_get_functiondef(p.oid) into strict definition from pg_proc p
     where p.pronamespace='weft'::regnamespace and p.proname='consent_status';
   if strpos(definition, needle)=0 then raise exception 'Missing revoked branch in consent_status'; end if;
-  execute replace(definition, needle,
+  if strpos(definition, scope)=0 then raise exception 'Missing state scope in consent_status'; end if;
+  definition := replace(definition, needle,
     'then case when bool_or(weft.purpose_withdrawn(s.id) or (r.subject=c and r.proof=d.id) or exists(');
+  execute replace(definition, scope, replace(scope, 'k;', 'k
+      and not weft.withdrawn_by_others(s.id,c);'));
 end $status$;
 
 -- Held parts may be another person's data: a full erasure waits for the owner.
@@ -1767,6 +2098,7 @@ begin
       and c.id=i.record_id and not exists(select from weft.record_subjects s
         where s.company_id=tenant and s.kind=''plugin'' and s.record_id=c.id);
   delete from weft.purpose_erasures where company_id=tenant and subject_id=p_subject;
+  delete from weft.consent_withdrawers where company_id=tenant and subject_id=p_subject;
   update weft.contacts set erased_at=clock_timestamp(),name=');
 end $migration$;
 

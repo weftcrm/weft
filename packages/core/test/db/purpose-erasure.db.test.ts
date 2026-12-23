@@ -3,11 +3,12 @@
 // with the owner's written reason, or in review. Synthetic data only.
 import { createHash, randomUUID } from "node:crypto";
 import type pg from "pg";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import type { OpenedImportSession, PluginContextTarget } from "../../src/index.ts";
 import {
   answerConsent,
   BUSINESS_ROLE,
+  changePlugin,
   closeImportSession,
   createContact,
   createOwner,
@@ -214,7 +215,8 @@ function target(pluginId: string, subject: string): PluginContextTarget {
   };
 }
 
-// Consent proof and state of one person, linked to `subjects`.
+// Consent proof of one person, linked to `subjects`, and the state of that
+// person alone: a consent state names one person.
 async function evidence(pluginId: string, subject: string, key = "one", subjects = [subject]) {
   const context = target(pluginId, subject);
   const bearer = await issuePluginContext(business, context);
@@ -236,7 +238,7 @@ async function evidence(pluginId: string, subject: string, key = "one", subjects
         resource,
         recordKey,
         fields: { label: "Signed by a sample signer", value },
-        policy: { subjects },
+        policy: { subjects: resource === STATE ? [subject] : subjects },
       }),
     ).toMatchObject({ status: "saved" });
   return { context, bearer, state, key };
@@ -338,6 +340,25 @@ async function salesUser() {
 
 async function assign(contact: string, user: string) {
   await admin.query("update weft.contacts set assignee=$2 where id=$1", [contact, user]);
+}
+
+// The owner accepts a weaker declaration, then the change runs in the same
+// transaction.
+async function weaken(sql: string, params: unknown[]) {
+  await admin.query("begin");
+  try {
+    await admin.query(
+      `insert into weft.purpose_weaker_accepts(company_id,plugin_id,xact)
+       select company_id, plugin_id, pg_current_xact_id() from weft.plugins where id=$1`,
+      [params[0]],
+    );
+    const result = await admin.query(sql, params);
+    await admin.query("commit");
+    return result;
+  } catch (error) {
+    await admin.query("rollback");
+    throw error;
+  }
 }
 
 async function drain() {
@@ -477,6 +498,14 @@ beforeAll(async () => {
   await admin.query("select set_config('weft.company_id',$1,false)", [company]);
   await importHistory();
   await applyMutant(admin, process.env.WEFT_PURPOSE_MUTANT);
+});
+
+// Each test starts with no live plugin context: a person may hold only a few.
+beforeEach(async () => {
+  await admin.query(
+    "update weft.plugin_contexts set expires_at=clock_timestamp() where company_id=$1 and expires_at>clock_timestamp()",
+    [company],
+  );
 });
 
 afterAll(async () => {
@@ -722,6 +751,13 @@ it("refuses an erasure promise without a complete declaration and holds undeclar
       "update weft.plugins set manifest=jsonb_set(manifest,'{data,purposeErasure,records}',$2::jsonb) where id=$1",
       [promise, JSON.stringify(partial)],
     ),
+  ).rejects.toThrow(/erasure_review/);
+  // Not even with the owner's acceptance of a weaker declaration.
+  await expect(
+    weaken(
+      "update weft.plugins set manifest=jsonb_set(manifest,'{data,purposeErasure,records}',$2::jsonb) where id=$1",
+      [promise, JSON.stringify(partial)],
+    ),
   ).rejects.toThrow(/erasure/);
   const { card, plugin } = await install(archiveCard("com.example.partial", { records: partial }));
   await expect(
@@ -767,7 +803,7 @@ it("refuses an erasure promise without a complete declaration and holds undeclar
   const { card: proofCard, plugin: proofPlugin } = await install(
     archiveCard("com.example.keepsproof"),
   );
-  await admin.query(
+  await weaken(
     "update weft.plugins set manifest=jsonb_set(manifest,'{data,purposeErasure,records}',$2::jsonb) where id=$1",
     [
       proofPlugin,
@@ -1164,6 +1200,23 @@ it("erases each person's sheet part, finds a partner by link and holds parts nob
   );
   await withdraw(await evidence(card.id, second, "right"));
   await drain();
+  // The parts nobody owns wait once, on the first erasure; the second waits
+  // for that decision.
+  expect(
+    (
+      await admin.query(
+        `select e.subject_id, i.outcome, i.reason from weft.purpose_erasure_items i
+         join weft.purpose_erasures e on e.id=i.erasure_id where i.record_id=$1 order by e.created_at`,
+        [unknown],
+      )
+    ).rows,
+  ).toEqual([
+    { subject_id: first, outcome: "review", reason: "shared" },
+    { subject_id: second, outcome: "review", reason: "shared" },
+  ]);
+  expect(
+    (await admin.query("select from weft.purpose_holds where record_id=$1", [unknown])).rowCount,
+  ).toBe(2);
   expect((await sheetValues(partner))?.values).toEqual({
     leftPerson: holder,
     rightPerson: second,
@@ -1532,10 +1585,9 @@ it("replays an erasure with the recorded declaration and stays closed when it ca
   };
   await restore({ weight: 70, model: "R" });
   // The installed card now declares nothing: the replay uses the recorded one.
-  await admin.query(
-    "update weft.plugins set manifest=manifest #- '{data,purposeErasure}' where id=$1",
-    [plugin],
-  );
+  await weaken("update weft.plugins set manifest=manifest #- '{data,purposeErasure}' where id=$1", [
+    plugin,
+  ]);
   const declarations = copy.declarations;
   copy.declarations = [];
   await expect(
@@ -1919,4 +1971,929 @@ it("exports whether a refusal followed a proof and clears it on full erasure", {
     (await admin.query("select had_proof from weft.consent_refusals where subject=$1", [subject]))
       .rows,
   ).toEqual([{ had_proof: null }]);
+});
+
+// An owner ID that is neither in the person's tree nor a live subject of the
+// item cannot be told apart: that part waits for the owner, in lists, nested
+// paths, whole records and sheets alike.
+it("sends a part to review when its owner ID is unknown, unlinked, of another company, erased or no ID", {
+  timeout: 90000,
+}, async () => {
+  const records = COMPLETE.map((record) =>
+    record.resource === BODY
+      ? {
+          ...record,
+          parts: [
+            { path: "readings[].value", owner: "readings[].person" },
+            { path: "left.weight", owner: "left.person" },
+          ],
+        }
+      : record.resource === NOTES
+        ? { resource: NOTES, purpose: "archive", erase: "record" as const, owner: "person" }
+        : record,
+  );
+  const { card, plugin } = await install(archiveCard("com.example.unknown", { records }));
+  const site = await createSite(business, other, otherOwner, "Elsewhere sample");
+  const foreign = await createContact(business, other, otherOwner, {
+    kind: "person",
+    name: "Elsewhere sample",
+    siteId: site,
+  });
+  const gone = await person("Gone sample");
+  // A live person of the company, not linked to the item.
+  const unlinked = await person("Unlinked sample");
+  const owners = { missing: randomUUID(), foreign, gone, unlinked, text: "not-an-id" } as const;
+  for (const [key, stranger] of Object.entries(owners)) {
+    const subject = await person(`Unknown ${key}`);
+    const list = await data(
+      plugin,
+      subject,
+      "list",
+      {
+        readings: [
+          { person: subject, value: 1 },
+          { person: stranger, value: 2 },
+        ],
+        model: "L",
+      },
+      { subjects: [subject] },
+    );
+    const nested = await data(
+      plugin,
+      subject,
+      "nested",
+      { left: { person: stranger, weight: 3 }, model: "N" },
+      { subjects: [subject] },
+    );
+    const whole = await data(
+      plugin,
+      subject,
+      "whole",
+      { person: stranger, text: "kept" },
+      { resource: NOTES, subjects: [subject] },
+    );
+    const paper = await sheet(plugin, subject, {
+      leftPerson: stranger,
+      leftWeight: 4,
+      rightPerson: subject,
+      rightWeight: 5,
+    });
+    if (key === "gone") {
+      // Once a subject of each item, then erased.
+      for (const record of [list, nested, whole]) await link(record, [gone]);
+      await link(paper, [gone]);
+      await admin.query("update weft.contacts set erased_at=clock_timestamp() where id=$1", [gone]);
+    }
+    await withdraw(await evidence(card.id, subject, key));
+    await drain();
+    expect(await erasure(subject, plugin)).toMatchObject({ status: "review" });
+    const outcome = await items(subject, plugin);
+    const reviewed = outcome.filter((item) => item.outcome === "review");
+    expect(reviewed.filter((item) => item.kind === "record")).toHaveLength(3);
+    expect(reviewed.filter((item) => item.kind === "sheet")).toHaveLength(1);
+    const heldValues = async (record: string) =>
+      (
+        await admin.query<{ value: unknown }>(
+          "select value from weft.purpose_holds where record_id=$1 order by path",
+          [record],
+        )
+      ).rows.map((row) => row.value);
+    if (key === "text") {
+      // No ID at all: the whole value waits, out of the item, for the owner.
+      expect(reviewed.every((item) => item.reason === "value")).toBe(true);
+      for (const record of [list, nested, whole]) expect(await value(record)).toEqual({});
+      expect(await heldValues(list)).toEqual([
+        {
+          readings: [
+            { person: subject, value: 1 },
+            { person: stranger, value: 2 },
+          ],
+          model: "L",
+        },
+      ]);
+      expect(await heldValues(whole)).toEqual([{ person: stranger, text: "kept" }]);
+      continue;
+    }
+    expect(reviewed.every((item) => item.reason === "shared")).toBe(true);
+    // The person's own part goes; the stranger's waits out of the record.
+    expect(await value(list)).toEqual({
+      readings: [{ person: subject }, { person: stranger }],
+      model: "L",
+    });
+    expect(await heldValues(list)).toEqual([2]);
+    expect(await value(nested)).toEqual({ left: { person: stranger }, model: "N" });
+    expect(await heldValues(nested)).toEqual([3]);
+    expect(await heldValues(whole)).toEqual([{ person: stranger, text: "kept" }]);
+    expect((await sheetValues(paper))?.values).toEqual({
+      leftPerson: stranger,
+      rightPerson: subject,
+    });
+    expect(await heldValues(paper)).toEqual([{ value: 4, decision: null }]);
+  }
+});
+
+// A state made before the one-person rule, bound to two people.
+async function legacyState(proof: Awaited<ReturnType<typeof evidence>>, others: string[]) {
+  const state = (
+    await admin.query<{ id: string }>(
+      `select r.id from weft.plugin_company_records r join weft.plugins p on p.id=r.plugin
+       where p.plugin_id=$1 and r.resource=$2 and r.record_key=$3`,
+      [proof.context.pluginId, STATE, `decision-${proof.key}`],
+    )
+  ).rows[0]!.id;
+  await admin.query("alter table weft.record_subjects disable trigger consent_state_one_subject");
+  try {
+    await link(state, others);
+  } finally {
+    await admin.query("alter table weft.record_subjects enable trigger consent_state_one_subject");
+  }
+  return state;
+}
+
+async function journal(subject: string, operation: number) {
+  return (
+    await admin.query(
+      "select from weft.person_rights where company_id=$1 and subject_id=$2 and operation=$3",
+      [company, subject, operation],
+    )
+  ).rowCount;
+}
+
+it("erases only the person whose withdrawal was recorded on a state bound to two people", {
+  timeout: 60000,
+}, async () => {
+  const { card, plugin } = await install(archiveCard("com.example.withdrawer"));
+  const first = await person("Withdrawer sample");
+  const second = await person("Withdrawer partner");
+  const mine = await data(plugin, first, "b1", { weight: 80, model: "R" });
+  const theirs = await data(plugin, second, "b1", { weight: 60, model: "R" });
+  const proof = await evidence(card.id, first);
+  const state = await legacyState(proof, [second]);
+  const before = await status(second, plugin);
+  // The plugin writes the withdrawal for the first person.
+  await withdraw(proof);
+  await drain();
+  expect(await value(mine)).toEqual({ model: "R" });
+  expect(await erasure(first, plugin)).toMatchObject({ status: "done" });
+  expect(await status(first, plugin)).toBe("revoked");
+  expect(await journal(first, 8)).toBe(1);
+  // The second person's data, consent and history stay as they were.
+  expect(await value(theirs)).toEqual({ weight: 60, model: "R" });
+  expect(await erasure(second, plugin)).toBeUndefined();
+  expect(await status(second, plugin)).toBe(before);
+  expect(await journal(second, 8)).toBe(0);
+  expect(
+    (
+      await admin.query("select subject_id from weft.consent_withdrawers where state_id=$1", [
+        state,
+      ])
+    ).rows,
+  ).toEqual([{ subject_id: first }]);
+});
+
+it("erases nobody by guess when the withdrawer is unknown and stops use until the owner decides", {
+  timeout: 60000,
+}, async () => {
+  const { card, plugin } = await install(archiveCard("com.example.unknownwithdrawer"));
+  const first = await person("Unnamed sample");
+  const second = await person("Unnamed partner");
+  const mine = await data(plugin, first, "b1", { weight: 80, model: "R" });
+  const theirs = await data(plugin, second, "b1", { weight: 60, model: "R" });
+  const proof = await evidence(card.id, first);
+  const partner = await evidence(card.id, second, "partner");
+  const state = await legacyState(proof, [second]);
+  // A change of the state that names no person.
+  await admin.query(
+    `update weft.plugin_company_records set value=value||'{"withdrawn":true}'::jsonb,version=version+1
+     where id=$1`,
+    [state],
+  );
+  await drain();
+  for (const subject of [first, second])
+    expect(await erasure(subject, plugin)).toMatchObject({
+      status: "review",
+      reason: "withdrawer_unknown",
+    });
+  expect(await value(mine)).toEqual({ weight: 80, model: "R" });
+  expect(await value(theirs)).toEqual({ weight: 60, model: "R" });
+  // Use of the data for the purpose stops for both.
+  for (const who of [proof, partner])
+    expect(
+      await readPluginRecord(business, who.context, who.bearer, BODY, "b1", ["value"]),
+    ).toMatchObject({ status: "denied" });
+  const decide = async (subject: string, decision: "erase" | "keep", note: string | null) =>
+    decidePurposeErasure(
+      business,
+      company,
+      owner,
+      (await erasure(subject, plugin))!.id,
+      decision,
+      note,
+    );
+  expect(await decide(first, "erase", null)).toBe(true);
+  // The journal names who withdrew, so that a restore erases only that person.
+  expect(await journal(first, 8)).toBe(1);
+  expect(await journal(second, 8)).toBe(0);
+  await drain();
+  expect(await value(mine)).toEqual({ model: "R" });
+  expect(await erasure(first, plugin)).toMatchObject({ status: "done" });
+  expect(await status(first, plugin)).toBe("revoked");
+  expect(await decide(second, "keep", " ")).toBe(false);
+  expect(await decide(second, "keep", "The partner did not withdraw")).toBe(true);
+  expect(await value(theirs)).toEqual({ weight: 60, model: "R" });
+  expect(await status(second, plugin)).not.toBe("revoked");
+  expect(
+    await readPluginRecord(business, partner.context, partner.bearer, BODY, "b1", ["value"]),
+  ).toMatchObject({
+    status: "ok",
+  });
+});
+
+it("binds a new consent state to exactly one person", { timeout: 60000 }, async () => {
+  const { card } = await install(archiveCard("com.example.onestate"));
+  const first = await person("One state sample");
+  const second = await person("One state partner");
+  const context = target(card.id, first);
+  const bearer = await issuePluginContext(business, context);
+  if (!bearer) throw Error("missing context");
+  const state = { use: "archive", ref: "document-x", withdrawn: false, when: null, note: "" };
+  expect(
+    await writePluginRecord(business, context, bearer, {
+      op: "create",
+      resource: STATE,
+      recordKey: "decision-two",
+      fields: { label: "Two", value: state },
+      policy: { subjects: [first, second] },
+    }),
+  ).toMatchObject({ status: "denied" });
+  expect(
+    await writePluginRecord(business, context, bearer, {
+      op: "create",
+      resource: STATE,
+      recordKey: "decision-one",
+      fields: { label: "One", value: state },
+      policy: { subjects: [first] },
+    }),
+  ).toMatchObject({ status: "saved" });
+  expect(
+    await writePluginRecord(business, context, bearer, {
+      op: "link",
+      resource: STATE,
+      recordKey: "decision-one",
+      expectedVersion: 1,
+      fields: { subject: second },
+    }),
+  ).toMatchObject({ status: "denied" });
+  const id = (
+    await admin.query<{ id: string }>(
+      `select r.id from weft.plugin_company_records r join weft.plugins p on p.id=r.plugin
+       where p.plugin_id=$1 and r.resource=$2 and r.record_key='decision-one'`,
+      [card.id, STATE],
+    )
+  ).rows[0]!.id;
+  await expect(link(id, [second])).rejects.toThrow(/one person/);
+  expect(
+    (await admin.query("select subject_id from weft.record_subjects where record_id=$1", [id]))
+      .rows,
+  ).toEqual([{ subject_id: first }]);
+  // A proof may still name several people.
+  expect(
+    await writePluginRecord(business, context, bearer, {
+      op: "create",
+      resource: PROOF,
+      recordKey: "document-two",
+      fields: { label: "Two", value: "signed sheet" },
+      policy: { subjects: [first, second] },
+    }),
+  ).toMatchObject({ status: "saved" });
+});
+
+// Two erasures on one record: the second waits for the first's held part,
+// never holds the record twice, and each one clears its person's values from
+// history. A read after the review never returns a held part.
+it("lets a second erasure of one record wait for the first and redacts history for each", {
+  timeout: 60000,
+}, async () => {
+  const { card, plugin } = await install(archiveCard("com.example.twice"));
+  const first = await person("Twice first");
+  const second = await person("Twice second");
+  const holder = await person("Twice holder");
+  const owned = await evidence(card.id, holder, "holder");
+  expect(
+    await writePluginRecord(business, owned.context, owned.bearer, {
+      op: "create",
+      resource: BODY,
+      recordKey: "bed",
+      fields: { label: "Bed", value: { model: "Duo" } },
+    }),
+  ).toMatchObject({ status: "saved" });
+  const bed = (
+    await admin.query<{ id: string }>(
+      "select id from weft.plugin_data where plugin=$1 and record_key='bed'",
+      [plugin],
+    )
+  ).rows[0]!.id;
+  await link(bed, [first, second]);
+  expect(
+    await writePluginRecord(business, owned.context, owned.bearer, {
+      op: "update",
+      resource: BODY,
+      recordKey: "bed",
+      expectedVersion: 1,
+      fields: {
+        value: {
+          readings: [
+            { person: first, value: 81 },
+            { person: second, value: 61 },
+          ],
+          weight: 142,
+          model: "Duo",
+        },
+      },
+    }),
+  ).toMatchObject({ status: "saved" });
+  expect(
+    await writePluginRecord(business, owned.context, owned.bearer, {
+      op: "update",
+      resource: BODY,
+      recordKey: "bed",
+      expectedVersion: 2,
+      fields: {
+        value: {
+          readings: [
+            { person: first, value: 80 },
+            { person: second, value: 60 },
+          ],
+          weight: 140,
+          model: "Duo",
+        },
+      },
+    }),
+  ).toMatchObject({ status: "saved" });
+  const history = async () =>
+    JSON.stringify(
+      (
+        await admin.query(
+          `select ac.body from weft.audit_content ac
+           join weft.audit_facts f on f.company_id=ac.company_id and f.id=ac.fact_id
+           where f.action_id like 'core.plugin.record.%' and ac.body->>'record_key'='bed'
+             and ac.body->>'installation'=$1`,
+          [plugin],
+        )
+      ).rows,
+    );
+  const holds = async () =>
+    (
+      await admin.query<{ path: string[]; value: unknown }>(
+        "select path, value from weft.purpose_holds where record_id=$1 order by item_id",
+        [bed],
+      )
+    ).rows;
+  expect(await history()).toMatch(/81/);
+  await withdraw(await evidence(card.id, first, "first"));
+  await drain();
+  expect(await value(bed)).toEqual({
+    readings: [{ person: first }, { person: second, value: 60 }],
+    model: "Duo",
+  });
+  expect(await history()).not.toMatch(/"value": ?8[01]\b/);
+  expect(await history()).toMatch(/"value": ?61\b/);
+  // A read after the review returns the record without the held part.
+  const read = await readPluginRecord(business, owned.context, owned.bearer, BODY, "bed", [
+    "value",
+  ]);
+  expect(read).toMatchObject({ status: "ok" });
+  expect(JSON.stringify(read)).not.toMatch(/140|"value": ?80\b/);
+  // The second erasure waits for the first's held part and holds nothing.
+  await withdraw(await evidence(card.id, second, "second"));
+  await drain();
+  expect(await holds()).toEqual([{ path: ["weight"], value: 140 }]);
+  const waiting = (await items(second, plugin)).find(
+    (item) => item.kind === "record" && item.outcome === "review",
+  );
+  if (!waiting) throw Error("missing waiting item");
+  expect(waiting.reason).toBe("shared");
+  expect(await erasure(second, plugin)).toMatchObject({ status: "review" });
+  // Its owner's decision waits for the first one.
+  expect(await decidePurposeItem(business, company, owner, waiting.id, "erase", null)).toBe(false);
+  const held = (await items(first, plugin)).find(
+    (item) => item.kind === "record" && item.outcome === "review",
+  );
+  if (!held) throw Error("missing held item");
+  expect(
+    await decidePurposeItem(business, company, owner, held.id, "keep", "Both still use the bed"),
+  ).toBe(true);
+  expect(await value(bed)).toMatchObject({ weight: 140 });
+  // Now the second runs again on the record as it is: its reading goes, and
+  // the weight that cannot be told apart waits once more, for this person.
+  expect(await decidePurposeItem(business, company, owner, waiting.id, "erase", null)).toBe(true);
+  expect(await value(bed)).toEqual({
+    readings: [{ person: first }, { person: second }],
+    model: "Duo",
+  });
+  expect(await holds()).toEqual([{ path: ["weight"], value: 140 }]);
+  expect(await erasure(second, plugin)).toMatchObject({ status: "review" });
+  expect(await decidePurposeItem(business, company, owner, waiting.id, "erase", null)).toBe(true);
+  expect(await holds()).toEqual([]);
+  expect(await value(bed)).toEqual({
+    readings: [{ person: first }, { person: second }],
+    model: "Duo",
+  });
+  expect(await history()).not.toMatch(/"value": ?6[01]\b|"value": ?8[01]\b/);
+  expect(await history()).toMatch(/Duo/);
+  expect(await erasure(second, plugin)).toMatchObject({ status: "done" });
+  expect(await erasure(first, plugin)).toMatchObject({ status: "done" });
+});
+
+// A whole record held by one erasure is never held again, empty, by another:
+// putting that empty copy back would wipe the record.
+it("never holds a whole record twice, so keeping it brings the value back", {
+  timeout: 60000,
+}, async () => {
+  const records = COMPLETE.map((record) =>
+    record.resource === NOTES
+      ? { resource: NOTES, purpose: "archive", erase: "record" as const, owner: "person" }
+      : record,
+  );
+  const { card, plugin } = await install(archiveCard("com.example.wholetwice", { records }));
+  const first = await person("Whole twice first");
+  const second = await person("Whole twice second");
+  const holder = await person("Whole twice holder");
+  const note = await data(
+    plugin,
+    holder,
+    "n1",
+    { text: "nobody named" },
+    { resource: NOTES, subjects: [first, second] },
+  );
+  await withdraw(await evidence(card.id, first, "first"));
+  await drain();
+  await withdraw(await evidence(card.id, second, "second"));
+  await drain();
+  const holds = async () =>
+    (
+      await admin.query<{ path: string[]; value: unknown }>(
+        "select path, value from weft.purpose_holds where record_id=$1",
+        [note],
+      )
+    ).rows;
+  expect(await holds()).toEqual([{ path: [], value: { text: "nobody named" } }]);
+  const pending = async (subject: string) => {
+    const item = (await items(subject, plugin)).find(
+      (row) => row.kind === "record" && row.outcome === "review",
+    );
+    if (!item) throw Error("missing review item");
+    return item.id;
+  };
+  const waiting = await pending(second);
+  expect(
+    await decidePurposeItem(business, company, owner, await pending(first), "keep", "Still used"),
+  ).toBe(true);
+  expect(await value(note)).toEqual({ text: "nobody named" });
+  expect(await decidePurposeItem(business, company, owner, waiting, "keep", "Still used")).toBe(
+    true,
+  );
+  expect(await value(note)).toEqual({ text: "nobody named" });
+  expect(await holds()).toEqual([]);
+  expect(await erasure(second, plugin)).toMatchObject({ status: "done" });
+  // The same for a consent proof both people signed.
+  const third = await person("Whole twice third");
+  const fourth = await person("Whole twice fourth");
+  const signed = await evidence(card.id, third, "signed", [third, fourth]);
+  const proof = (
+    await admin.query<{ id: string; value: unknown }>(
+      `select r.id, r.value from weft.plugin_company_records r
+       where r.plugin=$1 and r.resource=$2 and r.record_key='document-signed'`,
+      [plugin, PROOF],
+    )
+  ).rows[0]!;
+  await withdraw(signed);
+  await drain();
+  await withdraw(await evidence(card.id, fourth, "fourth"));
+  await drain();
+  const proofHolds = async () =>
+    (await admin.query("select path, value from weft.purpose_holds where record_id=$1", [proof.id]))
+      .rows;
+  expect(await proofHolds()).toEqual([{ path: [], value: proof.value }]);
+  const proofItem = async (subject: string) => {
+    const found = (
+      await admin.query<{ id: string }>(
+        `select i.id from weft.purpose_erasure_items i join weft.purpose_erasures e on e.id=i.erasure_id
+         where e.subject_id=$1 and i.record_id=$2 and i.outcome='review'`,
+        [subject, proof.id],
+      )
+    ).rows[0];
+    if (!found) throw Error("missing proof item");
+    return found.id;
+  };
+  const later = await proofItem(fourth);
+  expect(
+    await decidePurposeItem(business, company, owner, await proofItem(third), "keep", "Signed"),
+  ).toBe(true);
+  expect(await decidePurposeItem(business, company, owner, later, "keep", "Signed")).toBe(true);
+  expect(
+    (await admin.query("select value from weft.plugin_company_records where id=$1", [proof.id]))
+      .rows,
+  ).toEqual([{ value: proof.value }]);
+});
+
+// A file erasure that fails, here for lack of space, sends that item alone
+// to review with nothing lost; the owner's erase tries it again.
+it("sends a file erasure that runs out of space to review and erases it on the owner's word", {
+  timeout: 60000,
+}, async () => {
+  const { card, plugin } = await install(archiveCard("com.example.nospace"));
+  const subject = await person("No space sample");
+  const digest = createHash("sha256").update("full-disk.pdf").digest();
+  const scan = (
+    await admin.query<{ id: string }>(
+      `insert into weft.files(company_id,contact_id,sha256,byte_size,media_type,display_name,added_by)
+       values ($1,$2,$3,10,'application/pdf','full-disk.pdf',$4) returning id`,
+      [company, subject, digest, owner.id],
+    )
+  ).rows[0]!.id;
+  const body = await data(plugin, subject, "scan", { scan, weight: 80, model: "R" });
+  const plain = await data(plugin, subject, "other", { weight: 70, model: "S" });
+  await admin.query(`create function pg_temp.no_space() returns trigger language plpgsql as $$
+    begin raise exception 'could not extend file' using errcode='53100'; end $$`);
+  await admin.query(
+    `create trigger purpose_no_space before delete on weft.files for each row
+     when (old.id = '${scan}'::uuid) execute function pg_temp.no_space()`,
+  );
+  try {
+    await withdraw(await evidence(card.id, subject));
+    await drain();
+  } finally {
+    await admin.query("drop trigger purpose_no_space on weft.files");
+  }
+  // The record waits whole, out of use, and the file is still there.
+  expect(await value(body)).toEqual({});
+  expect(
+    (await admin.query("select path, value from weft.purpose_holds where record_id=$1", [body]))
+      .rows,
+  ).toEqual([{ path: [], value: { scan, weight: 80, model: "R" } }]);
+  expect((await admin.query("select from weft.files where id=$1", [scan])).rowCount).toBe(1);
+  expect(await value(plain)).toEqual({ model: "S" });
+  const failed = (await items(subject, plugin)).find((item) => item.outcome === "review");
+  expect(failed).toMatchObject({ kind: "record", reason: "failed" });
+  expect(await erasure(subject, plugin)).toMatchObject({ status: "review" });
+  expect(await decidePurposeItem(business, company, owner, failed!.id, "erase", null)).toBe(true);
+  expect(await value(body)).toEqual({ model: "R" });
+  expect((await admin.query("select from weft.files where id=$1", [scan])).rowCount).toBe(0);
+  expect(
+    (await admin.query("select from weft.file_byte_drops where sha256=$1", [digest])).rowCount,
+  ).toBe(1);
+  expect(await erasure(subject, plugin)).toMatchObject({ status: "done" });
+});
+
+// An older copy of one plugin's data, to open after the rights replica.
+async function oldCopy(plugin: string) {
+  const ordinal = (
+    await admin.query<{ n: number }>(
+      "select coalesce(max(ordinal),0)::int as n from weft.person_rights where company_id=$1",
+      [company],
+    )
+  ).rows[0]!.n;
+  const records = (
+    await admin.query(
+      "select id,resource,record_key,label,value,version from weft.plugin_company_records where plugin=$1",
+      [plugin],
+    )
+  ).rows;
+  const ids = records.map((row) => row.id);
+  const links = (
+    await admin.query(
+      `select kind,record_id,subject_id,origin,label,restricted from weft.record_subjects
+       where record_id=any($1::uuid[])`,
+      [ids],
+    )
+  ).rows;
+  const rows = (
+    await admin.query<{ id: string; value: unknown }>(
+      "select id,value from weft.plugin_data where plugin=$1",
+      [plugin],
+    )
+  ).rows;
+  return async () => {
+    await admin.query("delete from weft.purpose_erasures where plugin=$1", [plugin]);
+    await admin.query("delete from weft.person_rights where company_id=$1 and ordinal>$2", [
+      company,
+      ordinal,
+    ]);
+    await admin.query(
+      `delete from weft.purpose_declarations d where company_id=$1
+       and not exists(select from weft.purpose_erasures e where e.declaration_id=d.id)`,
+      [company],
+    );
+    await admin.query("delete from weft.consent_withdrawers where state_id=any($1::uuid[])", [ids]);
+    await admin.query("delete from weft.record_subjects where record_id=any($1::uuid[])", [ids]);
+    await admin.query("delete from weft.plugin_company_records where plugin=$1", [plugin]);
+    for (const row of records)
+      await admin.query(
+        `insert into weft.plugin_company_records(company_id,id,plugin,resource,record_key,label,value,version)
+         values ($1,$2,$3,$4,$5,$6,$7::jsonb,$8)`,
+        [
+          company,
+          row.id,
+          plugin,
+          row.resource,
+          row.record_key,
+          row.label,
+          JSON.stringify(row.value),
+          row.version,
+        ],
+      );
+    await admin.query("alter table weft.record_subjects disable trigger consent_state_one_subject");
+    try {
+      for (const row of links)
+        await admin.query(
+          `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+           values ($1,$2,$3,$4,$5,$6,$7)`,
+          [company, row.kind, row.record_id, row.subject_id, row.origin, row.label, row.restricted],
+        );
+    } finally {
+      await admin.query(
+        "alter table weft.record_subjects enable trigger consent_state_one_subject",
+      );
+    }
+    for (const row of rows)
+      await admin.query("update weft.plugin_data set value=$2::jsonb where id=$1", [
+        row.id,
+        JSON.stringify(row.value),
+      ]);
+  };
+}
+
+async function rightsReplica() {
+  const migrator = db.pool(MIGRATOR_ROLE);
+  type Copy = {
+    entries: Parameters<RightsReplica["replicate"]>[1];
+    head: number;
+    declarations: readonly PurposeDeclaration[];
+  };
+  const copy: Copy = { entries: [], head: 0, declarations: [] };
+  const replica: RightsReplica = {
+    async replicate(_, entries, declarations) {
+      copy.entries = entries;
+      copy.head = entries.length;
+      copy.declarations = declarations;
+    },
+    async verifiedSnapshot() {
+      return copy;
+    },
+  };
+  await replicateRights(migrator, company, replica);
+  return () => replayRights(migrator, company, replica, coreStores, new Map());
+}
+
+const WEAKER = COMPLETE.map((record) =>
+  record.resource === BODY
+    ? { resource: BODY, purpose: "archive", erase: "none" as const }
+    : record,
+);
+
+it("replays with the recorded declaration whatever changed between the copy and the restore", {
+  timeout: 120000,
+}, async () => {
+  const update = (plugin: string) =>
+    weaken(
+      "update weft.plugins set manifest=jsonb_set(manifest,'{data,purposeErasure,records}',$2::jsonb) where id=$1",
+      [plugin, JSON.stringify(WEAKER)],
+    );
+  // Withdrawal, erasure, rights copy, then an update, or an uninstall, that
+  // erases less; the older copy opens after it.
+  for (const change of ["update", "uninstall"] as const) {
+    const { card, plugin } = await install(archiveCard(`com.example.order.${change}`));
+    const subject = await person(`Order ${change}`);
+    const body = await data(plugin, subject, "b1", { weight: 70, model: "R" });
+    const proof = await evidence(card.id, subject);
+    const restore = await oldCopy(plugin);
+    await withdraw(proof);
+    await drain();
+    const recorded = (await erasure(subject, plugin))?.declaration_id;
+    const replay = await rightsReplica();
+    if (change === "update") await update(plugin);
+    else
+      expect(await changePlugin(business, company, owner, "uninstall", card.id)).toEqual({
+        answer: "uninstalled",
+      });
+    await restore();
+    expect(await value(body)).toEqual({ weight: 70, model: "R" });
+    await replay();
+    await drain();
+    expect(await value(body)).toEqual({ model: "R" });
+    expect(await erasure(subject, plugin)).toMatchObject({
+      status: "done",
+      declaration_id: recorded,
+    });
+  }
+  // Withdrawal, rights copy while the erasure still waits, then an update:
+  // the waiting erasure keeps the declaration of its withdrawal.
+  {
+    const { card, plugin } = await install(archiveCard("com.example.order.queued"));
+    const subject = await person("Order queued");
+    const body = await data(plugin, subject, "b1", { weight: 70, model: "R" });
+    const proof = await evidence(card.id, subject);
+    const restore = await oldCopy(plugin);
+    await withdraw(proof);
+    const recorded = (await erasure(subject, plugin))?.declaration_id;
+    const replay = await rightsReplica();
+    await update(plugin);
+    await restore();
+    await replay();
+    await drain();
+    expect(await value(body)).toEqual({ model: "R" });
+    expect(await erasure(subject, plugin)).toMatchObject({
+      status: "done",
+      declaration_id: recorded,
+    });
+  }
+  // A state bound to two people: the replay erases only the person whose
+  // withdrawal the journal names.
+  {
+    const { card, plugin } = await install(archiveCard("com.example.order.named"));
+    const first = await person("Order named");
+    const second = await person("Order partner");
+    const mine = await data(plugin, first, "b1", { weight: 70, model: "R" });
+    const theirs = await data(plugin, second, "b1", { weight: 60, model: "R" });
+    const proof = await evidence(card.id, first);
+    const state = await legacyState(proof, [second]);
+    const restore = await oldCopy(plugin);
+    await withdraw(proof);
+    await drain();
+    const replay = await rightsReplica();
+    await restore();
+    expect(await value(mine)).toEqual({ weight: 70, model: "R" });
+    await replay();
+    await drain();
+    expect(await value(mine)).toEqual({ model: "R" });
+    expect(await value(theirs)).toEqual({ weight: 60, model: "R" });
+    expect(await erasure(second, plugin)).toBeUndefined();
+    expect(
+      (
+        await admin.query("select subject_id from weft.consent_withdrawers where state_id=$1", [
+          state,
+        ])
+      ).rows,
+    ).toEqual([{ subject_id: first }]);
+  }
+  // Without a named person the replay erases nobody: both wait for the owner.
+  // The owner's erase names the person, and a later replay erases that
+  // person again.
+  {
+    const { card, plugin } = await install(archiveCard("com.example.order.unnamed"));
+    const first = await person("Order unnamed");
+    const second = await person("Order unnamed partner");
+    const mine = await data(plugin, first, "b1", { weight: 70, model: "R" });
+    const theirs = await data(plugin, second, "b1", { weight: 60, model: "R" });
+    const proof = await evidence(card.id, first);
+    const state = await legacyState(proof, [second]);
+    const restore = await oldCopy(plugin);
+    await admin.query(
+      `update weft.plugin_company_records set value=value||'{"withdrawn":true}'::jsonb,version=version+1
+       where id=$1`,
+      [state],
+    );
+    await drain();
+    const replay = await rightsReplica();
+    await restore();
+    await replay();
+    await drain();
+    expect(await value(mine)).toEqual({ weight: 70, model: "R" });
+    for (const subject of [first, second])
+      expect(await erasure(subject, plugin)).toMatchObject({
+        status: "review",
+        reason: "withdrawer_unknown",
+      });
+    const decided = await oldCopy(plugin);
+    expect(
+      await decidePurposeErasure(
+        business,
+        company,
+        owner,
+        (await erasure(first, plugin))!.id,
+        "erase",
+        null,
+      ),
+    ).toBe(true);
+    await drain();
+    expect(await value(mine)).toEqual({ model: "R" });
+    const again = await rightsReplica();
+    await decided();
+    await admin.query("update weft.plugin_data set value=$2::jsonb where id=$1", [
+      mine,
+      JSON.stringify({ weight: 70, model: "R" }),
+    ]);
+    await again();
+    await drain();
+    expect(await value(mine)).toEqual({ model: "R" });
+    expect(await value(theirs)).toEqual({ weight: 60, model: "R" });
+    expect(await erasure(first, plugin)).toMatchObject({ status: "done" });
+  }
+});
+
+// Any write of the stored card, even straight in SQL, that erases less waits
+// for the owner; one that erases more goes through.
+it("refuses every change of the stored card that erases less without the owner", {
+  timeout: 60000,
+}, async () => {
+  const { plugin } = await install(archiveCard("com.example.weaker"));
+  const set = (records: unknown) =>
+    admin.query(
+      "update weft.plugins set manifest=jsonb_set(manifest,'{data,purposeErasure,records}',$2::jsonb) where id=$1",
+      [plugin, JSON.stringify(records)],
+    );
+  const change = (
+    resource: string,
+    edit: (record: ErasureRecord) => Record<string, unknown>,
+  ): Record<string, unknown>[] =>
+    COMPLETE.map((record) => (record.resource === resource ? edit(record) : record));
+  const body = COMPLETE.find((record) => record.resource === BODY)!;
+  const weaker = {
+    gone: COMPLETE.filter((record) => record.resource !== PROOF),
+    recordToParts: change(PROOF, (record) => ({
+      ...record,
+      erase: "parts",
+      parts: [{ path: "x" }],
+    })),
+    partsToNone: change(BODY, (record) => ({
+      resource: record.resource,
+      purpose: "archive",
+      erase: "none",
+    })),
+    partGone: change(BODY, (record) => ({ ...record, parts: body.parts?.slice(1) })),
+    partOwner: change(BODY, (record) => ({
+      ...record,
+      parts: body.parts?.map((part) =>
+        part.path === "weight" ? { ...part, owner: "readings[].person" } : part,
+      ),
+    })),
+    recordOwner: change(PROOF, (record) => ({ ...record, owner: "person" })),
+    otherPurpose: change(PROOF, (record) => ({ ...record, purpose: "marketing" })),
+  };
+  for (const [name, records] of Object.entries(weaker))
+    await expect(set(records), name).rejects.toThrow(/erasure_review/);
+  await expect(
+    admin.query(
+      "update weft.plugins set manifest=manifest #- '{data,purposeErasure}' where id=$1",
+      [plugin],
+    ),
+  ).rejects.toThrow(/erasure_review/);
+  // Erasing more needs nobody.
+  const notes = change(NOTES, (record) => ({ ...record, erase: "record" }));
+  await set(notes);
+  await set(
+    notes.map((record) =>
+      record.resource === BODY
+        ? { ...record, parts: [...(body.parts ?? []), { path: "extra" }] }
+        : record,
+    ),
+  );
+});
+
+// A record of nobody, with no contact and no subject, is found when its value
+// names the person; only a part that the person's ID owns is erased.
+it("finds a record of nobody that names the person and erases only the parts it owns", {
+  timeout: 60000,
+}, async () => {
+  const { card, plugin } = await install(archiveCard("com.example.orphan"));
+  const subject = await person("Orphan sample");
+  const stranger = await person("Orphan stranger");
+  const orphan = async (key: string, value: unknown) =>
+    (
+      await admin.query<{ id: string }>(
+        `insert into weft.plugin_data(company_id,plugin,resource,record_key,label,value)
+         values ($1,$2,$3,$4,'Sample',$5::jsonb) returning id`,
+        [company, plugin, BODY, key, JSON.stringify(value)],
+      )
+    ).rows[0]!.id;
+  const named = await orphan("named", {
+    readings: [
+      { person: subject, value: 1 },
+      { person: stranger, value: 2 },
+    ],
+    weight: 5,
+    model: "G",
+  });
+  const elsewhere = await orphan("elsewhere", {
+    readings: [{ person: stranger, value: 3 }],
+    weight: 6,
+  });
+  await withdraw(await evidence(card.id, subject));
+  await drain();
+  expect(await value(named)).toEqual({
+    readings: [{ person: subject }, { person: stranger }],
+    model: "G",
+  });
+  expect(
+    (
+      await admin.query("select value from weft.purpose_holds where record_id=$1 order by path", [
+        named,
+      ])
+    ).rows.map((row) => row.value),
+  ).toEqual([2, 5]);
+  expect(await value(elsewhere)).toEqual({ readings: [{ person: stranger, value: 3 }], weight: 6 });
+  expect(await items(subject, plugin)).toContainEqual(
+    expect.objectContaining({ kind: "record", outcome: "review", reason: "shared" }),
+  );
 });

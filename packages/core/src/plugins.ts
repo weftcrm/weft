@@ -32,7 +32,7 @@ import {
   verifyStoredManifestBinding,
   verifyStoredPrivateApproval,
 } from "./plugin-integrity/private.ts";
-import { additiveUpgrade, erasureUpgrade, supportsEngine } from "./plugin-integrity/upgrade.ts";
+import { additiveUpgrade, supportsEngine } from "./plugin-integrity/upgrade.ts";
 import {
   ArtefactMismatch,
   verifyStoredArtefact,
@@ -149,6 +149,8 @@ async function transition(work: () => Promise<{ rows: { answer: PluginAnswer }[]
     return { answer };
   } catch (error) {
     if (code(error) === "42501") return { answer: "denied" as const };
+    // The database refuses a card that erases less without the owner's acceptance.
+    if (code(error) === "WPE01") return { answer: "erasure_review" as const };
     if (code(error) === "WEFT_CONTENT") {
       const message = error instanceof Error ? error.message : "";
       return {
@@ -168,6 +170,7 @@ export async function installPlugin(
   companyId: string,
   actor: PersonActor,
   json: string,
+  options: { readonly acceptWeakerErasure?: boolean } = {},
 ): Promise<PluginInstallResult> {
   const checked = checkManifestJson(json);
   if (!checked.ok) return { answer: "manifest", refusal: checked };
@@ -175,6 +178,8 @@ export async function installPlugin(
   const official = officialPlugin(id, publisher);
   return transition(() =>
     asViewer(business, companyId, actor, async (client) => {
+      const refused = await acceptWeakerErasure(client, id, options);
+      if (refused) return refused;
       const candidate = official && (await integrityCandidate(client, id));
       if (official && candidate?.allowed) {
         if (await officialTaxPackShipsCode(official.folder)) return answer("content_refused");
@@ -342,15 +347,8 @@ export async function installPrivatePlugin(
         current.version !== verified.manifest.version;
       if (current && !additiveUpgrade(current.verified_manifest, verified.manifest))
         return answer("migration_invalid");
-      if (current) {
-        const refused = await weakerErasure(
-          client,
-          current.verified_manifest,
-          verified.manifest,
-          options,
-        );
-        if (refused) return refused;
-      }
+      const refused = await acceptWeakerErasure(client, verified.manifest.id, options);
+      if (refused) return refused;
       let enable = true;
       if (verified.codeBytes !== undefined && verified.codeDigest !== null) {
         if (!store) return answer(integrityUnavailable("private_artefact_store").answer);
@@ -411,20 +409,20 @@ export async function installPrivatePlugin(
   );
 }
 
-// An update, or a return to the previous package, that erases less for a
-// purpose needs the owner's acceptance at that moment.
-async function weakerErasure(
+// A card that erases less for a purpose is refused by the database, on every
+// path that replaces a manifest, unless the owner accepted it in the same
+// transaction. The acceptance is recorded only for the owner.
+async function acceptWeakerErasure(
   client: pg.PoolClient,
-  installed: PluginManifest,
-  next: PluginManifest,
-  options: PrivatePluginOptions,
+  pluginId: string,
+  options: { readonly acceptWeakerErasure?: boolean },
 ) {
-  if (erasureUpgrade(installed, next) !== "weaker") return null;
-  if (options.acceptWeakerErasure !== true) return answer("erasure_review");
-  const owner = await client.query<{ owner: boolean }>(
-    "select weft.require_erasure_owner() as owner",
+  if (options.acceptWeakerErasure !== true) return null;
+  const accepted = await client.query<{ accepted: boolean }>(
+    "select weft.accept_weaker_erasure($1) as accepted",
+    [pluginId],
   );
-  return owner.rows[0]?.owner === true ? null : answer("denied");
+  return accepted.rows[0]?.accepted === true ? null : answer("denied");
 }
 
 export async function restorePlugin(
@@ -477,20 +475,8 @@ export async function restorePlugin(
         ).ok
       )
         return answer("private_approval_invalid");
-      const installed = (
-        await client.query<StoredPrivatePackageRow>("select * from weft.plugin_private_for($1)", [
-          id,
-        ])
-      ).rows[0];
-      if (installed) {
-        const refused = await weakerErasure(
-          client,
-          installed.verified_manifest,
-          row.manifest,
-          options,
-        );
-        if (refused) return refused;
-      }
+      const refused = await acceptWeakerErasure(client, id, options);
+      if (refused) return refused;
       if (row.code_digest !== null) {
         const root = options.checkoutRoot ?? repositoryRoot();
         const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
