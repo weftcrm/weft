@@ -53,9 +53,9 @@ print(json.dumps(proof))
 """, challenge], input=json.dumps(body).encode(), cwd=repo))
 
 
-def reason(body, generation, case, **patch):
+def reason(body, current, case, **patch):
     challenge = patch.pop("challenge", "private reply")
-    proof = local_trial(dict(question(body, generation, case), **{"maxOutputBytes": 64, **patch}),
+    proof = local_trial(dict(question(body, current, case), **{"maxOutputBytes": 64, **patch}),
                         challenge)
     assert "receipt" not in proof and "private" not in json.dumps(proof), proof
     return proof["reason"]
@@ -72,7 +72,9 @@ def trial_reasons(provider, body, generation):
     assert (why := reason(body, generation, "trial-exit")) == "host", why
     assert (why := reason(body, generation, "trial", generation="0"*32)) == "signin", why
     proof = local_trial(dict(question(body, generation, "trial-nohost"), maxOutputBytes=64))
-    assert proof == dict(reason="nohost", hosts=[], refused=[]), proof
+    # The fixture always tries a few unrelated names first. Those stay refused.
+    assert proof["reason"] == "nohost" and proof["hosts"] == [], proof
+    assert "example.com" in proof["refused"], proof
     proof = local_trial(dict(question(body, generation, "trial-exit"), maxOutputBytes=64))
     assert proof["hosts"] == [host] and "auth.openai.com" in proof["refused"], proof
     proof = local_trial(dict(question(body, generation, "trial-quoted"), maxOutputBytes=64))
