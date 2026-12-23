@@ -2,8 +2,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Runs the purpose erasure suite once per mutant in
 # packages/core/test/db/purpose-erasure.mutants.ts and prints one line each:
-# "caught", "SURVIVED" or "equivalent". Every mutant that is not equivalent
-# must be caught. DATABASE_URL and PG_MAJOR name the server, as for test:db.
+# "caught", "SURVIVED", "BROKEN", "TIMEOUT" or "equivalent". Every mutant that
+# is not equivalent must be caught; a run that times out proves nothing.
+# DATABASE_URL and PG_MAJOR name the server, as for test:db. On a loaded
+# machine, MUTANT_TIMEOUT_MS raises the test and hook time limits.
 #
 #   DATABASE_URL=postgres://user@127.0.0.1:5432/postgres PG_MAJOR=18 \
 #     scripts/purpose-mutants.sh [name ...]
@@ -35,8 +37,12 @@ while IFS=$'\t' read -r name kind file only; do
   fi
   if output="$(cd "$CORE" && WEFT_PURPOSE_MUTANT="$name" WEFT_TEST_CLASS=db \
       npx vitest run --config ../../scripts/vitest.config.mjs \
-      "$file" ${only:+-t "$only"} --reporter=dot 2>&1)"; then
+      "$file" ${only:+-t "$only"} --reporter=dot \
+      ${MUTANT_TIMEOUT_MS:+--testTimeout="$MUTANT_TIMEOUT_MS" --hookTimeout="$MUTANT_TIMEOUT_MS"} 2>&1)"; then
     echo "SURVIVED $name"
+    survived=$((survived + 1))
+  elif grep -qE "Test timed out|Hook timed out" <<<"$output"; then
+    echo "TIMEOUT $name"
     survived=$((survived + 1))
   elif grep -q "does not match" <<<"$output"; then
     # A fragment that is no longer in the function catches nothing.

@@ -1190,7 +1190,7 @@ declare tenant uuid:=weft.require_company(); item weft.purpose_erasure_items%row
   e weft.purpose_erasures%rowtype; snap jsonb; tree uuid[]; cut jsonb; people uuid[];
   shared boolean; d weft.plugin_data%rowtype; c weft.plugin_company_records%rowtype; s weft.plugin_sheets%rowtype;
   protected text[]; decisions jsonb; removed jsonb; p text; held jsonb; assets uuid[]; m weft.conversation_messages%rowtype;
-  undeclared boolean;
+  undeclared boolean; mine text[]; owned text[]; loose text[]; rest jsonb; plain jsonb;
 begin
   -- Reentrant: callers already hold the team lock; taking it here keeps the order.
   perform weft.lock_team(tenant);
@@ -1242,15 +1242,37 @@ begin
     if weft.purpose_held_elsewhere(s.id, p_item) then
       perform weft.purpose_item_done(p_item,'review','shared'); return;
     end if;
-    people := array(select distinct x from unnest(weft.purpose_subjects(s.id)||array_remove(array[s.subject_id],null)) x);
+    people := array(select distinct x from unnest(weft.purpose_subjects(s.id)||array_remove(array[s.subject_id],null)
+      ||array(select o.subject_id from weft.plugin_sheet_owners o
+        where o.company_id=tenant and o.sheet=s.id and o.removed_at is null)) x);
     shared := exists(select from unnest(people) x where not x=any(tree));
     -- A sheet of an undeclared type outside the purpose's flows: nothing says
     -- its protected values are this purpose's, so they wait for the owner.
     undeclared := weft.purpose_entry(snap,s.resource) is null and s.target->>'purpose' is distinct from e.purpose;
     protected := array(select b->>'name' from jsonb_array_elements(coalesce(s.payload#>'{template,blocks}','[]')) b
       where b->'protected'='true'::jsonb and b ? 'name' and coalesce(s.payload->'values','{}') ? (b->>'name'));
-    cut := weft.purpose_cut(coalesce(s.payload->'values','{}'), weft.purpose_entry(snap,s.resource),
-      tree, shared or undeclared, true, protected, weft.purpose_known(people, tree));
+    -- Owner rows name the person and purpose of each protected value, also of a
+    -- value copied from an earlier sheet. The person's values of this purpose
+    -- are erased; another person's stay. A value claimed by two people, or
+    -- without a row, is decided by the declaration below.
+    owned := array(select distinct f from weft.plugin_sheet_owners o, unnest(o.fields) f
+      where o.company_id=tenant and o.sheet=s.id and o.removed_at is null and f=any(protected));
+    loose := array(select f from weft.plugin_sheet_owners o, unnest(o.fields) f
+      where o.company_id=tenant and o.sheet=s.id and o.removed_at is null and f=any(protected)
+      group by f having count(distinct o.subject_id)>1);
+    mine := array(select distinct f from weft.plugin_sheet_owners o, unnest(o.fields) f
+      where o.company_id=tenant and o.sheet=s.id and o.removed_at is null
+        and o.subject_id=any(tree) and o.purpose=e.purpose and f=any(protected) and not f=any(loose));
+    loose := loose || array(select f from unnest(protected) f where not f=any(owned));
+    plain := weft.purpose_entry(snap,s.resource);
+    plain := case when plain is null then null else (plain-'owner'-'person')||jsonb_build_object('parts',
+      (select coalesce(jsonb_agg(x-'owner'-'person'),'[]') from jsonb_array_elements(coalesce(plain->'parts','[]')) x)) end;
+    cut := weft.purpose_cut(coalesce(s.payload->'values','{}'), plain, tree, false, true, mine);
+    rest := weft.purpose_cut(cut->'value', weft.purpose_entry(snap,s.resource),
+      tree, shared or undeclared, true, loose, weft.purpose_known(people, tree));
+    cut := jsonb_build_object('value', rest->'value', 'holds', rest->'holds', 'files', (cut->'files')||(rest->'files'),
+      'review', rest->'review', 'changed', (cut->>'changed')::boolean or (rest->>'changed')::boolean,
+      'erased', (cut->'erased')||(rest->'erased'));
     if undeclared and cut->>'review' is not null then cut := jsonb_set(cut, '{review}', '"undeclared"'); end if;
     if not (cut->>'changed')::boolean then
       delete from weft.purpose_erasure_items where company_id=tenant and id=p_item;
@@ -1271,6 +1293,11 @@ begin
       payload=payload||jsonb_build_object('removed',removed,'values',cut->'value','decisions',decisions,
         'output','{"summary":[],"rows":[]}'::jsonb)
       where company_id=tenant and id=s.id;
+    -- An owner row whose values are all gone keeps no proof link, as after a withdrawal.
+    update weft.plugin_sheet_owners o set removed_at=clock_timestamp(), evidence_id=null
+      where o.company_id=tenant and o.sheet=s.id and o.removed_at is null
+        and o.subject_id=any(tree) and o.purpose=e.purpose
+        and not exists(select from unnest(o.fields) f where (cut->'value') ? f);
     perform weft.purpose_item_done(p_item, case when cut->>'review' is null then 'erased' else 'review' end, cut->>'review');
   elsif item.kind='original' then
     if exists(select from weft.record_subjects where company_id=tenant and kind='asset'
@@ -1405,7 +1432,10 @@ begin
         and (s.target->>'purpose'=e.purpose or (s.target->>'purpose' is null
           and coalesce(weft.purpose_entry(snap,s.resource)->>'erase','undeclared')<>'none'))
         and (s.subject_id=any(tree) or exists(select from weft.record_subjects rs where rs.company_id=tenant
-          and rs.kind='plugin' and rs.record_id=s.id and rs.subject_id=any(tree) and rs.ended_at is null))
+          and rs.kind='plugin' and rs.record_id=s.id and rs.subject_id=any(tree) and rs.ended_at is null)
+          -- A sheet of another subject that holds this person's values.
+          or exists(select from weft.plugin_sheet_owners o where o.company_id=tenant and o.sheet=s.id
+            and o.subject_id=any(tree) and o.purpose=e.purpose and o.removed_at is null))
     on conflict do nothing;
   -- Consent originals of the same plugin and purpose only.
   insert into weft.purpose_erasure_items(company_id,erasure_id,kind,record_id,outcome)

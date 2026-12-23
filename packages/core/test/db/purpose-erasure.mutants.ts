@@ -556,6 +556,42 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "    if weft.purpose_held_elsewhere(s.id, p_item) then",
     "    if false then",
   ),
+  // Sheets of the flow structure: owner rows say whose each protected value is.
+  sheet_owner_collect: m(
+    "weft.purpose_collect(uuid)",
+    "          or exists(select from weft.plugin_sheet_owners o where o.company_id=tenant and o.sheet=s.id",
+    "          or false and exists(select from weft.plugin_sheet_owners o where o.company_id=tenant and o.sheet=s.id",
+  ),
+  sheet_owner_mine: m(
+    "weft.purpose_item_apply(uuid)",
+    "    cut := weft.purpose_cut(coalesce(s.payload->'values','{}'), plain, tree, false, true, mine);",
+    "    cut := weft.purpose_cut(coalesce(s.payload->'values','{}'), plain, tree, false, true, '{}');",
+  ),
+  sheet_owner_other: m(
+    "weft.purpose_item_apply(uuid)",
+    "    loose := loose || array(select f from unnest(protected) f where not f=any(owned));",
+    "    loose := loose || array(select f from unnest(protected) f where not f=any(mine));",
+  ),
+  sheet_owner_claimed: m(
+    "weft.purpose_item_apply(uuid)",
+    "      group by f having count(distinct o.subject_id)>1);",
+    "      group by f having false);",
+  ),
+  sheet_owner_purpose: m(
+    "weft.purpose_item_apply(uuid)",
+    "        and o.subject_id=any(tree) and o.purpose=e.purpose and f=any(protected) and not f=any(loose));",
+    "        and o.subject_id=any(tree) and f=any(protected) and not f=any(loose));",
+  ),
+  sheet_owner_people: m(
+    "weft.purpose_item_apply(uuid)",
+    "      ||array(select o.subject_id from weft.plugin_sheet_owners o\n        where o.company_id=tenant and o.sheet=s.id and o.removed_at is null)) x);",
+    "      ) x);",
+  ),
+  sheet_owner_removed: m(
+    "weft.purpose_item_apply(uuid)",
+    "    update weft.plugin_sheet_owners o set removed_at=clock_timestamp(), evidence_id=null",
+    "    update weft.plugin_sheet_owners o set removed_at=null",
+  ),
   retry_run: m(
     "weft.decide_purpose_item(uuid,text,text)",
     "  retry := p_decision='erase' and item.kind",

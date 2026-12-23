@@ -12188,6 +12188,8 @@ async function reviewHarness(
     expect(await answerConsent(business, tenant, issued.token, { choice })).toHaveProperty(
       "confirmation",
     );
+    // A No queues the purpose erasure; the person is asked again once the worker is done.
+    if (choice === "no") while ((await sweepPurposeErasures(jobs, tenant)) > 0);
   };
   const payload = async (sheet: string) =>
     (await admin.query("select payload from weft.plugin_sheets where id=$1", [sheet])).rows[0]

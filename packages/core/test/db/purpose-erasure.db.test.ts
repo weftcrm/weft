@@ -2897,3 +2897,167 @@ it("finds a record of nobody that names the person and erases only the parts it 
     expect.objectContaining({ kind: "record", outcome: "review", reason: "shared" }),
   );
 });
+
+// Sheets of the flow structure: each protected value has an owner row with its
+// person and purpose, also a value copied from an earlier sheet of another
+// subject. The saved output may repeat any value.
+it("erases only the person's values in a sheet of several people, in copied values and in the output", {
+  timeout: 60000,
+}, async () => {
+  // The declaration names no owner: only the owner rows tell the people apart.
+  const { card, plugin } = await install(
+    archiveCard("com.example.owners", {
+      records: COMPLETE.map((record) =>
+        record.resource === SHEET
+          ? { ...record, parts: [{ path: "leftWeight" }, { path: "rightWeight" }] }
+          : record,
+      ),
+    }),
+  );
+  const first = await person("Owner left sample");
+  const second = await person("Owner right sample");
+  const structured = async (
+    subject: string,
+    values: Record<string, unknown>,
+    owners: [string, string, string[]][],
+    options: { subjects?: string[]; purpose?: string | null } = {},
+  ) => {
+    const id = await sheet(plugin, subject, values, {
+      ...(options.purpose === null ? {} : { purpose: options.purpose ?? "archive" }),
+      subjects: options.subjects ?? [],
+    });
+    const map = Object.fromEntries(
+      owners.flatMap(([who, purpose, fields]) =>
+        fields.map((field) => [field, { subject: who, purpose }]),
+      ),
+    );
+    await admin.query(
+      `update weft.plugin_sheets set payload=payload||jsonb_build_object('owners',$2::jsonb,
+         'output',jsonb_build_object('summary',$3::jsonb,'rows','[]'::jsonb)) where id=$1`,
+      [id, JSON.stringify(map), JSON.stringify(Object.values(values).map(String))],
+    );
+    for (const [who, purpose, fields] of owners)
+      await admin.query(
+        `insert into weft.plugin_sheet_owners(company_id,sheet,subject_id,purpose,fields)
+         values ($1,$2,$3,$4,$5)`,
+        [company, id, who, purpose, fields],
+      );
+    return id;
+  };
+  const payloadText = async (id: string) =>
+    (
+      await admin.query<{ text: string }>(
+        "select payload::text as text from weft.plugin_sheets where id=$1",
+        [id],
+      )
+    ).rows[0]!.text;
+  const ownerRows = async (id: string) =>
+    (
+      await admin.query<{ subject_id: string; removed: boolean }>(
+        `select subject_id, removed_at is not null as removed from weft.plugin_sheet_owners
+         where sheet=$1 order by subject_id=$2 desc`,
+        [id, first],
+      )
+    ).rows;
+  // Both people on one sheet of the first person; no part names its owner, so
+  // without the owner rows nothing could be told apart.
+  const pair = await structured(
+    first,
+    { leftWeight: "left-marker-1", rightWeight: "right-marker-1", model: "Duo" },
+    [
+      [first, "archive", ["leftWeight"]],
+      [second, "archive", ["rightWeight"]],
+    ],
+    { subjects: [second] },
+  );
+  // A later sheet of the second person with the first person's value copied
+  // in, not linked to the first person.
+  const copied = await structured(
+    second,
+    { leftWeight: "left-marker-2", rightWeight: "right-marker-2" },
+    [
+      [first, "archive", ["leftWeight"]],
+      [second, "archive", ["rightWeight"]],
+    ],
+  );
+  // The first person's values of another purpose stay, also in a sheet
+  // without a purpose that the erasure reads.
+  const marketing = await structured(
+    first,
+    { leftWeight: "left-marker-3" },
+    [[first, "marketing", ["leftWeight"]]],
+    { purpose: null },
+  );
+  // A value without an owner row, in a sheet that holds another person only
+  // through that person's row, waits for the owner.
+  const partial = await structured(
+    first,
+    { leftWeight: "left-marker-5", rightWeight: "right-marker-5" },
+    [[second, "archive", ["rightWeight"]]],
+  );
+  // One value claimed by both people cannot be told apart.
+  const claimed = await structured(
+    first,
+    { leftWeight: "left-marker-4", rightWeight: "right-marker-4" },
+    [
+      [first, "archive", ["leftWeight"]],
+      [second, "archive", ["leftWeight", "rightWeight"]],
+    ],
+    { subjects: [second] },
+  );
+  await withdraw(await evidence(card.id, first, "owners-left"));
+  await drain();
+  expect(await sheetValues(pair)).toEqual({
+    values: { rightWeight: "right-marker-1", model: "Duo" },
+    removed: ["leftWeight"],
+  });
+  expect(await sheetValues(copied)).toEqual({
+    values: { rightWeight: "right-marker-2" },
+    removed: ["leftWeight"],
+  });
+  for (const id of [pair, copied]) {
+    const text = await payloadText(id);
+    expect(text).not.toContain("left-marker");
+    expect(JSON.parse(text).output).toEqual({ summary: [], rows: [] });
+  }
+  expect(await ownerRows(pair)).toEqual([
+    { subject_id: first, removed: true },
+    { subject_id: second, removed: false },
+  ]);
+  expect((await sheetValues(marketing))?.values).toEqual({ leftWeight: "left-marker-3" });
+  expect((await sheetValues(claimed))?.values).toEqual({ rightWeight: "right-marker-4" });
+  expect((await sheetValues(partial))?.values).toEqual({ rightWeight: "right-marker-5" });
+  expect(
+    (
+      await admin.query("select value from weft.purpose_holds where record_id=$1", [claimed])
+    ).rows.map((row) => row.value.value),
+  ).toEqual(["left-marker-4"]);
+  expect(
+    (
+      await admin.query("select value from weft.purpose_holds where record_id=$1", [partial])
+    ).rows.map((row) => row.value.value),
+  ).toEqual(["left-marker-5"]);
+  expect(
+    (
+      await admin.query(
+        `select i.record_id, i.outcome, i.reason from weft.purpose_erasure_items i
+         join weft.purpose_erasures e on e.id=i.erasure_id
+         where e.subject_id=$1 and i.kind='sheet' order by i.outcome`,
+        [first],
+      )
+    ).rows,
+  ).toEqual(
+    expect.arrayContaining([
+      { record_id: pair, outcome: "erased", reason: null },
+      { record_id: copied, outcome: "erased", reason: null },
+      { record_id: claimed, outcome: "review", reason: "shared" },
+      { record_id: partial, outcome: "review", reason: "shared" },
+    ]),
+  );
+  // The second person's own erasure takes only the second person's values.
+  await withdraw(await evidence(card.id, second, "owners-right"));
+  await drain();
+  expect((await sheetValues(pair))?.values).toEqual({ model: "Duo" });
+  expect((await sheetValues(copied))?.values).toEqual({});
+  expect((await sheetValues(marketing))?.values).toEqual({ leftWeight: "left-marker-3" });
+});
