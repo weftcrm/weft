@@ -39,7 +39,7 @@
 // log. That folder is deleted once its JSON report is read, pass or fail: no
 // trace, screenshot, video, HAR, report or error-context.md of a sealed test is
 // left for CI to keep. The log shows of a sealed test only what cannot carry a
-// value it met (printSealed): its outcome, its file and line, the steps it
+// value it met (printSealed): its outcome, duration, file and line, the steps it
 // passed whose titles are written as they are in its source, and for each
 // error the codes of a closed list and the lines of the package it went
 // through. Never its title, its output or a message of Playwright, whose call
@@ -594,12 +594,34 @@ function checkpoints(steps, labels, into = []) {
   return into;
 }
 
+/** Resolve the silent reporter's annotation against files read before the run.
+ * Never print a live locator, matcher message, URL or dynamic step title. */
+function lastCompletedStep(result, file, { literals, source }, known) {
+  const last = result.annotations?.at(-1);
+  const category = ["test.step", "expect", "pw:api"].find(
+    (kind) => last?.type === `last-completed-${kind}`,
+  );
+  if (!category) return "none recorded";
+  const [at] = errorLines({ location: last.location }, known);
+  if (!at) return "none recorded";
+  let name = category;
+  if (at.startsWith(`${file}:`)) {
+    if (category === "test.step" && literals.has(last.description)) name = last.description;
+    const line = source[last.location.line - 1] ?? "";
+    for (const [, call] of line.matchAll(/\.(\w+)\(/g)) {
+      if (category === "expect" && MATCHERS.has(call)) name = `expect ${call}`;
+      if (category === "pw:api" && PLAYWRIGHT_CALLS.has(call)) name = call;
+    }
+  }
+  return `${name} at ${at}`;
+}
+
 /**
  * What the log shows of a sealed run (see the header): each test's outcome,
- * file and line, its fixed checkpoints, and the codes and package lines of
- * each error. Never a title, an attachment, the test's output or a message.
- * `labels` holds each sealed file's literals and `known` the package's files,
- * both from before Playwright started.
+ * duration, file and line, fixed checkpoints, the last completed step on
+ * timeout and the codes and package lines of each error. Never a test title,
+ * an attachment, the test's output or a message. The sealed sources in
+ * `labels` and package files in `known` are fixed before Playwright starts.
  */
 function printSealed(report, sealedFiles, labels, known) {
   const lines = [];
@@ -622,8 +644,15 @@ function printSealed(report, sealedFiles, labels, known) {
                 ? result.status
                 : "other";
           lines.push(`  ${outcome}: ${where}`);
+          if (Number.isSafeInteger(result.duration) && result.duration >= 0)
+            lines.push(`      duration: ${result.duration} ms`);
+          if (sealedFile && result.status === "timedOut") {
+            lines.push(
+              `      last completed step: ${lastCompletedStep(result, file, labels.get(file), known)}`,
+            );
+          }
           for (const step of sealedFile
-            ? checkpoints(result.steps, labels.get(file) ?? new Set())
+            ? checkpoints(result.steps, labels.get(file).literals)
             : []) {
             lines.push(`      step ${step}`);
           }
@@ -675,7 +704,10 @@ function runPlaywright() {
   // the package's files, and each sealed file's literals.
   const known = packageFiles();
   const labels = new Map(
-    sealedFiles.map((file) => [file, literalLabels(readFileSync(join(cwd, file), "utf8"))]),
+    sealedFiles.map((file) => {
+      const source = readFileSync(join(cwd, file), "utf8");
+      return [file, { literals: literalLabels(source), source: source.split("\n") }];
+    }),
   );
   const outcomes = [];
   let status = 0;

@@ -35,9 +35,10 @@
 // - The browser never holds the key or a recovery code all the same. Every
 //   page of the second factor is fetched by the test (maskSecrets) and handed
 //   to the browser with the key, its otpauth:// address and the recovery codes
-//   replaced by "_" of the same length; the originals stay in the test's
-//   memory (test/browser/secrets.ts). The test checks it: after each such
-//   page, neither the HTML nor the accessibility tree holds what was masked.
+//   replaced by "_" of the same length (test/browser/secrets.ts). Only the
+//   sealed run keeps synthetic sign-in fixtures across worker restarts.
+//   After each such page the test checks that neither the HTML nor the
+//   accessibility tree holds what was masked.
 // - The code, the password, the codes of the app and the recovery code are
 //   typed without naming them in the steps the runner prints, and no assertion
 //   hands one to a matcher: addresses and the page's errors are checked with
@@ -46,13 +47,14 @@
 
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { createHash, createHmac, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { createServer as createFixture, request as httpRequest } from "node:http";
 import { createServer } from "node:https";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import { deserialize, serialize } from "node:v8";
 import {
   type APIResponse,
   type Browser,
@@ -159,16 +161,64 @@ const contrast = (a: string, b: string): number => {
 
 const EMAIL = "marco@bottega-esempio.example";
 // Made for this run (CI makes it, masks it and searches the artefact for it).
-const PASSWORD = process.env.WEFT_BROWSER_PASSWORD || randomBytes(16).toString("hex");
+let PASSWORD = process.env.WEFT_BROWSER_PASSWORD || randomBytes(16).toString("hex");
 
 /** What the second test leaves for the third: the secret of Marco's app, and the last step it used. */
 const marco: { secret: Buffer; lastStep: number } = { secret: Buffer.alloc(0), lastStep: 0 };
 
-/** The first passwords Marco gives Giulia and Luca (made for this run, kept only in memory). */
+/** The first passwords Marco gives Giulia and Luca (made for this sealed run). */
 const people = { Giulia: "", Luca: "" };
 
 /** What the gate test of S12 leaves for the contacts (S14): the secret of Giulia's app, and its last step. */
 const giuliaApp: { secret: Buffer; lastStep: number } = { secret: Buffer.alloc(0), lastStep: 0 };
+
+type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>;
+let marcoState: StorageState | undefined;
+let giuliaState: StorageState | undefined;
+
+// The sealed suite runs one worker at a time. A replacement needs the same
+// synthetic credentials as the database, including the last used app steps.
+// run-tests.mjs creates this private directory outside the package and removes
+// it in finally. Never use a Playwright output path or a published run.
+let snapshot: string | undefined;
+test.beforeAll(async () => {
+  const sealed = process.env.WEFT_BROWSER_SEALED_DIR;
+  if (process.env.WEFT_BROWSER_RUN !== "sealed" || !sealed) return;
+  const dir = await lstat(sealed);
+  if (!dir.isDirectory() || (dir.mode & 0o077) !== 0 || dir.uid !== process.getuid?.()) {
+    throw new Error("Sealed browser fixtures require a private runner directory");
+  }
+  snapshot = join(sealed, "owner-sessions.bin");
+  try {
+    const saved = deserialize(await readFile(snapshot));
+    PASSWORD = saved.password;
+    Object.assign(people, saved.people);
+    marcoState = saved.marcoState;
+    giuliaState = saved.giuliaState;
+    Object.assign(marco, saved.marco);
+    Object.assign(giuliaApp, saved.giuliaApp);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT")
+      throw new Error("Could not restore sealed browser fixtures");
+  }
+});
+
+test.afterEach(async () => {
+  if (!snapshot) return;
+  const temporary = `${snapshot}.${randomUUID()}`;
+  await writeFile(
+    temporary,
+    serialize({ password: PASSWORD, people, marcoState, giuliaState, marco, giuliaApp }),
+    { flag: "wx", mode: 0o600 },
+  );
+  await rename(temporary, snapshot);
+});
+
+/** Reuse neither a consumed step nor one that expired during a long test. */
+async function nextAppStep(page: Page, lastStep: number): Promise<number> {
+  while (totpStep(Date.now()) < lastStep) await page.waitForTimeout(500);
+  return Math.max(lastStep + 1, totpStep(Date.now()));
+}
 
 /** Types `value` into `field` without the value showing in the report's step title. */
 async function typeQuietly(field: Locator, value: string): Promise<void> {
@@ -408,7 +458,7 @@ test.describe("first owner in a real browser", () => {
     ).toBeVisible();
 
     // With the phone: the next code of the app.
-    marco.lastStep = totpStep(Date.now()) + 1;
+    marco.lastStep = await nextAppStep(page, enrolledAt);
     await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(secret, marco.lastStep));
     await page.getByRole("button", { name: "Continua" }).click();
     await expectAt(page, /\/$/);
@@ -425,13 +475,7 @@ test.describe("first owner in a real browser", () => {
     // The code of the app may have to wait for the next step after the last one used.
     test.setTimeout(120_000);
     const errors = pageErrors(page);
-    await signInWithPassword(page);
-    const step = marco.lastStep + 1;
-    while (totpStep(Date.now()) + 1 < step) await page.waitForTimeout(1_000);
-    marco.lastStep = step;
-    await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(marco.secret, step));
-    await page.getByRole("button", { name: "Continua" }).click();
-    await expectAt(page, /\/$/);
+    await signInMarco(page);
 
     await createSalesTeam(page, people, "bottega-esempio.example");
     expectNoPageErrors(errors);
@@ -463,10 +507,6 @@ const EDGE_HEADER = "x-weft-edge-secret";
 const CLIENT_IP_HEADER = "x-weft-client-ip";
 const GIULIA = "giulia@bottega-esempio.example";
 const LUCA = "luca@bottega-esempio.example";
-
-type StorageState = Awaited<ReturnType<BrowserContext["storageState"]>>;
-/** Marco's full session, kept for the tests after the one that opens it. */
-let marcoState: StorageState | undefined;
 
 /** A browser that holds Marco's full session, opened by an earlier test. */
 async function ownerContext(
@@ -540,8 +580,7 @@ async function mailTextsFromWorker(
 /** Signs Marco in with the password and the next code of the app. */
 async function signInMarco(page: Page): Promise<void> {
   await signInWithPassword(page);
-  const step = Math.max(marco.lastStep + 1, totpStep(Date.now()));
-  while (totpStep(Date.now()) + 1 < step) await page.waitForTimeout(1_000);
+  const step = await nextAppStep(page, marco.lastStep);
   marco.lastStep = step;
   await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(marco.secret, step));
   await page.getByRole("button", { name: "Continua" }).click();
@@ -908,8 +947,7 @@ test.describe("auth acceptance gate in a real browser", () => {
       await expectAt(page, /\/two-factor$/);
       expect((await page.goto("/contacts"))?.status()).toBe(403);
       await page.goto("/two-factor");
-      step += 1;
-      while (totpStep(Date.now()) + 1 < step) await page.waitForTimeout(1_000);
+      step = await nextAppStep(page, step);
       await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(secret, step));
       await page.getByRole("button", { name: "Continua" }).click();
       await expectAt(page, /\/$/);
@@ -1154,8 +1192,7 @@ const CONTACT_PAGE = /\/contacts\/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4
 async function signInGiulia(page: Page): Promise<void> {
   await signInAs(page, GIULIA, people.Giulia);
   await expectAt(page, /\/two-factor$/);
-  const step = giuliaApp.lastStep + 1;
-  while (totpStep(Date.now()) + 1 < step) await page.waitForTimeout(1_000);
+  const step = await nextAppStep(page, giuliaApp.lastStep);
   giuliaApp.lastStep = step;
   await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(giuliaApp.secret, step));
   await page.getByRole("button", { name: "Continua" }).click();
@@ -1236,8 +1273,6 @@ test.describe("contacts in a real browser", () => {
       await context.close();
     }
   });
-
-  let giuliaState: StorageState | undefined;
 
   test.use({ locale: "it-IT" });
 
@@ -1918,7 +1953,7 @@ test.describe("contacts in a real browser", () => {
     } finally {
       await settingsContext.close();
     }
-    await signInGiulia(page);
+    await test.step("agenda-sign-in", () => signInGiulia(page));
     await page.goto("/contacts");
     await page.getByRole("link", { name: "Anna", exact: true }).click();
     const anna = new URL(page.url()).pathname;
@@ -2017,6 +2052,21 @@ test.describe("contacts in a real browser", () => {
     } finally {
       await luca.close();
     }
+    giuliaState = await page.context().storageState();
+  });
+
+  test("Giulia completes, edits, reassigns and restores the task from the agenda demo", async ({
+    page,
+  }) => {
+    if (!giuliaState) throw new Error("Missing salesperson session fixture");
+    await page.context().addCookies(giuliaState.cookies);
+    await page.goto("/contacts");
+    await page.getByRole("link", { name: "Anna", exact: true }).click();
+    await expect(
+      page.locator('[data-slot="contact.detail.tab"] > div:not([hidden])'),
+    ).toBeAttached();
+    await page.getByRole("tab", { name: /^Attività/ }).click();
+    const contactActivities = page.getByTestId("contact-activities");
     const row = contactActivities.locator("li").filter({ hasText: "Preparare il riepilogo" });
     const undo = page.getByRole("button", { name: "Annulla modifica al compito", exact: true });
     const openEditor = async () => {
@@ -3257,8 +3307,7 @@ test.describe("contacts in a real browser", () => {
 
         await signInAs(page, legacyEmail, resetNewPassword);
         await expectAt(page, /\/two-factor$/);
-        step += 1;
-        while (totpStep(Date.now()) + 1 < step) await page.waitForTimeout(1_000);
+        step = await nextAppStep(page, step);
         await typeQuietly(page.getByLabel("Codice dell'app"), totpCode(totpSecret, step));
         await page.getByRole("button", { name: "Continua" }).click();
         await expectAt(page, /\/$/);
@@ -8057,7 +8106,10 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await admin.context().clearCookies();
       await signInAs(admin, ownerEmail, PASSWORD);
       await expectAt(admin, /\/two-factor$/);
-      await typeQuietly(admin.getByLabel("Codice dell'app"), totpCode(secret, step + 1));
+      await typeQuietly(
+        admin.getByLabel("Codice dell'app"),
+        totpCode(secret, await nextAppStep(admin, step)),
+      );
       await admin.getByRole("button", { name: "Continua" }).click();
       await expectAt(admin, /\/$/);
     });
@@ -8634,7 +8686,8 @@ test("connects an assistant across sign-in and exchanges the code without browse
     const seed = secretOfKey(masked.keys[0] ?? "");
     // Keep the previous step in the drift window until enrolment commits.
     while (Date.now() % 30000 > 25000) await page.waitForTimeout(500);
-    await typeQuietly(page.locator("input[name=code]"), totpCode(seed, totpStep(Date.now()) - 1));
+    const enrolledAt = totpStep(Date.now()) - 1;
+    await typeQuietly(page.locator("input[name=code]"), totpCode(seed, enrolledAt));
     await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
     await expect.poll(() => masked.codePages).toBe(1);
     await page.unrouteAll({ behavior: "wait" });
@@ -8706,7 +8759,8 @@ test("connects an assistant across sign-in and exchanges the code without browse
     await parallel.goto("/oauth/continue/" + second);
     await expectAt(parallel, /\/two-factor\?connect=[\w-]{16}$/);
     expect(new URL(parallel.url()).searchParams.get("connect") === second).toBe(true);
-    const loginCode = totpCode(seed, totpStep(Date.now()));
+    const loginStep = await nextAppStep(page, enrolledAt);
+    const loginCode = totpCode(seed, loginStep);
     await typeQuietly(page.getByLabel("Code from the app"), loginCode);
     await page.getByRole("button", { name: "Continue", exact: true }).click();
     await expectAt(page, /\/oauth\/consent\/[\w-]{16}$/);
@@ -8753,7 +8807,7 @@ test("connects an assistant across sign-in and exchanges the code without browse
       page.getByText("The code is incorrect or already used. Try the next code."),
     ).toBeVisible();
     await expect(page.getByRole("radio", { name: /Read only/ })).toBeChecked();
-    const consentStep = totpStep(Date.now()) + 1;
+    const consentStep = await nextAppStep(page, loginStep);
     // End the external navigation inside Chromium. Nothing leaves the fixture.
     await typeQuietly(page.getByLabel("Authenticator code"), totpCode(seed, consentStep));
     const sent = page.waitForResponse(
@@ -8821,9 +8875,10 @@ test("connects an assistant across sign-in and exchanges the code without browse
     await create.click();
     await expect(mine.getByRole("alert")).toBeVisible();
     await expect(mine.getByRole("radio", { name: /Read only/ })).toBeChecked();
-    // The consent already used the next step in the drift window.
-    while (totpStep(Date.now()) < consentStep) await page.waitForTimeout(500);
-    await typeQuietly(mine.getByLabel("Authenticator code"), totpCode(seed, consentStep + 1));
+    await typeQuietly(
+      mine.getByLabel("Authenticator code"),
+      totpCode(seed, await nextAppStep(page, consentStep)),
+    );
     await create.click();
     const dialog = mine.getByRole("dialog");
     await expect.poll(() => dialog.isVisible()).toBe(true);
