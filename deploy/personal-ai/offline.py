@@ -167,7 +167,7 @@ def described(request):
             for inner in [tool, *tool.get("tools", [])]:
                 if inner.get("name") == "exec":
                     text = inner.get("description", "")
-                    yield from re.findall(r"^### `([A-Za-z0-9_]+)`", text, re.M)
+                    yield from re.findall(r"^### `([^`\n]+)`", text, re.M)
 
 
 class Backend:

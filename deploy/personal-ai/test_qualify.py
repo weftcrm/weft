@@ -195,6 +195,9 @@ def check_sessions():
     assert grok(ANSWER, signin + transcript(ANSWER), transcript(ANSWER)) == "private answer"
     # A new file outside the session folder is compared in full.
     assert grok(ANSWER, signin, [(".grok/notes.md", ANSWER.encode())]) == "private answer"
+    # So is a folder whose name only starts like the session folder.
+    alt = [(".grok/sessions_alt/01a2/chat_history.jsonl", ANSWER.encode())]
+    assert grok(ANSWER, signin, alt) == "private answer"
     # Only Grok has a session folder rule.
     with patch.object(questions, "profile", lambda: iter(signin + transcript(ANSWER))):
         assert held("OpenAI", ANSWER.encode(), 256, signin, "")
