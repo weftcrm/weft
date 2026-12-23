@@ -474,3 +474,50 @@ begin
         and (h.purchase_owners->>f.key)::uuid=any(visible)),
     $part$||marker);
 end $rights$;
+
+-- A later reassignment, renewal or reinstallation must never revive an old capability.
+create function weft.document_access_changed() returns trigger
+language plpgsql security definer set search_path='' as $$
+declare tenant uuid:=weft.current_company_id(); people uuid[]; actors uuid[]; old_generation uuid;
+begin
+  if tenant is null or tenant<>old.company_id then return null; end if;
+  case tg_table_name
+    when 'contacts' then people:=array[old.id];
+    when 'contact_relations' then people:=array[old.first_id,old.second_id];
+    when 'plugins' then
+      if old.plugin_id<>'com.weft.vendite' then old_generation:=old.context_revision; end if;
+    when 'role_grants' then actors:=array(select user_id from weft.user_roles
+      where company_id=tenant and role_id=old.role_id);
+    else actors:=array[old.user_id];
+  end case;
+  if not exists(select from weft.plugin_documents where company_id=tenant and issued_at is null)
+    and not exists(select from weft.quote_shares where company_id=tenant and line_id is not null and revoked_at is null)
+    then return null; end if;
+  delete from weft.plugin_documents d where d.company_id=tenant and d.issued_at is null
+    and (people is null or people <@ d.participants) and (actors is null or d.actor=any(actors))
+    and (old_generation is null or d.evidence->>'generation'=old_generation::text);
+  with closed as (update weft.quote_shares s set revoked_at=clock_timestamp()
+    where s.company_id=tenant and s.line_id is not null and s.revoked_at is null
+      and (people is null or people <@ s.participants) and (actors is null or s.issuer=any(actors))
+      and (old_generation is null or s.generation=old_generation)
+      and weft.quote_share_live(s) is not true returning asset_id)
+  update weft.private_assets set link_hash=null,expires_at=null
+    where company_id=tenant and id in (select asset_id from closed);
+  return null;
+end $$;
+revoke all on function weft.document_access_changed() from public;
+create trigger document_move after update of assignee,site_id on weft.contacts for each row
+  when (old.assignee is distinct from new.assignee or old.site_id is distinct from new.site_id)
+  execute function weft.document_access_changed();
+create trigger document_relation after delete or update of type on weft.contact_relations
+  for each row execute function weft.document_access_changed();
+create trigger document_membership after delete or update on weft.user_roles
+  for each row execute function weft.document_access_changed();
+create trigger document_sites after delete or update on weft.user_sites
+  for each row execute function weft.document_access_changed();
+create trigger document_grants after delete or update on weft.role_grants
+  for each row execute function weft.document_access_changed();
+create trigger document_provider after update on weft.plugins
+  for each row when (old.state is distinct from new.state or old.integrity_failed is distinct from new.integrity_failed
+    or old.context_revision is distinct from new.context_revision)
+  execute function weft.document_access_changed();

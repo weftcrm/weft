@@ -2528,6 +2528,47 @@ async function checkDocumentHistories(quote: string, people: string[], assets: s
           );
       }
     };
+    // These are corrupt or stale bindings, not writes through application roles.
+    // Suppress close triggers to isolate the open check from invalidation.
+    for (const change of [
+      "update weft.plugin_sheets set purchase_current=false where target->>'quote'=$1::text",
+      "update weft.plugin_sheets set generation=gen_random_uuid() where target->>'quote'=$1::text",
+      "update weft.plugin_sheets set purchase_people=array_append(purchase_people,gen_random_uuid()) where target->>'quote'=$1::text",
+      "update weft.quote_shares set recipient='Disabled' where quote_id=$1",
+      "update weft.quote_share_settings set document_settings=document_settings-'generation' where company_id=(select company_id from weft.quotes where id=$1)",
+      "update weft.plugins set integrity_failed=true where context_revision=(select generation from weft.quote_shares where quote_id=$1 limit 1)",
+      "update weft.quotes set status='draft',accepted_at=null,accepted_by=null,signed_upload=null,signed_sha256=null,signed_size=null,signed_type=null where id=$1",
+    ]) {
+      await db.query("savepoint stale");
+      await db.query("set local session_replication_role=replica");
+      expect((await db.query(change, [quote])).rowCount).toBeGreaterThan(0);
+      expect(await live(), change).toEqual([]);
+      expect(await stored()).toHaveLength(2);
+      await db.query("rollback to stale");
+    }
+    for (const change of [
+      "update weft.contact_relations set type=null,from_first=null where first_id=least($1::uuid,$2::uuid) and second_id=greatest($1::uuid,$2::uuid)",
+      "update weft.plugins set integrity_failed=true where context_revision=(select generation from weft.quote_shares where quote_id=$1 limit 1)",
+      "delete from weft.role_grants where resource='quote' and role_id in (select role_id from weft.user_roles where user_id=$1)",
+      "delete from weft.user_sites where user_id=$1",
+      "delete from weft.user_roles where user_id=$1",
+    ]) {
+      await db.query("savepoint authority");
+      const args = change.includes("relations")
+        ? people
+        : [change.includes("plugins") ? quote : first.owner.id];
+      expect((await db.query(change, args)).rowCount).toBeGreaterThan(0);
+      expect(await live()).toEqual([]);
+      expect(
+        (
+          await db.query(
+            "select id from weft.quote_shares where quote_id=$1 and revoked_at is null",
+            [quote],
+          )
+        ).rows,
+      ).toEqual([]);
+      await db.query("rollback to authority");
+    }
     for (const who of people) {
       for (const firstEvent of operations)
         for (const secondEvent of operations) {
@@ -2545,6 +2586,12 @@ async function checkDocumentHistories(quote: string, people: string[], assets: s
           }
           await db.query("rollback to history");
         }
+      await db.query("savepoint move");
+      for (const assignee of [first.giulia.id, first.owner.id]) {
+        await db.query("update weft.contacts set assignee=$2 where id=$1", [who, assignee]);
+        expect(await live()).toEqual([]);
+      }
+      await db.query("rollback to move");
       // With the close triggers absent the read path must still check each person.
       await db.query("savepoint access");
       await db.query("set local session_replication_role=replica");
@@ -2827,6 +2874,15 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     );
     for (const { asset, token } of links)
       expect(await previewQuoteShare(business, first.id, asset, token)).not.toBeNull();
+    const firstLink = links[0]!;
+    const concurrent = await Promise.all(
+      Array.from({ length: 4 }, () =>
+        openShareDownload(business, first.id, firstLink.asset, firstLink.token, randomUUID()),
+      ),
+    );
+    const started = concurrent.filter((entry) => entry !== undefined);
+    expect(started).toHaveLength(3);
+    await Promise.all(started.map((entry) => bytesOf(entry.body)));
     const exported = await personRights(business, first.id, first.owner, other, "export");
     expect(exported).toMatchObject({
       data: {
