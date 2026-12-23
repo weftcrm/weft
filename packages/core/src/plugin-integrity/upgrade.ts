@@ -83,9 +83,12 @@ export function additiveUpgrade(before: PluginManifest, after: PluginManifest) {
     Object.entries(before.data.companySchemas ?? {}).every(
       ([key, schema]) =>
         isDeepStrictEqual(schema, after.data.companySchemas?.[key]) ||
-        (schema.scope === "company" &&
-          schema.access === undefined &&
-          isDeepStrictEqual({ ...schema, access: "owner" }, after.data.companySchemas?.[key])),
+        // A level never goes away. The database asks the owner before it admits new readers.
+        (after.data.companySchemas?.[key]?.access !== undefined &&
+          isDeepStrictEqual(
+            { ...schema, access: after.data.companySchemas[key].access },
+            after.data.companySchemas[key],
+          )),
     ) &&
     before.publisher === after.publisher &&
     isDeepStrictEqual(before.providesCapabilities, after.providesCapabilities) &&

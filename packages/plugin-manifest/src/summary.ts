@@ -434,6 +434,15 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
     const list = joinList(adds, lang);
     sentences.push(lang === "it" ? `Aggiunge ${list}.` : `Adds ${list}.`);
   }
+  for (const [type, { access }] of Object.entries(manifest.data.companySchemas ?? {})) {
+    if (access === undefined || access === "owner") continue;
+    const name = ADDS[lang][type] ?? declared(type);
+    sentences.push(
+      lang === "it"
+        ? `Solo il titolare e chi ha il permesso ${declared(access)} leggono ${name}.`
+        : `Only the owner and people with the permission ${declared(access)} read ${name}.`,
+    );
+  }
   for (const [purpose, request] of Object.entries(manifest.data.consentRequests ?? {})) {
     sentences.push(
       lang === "it"

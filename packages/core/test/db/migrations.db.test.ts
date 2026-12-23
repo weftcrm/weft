@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import type pg from "pg";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -135,6 +136,7 @@ const SHIPPED = [
   "0125_plugin_documents",
   "0126_original_owner",
   "0127_web_reminders",
+  "0128_record_permission",
 ];
 
 const databases: TestDatabase[] = [];
@@ -231,6 +233,99 @@ describe("migration runner", () => {
       ),
     ).toBe(exportBody);
   });
+
+  // A shared runner needs seconds to reach 0127.
+  it("keeps the owner's level of installed plugins and gives the owner the new permission", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const admin = await database.connect("admin");
+    const shipped = await loadShippedMigrations();
+    await migrate(migrator, shipped, 127);
+    const types = ["lab.recipe", "lab.price"];
+    const card = (id: string) => ({
+      id,
+      data: {
+        adds: { companyRecordTypes: types },
+        companySchemas: {
+          "lab.recipe": { scope: "company", access: "owner" },
+          "lab.price": { scope: "company" },
+        },
+      },
+    });
+    const company = randomUUID();
+    await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+    await admin.query("insert into weft.companies(id,name) values($1,'Example')", [company]);
+    // An installed card, and one uninstalled with its rows after it dropped its type.
+    const plugins = await admin.query<{ id: string }>(
+      `insert into weft.plugins(company_id,plugin_id,manifest,state,retain_until) values
+        ($1,'com.example.lab',$2,'enabled',null),
+        ($1,'com.example.kept',$3,'uninstalled_retained',now()+interval '9 days') returning id`,
+      [company, card("com.example.lab"), card("com.example.kept")],
+    );
+    for (const { id } of plugins.rows)
+      for (const type of types)
+        await admin.query(
+          `insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value,company_scoped)
+            values($1,$2,$3,'one','One','{}',true)`,
+          [company, id, type],
+        );
+    await admin.query("update weft.plugins set manifest=$1 where plugin_id='com.example.kept'", [
+      { id: "com.example.kept" },
+    ]);
+    const before = await admin.query(
+      "select company_id,id,manifest,state,context_revision from weft.plugins order by id",
+    );
+    await migrate(migrator, shipped);
+
+    await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+    expect(
+      (
+        await admin.query(
+          `select p.plugin_id,l.resource,l.level from weft.plugin_record_levels l
+            join weft.plugins p on p.id=l.plugin where l.company_id=$1 order by 1,2`,
+          [company],
+        )
+      ).rows,
+    ).toEqual([
+      { plugin_id: "com.example.kept", resource: "lab.recipe", level: "owner" },
+      { plugin_id: "com.example.lab", resource: "lab.recipe", level: "owner" },
+    ]);
+    // Only the owner's role gets the permission, once.
+    expect(
+      (
+        await admin.query(
+          `select r.ready_key,g.operation,g.fields,g.scope from weft.role_grants g
+            join weft.roles r on r.id=g.role_id where g.company_id=$1 and g.resource='plugin' and g.operation='read'`,
+          [company],
+        )
+      ).rows,
+    ).toEqual([{ ready_key: "owner", operation: "read", fields: ["reserved"], scope: "all" }]);
+    expect(
+      (
+        await admin.query(
+          "select company_id,id,manifest,state,context_revision from weft.plugins order by id",
+        )
+      ).rows,
+    ).toEqual(before.rows);
+    expect(
+      (
+        await admin.query(
+          "select resource,owner_only,count(*)::int from weft.plugin_company_records group by 1,2 order by 1",
+        )
+      ).rows,
+    ).toEqual([
+      { resource: "lab.price", owner_only: false, count: 2 },
+      { resource: "lab.recipe", owner_only: true, count: 2 },
+    ]);
+    // The forced row policy of the companies is back after the backfill.
+    expect(
+      (
+        await admin.query(
+          "select relforcerowsecurity from pg_class where oid='weft.companies'::regclass",
+        )
+      ).rows,
+    ).toEqual([{ relforcerowsecurity: true }]);
+  }, 30_000);
 
   it("reconciles active S94 duplicates before enforcing unique enrollment", async () => {
     const database = await emptyDatabase();

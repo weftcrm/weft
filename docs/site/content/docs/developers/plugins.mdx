@@ -642,11 +642,28 @@ const first = await client.listRecords({ resource, fields: ["record_key", "versi
 
 Pass a non-null `nextCursor` as `cursor` on the next call. Pages can end early at the response byte limit. Use `readRecord` for one key and supply `expectedVersion` for updates. The same `immutable` rule applies. Writes record the acting user, installation, record ID and version without the content.
 
-From `0101_company_record_access`, use `"companySchemas": { "sync.cursor": { "scope": "company", "access": "owner" } }` for a type reserved to active company owners. Keep the corresponding field grants. The database checks the web session on each operation, including calls from plugin code. Historical import requires the owner’s authenticated import session. Omitting `access` keeps the standard company rules. Other values and subject-bound types with `access` are invalid.
+From `0101_company_record_access`, use `"companySchemas": { "sync.cursor": { "scope": "company", "access": "owner" } }` for a type reserved to active company owners. Keep the corresponding field grants. The database checks the web session on each operation, including calls from plugin code. Historical import requires the owner’s authenticated import session. Omitting `access` keeps the standard company rules. Subject-bound types with `access` are invalid.
 
-Adding `"access": "owner"` also restricts existing rows. You cannot restore a previous package that lacks this restriction. The current version stays installed and `restorePlugin` returns `restore_would_widen_access`. To bring back earlier behavior, publish a newer version that keeps `"access": "owner"` on the type. Reinstalling cannot remove the restriction from retained data. Refresh the runner report after applying the migration.
+Adding `"access": "owner"` also restricts existing rows. You cannot restore a previous package that lacks this restriction. The current version stays installed and `restorePlugin` returns `restore_would_widen_access`. To bring back earlier behavior, publish a newer version that keeps `"access": "owner"` on the type. A restore never lowers a level, not even with the owner’s approval. Reinstalling cannot remove the restriction from retained data. Refresh the runner report after applying the migration.
 
 Omit subject policies, contact fields, link grants, `visibility`, `publicFields` and consent bindings. Upgrades cannot change a type's scope. Use the historical import source key for replay. Interactive writes take no idempotency key. No new MCP tools are available.
+
+### Give a record type to a few people
+
+From `0128_record_permission`, `access` also takes a permission of Weft, written `resource.field`. Use `plugin.reserved` for data that a few people need without being owners, such as a recipe for the workshop:
+
+```json
+"companySchemas": { "lab.recipe": { "scope": "company", "access": "plugin.reserved" } }
+```
+
+- The owner always reads the type. Another person reads it only in a web session and only while one of their roles gives the permission on all records. Site managers and the other ready roles do not have `plugin.reserved`. The owner adds it to a custom role.
+- `plugin.reserved` is shared by every installed plugin.
+- A person without the permission gets the same answer as for a record that does not exist, in reads, lists, search, counts, history, traces, flows, archived sheets and documents. Assistants and MCP clients never read the type.
+- Only the owner writes the type.
+- A flow that takes its catalogue from the type, directly or through the sheet of another flow, needs the same permission to open. Its sheets, and the documents made from them, keep the requirement even if a later version drops the type. A public document link closes when the person who issued it loses the permission.
+- An unknown permission stops the installation with `unknown_permission`.
+
+A new version can always raise the level: from none to a permission, and from a permission to `owner`. Going from `owner` to a permission, or from one permission to another, gives new people access. The transition returns `access_review` with the plugin, each record type and the old and new level, and nothing changes. The owner approves exactly that list in Settings, or a caller passes it back as `acceptRecordAccess`. A level never goes away.
 
 ## Consent evidence
 

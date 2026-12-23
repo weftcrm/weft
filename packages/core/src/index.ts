@@ -536,6 +536,7 @@ export {
   pluginSlot,
   pluginSlotCards,
   pluginToolSettings,
+  type RecordAccessReview,
   restorePlugin,
   setPluginRead,
   setPluginWrite,

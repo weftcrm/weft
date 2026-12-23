@@ -82,7 +82,13 @@ After a merge, Weft checks the sites of the original contacts and the surviving 
 
 In **Settings**, open **Team** and select **Create role**. Give the role a name and choose whether it requires two-step sign-in. Select at least one permission. For each permission, select the fields and choose all records, the person's sites or their own records. An unchecked group grants nothing. Save the role, then assign it to people under **Roles**.
 
-Each group comes from one permission of Site manager, Sales, Warehouse or Read only. The database refuses any group that combines fields beyond a single such permission. Custom roles cannot assign roles or change two-step policies. Creating a role leaves the five ready roles unchanged.
+Each group comes from one permission of Site manager, Sales, Warehouse or Read only. The database refuses any group that combines fields beyond a single such permission. One more group, **Plugins**, comes from none of them and gives [reserved company data](#reserved-company-data). Custom roles cannot assign roles or change two-step policies. Creating a role leaves the five ready roles unchanged.
+
+### Reserved company data
+
+Some plugins keep company data that only the owner reads, or only the owner and the people with a permission, such as the recipes of a workshop. The field **Reserved company data** in the group **Plugins** gives that permission. It opens the reserved company data of every installed plugin that uses it, not of one plugin. It lets people read, never change. Data that a plugin keeps for the owner alone stays closed.
+
+Remove the role, or deactivate the person, and the access ends at the next request. This includes pages already open and prepared files.
 
 ## How a permission works
 

@@ -488,11 +488,50 @@ describe("checkManifest", () => {
     expect(check()).toBe(true);
     expect(check({ access: "owner" })).toBe(true);
     expect(check({ access: "owner", scope: undefined })).toBe(false);
-    for (const access of [null, true, "all", "admin"]) expect(check({ access })).toBe(false);
+    expect(check({ access: "plugin.reserved" })).toBe(true);
+    expect(check({ access: "plugin.reserved", scope: undefined })).toBe(false);
+    for (const access of [
+      null,
+      true,
+      "all",
+      "admin",
+      "",
+      "plugin.",
+      ".reserved",
+      "Plugin.reserved",
+      "plugin.reserved.more",
+      "plugin.reserved\n",
+      "owner\n",
+    ])
+      expect(check({ access }), JSON.stringify(access)).toBe(false);
     for (const visibility of ["any", "all"]) expect(check({ visibility })).toBe(false);
     expect(check({ publicFields: { contactId: "text" } })).toBe(false);
     expect(check({}, "link", ["subject"])).toBe(false);
     expect(check({}, "read", ["contact_id"])).toBe(false);
+  });
+  it("says who reads a record type with a permission, and nothing new without one", () => {
+    const summary = (access?: string) => {
+      const result = checkManifest(
+        card({
+          data: {
+            adds: { companyRecordTypes: ["prices.list"] },
+            companySchemas: { "prices.list": { scope: "company", ...(access ? { access } : {}) } },
+            grants: [{ resource: "prices.list", op: "read", fields: ["label"] }],
+            export: false,
+            search: [],
+          },
+        }),
+      );
+      if (!result.ok) throw Error("invalid card");
+      return result.summary;
+    };
+    expect(summary("plugin.reserved").en).toContain(
+      'Only the owner and people with the permission "plugin.reserved" read "prices.list".',
+    );
+    expect(summary("plugin.reserved").it).toContain(
+      'Solo il titolare e chi ha il permesso "plugin.reserved" leggono "prices.list".',
+    );
+    expect(summary("owner")).toEqual(summary());
   });
   it("restricts link grants to the subject of a company record", () => {
     const check = (resource: string, fields: string[], immutable: unknown = true) =>

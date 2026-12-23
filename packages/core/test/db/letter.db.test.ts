@@ -97,6 +97,7 @@ import { type RightsReplica, replayRights, replicateRights } from "../../src/res
 import { coreStores } from "../../src/rights.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 import { mutateDocument } from "./document.mutants.ts";
+import { applyRecordMutant } from "./record-permission.mutants.ts";
 
 const passwordHash = async () => "hash-of-a-fixture-password";
 const CHAIR = "Sedia in faggio";
@@ -3040,6 +3041,7 @@ async function checkDocumentHistories(quote: string, people: string[], assets: s
 
 it("freezes purchase choices and issues one preview per supplier line, bound to both people", async () => {
   await mutateDocument(admin);
+  await applyRecordMutant(admin, process.env.WEFT_RECORD_MUTANT);
   const { readFileSync } = await import("node:fs");
   const docs = await import("../../src/plugin-documents.ts");
   const plugin = await import("../../src/plugins.ts");
@@ -3665,6 +3667,76 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     ).toEqual([]);
 
     expect((await docs.documentList(seller, quote)).originals).toContain(previewOrder.id);
+
+    // A sheet made from a record type with a permission (0128).
+    const reserve = (types: string[]) =>
+      fixture("update weft.plugin_sheets set reserved_types=$2 where target->>'line'=$1::text", [
+        lineId,
+        types,
+      ]);
+    await fixture(
+      "insert into weft.plugin_record_levels(company_id,plugin,resource,level) values($1,$2,'workshop.recipe','plugin.reserved')",
+      [first.id, installation],
+    );
+    await reserve(["workshop.recipe"]);
+    const usual = (
+      await admin.query("select role_id from weft.user_roles where user_id=$1", [first.giulia.id])
+    ).rows.map((row) => String(row.role_id));
+    const recipes = await createCustomRole(business, first.id, first.owner, {
+      name: "Legge le ricette",
+      required: false,
+      bundles: [{ resource: "plugin", operation: "read", fields: ["reserved"], scope: "all" }],
+    });
+    const orderFor = () => docs.previewPluginDocument(seller, business, quote, "en", { orderId });
+    expect((await docs.documentList(seller, quote)).lines).not.toContain(lineId);
+    expect((await docs.documentList(seller, quote)).lines).toHaveLength(lines.length - 1);
+    await expect(orderFor()).rejects.toThrow();
+    await refused(previewOrder.id);
+    await setPersonRoles(business, first.id, first.owner, first.giulia.id, [...usual, recipes]);
+    expect((await docs.documentList(seller, quote)).lines).toContain(lineId);
+    expect((await docs.originalDocument(seller, quote, previewOrder.id)).pdf).toBeTruthy();
+    const held = await orderFor();
+    await docs.confirmPluginDocument(seller, quote, held.id, false);
+    expect((await docs.originalDocument(seller, quote, held.id)).pdf).toBeTruthy();
+    expect(
+      (await admin.query("select reserved_types from weft.plugin_documents where id=$1", [held.id]))
+        .rows,
+    ).toEqual([{ reserved_types: ["workshop.recipe"] }]);
+    const recipeFile = await docs.previewPluginDocument(seller, business, quote, "en", {
+      line: lineId,
+      supplier: "Joinery",
+    });
+    const recipeResult = await docs.confirmPluginDocument(seller, quote, recipeFile.id, true);
+    if (!("url" in recipeResult)) throw Error();
+    const recipeLink = tokenOf(recipeResult.url);
+    const reachable = () =>
+      previewQuoteShare(business, first.id, recipeLink.asset, recipeLink.token);
+    expect(await reachable()).not.toBeNull();
+    const draft = await orderFor();
+    // The live check alone, without the triggers that also close the link.
+    await fixture("delete from weft.user_roles where user_id=$1 and role_id=$2", [
+      first.giulia.id,
+      recipes,
+    ]);
+    expect(await reachable()).toBeNull();
+    await fixture("insert into weft.user_roles(company_id,user_id,role_id) values($1,$2,$3)", [
+      first.id,
+      first.giulia.id,
+      recipes,
+    ]);
+    expect(await reachable()).not.toBeNull();
+    // Losing the role closes the prepared file, the link and the original at once.
+    await setPersonRoles(business, first.id, first.owner, first.giulia.id, usual);
+    expect(
+      (await admin.query("select id from weft.plugin_documents where id=$1", [draft.id])).rows,
+    ).toEqual([]);
+    expect(await reachable()).toBeNull();
+    await refused(held.id);
+    // The file keeps the requirement of the sheet it was made from.
+    await reserve([]);
+    await refused(held.id);
+    expect((await docs.originalDocument(seller, quote, previewOrder.id)).pdf).toBeTruthy();
+
     const sold = await docs.previewPluginDocument(seller, business, quote, "en", {
       line: lineId,
       supplier: "Joinery",
@@ -3747,7 +3819,7 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     expect(JSON.stringify(exported)).not.toContain(restricted.pdf);
     expect(exported).toMatchObject({
       data: {
-        documentShares: Array(3).fill({ recipient: "Joinery" }),
+        documentShares: Array(4).fill({ recipient: "Joinery" }),
         purchaseChoices: [],
       },
     });

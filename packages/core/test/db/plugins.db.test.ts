@@ -2702,6 +2702,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0125_plugin_documents.sql",
     "packages/core/migrations/0126_original_owner.sql",
     "packages/core/migrations/0127_web_reminders.sql",
+    "packages/core/migrations/0128_record_permission.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6877,6 +6878,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.plugin_sheets":
       "Restricted plugin subject links require export and erasure review. Signed sheets survive purge. S69a redacts protected values on health withdrawal.",
     "weft.plugin_numbers": "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_record_levels":
+      "Reading level of each company record type of a plugin, no person data",
     "weft.plugin_write_receipts":
       "Plugin transport and installation state, no core subject mapping",
     "weft.plugins": "Plugin transport and installation state, no core subject mapping",
@@ -6915,6 +6918,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.quote_signing_requests":
       "Open signing screens close on erasure and unsigned requests of the signer are deleted; a signed request stays with its evidence",
     "weft.quotes": "quotes",
+    "weft.record_access_accepts":
+      "Owner acceptance of a wider reading level for one transaction, no person data",
     "weft.record_ai_choices": "Staff destination preference as an opaque reference",
     "weft.record_ai_events":
       "Staff call attribution and opaque references. sweep_assistants expires metadata without a fact",

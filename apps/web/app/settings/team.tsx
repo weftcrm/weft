@@ -360,13 +360,21 @@ export function TeamSection({
               return (
                 <fieldset key={key} style={{ minWidth: 0, overflowWrap: "anywhere" }}>
                   <legend>{label}</legend>
-                  <select name={"scope" + key} aria-label={label} defaultValue="own">
-                    {(["own", "site", "all"] as const).map((scope) => (
-                      <option key={scope} value={scope}>
-                        {t(`settings.team.custom.${scope}`)}
-                      </option>
-                    ))}
-                  </select>
+                  {template.resource === "plugin" ? (
+                    // Company records have no site and no assignee: the whole company or nothing.
+                    <>
+                      <p>{t("settings.team.custom.reserved")}</p>
+                      <input type="hidden" name={"scope" + key} value="all" />
+                    </>
+                  ) : (
+                    <select name={"scope" + key} aria-label={label} defaultValue="own">
+                      {(["own", "site", "all"] as const).map((scope) => (
+                        <option key={scope} value={scope}>
+                          {t(`settings.team.custom.${scope}`)}
+                        </option>
+                      ))}
+                    </select>
+                  )}
                   {template.fields.map((field) => (
                     <label key={field} style={{ display: "block" }}>
                       <input type="checkbox" name={key} value={field} />

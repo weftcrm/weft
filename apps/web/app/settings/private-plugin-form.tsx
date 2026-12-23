@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 
-import type { PrivatePackagePreview as Preview } from "@weft/core";
+import type { PrivatePackagePreview as Preview, RecordAccessReview } from "@weft/core";
 import { useRef, useState } from "react";
 import type { Locale } from "../../i18n/locale";
 import { type MessageKey, translator } from "../../i18n/translate";
 import { FormError } from "../../ui/input";
+import { RecordAccessApproval } from "./record-access";
 
 type PrivatePackagePreview = Preview & { currentVersion?: string };
 
@@ -32,6 +33,8 @@ const PRIVATE_ANSWERS = new Set([
   "private_identity_mismatch",
   "consent_required",
   "erasure_review",
+  "access_review",
+  "unknown_permission",
 ]);
 
 function shortFingerprint(hex: string): string {
@@ -43,6 +46,7 @@ interface InspectResponse {
   readonly preview?: PrivatePackagePreview;
   readonly answer?: string;
   readonly message?: string;
+  readonly review?: RecordAccessReview;
   readonly redirect?: string;
 }
 
@@ -52,6 +56,8 @@ export function PrivatePluginForm({ locale }: { locale: Locale }) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<PrivatePackagePreview | null>(null);
   const [errorText, setErrorText] = useState<string | undefined>(undefined);
+  // The database names what new people could read. The owner approves exactly that.
+  const [review, setReview] = useState<RecordAccessReview | undefined>(undefined);
   const [busy, setBusy] = useState(false);
 
   function formatError(answer?: string, message?: string): string {
@@ -73,6 +79,7 @@ export function PrivatePluginForm({ locale }: { locale: Locale }) {
     setBusy(true);
     setErrorText(undefined);
     setPreview(null);
+    setReview(undefined);
     try {
       const body = new FormData();
       body.set("operation", "inspect");
@@ -116,6 +123,8 @@ export function PrivatePluginForm({ locale }: { locale: Locale }) {
       body.set("consentDigest", preview.consentDigest);
       body.set("consent", "yes");
       if (form.get("erasure") === "yes") body.set("erasure", "yes");
+      const access = form.get("access");
+      if (typeof access === "string") body.set("access", access);
       const response = await fetch("/settings/plugins/private", {
         method: "POST",
         body,
@@ -124,6 +133,7 @@ export function PrivatePluginForm({ locale }: { locale: Locale }) {
       });
       const data = (await response.json()) as InspectResponse;
       if (!data.ok || !data.redirect) {
+        if (data.answer === "access_review") setReview(data.review);
         setErrorText(formatError(data.answer, data.message));
         return;
       }
@@ -207,6 +217,7 @@ export function PrivatePluginForm({ locale }: { locale: Locale }) {
                 </label>
               </>
             ) : null}
+            {review === undefined ? null : <RecordAccessApproval t={t} review={review} />}
             <label>
               <input type="checkbox" name="consent" value="yes" required />{" "}
               {t("settings.plugins.private.consent")}

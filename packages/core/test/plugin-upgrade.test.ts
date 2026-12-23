@@ -58,6 +58,21 @@ it("only accepts additions declared by the card and preserves stable bindings", 
   };
   expect(additiveUpgrade(standalone, restricted)).toBe(true);
   expect(additiveUpgrade(restricted, standalone)).toBe(false);
+  // The database asks the owner before a permission admits new readers.
+  const reserved = {
+    ...standalone,
+    data: {
+      ...standalone.data,
+      companySchemas: {
+        "prices.list": { scope: "company" as const, access: "plugin.reserved" },
+      },
+    },
+  };
+  expect(additiveUpgrade(standalone, reserved)).toBe(true);
+  expect(additiveUpgrade(reserved, restricted)).toBe(true);
+  expect(additiveUpgrade(restricted, reserved)).toBe(true);
+  expect(additiveUpgrade(reserved, standalone)).toBe(false);
+  expect(additiveUpgrade(shared, reserved)).toBe(false);
   expect(additiveUpgrade(shared, standalone)).toBe(false);
   expect(additiveUpgrade(standalone, shared)).toBe(false);
   const numbered = {
