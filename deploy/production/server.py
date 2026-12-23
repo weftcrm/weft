@@ -45,10 +45,13 @@ LONG_GAP = 15 * 60
 
 
 def run(*args, env=None, sink=None, accept=(0,), **options):
+    # A child never reads what a person types for this command.
+    if "input" not in options:
+        options.setdefault("stdin", subprocess.DEVNULL)
     options = {"env": {**CLEAN, **(env or {})}, "stderr": subprocess.DEVNULL,
                "stdout": subprocess.PIPE, **options}
     if sink:
-        with subprocess.Popen(args, stdin=subprocess.DEVNULL, **options) as process:
+        with subprocess.Popen(args, **options) as process:
             try:
                 shutil.copyfileobj(process.stdout, sink, 1024 * 1024)
             except BaseException:
