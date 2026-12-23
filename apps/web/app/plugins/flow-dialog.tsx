@@ -3,20 +3,29 @@
 import "./flow.css";
 import {
   activeFields,
+  blockSides,
   type Decisions,
   type FlowBlock,
+  type FlowOption,
   type FlowState,
   type FlowValues,
+  fieldPersons,
   invalidField,
+  printedParts,
+  shownValues,
+  usesStructure,
   type ViewContent,
+  visibleBlocks,
 } from "@weft/plugin-ui";
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { type ReactNode, useEffect, useEffectEvent, useId, useRef, useState } from "react";
 import { createPortal, flushSync } from "react-dom";
 import type { Locale } from "../../i18n/locale";
 import { translator } from "../../i18n/translate";
 import { BlockView, type BlockViewerContext } from "../../ui/blocks";
 
 type Phase = "open" | "calculate" | "confirm" | "internal" | "print" | "check";
+type Reply = State & { status: ErrorKey | "ok"; field?: string };
+type Listing = { query: string; page: number; items?: FlowOption[]; more: boolean };
 type State = FlowState;
 type ErrorKey =
   | "plugin_disabled"
@@ -28,6 +37,7 @@ type ErrorKey =
   | "invalid"
   | "too_many_records"
   | "invalid_output"
+  | "source_unavailable"
   | "unavailable";
 interface Props {
   pluginId: string;
@@ -97,9 +107,35 @@ function Editor({
   const [signed, setSigned] = useState(false);
   const [approved, setApproved] = useState(false);
   const [bad, setBad] = useState("");
+  // Proposals are shown beside their field and only become answers when accepted.
+  const [proposals, setProposals] = useState<FlowValues>({});
+  const [origins, setOrigins] = useState<Record<string, "proposed">>({});
+  const [lists, setLists] = useState<Record<string, Listing>>({});
+  const [names, setNames] = useState<Record<string, string>>({});
   const manual = state?.mode === "manual";
-  const blocks = flow.blocks.filter((b) => !manual || (!b.protected && b.component !== "model"));
-  const fields = activeFields(flow, manual);
+  const structured = usesStructure(flow);
+  // The server decides what is shown and saved; the browser repeats it only to draw.
+  const owners = fieldPersons(flow);
+  const closed = new Set<string>();
+  if (state?.people)
+    for (const b of flow.blocks) {
+      if (!b.protected || !b.name) continue;
+      // A side whose person is not chosen has no owner: never the subject's consent.
+      const person = owners.get(b.name);
+      const who = person ? values[person] : undefined;
+      const consent = !person
+        ? state.consent
+        : typeof who === "string"
+          ? state.people[who]?.consent
+          : undefined;
+      if (consent !== "yes") closed.add(b.name);
+    }
+  const blocks = visibleBlocks(
+    { blocks: flow.blocks.filter((b) => !manual || (!b.protected && b.component !== "model")) },
+    values,
+  );
+  const fields = activeFields(flow, manual, values, closed);
+  const answers = structured ? shownValues(flow, manual, values, closed) : values;
   const pages = blocks.flatMap((b, i) => (b.component === "step" ? [i] : []));
   const results = step === pages.length;
   const controls = blocks.slice((pages[step] ?? 0) + 1, pages[step + 1]);
@@ -116,16 +152,83 @@ function Editor({
     setBad("");
     if (error !== "version_changed") setError(undefined);
   }
-  function update(name: string, v: FlowValues[string]) {
+  function update(name: string, v: FlowValues[string], proposed = false) {
     change();
-    setValues({ ...values, [name]: v });
+    // Another person: the sheets chosen for the previous one, and their pages, go.
+    const stale = flow.blocks.flatMap((b) =>
+      b.component === "sheet" && b.name && values[name] !== v && owners.get(b.name) === name
+        ? [b.name]
+        : [],
+    );
+    const next = { ...values, [name]: v };
+    for (const k of stale) delete next[k];
+    setValues(next);
+    if (stale.length)
+      setLists((all) =>
+        Object.fromEntries(Object.entries(all).filter(([k]) => !stale.includes(k))),
+      );
     setDecisions({});
+    const { [name]: _, ...rest } = origins;
+    setOrigins(proposed ? { ...rest, [name]: "proposed" } : rest);
+  }
+  // One page of choices, or the proposals of one step, without touching the draft.
+  async function ask(phase: "list" | "propose", extra: object): Promise<Reply | undefined> {
+    try {
+      const response = await fetch("/plugins/" + encodeURIComponent(pluginId) + "/flow", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        cache: "no-store",
+        redirect: "error",
+        signal: AbortSignal.timeout(20000),
+        body: JSON.stringify({
+          generation,
+          target: { ...target, sheet: sheet || target.sheet },
+          phase,
+          mode: state?.mode,
+          stamp: state?.stamp,
+          values: answers,
+          ...extra,
+        }),
+      });
+      const next = (await response.json()) as Reply;
+      if (!ref.current) return;
+      if (next.status === "ok") return next;
+      if (next.status === "invalid" && next.field) invalid(next.field);
+      else setError(next.status);
+    } catch {
+      setError("unavailable");
+    }
+  }
+  async function browse(name: string, query: string, page: number) {
+    setLists({ ...lists, [name]: { query, page, more: false, ...lists[name] } });
+    const next = await ask("list", { list: { field: name, query, page } });
+    if (next?.options) {
+      const found = next.options;
+      setLists((all) => ({
+        ...all,
+        [name]: { query, page, items: found.items, more: found.more },
+      }));
+    }
+  }
+  async function propose(page: number, current = answers) {
+    const begin = pages[page];
+    const at = flow.blocks
+      .filter((b) => b.component === "step")
+      .indexOf(blocks[begin ?? -1] ?? ({} as FlowBlock));
+    const own = blocks.slice((begin ?? 0) + 1, pages[page + 1]);
+    if (at < 0 || !own.some((b) => b.prefill || (flow.propose && b.name))) return;
+    const next = await ask("propose", { step: at, values: current });
+    if (next?.proposals) setProposals(next.proposals);
   }
   function invalid(name: string) {
     setBad(name);
     setError("invalid");
+    // A list not searched yet has no options: its search field takes the focus.
     requestAnimationFrame(() =>
-      ref.current?.querySelector<HTMLElement>('[name="' + name + '"]')?.focus(),
+      (
+        ref.current?.querySelector<HTMLElement>('[name="' + CSS.escape(name) + '"]') ??
+        ref.current?.querySelector<HTMLElement>("#" + CSS.escape(title + name + "-search"))
+      )?.focus(),
     );
   }
   async function call(phase: Phase, selected = sheet, keep = false) {
@@ -154,14 +257,26 @@ function Editor({
             target: { ...target, sheet: selected || target.sheet },
             phase,
             ...(phase !== "open" && { mode: state?.mode, stamp: state?.stamp }),
+            // A check reads the consent of the people chosen now, and only that.
+            ...(phase === "check" && structured && { values: answers }),
             ...((phase === "confirm" || phase === "calculate") && {
-              values,
+              values: answers,
               decisions: phase === "confirm" ? decisions : {},
             }),
             ...(phase === "confirm" && { request: key.current }),
+            // The version of the chosen people, sheets and records this page last read.
+            ...(phase === "confirm" &&
+              structured && {
+                basis: state?.basis,
+                origins: Object.fromEntries(
+                  Object.keys(origins)
+                    .filter((k) => k in answers)
+                    .map((k) => [k, "proposed"]),
+                ),
+              }),
           }),
         });
-        return (await response.json()) as State & { status: ErrorKey | "ok"; field?: string };
+        return (await response.json()) as Reply;
       };
       let next = await send(phase);
       if (!ref.current) return;
@@ -227,9 +342,16 @@ function Editor({
       if (check) {
         if (
           state &&
-          (next.consent !== state.consent || JSON.stringify(next.recipients ?? []) !== list)
+          (next.consent !== state.consent ||
+            JSON.stringify(next.recipients ?? []) !== list ||
+            JSON.stringify(next.people ?? null) !== JSON.stringify(state.people ?? null))
         )
-          setState({ ...state, consent: next.consent ?? null, recipients: next.recipients ?? [] });
+          setState({
+            ...state,
+            consent: next.consent ?? null,
+            recipients: next.recipients ?? [],
+            ...(next.people && { people: next.people }),
+          });
         return;
       }
       if (phase === "internal" || phase === "print") {
@@ -255,6 +377,8 @@ function Editor({
         setCompare(keep);
         if (!keep) {
           setValues(next.saved?.values ?? {});
+          setOrigins({});
+          setProposals({});
           setDecisions({});
           setDirty(false);
           setSigned(Boolean(next.saved));
@@ -327,10 +451,24 @@ function Editor({
     if (step + 1 < pages.length) {
       setStep(step + 1);
       setError(undefined);
+      setProposals({});
+      void propose(step + 1);
       requestAnimationFrame(() => heading.current?.focus());
     } else void call("calculate");
   }
   function show(b: FlowBlock, v: FlowValues[string] | undefined, translate: typeof label) {
+    const name = String(b.name);
+    if (b.component === "sheet") {
+      const read = (signed ? saved?.sources : state?.sources)?.[name];
+      return read ? t("plugins.flow.signed", { number: read.number }) : (names[String(v)] ?? "");
+    }
+    if (b.component === "pick")
+      return (
+        (signed ? saved?.picked : state?.picked)?.[name]?.label ??
+        names[String(v)] ??
+        String(v ?? "")
+      );
+    if (b.component === "person") return state?.people?.[String(v)]?.name ?? names[String(v)] ?? "";
     if (b.component === "choice")
       return (Array.isArray(v) ? v : [v]).map((x) => translate(String(x ?? ""))).join(", ");
     return String(v ?? "") + (b.unit ? " " + translate(b.unit) : "");
@@ -346,6 +484,128 @@ function Editor({
       ) : null;
     }
     if (!name) return null;
+    if (closed.has(name))
+      return (
+        <p className="flow-closed">
+          {label(b.label)}: {t("plugins.flow.closed")}
+        </p>
+      );
+    const offered = proposals[name];
+    const proposal =
+      offered !== undefined && !(b.component === "sheet" || b.component === "pick") ? (
+        JSON.stringify(offered) === JSON.stringify(v) && origins[name] ? (
+          <p className="flow-proposal">{t("plugins.flow.fromProposal")}</p>
+        ) : (
+          <p className="flow-proposal">
+            {t("plugins.flow.proposed", { value: show(b, offered, label) })}{" "}
+            <button
+              type="button"
+              className="button button--secondary"
+              onClick={() => update(name, offered, true)}
+            >
+              {t("plugins.flow.accept")}
+            </button>
+          </p>
+        )
+      ) : null;
+    if (b.component === "sheet" || b.component === "person" || b.component === "pick") {
+      const listing = lists[name] ?? { query: "", page: 0, more: false };
+      const text = label(b.label) + (b.required ? " *" : "");
+      return (
+        <fieldset className="flow-choose" aria-invalid={bad === name}>
+          <legend>{text}</legend>
+          {typeof v === "string" && v && (
+            <p role="status">{t("plugins.flow.chosen", { value: show(b, v, label) })}</p>
+          )}
+          <div className="flow-search">
+            <label className="field" htmlFor={title + name + "-search"}>
+              {t("plugins.flow.search")}
+              <input
+                id={title + name + "-search"}
+                type="search"
+                maxLength={64}
+                value={listing.query}
+                onChange={(e) =>
+                  setLists({ ...lists, [name]: { ...listing, query: e.target.value } })
+                }
+                onKeyDown={(e) => {
+                  if (e.key !== "Enter") return;
+                  e.preventDefault();
+                  void browse(name, listing.query, 0);
+                }}
+              />
+            </label>
+            <button
+              type="button"
+              className="button button--secondary"
+              onClick={() => void browse(name, listing.query, 0)}
+            >
+              {t("plugins.flow.find")}
+            </button>
+          </div>
+          {listing.items &&
+            (listing.items.length ? (
+              <ul className="flow-options">
+                {listing.items.map((o) => (
+                  <li key={o.id}>
+                    <label>
+                      <input
+                        type="radio"
+                        name={name}
+                        checked={v === o.id}
+                        onChange={() => {
+                          const caption =
+                            b.component === "sheet"
+                              ? t("plugins.flow.signed", { number: o.number ?? o.label }) +
+                                (o.at ? " · " + new Date(o.at).toLocaleDateString(locale) : "")
+                              : o.label;
+                          setNames({ ...names, [o.id]: caption });
+                          const next = { ...values, [name]: o.id };
+                          update(name, o.id);
+                          if (b.component !== "person")
+                            void propose(
+                              step,
+                              structured ? shownValues(flow, manual, next, closed) : next,
+                            );
+                        }}
+                      />
+                      {b.component === "sheet"
+                        ? t("plugins.flow.signed", { number: o.number ?? o.label }) +
+                          (o.at ? " · " + new Date(o.at).toLocaleDateString(locale) : "")
+                        : o.label}
+                    </label>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p role="status">{t("plugins.flow.none")}</p>
+            ))}
+          {listing.items && (listing.page > 0 || listing.more) && (
+            <nav className="flow-pages" aria-label={label(b.label)}>
+              {listing.page > 0 && (
+                <button
+                  type="button"
+                  className="button button--secondary"
+                  onClick={() => void browse(name, listing.query, listing.page - 1)}
+                >
+                  {t("plugins.flow.previous")}
+                </button>
+              )}
+              <span role="status">{t("plugins.flow.page", { page: listing.page + 1 })}</span>
+              {listing.more && (
+                <button
+                  type="button"
+                  className="button button--secondary"
+                  onClick={() => void browse(name, listing.query, listing.page + 1)}
+                >
+                  {t("plugins.flow.more")}
+                </button>
+              )}
+            </nav>
+          )}
+        </fieldset>
+      );
+    }
     const props = {
       id: title + name,
       name,
@@ -358,6 +618,7 @@ function Editor({
     if (b.multiple)
       return (
         <fieldset className="flow-options">
+          {proposal}
           <legend>{text}</legend>
           {b.options?.map((o) => (
             <label key={o}>
@@ -379,82 +640,75 @@ function Editor({
         </fieldset>
       );
     return (
-      <label className="field" htmlFor={title + name}>
-        {text}
-        {b.component === "choice" ? (
-          <select {...props} value={v ?? ""} onChange={(e) => update(name, e.target.value)}>
-            <option value="">{t("plugins.flow.choose")}</option>
-            {b.options?.map((o) => (
-              <option key={o} value={o}>
-                {label(o)}
-              </option>
-            ))}
-          </select>
-        ) : b.component === "note" ? (
-          <textarea
-            {...props}
-            rows={3}
-            maxLength={b.maxLength}
-            value={v ?? ""}
-            onChange={(e) => update(name, e.target.value)}
-          />
-        ) : (
-          <input
-            {...props}
-            type={b.component === "number" ? "number" : "text"}
-            inputMode={b.component === "number" ? "decimal" : undefined}
-            value={v ?? ""}
-            min={b.min}
-            max={b.max}
-            step={b.step}
-            maxLength={b.maxLength}
-            onChange={(e) =>
-              update(
-                name,
-                b.component === "number" && e.target.value !== ""
-                  ? e.target.valueAsNumber
-                  : e.target.value,
-              )
-            }
-          />
-        )}
-      </label>
+      <>
+        {proposal}
+        <label className="field" htmlFor={title + name}>
+          {text}
+          {b.component === "choice" ? (
+            <select {...props} value={v ?? ""} onChange={(e) => update(name, e.target.value)}>
+              <option value="">{t("plugins.flow.choose")}</option>
+              {b.options?.map((o) => (
+                <option key={o} value={o}>
+                  {label(o)}
+                </option>
+              ))}
+            </select>
+          ) : b.component === "note" ? (
+            <textarea
+              {...props}
+              rows={3}
+              maxLength={b.maxLength}
+              value={v ?? ""}
+              onChange={(e) => update(name, e.target.value)}
+            />
+          ) : (
+            <input
+              {...props}
+              type={b.component === "number" ? "number" : "text"}
+              inputMode={b.component === "number" ? "decimal" : undefined}
+              value={v ?? ""}
+              min={b.min}
+              max={b.max}
+              step={b.step}
+              maxLength={b.maxLength}
+              onChange={(e) =>
+                update(
+                  name,
+                  b.component === "number" && e.target.value !== ""
+                    ? e.target.valueAsNumber
+                    : e.target.value,
+                )
+              }
+            />
+          )}
+        </label>
+      </>
     );
   }
   const template = signed ? saved?.template : undefined;
-  const frozen = template?.blocks ?? blocks;
+  // A signed sheet shows and prints only the parts its own answers showed.
+  const frozen = template ? visibleBlocks(template, saved?.values ?? {}) : blocks;
   const translate = (k: string) => template?.messages[locale][k] ?? label(k);
   function display(data: FlowValues, review?: Decisions, side?: string) {
-    let group = "";
     return (
-      <dl className="flow-list">
-        {frozen.map((b) => {
-          if (b.side) group = b.side;
-          if (
-            !b.name ||
-            (side && group && side !== group) ||
-            (review && b.protected && state?.mode === "revoked")
-          )
-            return null;
-          if (signed && saved?.removed?.includes(b.name))
-            return review ? null : (
-              <div key={b.name}>
-                <dt>{translate(b.label)}</dt>
-                <dd>{t("plugins.flow.removed")}</dd>
-              </div>
-            );
-          const v = data[b.name],
-            d = review?.[b.name];
-          if (v === undefined || v === "" || d?.action === "exclude" || (review && b.review && !d))
-            return null;
-          return (
-            <div key={b.name}>
-              <dt>{translate(b.label)}</dt>
-              <dd>{d?.action === "correct" ? d.text : show(b, v, translate)}</dd>
-            </div>
-          );
-        })}
-      </dl>
+      <SheetList
+        blocks={frozen}
+        data={data}
+        review={review}
+        side={side}
+        revoked={state?.mode === "revoked"}
+        gone={(name) =>
+          !signed
+            ? undefined
+            : saved?.removed?.includes(name)
+              ? t("plugins.flow.removed")
+              : saved?.closed?.includes(name)
+                ? t("plugins.flow.closedValue")
+                : undefined
+        }
+        translate={translate}
+        show={(b, v) => show(b, v, translate)}
+      />
     );
   }
   const reviews = fields.filter((b) => b.review && b.name && String(values[b.name] ?? "").trim());
@@ -463,7 +717,6 @@ function Editor({
     if (b.side) groups.push({ heading: b, items: [] });
     else groups.at(-1)?.items.push(b);
   const preview = frozen.find((b) => b.component === "preview");
-  const parts = frozen.filter((b) => b.side);
   const stamp = saved ? (
     <p className="flow-stamp">
       {t("plugins.flow.signed", { number: saved.number })} ·{" "}
@@ -846,32 +1099,96 @@ function Editor({
       )}
       {printing && saved && (
         <article>
-          {(printing === "print" && parts.length ? parts : [undefined]).map((part) => (
-            <section key={part?.side ?? "all"}>
-              <h2>
-                {template?.title[locale] ?? content.title[locale]} {part && translate(part.label)}
-              </h2>
-              {stamp}
-              {state?.lineRemoved && <p>{t("plugins.flow.lineRemoved")}</p>}
-              {display(
-                saved.values,
-                printing === "print" ? saved.decisions : undefined,
-                part?.side,
-              )}
-              {printing === "internal" && !flow.binding && (
-                <dl className="flow-list">
-                  {saved.output.summary.map(([k, v]) => (
-                    <div key={k}>
-                      <dt>{k}</dt>
-                      <dd>{v}</dd>
-                    </div>
-                  ))}
-                </dl>
-              )}
-            </section>
-          ))}
+          <PrintParts blocks={frozen} split={printing === "print"}>
+            {(part) => (
+              <>
+                <h2>
+                  {template?.title[locale] ?? content.title[locale]} {part && translate(part.label)}
+                </h2>
+                {stamp}
+                {state?.lineRemoved && <p>{t("plugins.flow.lineRemoved")}</p>}
+                {display(
+                  saved.values,
+                  printing === "print" ? saved.decisions : undefined,
+                  part?.side,
+                )}
+                {printing === "internal" && !flow.binding && (
+                  <dl className="flow-list">
+                    {saved.output.summary.map(([k, v]) => (
+                      <div key={k}>
+                        <dt>{k}</dt>
+                        <dd>{v}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                )}
+              </>
+            )}
+          </PrintParts>
         </article>
       )}
     </dialog>
   );
+}
+
+/**
+ * The values of a sheet as a list. With a side, only that side and the blocks
+ * outside any side: a side ends at the next side or the next step.
+ */
+export function SheetList(props: {
+  blocks: FlowBlock[];
+  data: FlowValues;
+  review?: Decisions | undefined;
+  side?: string | undefined;
+  revoked: boolean;
+  /** The text shown instead of a removed or closed value, if it is one. */
+  gone: (name: string) => string | undefined;
+  translate: (key: string) => string;
+  show: (b: FlowBlock, v: FlowValues[string] | undefined) => string;
+}) {
+  const { blocks, data, review, side, translate } = props;
+  const sides = blockSides(blocks);
+  return (
+    <dl className="flow-list">
+      {blocks.map((b, i) => {
+        const group = sides[i];
+        if (
+          !b.name ||
+          (side && group && side !== group) ||
+          (review && b.protected && props.revoked)
+        )
+          return null;
+        const gone = props.gone(b.name);
+        if (gone)
+          return review ? null : (
+            <div key={b.name}>
+              <dt>{translate(b.label)}</dt>
+              <dd>{gone}</dd>
+            </div>
+          );
+        const v = data[b.name],
+          d = review?.[b.name];
+        if (v === undefined || v === "" || d?.action === "exclude" || (review && b.review && !d))
+          return null;
+        return (
+          <div key={b.name}>
+            <dt>{translate(b.label)}</dt>
+            <dd>{d?.action === "correct" ? d.text : props.show(b, v)}</dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+/** One printed section for each side, each side once even when it returns in later steps. */
+export function PrintParts(props: {
+  blocks: FlowBlock[];
+  split: boolean;
+  children: (part: FlowBlock | undefined) => ReactNode;
+}) {
+  const parts = props.split ? printedParts(props.blocks).map((p) => p.head) : [];
+  return (parts.length ? parts : [undefined]).map((part) => (
+    <section key={part?.side ?? "all"}>{props.children(part)}</section>
+  ));
 }

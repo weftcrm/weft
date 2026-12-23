@@ -3,7 +3,8 @@ import { isDeepStrictEqual } from "node:util";
 import type { PluginManifest } from "@weft/plugin-manifest";
 
 // This is the plugin contract version, independent of the build commit.
-export const PLUGIN_ENGINE = "0.1.0";
+/** Raised to 0.1.1 for flow conditions, people, sheet reads, catalogue picks and proposals. */
+export const PLUGIN_ENGINE = "0.1.1";
 
 function compare(left: number[], right: number[]) {
   for (let i = 0; i < 3; i++) {

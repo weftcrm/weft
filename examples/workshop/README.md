@@ -16,9 +16,12 @@ grants. The owner browser suite does this through the real upload form in
    finishes. A simulator can calculate but has no subject or save action.
 2. Open **Workshop survey** on an assigned contact at one of your sites.
    Continue to the reference, review free text and explicitly confirm.
-3. Choose **Configure panels** on a saved draft quote line. Correct the
-   reference and exclude the optional note. The reviewed copy separates
-   sides A and B. Reopen after acceptance to see the frozen sheet.
+3. Choose **Configure panels** on a saved draft quote line. Choose
+   **Survey sheet** as the origin and pick the survey confirmed in step 2:
+   its width and finish appear as proposals that you accept or change.
+   Choose two sides and the person for each side. Correct the reference and
+   exclude the optional note. The reviewed copy separates sides A and B.
+   Reopen after acceptance to see the frozen sheet.
 
 The manifest-only example uses the core's `binding: "fields"` for a signed,
 data-only projection. To run the calculation in `plugin.mjs`, remove
@@ -110,3 +113,27 @@ The browser retains unsaved edits in memory and warns on close or reload.
 A retry uses the same request ID. HTTP 409 distinguishes newer state, lost
 access, changed consent, disabled, changed and unverifiable packages.
 Reopen to reauthorize or compare the current version with the draft.
+
+## Structure of a product line
+
+The line flow uses every optional part of engine `0.1.1`, so its manifest
+declares `"engines": { "weft": ">=0.1.1 <1.0.0" }`:
+
+- `origin` chooses typed values or a survey. The `survey` sheet block
+  appears only for a survey and reads `width` and `finish` of the confirmed
+  contact survey. `width` and `finish` declare `prefill` from it.
+- `edge` appears only for the `plus` model. `stock` picks a record of the
+  `workshop.stock` catalogue by search and pages; `depth` is proposed from it.
+- `layout` decides the sides: `single` shows one joined piece, `two` shows
+  sides A and B and the choice of `person_a` and `person_b`, contacts linked
+  to the quote's contact. The protected `note` of side B belongs to
+  `person_b` and needs that person's consent.
+- In the executable variant, `propose` names `workshop.measure@1`, which
+  proposes a reference for step 2 from the width of step 1.
+
+The host drops hidden answers, resolves only the chosen people, sheets and
+records, and checks them again at confirmation. The sheet records the read
+sheets, the picked records, which values were proposed or typed, and the
+person and purpose of each protected value. Erasure for one person and one
+purpose removes only that person's values; a withdrawal closes them on the
+reviewed copy.

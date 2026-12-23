@@ -42,6 +42,10 @@ Apply [0116](../packages/core/migrations/0116_sms.sql) and refresh the Linux bar
 
 Before enabling customer requests, make `weft.sms_customer_start` and `weft.sms_code_verify` `SECURITY DEFINER` functions with a fixed, trusted search path. Grant the dedicated customer role execution only on these entry points and test that both reject staff identities. Never grant execution on `weft.sms_reserve`. Its caller supplies the staff identity and test cost, so direct access would bypass the checks in the entry points.
 
+## Flows for a product line
+
+Apply [0121](../packages/core/migrations/0121_flow_structure.sql) with old processes stopped, then refresh the Linux barrier report. Plugin flows can read a confirmed sheet of another flow of the same plugin, give each side to a person linked to the quote contact with that person's own consent, propose values the operator accepts, show blocks by declared conditions and page a catalogue by search. The plugin engine is now `0.1.1`; a manifest using any of these parts declares `engines.weft` from `0.1.1`. See [flows for a product line](../docs/site/content/docs/developers/plugins.mdx#flows-for-a-product-line). Supplier sheets per side, customer quote text, imported sheet history, figures on the quote line and devices are not part of this slice.
+
 ## Direct AI keys
 
 Apply [0117](../packages/core/migrations/0117_direct_ai.sql) with old processes stopped, then refresh the Linux barrier report. See [owner setup and limits](../docs/site/content/docs/team/personal-ai.mdx#direct-billing-with-an-api-key). The provider fixtures exercise request formats, the owner workflow and replay handling. Live supplier accounts, geography and charges still require human verification.

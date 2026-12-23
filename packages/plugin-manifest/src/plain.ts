@@ -30,6 +30,8 @@ type Schema = {
   readonly if?: Schema;
   readonly then?: Schema;
   readonly else?: Schema;
+  /** The first alternative that reads the value. Used only where shapes cannot overlap. */
+  readonly anyOf?: readonly Schema[];
 };
 
 const patterns = new Map<string, RegExp>();
@@ -62,6 +64,15 @@ function isIssue(value: unknown): value is ManifestIssue {
 /** Copy only validated own data properties. Accessors and proxies never run. */
 function read(value: unknown, schema: Schema, path: string): { value: Json } | ManifestIssue {
   if (schema.$ref) return read(value, MANIFEST_SCHEMA.$defs.fieldList, path);
+  if (schema.anyOf) {
+    let first: ManifestIssue | undefined;
+    for (const option of schema.anyOf) {
+      const found = read(value, option, path);
+      if (!isIssue(found)) return found;
+      first ??= found;
+    }
+    return first ?? issue("type", path);
+  }
   if (schema.const !== undefined && schema.const !== value) return issue("value", path);
   if (schema.enum && !schema.enum.some((item) => item === value)) {
     if (schema === VIEW_SLOT_SCHEMA) return issue("unknown_slot", path);

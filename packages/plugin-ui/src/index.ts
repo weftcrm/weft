@@ -25,6 +25,7 @@ export * from "./flow.ts";
 export { type ParseResult, parseBlock } from "./parse.ts";
 export {
   CONTACT_SLOTS,
+  FLOW_LIMITS,
   MENU_SLOTS,
   MODEL_FORMAT_SCHEMA,
   MODEL_LIMITS,

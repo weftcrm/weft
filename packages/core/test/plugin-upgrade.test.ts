@@ -5,9 +5,29 @@ import { expect, it } from "vitest";
 import { additiveUpgrade, supportsEngine, validSteps } from "../src/plugin-integrity/upgrade.ts";
 
 it("matches partial, caret and bounded plugin engine versions", () => {
-  for (const range of ["0", "0.1", "0.1.0", "^0.1", "^0.1.0", ">=0.1.0 <1.0.0", ">0.0.1 <=0.1.0"])
+  for (const range of [
+    "0",
+    "0.1",
+    "0.1.1",
+    "^0.1",
+    "^0.1.0",
+    "^0.1.1",
+    ">=0.1.0 <1.0.0",
+    ">0.1.0 <1.0.0",
+    ">0.0.1 <=0.1.1",
+  ])
     expect(supportsEngine(range), range).toBe(true);
-  for (const range of ["1", "0.2", "^0.0.1", "^0.0", "^1", ">0.1.0 <1.0.0", ">=0.0.1 <0.1.0"])
+  // The engine is 0.1.1: an exact pin to 0.1.0 or a range that ends there no longer matches.
+  for (const range of [
+    "1",
+    "0.2",
+    "0.1.0",
+    "^0.0.1",
+    "^0.0",
+    "^1",
+    ">0.1.1 <1.0.0",
+    ">0.0.1 <=0.1.0",
+  ])
     expect(supportsEngine(range), range).toBe(false);
 });
 it("only accepts additions declared by the card and preserves stable bindings", () => {

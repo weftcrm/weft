@@ -7,6 +7,16 @@ for await (const line of reader) {
   const { token, input } = JSON.parse(line);
   if (!["workshop.measure@1", "workshop.sign@1"].includes(input.operation))
     throw Error("Unknown operation");
+  if (input.context?.phase === "propose") {
+    // Propose a reference for the shown piece of step 2 from the width typed in step 1.
+    const { width, layout } = input.values;
+    const values =
+      input.context.step === 1 && typeof width === "number"
+        ? { [layout === "single" ? "piece" : "code"]: "W" + String(width) }
+        : {};
+    process.stdout.write(JSON.stringify({ type: "done", token, result: { values } }) + "\n");
+    break;
+  }
   if (input.context?.phase === "open") {
     const rows = input.context.line.extensions?.map((x) => [x.side, x.schema]) ?? [];
     process.stdout.write(
