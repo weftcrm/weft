@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
 
 from questions import CANDIDATES, TRIALS, destinations, filtered, profile, receipt
-from protocol import FRAME, LIMITS, PROGRAMS, PROMPT, bridge, challenge, valid
+from protocol import ASK_SECONDS, FRAME, LIMITS, PROGRAMS, PROMPT, bridge, challenge, valid
 from store import HOME, TEMP, WORK, Store, clear, prepare
 
 AVAILABLE = {"state": "available"}
@@ -239,11 +239,14 @@ class Job:
         self.hosts = CANDIDATES[self.provider] if trial else destinations(self.provider)
         if not self.hosts or self.path.with_suffix(".removed").exists():
             return UNAVAILABLE
-        before = list(profile())
+        # The profile comparison is CPU-bound. Run it off the event loop, so a
+        # disconnect or a deadline still reaches this supervisor while it runs.
+        before = await asyncio.to_thread(lambda: list(profile()))
         rc, output = await self.invoke("ask")
         if rc or self.cancelled or self.path.with_suffix(".removed").exists():
             return UNAVAILABLE
-        answer = filtered(self.provider, output, self.request["maxOutputBytes"], before)
+        answer = await asyncio.to_thread(
+            filtered, self.provider, output, self.request["maxOutputBytes"], before)
         if trial:
             if answer != trial or not self.observed:
                 return UNAVAILABLE
@@ -334,7 +337,8 @@ class Runner:
     async def execute(self, job, lease):
         with lease:
             try:
-                return await job.run(self.login_seconds if self.login else 28)
+                return await job.run(self.login_seconds if self.login else
+                                     ASK_SECONDS if self.question else 28)
             finally:
                 with admission():
                     self.lease.unlink(missing_ok=True)
@@ -523,11 +527,13 @@ class Runner:
 
     async def serve(self, reader, writer):
         try:
-            async with asyncio.timeout(29):
+            async with asyncio.timeout(29) as deadline:
                 # Third frame element only exists on the root-only local trial channel.
                 frame = json.loads(await reader.readline())
                 body, attempt = frame[:2]
                 if valid(body, attempt) and body["provider"] == self.provider:
+                    if body["operation"] == "ask":
+                        deadline.reschedule(asyncio.get_running_loop().time() + ASK_SECONDS + 1)
                     handler = self.interactive if self.login else self.dispatch
                     if self.question:
                         handler = self.question_slot

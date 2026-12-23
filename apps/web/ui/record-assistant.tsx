@@ -12,6 +12,8 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
   const [busy, setBusy] = useState(false);
   const [uncertain, setUncertain] = useState(false);
   const version = useRef(0);
+  // The exact fields shown in the preview. Send reuses them with the preview's request ID.
+  const draft = useRef<FormData | null>(null);
   const panel = useRef<HTMLDetailsElement>(null);
   const close = useCallback(() => {
     if (panel.current) panel.current.open = false;
@@ -38,13 +40,75 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
     const seq = ++version.current;
     setBusy(true);
     data.set("stamp", view?.stamp ?? "");
-    const result = await consult(contact, data).catch(() => null);
+    const op = data.get("op");
+    if (op === "preview") draft.current = data;
+    // A lost response (a proxy error, a closed tab) cannot tell whether the
+    // question left. It is uncertain, and nothing is resent.
+    const result = await consult(contact, data).catch(() => (op === "ask" ? undefined : null));
     if (seq === version.current) {
-      setUncertain(!result && data.get("op") === "ask");
-      setView(result);
+      if (op === "ask" || !result?.preview) draft.current = null;
+      setUncertain(result === undefined);
+      setView(result ?? null);
       setBusy(false);
     }
   }
+  function send() {
+    const data = draft.current;
+    if (!data || !view?.preview) return;
+    const copy = new FormData();
+    for (const [key, value] of data) copy.append(key, value);
+    copy.set("op", "ask");
+    copy.set("request", view.preview.request);
+    copy.set("token", view.preview.token);
+    void submit(copy);
+  }
+  const payer = (value: string) =>
+    value === "subscription"
+      ? t("Usa il tuo abbonamento personale.", "Uses your own subscription.")
+      : value === "consumption"
+        ? t(
+            "Addebitato a consumo all'account dell'azienda presso il fornitore.",
+            "Billed per use to the company's account with the provider.",
+          )
+        : t(
+            "Pagato con la chiave dell'azienda presso il fornitore.",
+            "Paid with the company's own key with the provider.",
+          );
+  const destination = (p: { label: string; route: string }) =>
+    p.route === "direct"
+      ? t("Chiave aziendale", "Company key") + " · " + p.label
+      : p.route === "personal"
+        ? t("Il tuo abbonamento", "Your subscription") + " · " + p.label
+        : p.label;
+  const uncertainText = t(
+    "Esito sconosciuto. Il fornitore potrebbe aver ricevuto la domanda e la richiesta potrebbe essere già stata addebitata. Nessun nuovo invio automatico.",
+    "Outcome unknown. The provider may have received the question and the request may already have incurred a charge. Weft will not retry automatically.",
+  );
+  const unansweredText = t(
+    "Domanda inviata. Nessuna risposta utilizzabile. Nessun nuovo invio automatico.",
+    "Question sent. No usable answer. Weft will not resend automatically.",
+  );
+  const notice = (state: string | null | undefined) =>
+    state === "uncertain" || state === "send"
+      ? uncertainText
+      : state === "unanswered"
+        ? unansweredText
+        : state === "repeat"
+          ? t(
+              "Questa domanda è già stata inviata una volta. Weft non la invia di nuovo. Controlla la risposta o prepara una nuova domanda.",
+              "This question was already sent once. Weft does not send it again. Check the answer or prepare a new question.",
+            )
+          : state === "busy"
+            ? t(
+                "Un'altra tua domanda è ancora in corso, oppure la chiave aziendale è occupata. Attendi e riprova con una nuova anteprima.",
+                "Another question of yours is still running, or the company key is busy. Wait, then prepare a new preview.",
+              )
+            : state === "reconnect"
+              ? t(
+                  "Il tuo abbonamento è scollegato o scaduto. Apri Impostazioni › AI › Abbonamenti personali, collegalo di nuovo e poi chiedi ancora.",
+                  "Your subscription is disconnected or expired. Open Settings › AI › Personal subscriptions, connect it again, then ask again.",
+                )
+              : null;
   const noSource = t("Nessuna fonte aziendale.", "No company source.");
   return (
     <section className="record-assistant" aria-label={t("Assistente scheda", "Record assistant")}>
@@ -62,10 +126,7 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
         {view === null && (
           <p role="alert">
             {uncertain
-              ? t(
-                  "Risposta non disponibile. La richiesta potrebbe essere già stata addebitata. Nessun nuovo invio automatico.",
-                  "No answer available. The request may already have incurred a charge. Weft will not retry automatically.",
-                )
+              ? uncertainText
               : t(
                   "Operazione non disponibile. La proposta può essere scaduta o i permessi o i dati possono essere cambiati. Riapri e verifica lo storico.",
                   "Unavailable. The suggestion may have expired or access or data may have changed. Reopen and check history.",
@@ -74,6 +135,13 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
         )}
         {view && (
           <fieldset disabled={busy}>
+            {notice(view.outcome) && <p role="alert">{notice(view.outcome)}</p>}
+            {!view.outcome && !view.preview && notice(view.pending?.state) && (
+              <p role="status">
+                {t("Ultima domanda su questa scheda: ", "Last question on this record: ")}
+                {notice(view.pending?.state)}
+              </p>
+            )}
             {view.fact && (
               <form action={submit}>
                 <input type="hidden" name="fact" value={view.fact} />
@@ -125,7 +193,9 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
                     <bdi>{turn.content.question}</bdi>
                   </strong>
                   <p>
-                    {turn.content.provider} · {t("Bozza da verificare", "Draft for review")}
+                    {turn.content.provider}
+                    {turn.content.payer && " · " + payer(turn.content.payer)} ·{" "}
+                    {t("Bozza da verificare", "Draft for review")}
                   </p>
                   <blockquote dir="auto">{turn.content.answer}</blockquote>
                   {turn.content.source ? (
@@ -183,17 +253,30 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
                       {t("Senza fonte", "No source")}
                     </label>
                   )}
-                  <label>
-                    {t("Fornitore", "Provider")}
-                    <select name="revision" required defaultValue="">
-                      <option value="">{t("Scegli", "Choose")}</option>
-                      {view.providers.map((p) => (
-                        <option key={p.revision} value={p.revision}>
-                          {p.label}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  {view.providers.length === 1 ? (
+                    <p>
+                      <input type="hidden" name="revision" value={view.providers[0]?.revision} />
+                      {t("Risponde", "Answered by")}:{" "}
+                      {destination(view.providers[0] ?? { label: "", route: "" })}
+                    </p>
+                  ) : (
+                    <label>
+                      {t("Chi risponde", "Answered by")}
+                      <select
+                        name="revision"
+                        required
+                        defaultValue={view.choice ?? ""}
+                        key={view.choice ?? ""}
+                      >
+                        <option value="">{t("Scegli", "Choose")}</option>
+                        {view.providers.map((p) => (
+                          <option key={p.revision} value={p.revision}>
+                            {destination(p)}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                   <p>
                     {t(
                       "I messaggi in arrivo sono inizialmente classificati come incerti. Puoi selezionarli solo dopo che qualcuno li ha classificati come operativi, privati o riservati.",
@@ -231,12 +314,29 @@ export function RecordAssistant({ contact, locale }: { contact: string; locale: 
                     )}{" "}
                     {view.hours} h.
                   </p>
-                  <button type="submit" className="button" name="op" value="ask">
-                    {t("Chiedi", "Ask")}
+                  <button type="submit" className="button" name="op" value="preview">
+                    {t("Controlla prima di inviare", "Review before sending")}
                   </button>
                 </>
               )}
             </form>
+            {view.preview && (
+              <section aria-label={t("Anteprima dell'invio", "Sending preview")}>
+                <p>
+                  <strong>{t("Risponde", "Answered by")}:</strong> {destination(view.preview)}
+                </p>
+                <p>
+                  <strong>{t("Chi paga", "Who pays")}:</strong> {payer(view.preview.payer)}
+                </p>
+                <details open>
+                  <summary>{t("Cosa sarà inviato", "What will be sent")}</summary>
+                  <pre>{view.preview.prompt}</pre>
+                </details>
+                <button type="button" className="button" onClick={send}>
+                  {t("Invia una volta", "Send once")}
+                </button>
+              </section>
+            )}
           </fieldset>
         )}
       </details>

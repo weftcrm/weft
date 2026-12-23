@@ -273,7 +273,10 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
             },
           },
         });
-        await expect(rotating(ask)).rejects.toThrow("ai_policy");
+        // A reply withheld after the question left is "sent, no usable answer".
+        await expect(rotating(ask)).rejects.toThrow(
+          rotateAt === "status" ? "ai_policy" : "ai_unanswered",
+        );
         expect(operations).toEqual(rotateAt === "status" ? ["status"] : ["status", "ask"]);
       }
       // A late refusal cannot undo a send. Check transport order and count as well as the result.
@@ -298,7 +301,7 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
               return current;
             },
           }),
-        ).rejects.toThrow("ai_policy");
+        ).rejects.toThrow(revokeAt === "status" ? "ai_policy" : "ai_unanswered");
         expect(events).toEqual(
           revokeAt === "status"
             ? ["authorize", "status", "authorize"]
@@ -307,6 +310,19 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
         expect(sent).toBe(revokeAt === "status" ? 1 : 2);
       }
       current = true;
+      // The executor's explicit "unanswered" reaches the caller as such.
+      const silent = personalQuestion(scope, "Claude", {
+        official: {
+          ...executor,
+          async run(req, signal) {
+            if (req.operation !== "ask") return installation.official.run(req, signal);
+            sent++;
+            return { state: "unanswered" };
+          },
+        },
+      });
+      await expect(silent(ask)).rejects.toThrow("ai_unanswered");
+      sent--;
       // The ordinary path must not silently project away a health classification.
       for (const marked of [
         { ...ask, health: true },

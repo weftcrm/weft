@@ -44,7 +44,13 @@ export async function POST(request: Request) {
     return new Response(answer, { headers });
   } catch (error) {
     const reason = error instanceof Error ? error.message : "";
-    const status = reason === "ai_uncertain" ? 504 : reason === "ai_unanswered" ? 502 : 403;
-    return new Response(null, { status, headers });
+    // A proxy can also answer 502 or 504 when the app is unreachable. Only this
+    // explicit marker means the question was sent and no usable answer came back.
+    if (reason === "ai_unanswered")
+      return new Response(null, {
+        status: 502,
+        headers: { ...headers, "x-weft-outcome": "unanswered" },
+      });
+    return new Response(null, { status: reason === "ai_uncertain" ? 504 : 403, headers });
   }
 }

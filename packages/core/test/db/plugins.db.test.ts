@@ -2691,6 +2691,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0117_direct_ai.sql",
     "packages/core/migrations/0118_web_lines.sql",
     "packages/core/migrations/0119_consent_history_closed.sql",
+    "packages/core/migrations/0120_record_ai_destinations.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6674,6 +6675,7 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.quote_lines": "Quote export and contract review",
     "weft.quote_prints": "Staging and print metadata without original bytes",
     "weft.quotes": "quotes",
+    "weft.record_ai_choices": "Staff destination preference as an opaque reference",
     "weft.record_ai_events":
       "Staff call attribution and opaque references. sweep_assistants expires metadata without a fact",
     "weft.record_ai_policy": "Staff access and retention settings",
