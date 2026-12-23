@@ -129,6 +129,12 @@ To run a subset while developing, call Vitest directly. That never replaces a re
 pnpm --filter @weft/core exec vitest run test/migration-files.test.ts -t "manifest"
 ```
 
+## Declarative plugin flows
+
+[Unit tests](../packages/core/test/plugin-flow.test.ts) validate all three Workshop slots, reject unknown flow properties, check protected inputs and mandatory review, and exercise the runner protocol. The [database suite](../packages/core/test/db/plugins.db.test.ts) runs the signed executable [Workshop fixture](../examples/workshop/README.md) through `pluginFlow` with a test supervisor. It checks read limits, consent changes, immutable quote lines and archived sheets after line removal.
+
+The [S42 browser scenario](../apps/web/test/browser/owner.browser.test.ts) uploads the package and exercises the menu simulator, contact survey and quote configurator. Linux runs the executable sample through a test socket. macOS uses the manifest alone with `binding: "fields"`.
+
 ## CI
 
 The PostgreSQL 19 and 18 database and sealed browser jobs, the S22 compatibility job and the [test-server install overlay](../deploy/test-server/compose.ci.yaml) turn off `fsync`, `synchronous_commit` and `full_page_writes` on throwaway databases. The server [compose.yaml](../deploy/test-server/compose.yaml) leaves these settings unchanged.

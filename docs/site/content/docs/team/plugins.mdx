@@ -83,6 +83,12 @@ localized invalid-manifest warning with the reason. Valid cards keep working
 without reinstallation; a slot still selects up to eight visible candidates
 before full validation.
 
+## Plugin flows and archived sheets
+
+An enabled plugin can offer a simulator in the app menu (`app.menu`). Open it to try different inputs without selecting a contact or saving a sheet. A flow marked `access: "owner"` is available only to owners.
+
+Disabling, uninstalling or purging a plugin preserves its confirmed contact and quote sheets. Authorized staff can reopen and reprint them from the [contact archive](/docs/crm/contacts#plugin-flows-and-saved-sheets) without running plugin code. Owner restrictions and record permissions still apply.
+
 ## Manage connector credentials
 
 As an owner, open **Settings**. Under **Connectors**, find the [connector declared by the enabled plugin](/docs/developers/plugins). If Settings shows `WEFT_VAULT_KEY`, ask the server administrator to [check the vault key](/docs/self-hosting/install#rotate-connector-keys) before continuing.
