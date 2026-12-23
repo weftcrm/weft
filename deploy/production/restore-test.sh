@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # Only on an empty, disposable CI runner. Drop only the project this test created.
 set -euo pipefail
+trap 'echo "failed on line $LINENO" >&2' ERR
 test "${GITHUB_ACTIONS:-}" = true
 test -z "$(docker ps -aq --filter label=com.docker.compose.project=weft)"
 test -z "$(docker volume ls -q --filter name=^weft_)"

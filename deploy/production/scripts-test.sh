@@ -3,6 +3,7 @@
 # prepare-disk.sh and isolate.sh on an empty, disposable CI runner. The disk is a
 # file, and the other machine is a network namespace. IMAGE needs node.
 set -euo pipefail
+trap 'echo "failed on line $LINENO" >&2' ERR
 test "${GITHUB_ACTIONS:-}" = true
 image=$1 here=$(dirname "$0")
 work=$(mktemp -d /root/scripts.XXXXXX)
@@ -31,13 +32,16 @@ truncate -s 96M "$work/disk"
 loop=$(losetup --find --show "$work/disk")
 mkdir -p "$by" "$work/mount"
 ln -s "$loop" "$by/weft-test"
-system=$(lsblk -nrpo PKNAME,MOUNTPOINT | awk '$2 == "/" { print $1 }')
+# The system is on a partition, or on the whole disk.
+system=$(readlink -f "/dev/block/$(mountpoint -d /)") why="is mounted"
+parent=$(lsblk -nrpo PKNAME "$system" | head -1)
+if test -n "$parent"; then system=$parent why="has partitions"; fi
 ln -s "$system" "$by/weft-system"
 disk() { "$here/prepare-disk.sh" "$@"; }
 refused "name one disk as" disk "$loop"
 refused "name one disk as" disk
 refused "is not a disk" disk "$by/weft-missing"
-refused "has partitions" disk "$by/weft-system" <<<"$by/weft-system"
+refused "$why" disk "$by/weft-system" <<<"$by/weft-system"
 mkfs.ext4 -q "$loop"
 refused "holds data: ext4" disk "$by/weft-test" <<<"$by/weft-test"
 mount "$loop" "$work/mount"
