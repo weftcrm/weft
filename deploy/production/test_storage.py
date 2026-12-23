@@ -24,6 +24,12 @@ class Guards(unittest.TestCase):
         self.replica.certify("source", self.live)
         self.path = self.journal()
 
+    def assertRaisesRegex(self, error, reason, *args, **options):
+        """A refusal that does not come says which one was expected."""
+        if not args:
+            options["msg"] = "expected: " + reason
+        return super().assertRaisesRegex(error, reason, *args, **options)
+
     def journal(self):
         return max(self.replica.journals().items())[1]
 
