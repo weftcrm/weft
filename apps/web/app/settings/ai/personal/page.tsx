@@ -128,9 +128,10 @@ export default async function PersonalPage({
           );
         return (
           <section className="room__section signin-card" key={provider} aria-label={label}>
-            <h2 className="room__heading signin-card__heading">
-              {label} <Badge state={state} t={t} />
-            </h2>
+            <div className="signin-card__heading">
+              <h2 className="room__heading">{label}</h2>
+              <Badge state={state} t={t} />
+            </div>
             {outcome}
             {state === "connected" ? (
               <>

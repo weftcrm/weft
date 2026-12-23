@@ -94,6 +94,13 @@ describe("the provider card", () => {
     expect(html).toContain("Collega Claude");
   });
 
+  it("names only the program in each heading, with the state badge beside it", async () => {
+    core.states["person-a:Claude"] = { state: "connected", questions: true };
+    const html = await render();
+    for (const label of ["Claude", "Gemini", "ChatGPT", "Grok"])
+      expect(card(html, label)).toContain(`<h2 class="room__heading">${label}</h2>`);
+  });
+
   it("shows Da ricollegare with a way to start again when a connection expired", async () => {
     core.states["person-a:Grok"] = { state: "expired" };
     const html = card(await render(), "Grok");

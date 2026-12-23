@@ -98,9 +98,11 @@ export function Connect({
   const [details, submit] = useActionState(action, null);
   const heading = (
     <>
-      <h2 className="room__heading signin-card__heading">
-        {label} {details ? signingIn : badge}
-      </h2>
+      {/* The badge sits beside the heading, so the heading names only the program. */}
+      <div className="signin-card__heading">
+        <h2 className="room__heading">{label}</h2>
+        {details ? signingIn : badge}
+      </div>
       {/* A new attempt replaces the result of the previous one. */}
       {!details && outcome}
     </>
