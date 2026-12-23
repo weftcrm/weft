@@ -263,10 +263,12 @@ class Job:
         return dict(reason=reason, hosts=sorted(self.observed), refused=sorted(self.refused),
                     unnamed=self.unnamed)
 
-    def stopped(self, reason="provider"):
+    def stopped(self, late=False):
         # The most specific reason for a program that ended without an answer.
         if denied_threads() > self.denied:
             return self.failed("threads")
+        if late:
+            return self.failed("time")
         if self.remaining < 0:
             return self.failed("output")
         if self.refused & RENEWAL.get(self.provider, set()):
@@ -275,9 +277,7 @@ class Job:
             return self.failed("turns")
         if USAGE.search(self.errors):
             return self.failed("usage")
-        if reason == "provider" and not self.observed:
-            return self.failed("start")
-        return self.failed(reason)
+        return self.failed("provider" if self.observed else "start")
 
     async def verdict(self, rc, output, before):
         if self.cancelled or self.path.with_suffix(".removed").exists():
@@ -338,7 +338,7 @@ class Job:
                 result = await self.execute()
         except TimeoutError:
             if self.request.get("trial"):
-                result = self.stopped("time")
+                result = self.stopped(late=True)
             elif self.submitted:
                 result = {"state": "uncertain"}
         except asyncio.CancelledError:

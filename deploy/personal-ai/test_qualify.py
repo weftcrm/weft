@@ -280,7 +280,7 @@ def check_stopped():
     item = job(errors=TURNS)
     item.remaining = -1
     assert item.stopped()["reason"] == "output"
-    assert job(observed=()).stopped("time")["reason"] == "time"
+    assert job(observed=(), refused=["auth.openai.com"]).stopped(late=True)["reason"] == "time"
 
 
 def check_threads():
@@ -300,7 +300,7 @@ def check_threads():
             item.denied = denied
             assert verdict(item, rc=1)["reason"] == reason
         # The program can also hang when the kernel refuses a thread.
-        assert item.stopped("time")["reason"] == "threads"
+        assert item.stopped(late=True)["reason"] == "threads"
         events.text = None
         assert runner.denied_threads() == 0
 
