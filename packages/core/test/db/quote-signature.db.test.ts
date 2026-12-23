@@ -1308,6 +1308,133 @@ describe("the signature chain", () => {
       client.release();
     }
   });
+
+  it("lets a signing proof open, touch or finish no attempt of another action or quote", async () => {
+    const quote = await chairs();
+    const { token } = await start(quote);
+    const other = await chairs(stranger);
+    // A pending call of the salesperson herself, opened without a signing proof.
+    const pending = randomUUID();
+    await asCompany(
+      `insert into weft.action_attempts(company_id, id, actor_kind, actor_name, via, action_id,
+         action_version, target_kind, target_id, state, lease_owner, lease_expires_at)
+       values ($1, $2, 'user', $3, 'web', 'core.quote.cancelled', 1, 'quote', $4, 'pending',
+         'fixture', now() + interval '1 hour')`,
+      [company, pending, giulia.id, other],
+    );
+    const opened = [randomUUID(), randomUUID(), randomUUID()];
+    const tries: [string, unknown[]][] = [
+      [
+        "select weft.open_person_attempt($1, 'web', 'core.quote.cancelled', 1, 'quote', $2, 'x', 60)",
+        [opened[0], other],
+      ],
+      [
+        "select weft.open_person_attempt($1, 'web', 'core.quote.signed', 1, 'quote', $2, 'x', 60)",
+        [opened[1], other],
+      ],
+      [
+        "select weft.open_person_attempt($1, 'web', 'core.order.created', 1, 'quote', $2, 'x', 60)",
+        [opened[2], quote],
+      ],
+      ["select weft.touch_person_attempt($1, 60)", [pending]],
+      ["select weft.finish_person_call($1, '{}'::jsonb)", [pending]],
+    ];
+    await underSigning(token, async (client) => {
+      for (const [sql, values] of tries) {
+        await client.query("savepoint attempt");
+        const refused = await client.query(sql, values).then(
+          () => null,
+          (caught: { code?: string; message?: string }) => caught,
+        );
+        await client.query("rollback to savepoint attempt");
+        expect(refused?.code, sql).toBe("42501");
+        expect(refused?.message, sql).toBe("a signing proof runs only the signature");
+      }
+    });
+    expect(
+      await count("select count(*)::int n from weft.action_attempts where id = any($1::uuid[])", [
+        opened,
+      ]),
+    ).toBe(0);
+    const left = await admin.query<{ state: string; lease_expires_at: string }>(
+      "select state, lease_expires_at::text from weft.action_attempts where id = $1",
+      [pending],
+    );
+    expect(left.rows[0]?.state).toBe("pending");
+    expect(
+      await count("select count(*)::int n from weft.audit_facts where id = $1", [pending]),
+    ).toBe(0);
+  });
+
+  it("deadlocks with no close, session revoke or quote write while a signing proof is held", async () => {
+    // The hold writes only the proof row this transaction inserted, which no
+    // other transaction can see or lock. A close, a revoke of the signing
+    // session and a normal write of the same quote start at each point of the
+    // chain and wait at most for the confirmation, never the other way round.
+    // The second proof and admission, and the first touch, are those of the
+    // signature's own transaction, before it takes the team lock.
+    const points: [string, number][] = [
+      ["prove_signing", 1],
+      ["prove_signing", 2],
+      ["admit_person_action", 2],
+      ["touch_person_attempt", 1],
+      ["quote_sign", 1],
+      ["order_write", 1],
+      ["contact_become_customer", 1],
+    ];
+    for (const [name, nth] of points) {
+      const point = `${name} ${nth}`;
+      let seen = 0;
+      const quote = await chairs();
+      const { token, request } = await start(quote);
+      const code = await codeFor(token);
+      let others: Promise<unknown>[] = [];
+      let waits: number | undefined;
+      const spy = watchSigning(business, async (client, statement) => {
+        if (others.length > 0 || !statement.includes(`weft.${name}(`) || ++seen < nth) return;
+        const self = (await client.query<{ pid: number }>("select pg_backend_pid() as pid"))
+          .rows[0]!.pid;
+        others = [
+          closeSignature(business, company, token),
+          runtime.query(
+            `delete from weft_auth.sessions where id in (select id from weft_auth.sessions
+               where signing_request = $1 for update skip locked)`,
+            [request],
+          ),
+          addQuoteLine(business, company, giulia, quote, {
+            kind: "vendite.product",
+            priceId,
+            category: "standard",
+            body: CHAIR,
+            quantity: 1,
+          }),
+        ];
+        await new Promise((resolve) => setTimeout(resolve, 600));
+        waits = (
+          await admin.query<{ n: number }>(
+            `select count(*)::int n from pg_locks
+              where locktype = 'tuple' and relation = 'weft.session_proofs'::regclass and pid <> $1`,
+            [self],
+          )
+        ).rows[0]!.n;
+      });
+      const [confirmed] = await Promise.allSettled([confirmSignature(spy, company, token, code)]);
+      const settled = await Promise.allSettled(others);
+      expect(others, point).toHaveLength(3);
+      expect(waits, point).toBe(0);
+      for (const outcome of [confirmed, ...settled]) {
+        if (outcome.status === "rejected") {
+          const caught = outcome.reason as { code?: string; message?: string; cause?: unknown };
+          expect(caught.code, point).not.toBe("40P01");
+          expect(String(caught.message), point).not.toMatch(/deadlock/i);
+          expect(JSON.stringify(caught.cause ?? null), point).not.toMatch(/40P01|deadlock/i);
+        }
+      }
+      expect(confirmed.status, point).toBe("fulfilled");
+      const signed = confirmed.status === "fulfilled" && confirmed.value.ok;
+      expect(await orders(quote), point).toBe(signed ? 1 : 0);
+    }
+  }, 120_000);
 });
 
 /** The functions an application role may run, and how to call each without effect on the test. */

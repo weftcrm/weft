@@ -275,6 +275,43 @@ begin
 end $$;
 revoke all on function weft.quote_sign_step(text,uuid) from public;
 
+-- Whether this transaction runs under a signing proof. A read only: the
+-- generic steps below call their body at once without one.
+create function weft.signing_proven() returns boolean
+  language sql stable security definer set search_path = '' as $$
+  select exists (select from weft.session_proofs
+    where xact = pg_catalog.pg_current_xact_id_if_assigned() and signing is not null)
+$$;
+revoke all on function weft.signing_proven() from public;
+
+-- Under a signing proof, the calls whose attempt may be touched or finished:
+-- the signature of the request's quote, and after it the follows its step
+-- admits. Asked before the hold, as the step is for an attempt to open.
+create function weft.quote_sign_call(p_call uuid) returns void
+  language plpgsql stable security definer set search_path = '' as $$
+declare
+  p weft.session_proofs;
+  a weft.action_attempts%rowtype;
+  req weft.quote_signing_requests%rowtype;
+  q weft.quotes%rowtype;
+begin
+  select * into p from weft.session_proofs
+   where xact = pg_catalog.pg_current_xact_id_if_assigned();
+  if p.signing is null then return; end if;
+  select * into a from weft.action_attempts where company_id = p.company_id and id = p_call;
+  select * into req from weft.quote_signing_requests where id = p.signing;
+  select * into q from weft.quotes where company_id = req.company_id and id = req.quote_id;
+  if a.action_id = 'core.quote.signed' and a.target_id = req.quote_id then return; end if;
+  if p.signing_step = 'signed' and req.state = 'signed' and q.signature_id = req.signature_id
+     and ((a.action_id = 'core.order.created' and a.target_id = req.quote_id)
+       or (a.action_id = 'core.deal.moved' and a.target_id = q.deal_id)
+       or (a.action_id = 'core.contact.became_customer' and a.target_id = q.contact_id)) then
+    return;
+  end if;
+  raise exception 'a signing proof runs only the signature' using errcode = '42501';
+end $$;
+revoke all on function weft.quote_sign_call(uuid) from public;
+
 create or replace function weft.admit_person_action(p_action_id text, p_action_version integer,
   p_target_kind text, p_target_id uuid) returns void
   language plpgsql volatile security definer set search_path = '' as $$
@@ -320,9 +357,11 @@ end $migration$;
 -- The generic steps of a call that the signature chain runs from the app:
 -- opening, touching and finishing its attempt, and the effects that follow
 -- the signature. Each keeps its name and grants, and runs its former body,
--- renamed and granted to nobody, while it holds the signing proof. Without a
--- signing proof the hold and the release change nothing. A later migration
--- that replaces one of them without the hold makes it refuse a signing proof.
+-- renamed and granted to nobody. Without a signing proof it calls that body at
+-- once, so the effects still enter weft.team_effect first and touch no proof
+-- row. Under one it asks the step for its action and target, then holds the
+-- proof around the body. A later migration that replaces one of them without
+-- the hold makes it refuse a signing proof.
 alter function weft.open_person_attempt(uuid,text,text,integer,text,uuid,text,integer)
   rename to open_person_attempt_held;
 revoke all on function weft.open_person_attempt_held(uuid,text,text,integer,text,uuid,text,integer)
@@ -332,6 +371,12 @@ create function weft.open_person_attempt(p_call_id uuid, p_via text, p_action_id
   p_lease_seconds integer) returns void
   language plpgsql volatile security definer set search_path = '' as $$
 begin
+  if not weft.signing_proven() then
+    perform weft.open_person_attempt_held(p_call_id, p_via, p_action_id, p_action_version,
+      p_target_kind, p_target_id, p_owner, p_lease_seconds);
+    return;
+  end if;
+  perform weft.quote_sign_step(p_action_id, p_target_id);
   perform weft.signing_hold();
   perform weft.open_person_attempt_held(p_call_id, p_via, p_action_id, p_action_version,
     p_target_kind, p_target_id, p_owner, p_lease_seconds);
@@ -348,6 +393,10 @@ create function weft.touch_person_attempt(p_call_id uuid, p_lease_seconds intege
   language plpgsql volatile security definer set search_path = '' as $$
 declare held boolean;
 begin
+  if not weft.signing_proven() then
+    return weft.touch_person_attempt_held(p_call_id, p_lease_seconds);
+  end if;
+  perform weft.quote_sign_call(p_call_id);
   perform weft.signing_hold();
   held := weft.touch_person_attempt_held(p_call_id, p_lease_seconds);
   perform weft.signing_release();
@@ -363,6 +412,10 @@ create function weft.finish_person_call(p_call_id uuid, p_body jsonb) returns te
   language plpgsql volatile security definer set search_path = '' as $$
 declare finished text;
 begin
+  if not weft.signing_proven() then
+    return weft.finish_person_call_held(p_call_id, p_body);
+  end if;
+  perform weft.quote_sign_call(p_call_id);
   perform weft.signing_hold();
   finished := weft.finish_person_call_held(p_call_id, p_body);
   perform weft.signing_release();
@@ -378,6 +431,11 @@ create function weft.order_write(p_call uuid, p_quote uuid, p_previous uuid, p_c
   language plpgsql volatile security definer set search_path = '' as $$
 declare receipt text[];
 begin
+  if not weft.signing_proven() then
+    return weft.order_write_held(p_call, p_quote, p_previous, p_change);
+  end if;
+  perform weft.quote_sign_step(case when p_previous is null then 'core.order.created'
+    else 'core.order.revised' end, p_quote);
   perform weft.signing_hold();
   receipt := weft.order_write_held(p_call, p_quote, p_previous, p_change);
   perform weft.signing_release();
@@ -392,6 +450,10 @@ create function weft.deal_move(p_call uuid, p_deal uuid, p_stage uuid) returns t
   language plpgsql volatile security definer set search_path = '' as $$
 declare previous text[];
 begin
+  if not weft.signing_proven() then
+    return weft.deal_move_held(p_call, p_deal, p_stage);
+  end if;
+  perform weft.quote_sign_step('core.deal.moved', p_deal);
   perform weft.signing_hold();
   previous := weft.deal_move_held(p_call, p_deal, p_stage);
   perform weft.signing_release();
@@ -407,6 +469,10 @@ create function weft.contact_become_customer(p_call uuid, p_contact uuid) return
   language plpgsql volatile security definer set search_path = '' as $$
 declare contact uuid;
 begin
+  if not weft.signing_proven() then
+    return weft.contact_become_customer_held(p_call, p_contact);
+  end if;
+  perform weft.quote_sign_step('core.contact.became_customer', p_contact);
   perform weft.signing_hold();
   contact := weft.contact_become_customer_held(p_call, p_contact);
   perform weft.signing_release();
@@ -989,6 +1055,7 @@ declare
   signature uuid := pg_catalog.gen_random_uuid();
   kept text[];
 begin
+  perform weft.quote_sign_step('core.quote.signed', p_quote);
   perform weft.signing_hold();
   company := weft.team_effect(p_call, 'core.quote.signed', 'quote', p_quote);
   person := weft.require_full_person();
