@@ -9,6 +9,7 @@ import type { Locale } from "../../../i18n/locale";
 import type { Translate } from "../../../i18n/translate";
 import { formatMinor } from "../../../lib/money";
 import { Submit } from "../../../ui/submit";
+import { FlowDialog } from "../../plugins/flow-dialog";
 import { removeQuoteLineAction } from "./actions";
 import { QuoteLineForm } from "./line-form";
 
@@ -89,6 +90,7 @@ export function QuoteLines({
   t,
   quote,
   orderId,
+  flows = [],
   categories,
   document,
   locale,
@@ -98,6 +100,7 @@ export function QuoteLines({
   t: Translate;
   quote: Quote;
   orderId?: string;
+  flows?: Awaited<ReturnType<typeof import("@weft/core").lineFlows>>;
   categories?: NonNullable<QuoteDocument["tax"]>["categories"];
   document: QuoteDocument;
   locale: Locale;
@@ -138,6 +141,25 @@ export function QuoteLines({
               >
                 <td>
                   {line.text}
+                  {flows
+                    .filter((f) => !f.lineKind || f.lineKind === line.kind)
+                    .map((f) => (
+                      <div key={f.pluginId + f.lineKind}>
+                        <FlowDialog
+                          pluginId={f.pluginId}
+                          content={f.content}
+                          locale={locale}
+                          generation={f.generation}
+                          target={{
+                            slot: "sales.quote.line",
+                            quote: quote.id,
+                            revision: quote.revision,
+                            line: line.id,
+                            lineKind: f.lineKind,
+                          }}
+                        />
+                      </div>
+                    ))}
                   {line.money ? (
                     <div className="quote-price">
                       {amount(line.money.unitMinor)} ·{" "}

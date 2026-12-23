@@ -7,6 +7,7 @@ import type { Locale } from "../../i18n/locale";
 import { translator } from "../../i18n/translate";
 import type { ModelChoices } from "../../lib/model-assets";
 import { Blocks, hasInteractiveAction, InteractiveBlocks } from "../../ui/blocks";
+import { FlowDialog } from "./flow-dialog";
 
 type ActionFeedback =
   | { readonly kind: "idle" }
@@ -14,7 +15,7 @@ type ActionFeedback =
   | { readonly kind: "saved"; readonly seq: number }
   | {
       readonly kind: "error";
-      readonly reason: "disabled" | "denied" | "invalid" | "unavailable" | "noCode";
+      readonly reason: "conflict" | "disabled" | "denied" | "invalid" | "unavailable" | "noCode";
       readonly field?: string | undefined;
       readonly seq: number;
     };
@@ -26,7 +27,9 @@ export function PluginViewBlocks({
   content,
   locale,
   modelAssets,
+  generation,
 }: {
+  generation?: string | undefined;
   pluginId: string;
   slot: ViewSlot;
   contactId?: string;
@@ -64,6 +67,17 @@ export function PluginViewBlocks({
     resolvedAssets: modelAssets,
   };
 
+  if (content.flow)
+    return (
+      <FlowDialog
+        pluginId={pluginId}
+        content={content}
+        generation={generation}
+        locale={locale}
+        target={contactId ? { slot, contact: contactId } : { slot }}
+        viewerContext={viewerContext}
+      />
+    );
   if (!hasInteractiveAction(content.blocks)) {
     return <Blocks blocks={content.blocks} t={viewText} passive viewerContext={viewerContext} />;
   }
@@ -92,6 +106,14 @@ export function PluginViewBlocks({
       if (response.ok && status === "accepted") {
         setFeedback((prev) => ({
           kind: "saved",
+          seq: "seq" in prev ? prev.seq + 1 : 1,
+        }));
+        return;
+      }
+      if (status === "version_conflict" || status === "record_exists") {
+        setFeedback((prev) => ({
+          kind: "error",
+          reason: "conflict",
           seq: "seq" in prev ? prev.seq + 1 : 1,
         }));
         return;

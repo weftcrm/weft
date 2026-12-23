@@ -562,6 +562,7 @@ describe("auth acceptance gate on the web", () => {
       "/oauth/continue/[rid]",
       "/oauth/keys",
       "/plugins/[pluginId]/actions",
+      "/plugins/[pluginId]/flow",
       "/plugins/conversations/[thread]/files",
       "/plugins/conversations/unprocessed",
       "/records/export",

@@ -1,0 +1,183 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+.flow {
+  box-sizing: border-box;
+  width: min(42rem, 96vw);
+  max-height: 92dvh;
+  overflow: auto;
+  padding: var(--space-5);
+  color: var(--text-primary);
+  background: var(--bg-surface);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-md);
+  overflow-wrap: anywhere;
+  overscroll-behavior: contain;
+}
+.flow::backdrop {
+  background: rgb(0 0 0 / 42%);
+}
+.flow header,
+.flow footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+.flow header {
+  border-bottom: 1px solid var(--line-default);
+  padding-bottom: var(--space-3);
+}
+.flow footer {
+  margin-block: var(--space-5) var(--space-3);
+}
+.flow h2,
+.flow h3,
+.flow p {
+  margin-block: var(--space-3);
+}
+.flow h2 {
+  font-size: 1.35rem;
+}
+.flow h3,
+.flow legend,
+.flow caption {
+  font-size: 1rem;
+  font-weight: 600;
+  text-align: start;
+}
+.flow fieldset {
+  border: none;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+}
+.flow fieldset fieldset {
+  display: grid;
+  gap: var(--space-3);
+  align-content: start;
+  margin-block: var(--space-3);
+}
+.flow .field {
+  display: grid;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.flow :is(input:not([type="checkbox"]), textarea, select) {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  min-height: 44px;
+  background: var(--bg-surface);
+  color: inherit;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+  font: inherit;
+}
+.flow [aria-invalid="true"] {
+  outline: 2px solid currentColor;
+}
+.flow .flow-options label,
+.flow-approve {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+}
+.flow [type="checkbox"] {
+  width: 1.25rem;
+  height: 1.25rem;
+  accent-color: var(--accent-default);
+}
+.flow-fields {
+  display: grid;
+  gap: var(--space-3);
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+}
+.flow-progress,
+.flow-alert,
+.flow-stamp {
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+  padding: var(--space-3);
+  color: var(--text-secondary);
+}
+.flow-list div {
+  display: grid;
+  grid-template-columns: 2fr 3fr;
+  padding-block: var(--space-2);
+  border-bottom: 1px solid var(--line-default);
+}
+.flow-list dd {
+  margin: 0;
+  white-space: pre-wrap;
+}
+.flow-table {
+  overflow: auto;
+}
+.flow-table table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.flow-table td,
+.flow-table th {
+  padding: var(--space-2);
+  text-align: start;
+  border-bottom: 1px solid var(--line-default);
+}
+.flow-table th {
+  background: var(--bg-subtle);
+}
+.flow article {
+  display: none;
+}
+body:has(.flow[open]) {
+  overflow: hidden;
+}
+@media (max-width: 740px) {
+  .flow {
+    max-width: 100%;
+    width: 100%;
+    max-height: 100dvh;
+    height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    padding: var(--space-4);
+  }
+}
+@media print {
+  body:has(.flow[open]) > :not(.flow),
+  .flow > :not(article) {
+    display: none !important;
+  }
+  body:has(.flow[open]) {
+    overflow: visible;
+  }
+  .flow[open] {
+    position: static;
+    width: auto;
+    max-height: none;
+    height: auto;
+    margin: 0;
+    padding: 0;
+    border: none;
+    overflow: visible;
+    color: black;
+    background: white;
+  }
+  .flow::backdrop {
+    display: none;
+  }
+  .flow[data-print] article {
+    display: block;
+    page: plugin-sheet;
+  }
+  .flow article section + section {
+    break-before: page;
+  }
+  @page plugin-sheet {
+    size: A4;
+    margin: 16mm;
+  }
+}

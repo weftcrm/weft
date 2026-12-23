@@ -5,12 +5,17 @@ import {
   MODEL_FORMATS,
   PLUGIN_ACTION_REF_PATTERN,
 } from "./blocks.ts";
+import type { Flow } from "./flow.ts";
 import { MARK, SPACE, VISIBLE } from "./view-characters.ts";
 
 /** Slot names are assigned by the core and shared with its manifest validator. */
 export const CONTACT_SLOTS = Object.freeze(["contact.detail.tab"] as const);
 export const MENU_SLOTS = Object.freeze(["app.menu"] as const);
-export const VIEW_SLOTS = Object.freeze([...CONTACT_SLOTS, ...MENU_SLOTS] as const);
+export const VIEW_SLOTS = Object.freeze([
+  ...CONTACT_SLOTS,
+  ...MENU_SLOTS,
+  "sales.quote.line",
+] as const);
 export type ViewSlot = (typeof VIEW_SLOTS)[number];
 
 export interface ViewContent {
@@ -19,6 +24,7 @@ export interface ViewContent {
     readonly en: Readonly<Record<string, string>>;
     readonly it: Readonly<Record<string, string>>;
   };
+  readonly flow?: Flow;
   readonly blocks: readonly Block[];
 }
 
@@ -149,9 +155,69 @@ const catalog = {
   additionalProperties: text,
 } as const;
 
+const id = {
+  ...text,
+  maxLength: 64,
+  pattern: "^(?!(?:constructor|prototype)$)[a-z][a-z0-9_]*(?![\\s\\S])",
+};
+const decimal = { type: "number", minimum: -1000000000, maximum: 1000000000 } as const;
+const keys = { type: "array", minItems: 1, maxItems: 16, uniqueItems: true, items: key } as const;
+const flowBlock = object(
+  {
+    component: {
+      enum: [
+        "step",
+        "side",
+        "choice",
+        "text",
+        "note",
+        "number",
+        "summary",
+        "table",
+        "model",
+        "preview",
+      ],
+    },
+    label: key,
+    name: id,
+    required: boolean,
+    protected: boolean,
+    side: { enum: ["single", "A", "B"] },
+    min: decimal,
+    max: decimal,
+    step: { ...decimal, minimum: 0.000001 },
+    unit: key,
+    maxLength: { type: "integer", minimum: 1, maximum: 2048 },
+    review: { enum: ["optional", "mandatory"] },
+    options: keys,
+    multiple: boolean,
+    columns: keys,
+  },
+  ["component", "label"],
+);
+const flow = object(
+  {
+    inspect: actionRef,
+    extension: text,
+    calculate: actionRef,
+    confirm: actionRef,
+    resource: text,
+    series: text,
+    purpose: text,
+    manual: key,
+    access: { const: "owner" },
+    catalog: text,
+    source: text,
+    binding: { const: "fields" },
+    blocks: { type: "array", minItems: 2, maxItems: 48, items: flowBlock },
+  },
+  ["calculate", "blocks"],
+);
+
 /** Fixed depth. Even a full view has at most eight blocks and 64 rows or options. */
 export const VIEW_CONTENT_SCHEMA = object(
   {
+    flow,
     title: object({ en: text, it: text }, ["en", "it"]),
     messages: object({ en: catalog, it: catalog }, ["en", "it"]),
     blocks: { type: "array", minItems: 1, maxItems: VIEW_LIMITS.blocks, items: block },

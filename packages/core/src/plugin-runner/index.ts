@@ -89,7 +89,8 @@ type PrivateAction = {
   actor: PersonActor;
   operation: string;
   packageDigest: string;
-  values: Readonly<Record<string, string>>;
+  values: Readonly<Record<string, unknown>>;
+  interaction?: { context: unknown; result: (value: unknown) => void };
 };
 
 /** Contact, action and event hosts share the target gate. No development fallback. */
@@ -100,8 +101,9 @@ export async function runHostedPlugin(
     | { target: PluginContextTarget; token: string }
     | { companyId: string; fact: string }
     | PrivateAction,
+  options: PrivatePluginOptions = {},
 ) {
-  const store = process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+  const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
   if (!store) return "unavailable";
   if (
     "fact" in work &&
@@ -109,7 +111,12 @@ export async function runHostedPlugin(
   )
     return "complete";
   const runner = await startTargetPluginRunner(
-    { releaseRoot: repositoryRoot(), artefactStore: store, artefacts: {} },
+    {
+      releaseRoot: options.checkoutRoot ?? repositoryRoot(),
+      privateOptions: options,
+      artefactStore: store,
+      artefacts: {},
+    },
     { business, jobs },
   );
   try {
@@ -702,7 +709,7 @@ async function startPluginRunner(
       pluginId: string,
       operation: unknown,
       actor?: PersonActor,
-      submission?: Pick<PrivateAction, "packageDigest" | "values">,
+      submission?: Pick<PrivateAction, "packageDigest" | "values" | "interaction">,
     ): Promise<string> {
       const card = await resolveCard(company, pluginId);
       if (!card || !UUID.test(company)) return "invalid";
@@ -745,8 +752,17 @@ async function startPluginRunner(
         current,
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
-          emit(submission ? { operation, values: submission.values } : { operation });
+          emit(
+            submission
+              ? {
+                  operation,
+                  values: submission.values,
+                  ...(submission.interaction && { context: submission.interaction.context }),
+                }
+              : { operation },
+          );
         },
+        ...(submission?.interaction && { result: submission.interaction.result }),
         async call(raw, signal) {
           const call = request(raw, token);
           if (!(await current(signal))) throw new RunnerError("context_denied");

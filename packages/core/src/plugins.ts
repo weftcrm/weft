@@ -742,6 +742,7 @@ export async function loadPrivatePlugin(
   return {
     answer: "verified",
     manifest: live.manifest,
+    revision: live.revision,
     digest: live.code_digest ?? undefined,
     publisherKey: live.publisher_key,
     packageDigest: live.package_digest,
@@ -931,10 +932,12 @@ export async function pluginSlotCards(
   if (!UI_SLOTS.includes(slot)) return [];
   const cards = await reloadPluginCards(business, companyId, actor, null, slot, refused);
   return cards.flatMap((card) => {
-    const declaration = card.ui.find(
-      (view) => view.slot === slot && view.content && view.lineKind === undefined,
-    );
-    return declaration ? [{ plugin_id: card.id, publisher: card.publisher, declaration }] : [];
+    return card.ui
+      .filter(
+        (v) =>
+          v.slot === slot && v.content && (slot === "sales.quote.line" || v.lineKind === undefined),
+      )
+      .map((declaration) => ({ plugin_id: card.id, publisher: card.publisher, declaration }));
   });
 }
 

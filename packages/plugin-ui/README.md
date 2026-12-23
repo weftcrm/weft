@@ -33,7 +33,11 @@ if (!result.ok) console.error(result.errors); // e.g. "block.style: unknown prop
 The manifest validator applies `VIEW_CONTENT_SCHEMA` to the declarative view in
 `ui[].content` and checks each block, typed `button.action` references against
 `manifest.actions`, unique field names and localized message keys.
-`VIEW_SLOTS` lists `contact.detail.tab` and `app.menu`; the core renders
+`VIEW_SLOTS` lists `contact.detail.tab`, `app.menu` and `sales.quote.line`.
+The optional `content.flow` adds typed interactions to the contact and menu
+slots. A saved quote line requires a flow and can filter by its own `lineKind`.
+The kit exports `Flow`, `FlowBlock`, `FlowState` and `checkValues` for authors.
+For views without a flow the core renders
 views without button actions in a passive state and turns views with typed
 button actions into core-styled interactive forms. See the [developer
 guide](../../docs/site/content/docs/developers/plugins.mdx) for a complete entry.

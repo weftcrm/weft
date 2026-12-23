@@ -113,6 +113,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
           }
           if (Object.keys(modelAssets).length > 0) tab = { ...tab, ...{ modelAssets } };
         }
+        if (tab.content.flow)
+          return verified && "revision" in verified
+            ? { ...tab, generation: verified.revision }
+            : null;
         // Executable views require a live contact context.
         const executable = verified?.digest !== undefined;
         if (!executable && (tab.pluginId !== SALUTI.id || publisher !== SALUTI.publisher))
