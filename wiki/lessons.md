@@ -72,6 +72,8 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 ## Edge proxy
 
+- **Replace the edge ports in CI.** Compose appends port mappings across files. A retained `0.0.0.0:443` binding conflicts with a process listening on port 443 on another local address. Use `!override` in [compose.ci.yaml](../deploy/test-server/compose.ci.yaml) to publish only `127.0.0.1:80` and `127.0.0.1:443`. Pass the current checkout’s overlay even when installing from a base or earlier worktree.
+
 - **A bind mount does not recreate the container when the file changes.** Compose follows the Caddyfile path, not its bytes. [install.sh](../deploy/test-server/install.sh) writes the file's sha256 into the edge service label `org.weftcrm.weft.caddyfile`. A changed Caddyfile then recreates the edge container and keeps its certificate volumes. The install job compares that label with `sha256sum` of `deploy/test-server/Caddyfile`.
 
 ## Assistants

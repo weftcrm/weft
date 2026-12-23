@@ -28,7 +28,7 @@ You can run `pnpm test` and `pnpm --filter @weft/web build` in either order. The
 
 ## Database tests
 
-`DATABASE_URL` names an admin (superuser) connection to a server that trusts local connections. Use a throwaway server: the tests create cluster-wide roles. Test files that need their own databases create and drop them; the web connection test only queries the database named in `DATABASE_URL`. For example, with the same settings as CI, reachable only from your computer:
+`DATABASE_URL` names an admin (superuser) connection to a server that trusts local connections. Use a throwaway server: the tests create cluster-wide roles. Test files that need their own databases create and drop them; the web connection test only queries the database named in `DATABASE_URL`. This example publishes PostgreSQL only on loopback and keeps its default durability settings.
 
 ```sh
 docker run --rm --name weft-test-db -e POSTGRES_HOST_AUTH_METHOD=trust -e POSTGRES_DB=weft_test \
@@ -135,7 +135,17 @@ To run a subset while developing, call Vitest directly. That never replaces a re
 pnpm --filter @weft/core exec vitest run test/migration-files.test.ts -t "manifest"
 ```
 
+## Declarative plugin flows
+
+[Unit tests](../packages/core/test/plugin-flow.test.ts) validate all three Workshop slots, reject unknown flow properties, check protected inputs and mandatory review, and exercise the runner protocol. The [database suite](../packages/core/test/db/plugins.db.test.ts) runs the signed executable [Workshop fixture](../examples/workshop/README.md) through `pluginFlow` with a test supervisor. It checks read limits, consent changes, immutable quote lines and archived sheets after line removal.
+
+The [S42 browser scenario](../apps/web/test/browser/owner.browser.test.ts) uploads the package and exercises the menu simulator, contact survey and quote configurator. Linux runs the executable sample through a test socket. macOS uses the manifest alone with `binding: "fields"`.
+
 ## CI
+
+The PostgreSQL 19 and 18 database and sealed browser jobs, the S22 compatibility job and the [test-server install overlay](../deploy/test-server/compose.ci.yaml) turn off `fsync`, `synchronous_commit` and `full_page_writes` on throwaway databases. The server [compose.yaml](../deploy/test-server/compose.yaml) leaves these settings unchanged.
+
+The overlay uses `!override` to publish the edge only on `127.0.0.1:80` and `127.0.0.1:443`. All four install jobs and [measure-base.sh](../apps/web/test/install/measure-base.sh) record TCP listeners on ports 80 and 443 before installation. The `Test server install, over an earlier install` job and `measure-base.sh` pass `deploy/test-server/compose.ci.yaml` from the current checkout through `WEFT_COMPOSE_EXTRA` when installing an earlier revision.
 
 The sealed browser jobs install `poppler-utils` and `util-linux` for PDF review. The test server install job checks the built image without networking using `docker run --rm --network none --entrypoint node weft-app:local /srv/weft/packages/core/test/knowledge-pdf-linux.ts`.
 
@@ -389,6 +399,19 @@ Each fresh runner measures two isolated installations. The base is the merge bas
 - The [sealed owner scenario](../apps/web/test/browser/owner.browser.test.ts) corrects extracted PDF text, searches without AI, checks explicit publication and retires the cited revision.
 - Include `0111_knowledge.sql` in the [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [migration](../packages/core/test/db/migrations.db.test.ts), [plugin](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures. [Relations](../packages/core/test/db/relations.db.test.ts) checks the three function grants. [Security](../packages/core/test/db/security.db.test.ts) covers the source and audit tables.
 
+## Direct AI keys (0117_direct_ai)
+
+- [Adapter tests](../packages/core/test/direct.test.ts) check key redaction, deadlines and cancellation. On PostgreSQL 18 and 19, [direct billing tests](../packages/core/test/db/direct.db.test.ts) cover role checks, concurrent probes, expired reservations and late usage receipts. [AI tests](../packages/core/test/db/ai.db.test.ts) exercise `healthDirect` and check that local subject IDs stay out of requests.
+- [Migration](../packages/core/test/db/migrations.db.test.ts), [plugin](../packages/core/test/db/plugins.db.test.ts), [grant](../packages/core/test/db/relations.db.test.ts) and [security](../packages/core/test/db/security.db.test.ts) tests cover the migration, function access and protected tables. The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0117_direct_ai.sql`.
+- The sealed [owner scenario](../apps/web/test/browser/owner.browser.test.ts) saves a synthetic key, loads models, selects a role, checks that health processing starts off, activates a model with a fixed prompt and removes the key. A [simulated provider](../apps/web/test/browser/orbio-transport.mjs) handles the requests without live credentials.
+
+## SMS service delivery (0116_sms)
+
+- [Provider tests](../plugins/sms/send.test.ts) check signed receipts, duplicate and out-of-order updates and code secrecy. [Core tests](../packages/core/test/sms.test.ts) require explicit test transport activation. [Settings tests](../apps/web/test/sms.test.tsx) cover the owner-only cooldown and [route tests](../apps/web/test/connector-route.test.ts) check the public webhook URL behind a proxy.
+- On PostgreSQL 18 and 19, [SMS tests](../packages/core/test/db/sms.db.test.ts) exercise verification codes, opt-outs, rate and spending limits, signed receipts and data rights. [Migrations](../packages/core/test/db/migrations.db.test.ts), [plugin coverage](../packages/core/test/db/plugins.db.test.ts), [grants](../packages/core/test/db/relations.db.test.ts), [security](../packages/core/test/db/security.db.test.ts) and [web acceptance](../apps/web/test/db/acceptance.db.test.tsx) cover the migration, protected tables, permissions and endpoint.
+- The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0116_sms.sql`.
+- The sealed [owner scenario](../apps/web/test/browser/owner.browser.test.ts) uses a [simulated transport](../apps/web/test/browser/sms-transport.mjs) to test errors, uncertain delivery and manual resend without exposing codes or requiring a live provider account.
+
 ## Internal history (0114_internal_history)
 
 - On PostgreSQL 18 and 19, [database tests](../packages/core/test/db/plugins.db.test.ts) seal the company roster, reject a missing or mismatched digest, check `{givenName}`, reject `eraseOnDecline: true`, record `choiceDate`, hide status and originals during a rights hold, recheck historical originals on 64 KiB chunks, record `core.asset.declared_read`, block a closed link or merged subject, and exclude historical originals from the record assistant projection.
@@ -406,7 +429,7 @@ Each fresh runner measures two isolated installations. The base is the merge bas
 - On PostgreSQL 18 and 19, [destination tests](../packages/core/test/db/record-destinations.db.test.ts) cover the company key and the personal subscription on a record. They list only allowed destinations and payers, refuse a reader and a colleague (also through SQL), refuse an assistant credential and the jobs pool, send exactly the previewed prompt once, remember the choice per person, ignore a forged route, supplier, token or revision, recheck roles and sites inside the adapter's authorize with zero paid calls, keep confirmation, history and undo, map a lost response to `uncertain` and a rejected one to `unanswered`, ask to reconnect an expired subscription with zero questions sent, return `repeat` for a double send and `busy` for a second question, let two of three simultaneous people through the two company slots, and keep keys and question text out of events, choices, call records, audit facts, the job queues and logs. A separate case gives a live assistant credential execute on `weft.record_ai` in its throwaway database and expects `web credential required` for every operation, so the function's own guard holds behind the grant.
 - The [sealed owner scenario](../apps/web/test/browser/owner.browser.test.ts) connects the simulated Claude account, then opens a new contact at 390 px and, with the keyboard alone, reviews the preview (who answers, who pays, the exact prompt) with no question sent, sends once and sees the answer.
 - [Direct key tests](../packages/core/test/db/direct.db.test.ts) remove the key inside the probe's first authorize and expect no inference call, and break settlement after a successful probe to show the previous settings stay in force.
-- Include `0113_record_assistant.sql` in the [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [migration](../packages/core/test/db/migrations.db.test.ts), [plugin](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures. [Relations](../packages/core/test/db/relations.db.test.ts) checks the five function grants. [Security](../packages/core/test/db/security.db.test.ts) covers `record_ai_events`, `record_ai_policy` and `record_ai_turns`.
+- Include `0113_record_assistant.sql` and `0120_record_ai_destinations.sql` in the [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [migration](../packages/core/test/db/migrations.db.test.ts), [plugin](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures. [Relations](../packages/core/test/db/relations.db.test.ts) checks the five function grants. [Security](../packages/core/test/db/security.db.test.ts) covers `record_ai_choices`, `record_ai_events`, `record_ai_policy` and `record_ai_turns`.
 
 ## Meta Lead Ads (0110_meta_leads)
 

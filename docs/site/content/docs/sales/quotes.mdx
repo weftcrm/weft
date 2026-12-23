@@ -13,6 +13,12 @@ A line has a kind, a quantity from 1 to 9999, and text of 1 to 500 characters. A
 
 Each registered kind keeps the plugin that declared it and the capability version it declared. The editor offers a kind, and Weft adds a line of that kind, only while that plugin is enabled and its card still declares the kind at that version. A kind belongs to the first plugin that declares it, and to that plugin's publisher. Installing, restoring or enabling another plugin that declares the same kind is refused with "this line kind belongs to another plugin", so another plugin cannot keep a kind available. The same refusal applies to a plugin of another publisher that reuses the same plugin ID, even after the first one's retention ended. When the plugin that owns a kind is restored or enabled with a newer card, the kind takes that card's capability version and its price or text form. Weft never deletes a kind. A saved line whose kind is not available stays readable as its stored text, shown as text with its kind name. A line whose kind was never registered is shown the same way, and it stores no price id.
 
+## Plugin flows on saved lines
+
+Save the draft before opening a plugin on a line. A `sales.quote.line` flow uses that exact revision. Enter the requested values, review the text and confirm to save a numbered sheet. The flow leaves quantity, price, tax and totals unchanged. After acceptance, reopen the sheet in read-only mode.
+
+Open the [contact archive](/docs/crm/contacts#plugin-flows-and-saved-sheets) and select a sheet to view it in a dialog. A sheet stays available if its draft line was removed. The dialog flags the removal. You still need access to the contact, quote and lines. After consent withdrawal, reviewed copies omit protected values. Erased health values appear as a removal notice and the calculation result is discarded.
+
 ## Prices, discounts and VAT
 
 Creating a quote requires a [ready tax regime](/docs/sales/tax). The draft saves the selected regime and pack ID, pack version, rates valid on the creation date in the company’s time zone, rounding rule, currency and company discount rule. If the rule allows a document discount, enter its percentage when creating the draft. To change it, create a new draft.

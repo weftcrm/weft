@@ -1171,6 +1171,12 @@ The host requires agreement between extension, MIME type and file signature or p
 
 **Reason:** Consent is personal. Keeping links separate lets the same account reconnect without creating duplicate appointments.
 
+## The host confirms plugin sheets
+
+**2026-12-23.** The [flow host](../packages/core/src/plugin-runner/flow.ts) gives the runner read-only quote data and rejects catalog or source reads above 500 records or 2 MiB each. Only a signed-in web user can confirm a sheet. The [tool catalogue](../packages/core/src/tools/catalogue.ts) excludes the flow endpoint from delegation.
+
+[Migration 0115](../packages/core/migrations/0115_plugin_flows.sql) commits the number, author, values, review decisions, subject links and audit together. Authorized readers can reprint the frozen sheet without executing the plugin, even after purge. The archive still checks permissions and applies erasure restrictions.
+
 ## Historical declarations stay inside the web viewer
 
 **2026-12-22.** [Migration 0114](../packages/core/migrations/0114_internal_history.sql) verifies the supplied eligible subset and its SHA-256, then seals one roster per company on the first successful declaration in the owner’s contacts session. The private asset importer stores the installation and purpose separately from proof bindings. The core viewer resolves each subject at read time and records one declared read per preview or download without filenames. A merged subject blocks the whole file. A yes takes effect on the existing original only when the answered ticket showed the declared card. An ordinary yes, a parent or guardian yes on the ordinary card, or a manual proof covers new data only.
