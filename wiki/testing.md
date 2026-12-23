@@ -131,9 +131,9 @@ pnpm --filter @weft/core exec vitest run test/migration-files.test.ts -t "manife
 
 ## CI
 
-The PostgreSQL 19 and 18 database and sealed browser jobs, the S22 compatibility job and the [test-server install overlay](../deploy/test-server/compose.ci.yaml) turn off `fsync`, `synchronous_commit` and `full_page_writes` on throwaway databases. Production [compose.yaml](../deploy/test-server/compose.yaml) leaves these settings unchanged.
+The PostgreSQL 19 and 18 database and sealed browser jobs, the S22 compatibility job and the [test-server install overlay](../deploy/test-server/compose.ci.yaml) turn off `fsync`, `synchronous_commit` and `full_page_writes` on throwaway databases. The server [compose.yaml](../deploy/test-server/compose.yaml) leaves these settings unchanged.
 
-The overlay uses `!override` to publish the edge only on `127.0.0.1:80` and `127.0.0.1:443`. The S23 upgrade job and [measure-base.sh](../apps/web/test/install/measure-base.sh) record TCP listeners on ports 80 and 443 before installation. Both pass `deploy/test-server/compose.ci.yaml` from the current checkout through `WEFT_COMPOSE_EXTRA` when installing an earlier revision.
+The overlay uses `!override` to publish the edge only on `127.0.0.1:80` and `127.0.0.1:443`. All four install jobs and [measure-base.sh](../apps/web/test/install/measure-base.sh) record TCP listeners on ports 80 and 443 before installation. The `Test server install, over an earlier install` job and `measure-base.sh` pass `deploy/test-server/compose.ci.yaml` from the current checkout through `WEFT_COMPOSE_EXTRA` when installing an earlier revision.
 
 The sealed browser jobs install `poppler-utils` and `util-linux` for PDF review. The test server install job checks the built image without networking using `docker run --rm --network none --entrypoint node weft-app:local /srv/weft/packages/core/test/knowledge-pdf-linux.ts`.
 
