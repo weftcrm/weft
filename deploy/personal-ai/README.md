@@ -56,22 +56,22 @@ Claude admits questions with an empty tool list and an explicit MCP denial. Revi
 
 When the check fails it ends with one sentence for one of these reasons. It never prints the answer, a token, a code or a profile path.
 
-| Reason                        | Meaning                                                                                                                             |
-| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
-| Tool available                | The program replied FAIL: it says a remote or provider-side tool is available, such as web search, apps or image generation.        |
-| Unexpected answer             | The reply is not the challenge code alone, or is longer than 64 bytes. Repeat the check once if the program only announced a tool.  |
-| No host                       | The program answered without a CONNECT to a permitted question host.                                                                |
-| Host not allowed              | The program failed after the gateway refused the host that renews its sign-in, which questions may not use. Sign in again.          |
-| Stopped early                 | The program ended with an error before it contacted a permitted provider host.                                                      |
-| Thread limit                  | The kernel refused a thread because the container reached its task limit. See `pids_limit` in the Compose file.                     |
-| Output limit                  | The program printed more than 64 KiB.                                                                                               |
-| Turn limit                    | The program used its three turns without an answer. The model usually tried a tool that it does not have. Repeat the check.         |
-| Usage limit                   | The program says that the account reached a usage or rate limit.                                                                    |
-| Held by the disclosure filter | The reply matched a file of the program, or the reply is token-shaped.                                                              |
-| Time limit                    | The question took longer than `ASK_SECONDS`.                                                                                        |
+| Reason                        | Meaning                                                                                                                              |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Tool available                | The program replied FAIL: it says a remote or provider-side tool is available, such as web search, apps or image generation.         |
+| Unexpected answer             | The reply is not the challenge code alone, or is longer than 64 bytes. Repeat the check once if the program only announced a tool.   |
+| No host                       | The program answered without a CONNECT to a permitted question host.                                                                 |
+| Host not allowed              | The program failed after the gateway refused the host that renews its sign-in, which questions may not use. Sign in again.           |
+| Stopped early                 | The program ended with an error before it contacted a permitted provider host.                                                       |
+| Thread limit                  | The kernel refused a thread because the container reached its task limit. See `pids_limit` in the Compose file.                      |
+| Output limit                  | The program printed more than 64 KiB.                                                                                                |
+| Turn limit                    | The program used its three turns without an answer. The model usually tried a tool that it does not have. Repeat the check.          |
+| Usage limit                   | The program says that the account reached a usage or rate limit.                                                                     |
+| Held by the disclosure filter | The reply matched a file of the program, or the reply is token-shaped.                                                               |
+| Time limit                    | The question took longer than `ASK_SECONDS`.                                                                                         |
 | Provider error                | The program contacted the provider and ended with another error, such as a refused plan or model. Check the account at the provider. |
-| Executor                      | The executor gave no reason. Check that all its services run.                                                                       |
-| Sign-in expired               | The sign-in did not finish, or ended before the question.                                                                           |
+| Executor                      | The executor gave no reason. Check that all its services run.                                                                        |
+| Sign-in expired               | The sign-in did not finish, or ended before the question.                                                                            |
 
 ### Provider activity
 
