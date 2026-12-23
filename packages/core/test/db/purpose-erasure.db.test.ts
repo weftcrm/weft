@@ -6,6 +6,7 @@ import { readFileSync } from "node:fs";
 import type pg from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
+import { hashImportToken } from "../../src/import/session.ts";
 import type { OpenedImportSession, PluginContextTarget } from "../../src/index.ts";
 import {
   answerConsent,
@@ -18,6 +19,7 @@ import {
   decidePurposeErasure,
   decidePurposeItem,
   declareHistoricalConsent,
+  importAsset,
   importContact,
   installPlugin,
   issueConsent,
@@ -926,6 +928,184 @@ it("erases the files of the purpose for real and leaves ordinary files with a re
   expect(
     (await openPurposeErasures(business, company, owner)).find((row) => row.subject_id === subject),
   ).toMatchObject({ files_reminder: true });
+});
+
+it("checks each receipt owner against the proof, installation, digest and declared person", async () => {
+  const { card, plugin } = await install(
+    archiveCard("com.example.forged", {
+      records: COMPLETE.map((r) => (r.resource === PROOF ? { ...r, owner: "person" } : r)),
+    }),
+  );
+  const first = await person("First proof");
+  const second = await person("Second proof");
+  for (const subject of [first, second]) expect(await ask(plugin, subject, "yes")).toBeTruthy();
+  const { proof, value } = (
+    await admin.query(
+      "select proof,value from weft.consent_receipts r join weft.plugin_company_records p on p.id=r.proof where subject=$1",
+      [first],
+    )
+  ).rows[0];
+  const cut = async (change: Record<string, unknown>, tree = first) =>
+    (
+      await admin.query(
+        `select weft.receipt_cut(jsonb_populate_record(p,$2::jsonb),'{"erase":"record","owner":"person"}',array[$3::uuid])->>'whole' result
+    from weft.plugin_company_records p where id=$1`,
+        [proof, JSON.stringify(change), tree],
+      )
+    ).rows[0].result;
+  expect(await cut({})).toBe("erase");
+  expect(await cut({}, second)).toBe("other");
+  expect(await cut({ value: { ...value, person: first } })).toBe("erase");
+  for (const change of [
+    { company_id: other },
+    { plugin: randomUUID() },
+    { id: randomUUID() },
+    { value: { ...value, receipt: randomUUID() } },
+    { value: { ...value, sha256: "0".repeat(64) } },
+    { value: { ...value, format: "text/plain" } },
+    { value: { ...value, person: second } },
+  ])
+    expect(await cut(change)).toBe("hold");
+  // A copied receipt cannot authenticate a plugin proof, even with an explicit owner.
+  await evidence(card.id, first, "copy");
+  await evidence(card.id, first, "unknown");
+  await admin.query(
+    "update weft.plugin_company_records set value=$2 where plugin=$1 and record_key='document-copy'",
+    [plugin, { ...value, person: first }],
+  );
+  await queue(first, plugin);
+  await drain();
+  expect(
+    (
+      await admin.query(
+        "select record_key from weft.purpose_erasure_items where resource=$1 and outcome='review' and erasure_id=$2 order by record_key",
+        [PROOF, (await erasure(first, plugin))?.id],
+      )
+    ).rows,
+  ).toEqual([{ record_key: "document-copy" }, { record_key: "document-unknown" }]);
+  expect(
+    (await admin.query("select subject from weft.consent_receipts where subject=$1", [second]))
+      .rowCount,
+  ).toBe(1);
+});
+
+it("respects merge, objection, hold and whole-person erasure for an uncertain owner", async () => {
+  const { plugin } = await install(archiveCard("com.example.ownerrights"));
+  const subject = await person("Subject with original");
+  const survivor = await person("Other contact");
+  expect(await ask(plugin, subject, "yes")).toBeTruthy();
+  const id = randomUUID();
+  await admin.query(
+    `insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint,consent_purpose,history_plugin,owner_uncertain)
+ values($1,$2,'consent','application/pdf','original.pdf',$3,sha256($3),'archive',$4,true)`,
+    [company, id, Buffer.from(id), plugin],
+  );
+  await link(id, [subject], "asset");
+  const visible = () =>
+    asViewer(
+      business,
+      company,
+      owner,
+      async (c) =>
+        (await c.query("select from weft.contact_private_assets($1) where id=$2", [subject, id]))
+          .rowCount,
+    );
+  // An unrelated erasure cannot block a live original.
+  const { plugin: otherPlugin } = await install(archiveCard("com.example.separate"));
+  await admin.query("begin");
+  try {
+    await queue(subject, otherPlugin);
+    await admin.query(
+      "select weft.enqueue_purpose_erasure($1,$2,'marketing','owner',null,weft.purpose_snapshot($2,'marketing'))",
+      [subject, plugin],
+    );
+    expect(
+      (await admin.query("select weft.original_waits($1) waiting", [id])).rows[0].waiting,
+    ).toBe(false);
+  } finally {
+    await admin.query("rollback");
+  }
+  await queue(survivor, plugin);
+  await drain();
+  expect(await visible()).toBe(1);
+  const address = randomUUID() + "@example.test";
+  await admin.query(
+    "insert into weft.contact_channels(company_id,contact_id,kind,value) values($1,$2,'email',$3)",
+    [company, subject, address],
+  );
+  await admin.query(
+    "insert into weft.mail_oppositions(company_id,address) values($1,weft.mail_suppression_key($1,$2))",
+    [company, address],
+  );
+  expect(await visible()).toBe(1);
+  await mergeContacts(business, company, owner, survivor, subject);
+  expect(await visible()).toBe(0);
+  await queue(survivor, plugin);
+  await drain();
+  expect(await items(survivor, plugin)).toContainEqual(
+    expect.objectContaining({ kind: "original", reason: "owner_unknown" }),
+  );
+  await unmergeContacts(business, company, owner, survivor, subject);
+  await admin.query("select weft.hold_subject($1)", [subject]);
+  const item = (await items(survivor, plugin)).find((i) => i.kind === "original")!;
+  expect(await decidePurposeItem(business, company, owner, item.id, "keep", "Checked")).toBe(true);
+  expect(await visible()).toBe(0);
+  await queue(subject, plugin);
+  await drain();
+  expect(await personRights(business, company, owner, subject, "erase")).toMatchObject({
+    review: false,
+  });
+  expect((await admin.query("select from weft.private_assets where id=$1", [id])).rowCount).toBe(0);
+  expect(
+    (await admin.query("select from weft.record_subjects where record_id=$1", [id])).rowCount,
+  ).toBe(0);
+});
+
+it("uses the receipt subject for host proofs with a declared owner", {
+  timeout: 90000,
+}, async () => {
+  const records = COMPLETE.map((r) =>
+    r.resource === PROOF || r.resource === STATE ? { ...r, owner: "person" } : r,
+  );
+  const { plugin } = await install(archiveCard("com.example.receiptowner", { records }));
+  const responder = await person("Representative");
+  for (const role of ["self", "parent", "guardian"] as const) {
+    const subject = await person("Proof " + role);
+    if (role === "self") expect(await ask(plugin, subject, "yes")).toBeTruthy();
+    else {
+      await relate(subject, responder);
+      const ticket = await issueConsent(business, company, owner, {
+        plugin,
+        subject,
+        purpose: "archive",
+        role,
+        birth: new Date().getFullYear() - 10 + "-02-01",
+        channel: "link",
+        responder,
+        review: false,
+      });
+      if (!ticket?.token) throw Error("missing family ticket");
+      expect(await answerConsent(business, company, ticket.token, { choice: "yes" })).toBeTruthy();
+    }
+    const { proof, state } = (
+      await admin.query("select proof,state from weft.consent_receipts where subject=$1", [subject])
+    ).rows[0];
+    await queue(subject, plugin);
+    await drain();
+    expect(
+      (await admin.query("select from weft.plugin_company_records where id=$1", [proof])).rowCount,
+    ).toBe(0);
+    expect(
+      (
+        await admin.query("select reason from weft.purpose_erasure_items where record_id=$1", [
+          state,
+        ])
+      ).rows,
+    ).toEqual([{ reason: "withdrawal" }]);
+    expect(await personRights(business, company, owner, subject, "erase")).toMatchObject({
+      review: false,
+    });
+  }
 });
 
 it("erases consent originals of the same plugin and purpose only", { timeout: 60000 }, async () => {
@@ -3871,6 +4051,13 @@ it("closes the sheet values of every person of the state while nobody knows who 
     ],
     { target: tab },
   );
+  await admin.query(
+    `update weft.plugin_sheets set payload=jsonb_set(payload,'{decisions}','{"leftWeight":"secret","model":"visible"}') where id=$1`,
+    [shared],
+  );
+  expect(await archived(first, shared)).toMatchObject({
+    decisions: { leftWeight: "secret", model: "visible" },
+  });
   // The partner's own sheet, with a value of a purpose nobody erases.
   const partners = await ownedSheet(
     plugin,
@@ -3904,6 +4091,7 @@ it("closes the sheet values of every person of the state while nobody knows who 
   });
   const blocked = await archived(first, shared);
   expect(blocked.values).toEqual({ model: "X" });
+  expect(blocked).toHaveProperty("decisions", { model: "visible" });
   expect(blocked.closed).toEqual(expect.arrayContaining(["leftWeight", "rightWeight"]));
   expect(blocked.output).toEqual({ summary: [], rows: [] });
   for (const print of [false, true])
@@ -4446,4 +4634,241 @@ it("matches a simple model of whose each sheet value is on generated sheets", {
     }
   }
   expect(problems).toEqual([]);
+});
+
+it("reviews uncertain originals from both consent forms through keep, replay and erase", {
+  timeout: 90000,
+}, async () => {
+  const { plugin } = await install(
+    archiveCard("com.example.uncertain", {
+      records: COMPLETE.map((r) => (r.resource === PROOF ? { ...r, owner: "person" } : r)),
+    }),
+  );
+  const subject = await person("Original bearer");
+  expect(await ask(plugin, subject, "yes")).toBeTruthy();
+  const receipt = (
+    await admin.query("select * from weft.consent_receipts where subject=$1", [subject])
+  ).rows[0];
+  if (history) await closeImportSession(business, company, owner, history, "completed");
+  history = undefined;
+  const files = await openImportSession(business, company, owner, {
+    source: "originals",
+    adapterKind: "private_assets",
+    batchKey: "batch",
+  });
+  if (!files) throw Error("missing import session");
+  const bytes = Buffer.from("v 0 0 0\nv 2 0 0\nv 0 2 0\nf 1 2 3\n" + "# padding\n".repeat(7000));
+  const row = {
+    sourceTable: "originals",
+    sourceKey: randomUUID(),
+    authorId: owner.id,
+    createdAt: "2026-12-20T10:00:00Z",
+    subjects: [subject],
+    purpose: "consent" as const,
+    displayName: "uncertain.obj",
+    sha256: createHash("sha256").update(bytes).digest("hex"),
+    bytes,
+    consent: { purpose: "archive", historyPlugin: plugin },
+  };
+  const write = (input: Parameters<typeof importAsset>[4]) =>
+    importAsset(business, company, owner, files, input);
+  const uncertain = { ...row, ownerUncertain: true };
+  const applied = await write(uncertain);
+  expect(applied).toMatchObject({ outcome: "applied", ownerUncertain: true });
+  if (applied.outcome !== "applied") throw Error("missing original");
+  const id = applied.targetId;
+  expect(await write(uncertain)).toEqual({ ...applied, outcome: "skipped" });
+  expect(await write({ ...row, ownerUncertain: false })).toEqual({ outcome: "conflict" });
+  expect(await write(row)).toEqual({ outcome: "conflict" });
+  const bound = await write({
+    ...uncertain,
+    sourceKey: randomUUID(),
+    consent: {
+      purpose: "archive",
+      state: receipt.state,
+      proof: receipt.proof,
+      version: 1,
+      proofVersion: 1,
+    },
+  });
+  if (bound.outcome !== "applied") throw Error("missing bound original");
+  const ids = [id, bound.targetId];
+  const legacy = await write({ ...row, displayName: "legacy.obj", sourceKey: randomUUID() });
+  if (legacy.outcome !== "applied") throw Error("missing legacy original");
+  expect(legacy).not.toHaveProperty("ownerUncertain");
+  const { consent: _evidence, ...ordinary } = uncertain;
+  await expect(
+    write({ ...ordinary, purpose: "operational", sourceKey: randomUUID() }),
+  ).rejects.toThrow();
+  await expect(write({ ...ordinary, sourceKey: randomUUID() })).rejects.toThrow();
+  for (const [adapter, input] of [
+    ["conversations", uncertain],
+    ["private_assets", { ...uncertain, purpose: "operational" }],
+    ...["true", 1, null, {}].map(
+      (ownerUncertain) => ["private_assets", { ...row, ownerUncertain }] as const,
+    ),
+  ] as const) {
+    await expect(
+      asViewer(business, company, owner, (client) =>
+        client.query(
+          adapter === "conversations"
+            ? "select weft.import_conversation_attachment($1,$2,$3,$4,$5,$6,$7)"
+            : "select weft.import_asset($1,$2,$3,$4,$5,$6,$7)",
+          [
+            files.sessionId,
+            hashImportToken(files.token),
+            files.batchKey,
+            row.sourceTable,
+            row.sourceKey,
+            JSON.stringify({ ...input, bytes: undefined }),
+            bytes,
+          ],
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "22023" });
+  }
+  await closeImportSession(business, company, owner, files, "completed");
+  for (const asset of [...ids, legacy.targetId])
+    await expect(
+      admin.query(
+        "update weft.private_assets set owner_uncertain=not owner_uncertain where id=$1",
+        [asset],
+      ),
+    ).rejects.toThrow("immutable original");
+  const token = createHash("sha256").update(randomUUID()).digest();
+  const read = async (asset: string) =>
+    asViewer(
+      business,
+      company,
+      owner,
+      async (client) =>
+        (
+          await client.query(
+            `select exists(select from weft.contact_private_assets($1) where id=$2) listed,
+      exists(select from weft.asset_view_chunk($2,$1,null)) viewed,
+      exists(select from weft.asset_view_chunk($2,$1,65536)) continued,
+      exists(select from weft.asset_chunk($2,$3,65536)) downloaded`,
+            [subject, asset, token],
+          )
+        ).rows[0],
+    );
+  const issue = (asset: string) =>
+    asViewer(
+      business,
+      company,
+      owner,
+      async (client) =>
+        (await client.query("select weft.asset_link($1,$2,60) ok", [asset, token])).rows[0].ok,
+    );
+  const closed = { listed: false, viewed: false, continued: false, downloaded: false };
+  for (const asset of ids) {
+    expect(await issue(asset)).toBe(true);
+    expect(await read(asset)).toEqual({
+      listed: true,
+      viewed: true,
+      continued: true,
+      downloaded: true,
+    });
+  }
+  // Check the external gate with valid proof, before withdrawal itself invalidates it.
+  await admin.query("begin");
+  try {
+    await admin.query("select weft.prove_session($1)", [owner.credential.session]);
+    const external = async () =>
+      (await admin.query("select weft.asset_visible($1) ok", [bound.targetId])).rows[0].ok;
+    expect(await external()).toBe(true);
+    await queue(subject, plugin);
+    expect(await external()).toBe(false);
+    await admin.query("select weft.purpose_sweep(100)");
+    expect((await admin.query("select weft.internal_asset($1) ok", [id])).rows[0].ok).toBe(false);
+  } finally {
+    await admin.query("rollback");
+  }
+  await admin.query("select weft.purpose_drop_file($1,array[$2::uuid])", [id, subject]);
+  const restore = await oldCopy(plugin);
+  expect(await ask(plugin, subject, "no", true)).toBeTruthy();
+  const traces = async () =>
+    (
+      await admin.query(
+        "select from weft.audit_facts where target_id=$1 and action_id like 'core.asset.%'",
+        [subject],
+      )
+    ).rowCount;
+  const hidden = async () => {
+    const before = await traces();
+    for (const asset of ids) {
+      expect(await read(asset)).toEqual(closed);
+      expect(await issue(asset)).toBe(false);
+    }
+    expect(
+      (
+        await admin.query(
+          "select id from weft.private_assets where id=any($1) and link_hash is null and revoked_at is null",
+          [ids],
+        )
+      ).rowCount,
+    ).toBe(2);
+    expect(
+      JSON.stringify(await personRights(business, company, owner, subject, "export")),
+    ).not.toContain("uncertain.obj");
+    // The ordinary history original remains exportable until its own sweep.
+    const legacyReads = (
+      await admin.query("select from weft.private_assets where id=$1", [legacy.targetId])
+    ).rowCount;
+    expect(await traces()).toBe(Number(before) + Number(legacyReads));
+  };
+  await hidden();
+  await drain();
+  await hidden();
+  const reviews = async () =>
+    (await items(subject, plugin)).filter((i) => i.kind === "original" && i.outcome === "review");
+  expect((await reviews()).map((i) => i.reason)).toEqual(["owner_unknown", "owner_unknown"]);
+  const replay = await rightsReplica();
+  await restore();
+  await admin.query(
+    "insert into weft.consent_receipts select * from jsonb_populate_record(null::weft.consent_receipts,$1)",
+    [
+      JSON.stringify({
+        ...receipt,
+        body: "\\x" + receipt.body.toString("hex"),
+        digest: "\\x" + receipt.digest.toString("hex"),
+      }),
+    ],
+  );
+  await replay();
+  await drain();
+  await hidden();
+  expect(
+    (await admin.query("select from weft.plugin_company_records where id=$1", [receipt.proof]))
+      .rowCount,
+  ).toBe(0);
+  expect(await reviews()).toHaveLength(2);
+  for (const item of await reviews()) {
+    expect(await decidePurposeItem(business, company, owner, item.id, "keep", " ")).toBe(false);
+    expect(
+      await decidePurposeItem(business, company, owner, item.id, "keep", "Different owner"),
+    ).toBe(true);
+  }
+  for (const asset of ids)
+    expect(await read(asset)).toEqual({
+      listed: true,
+      viewed: true,
+      continued: true,
+      downloaded: false,
+    });
+  expect(await ask(plugin, subject, "yes", true)).toBeTruthy();
+  for (const asset of ids) expect(await issue(asset)).toBe(true);
+  expect(await ask(plugin, subject, "no", true)).toBeTruthy();
+  await hidden();
+  await drain();
+  // Fresh consent for new records cannot disclose an original still in review.
+  expect(await ask(plugin, subject, "yes", true)).toBeTruthy();
+  expect(await status(subject, plugin)).toBe("yes");
+  await hidden();
+  expect(await reviews()).toHaveLength(2);
+  for (const item of await reviews())
+    expect(await decidePurposeItem(business, company, owner, item.id, "erase", null)).toBe(true);
+  expect(
+    (await admin.query("select from weft.private_assets where id=any($1)", [ids])).rowCount,
+  ).toBe(0);
 });
