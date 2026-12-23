@@ -433,6 +433,224 @@ function paymentAction(
   };
 }
 
+export const SHARE_SETTINGS_CHANGED = "core.catalog.share_settings_changed";
+export const SHARE_SETTINGS_CHANGED_REF = `${SHARE_SETTINGS_CHANGED}@1`;
+export const LETTER_SAVED = "core.quote.letter_saved";
+export const LETTER_SAVED_REF = `${LETTER_SAVED}@1`;
+export const LETTER_APPROVED = "core.quote.letter_approved";
+export const LETTER_APPROVED_REF = `${LETTER_APPROVED}@1`;
+export const LETTER_SENT = "core.quote.letter_sent";
+export const LETTER_SENT_REF = `${LETTER_SENT}@1`;
+export const SHARE_ISSUED = "core.quote.share_issued";
+export const SHARE_ISSUED_REF = `${SHARE_ISSUED}@1`;
+export const SHARE_REVOKED = "core.quote.share_revoked";
+export const SHARE_REVOKED_REF = `${SHARE_REVOKED}@1`;
+export const SHARE_TEXT_DECIDED = "core.quote.share_text_decided";
+export const SHARE_TEXT_DECIDED_REF = `${SHARE_TEXT_DECIDED}@1`;
+
+function previousOf(value: unknown): string[] {
+  if (
+    value !== null &&
+    typeof value === "object" &&
+    "previous" in value &&
+    Array.isArray((value as { previous: unknown }).previous)
+  ) {
+    return (value as { previous: unknown[] }).previous.map((item) => String(item));
+  }
+  return [];
+}
+
+function withoutPrevious(value: unknown): unknown {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return value;
+  const { previous: _previous, ...rest } = value as Record<string, unknown>;
+  return rest;
+}
+
+const SHARE_SETTINGS_ACTION: ActionDef<{
+  seconds: number;
+  opens: number;
+  fields: Record<string, boolean>;
+  warning: boolean;
+}> = {
+  id: SHARE_SETTINGS_CHANGED,
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "update", fields: ["regime"] } },
+  undo: { kind: "none", reason: "Save the previous supplier-link settings again." },
+  content: KEEP,
+  statements: {
+    change_share: "select weft.quote_share_settings_change($1, $2, $3, $4, $5) as settings",
+  },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ settings: unknown }>("change_share", [
+      call.callId,
+      call.input.seconds,
+      call.input.opens,
+      call.input.fields,
+      call.input.warning,
+    ]);
+    const settings = result.rows[0]?.settings;
+    return { output: withoutPrevious(settings), content: { previous: previousOf(settings) } };
+  },
+};
+
+const LETTER_SAVED_ACTION: ActionDef<{ body: string }> = {
+  id: LETTER_SAVED,
+  version: 1,
+  target: "quote",
+  allow: {
+    system: [],
+    grant: { resource: "quote", operation: "read", fields: ["title", "lines"] },
+  },
+  undo: { kind: "none", reason: "Save the previous letter text again." },
+  content: KEEP,
+  statements: { save_letter: "select weft.quote_letter_save($1, $2, $3) as letter" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ letter: unknown }>("save_letter", [
+      call.callId,
+      call.target.id,
+      call.input.body,
+    ]);
+    const letter = result.rows[0]?.letter;
+    return { output: withoutPrevious(letter), content: { previous: previousOf(letter) } };
+  },
+};
+
+const LETTER_APPROVED_ACTION: ActionDef<{ hash: Buffer }> = {
+  id: LETTER_APPROVED,
+  version: 1,
+  target: "quote",
+  allow: {
+    system: [],
+    grant: { resource: "quote", operation: "read", fields: ["title", "lines"] },
+  },
+  undo: { kind: "none", reason: "An approved letter stays bound to that text and revision." },
+  content: KEEP,
+  statements: { approve_letter: "select weft.quote_letter_approve($1, $2, $3) as letter" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ letter: unknown }>("approve_letter", [
+      call.callId,
+      call.target.id,
+      call.input.hash,
+    ]);
+    const letter = result.rows[0]?.letter;
+    return { output: withoutPrevious(letter), content: { previous: previousOf(letter) } };
+  },
+};
+
+const LETTER_SENT_ACTION: ActionDef<{ hash: Buffer }> = {
+  id: LETTER_SENT,
+  version: 1,
+  target: "quote",
+  allow: {
+    system: [],
+    grant: { resource: "quote", operation: "read", fields: ["title", "lines"] },
+  },
+  undo: {
+    kind: "none",
+    reason: "A sent letter is not rewritten. An uncertain send is not retried.",
+  },
+  content: KEEP,
+  statements: { begin_send: "select weft.quote_letter_begin_send($1, $2, $3) as started" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ started: unknown }>("begin_send", [
+      call.callId,
+      call.target.id,
+      call.input.hash,
+    ]);
+    const started = result.rows[0]?.started;
+    return { output: withoutPrevious(started), content: { previous: previousOf(started) } };
+  },
+};
+
+const SHARE_ISSUED_ACTION: ActionDef<{ bytes: Buffer; hash: Buffer }> = {
+  id: SHARE_ISSUED,
+  version: 1,
+  target: "quote",
+  allow: {
+    system: [],
+    grant: { resource: "quote", operation: "read", fields: ["title", "lines"] },
+  },
+  undo: {
+    kind: "none",
+    reason: "Revoke the supplier link. A new issue replaces the previous one.",
+  },
+  content: KEEP,
+  statements: { issue_share: "select weft.quote_share_issue($1, $2, $3, $4) as issued" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ issued: unknown }>("issue_share", [
+      call.callId,
+      call.target.id,
+      call.input.bytes,
+      call.input.hash,
+    ]);
+    const issued = result.rows[0]?.issued;
+    return { output: withoutPrevious(issued), content: { previous: previousOf(issued) } };
+  },
+};
+
+const SHARE_REVOKED_ACTION: ActionDef<Record<string, never>> = {
+  id: SHARE_REVOKED,
+  version: 1,
+  target: "quote",
+  allow: {
+    system: [],
+    grant: { resource: "quote", operation: "read", fields: ["title", "lines"] },
+  },
+  undo: { kind: "none", reason: "Issue a new supplier link if the quote still needs one." },
+  content: KEEP,
+  statements: { revoke_share: "select weft.quote_share_revoke($1, $2) as revoked" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ revoked: unknown }>("revoke_share", [
+      call.callId,
+      call.target.id,
+    ]);
+    const revoked = result.rows[0]?.revoked;
+    const done =
+      revoked !== null &&
+      typeof revoked === "object" &&
+      (revoked as { revoked?: unknown }).revoked === true;
+    return { output: done, content: { previous: previousOf(revoked) } };
+  },
+};
+
+const SHARE_TEXT_DECIDED_ACTION: ActionDef<{
+  hash: Buffer;
+  choice: string;
+  corrected: string | null;
+}> = {
+  id: SHARE_TEXT_DECIDED,
+  version: 1,
+  target: "quote",
+  allow: {
+    system: [],
+    grant: { resource: "quote", operation: "read", fields: ["title", "lines"] },
+  },
+  undo: { kind: "none", reason: "Decide that free text again on the same revision." },
+  content: KEEP,
+  statements: {
+    decide_text: "select weft.quote_share_decide_text($1, $2, $3, $4, $5) as texts",
+  },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ texts: unknown }>("decide_text", [
+      call.callId,
+      call.target.id,
+      call.input.hash,
+      call.input.choice,
+      call.input.corrected,
+    ]);
+    const texts = result.rows[0]?.texts;
+    return { output: withoutPrevious(texts), content: { previous: previousOf(texts) } };
+  },
+};
+
 export const QUOTE_ACTIONS = Object.freeze([
   paymentAction("core.payment.recorded"),
   paymentAction("core.bank_account.added"),
@@ -442,6 +660,7 @@ export const QUOTE_ACTIONS = Object.freeze([
   QUOTE_ACCEPTED_ACTION,
   NUMBERING_ACTION,
   PRINT_SETTINGS_ACTION,
+  SHARE_SETTINGS_ACTION,
   QUOTE_PRINTED_ACTION,
   QUOTE_RULE_ACTION,
   QUOTE_CANCELLED_ACTION,
@@ -450,4 +669,10 @@ export const QUOTE_ACTIONS = Object.freeze([
   QUOTE_LINE_KIND_REGISTERED_ACTION,
   QUOTE_LINE_REMOVED_ACTION,
   QUOTE_REVISED_ACTION,
+  LETTER_SAVED_ACTION,
+  LETTER_APPROVED_ACTION,
+  LETTER_SENT_ACTION,
+  SHARE_ISSUED_ACTION,
+  SHARE_REVOKED_ACTION,
+  SHARE_TEXT_DECIDED_ACTION,
 ]);

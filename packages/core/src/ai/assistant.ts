@@ -174,6 +174,30 @@ const describe = ({ label, revision, route, payer }: Destination) => ({
   payer,
 });
 
+/** First live company destination, or null when none is ready. */
+export async function assistantQuestionAdapter(scope: VaultScope): Promise<QuestionAdapter | null> {
+  const first = (
+    await destinations(
+      scope,
+      {
+        stamp: "",
+        kind: "",
+        canCall: false,
+        suggested: "",
+        texts: [],
+        hours: 0,
+        enabled: true,
+        choice: null,
+        personal: [],
+        pending: null,
+        turns: [],
+      },
+      {},
+    )
+  )[0];
+  return first ? first.ask(randomUUID()) : null;
+}
+
 export async function recordAssistant(scope: VaultScope, contact: string, options: Options = {}) {
   const view = await event<View>(scope, contact, "view");
   const providers = (await destinations(scope, view, options)).map(describe);

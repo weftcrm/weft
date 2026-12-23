@@ -96,3 +96,15 @@ To divide the current balance, enter the number of instalments and confirm. The 
 Each entry shows its original revision and the name of the person who recorded it, when available. The current total follows the latest revision and then the order. A lower total can leave a customer credit. Cancelling a quote sets the total to zero. Any net amount received becomes customer credit. Open the cancelled quote and confirm a reversal to return part or all of that credit.
 
 Only an owner can add or archive bank details. Open **Manage bank accounts** in the payments section. To replace details, archive the old account and add another. Readers can choose an active account and download a separate A4 payment copy of the current revision. Earlier PDFs and signed originals stay intact. Changes require Sales to be enabled and a person with edit access. These controls are available only in the web app.
+
+## Cover letter
+
+A quote can carry a cover letter. Write the draft, or have the record assistant prepare one from the quote title and the current draft. The person sees the final text, approves it, then sends it by mail or prints it. Approval binds that quote revision and that text. A later change of the text or a new revision expires the approval. After send the text stays as it was. An uncertain send is not retried. Send needs a conversation with the contact. Print still works without one. The letter is never sent on its own.
+
+## Supplier document
+
+A supplier link opens one already generated file, without a Weft account. The page shows only the sending company, the neutral file name `document.pdf` and the expiry. A missing, expired or revoked code shows the same page. The page is not indexed. The code stays in the fragment and is never logged.
+
+The owner sets the duration (30 minutes by default, at most 7 days) and the open count (3 by default, at most 10). A visit does not consume an open. Only a confirmed download counts. A resume of the same download does not count twice. The owner can revoke the link at once, including during a download.
+
+The document uses a closed field list. On by default: quote reference with revision and line, product, technical line description, product measurements, variant, options, quantity and requested delivery date. Off by default, and only with an owner warning: customer name, delivery address, delivery phone and delivery notes. Never included: prices, discounts, margins, tax code, customer email, internal notes and health data. An unknown key is refused. Free texts of the current revision are included, corrected or excluded one by one before generation, with no choice already made. The decision is bound to that text and that revision.

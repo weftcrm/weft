@@ -277,6 +277,9 @@ it("the file proxy skips the upload and the download", async () => {
   expect(re.test(`/vendite/quotes/${id}/accept`)).toBe(false);
   expect(re.test(`/vendite/quotes/${id}`)).toBe(true);
   expect(re.test("/files/c/download")).toBe(false);
+  expect(re.test("/files/s/download")).toBe(false);
+  expect(re.test("/files/s/preview")).toBe(false);
+  expect(re.test("/files/s")).toBe(true);
   expect(re.test("/api/auth/session")).toBe(false);
   expect(re.test("/contacts")).toBe(true);
 });

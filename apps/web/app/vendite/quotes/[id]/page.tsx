@@ -7,12 +7,15 @@ import {
   listPrices,
   listProducts,
   listQuotePrints,
+  listShareFreeTexts,
   listVariants,
   type QuotePrint,
   quotePrintGlyphs,
   quotePrintRow,
   readOrder,
   readPayments,
+  readQuoteLetter,
+  readQuoteShare,
   signedSheet,
 } from "@weft/core";
 import type { Metadata } from "next";
@@ -37,6 +40,7 @@ import {
 import { quoteDraftWhenReady } from "../available";
 import { Payments } from "../payments";
 import { QuoteLines, quoteLabel } from "../view";
+import { QuoteLetterShare } from "./letter-share";
 
 export const dynamic = "force-dynamic";
 
@@ -66,6 +70,14 @@ const CODES = [
   "tax_required",
   "number_taken",
   "unavailable",
+  "letter_saved",
+  "letter_approved",
+  "letter_sent",
+  "letter_uncertain",
+  "letter_thread",
+  "letter_prepare",
+  "share_text",
+  "share_revoked",
 ] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -153,6 +165,9 @@ export default async function QuoteEditorPage({
   const sheet =
     quote.status === "accepted" ? await signedSheet(pool, companyId, person, quote.id) : undefined;
   const listed = await listQuotePrints(pool, companyId, person, quote.id);
+  const letter = await readQuoteLetter(pool, companyId, person, quote.id);
+  const share = await readQuoteShare(pool, companyId, person, quote.id);
+  const free = await listShareFreeTexts(pool, companyId, person, quote.id);
   // The print a call just returned leads the list, marked, wherever it was:
   // an earlier print of the same bytes may sit lower, or past the newest.
   const asked = one(query?.print);
@@ -182,7 +197,10 @@ export default async function QuoteEditorPage({
     code === "unprintable" ||
     code === "denied" ||
     code === "sales_off" ||
-    code === "unavailable";
+    code === "unavailable" ||
+    code === "letter_uncertain" ||
+    code === "letter_thread" ||
+    code === "letter_prepare";
   if (requestedOrder && order?.id && order.document && order.number && order.revision) {
     const href = `/vendite/quotes/${id}`;
     const editable = writable && order.canEdit;
@@ -359,6 +377,14 @@ export default async function QuoteEditorPage({
         prints={prints}
         current={named?.id}
         printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
+      />
+      <QuoteLetterShare
+        t={t}
+        quoteId={quote.id}
+        letter={letter}
+        share={share}
+        texts={free?.texts ?? []}
+        writable={writable && quote.status !== "cancelled"}
       />
       {quote.canEdit && writable ? (
         <>
