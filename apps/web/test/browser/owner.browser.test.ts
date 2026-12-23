@@ -6556,8 +6556,11 @@ async function checkPersonalAi(browser: Browser) {
       timeout: 15000,
     });
     expect(polls).toBeGreaterThanOrEqual(2);
-    expect(statusBodies.length).toBeGreaterThanOrEqual(2);
-    expect(new Set(statusBodies)).toEqual(new Set([JSON.stringify({ provider: "Grok" })]));
+    // Claude's pending card polled after the reload too. Every body names only a provider.
+    expect(statusBodies.filter((body) => body === '{"provider":"Grok"}').length).toBeGreaterThan(1);
+    expect(statusBodies.filter((body) => !/^\{"provider":"(Claude|Grok)"\}$/.test(body))).toEqual(
+      [],
+    );
     expect(addresses.filter((url) => /synthetic|ABCD-EFGH/.test(url))).toEqual([]);
     expect(
       (
