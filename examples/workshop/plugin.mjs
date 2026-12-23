@@ -5,6 +5,15 @@ import { createInterface } from "node:readline";
 const reader = createInterface({ input: process.stdin });
 for await (const line of reader) {
   const { token, input } = JSON.parse(line);
+  // Test packages opt in to these read-only actions on the same workshop.
+  if (input.operation === "workshop.supplier@1" || input.operation === "workshop.order@1") {
+    const { sheet, order } = input.context;
+    const text = sheet ? sheet.payload.choices.layout.value : order.number;
+    process.stdout.write(
+      JSON.stringify({ type: "done", token, result: { pages: [[text]] } }) + "\n",
+    );
+    break;
+  }
   if (!["workshop.measure@1", "workshop.sign@1"].includes(input.operation))
     throw Error("Unknown operation");
   if (input.context?.phase === "propose") {

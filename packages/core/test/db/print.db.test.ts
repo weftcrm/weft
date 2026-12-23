@@ -1223,10 +1223,15 @@ describe("signed quote", () => {
     expect((await readOrder(business, id, giulia, quote, original.id))?.document).toEqual(
       original.document,
     );
+    // A standalone truncate stops at the case review FK. Include both tables
+    // to reach the original order immutability trigger as well.
+    await expect(admin.query("truncate weft.order_revisions")).rejects.toMatchObject({
+      code: "0A000",
+    });
     for (const sql of [
       "update weft.order_revisions set number='changed'",
       "delete from weft.order_revisions",
-      "truncate weft.order_revisions",
+      "truncate weft.order_revisions, weft.order_document_checks",
     ])
       await expect(admin.query(sql)).rejects.toMatchObject({ code: "42501" });
     await reviseOrder(business, id, giulia, quote, revision, {

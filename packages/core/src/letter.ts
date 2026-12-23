@@ -331,10 +331,14 @@ function offFieldsOn(fields: ShareFields): boolean {
   return SHARE_FIELDS_OFF.some((key) => fields[key]);
 }
 
-async function pdfBytes(title: string, lines: readonly string[]): Promise<Buffer> {
+export async function pdfBytes(
+  title: string,
+  lines: readonly string[],
+  pages?: string[][],
+): Promise<Buffer> {
   const fonts = await loadPrintFonts();
   const coverage = printCoverage(fonts);
-  for (const text of [title, ...lines]) {
+  for (const text of [title, ...lines, ...(pages?.flat() ?? [])]) {
     if (coverage(text).length > 0) throw new QuoteInputError("share unprintable");
   }
   const date = new Date(0);
@@ -362,13 +366,16 @@ async function pdfBytes(title: string, lines: readonly string[]): Promise<Buffer
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
   });
-  doc.font("bold").fontSize(14).text(title);
+  if (title) doc.font("bold").fontSize(14).text(title);
   doc.moveDown();
   doc.font("regular").fontSize(11);
-  for (const line of lines) {
-    if (line.length === 0) continue;
-    doc.text(line);
-    doc.moveDown(0.4);
+  for (const [index, page] of (pages ?? [lines]).entries()) {
+    if (index) doc.addPage();
+    for (const line of page) {
+      if (line.length === 0) continue;
+      doc.text(line);
+      doc.moveDown(0.4);
+    }
   }
   doc.end();
   return finished;

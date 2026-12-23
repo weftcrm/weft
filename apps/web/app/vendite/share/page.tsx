@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
+  documentSettings,
   quoteWritesOpen,
   readShareSettings,
   SHARE_FIELDS_OFF,
@@ -7,12 +8,13 @@ import {
   type ShareSettings,
 } from "@weft/core";
 import type { Metadata } from "next";
-import { requestTranslator } from "../../../i18n/request";
+import { requestLocale, requestTranslator } from "../../../i18n/request";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
 import { Icon } from "../../../ui/icon";
 import { Room } from "../../../ui/room";
 import { viewer } from "../../contacts/read";
+import { DocumentSettings } from "../documents";
 import type { ShareSettingsProblemCode } from "./actions";
 import { ShareSettingsForm } from "./form";
 
@@ -64,6 +66,7 @@ export default async function ShareSettingsPage() {
   const problems = Object.fromEntries(
     PROBLEMS.map((problem) => [problem, t(`shareSettings.notice.${problem}`)]),
   ) as Record<ShareSettingsProblemCode, string>;
+  const config = await documentSettings({ pool, companyId, actor: person }).catch(() => null);
   const on = Object.fromEntries(
     SHARE_FIELDS_ON.map((key) => [key, t(`shareSettings.field.${key}`)]),
   ) as Record<(typeof SHARE_FIELDS_ON)[number], string>;
@@ -82,6 +85,7 @@ export default async function ShareSettingsPage() {
           {t("quotes.readOnly")}
         </p>
       )}
+      {config ? <DocumentSettings settings={config} it={(await requestLocale()) === "it"} /> : null}
       <ShareSettingsForm
         texts={{
           minutes: t("shareSettings.minutes"),
