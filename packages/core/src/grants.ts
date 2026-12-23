@@ -940,6 +940,7 @@ export const READ_DEPENDENCIES = {
     "weft.person_rights",
     "weft.plugin_company_records",
     "weft.plugin_contexts",
+    "weft.plugin_sheets",
     "weft.prices",
     "weft.product_variants",
     "weft.products",
