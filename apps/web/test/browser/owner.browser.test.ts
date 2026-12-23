@@ -6335,6 +6335,20 @@ async function checkSurplusForm(page: Page) {
     PACKAGE,
   );
   try {
+    await page.goto(origin + "/settings/ai/personal");
+    await page.getByRole("link", { name: "Provider and region" }).tap();
+    const direct = page.locator("#direct");
+    await direct.locator('[name="secret"]').fill("synthetic-browser-key");
+    await direct.getByRole("button", { name: "Save in vault" }).tap();
+    await direct.getByRole("link", { name: "Load models and manage access" }).tap();
+    await direct.locator('[name="model"]').selectOption("fixture");
+    await direct.locator('[name="roles"]').first().check();
+    await expect(direct.locator('[name="medical"]')).not.toBeChecked();
+    await direct.getByRole("button", { name: "Test with fixed text and activate" }).tap();
+    await expect(direct).toContainText("3 / 1");
+    await expect(direct).not.toContainText("synthetic-browser-key");
+    await direct.getByRole("button", { name: "Remove key" }).tap();
+    await expect(direct.locator('[name="secret"]')).toBeVisible();
     const orbio = page.locator("#orbio");
     for (const health of [true, false]) {
       await page.goto(origin + "/settings/ai");

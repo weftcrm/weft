@@ -229,6 +229,8 @@ export const MANIFEST_SCHEMA = freezeTree({
                   properties: {
                     surplus: text("^[a-z][a-z0-9_.-]*$", 64),
                     orbio: text("^[a-z][a-z0-9_.-]*$", 64),
+                    openai: text("^[a-z][a-z0-9_.-]*$", 64),
+                    mistral: text("^[a-z][a-z0-9_.-]*$", 64),
                   },
                 },
                 actions: {

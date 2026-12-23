@@ -123,6 +123,7 @@ const SHIPPED = [
   "0114_internal_history",
   "0115_plugin_flows",
   "0116_sms",
+  "0117_direct_ai",
 ];
 
 const databases: TestDatabase[] = [];

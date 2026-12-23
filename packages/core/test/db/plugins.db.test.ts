@@ -2688,6 +2688,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0114_internal_history.sql",
     "packages/core/migrations/0115_plugin_flows.sql",
     "packages/core/migrations/0116_sms.sql",
+    "packages/core/migrations/0117_direct_ai.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6528,6 +6529,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.ai_accounts": "Staff provider credentials only, independent of customer contacts",
     "weft.ai_provider_decisions":
       "Company provider approvals and routing events only. No customer identifiers, consent evidence, measurements or prompts.",
+    "weft.direct_calls": "Opaque operation IDs and usage totals without prompts or subjects",
+    "weft.direct_keys": "Company credential and role settings only",
     "weft.ai_provider_usage": "Aggregate token counts per provider decision",
     "weft.meta_apps": "Encrypted company app credentials and webhook proof only",
     "weft.meta_forms": "Company routing, staff assignment, credentials and recovery checkpoints",

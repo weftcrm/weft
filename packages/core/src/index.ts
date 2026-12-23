@@ -669,6 +669,7 @@ export {
   searchRecordKnowledge,
 } from "./ai/assistant.ts";
 export { aiSettings, configureAi } from "./ai/budget.ts";
+export * from "./ai/direct.ts";
 export { configureOrbio, ORBIO, orbioOptions, orbioSettings, requestOrbio } from "./ai/orbio.ts";
 export {
   askPersonalHealth,
