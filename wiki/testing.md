@@ -115,6 +115,16 @@ The S34 sealed browser test has Warehouse open `/vendite/deals` and see the role
 
 The S17 sealed browser demo has Marco link Paolo in Torino with Anna in Milano as **Famiglia**, open the link from either contact, verify that Luca sees no link to Anna, then change the type and remove the relation.
 
+### Contact tab regression
+
+In the [agenda scenario](../apps/web/test/browser/owner.browser.test.ts), undoing a task opens `#activities`. Switch to Overview, log a call on the narrow screen, then undo it on the wide screen. The assistant confirms the undo before the contact refresh necessarily finishes. Both the selected tab and the URL must stay on Overview, and clicking the summary must close the assistant. To reproduce the old failure locally, pause briefly after the undo confirmation before clicking the summary. On the old build, the refresh can restore `#activities` and hide the click target.
+
+For repeated checks, restore a fresh copy of the agenda fixture and its matching sealed session before each run. Reusing the changed task makes the edit and reassignment checks match values that are already present.
+
+### Browser installation
+
+The sealed jobs cache Chromium and downloaded Ubuntu packages by Ubuntu release, CPU architecture and the exact `@playwright/test` version in [the web manifest](../apps/web/package.json). There is no fallback to another version. A cache miss is logged. Playwright still runs `install --with-deps --only-shell chromium` so apt installs the required packages on each fresh runner and missing downloads are fetched. Check apt’s `Fetched` line separately from the Chrome Headless Shell download when diagnosing a slow install. The public sandbox uses its own uncached installation.
+
 The browsers are installed in CI only: `pnpm install` never downloads one, and no required local step needs one. To run the tests on your computer anyway, install Chromium once, build the app, then run them. The sealed tests require `WEFT_JOBS_DATABASE_URL` (as `weft_jobs`): the server they start refuses to listen when a database is configured and this setting is missing, and when the value is not a PostgreSQL connection URL. They also need a freshly migrated database and `WEFT_DATABASE_URL` (as `weft_runtime`), `WEFT_BUSINESS_DATABASE_URL` (as `weft_business`), `WEFT_COMPANY_ID`, `WEFT_AUTH_SECRET` and `WEFT_BASE_URL`, as [CONTRIBUTING](../CONTRIBUTING.md) describes. The connector vault tests also require `WEFT_VAULT_KEY` (32 independent random bytes encoded as 64 hex digits). The reset test rewrites `WEFT_DATABASE_URL` to use `weft_jobs` and clears its password. That role must be able to connect through the rewritten URL.
 
 ```sh
