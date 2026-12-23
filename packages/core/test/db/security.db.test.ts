@@ -346,6 +346,8 @@ describe("row-level security", () => {
       "quote_share_settings",
       "quote_share_texts",
       "quote_shares",
+      "quote_signatures",
+      "quote_signing_requests",
       "quotes",
       "record_ai_choices",
       "record_ai_events",

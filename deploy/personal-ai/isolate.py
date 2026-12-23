@@ -19,7 +19,7 @@ def checked(value):
 
 
 def threads_only():
-    """Grok needs more than 32 threads but may never spawn another process."""
+    """Grok and Codex need many threads but may never spawn another process."""
     sec = ctypes.CDLL("libseccomp.so.2")
     sec.seccomp_init.restype = ctypes.c_void_p
     context = ctypes.c_void_p(sec.seccomp_init(0x7fff0000))  # SCMP_ACT_ALLOW
@@ -48,7 +48,7 @@ def confine(binary):
     allowed = (65534, *range(61001, 61009), *range(62001, 62033))
     if os.getuid() not in allowed or libc.prctl(39, 0, 0, 0, 0) != 1:  # PR_GET_NO_NEW_PRIVS
         raise RuntimeError("invalid identity")
-    if binary == "/programs/grok":
+    if binary in ("/programs/grok", "/programs/codex"):
         threads_only()
     abi = checked(libc.syscall(CREATE, 0, 0, 1))
     if abi < 4:

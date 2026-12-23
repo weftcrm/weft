@@ -336,6 +336,88 @@ const QUOTE_ACCEPTED_ACTION: ActionDef<{ upload: string }> = {
   },
 };
 
+export const QUOTE_SIGNATURE_STARTED = "core.quote.signature_started";
+export const QUOTE_SIGNATURE_STARTED_REF = `${QUOTE_SIGNATURE_STARTED}@1`;
+export const QUOTE_SIGNED = "core.quote.signed";
+export const QUOTE_SIGNED_REF = `${QUOTE_SIGNED}@1`;
+
+export interface QuoteSignatureStartInput {
+  readonly request: string;
+  readonly signer: string;
+  readonly phone: string;
+  readonly locale: "it" | "en";
+  /** The salesperson confirmed that the signer is an adult. */
+  readonly adult: boolean;
+  /** Hex SHA-256 of the screen token. The token itself is never stored. */
+  readonly tokenHash: string;
+  /** Hex keyed hash of the number, as the SMS stage keys it. */
+  readonly phoneKey: string;
+  readonly country: string;
+  readonly last4: string;
+}
+
+// S93. The salesperson freezes one revision for one signer and number and
+// hands the screen to the customer. The database checks the number again.
+const QUOTE_SIGNATURE_STARTED_ACTION: ActionDef<QuoteSignatureStartInput> = {
+  id: QUOTE_SIGNATURE_STARTED,
+  version: 1,
+  target: "quote",
+  allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+  undo: { kind: "none", reason: "A new signature screen closes the previous one." },
+  content: KEEP,
+  statements: {
+    start_signature:
+      "select weft.quote_sign_start($1,$2,$3,$4,$5,$6,$7,decode($8,'hex'),decode($9,'hex'),$10,$11) as previous",
+  },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const input = call.input;
+    const written = await data.run<{ previous: string[] }>("start_signature", [
+      call.callId,
+      call.target.id,
+      input.request,
+      input.signer,
+      input.phone,
+      input.locale,
+      input.adult === true,
+      input.tokenHash,
+      input.phoneKey,
+      input.country,
+      input.last4,
+    ]);
+    return { content: { previous: written.rows[0]?.previous ?? [] } };
+  },
+};
+
+// S93. One signature is one order: the order follows in the same transaction.
+const QUOTE_SIGNED_ACTION: ActionDef<{ request: string }> = {
+  id: QUOTE_SIGNED,
+  version: 1,
+  target: "quote",
+  allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+  undo: { kind: "none", reason: "A signed quote keeps its signature and its evidence." },
+  content: KEEP,
+  statements: { sign_quote: "select weft.quote_sign($1,$2,$3) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const written = await data.run<{ previous: string[] }>("sign_quote", [
+      call.callId,
+      call.target.id,
+      call.input.request,
+    ]);
+    return {
+      content: { previous: written.rows[0]?.previous ?? [] },
+      follow: [
+        {
+          action: "core.order.created@1",
+          target: call.target,
+          input: { previous: null, change: null },
+        },
+      ],
+    };
+  },
+};
+
 type OrderInput = {
   previous: string | null;
   change: Omit<QuoteLineAddInput, "lineId"> | { remove: string } | null;
@@ -713,6 +795,8 @@ export const QUOTE_ACTIONS = Object.freeze([
   orderAction("core.order.created"),
   orderAction("core.order.revised"),
   QUOTE_ACCEPTED_ACTION,
+  QUOTE_SIGNATURE_STARTED_ACTION,
+  QUOTE_SIGNED_ACTION,
   NUMBERING_ACTION,
   PRINT_SETTINGS_ACTION,
   SHARE_SETTINGS_ACTION,

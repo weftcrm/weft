@@ -101,9 +101,11 @@ import {
   loadPrintFonts,
   mailSetup,
   openImportSession,
+  openSignature,
   type PersonActor,
   passwordResetJobs,
   publicKnowledge,
+  readContactSites,
   readContactStatuses,
   readPrintedText,
   readRoles,
@@ -113,6 +115,8 @@ import {
   revokeAsset,
   runOnce,
   SURPLUS,
+  saveSmsSettings,
+  saveSmsTemplate,
   setPersonRoles,
   setPersonSites,
   surplusOptions,
@@ -6264,6 +6268,8 @@ async function checkPersonalAi(browser: Browser) {
   const root = await mkdtemp(join(tmpdir(), "personal-ai-"));
   let busy = true;
   let pending = "";
+  let device = "";
+  let polls = 0;
   let asks = 0;
   let closed = false;
   const fixture = createFixture(async (req, res) => {
@@ -6289,6 +6295,29 @@ async function checkPersonalAi(browser: Browser) {
       if (busy) {
         busy = false;
         res.end(JSON.stringify({ state: "busy" }));
+        return;
+      }
+      if (provider === "Grok") {
+        res.setHeader("content-type", "application/json");
+        if (req.url === "/") {
+          device = directory;
+          res.end(
+            JSON.stringify({ login: "http://" + req.headers.host + "/login/" + "c".repeat(32) }),
+          );
+          return;
+        }
+        if (req.url !== "/login/" + "c".repeat(32) || code !== "") {
+          res.writeHead(400).end();
+          return;
+        }
+        res.end(
+          JSON.stringify({
+            address: "https://accounts.x.ai/device",
+            manual: false,
+            device: "ABCD-EFGH",
+            confirm: true,
+          }),
+        );
         return;
       }
       if (provider === "Claude") {
@@ -6318,6 +6347,17 @@ async function checkPersonalAi(browser: Browser) {
       await mkdir(profile, { recursive: true, mode: 0o700 });
       await writeFile(file, randomUUID().replaceAll("-", ""));
     }
+    // The device flow finishes after two status reads, as if confirmed elsewhere.
+    if (operation === "status" && device === directory && ++polls >= 2) {
+      device = "";
+      await mkdir(profile, { recursive: true, mode: 0o700 });
+      await writeFile(file, randomUUID().replaceAll("-", ""));
+    }
+    if (operation === "status" && device === directory) {
+      res.end(JSON.stringify({ state: "pending" }));
+      return;
+    }
+    if (operation === "disconnect" && device === directory) device = "";
     if (operation === "status" && pending === directory) {
       res.end(JSON.stringify({ state: "pending" }));
       return;
@@ -6373,28 +6413,76 @@ async function checkPersonalAi(browser: Browser) {
       WEFT_AI_EXECUTOR_KEY: key,
     });
     const page = await context.newPage();
+    // A stand-in clipboard counts reads and records writes in sessionStorage, so the
+    // counts survive navigations. No real clipboard.
+    await page.addInitScript(() => {
+      const count = (name: string, value: string) =>
+        sessionStorage.setItem(name, (sessionStorage.getItem(name) ?? "") + value);
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          readText: async () => {
+            count("reads", "r");
+            return "synthetic";
+          },
+          writeText: async (text: string) => {
+            count("writes", text);
+          },
+        },
+      });
+    });
+    const addresses: string[] = [];
+    const statusBodies: string[] = [];
+    // Server action posts, to count how many times one press really submits.
+    let actionPosts = 0;
+    page.on("request", (request) => {
+      if (!request.url().startsWith(origin)) return;
+      addresses.push(request.url());
+      if (request.method() === "POST" && request.headers()["next-action"]) actionPosts++;
+      if (new URL(request.url()).pathname === "/settings/ai/personal/status")
+        statusBodies.push(request.postData() ?? "");
+    });
+    const clipboard = (name: string) =>
+      page.evaluate((key) => sessionStorage.getItem(key) ?? "", name);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/settings");
     await page.getByRole("link", { name: "Abbonamenti AI personali" }).press("Enter");
     const card = page.getByRole("region", { name: "Claude", exact: true });
-    await card.getByRole("button", { name: "Collega", exact: true }).press("Enter");
-    await expect(page.getByText(/Troppi accessi in corso/)).toBeVisible();
-    await card.getByRole("button", { name: "Collega", exact: true }).click();
+    await card.getByRole("button", { name: "Collega Claude" }).press("Enter");
+    await expect(card.getByText(/Troppi accessi in corso/)).toBeVisible();
+    await card.getByRole("button", { name: "Collega Claude" }).click();
     await expect(card.getByRole("button", { name: "Annulla accesso" })).toBeVisible();
     await page.reload();
-    await expect(card.getByText(/Accesso in corso/)).toBeVisible();
+    await expect(card.getByText(/Completa l’accesso dal fornitore/)).toBeVisible();
     await card.getByRole("button", { name: "Annulla accesso" }).click();
-    await card.getByRole("button", { name: "Collega", exact: true }).click();
-    await expect(card.getByRole("link", { name: "Apri la pagina di accesso" })).toHaveAttribute(
+    await expect(card.getByRole("button", { name: "Collega Claude" })).toBeVisible();
+    // The cancel stopped the polling: no further status read for Claude.
+    const claudeReads = () => statusBodies.filter((body) => body.includes("Claude")).length;
+    const readsAfterCancel = claudeReads();
+    await page.waitForTimeout(3500);
+    expect(claudeReads()).toBe(readsAfterCancel);
+    await card.getByRole("button", { name: "Collega Claude" }).click();
+    await expect(card.getByRole("link", { name: /^Apri Claude/ })).toHaveAttribute(
       "href",
       "https://claude.ai/oauth/authorize",
     );
-    await card.getByLabel("Codice ricevuto dal fornitore").fill("synthetic");
-    await card.getByRole("button", { name: "Verifica accesso" }).click();
-    await card.getByRole("button", { name: "Prova connessione" }).click();
-    await expect(page.getByText("Il fornitore ha risposto correttamente.")).toBeVisible();
+    await expect(card.getByLabel("Codice di Claude")).toBeVisible();
+    // The clipboard is read only by the click, once, and the valid code submits itself.
+    expect(await clipboard("reads")).toBe("");
+    // A double click reads the clipboard once and submits the code once.
+    const beforePaste = actionPosts;
+    await card.getByRole("button", { name: "Incolla e verifica" }).dblclick();
+    await expect(card.getByText("Collegato.")).toBeVisible();
+    expect(actionPosts - beforePaste).toBe(1);
+    // The button outside its hidden form is held while the test runs, so a double
+    // click sends one test.
+    const beforeProbe = actionPosts;
+    await card.getByRole("button", { name: "Prova connessione" }).dblclick();
+    await expect(card.getByText("Il fornitore ha risposto correttamente.")).toBeVisible();
+    expect(actionPosts - beforeProbe).toBe(1);
+    expect(await clipboard("reads")).toBe("r");
     await page.setViewportSize({ width: 390, height: 844 });
-    await card.getByLabel("La tua domanda").fill("Riga sintetica?");
+    await card.getByLabel("Domanda di prova").fill("Riga sintetica?");
     await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
     await expect(card.getByText("<em>Risposta privata</em>")).toBeVisible();
     expect(page.url()).not.toContain("sintetica");
@@ -6405,24 +6493,24 @@ async function checkPersonalAi(browser: Browser) {
     });
     expect(marked.status()).toBe(403);
     expect(asks).toBe(1);
-    await card.getByLabel("La tua domanda").fill("Attendi");
+    await card.getByLabel("Domanda di prova").fill("Attendi");
     await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
     await expect.poll(() => asks).toBe(2);
     await card.getByRole("button", { name: "Annulla domanda" }).tap();
     await expect.poll(() => closed).toBe(true);
     await expect(card.getByText(/Esito incerto/)).toBeVisible();
-    await card.getByLabel("La tua domanda").fill("Scadenza");
+    await card.getByLabel("Domanda di prova").fill("Scadenza");
     await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
     await expect.poll(() => asks).toBe(3);
     await expect(card.getByText(/Esito incerto/)).toBeVisible();
     expect(asks).toBe(3);
-    await card.getByLabel("La tua domanda").fill("Filtrata");
+    await card.getByLabel("Domanda di prova").fill("Filtrata");
     await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
     await expect(card.getByText(/Domanda inviata. Nessuna risposta utilizzabile/)).toBeVisible();
     expect(asks).toBe(4);
     // A bare 502 from a reverse proxy is not the app's own "unanswered" marker.
     await page.route("**/settings/ai/personal/ask", (route) => route.fulfill({ status: 502 }));
-    await card.getByLabel("La tua domanda").fill("Proxy");
+    await card.getByLabel("Domanda di prova").fill("Proxy");
     await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
     await expect(card.getByText(/Esito incerto/)).toBeVisible();
     await page.unroute("**/settings/ai/personal/ask");
@@ -6462,15 +6550,50 @@ async function checkPersonalAi(browser: Browser) {
     expect(asks).toBe(5);
     await page.goto("/settings/ai/personal");
     await card.getByRole("button", { name: "Scollega" }).tap();
-    await expect(card.getByRole("button", { name: "Collega", exact: true })).toBeVisible();
-    for (const name of ["Gemini", "ChatGPT", "Grok"]) {
+    await expect(card.getByRole("button", { name: "Collega Claude" })).toBeVisible();
+    for (const name of ["Gemini", "ChatGPT"]) {
       const linked = page.getByRole("region", { name, exact: true });
-      await linked.getByRole("button", { name: "Collega", exact: true }).tap();
+      await linked.getByRole("button", { name: `Collega ${name}` }).tap();
       await expect(linked.getByText("Collegato, domande non ancora attive")).toBeVisible();
       await expect(linked.getByRole("button", { name: "Prova connessione" })).toHaveCount(0);
       await linked.getByRole("button", { name: "Scollega" }).tap();
-      await expect(linked.getByRole("button", { name: "Collega", exact: true })).toBeVisible();
+      await expect(linked.getByRole("button", { name: `Collega ${name}` })).toBeVisible();
     }
+    // Grok prints that the person only confirms the code. One button copies it and
+    // opens the checked address; Weft then waits on the status, never with the code.
+    await context.route("https://accounts.x.ai/**", (route) =>
+      route.fulfill({ status: 200, contentType: "text/plain", body: "fixture" }),
+    );
+    const grok = page.getByRole("region", { name: "Grok", exact: true });
+    await grok.getByRole("button", { name: "Collega Grok" }).tap();
+    await expect(grok.getByText("ABCD-EFGH")).toBeVisible();
+    const open = grok.getByRole("link", { name: /^Apri Grok e conferma il codice/ });
+    await expect(open).toHaveAttribute("href", "https://accounts.x.ai/device");
+    await expectAccessible(page, "Personal AI device code on phone");
+    const popup = page.waitForEvent("popup");
+    await open.tap();
+    await (await popup).close();
+    expect(await clipboard("writes")).toBe("ABCD-EFGH");
+    await expect(grok.getByText("Collegato, domande non ancora attive")).toBeVisible({
+      timeout: 15000,
+    });
+    expect(polls).toBeGreaterThanOrEqual(2);
+    // Claude's pending card polled after the reload too. Every body names only a provider.
+    expect(statusBodies.filter((body) => body === '{"provider":"Grok"}').length).toBeGreaterThan(1);
+    expect(statusBodies.filter((body) => !/^\{"provider":"(Claude|Grok)"\}$/.test(body))).toEqual(
+      [],
+    );
+    expect(addresses.filter((url) => /synthetic|ABCD-EFGH/.test(url))).toEqual([]);
+    expect(
+      (
+        await context.request.post("/settings/ai/personal/status", {
+          headers: { origin },
+          data: { provider: "Grok", code: "ABCD-EFGH" },
+        })
+      ).status(),
+    ).toBe(403);
+    await grok.getByRole("button", { name: "Scollega" }).tap();
+    await expect(grok.getByRole("button", { name: "Collega Grok" })).toBeVisible();
     expect(await readdir(root)).toEqual([]);
   } finally {
     await context.close();
@@ -7120,6 +7243,8 @@ const OFFICIAL_PLUGINS = fileURLToPath(new URL("../../../../plugins", import.met
 async function salesServer(
   browser: Browser,
   port: number,
+  env: Record<string, string> = {},
+  freshOwner = false,
 ): Promise<{ app: ChildProcess; release: ReleaseRoot }> {
   const release = await releaseRoot();
   const origin = `http://127.0.0.1:${port}`;
@@ -7127,13 +7252,17 @@ async function salesServer(
   try {
     app = await startApp(
       port,
-      { WEFT_BASE_URL: origin, WEFT_OFFICIAL_PLUGIN_ROOT: OFFICIAL_PLUGINS },
+      { WEFT_BASE_URL: origin, WEFT_OFFICIAL_PLUGIN_ROOT: OFFICIAL_PLUGINS, ...env },
       { status: 200 },
       release.web,
     );
-    const owner = await ownerContext(browser, origin);
+    // Later tests may end the session kept from the start: they sign Marco in again.
+    const owner = freshOwner
+      ? await browser.newContext({ baseURL: origin, locale: "it-IT" })
+      : await ownerContext(browser, origin);
     try {
       const page = await owner.newPage();
+      if (freshOwner) await signInMarco(page);
       await page.goto("/");
       await expect(page.locator('a[href="/vendite"]')).not.toHaveCount(0);
     } finally {
@@ -10103,5 +10232,311 @@ test("SMS service delivery shows error, uncertain waiting, and manual resend wit
     await changePlugin(business, companyId, actor, "disable", "com.weft.sms");
   } finally {
     await Promise.all([context.close(), runtime.end(), business.end(), stopApp(app)]);
+  }
+});
+
+test("signs a quote on a tablet with an SMS code, refuses an expired code and keeps paper (S93)", async ({
+  browser,
+}) => {
+  test.setTimeout(480_000);
+  const companyId = process.env.WEFT_COMPANY_ID;
+  if (!companyId) throw new Error("Missing test company");
+  const port = 3107;
+  const origin = `http://127.0.0.1:${port}`;
+  const folder = await mkdtemp(join(tmpdir(), "weft-sms-"));
+  const outbox = join(folder, "outbox.jsonl");
+  await writeFile(outbox, "", { mode: 0o600 });
+  const { app, release } = await salesServer(
+    browser,
+    port,
+    {
+      WEFT_SMS_TEST_TRANSPORT: "1",
+      WEFT_SMS_TEST_OUTBOX: outbox,
+      NODE_OPTIONS: `--import=${new URL("./sms-transport.mjs", import.meta.url).href}`,
+    },
+    true,
+  );
+  const runtime = createPool(acceptanceDatabase("WEFT_DATABASE_URL", ""));
+  const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL", ""), {
+    role: BUSINESS_ROLE,
+  });
+  const owner = await browser.newContext({ baseURL: origin, locale: "it-IT" });
+  const seller = await browser.newContext({ baseURL: origin, locale: "it-IT" });
+  const act = { timeout: 15_000 };
+  /** The last code the simulated phone ending in 1234 received. */
+  const lastCode = async () => {
+    const lines = (await readFile(outbox, "utf8")).trim().split("\n").filter(Boolean);
+    const last = JSON.parse(lines.at(-1) ?? "{}") as { to?: string; text?: string };
+    expect(last.to).toMatch(/1234$/);
+    return last.text?.match(/\d{6}/)?.[0] ?? "";
+  };
+  const actorOf = async (page: Page, email: string): Promise<PersonActor> => {
+    const session = decodeURIComponent((await sessionToken(page)) ?? "").split(".")[0] ?? "";
+    const id = await withCompany(
+      runtime,
+      companyId,
+      async (c) =>
+        (await c.query("select id from weft_auth.users where email=$1", [email])).rows[0].id,
+    );
+    return { kind: "user", id, credential: { kind: "web", session } };
+  };
+  try {
+    const admin = await owner.newPage();
+    await signInMarco(admin);
+    await admin.goto("/settings");
+    const installSms = admin.getByRole("button", { name: /Installa SMS|Install SMS/ });
+    if ((await installSms.count()) > 0) {
+      await installSms.press("Enter");
+      await expectAt(admin, /pluginAnswer=installed/);
+    }
+    const marcoActor = await actorOf(admin, EMAIL);
+    await changePlugin(business, companyId, marcoActor, "enable", "com.weft.sms");
+    const scope = { business, companyId, actor: marcoActor };
+    expect(
+      await saveSmsSettings(scope, {
+        provider: "seven",
+        apiKey: "browser-test-api-key-1234",
+        webhookSecret: "browser-test-webhook-secret-5678",
+        allowedCountries: ["IT"],
+        dailySpendCapCents: 500,
+        estimatedCostCents: 10,
+        phoneCooldownSeconds: 0,
+        codeTtlSeconds: 60,
+        maxCodeAttempts: 3,
+      }),
+    ).toBe(true);
+
+    const page = await seller.newPage();
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await signInGiulia(page);
+    const giuliaActor = await actorOf(page, GIULIA);
+    const milano = (await readContactSites(business, companyId, giuliaActor)).find(
+      (site) => site.name === "Milano",
+    )?.id;
+    if (!milano) throw new Error("Giulia has no site");
+    const contact = await createContact(business, companyId, giuliaActor, {
+      kind: "person",
+      name: "Bruno Esempio",
+      siteId: milano,
+      phone: "+39 340 000 1234",
+    });
+    await page.goto(`/contacts/${contact}`, act);
+    await page.getByRole("tab", { name: /^Preventivi/ }).click(act);
+    const quotesPanel = page.locator("#panel-quotes");
+    await quotesPanel.getByLabel("Titolo").fill("Tavolo", act);
+    await quotesPanel.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
+    await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=created$/);
+    const quoteUrl = page.url().split("?")[0] ?? "";
+    const form = page.locator("form", { has: page.locator('select[name="kind"]') });
+    await page.locator('select[name="kind"]').selectOption({ label: "Prodotto" }, act);
+    await page
+      .locator('select[name="price"]')
+      .selectOption({ label: "Sedia in faggio · Naturale · Incluso" }, act);
+    await form.getByLabel("Categoria fiscale").selectOption("standard", act);
+    await form.getByLabel("Testo").fill("Sedia in faggio", act);
+    await page.getByRole("button", { name: "Aggiungi riga" }).click(act);
+    await expect(page.locator("tr[data-line]")).toHaveCount(1);
+
+    await test.step("paper only without an approved code template", async () => {
+      const unavailable = page.locator("[data-quote-sign-unavailable]");
+      await expect(unavailable).toContainText("È disponibile solo l’accettazione su carta");
+      await expect(unavailable).toContainText("quote_signature");
+      // Paper stays: the signed sheet can still be uploaded.
+      await expect(page.locator("#signed-sheet")).toBeVisible();
+    });
+
+    expect(
+      await saveSmsTemplate(scope, {
+        key: "quote_signature",
+        kind: "verification_code",
+        body: "Codice per firmare il preventivo: {{code}}.",
+      }),
+    ).toBe(true);
+
+    await test.step("hand over the tablet", async () => {
+      await page.goto(quoteUrl, act);
+      const section = page.locator("[data-quote-sign]");
+      await expect(section.getByLabel("Chi firma", { exact: true })).toContainText("Bruno Esempio");
+      await expect(section.getByLabel("Numero per il codice")).toContainText("1234");
+      await expect(section).not.toContainText("340 000");
+      await expect(page.locator("#signed-sheet")).toBeVisible();
+      // Earlier tests may change the numbering: read the number the quote has.
+      const number = await page.locator("[data-quote-number]").getAttribute("data-quote-number");
+      expect(number).toBeTruthy();
+      await section.getByLabel("Confermo che chi firma è maggiorenne.").check(act);
+      // The page leaves at once: keep the answer of the hand-over as it passes.
+      let handOver: { status: number; url: string | undefined } | undefined;
+      await page.route(`${quoteUrl}/sign`, async (route) => {
+        const response = await route.fetch();
+        const body = await response.text();
+        handOver = {
+          status: response.status(),
+          url: (JSON.parse(body || "{}") as { url?: string }).url,
+        };
+        await route.fulfill({ response, body });
+      });
+      const opened = page.waitForResponse(
+        (r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/sign",
+      );
+      await section
+        .getByRole("button", { name: "Mostra su questo dispositivo e disconnettimi" })
+        .click(act);
+      await expect.poll(() => handOver?.status, act).toBe(200);
+      const screenUrl = new URL(handOver?.url ?? "", origin);
+      expect(screenUrl.origin).toBe(origin);
+      // The capability opens the screen for the customer, and only that.
+      const view = await openSignature(business, companyId, screenUrl.hash.slice(1));
+      expect(view?.state).toBe("open");
+      const openStatus = (await opened).status();
+      expect(openStatus).toBe(200);
+      await expectAt(page, /\/sign$/);
+      await expect(page.locator("h1#heading")).toHaveText("Preventivo");
+      await expect(page.locator("#head")).toContainText(number ?? "");
+      await expect(page.locator("#agree")).toContainText("SMS");
+      await expect(page.locator("#number")).toContainText("1234");
+      // No way into the rest of the CRM while the customer holds the device.
+      await expect(page.locator("a")).toHaveCount(0);
+      await expect(page.locator("body")).not.toContainText("340 000");
+      await expectAccessible(page, "the customer signature screen");
+    });
+
+    await test.step("a wrong code, then an expired one", async () => {
+      await page.getByRole("button", { name: "Invia il codice" }).click(act);
+      await expect(page.locator("#message")).toHaveText("Codice inviato.");
+      const first = await lastCode();
+      expect(first).toMatch(/^\d{6}$/);
+      expect(page.url()).not.toContain(first);
+      await page.getByLabel("Codice ricevuto").fill(first === "000000" ? "111111" : "000000");
+      await page.getByLabel("Codice ricevuto").press("Enter");
+      await expect(page.locator("#message")).toHaveText("Codice errato.");
+      // The code lives 60 seconds in this company.
+      await page.waitForTimeout(62_000);
+      await page.getByLabel("Codice ricevuto").fill(first);
+      await page.getByRole("button", { name: "Firmo" }).click(act);
+      await expect(page.locator("#message")).toHaveText(
+        "Il codice è scaduto. Chiedi un nuovo codice.",
+      );
+    });
+
+    await test.step("a fresh code signs and accepts the order by itself", async () => {
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByRole("button", { name: "Invia di nuovo" }).click(act);
+      await expect(page.locator("#message")).toHaveText("Codice inviato.");
+      const code = await lastCode();
+      await page.getByLabel("Codice ricevuto").fill(code);
+      await page.getByLabel("Codice ricevuto").press("Enter");
+      await expect(page.locator("#end")).toHaveText(
+        "Firmato. Restituisci il dispositivo al venditore.",
+      );
+      await expect(page.locator("body")).not.toContainText(code);
+      // The salesperson's session ended when the tablet was handed over.
+      await page.goto(quoteUrl, act);
+      await expectAt(page, /\/sign-in/);
+    });
+
+    await test.step("the signed copy and its evidence", async () => {
+      await signInGiulia(page);
+      await page.setViewportSize({ width: 1440, height: 900 });
+      await page.goto(quoteUrl, act);
+      const evidence = page.locator("[data-signature]");
+      await expect(evidence).toContainText("Firma elettronica con codice inviato via SMS");
+      await expect(evidence).toContainText("Bruno Esempio");
+      await expect(evidence).toContainText("1234");
+      await expect(evidence).not.toContainText(/qualificat/i);
+      await expect(page.locator("[data-quote-sign]")).toHaveCount(0);
+      const download = page.waitForEvent("download");
+      await evidence.getByRole("button", { name: "Scarica la copia firmata" }).click(act);
+      const file = await download;
+      expect(file.suggestedFilename()).toMatch(/-r1-signed\.pdf$/);
+      const bytes = await readFile((await file.path()) ?? "");
+      expect(bytes.subarray(0, 5).toString()).toBe("%PDF-");
+      // One signature, one order: the quote links to it and offers no second one.
+      await expect(page.getByRole("link", { name: /^Ordine / })).toHaveCount(1);
+      await expect(page.getByRole("button", { name: "Crea ordine" })).toHaveCount(0);
+    });
+
+    await test.step("a long document on the screen at 390, 820 and 1280 px, in both languages, by keyboard only", async () => {
+      const words = {
+        it: {
+          send: "Invia il codice",
+          sign: "Firmo",
+          closed: "Firma annullata. Restituisci il dispositivo al venditore.",
+        },
+        en: {
+          send: "Send the code",
+          sign: "I sign",
+          closed: "Signature cancelled. Please return the device to the salesperson.",
+        },
+      } as const;
+      for (const locale of ["it", "en"] as const) {
+        await page.setViewportSize({ width: 1024, height: 768 });
+        await page.goto(`/contacts/${contact}`, act);
+        await page.getByRole("tab", { name: /^Preventivi/ }).click(act);
+        const panel = page.locator("#panel-quotes");
+        await panel.getByLabel("Titolo").fill(`Sala ${locale}`, act);
+        await panel.getByRole("button", { name: "Aggiungi preventivo" }).click(act);
+        await expectAt(page, /\/vendite\/quotes\/[0-9a-f-]{36}\?code=created$/);
+        const lines = page.locator("form", { has: page.locator('select[name="kind"]') });
+        for (let n = 1; n <= 8; n += 1) {
+          await page.locator('select[name="kind"]').selectOption({ label: "Prodotto" }, act);
+          await page
+            .locator('select[name="price"]')
+            .selectOption({ label: "Sedia in faggio · Naturale · Incluso" }, act);
+          await lines.getByLabel("Categoria fiscale").selectOption("standard", act);
+          await lines
+            .getByLabel("Testo")
+            .fill(
+              `Sedia in faggio ${n}, schienale alto e seduta imbottita in tessuto lavabile color sabbia`,
+              act,
+            );
+          await page.getByRole("button", { name: "Aggiungi riga" }).click(act);
+          await expect(page.locator("tr[data-line]")).toHaveCount(n);
+        }
+        const section = page.locator("[data-quote-sign]");
+        await section.getByLabel("Lingua della schermata del cliente").selectOption(locale, act);
+        await section.getByLabel("Confermo che chi firma è maggiorenne.").check(act);
+        await section
+          .getByRole("button", { name: "Mostra su questo dispositivo e disconnettimi" })
+          .click(act);
+        await expectAt(page, /\/sign$/);
+        await expect(page.locator("#lines tr")).toHaveCount(8);
+        await expect(page.locator("html")).toHaveAttribute("lang", locale);
+        for (const width of [390, 820, 1280]) {
+          await page.setViewportSize({ width, height: 900 });
+          // Nothing wider than the screen: no sideways scroll at any width.
+          expect(
+            await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+            `${locale} ${width}`,
+          ).toBe(true);
+          // Quantity and unit price are two cells of each line.
+          const cells = page.locator("#lines tr").nth(7).locator("td");
+          await expect(cells.nth(1)).toHaveText("1");
+          await expect(cells.nth(2)).not.toHaveText(/^1 /);
+          await expect(page.locator("#sums tr").last()).toBeVisible();
+          // From the document, the keyboard reaches each control in order.
+          await page.locator("#heading").focus();
+          await page.keyboard.press("Tab");
+          await expect(page.getByRole("button", { name: words[locale].send })).toBeFocused();
+          await page.keyboard.press("Tab");
+          await expect(page.locator("#code")).toBeFocused();
+          await page.keyboard.press("Tab");
+          await expect(page.getByRole("button", { name: words[locale].sign })).toBeFocused();
+          await page.keyboard.press("Tab");
+          await expect(page.locator("#cancel")).toBeFocused();
+          if (width === 390)
+            await expectAccessible(page, `the signature screen, ${locale}, ${width} px`);
+        }
+        // Cancelled with the keyboard: the screen ends.
+        await page.keyboard.press("Enter");
+        await expect(page.locator("#end")).toHaveText(words[locale].closed);
+        await signInGiulia(page);
+      }
+    });
+    await changePlugin(business, companyId, marcoActor, "disable", "com.weft.sms");
+  } finally {
+    await Promise.all([owner.close(), seller.close(), runtime.end(), business.end()]);
+    await stopApp(app);
+    await release.remove();
+    await rm(folder, { recursive: true, force: true });
   }
 });

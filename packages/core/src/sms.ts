@@ -369,18 +369,43 @@ export async function smsView(scope: VaultScope): Promise<SmsView | null> {
   });
 }
 
-// S93 must supply a capability-bound execution context. No staff pool has
-// EXECUTE on customer functions. Only isolated fixtures exercise them today.
+// No staff pool has EXECUTE on the customer functions. Only isolated fixtures
+// call them through a customer scope.
 interface CustomerScope {
   customer: pg.Pool;
   companyId: string;
 }
-type SmsScope = VaultScope | CustomerScope;
+/**
+ * The signing screen of one quote (S93): no person is proven, and the hash of
+ * the screen's token selects the one request the code is bound to. The
+ * database reaches the customer functions for that request only.
+ */
+export interface SigningScope {
+  signing: pg.Pool;
+  companyId: string;
+  tokenHash: Buffer;
+}
+type SmsScope = VaultScope | CustomerScope | SigningScope;
 
 function inSmsScope<T>(scope: SmsScope, work: (client: pg.PoolClient) => Promise<T>) {
+  if ("signing" in scope) return withCompany(scope.signing, scope.companyId, work);
   return "customer" in scope
     ? withCompany(scope.customer, scope.companyId, work)
     : asViewer(scope.business, scope.companyId, scope.actor, work);
+}
+
+/** The request and the number a signing scope is bound to, while it may go on. */
+async function signingChannel(
+  client: pg.ClientBase,
+  scope: SigningScope,
+): Promise<{ request: string; phone: string } | null> {
+  const bound = (
+    await client.query<{ value: { request: string; phone: string } | null }>(
+      "select weft.quote_sign_channel($1) as value",
+      [scope.tokenHash],
+    )
+  ).rows[0]?.value;
+  return bound?.request && bound.phone ? bound : null;
 }
 
 export interface SendSmsCodeInput {
@@ -431,6 +456,21 @@ async function executeSmsSend(
   }
 
   const reservation = await inSmsScope(scope, async (client) => {
+    if ("signing" in scope) {
+      const bound = await signingChannel(client, scope);
+      if (!bound) return { error: "unavailable" } as const;
+      const normalized = normalizeSmsPhone(bound.phone);
+      if (!normalized || !params.code) return { error: "invalid_phone" } as const;
+      const result = await client.query("select weft.quote_sign_send($1,$2,$3,$4,$5,$6) as value", [
+        scope.tokenHash,
+        params.effectKey,
+        smsPhoneKey(scope.companyId, normalized.e164),
+        normalized.country,
+        normalized.last4,
+        smsCodeDigest(scope.companyId, params.purpose, bound.request, normalized.e164, params.code),
+      ]);
+      return { started: result.rows[0]?.value, normalized };
+    }
     const customer = "customer" in scope;
     const raw =
       params.test?.phone ??
@@ -617,12 +657,22 @@ async function finishDelivery(
   errorCode: string | null,
 ) {
   await inSmsScope(scope, (client) =>
-    client.query(
-      "customer" in scope
-        ? "select weft.sms_finish(null,$1,$2,$3,$4,$5,$6)"
-        : "select weft.sms_send_finish($1,$2,$3,$4,$5,$6)",
-      [deliveryId, outcome, providerMessageId, actualCostCents, parts, errorCode],
-    ),
+    "signing" in scope
+      ? client.query("select weft.quote_sign_sent($1,$2,$3,$4,$5,$6,$7)", [
+          scope.tokenHash,
+          deliveryId,
+          outcome,
+          providerMessageId,
+          actualCostCents,
+          parts,
+          errorCode,
+        ])
+      : client.query(
+          "customer" in scope
+            ? "select weft.sms_finish(null,$1,$2,$3,$4,$5,$6)"
+            : "select weft.sms_send_finish($1,$2,$3,$4,$5,$6)",
+          [deliveryId, outcome, providerMessageId, actualCostCents, parts, errorCode],
+        ),
   );
 }
 
@@ -632,7 +682,7 @@ async function finishDelivery(
  * and never returned, logged, or stored.
  */
 export async function sendSmsCode(
-  scope: CustomerScope,
+  scope: CustomerScope | SigningScope,
   input: SendSmsCodeInput,
 ): Promise<SendSmsResult> {
   if (!validSmsPurpose(input.purpose)) {
@@ -650,6 +700,62 @@ export async function sendSmsCode(
     code,
     transport: input.transport,
   });
+}
+
+/**
+ * Send the code of a signing screen (S93) to the number bound to its request.
+ * The code exists only in memory and in the message handed to the provider.
+ */
+export async function sendSigningCode(
+  scope: SigningScope,
+  transport?: SmsTransport,
+): Promise<SendSmsResult> {
+  const code = randomInt(0, 1_000_000).toString().padStart(6, "0");
+  return executeSmsSend(scope, {
+    effectKey: `sms_${randomUUID().replace(/-/g, "")}`,
+    templateKey: "quote_signature",
+    kind: "verification_code",
+    purpose: "remote_signature",
+    targetRef: "quote_signature",
+    siteId: "",
+    contactId: null,
+    code,
+    transport,
+  });
+}
+
+/** Check the code typed on a signing screen against its bound request. */
+export async function verifySigningCode(
+  scope: SigningScope,
+  rawCode: string,
+): Promise<{ ok: true } | { ok: false; reason: string; remaining?: number }> {
+  const code = rawCode.trim();
+  if (!/^[0-9]{6}$/.test(code)) return { ok: false, reason: "invalid_format" };
+  const res = await inSmsScope(scope, async (client) => {
+    const bound = await signingChannel(client, scope);
+    const normalized = bound ? normalizeSmsPhone(bound.phone) : null;
+    if (!bound || !normalized) {
+      // A request already signed answers as signed, so a retry finds its order.
+      return (
+        await client.query("select weft.quote_sign_verify($1,null,null) as value", [
+          scope.tokenHash,
+        ])
+      ).rows[0]?.value;
+    }
+    return (
+      await client.query("select weft.quote_sign_verify($1,$2,$3) as value", [
+        scope.tokenHash,
+        smsPhoneKey(scope.companyId, normalized.e164),
+        smsCodeDigest(scope.companyId, "remote_signature", bound.request, normalized.e164, code),
+      ])
+    ).rows[0]?.value;
+  });
+  if (res?.ok) return { ok: true };
+  return {
+    ok: false,
+    reason: String(res?.reason ?? "invalid_code"),
+    ...(typeof res?.remaining === "number" ? { remaining: res.remaining } : {}),
+  };
 }
 
 export interface SendSmsNoticeInput {

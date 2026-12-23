@@ -940,6 +940,8 @@ grant execute on function weft.quote_share_preview(uuid, bytea) to weft_business
 create or replace function weft.asset_link(p_asset uuid, p_hash bytea, p_seconds integer) returns boolean
 language plpgsql volatile security definer set search_path = '' as $$
 begin
+  -- A signing proof writes nothing here: refuse it before anything else.
+  perform weft.signing_gate();
   perform weft.lock_team(weft.require_company());
   if p_hash is null or (p_seconds between 1 and 604800) is not true
     or weft.internal_asset(p_asset) is not true then return false; end if;
@@ -959,6 +961,8 @@ end $$;
 create or replace function weft.asset_authorized(p_asset uuid, p_hash bytea) returns boolean
 language plpgsql volatile security definer set search_path = '' as $$
 begin
+  -- asset_download and asset_chunk ask here first.
+  perform weft.signing_gate();
   if (weft.current_proof()).id is null then
     return weft.quote_share_authorized(p_asset, p_hash);
   end if;

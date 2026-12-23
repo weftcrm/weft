@@ -43,6 +43,7 @@ jobs:
           sleep 3
           python3 deploy/personal-ai/check_containers.py
           docker compose exec -T gateway python3 -B offline.py tunnel
+          docker compose exec -T gateway python3 -B test_qualify.py
           docker compose exec -T gateway cat registry.json > "$EXECUTOR_DIR/registry.json"
           (cd "$EXECUTOR_DIR" && sudo env EXECUTOR_DIR="$EXECUTOR_DIR" EXECUTOR_ORIGIN="$EXECUTOR_ORIGIN" \
             COMPOSE_FILE="$COMPOSE_FILE" ASK_SECONDS="$ASK_SECONDS" python3 -B "$GITHUB_WORKSPACE/deploy/personal-ai/check.py")
@@ -54,6 +55,12 @@ jobs:
           failed=0
           for provider in Claude Gemini OpenAI Grok; do
             docker compose run --rm --no-deps "${provider,,}" offline.py "$provider" || failed=1
+          done
+          # The pinned real programs, a fake loopback provider and the question arguments.
+          for provider in OpenAI Grok; do
+            docker compose run --rm --no-deps "${provider,,}" offline.py tools "$provider" || failed=1
+            # The same question through the supervisor, its sandbox and its limits, with an invented sign-in.
+            docker compose run --rm --no-deps "${provider,,}" offline.py signin "$provider" || failed=1
           done
           exit "$failed"
       - name: Remove disposable service, volumes and keys
@@ -150,7 +157,7 @@ jobs:
   browser:
     name: Browser tests, PostgreSQL ${{ matrix.postgres }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

@@ -1334,3 +1334,116 @@ it("aborts SMS rights integration on ambiguous insertion points", async () => {
     await database.drop();
   }
 }, 90000);
+
+// The share of the daily cap kept for customer codes counts the staff sends of
+// the company's local day, not of the UTC day. Sends one second before local
+// midnight in Pacific/Auckland do not count; one second after, they do. A UTC
+// day would count both groups or neither, so one of the two checks fails.
+it("keeps the customer code reserve on the company's local day", async () => {
+  const prevVault = process.env.WEFT_VAULT_KEY;
+  process.env.WEFT_VAULT_KEY = randomBytes(32).toString("hex");
+  const database = await createTestDatabase();
+  const runtime = database.pool(RUNTIME_ROLE);
+  const business = database.pool(BUSINESS_ROLE);
+  const admin = await database.connect("admin");
+  const company = randomUUID();
+  try {
+    await withCompany(runtime, company, (client) =>
+      client.query("insert into weft.companies (id, name) values ($1, 'Bottega Esempio')", [
+        company,
+      ]),
+    );
+    const owner: WebActor = {
+      kind: "user",
+      id: await createOwner(
+        runtime,
+        company,
+        {
+          code: await issueInstallCode(runtime, company),
+          name: "Elena",
+          email: "elena@example.test",
+        },
+        async () => "fixture",
+      ),
+      credential: { kind: "web", session: "" },
+    };
+    const actor: WebActor = {
+      ...owner,
+      credential: { kind: "web", session: await openFullSession(database, owner.id) },
+    };
+    const scope = { business, companyId: company, actor };
+    const siteId = await createSite(business, company, actor, "Rimini");
+    expect((await installOfficialPlugin(business, company, actor, SMS_ID)).answer).toBe(
+      "installed",
+    );
+    expect(
+      await saveSmsSettings(scope, {
+        provider: "seven",
+        apiKey: "seven-api-key-123456",
+        webhookSecret: "webhook-signing-secret-midnight",
+        allowedCountries: ["IT"],
+        dailySpendCapCents: 100,
+        estimatedCostCents: 10,
+        codeReservePercent: 50,
+        maxPerActorHour: 200,
+        maxPerActorDay: 500,
+        maxPerPhoneHour: 20,
+        maxPerPhoneDay: 50,
+        maxPerSiteHour: 500,
+        maxPerCompanyHour: 1000,
+        phoneCooldownSeconds: 0,
+      }),
+    ).toBe(true);
+    expect(
+      await saveSmsTemplate(scope, {
+        key: "service_ready",
+        kind: "service_notice",
+        body: "Your service appointment is confirmed.",
+      }),
+    ).toBe(true);
+    const contactId = await createContact(business, company, actor, {
+      kind: "person",
+      name: "Giulia Verdi",
+      source: "walk_in",
+      siteId,
+      phone: "+39 340 111 2233",
+    });
+    const transport: SmsTransport = async () => ({
+      status: 200,
+      body: JSON.stringify({
+        success: "100",
+        total_price: 0.1,
+        messages: [{ id: `seven-${randomUUID()}`, parts: 1, price: 0.1, success: true }],
+      }),
+    });
+    const notice = () =>
+      sendSmsServiceNotice(scope, {
+        siteId,
+        contactId,
+        templateKey: "service_ready",
+        targetRef: "service",
+        transport,
+      });
+    // Five staff sends of 10 cents fill the staff half of the 100-cent cap.
+    for (let i = 0; i < 5; i++) expect((await notice()).ok).toBe(true);
+    expect(await notice()).toMatchObject({ error: "code_reserve" });
+    await admin.query("update weft.companies set time_zone = 'Pacific/Auckland' where id = $1", [
+      company,
+    ]);
+    const move = (offset: string) =>
+      admin.query(
+        `update weft.sms_deliveries set created_at =
+           date_trunc('day', clock_timestamp(), 'Pacific/Auckland') + $1::interval
+          where company_id = $2`,
+        [offset, company],
+      );
+    await move("-1 second");
+    expect((await notice()).ok).toBe(true);
+    await move("1 second");
+    expect(await notice()).toMatchObject({ error: "code_reserve" });
+  } finally {
+    if (prevVault === undefined) delete process.env.WEFT_VAULT_KEY;
+    else process.env.WEFT_VAULT_KEY = prevVault;
+    await database.drop();
+  }
+}, 90000);

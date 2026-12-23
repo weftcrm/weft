@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Preloaded only by the sealed browser fixture, never by the production server.
+import { appendFileSync } from "node:fs";
+
 let counter = 0;
 let lost = false;
 
@@ -7,6 +9,13 @@ globalThis.__weftSmsTransport = async function sendSms(req) {
   counter++;
   const payload = JSON.parse(req.body);
   const to = String(payload.to ?? "");
+  // The signature test reads the code the simulated phone received. The file is
+  // made by the test in a private temporary folder and removed after it.
+  if (process.env.WEFT_SMS_TEST_OUTBOX)
+    appendFileSync(
+      process.env.WEFT_SMS_TEST_OUTBOX,
+      `${JSON.stringify({ to, text: String(payload.text ?? "") })}\n`,
+    );
   // Simulate provider rejection for numbers ending in 0000
   if (to.endsWith("0000")) {
     return {

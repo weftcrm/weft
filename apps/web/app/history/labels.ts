@@ -40,6 +40,8 @@ const LABELS = {
   "core.order.created": "history.action.orderCreated",
   "core.order.revised": "history.action.orderRevised",
   "core.quote.accepted": "history.action.quoteAccepted",
+  "core.quote.signature_started": "history.action.quoteSignatureStarted",
+  "core.quote.signed": "history.action.quoteSigned",
   "core.quote.printed": "history.action.quotePrinted",
   "core.catalog.share_settings_changed": "history.action.shareSettings",
   "core.quote.letter_saved": "history.action.letterSaved",

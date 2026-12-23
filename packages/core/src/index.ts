@@ -681,6 +681,7 @@ export {
   type PersonalRequest,
   personalAccount,
   personalQuestion,
+  personalSettingsQuestion,
 } from "./ai/personal.ts";
 export { personalPrograms, personalProviders, personalQuestionsEnabled } from "./ai/programs.ts";
 export {
@@ -1003,14 +1004,18 @@ export {
 export {
   formatDate as formatPrintDate,
   formatMoney as formatPrintMoney,
+  layoutQuote,
   loadPrintFonts,
   loadPrintSample,
   loadPrintTemplate,
+  type PrintContent,
+  type PrintContentLine,
   type PrintField,
   PrintGlyphError,
   type PrintInput,
   type PrintLanguage,
   type PrintTemplate,
+  printContent,
   printCoverage,
   renderQuotePdf,
 } from "./print.ts";
@@ -1041,6 +1046,29 @@ export {
   readPrintSettings,
   salesPrintInput,
 } from "./quote-print.ts";
+export {
+  type ConfirmSignatureResult,
+  closeSignature,
+  confirmSignature,
+  downloadSignedCopy,
+  openSignature,
+  type SendSignatureCodeResult,
+  SIGNATURE_LOCALES,
+  type SignatureCandidate,
+  type SignatureClosedReason,
+  type SignatureEvidence,
+  type SignatureLocale,
+  type SignatureOptions,
+  type SignatureProblem,
+  SignatureUnavailableError,
+  type SignatureView,
+  type StartSignatureInput,
+  sendSignatureCode,
+  signatureDocument,
+  signatureEvidence,
+  signatureOptions,
+  startQuoteSignature,
+} from "./quote-signature.ts";
 export {
   addQuoteLine,
   cancelQuote,

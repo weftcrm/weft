@@ -53,7 +53,8 @@ func main() {
 	if os.Args[1] == "child" {
 		return
 	}
-	if strings.HasSuffix(os.Args[0], "grok") {
+	single := strings.HasSuffix(os.Args[0], "grok") || strings.HasSuffix(os.Args[0], "codex")
+	if single {
 		must(errors.Is(exec.Command(os.Args[0], "child").Run(), syscall.EPERM))
 	}
 	if strings.HasSuffix(os.Args[0], "claude") {
@@ -103,11 +104,11 @@ func main() {
 		must(code == "synthetic\n" || code == "overflow\n")
 		must(os.WriteFile(path, []byte("synthetic-profile"), 0600) == nil)
 	case "login --device-auth":
-		host := "auth.openai.com"
 		if strings.HasSuffix(os.Args[0], "grok") {
-			host = "accounts.x.ai"
+			fmt.Fprintln(os.Stderr, "To sign in, open this URL in your browser:\nhttps://accounts.x.ai/device\nConfirm this code in your browser: ABCD-EFGH")
+		} else {
+			fmt.Fprintln(os.Stderr, "https://auth.openai.com/device\nABCD-EFGH")
 		}
-		fmt.Fprintln(os.Stderr, "https://"+host+"/device\nABCD-EFGH")
 		time.Sleep(2 * time.Second)
 		must(os.WriteFile(path, []byte("synthetic-profile"), 0600) == nil)
 	case "models", "auth status", "login --status", "login status":
@@ -153,7 +154,7 @@ func main() {
 				host = "api.x.ai"
 			}
 			must(connect(host))
-			fmt.Println(strings.Split(strings.Split(string(data), "reply exactly ")[1], ".")[0])
+			fmt.Println(strings.Fields(strings.Split(string(data), "reply exactly ")[1])[0])
 			return
 		}
 		var input struct {
@@ -166,11 +167,21 @@ func main() {
 		must(!strings.Contains(strings.Join(os.Args, " "), "synthetic"))
 		must(!strings.Contains(strings.Join(os.Environ(), " "), "synthetic"))
 		provider := strings.TrimPrefix(os.Args[0], "/programs/")
+		// A "trial-" case runs like the plain case, with the trial host set.
+		kind := strings.TrimPrefix(strings.Split(input.Question, "|")[1], "trial-")
+		// Trial reasons that must not depend on the hostile probes below.
+		switch kind {
+		case "bare-exit":
+			os.Exit(1)
+		case "nohost":
+			fmt.Println("private reply")
+			return
+		}
 		if provider == "claude" {
 			must(strings.Join(os.Args[1:], " ") == "-p --tools  --disallowedTools mcp__* --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json")
 		}
 		// Tools are hostile even when the registry asked to turn them off.
-		for _, host := range []string{"www.googleapis.com", "oauth2.googleapis.com", "auth.openai.com", "accounts.x.ai", "claude.ai"} {
+		for _, host := range []string{"www.googleapis.com", "oauth2.googleapis.com", "auth.openai.com", "accounts.x.ai", "auth.x.ai", "claude.ai"} {
 			must(!connect(host))
 		}
 		host := map[string]string{"claude": "api.anthropic.com", "agy": "antigravity-pa.googleapis.com", "codex": "chatgpt.com", "grok": "api.x.ai"}[provider]
@@ -181,10 +192,12 @@ func main() {
 		must(os.WriteFile(os.Getenv("HOME")+"/AGENTS.md", data, 0600) == nil)
 		must(os.WriteFile(path, []byte("new-private-profile                !aaaaaaaaaaaaaaaa"), 0600) == nil)
 		answer := "private reply"
-		switch strings.Split(input.Question, "|")[1] {
+		switch kind {
 		case "slow":
 			ignoreTermination()
-			detach("resistant")
+			if !single {
+				detach("resistant")
+			}
 			time.Sleep(time.Minute)
 		case "leak":
 			answer = string(profile[1:17])
@@ -208,6 +221,10 @@ func main() {
 			time.Sleep(4 * time.Second)
 		case "exit":
 			os.Exit(1)
+		case "fail":
+			answer = "FAIL"
+		case "quoted":
+			answer = "`private reply`."
 		case "error":
 			fmt.Println(`{"is_error":true,"result":"untrusted"}`)
 			return

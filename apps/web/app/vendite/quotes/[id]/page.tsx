@@ -17,6 +17,9 @@ import {
   readPayments,
   readQuoteLetter,
   readQuoteShare,
+  type SignatureCandidate,
+  signatureEvidence,
+  signatureOptions,
   signedSheet,
 } from "@weft/core";
 import type { Metadata } from "next";
@@ -42,6 +45,7 @@ import { quoteDraftWhenReady } from "../available";
 import { Payments } from "../payments";
 import { QuoteLines, quoteLabel } from "../view";
 import { QuoteLetterShare } from "./letter-share";
+import { SignForm, type SignText } from "./sign";
 
 export const dynamic = "force-dynamic";
 
@@ -92,6 +96,72 @@ function one(value: string | string[] | undefined): string | undefined {
 
 function notice(value: string | undefined): (typeof CODES)[number] | undefined {
   return CODES.find((code) => code === value);
+}
+
+type Translate = Awaited<ReturnType<typeof requestTranslator>>;
+
+const SIGN_REASONS = [
+  "denied",
+  "sales_off",
+  "contact",
+  "state",
+  "totals",
+  "rights",
+  "signer",
+  "minor",
+  "phone",
+  "adult",
+  "sms_off",
+  "sms_template",
+  "sms_country",
+  "changed",
+  "code",
+  "expired",
+  "print",
+  "none",
+] as const;
+
+function signText(t: Translate, candidates: SignatureCandidate[]): SignText {
+  return {
+    signer: t("quotes.sign.signer"),
+    phone: t("quotes.sign.phone"),
+    phoneHint: t("quotes.sign.phone.hint"),
+    language: t("quotes.sign.language"),
+    italian: t("quotes.sign.language.it"),
+    english: t("quotes.sign.language.en"),
+    adult: t("quotes.sign.adult"),
+    adultHint: t("quotes.sign.adult.hint"),
+    start: t("quotes.sign.start"),
+    failed: t("quotes.sign.failed", { reason: "{reason}" }),
+    names: Object.fromEntries(
+      candidates.map((c) => [
+        c.id,
+        c.problem !== null || c.phones.length === 0
+          ? t("quotes.sign.signer.refused", { name: c.name })
+          : c.quoteContact
+            ? t("quotes.sign.signer.contact", { name: c.name })
+            : c.name,
+      ]),
+    ),
+    phones: Object.fromEntries(
+      candidates.flatMap((c) =>
+        c.phones.map((p) => [
+          p.id,
+          t("quotes.sign.phone.ending", { name: c.name, last4: p.last4 }),
+        ]),
+      ),
+    ),
+    reasons: Object.fromEntries(
+      SIGN_REASONS.map((reason) => [reason, t(`quotes.sign.reason.${reason}`)]),
+    ),
+  };
+}
+
+function instant(value: string, locale: string): string {
+  return new Intl.DateTimeFormat(locale === "it" ? "it-IT" : "en-GB", {
+    dateStyle: "long",
+    timeStyle: "medium",
+  }).format(new Date(value));
 }
 
 export async function generateMetadata(): Promise<Metadata> {
@@ -169,6 +239,12 @@ export default async function QuoteEditorPage({
   const history = await historyFor(person, "quote", quote.id, one(query?.historyAfter));
   const sheet =
     quote.status === "accepted" ? await signedSheet(pool, companyId, person, quote.id) : undefined;
+  const evidence =
+    quote.status === "accepted" ? await signatureEvidence(pool, companyId, person, quote.id) : null;
+  const signing =
+    quote.canEdit && writable && !incomplete
+      ? await signatureOptions(pool, companyId, person, quote.id)
+      : null;
   const listed = await listQuotePrints(pool, companyId, person, quote.id);
   const letter = await readQuoteLetter(pool, companyId, person, quote.id);
   const share = await readQuoteShare(pool, companyId, person, quote.id);
@@ -380,6 +456,44 @@ export default async function QuoteEditorPage({
           </form>
         </section>
       ) : null}
+      {evidence ? (
+        <section className="room__section" data-signature={evidence.id}>
+          <h2 className="room__heading">{t("quotes.signature.heading")}</h2>
+          <p className="room__text">{t("quotes.signature.method")}</p>
+          <dl className="quote-evidence">
+            <dt>{t("quotes.signature.signer")}</dt>
+            <dd>{evidence.signer}</dd>
+            <dt>{t("quotes.signature.adult")}</dt>
+            <dd>{evidence.adultConfirmedBy ?? "-"}</dd>
+            <dt>{t("quotes.signature.phone")}</dt>
+            <dd>{evidence.phone}</dd>
+            <dt>{t("quotes.signature.sent")}</dt>
+            <dd>{evidence.codeSentAt ? instant(evidence.codeSentAt, locale) : "-"}</dd>
+            <dt>{t("quotes.signature.reference")}</dt>
+            <dd>{evidence.deliveryReference ?? "-"}</dd>
+            <dt>{t("quotes.signature.salesperson")}</dt>
+            <dd>{evidence.salesperson}</dd>
+            <dt>{t("quotes.signature.signedAt")}</dt>
+            <dd>{instant(evidence.signedAt, locale)}</dd>
+            <dt>{t("quotes.signature.revision")}</dt>
+            <dd>{evidence.revision}</dd>
+            <dt>{t("quotes.signature.digest")}</dt>
+            <dd>
+              <code className="quote-number">{evidence.documentDigest}</code>
+            </dd>
+            <dt>{t("quotes.signature.text")}</dt>
+            <dd lang={evidence.locale}>{evidence.text}</dd>
+          </dl>
+          <form method="post" action="/vendite/quotes/print">
+            <input type="hidden" name="quote" value={quote.id} />
+            <input type="hidden" name="signed" value="sms" />
+            <button type="submit" className="button button--primary">
+              <Icon name="file" size={15} />
+              {t("quotes.signature.download")}
+            </button>
+          </form>
+        </section>
+      ) : null}
       <QuotePrints
         t={t}
         locale={locale}
@@ -436,6 +550,36 @@ export default async function QuoteEditorPage({
               </form>
             )}
           </section>
+          {signing ? (
+            <section className="room__section" data-quote-sign="">
+              <h2 className="room__heading">{t("quotes.sign.heading")}</h2>
+              <p className="room__text">{t("quotes.sign.intro")}</p>
+              {signing.last?.state === "closed" && signing.last.reason ? (
+                <p
+                  className="form__notice"
+                  role="status"
+                  data-quote-sign-closed={signing.last.reason}
+                >
+                  {t(`quotes.sign.closed.${signing.last.reason}`)}
+                </p>
+              ) : null}
+              {signing.problem ||
+              !signing.candidates.some((c) => c.problem === null && c.phones.length > 0) ? (
+                <p className="form__notice" role="status" data-quote-sign-unavailable="">
+                  {t("quotes.sign.paperOnly", {
+                    reason: t(`quotes.sign.reason.${signing.problem ?? "none"}`),
+                  })}
+                </p>
+              ) : (
+                <SignForm
+                  quote={quote.id}
+                  locale={locale === "it" ? "it" : "en"}
+                  candidates={signing.candidates}
+                  text={signText(t, signing.candidates)}
+                />
+              )}
+            </section>
+          ) : null}
           <div className="quote-actions">
             <form action={reviseQuoteAction}>
               <input type="hidden" name="quote" value={quote.id} />

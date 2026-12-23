@@ -703,9 +703,9 @@ export const pluginWrites = [
 ];
 export const exclusions = [
   exclude(
-    "Only the signed-in person can ask a question through their own subscription in Settings.",
+    "Only the signed-in person can connect, check, test and ask through their own subscription in Settings.",
     "",
-    "settings/ai/personal/ask",
+    "settings/ai/personal/ask settings/ai/personal/status changeAccount connectAccount",
   ),
   exclude(
     "Only a person can answer a consent request. Historical declarations require the owner and never count as proof.",
@@ -769,6 +769,11 @@ export const exclusions = [
     "bank_account.added bank_account.archived payment.recorded catalog.print_settings_changed catalog.share_settings_changed quote.accepted quote.printed quote.revised quote.letter_saved quote.letter_approved quote.letter_sent quote.letter_send_closed quote.share_issued quote.share_revoked quote.share_text_decided quote_line_kind.registered",
     "paymentAction changePrintSettingsAction changeShareSettingsAction printQuoteAction reviseQuoteAction saveQuoteLetterAction approveQuoteLetterAction sendQuoteLetterAction closeQuoteLetterSendAction decideShareTextAction previewQuoteShareAction issueQuoteShareAction revokeQuoteShareAction vendite/quotes/print vendite/quotes/letter vendite/quotes/[id]/accept files/s/download files/s/preview vendite/share",
     ["quote.create.discounted", "quote.line_add.discounted", "order.revise.discounted"],
+  ),
+  exclude(
+    "Only the customer can sign a quote, on the device a salesperson hands over, with a code sent by SMS to the customer's phone.",
+    "quote.signature_started quote.signed",
+    "sign vendite/quotes/[id]/sign",
   ),
   exclude(
     "Use the web app for personal data requests and private original links, downloads and revocations.",

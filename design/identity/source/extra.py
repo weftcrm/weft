@@ -692,7 +692,7 @@ def logo_frames():
     light = fr("weft-logo-light", gap=26, ch=mark("#4F5BD5", "#1B1B21"))
     dark = fr("weft-logo-dark", gap=26, ch=mark("#8F98F5", "#E6E6EA"))
     symbol = fr("weft-symbol", w=64, h=64, main="center", ch=mark("#4F5BD5", None, 56)[:1])
-    fav = fr("weft-favicon", w=64, h=64, r=14, fill="#4F5BD5", main="center", ch=[lit_text(">", "mono", "#FFFFFF", size=48, lh=56, weight=700)])
+    fav = fr("weft-favicon", w=64, h=64, fill="#4F5BD5", main="center", ch=[lit_text(">", "mono", "#FFFFFF", size=48, lh=56, weight=700)])
     return light, dark, symbol, fav
 
 
