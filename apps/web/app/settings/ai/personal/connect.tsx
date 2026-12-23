@@ -1,21 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
-import { unstable_rethrow, useRouter } from "next/navigation";
+import { useRouter } from "next/navigation";
 import { type ReactNode, useActionState, useEffect, useId, useRef, useState } from "react";
+import { SIGN_IN_PATH } from "../../../../lib/access";
 import { Submit } from "../../../../ui/submit";
-import { delay, pollStatus, readPastedCode, statusRequest, submitOnce } from "./signin";
+import {
+  type Challenge,
+  delay,
+  onCard,
+  oneAtATime,
+  type PollEnd,
+  pollStatus,
+  readPastedCode,
+  statusRequest,
+  submitGuard,
+  submitOnce,
+} from "./signin";
 
-/** What the server action answers: the steps of a sign-in, a refused code, or a
- * cancel that did not go through (the steps stay). */
-type Challenge = {
-  address?: string;
+type Steps = {
+  address: string;
   next?: string;
   device?: string;
   confirm?: true;
-  failed?: true;
-  cancelFailed?: true;
-} | null;
-type Steps = { address: string; next?: string; device?: string; confirm?: true };
+  sendFailed?: true;
+};
 
 /** Texts of one card, already translated with the provider's name. */
 export type ConnectTexts = {
@@ -44,6 +52,9 @@ export type ConnectTexts = {
   cancelFailed: string;
   failed: string;
   retrying: string;
+  sendFailed: string;
+  sessionEnded: string;
+  signIn: string;
   opens: string;
 };
 
@@ -64,7 +75,11 @@ function Step({ mark, done, children }: { mark: string; done?: boolean; children
 /** Polls the person's own status while a device sign-in or a reloaded attempt is
  * open. Stopping (cancel, unmount, pagehide) aborts the request in flight, and an
  * answer that still arrives afterwards is ignored. */
-function useWaiting(provider: string, active: boolean, ended: () => void) {
+function useWaiting(
+  provider: string,
+  active: boolean,
+  ended: (end: Extract<PollEnd, "session" | "refused"> | null) => void,
+) {
   const router = useRouter();
   const [timedOut, setTimedOut] = useState(false);
   const [trouble, setTrouble] = useState(false);
@@ -84,7 +99,10 @@ function useWaiting(provider: string, active: boolean, ended: () => void) {
     }).then((end) => {
       if (controller.signal.aborted || end === "stopped") return;
       if (end === "timeout") return setTimedOut(true);
-      onEnd.current();
+      // A refused session or request is final: the code leaves the page and
+      // nothing is asked again.
+      if (end === "session" || end === "refused") return onEnd.current(end);
+      onEnd.current(null);
       router.replace(
         `/settings/ai/personal?result=${end === "connected" ? "connected" : "incomplete"}&provider=${provider}`,
       );
@@ -118,20 +136,9 @@ export function Connect({
   texts: ConnectTexts;
   initial: "available" | "expired" | "pending";
 }) {
-  const [state, submit, pending] = useActionState(
-    async (previous: Challenge, form: FormData): Promise<Challenge> => {
-      try {
-        return await action(previous, form);
-      } catch (error) {
-        // Navigation (redirect) passes through. A cancel that never reached the
-        // server is reported on the card instead of leaving it stuck.
-        unstable_rethrow(error);
-        if (form.get("cancel") === "1") return { ...(previous ?? {}), cancelFailed: true };
-        throw error;
-      }
-    },
-    null,
-  );
+  const [state, submit, pending] = useActionState(onCard(action), null);
+  // Why polling stopped for good, until the next answer.
+  const [halt, setHalt] = useState<"session" | "refused" | null>(null);
   // Steps whose polling ended, or whose cancel went through, stay off screen
   // until the next answer.
   const [endedFor, setEndedFor] = useState<Challenge>(null);
@@ -154,6 +161,18 @@ export function Connect({
   }, [pending, state]);
   const live = state && state !== endedFor ? state : null;
   const steps: Steps | null = live?.address ? (live as Steps) : null;
+  if (!live && halt === "session")
+    return (
+      <>
+        <div className="signin-card__heading">
+          <h2 className="room__heading">{label}</h2>
+          {badge}
+        </div>
+        <p className="signin__notice signin__notice--bad" role="alert">
+          {texts.sessionEnded} <a href={SIGN_IN_PATH}>{texts.signIn}</a>
+        </p>
+      </>
+    );
   return (
     <>
       {/* The badge sits beside the heading, so the heading names only the program. */}
@@ -165,13 +184,16 @@ export function Connect({
       {!live && outcome}
       <ConnectBody
         provider={provider}
-        state={live}
+        state={live ?? (halt === "refused" ? { failed: true } : null)}
         steps={steps}
         submit={submit}
         pending={pending}
         texts={texts}
         initial={!live && endedFor ? "available" : initial}
-        ended={() => setEndedFor(state)}
+        ended={(end) => {
+          setEndedFor(state);
+          setHalt(end);
+        }}
         cancelling={cancelling}
         cancel={() => {
           cancelFrom.current = { state, sent: false };
@@ -201,7 +223,7 @@ function ConnectBody({
   pending: boolean;
   texts: ConnectTexts;
   initial: "available" | "expired" | "pending";
-  ended: () => void;
+  ended: (end: "session" | "refused" | null) => void;
   cancelling: boolean;
   cancel: () => void;
 }) {
@@ -316,8 +338,8 @@ function Paste({
   const [message, setMessage] = useState<string | null>(null);
   // One guard for every way the form leaves (paste, the button, Enter, a double
   // click), held from the submit until the answer arrives.
-  const submitting = useRef(false);
-  const reading = useRef(false);
+  const submitting = useRef(submitGuard());
+  const reading = useRef(oneAtATime());
   const [busy, setBusy] = useState(false);
   const once = useRef(
     submitOnce((code) => {
@@ -327,7 +349,7 @@ function Paste({
   );
   useEffect(() => {
     if (pending) return;
-    submitting.current = false;
+    submitting.current.release();
     once.current.reset();
   }, [pending]);
   return (
@@ -351,11 +373,7 @@ function Paste({
           action={submit}
           className="signin__paste"
           onSubmit={(event) => {
-            if (submitting.current || pending) {
-              event.preventDefault();
-              return;
-            }
-            submitting.current = true;
+            if (!submitting.current.submit(pending)) event.preventDefault();
           }}
         >
           <button
@@ -363,33 +381,41 @@ function Paste({
             type="button"
             disabled={busy || pending}
             aria-busy={busy || pending}
-            onClick={async () => {
+            onClick={() => {
+              if (submitting.current.held || pending) return;
               // A read still running is not started twice.
-              if (reading.current || submitting.current || pending) return;
-              reading.current = true;
-              setBusy(true);
-              try {
-                // The only place the clipboard is read: after this click.
-                const read = await readPastedCode(navigator.clipboard);
-                if ("code" in read) {
-                  setMessage(null);
-                  once.current.offer(read.code);
-                } else {
-                  setMessage("refused" in read ? texts.refused : texts.invalid);
-                  field.current?.focus();
+              reading.current(async () => {
+                setBusy(true);
+                try {
+                  // The only place the clipboard is read: after this click.
+                  const read = await readPastedCode(navigator.clipboard);
+                  if ("code" in read) {
+                    setMessage(null);
+                    once.current.offer(read.code);
+                  } else {
+                    setMessage("refused" in read ? texts.refused : texts.invalid);
+                    field.current?.focus();
+                  }
+                } finally {
+                  setBusy(false);
                 }
-              } finally {
-                reading.current = false;
-                setBusy(false);
-              }
+              });
             }}
           >
             {texts.paste}
           </button>
-          {message && (
+          {message ? (
             <p className="signin__notice signin__notice--bad" role="alert">
               {message}
             </p>
+          ) : (
+            // The code was sent but its request failed: the form works again.
+            steps.sendFailed &&
+            !pending && (
+              <p className="signin__notice signin__notice--bad" role="alert">
+                {texts.sendFailed}
+              </p>
+            )
           )}
           <p className="signin__hint">{texts.pasteHint}</p>
           <div className="field">

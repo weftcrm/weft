@@ -8,17 +8,21 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connectAccount } from "../app/settings/ai/personal/actions";
 import PersonalPage from "../app/settings/ai/personal/page";
 import {
+  onCard,
+  oneAtATime,
   POLL_EVERY_MS,
   POLL_LIMIT_MS,
   pollStatus,
   readPastedCode,
   statusRequest,
+  submitGuard,
   submitOnce,
   TROUBLE_AFTER,
   validCode,
   whenVisible,
 } from "../app/settings/ai/personal/signin";
 import { POST as status } from "../app/settings/ai/personal/status/route";
+import { PENDING, watchForm } from "../ui/outside-form";
 import { resetFakeRequest } from "./fake-request";
 
 const CODE = "fake-code-0123456789";
@@ -27,7 +31,7 @@ const core = vi.hoisted(() => ({
   states: {} as Record<string, { state: string; questions?: true }>,
   calls: [] as unknown[][],
 }));
-const visitor = vi.hoisted(() => ({ id: "person-a", restricted: false }));
+const visitor = vi.hoisted(() => ({ id: "person-a", restricted: false, signedOut: false }));
 const navigation = vi.hoisted(() => ({ redirects: [] as string[] }));
 
 vi.mock("next/headers", () => import("./fake-request"));
@@ -40,13 +44,16 @@ vi.mock("next/navigation", () => ({
     navigation.redirects.push(url);
     throw new Error("NEXT_REDIRECT");
   },
+  unstable_rethrow: (error: unknown) => {
+    if (error instanceof Error && error.message === "NEXT_REDIRECT") throw error;
+  },
 }));
 vi.mock("../lib/database", () => ({ businessPool: () => ({}) }));
 vi.mock("../lib/company", () => ({ instanceCompanyId: () => "company" }));
 vi.mock("../lib/visitor", () => ({
   // The real requirePerson refuses a restricted session (visitor-restricted.test.ts).
   requirePerson: async () => {
-    if (visitor.restricted) throw new Error("forbidden");
+    if (visitor.restricted || visitor.signedOut) throw new Error("forbidden");
     return { kind: "user", id: visitor.id };
   },
   refuseRestricted: async () => {},
@@ -91,6 +98,7 @@ beforeEach(() => {
   navigation.redirects = [];
   visitor.id = "person-a";
   visitor.restricted = false;
+  visitor.signedOut = false;
 });
 
 describe("the provider card", () => {
@@ -234,7 +242,7 @@ describe("the clipboard and a pasted code", () => {
     expect(signin.match(/readText\(/g)).toHaveLength(1);
     expect(connect.split("readPastedCode(").length - 1).toBe(1);
     const at = connect.indexOf("readPastedCode(navigator.clipboard)");
-    const handler = connect.lastIndexOf("onClick={async () => {", at);
+    const handler = connect.lastIndexOf("onClick={() => {", at);
     expect(handler).toBeGreaterThan(-1);
     expect(connect.slice(handler, at)).not.toContain("}}");
   });
@@ -445,12 +453,12 @@ describe("status polling", () => {
       seen.push([url, init]);
       return seen.length === 1
         ? new Response(JSON.stringify({ state: "pending" }))
-        : new Response(null, { status: 403 });
+        : new Response(null, { status: 503 });
     });
     try {
       const signal = new AbortController().signal;
       expect(await statusRequest('{"provider":"Grok"}', signal)).toBe("pending");
-      // A refused read is no answer, so polling keeps going.
+      // A server fault is no answer, so polling keeps going.
       expect(await statusRequest('{"provider":"Grok"}', signal)).toBeNull();
       const [url, init] = seen[0] as [string, RequestInit];
       expect(url).toBe("/settings/ai/personal/status");
@@ -465,6 +473,40 @@ describe("status polling", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("ends at once on a refused session or request, and keeps asking through faults", async () => {
+    const run = async (replies: (number | Error)[]) => {
+      let asked = 0,
+        time = 0;
+      vi.stubGlobal("fetch", async () => {
+        const reply = replies[asked++];
+        if (reply instanceof Error) throw reply;
+        if (reply === undefined) return new Response(JSON.stringify({ state: "connected" }));
+        return new Response(null, { status: reply });
+      });
+      try {
+        const end = await pollStatus({
+          provider: "Grok",
+          signal: new AbortController().signal,
+          now: () => time,
+          wait: async (ms) => {
+            time += ms;
+          },
+          request: statusRequest,
+        });
+        return { end, asked };
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    };
+    for (const code of [401, 403]) expect(await run([code])).toEqual({ end: "session", asked: 1 });
+    for (const code of [400, 404, 405, 413, 415])
+      expect(await run([code])).toEqual({ end: "refused", asked: 1 });
+    expect(await run([500, 502, 503, 429, new TypeError("offline")])).toEqual({
+      end: "connected",
+      asked: 6,
+    });
   });
 
   it("stops when cancelled, with never two requests in flight", async () => {
@@ -525,7 +567,10 @@ describe("status polling", () => {
 
   it("opens every provider link without giving it the page", () => {
     const connect = source("../app/settings/ai/personal/connect.tsx");
-    const links = connect.match(/<a\b[^>]*>/g) ?? [];
+    // Every link but Weft's own sign-in page goes to a provider.
+    const links = (connect.match(/<a\b[^>]*>/g) ?? []).filter(
+      (link) => link !== "<a href={SIGN_IN_PATH}>",
+    );
     expect(links.length).toBeGreaterThan(0);
     for (const link of links) {
       expect(link).toContain('target="_blank"');
@@ -670,6 +715,142 @@ describe("the status route", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("stops at once when the Weft session ends or changes during the wait", async () => {
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      const body = String(init.body);
+      return status(
+        new Request(new URL(url, "https://weft.example.test"), {
+          ...init,
+          headers: {
+            ...(init.headers as Record<string, string>),
+            origin: "https://weft.example.test",
+            "content-length": String(Buffer.byteLength(body)),
+          },
+        }),
+      );
+    });
+    try {
+      // Revoked or expired (no person any more), or restricted to the second factor.
+      for (const change of ["signedOut", "restricted"] as const) {
+        visitor.signedOut = visitor.restricted = false;
+        core.states["person-a:Claude"] = { state: "pending" };
+        let asked = 0,
+          time = 0;
+        const end = await pollStatus({
+          provider: "Claude",
+          signal: new AbortController().signal,
+          now: () => time,
+          wait: async (ms) => {
+            time += ms;
+            if (++asked === 2) visitor[change] = true;
+          },
+          request: statusRequest,
+        });
+        expect(end).toBe("session");
+        expect(asked).toBe(2);
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe("one press, one request", () => {
+  it("holds the paste form from its submit until the answer arrives", () => {
+    const guard = submitGuard();
+    expect(guard.submit(false)).toBe(true);
+    // Enter, a second paste or a double click while the code is on its way.
+    expect(guard.submit(false)).toBe(false);
+    expect(guard.held).toBe(true);
+    guard.release();
+    expect(guard.submit(true)).toBe(false);
+    expect(guard.submit(false)).toBe(true);
+  });
+
+  it("never starts a second clipboard read while one runs", async () => {
+    const reading = oneAtATime();
+    let reads = 0,
+      finish = () => {};
+    const read = () =>
+      new Promise<void>((resolve) => {
+        reads++;
+        finish = resolve;
+      });
+    const first = reading(read);
+    expect(await reading(read)).toBe(false);
+    finish();
+    expect(await first).toBe(true);
+    expect(await reading(async () => {})).toBe(true);
+    expect(reads).toBe(1);
+  });
+
+  it("refuses a press of a button outside its form while the form is busy", () => {
+    const form = new EventTarget();
+    const shown: boolean[] = [];
+    const watching = watchForm(form, (pending) => shown.push(pending));
+    const press = () => {
+      let refused = false;
+      watching.press({ preventDefault: () => (refused = true) });
+      return refused;
+    };
+    expect(press()).toBe(false);
+    form.dispatchEvent(new Event("submit"));
+    // Before any render could disable the button.
+    expect(press()).toBe(true);
+    form.dispatchEvent(new CustomEvent(PENDING, { detail: false }));
+    expect(press()).toBe(false);
+    expect(shown).toEqual([true, false]);
+    watching.stop();
+    form.dispatchEvent(new Event("submit"));
+    expect(press()).toBe(false);
+  });
+
+  it("wires those guards into the card and the outside buttons", () => {
+    const connect = source("../app/settings/ai/personal/connect.tsx");
+    expect(connect).toMatch(
+      /onSubmit=\{\(event\) => \{\s+if \(!submitting\.current\.submit\(pending\)\) event\.preventDefault\(\);/,
+    );
+    expect(connect).toContain("submitting.current.release();");
+    expect(connect).toMatch(
+      /if \(submitting\.current\.held \|\| pending\) return;\s+\/\/[^\n]*\n\s+reading\.current\(async/,
+    );
+    const submit = source("../ui/submit.tsx");
+    expect(submit).toContain("onClick={outside.guard}");
+    expect(submit).toContain("const watching = watchForm(form, setPending);");
+    expect(submit).toContain("const guard = (event: MouseEvent) => watch.current?.press(event);");
+  });
+
+  it("keeps the steps on a failed send or cancel, and lets navigation through", async () => {
+    const steps = { address: "https://claude.ai/oauth/authorize", next: "a".repeat(32) };
+    const offline = onCard(async () => {
+      throw new TypeError("Failed to fetch");
+    });
+    const code = new FormData();
+    code.set("code", CODE);
+    expect(await offline(steps, code)).toEqual({ ...steps, sendFailed: true });
+    const cancel = new FormData();
+    cancel.set("cancel", "1");
+    expect(await offline(steps, cancel)).toEqual({ ...steps, cancelFailed: true });
+    expect(await offline(null, cancel)).toEqual({ cancelFailed: true });
+    // A failed start has no steps to keep: it is not hidden.
+    await expect(offline(null, new FormData())).rejects.toThrow("Failed to fetch");
+    const moving = onCard(async () => {
+      throw new Error("NEXT_REDIRECT");
+    });
+    await expect(moving(steps, code)).rejects.toThrow("NEXT_REDIRECT");
+  });
+
+  it("removes the code and links to sign-in when the Weft session ended", () => {
+    const connect = source("../app/settings/ai/personal/connect.tsx");
+    expect(connect).toContain(
+      'if (end === "session" || end === "refused") return onEnd.current(end);',
+    );
+    expect(connect).toMatch(
+      /if \(!live && halt === "session"\)[\s\S]*?\{texts\.sessionEnded\} <a href=\{SIGN_IN_PATH\}>\{texts\.signIn\}<\/a>/,
+    );
+    expect(connect).toContain('state={live ?? (halt === "refused" ? { failed: true } : null)}');
   });
 });
 

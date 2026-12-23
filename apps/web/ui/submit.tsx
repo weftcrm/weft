@@ -4,6 +4,7 @@ import { type MouseEvent, useEffect, useRef, useState } from "react";
 import { useFormStatus } from "react-dom";
 import { Icon } from "./icon";
 import { ModifierKey } from "./modifier-key";
+import { PENDING, watchForm } from "./outside-form";
 import { command } from "./page-commands";
 
 /** The same native submit is used with a click, from the palette, or with Ctrl/⌘ Enter. */
@@ -62,37 +63,22 @@ export function Submit({
   );
 }
 
-const PENDING = "weft:pending";
-
 /** useFormStatus sees only the form around the button, so a button outside its
- * form learns the pending state from FormPending inside that form. The submit
- * listener marks it busy at once, so a second press before the next render is
- * refused too. */
+ * form learns the pending state from FormPending inside that form (watchForm). */
 function useOutsidePending(id: string | undefined) {
   const [pending, setPending] = useState(false);
-  const busy = useRef(false);
+  const watch = useRef<ReturnType<typeof watchForm> | null>(null);
   useEffect(() => {
     const form = id ? document.getElementById(id) : null;
     if (!form) return;
-    const sent = () => {
-      busy.current = true;
-      setPending(true);
-    };
-    const changed = (event: Event) => {
-      const now = (event as CustomEvent<boolean>).detail;
-      busy.current = now;
-      setPending(now);
-    };
-    form.addEventListener("submit", sent);
-    form.addEventListener(PENDING, changed);
+    const watching = watchForm(form, setPending);
+    watch.current = watching;
     return () => {
-      form.removeEventListener("submit", sent);
-      form.removeEventListener(PENDING, changed);
+      watching.stop();
+      watch.current = null;
     };
   }, [id]);
-  const guard = (event: MouseEvent) => {
-    if (busy.current) event.preventDefault();
-  };
+  const guard = (event: MouseEvent) => watch.current?.press(event);
   return { pending, guard };
 }
 

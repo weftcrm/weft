@@ -99,6 +99,9 @@ export default async function PersonalPage({
           cancelFailed: t("personal.cancelFailed"),
           failed: t("personal.result.failed"),
           retrying: t("personal.retrying"),
+          sendFailed: t("personal.sendFailed"),
+          sessionEnded: t("personal.sessionEnded"),
+          signIn: t("personal.signIn"),
           opens: t("personal.opens"),
         };
         const probe = `personal-probe-${provider}`,

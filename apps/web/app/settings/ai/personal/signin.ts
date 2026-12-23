@@ -2,6 +2,7 @@
 // Browser-side steps of a personal AI sign-in, kept free of React so tests can
 // drive them. A provider code stays in memory and in the POST body of the
 // server action: never in an address, storage, a log or analytics.
+import { unstable_rethrow } from "next/navigation";
 
 /** The server's own rule for a pasted code (packages/core/src/ai/personal.ts). */
 export function validCode(text: string) {
@@ -43,14 +44,83 @@ export function submitOnce(send: (code: string) => void) {
   };
 }
 
+/** One submit at a time for a form. Every way the form leaves (paste, the button,
+ * Enter, a double click) asks first; the hold lasts until release, when the
+ * answer has arrived. */
+export function submitGuard() {
+  let held = false;
+  return {
+    get held() {
+      return held;
+    },
+    submit(pending: boolean) {
+      if (held || pending) return false;
+      held = true;
+      return true;
+    },
+    release() {
+      held = false;
+    },
+  };
+}
+
+/** Runs one task at a time: a call made while one runs is dropped. Used for
+ * the clipboard read, so a second press never starts a second read. */
+export function oneAtATime() {
+  let running = false;
+  return async (task: () => Promise<void>) => {
+    if (running) return false;
+    running = true;
+    try {
+      await task();
+    } finally {
+      running = false;
+    }
+    return true;
+  };
+}
+
+/** What a card's server action may answer. */
+export type Challenge = {
+  address?: string;
+  next?: string;
+  device?: string;
+  confirm?: true;
+  failed?: true;
+  cancelFailed?: true;
+  sendFailed?: true;
+} | null;
+
+/** Wraps a card's server action. Navigation (redirect) passes through. A cancel
+ * or a pasted code that never reached the server, or whose request failed, is
+ * reported on the card with its steps kept, so the person can try again. */
+export function onCard(action: (previous: Challenge, form: FormData) => Promise<Challenge>) {
+  return async (previous: Challenge, form: FormData): Promise<Challenge> => {
+    try {
+      return await action(previous, form);
+    } catch (error) {
+      unstable_rethrow(error);
+      if (form.get("cancel") === "1") return { ...(previous ?? {}), cancelFailed: true };
+      if (previous?.next) return { ...previous, sendFailed: true };
+      throw error;
+    }
+  };
+}
+
 export const POLL_EVERY_MS = 3000;
 export const POLL_LIMIT_MS = 15 * 60 * 1000;
 /** Unanswered reads in a row before the card says the connection is not responding. */
 export const TROUBLE_AFTER = 3;
-export type PollEnd = "connected" | "ended" | "timeout" | "stopped";
+/** "session": the route refused the Weft session (401 or 403); "refused": it
+ * refused the request itself (any other 4xx but 429). Both are final. */
+export type PollEnd = "connected" | "ended" | "session" | "refused" | "timeout" | "stopped";
 
-/** The only answers that end a sign-in. "pending" keeps waiting; "retry", an
- * error status or no answer at all is a temporary fault and keeps asking. */
+/** Not states of the route: what statusRequest reports for a refused read. */
+const SESSION = "\0session",
+  REFUSED = "\0refused";
+
+/** The only answers that end a sign-in. "pending" keeps waiting; "retry", a 5xx
+ * or 429 status or no answer at all is a temporary fault and keeps asking. */
 const ENDED = ["available", "expired", "unavailable"];
 
 /** Asks for the status of one provider until it is final, the deadline passes or
@@ -95,6 +165,8 @@ export async function pollStatus({
     }
     if (signal.aborted) return "stopped";
     if (state === "connected") return "connected";
+    if (state === SESSION) return "session";
+    if (state === REFUSED) return "refused";
     if (state && ENDED.includes(state)) return "ended";
     if (state === "pending") {
       if (missed >= TROUBLE_AFTER) trouble(false);
@@ -136,6 +208,14 @@ export function statusRequest(body: string, signal: AbortSignal) {
   return next;
 }
 
+/** The status of a refused read: the session (401, 403), the request itself
+ * (another 4xx but 429), or null for a fault worth retrying (5xx, 429). */
+export function refusal(status: number) {
+  if (status === 401 || status === 403) return SESSION;
+  if (status >= 400 && status < 500 && status !== 429) return REFUSED;
+  return null;
+}
+
 async function fetchStatus(body: string, signal: AbortSignal) {
   const response = await fetch("/settings/ai/personal/status", {
     method: "POST",
@@ -145,7 +225,7 @@ async function fetchStatus(body: string, signal: AbortSignal) {
     body,
     signal,
   });
-  if (!response.ok) return null;
+  if (!response.ok) return refusal(response.status);
   const reply = (await response.json()) as { state?: unknown };
   return typeof reply.state === "string" ? reply.state : null;
 }
