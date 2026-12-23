@@ -55,7 +55,7 @@ print(json.dumps(proof))
 
 def reason(body, generation, case, **patch):
     challenge = patch.pop("challenge", "private reply")
-    proof = local_trial(dict(question(body, generation, case), maxOutputBytes=64, **patch),
+    proof = local_trial(dict(question(body, generation, case), **{"maxOutputBytes": 64, **patch}),
                         challenge)
     assert "receipt" not in proof and "private" not in json.dumps(proof), proof
     return proof["reason"]
