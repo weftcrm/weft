@@ -1049,7 +1049,8 @@ it("checks each receipt owner against the proof, installation, digest and declar
   for (const change of [
     { company_id: other },
     { plugin: randomUUID() },
-    { id: randomUUID() },
+    // This ID also links to the subject. Only the receipt’s proof ID rules it out.
+    { id: state },
     { value: { ...value, receipt: randomUUID() } },
     { value: { ...value, sha256: "0".repeat(64) } },
     { value: { ...value, format: "text/plain" } },
