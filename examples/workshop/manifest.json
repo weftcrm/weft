@@ -4,14 +4,15 @@
   "version": "1.0.0",
   "publisher": "bottega",
   "engines": {
-    "weft": ">=0.1.0 <1.0.0"
+    "weft": ">=0.1.1 <1.0.0"
   },
   "requiresCapabilities": {},
   "providesCapabilities": {},
   "data": {
     "adds": {
       "recordTypes": ["workshop.sheet"],
-      "numberSeries": ["workshop"]
+      "numberSeries": ["workshop"],
+      "companyRecordTypes": ["workshop.stock"]
     },
     "grants": [
       {
@@ -23,10 +24,20 @@
         "resource": "workshop.sheet",
         "op": "create",
         "fields": ["record_key", "label", "value"]
+      },
+      {
+        "resource": "workshop.stock",
+        "op": "read",
+        "fields": ["record_key", "label", "value", "version"]
       }
     ],
     "export": false,
-    "search": []
+    "search": [],
+    "companySchemas": {
+      "workshop.stock": {
+        "scope": "company"
+      }
+    }
   },
   "actions": [
     {
@@ -194,7 +205,26 @@
             "table": "Comparison",
             "preview": "Print preview",
             "item": "Item",
-            "value": "Value"
+            "value": "Value",
+            "origin": "Measurements from",
+            "typed": "Typed by hand",
+            "survey": "Workshop survey sheet",
+            "layout": "Layout",
+            "single": "One piece",
+            "two": "Two sides",
+            "model": "Model",
+            "basic": "Basic",
+            "plus": "Plus",
+            "edge": "Edge",
+            "straight": "Straight",
+            "round": "Rounded",
+            "stock": "Board from stock",
+            "depth": "Depth",
+            "mm": "mm",
+            "personA": "Person for side A",
+            "personB": "Person for side B",
+            "sideSingle": "Single piece",
+            "piece": "Piece reference"
           },
           "it": {
             "open": "Apri",
@@ -213,7 +243,26 @@
             "table": "Confronto",
             "preview": "Anteprima di stampa",
             "item": "Voce",
-            "value": "Valore"
+            "value": "Valore",
+            "origin": "Misure da",
+            "typed": "Inserite a mano",
+            "survey": "Foglio del rilievo",
+            "layout": "Disposizione",
+            "single": "Pezzo unico",
+            "two": "Due lati",
+            "model": "Modello",
+            "basic": "Base",
+            "plus": "Plus",
+            "edge": "Bordo",
+            "straight": "Dritto",
+            "round": "Arrotondato",
+            "stock": "Pannello dal magazzino",
+            "depth": "Profondità",
+            "mm": "mm",
+            "personA": "Persona per il lato A",
+            "personB": "Persona per il lato B",
+            "sideSingle": "Pezzo unico",
+            "piece": "Riferimento del pezzo"
           }
         },
         "blocks": [
@@ -234,6 +283,27 @@
               "label": "details"
             },
             {
+              "component": "choice",
+              "label": "origin",
+              "name": "origin",
+              "options": ["typed", "survey"],
+              "multiple": false
+            },
+            {
+              "component": "sheet",
+              "label": "survey",
+              "name": "survey",
+              "from": {
+                "slot": "contact.detail.tab"
+              },
+              "fields": ["width", "finish"],
+              "required": true,
+              "when": {
+                "field": "origin",
+                "in": ["survey"]
+              }
+            },
+            {
               "component": "number",
               "label": "width",
               "name": "width",
@@ -241,7 +311,11 @@
               "min": 10,
               "max": 500,
               "step": 0.5,
-              "required": true
+              "required": true,
+              "prefill": {
+                "from": "survey",
+                "field": "width"
+              }
             },
             {
               "component": "choice",
@@ -249,7 +323,76 @@
               "name": "finish",
               "options": ["oak", "ash"],
               "required": true,
+              "multiple": false,
+              "prefill": {
+                "from": "survey",
+                "field": "finish"
+              }
+            },
+            {
+              "component": "choice",
+              "label": "model",
+              "name": "model",
+              "options": ["basic", "plus"],
               "multiple": false
+            },
+            {
+              "component": "choice",
+              "label": "edge",
+              "name": "edge",
+              "options": ["straight", "round"],
+              "required": true,
+              "multiple": false,
+              "when": {
+                "field": "model",
+                "in": ["plus"]
+              }
+            },
+            {
+              "component": "pick",
+              "label": "stock",
+              "name": "stock",
+              "show": "name",
+              "order": "asc"
+            },
+            {
+              "component": "number",
+              "label": "depth",
+              "name": "depth",
+              "unit": "mm",
+              "min": 1,
+              "max": 200,
+              "step": 1,
+              "prefill": {
+                "from": "stock",
+                "field": "depth"
+              }
+            },
+            {
+              "component": "choice",
+              "label": "layout",
+              "name": "layout",
+              "options": ["single", "two"],
+              "required": true,
+              "multiple": false
+            },
+            {
+              "component": "person",
+              "label": "personA",
+              "name": "person_a",
+              "when": {
+                "field": "layout",
+                "in": ["two"]
+              }
+            },
+            {
+              "component": "person",
+              "label": "personB",
+              "name": "person_b",
+              "when": {
+                "field": "layout",
+                "in": ["two"]
+              }
             },
             {
               "component": "step",
@@ -257,8 +400,30 @@
             },
             {
               "component": "side",
+              "label": "sideSingle",
+              "side": "single",
+              "when": {
+                "field": "layout",
+                "in": ["single"]
+              }
+            },
+            {
+              "component": "text",
+              "label": "piece",
+              "name": "piece",
+              "maxLength": 40,
+              "required": true,
+              "review": "mandatory"
+            },
+            {
+              "component": "side",
               "label": "sideA",
-              "side": "A"
+              "side": "A",
+              "when": {
+                "field": "layout",
+                "in": ["two"]
+              },
+              "person": "person_a"
             },
             {
               "component": "text",
@@ -271,7 +436,12 @@
             {
               "component": "side",
               "label": "sideB",
-              "side": "B"
+              "side": "B",
+              "when": {
+                "field": "layout",
+                "in": ["two"]
+              },
+              "person": "person_b"
             },
             {
               "component": "note",
@@ -293,7 +463,8 @@
               "component": "preview",
               "label": "preview"
             }
-          ]
+          ],
+          "catalog": "workshop.stock"
         }
       }
     },

@@ -12,12 +12,12 @@ export function workshopFiles(directory: string, executable = true) {
     catalog = "workshop.stock";
   manifest.data.adds.companyRecordTypes = [proof, state, source, catalog];
   manifest.data.companySchemas = {
+    ...manifest.data.companySchemas,
     [proof]: { immutable: true },
     [state]: {
       visibility: "all",
       publicFields: { use: "text", ref: "text", withdrawn: "boolean", when: "timestamp" },
     },
-    [catalog]: { scope: "company" },
     [source]: { visibility: "all" },
   };
   manifest.data.consentEvidence = {
@@ -48,10 +48,13 @@ export function workshopFiles(directory: string, executable = true) {
     },
   };
   for (const resource of [proof, state, source, catalog]) {
-    manifest.data.grants.push(
-      { resource, op: "read", fields: ["record_key", "label", "value", "version"] },
-      { resource, op: "create", fields: ["record_key", "label", "value"] },
-    );
+    if (resource !== catalog)
+      manifest.data.grants.push({
+        resource,
+        op: "read",
+        fields: ["record_key", "label", "value", "version"],
+      });
+    manifest.data.grants.push({ resource, op: "create", fields: ["record_key", "label", "value"] });
     if (resource !== catalog)
       manifest.data.grants.push({ resource, op: "link", fields: ["subject"] });
     if (resource === state)
@@ -62,12 +65,14 @@ export function workshopFiles(directory: string, executable = true) {
     view.content.messages.it.manual = "Solo misure manuali";
     Object.assign(view.content.flow, { purpose: "archive", manual: "manual", source });
   }
-  manifest.ui[0].content.flow.blocks.find((b: { name: string }) => b.name === "note").protected =
-    true;
+  // The survey note and the side B note on the line each need their own person's consent.
+  for (const view of manifest.ui.slice(0, 2))
+    view.content.flow.blocks.find((b: { name: string }) => b.name === "note").protected = true;
   if (executable)
     Object.assign(manifest.ui[1].content.flow, {
       inspect: "workshop.measure@1",
       extension: "workshop.panel",
+      propose: "workshop.measure@1",
     });
   manifest.ui[0].content.flow.catalog = catalog;
   manifest.ui[2].content.flow.catalog = catalog;

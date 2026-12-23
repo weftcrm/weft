@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: MIT
 
-import { parseBlock, type ViewContent, type ViewSlot } from "@weft/plugin-ui";
+import {
+  conditionsOf,
+  FLOW_CONDITIONS,
+  type FlowBlock,
+  fieldPersons,
+  parseBlock,
+  usesStructure,
+  type ViewContent,
+  type ViewSlot,
+} from "@weft/plugin-ui";
 import { formatManifestIssue, type ManifestIssue } from "./errors.ts";
 import { type McpCard, registerMcpName, validMcpCard, validResponseSchema } from "./mcp-schema.ts";
 import {
@@ -316,22 +325,74 @@ function validFlow(view: ManifestView) {
   const seen = new Set<string>();
   const keys: string[] = f.manual ? [f.manual] : [];
   let tables = 0;
-  const sides = new Set<string>();
   let preview = false;
   let summary = false;
+  // Earlier single choices that a condition may read, and earlier sources a proposal may read.
+  const choices = new Map<string, readonly string[]>();
+  const sources = new Map<string, FlowBlock>();
+  const people = new Set<string>();
+  let owned = false;
+  // Sides by step, and the person each side letter keeps when it returns in a later step.
+  const steps: FlowBlock[][] = [];
+  const sidePerson = new Map<string, string | undefined>();
   for (const b of f.blocks) {
     const kind = b.component;
-    const field = ["text", "note", "choice", "number"].includes(kind);
+    const field = INPUTS.includes(kind);
     const attrs = ["component", "label"];
+    if (b.when) {
+      const conditions = conditionsOf(b.when);
+      if (
+        !(field || kind === "step" || kind === "side") ||
+        conditions.length === 0 ||
+        conditions.length > FLOW_CONDITIONS ||
+        conditions.some((c) => {
+          const options = choices.get(c.field);
+          return !options || c.in.some((o) => !options.includes(o));
+        })
+      )
+        return false;
+      attrs.push("when");
+    }
+    if (kind === "step") {
+      // The end of a step ends its side.
+      owned = false;
+      steps.push([]);
+    }
     if (field) {
       if (!b.name || seen.has(b.name)) return false;
       seen.add(b.name);
       attrs.push("name", "required");
     }
+    if (b.prefill) {
+      const source = sources.get(b.prefill.from);
+      if (
+        !["text", "note", "choice", "number"].includes(kind) ||
+        !source ||
+        (source.component === "sheet" && !source.fields?.includes(b.prefill.field))
+      )
+        return false;
+      attrs.push("prefill");
+    }
     if (kind === "choice") {
       if (!b.options) return false;
       keys.push(...b.options);
       attrs.push("options", "multiple");
+      if (!b.multiple && b.name) choices.set(b.name, b.options);
+    }
+    if (kind === "sheet") {
+      if (menu || !b.from || !b.fields) return false;
+      attrs.push("from", "fields");
+      sources.set(String(b.name), b);
+    }
+    if (kind === "pick") {
+      if (!f.catalog || !b.show) return false;
+      attrs.push("show", "order");
+      sources.set(String(b.name), b);
+    }
+    if (kind === "person") {
+      // A person is chosen for the document's own subject, never inside a person's side.
+      if (menu || owned) return false;
+      people.add(String(b.name));
     }
     if (kind === "text" || kind === "note") {
       if (!b.maxLength || (kind === "text" && b.maxLength > 256) || (menu ? b.review : !b.review))
@@ -363,14 +424,15 @@ function validFlow(view: ManifestView) {
     )
       return false;
     if (kind === "side") {
-      if (
-        !b.side ||
-        sides.has(b.side) ||
-        (sides.size && (sides.has("single") || b.side === "single"))
-      )
-        return false;
-      sides.add(b.side);
-      attrs.push("side");
+      const current = steps.at(-1) ?? [];
+      // A side may return in a later step, always with the same person.
+      if (!b.side || current.some((x) => x.side === b.side)) return false;
+      if (b.person !== undefined && !people.has(b.person)) return false;
+      if (sidePerson.has(b.side) && sidePerson.get(b.side) !== b.person) return false;
+      sidePerson.set(b.side, b.person);
+      owned = b.person !== undefined;
+      current.push(b);
+      attrs.push("side", "person");
     }
     if (kind === "preview") {
       if (menu || preview) return false;
@@ -386,7 +448,9 @@ function validFlow(view: ManifestView) {
   }
   return (
     seen.size > 0 &&
-    (!f.binding || seen.size <= 32) &&
+    (!f.binding || seen.size <= 64) &&
+    (!f.propose || !f.binding) &&
+    exclusiveSides(steps.flat()) &&
     (summary || tables === 1) &&
     (menu || preview) &&
     keys.every(
@@ -394,6 +458,49 @@ function validFlow(view: ManifestView) {
     )
   );
 }
+
+const INPUTS: readonly string[] = ["text", "note", "choice", "number", "sheet", "person", "pick"];
+
+/**
+ * "single" may sit beside A and B only when one choice shows either, never both:
+ * every side block, in every step, has exactly one condition on the same field.
+ */
+function exclusiveSides(sides: FlowBlock[]) {
+  const single = sides.find((s) => s.side === "single");
+  if (!single || sides.length === 1) return true;
+  const only = (s: FlowBlock) => {
+    const c = conditionsOf(s.when);
+    return c.length === 1 ? c[0] : undefined;
+  };
+  const field = only(single)?.field;
+  return (
+    field !== undefined &&
+    sides.every((s) => only(s)?.field === field) &&
+    sides.every(
+      (s) => s === single || !only(s)?.in.some((option) => only(single)?.in.includes(option)),
+    )
+  );
+}
+
+/** The lowest engine a range admits is at least `minimum`. Input is a validated range. */
+export function engineAtLeast(range: string, minimum: string) {
+  const parse = (v: string) => {
+    const parts = v.split(".").map(Number);
+    while (parts.length < 3) parts.push(0);
+    return parts;
+  };
+  const compare = (a: number[], b: number[]) => {
+    for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) - (b[i] ?? 0);
+    return 0;
+  };
+  const lower = range.split(" ")[0] ?? "";
+  const bound = parse(lower.replace(/^(?:\^|>=|>)/, ""));
+  if (lower.startsWith(">") && !lower.startsWith(">=")) bound[2] = (bound[2] ?? 0) + 1;
+  return compare(bound, parse(minimum)) >= 0;
+}
+/** The plugin engine that first reads the flow parts of `usesStructure`. */
+export const FLOW_STRUCTURE_ENGINE = "0.1.1";
+
 function flowLinks(manifest: PluginManifest, view: ManifestView) {
   const flow = view.content?.flow;
   if (!flow) return true;
@@ -402,6 +509,35 @@ function flowLinks(manifest: PluginManifest, view: ManifestView) {
       (a) => a.id + "@" + a.version === ref && !a.record && !a.mcp && !a.calls.length,
     );
   if (flow.extension && !flow.inspect) return false;
+  if (flow.propose) {
+    const propose = action(flow.propose);
+    if (propose?.risk !== "read" || propose.effects.some((x) => x !== "records.read")) return false;
+  }
+  for (const b of flow.blocks) {
+    if (b.component !== "sheet") continue;
+    // A sheet field reads confirmed sheets of another flow of this plugin, by declared names.
+    const other = manifest.ui.find((v) => v.slot === b.from?.slot && v !== view)?.content?.flow;
+    const names = new Set(other?.blocks.flatMap((x) => (x.name ? [x.name] : [])));
+    if (!other?.resource || !other.confirm || b.fields?.some((n) => !names.has(n))) return false;
+  }
+  // A protected value may be proposed only for a protected field of the same person
+  // and the same purpose. The runner checks it again with the people really chosen.
+  const persons = fieldPersons(flow);
+  for (const b of flow.blocks) {
+    const from = b.prefill && flow.blocks.find((x) => x.name === b.prefill?.from);
+    if (!from || from.component !== "sheet" || !b.name || !from.name) continue;
+    const other = manifest.ui.find((v) => v.slot === from.from?.slot && v !== view)?.content?.flow;
+    const source = other?.blocks.find((x) => x.name === b.prefill?.field);
+    if (
+      source?.protected &&
+      (!b.protected ||
+        !flow.purpose ||
+        other?.purpose !== flow.purpose ||
+        fieldPersons(other).get(source.name ?? "") !== null ||
+        persons.get(from.name) !== persons.get(b.name))
+    )
+      return false;
+  }
   if (flow.inspect) {
     const inspect = action(flow.inspect);
     if (
@@ -554,6 +690,9 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
     if (issue !== undefined) return issue;
     if (!flowLinks(manifest, view))
       return { code: "reference", path: "manifest.ui[" + index + "].content.flow" };
+    const flow = view.content?.flow;
+    if (flow && usesStructure(flow) && !engineAtLeast(manifest.engines.weft, FLOW_STRUCTURE_ENGINE))
+      return { code: "flow_engine", path: "manifest.engines.weft" };
     if (view.lineKind && !lineKinds.has(view.lineKind)) {
       return { code: "reference", path: `manifest.ui[${index}].lineKind` };
     }

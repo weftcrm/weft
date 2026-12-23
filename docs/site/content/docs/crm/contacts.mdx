@@ -278,9 +278,13 @@ Give each outcome a stable lowercase code and English and Italian labels. Select
 
 An imported original opens through a signed-in download link. Even as an owner, you must belong to each contact’s site, be assigned to **every** contact on the original and have permission to read files at each site. A new link replaces the previous one. Links last at most seven days. Opening the page removes the token from the address bar, so use the original link again after refreshing.
 
-A missing, expired, revoked or inaccessible original returns the same “Not found” response. If the original requires consent and is not a historical original, every contact must have [live consent evidence](/docs/developers/plugins#consent-evidence) bound to that original. A historical original can open when every contact has a live Yes or an open historical declaration for that purpose. A declared contact does not need bound proof.
+A missing, expired, revoked or inaccessible original returns the same “Not found” response. If the original requires consent and is not a historical original, every contact must have [live consent evidence](/docs/developers/plugins#consent-evidence) bound to that original. For a historical original, each contact must meet one of these conditions for that purpose.
 
-For a purpose that allows an internal historical declaration, the expanded consent question can show **Scarica originale** for each stored original. That download stays bound to the viewer who issued the link. A closed link, a merged subject or a pending personal-data rights request blocks the file. A later real decision takes effect without reimporting the original.
+- An open historical declaration needs no bound proof.
+- A Yes on the card about the old data must still be current and tied to its receipt. The respondent must still be entitled to answer, with no later refusal or withdrawal.
+- If the contact has no declaration, a live Yes suffices.
+
+For a purpose that allows an internal historical declaration, the expanded consent question can show **Scarica originale** for each stored original. That download stays bound to the viewer who issued the link. A closed link, a merged subject or a pending personal-data rights request blocks the file. A Yes on the card about the old data, a refusal or a withdrawal takes effect without reimporting the original. An ordinary Yes, a parent’s or guardian’s Yes on the ordinary card, a renewal or manual proof cannot reopen an original after the declaration closes. This includes closures due to refusal or withdrawal.
 
 Weft checks access before sending each 64 KiB chunk. Losing membership at any required site stops subsequent chunks. Revoking access, replacing the link or letting it expire also stops the download. Bytes already delivered cannot be recalled.
 
@@ -314,6 +318,14 @@ When proof is available, choose **Scarica la prova** near the top of the expande
 For imported contacts, only an owner with two-step verification can [record a historical declaration](/docs/developers/plugins#one-touch-requests) with a reason. Weft audits the declaration. If the plugin opts in, the contact page shows the declaration for internal use only. It provides no proof or permission to share data. A new decision or withdrawal closes the declaration and preserves its history. Old originals stay readable only while the declaration is open, or after a yes on the card about those old data, until the next no or withdrawal. That yes belongs to the person who answered and to the receipt of that answer. If the child turns 18, or the parent or guardian changes, the old originals close until the person entitled now says yes on a card about those old data. If a child answered by an only parent has a second family link, including a sibling or a link already present, the only-parent yes is no longer current. The old originals close and stay closed until a new yes on the card about those old data. A yes on the renewal card covers new data only. A later ordinary yes, a parent or guardian yes on the ordinary card, or a manual proof covers new data only. Merging contacts keeps the more cautious result: a no, refusal or withdrawal anywhere in the contacts already merged into either side clears the declared yes of all of them and closes every open declaration in that tree. The close is recorded as merged, because the person did not answer that card. Separating the contacts does not restore the declared yes or reopen the declaration. A later declaration is refused when that merge tree, now or in the past, contains a no or a withdrawal for the purpose. After a declaration, the expanded question can offer **Scarica originale** for a stored historical original, as described under [Private originals](#private-originals).
 
 A pending personal-data rights request for the subject or any receipt responder hides the panel options and historical originals. It also blocks declarations and tickets.
+
+## Plugin flows and saved sheets
+
+Under **More actions**, open **Plugins** and choose a tab. A plugin can add a guided form to `contact.detail.tab`. Review the entered text and explicitly confirm to save a numbered sheet under your name.
+
+If the form offers a consent request, open the question in a separate tab. Send the subject a link or QR code so you stay signed in on this device. A grant reopens the authorized form and preserves the unsaved manual draft in memory. A first refusal leaves the manual option available when provided. Withdrawal stops calculation and removes protected fields from reviewed copies.
+
+To reprint, select the frozen sheet in the contact archive. You need the contact assignment and site access. [Quote sheets](/docs/sales/quotes#plugin-flows-on-saved-lines) also require quote and line permissions. An erasure request involving a retained sheet blocks archive access during review. Erasing health data replaces the affected values with a removal notice and clears the calculation result.
 
 ## Personal data requests
 

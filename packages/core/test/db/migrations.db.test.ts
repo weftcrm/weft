@@ -127,7 +127,8 @@ const SHIPPED = [
   "0118_web_lines",
   "0119_consent_history_closed",
   "0120_record_ai_destinations",
-  "0121_quote_letters",
+  "0121_flow_structure",
+  "0122_quote_letters",
 ];
 
 const databases: TestDatabase[] = [];

@@ -5,7 +5,7 @@ import {
   MODEL_FORMATS,
   PLUGIN_ACTION_REF_PATTERN,
 } from "./blocks.ts";
-import type { Flow } from "./flow.ts";
+import { FLOW_CONDITIONS, type Flow } from "./flow.ts";
 import { MARK, SPACE, VISIBLE } from "./view-characters.ts";
 
 /** Slot names are assigned by the core and shared with its manifest validator. */
@@ -28,7 +28,10 @@ export interface ViewContent {
   readonly blocks: readonly Block[];
 }
 
-export const VIEW_LIMITS = Object.freeze({ blocks: 8, entries: 8, text: 256, messages: 64 });
+export const VIEW_LIMITS = Object.freeze({ blocks: 8, entries: 8, text: 256, messages: 256 });
+
+/** A flow holds a multi-step product line: 5 steps, 2 sides of 12 fields, notes and decisions fit with room. */
+export const FLOW_LIMITS = Object.freeze({ blocks: 128 });
 
 /** Byte and geometry bounds enforced by the core 3D model viewer. */
 export const MODEL_LIMITS = Object.freeze({
@@ -162,6 +165,14 @@ const id = {
 };
 const decimal = { type: "number", minimum: -1000000000, maximum: 1000000000 } as const;
 const keys = { type: "array", minItems: 1, maxItems: 16, uniqueItems: true, items: key } as const;
+const valueKey = {
+  type: "string",
+  minLength: 1,
+  maxLength: 64,
+  pattern: "^(?!(?:constructor|prototype|__proto__)$)[a-zA-Z][a-zA-Z0-9_]*(?![\\s\\S])",
+} as const;
+const names = { type: "array", minItems: 1, maxItems: 16, uniqueItems: true, items: id } as const;
+const condition = object({ field: id, in: keys }, ["field", "in"]);
 const flowBlock = object(
   {
     component: {
@@ -176,6 +187,9 @@ const flowBlock = object(
         "table",
         "model",
         "preview",
+        "sheet",
+        "person",
+        "pick",
       ],
     },
     label: key,
@@ -192,6 +206,18 @@ const flowBlock = object(
     options: keys,
     multiple: boolean,
     columns: keys,
+    when: {
+      anyOf: [
+        condition,
+        { type: "array", minItems: 1, maxItems: FLOW_CONDITIONS, items: condition },
+      ],
+    },
+    person: id,
+    from: object({ slot: { const: "contact.detail.tab" } }, ["slot"]),
+    fields: names,
+    prefill: object({ from: id, field: valueKey }, ["from", "field"]),
+    show: valueKey,
+    order: { enum: ["asc", "desc"] },
   },
   ["component", "label"],
 );
@@ -209,7 +235,8 @@ const flow = object(
     catalog: text,
     source: text,
     binding: { const: "fields" },
-    blocks: { type: "array", minItems: 2, maxItems: 48, items: flowBlock },
+    propose: actionRef,
+    blocks: { type: "array", minItems: 2, maxItems: FLOW_LIMITS.blocks, items: flowBlock },
   },
   ["calculate", "blocks"],
 );

@@ -1171,6 +1171,12 @@ The host requires agreement between extension, MIME type and file signature or p
 
 **Reason:** Consent is personal. Keeping links separate lets the same account reconnect without creating duplicate appointments.
 
+## The host confirms plugin sheets
+
+**2026-12-23.** The [flow host](../packages/core/src/plugin-runner/flow.ts) gives the runner read-only quote data and rejects catalog or source reads above 500 records or 2 MiB each. Only a signed-in web user can confirm a sheet. The [tool catalogue](../packages/core/src/tools/catalogue.ts) excludes the flow endpoint from delegation.
+
+[Migration 0115](../packages/core/migrations/0115_plugin_flows.sql) commits the number, author, values, review decisions, subject links and audit together. Authorized readers can reprint the frozen sheet without executing the plugin, even after purge. The archive still checks permissions and applies erasure restrictions.
+
 ## Historical declarations stay inside the web viewer
 
 **2026-12-22.** [Migration 0114](../packages/core/migrations/0114_internal_history.sql) verifies the supplied eligible subset and its SHA-256, then seals one roster per company on the first successful declaration in the owner’s contacts session. The private asset importer stores the installation and purpose separately from proof bindings. The core viewer resolves each subject at read time and records one declared read per preview or download without filenames. A merged subject blocks the whole file. A yes takes effect on the existing original only when the answered ticket showed the declared card. An ordinary yes, a parent or guardian yes on the ordinary card, or a manual proof covers new data only.
@@ -1202,3 +1208,13 @@ Official interfaces checked 2026-12-22. Only the catalog returned by the selecte
 The executor gives questions their own deadline `ASK_SECONDS` (28 to 95, default 90). Weft gives the preflight status 30 seconds and the question 100 seconds. The profile comparison uses an aligned 8-byte block index and runs off the supervisor loop. Direct key activation now settles the probe before saving, so a failed settlement leaves the previous settings in force.
 
 **Reason:** A shared 30-second budget let a slow status shorten the provider's answer time. A synchronous scan of a 16 MiB profile could hold PID 1 for seconds and delay disconnects.
+
+## Flow structure is decided on the server (0121_flow_structure)
+
+**2026-12-23.** [Migration 0121](../packages/core/migrations/0121_flow_structure.sql) adds a nine-argument `weft.plugin_flow` that takes the browser's chosen references (`persons`, `sheets`, `picks`, a `list` page and the `basis` it read) and resolves each one again for the viewer; the eight-argument entry point calls it with no answers. The [runner](../packages/core/src/plugin-runner/flow.ts) first drops hidden answers with `shownValues`, so a hidden reference is never resolved and a hidden value is never saved or sent. `basis` is the hash of the chosen people's rights and consent, the read sheets' versions and digests and the picked records' versions; the stamp still covers the document, and a paged catalogue adds its digest to it. At confirmation the database derives the owner of each protected value from the signed template and the values, requires that owner's live consent, and stores one `weft.plugin_sheet_owners` row per person and purpose. Withdrawal of health evidence and `weft.erase_sheet_values` remove only that person's values, keeping the number, version and signature row. In a flow with people the mode stays live: each person's answer closes only that person's fields, and the subject's own consent still decides whether linked source records, the full line and an inspection reach the plugin.
+
+**Reason:** The browser only draws. Identity, owner, subject and version come from the database at every call, so a stale page or an edited request cannot confirm values its person did not consent to.
+
+The plugin engine is `0.1.1`. A manifest that uses a new flow part must declare a range from `0.1.1` (`flow_engine`); Weft has no public release yet, so an exact pin to `0.1.0` may break.
+
+**2026-12-23, review.** The owner of every input comes from one derivation, `fieldPersons` in `@weft/plugin-ui` and `weft.flow_field_persons` in SQL, tested against each other: a side owns its fields until the next side or the next step, and a side whose person is not chosen has no owner, never the subject. The database refuses an owner the caller names that differs from its own. Viewing, printing and the archive close another person's values through one function, `weft.sheet_open_payload`. Values without a recorded proof follow the 0119 history rule: after a No they stay closed, also after an ordinary yes.

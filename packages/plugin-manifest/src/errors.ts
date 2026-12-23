@@ -52,6 +52,10 @@ const messages = {
     en: "Use a possible date and restrict either day of month or day of week.",
     it: "Usa una data possibile e limita il giorno del mese oppure il giorno della settimana.",
   },
+  flow_engine: {
+    en: 'This flow uses conditions, people, sheet reads, catalogue picks or proposals, added in Weft plugin engine 0.1.1. Set engines.weft to a range that starts at 0.1.1 or later, for example ">=0.1.1 <1.0.0".',
+    it: 'Questo flusso usa condizioni, persone, letture di fogli, scelte da catalogo o proposte, aggiunte nel motore plugin di Weft 0.1.1. Imposta engines.weft su un intervallo che parte da 0.1.1 o oltre, per esempio ">=0.1.1 <1.0.0".',
+  },
   version_range: {
     en: "Use increasing bounds that contain a release version.",
     it: "Usa limiti crescenti che contengano una versione di rilascio.",

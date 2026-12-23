@@ -387,7 +387,7 @@ when the engineering host shuts down.
 
 ## View blocks
 
-Add one declarative entry to `ui` for `contact.detail.tab` or `app.menu`. Those are the slots a format 2 card can use. This also applies to path-only declarations and uploads that restore
+Format 2 accepts `contact.detail.tab`, `app.menu` and `sales.quote.line` in `ui`. The quote slot requires a [flow](#declarative-plugin-flows). Weft also checks the slots on uploads that restore
 an earlier installation. Check any format-2 card from S25 or S26 before
 re-uploading it. Replace an unsupported slot with an accepted declaration
 or remove the entry. A viewer who can open the contact sees the tab under **From plugins**
@@ -421,12 +421,11 @@ the company theme and the viewer's colour mode.
 
 `view` remains a required S25 path reference. Weft never opens or reads the
 referenced file. Weft draws the inline `content`. A path-only declaration
-for an accepted slot stays valid and displays no tab. A declaration with
-`lineKind` also stays reference-only. To update an S26 installation with the
+for a contact or menu stays valid but displays no view. To update an S26 installation with the
 inline declaration, remove it and restore it from the updated card.
 
 - Use the core `button`, `list`, `field` and `model` blocks from `@weft/plugin-ui`.
-  Buttons without an `action` stay disabled. A button with `action` names a
+  Outside a flow, buttons without an `action` stay disabled. A button with `action` names a
   declared non-core plugin action (`id@version`) in `manifest.actions`. When
   a view in `contact.detail.tab` or `app.menu` includes at least one button
   with `action`, the core renders an interactive form using its own controls
@@ -436,12 +435,12 @@ inline declaration, remove it and restore it from the updated card.
   `app.menu` view (other than `com.weft.vendite`) appear in the sidebar menu
   and open at `/plugins/<pluginId>`. List rows accept literal `title` and
   optional `detail` text. The `model` block renders a core-managed 3D viewer
-  for authorized private assets in `contact.detail.tab` only (the manifest rejects them in
+  for authorized private assets in `contact.detail.tab` (the manifest rejects them in
   `app.menu` views); see [Declarative 3D model viewer](#declarative-3d-model-viewer).
   Every label, hint, description, option label and empty-state key needs a
   message in both `en` and `it`.
 - Each view has 1–8 blocks with up to 8 rows or options per block, a fixed
-  shape with no child blocks, and up to 64 messages per language. Text is
+  shape with no child blocks, and up to 256 messages per language. Text is
   limited to 256 Unicode code points per value. The manifest's 64 KiB and
   eight-container limits still apply. The slot shows up to eight plugins,
   ordered by plugin ID.
@@ -473,6 +472,36 @@ string lengths in code points. All properties declared on a conditional
 object outside its branches are required before the branch is checked.
 Invalid property names return `pattern` outside capability maps. Capability
 maps continue to return `capability`.
+
+## Declarative plugin flows
+
+Add `content.flow` to a format 2 view. Weft renders the steps, validates each submission and prints the result. A button without an `action` launches the flow. See `examples/workshop/README.md` for a signed example with all three slots.
+
+- **Quote line** (`sales.quote.line`) requires a flow. Weft resolves the saved quote, revision and line. Optional `lineKind` selects a kind declared by the plugin. For historical lines, pair `extension` with a read-only `inspect` action. The runner receives the line and totals as read-only data.
+- **Contact tab** (`contact.detail.tab`) can add a flow to collect and confirm values for the contact.
+- **App menu** (`app.menu`) can offer a simulator without a subject, source or confirmation. Set `access: "owner"` to restrict a flow to owners.
+
+### Inputs and actions
+
+Start with a `step`. Group choices, numbers with units and bounds, short text and notes under localized labels. Use `protected` for controls that require consent. Include a summary or table and a preview for printable flows. A `side` groups print fields. Shared fields repeat on each side.
+
+Reference read actions for `calculate` and optional `inspect`. Contact and quote flows require an internal write action for `confirm`, a record type with create and read grants on `value`, and a declared number series. Flow actions cannot declare calls, an MCP entry or a separate record binding. `POST /plugins/[pluginId]/flow` requires a same-origin request and a signed-in web session. It is excluded from agent delegation and MCP.
+
+For a manifest-only projection use `binding: "fields"`. To run the Workshop calculation, remove that binding from all three flows, increment the version and sign both the manifest and `plugin.mjs`. The executable version needs a verified runner.
+
+### Runner limits and consent
+
+The web request body is limited to 32 KiB. The runner receives `PluginFlowInput` in the start frame (5 MiB maximum), including the operation, validated values and authorized context. Each `catalog` or `source` read needs a read grant on `value`. Weft rejects the whole read with `too_many_records` above 500 records or 2 MiB of serialized data per collection.
+
+Return `FlowOutput` in the done frame. Use plain strings for summary pairs and table cells. Each collection allows up to 32 rows, each cell up to 256 characters and the entire result up to 16 KiB. Weft rejects extra keys, malformed rows and host RPC calls.
+
+A subject source requires a consent `purpose` and live evidence. Declare a matching `data.consentRequests` entry to open the question on the contact. For a historical line with several subjects, Weft checks each separately and offers outstanding recipients first. One grant cannot cover the group. A manual alternative omits protected inputs, models, subject sources and earlier protected values.
+
+### Confirmation and printing
+
+Declare `review` on every short text and note in a printable flow. The reviewer must include, correct or exclude each entered text. Text marked `review: "mandatory"` cannot be excluded. The reviewed copy uses structured inputs and reviewed text without arbitrary runner output. The internal copy preserves the original text.
+
+Explicit confirmation freezes a numbered sheet with the author, server time, template, values, output and review decisions. The plugin cannot edit it. See [contact consent and reprints](/docs/crm/contacts#plugin-flows-and-saved-sheets) and [quote line sheets](/docs/sales/quotes#plugin-flows-on-saved-lines).
 
 ## Licences
 
@@ -697,9 +726,33 @@ For a purpose with `internalDeclaration: true`, pass `purpose: "consent"` and `c
 
 Historical access grants no AI provider transfer, connector request or reply, outbound delivery, external link, third-party export, plugin calculation or MCP access. The declaration supplies neither a proof record nor a proof binding.
 
+## Flows for a product line
+
+A flow (`content.flow`, see the [workshop example](https://github.com/weftcrm/weft/tree/main/examples/workshop)) can hold a product line with several steps, sides and people. Everything stays declarative: the plugin sends no code, HTML or script to the browser, and a flow makes no new host call. The server, not the browser, decides what is shown, read, saved and sent.
+
+These parts are optional. A flow that uses none of them keeps working as before.
+
+- **Conditions.** Add `"when": { "field": "layout", "in": ["two"] }` to a step, a side or a field. The field must be an earlier single choice, and the values must be its options. `when` may also be a list of one to four such conditions, all of which must hold: `"when": [{ "field": "model", "in": ["plus"] }, { "field": "origin", "in": ["typed"] }]`. There is no "or" and no nesting. A hidden step hides its blocks. A hidden side hides its fields until the next side or the next step. The answers of hidden blocks are dropped on the server: they are never saved and never sent to the plugin.
+- **Reading a confirmed sheet.** A `sheet` block reads a confirmed sheet of another flow of the same plugin: `{ "component": "sheet", "name": "survey", "from": { "slot": "contact.detail.tab" }, "fields": ["width", "finish"] }`. The other view must confirm sheets and declare those fields. The operator chooses from the sheets that person may see, newest first, by number. On every read and at confirmation the server checks the person's consent, assignment, site and access again. Only the latest version of a sheet can be read, never a sheet with a removed declared field, and only the values of the sheet's own person. Old values without a recorded proof stay closed after a No in the consent history, even after a later ordinary yes. The new sheet records the number, version and date of each sheet it read. A sheet that can no longer be read answers `source_unavailable`.
+- **People.** A `person` block chooses the quote's contact or a contact linked to it (a contact relation) that the operator may work on. A side with `"person": "person_a"` belongs to that person until the next side or the next step. The same side letter may return in a later step, always with the same person; it appears at most once per step. Each protected field belongs to the person of its side, or to the document's subject, and needs that person's own consent. A side whose person is not chosen has no owner: its protected fields stay closed and never fall back to the subject. The server derives each owner from the manifest and the chosen people and refuses any other. One person's No or withdrawal closes only that person's fields. A minor answers through a parent or guardian, as for any consent request. The confirmed sheet stores, for each protected value, its person and its purpose, so a later erasure for one person and one purpose removes only those values.
+- **Proposals.** A field can declare `"prefill": { "from": "survey", "field": "width" }` to propose a value from an earlier sheet or picked record. A flow with code can also declare `propose`, a read operation that returns `{ "values": { … } }` for the open fields of one step. A protected source value is proposed only for a protected field of the same person and the same purpose; `weft plugin check` refuses any other `prefill`, and the server checks it again with the people really chosen. `propose` receives the protected data of one person only when every field it may fill in that call is protected for that person and purpose; otherwise that data is left out of its input. The rule covers every part of the input: earlier answers, the values of chosen sheets, the saved sheet, and the subject's line body and linked records, which belong to the subject. Ids, totals, the catalogue and picked company records are always included. Any other part of the context is never sent to `propose`. The saved sheet's output and decisions, and the values it read from other sheets, are never sent. A calculation, by contrast, receives every shown answer, because its result goes back only to the page and the sheet, and the sheet empties that output when any of its values is closed. The dialog shows each proposal beside its field. The operator accepts it or types another value; nothing is confirmed by itself. The sheet records for each value whether it was proposed or typed. The server proposes again at confirmation and refuses a value marked as proposed that it would not propose now.
+- **Catalogue pages.** A `pick` block chooses one record of the flow's `catalog` by search: `{ "component": "pick", "name": "stock", "show": "name", "order": "asc" }`. Pages hold 20 records in the declared order, with an explicit next page; nothing is cut silently. The catalogue is then never sent whole to the plugin, only the picked record.
+
+Confirmation repeats every check on the server: consent of each person, assignment, site, quote revision, catalogue version and the version of each sheet read. The page sends the version it read (`basis`); when anything changed in the meantime, confirmation answers `version_changed` and the operator compares and continues. Two confirmations of the same page make one sheet; the other answers `version_changed`. A confirmed sheet stays immutable and keeps its number for everybody.
+
+Limits: 128 blocks per flow, 256 messages per language, 64 fields in a data-only flow, 16 sheet fields per `sheet` block. A line with 5 steps, 2 sides of 12 fields each, notes and review decisions has 52 blocks and 14.9 KB, well inside the 64 KiB manifest limit, and validates in about 1 ms.
+
+### Engine 0.1.1
+
+Weft raised the plugin engine from `0.1.0` to `0.1.1` when it added these parts. A manifest that uses any of them (a condition, a person, a sheet read, a catalogue pick or a proposal) must declare an `engines.weft` range that starts at `0.1.1` or later, for example `">=0.1.1 <1.0.0"`. `weft plugin check` and installation refuse it otherwise with `flow_engine`. A plugin that uses none of them needs no change, unless its range names exactly `0.1.0` (for example `"0.1.0"` or `">0.0.1 <=0.1.0"`): widen that range and sign a new version.
+
+### For agents writing plugins
+
+Keep every new part declarative and check it with `weft plugin check` before signing. Name fields in lowercase (`person_a`, not `personA`). Put a condition only on an earlier single choice. Give each side of a person a `person` field declared before it. Beside sides `A` and `B`, a `single` side needs conditions that exclude each other. A side that returns in a later step keeps its person, and a printed copy shows it once, with its fields from every step. Prefill a protected source field only into a protected field of the same side and purpose. Do not combine `propose` with `binding`. Never trust a value the browser sends: the plugin receives only shown answers, the subject's line only with live consent, and no sheet digests.
+
 ## Signed upgrades and record bindings
 
-Weft checks `engines.weft` against the plugin contract version `0.1.0` on installation, update and restoration. An upgrade requires a higher three-part version, the same plugin and publisher identity, a trusted signing key for that publisher, fresh company approval and explicit permission consent. Keep existing record types, granted record fields, line definitions, capabilities provided and versioned record bindings stable. Keep existing `data.companySchemas` entries unchanged except for adding `"access": "owner"` to company-scoped types. Preserve any existing `data.consentEvidence` declaration.
+Weft checks `engines.weft` against the plugin contract version `0.1.1` on installation, update and restoration. An upgrade requires a higher three-part version, the same plugin and publisher identity, a trusted signing key for that publisher, fresh company approval and explicit permission consent. Keep existing record types, granted record fields, line definitions, capabilities provided and versioned record bindings stable. Keep existing `data.companySchemas` entries unchanged except for adding `"access": "owner"` to company-scoped types. Preserve any existing `data.consentEvidence` declaration.
 
 A signed package can point `migrations.steps` at a UTF-8 JSON file containing 1–128 additions. Each resource must appear in `data.adds.recordTypes` and every field must appear in its grants. The card supplies the new declarations. Weft never executes migration scripts or rewrites old rows. Missing files, unknown operations and extra properties fail validation.
 
@@ -814,7 +867,7 @@ A declarative view in `contact.detail.tab` may include a `model` block rendered 
 
 ## Structured health requests
 
-An enabled caller can declare `data.consentEvidence.ai` alongside its existing proof and state mappings. Set `health` to a purpose listed in `consentEvidence.healthPurposes` so withdrawal follows the health erasure rules. Map each destination in `providers` to a separate sharing purpose. All codes must be distinct and listed in `consentEvidence.purposes`. The contract recognizes `surplus` and `orbio`. Both require separate owner approval. Orbio also requires a successful synthetic Incognito test and fresh attestation for each request.
+An enabled caller can declare `data.consentEvidence.ai` alongside its existing proof and state mappings. Set `health` to a purpose listed in `consentEvidence.healthPurposes` so withdrawal follows the health erasure rules. Map each destination in `providers` to a separate sharing purpose. All codes must be distinct and listed in `consentEvidence.purposes`. `data.consentEvidence.ai.providers` accepts `surplus`, `orbio`, `openai` and `mistral`. Surplus and Orbio require separate owner approval. The direct keys `openai` and `mistral` require [European settings](/docs/team/personal-ai#direct-billing-with-an-api-key) with structured health processing enabled by the owner. Orbio also requires a successful synthetic Incognito test and fresh attestation for each request.
 
 Each entry in `actions` fixes an instruction and the complete set of necessary fields. For example, an action can declare the following schema.
 
@@ -845,4 +898,4 @@ Each numeric field requires an inclusive `min`, an inclusive `max` and a maximum
 
 Weft checks the installed schema and rejects out-of-range or overprecise values before sending. Field names come from the manifest. These checks reduce errors but cannot identify every number entered in the wrong field.
 
-The trusted host calls `requestSurplus` or `requestOrbio` with the current decision revision, `health: true` and an `input` containing the caller installation UUID, action key and one to 32 people. Each person supplies a local `subject`, two separate bindings (`health` and `provider`, each with `state`, `version`, `proof` and `proofVersion`) and `values` keyed by field name. Weft checks access and live evidence for everyone before dispatch. It builds the outbound message from the installed instruction, finite numbers with fixed units and exact category choices. Keep all identifiers, names, birth dates and contact details out of declarations and values. Never send health information through the ordinary text path. Free text can contain information about other people and is unsupported for health requests.
+The trusted host calls `requestSurplus` or `requestOrbio` with the current decision revision, `health: true` and an `input`. For a direct key, call `healthDirect(scope, { revision, requestId }, input, signal)` with the active configuration revision. All three paths use the same closed input schema and require two current consents per person. The input contains the caller installation UUID, action key and one to 32 people. Each person supplies a local `subject`, two separate bindings (`health` and `provider`, each with `state`, `version`, `proof` and `proofVersion`) and `values` keyed by field name. Weft checks access and live evidence for everyone before dispatch. It builds the outbound message from the installed instruction, finite numbers with fixed units and exact category choices. Keep all identifiers, names, birth dates and contact details out of declarations and values. Never send health information through the ordinary text path. Free text can contain information about other people and is unsupported for health requests.
