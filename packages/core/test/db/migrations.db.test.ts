@@ -124,6 +124,7 @@ const SHIPPED = [
   "0115_plugin_flows",
   "0116_sms",
   "0117_direct_ai",
+  "0118_web_lines",
 ];
 
 const databases: TestDatabase[] = [];

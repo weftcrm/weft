@@ -2035,6 +2035,17 @@ const CORE = createActionRegistry([
       throw new Error("Use the SMS connection test entry point");
     },
   },
+  {
+    id: "core.conversations.queue.merge_review",
+    version: 1,
+    target: "conversation_thread",
+    allow: { system: ["policy"] },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "The queue requires a new identity decision after a merge." },
+    async run() {
+      throw new Error("Only database policy can reopen review on a contact merge");
+    },
+  },
   ...[
     "queue.assign",
     "queue.claim",

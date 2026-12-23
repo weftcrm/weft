@@ -2,6 +2,12 @@
 
 You need Node.js 24 (the version CI tests; the commands run TypeScript files directly with node), pnpm 12, and PostgreSQL 19 or 18 for the database tests. Details are in [CONTRIBUTING](../CONTRIBUTING.md).
 
+## WhatsApp Web
+
+Run `pnpm --filter @weft/plugin-whatsapp-web test` for the HTTP adapter. The PostgreSQL Conversations test named `isolates Web sessions and fences replay, opposition and limits` exercises two sessions, Web and Business toggles, an early read receipt, a private attachment, a revoke before delivery, explicit refusals and an appointment moved between preview and dispatch. It also tests merges, duplicate and reassigned numbers, manager review, first connection, clock skew, STOP lookup, service blocking, rotation, erasure, HTTP 429 and the audit trail. Run it on both supported PostgreSQL versions.
+
+The sealed Conversations browser scenario uses [a local HTTP simulation](../apps/web/test/browser/whatsapp-provider.mjs). Include first-owner setup and the test that opens the shared owner session when selecting this scenario. Only an operator with a dedicated test phone can verify live pairing, privacy ID resolution at STOP, actual delivery, reconnection and device unlinking. See the [operator guide](../docs/site/content/docs/crm/conversations.mdx#whatsapp-web).
+
 ## WhatsApp Business
 
 Use the sealed Conversations browser scenario with the test-only [provider fixture](../apps/web/test/browser/whatsapp-provider.mjs). It submits a text reply and a 5 MB PDF and checks the template preview. The PostgreSQL conversation suite covers line permissions, account-wide suppression, delivery races, attachment recovery and erasure. The install edge probe checks the 4 MiB boundary. Keep real credentials out of these tests.

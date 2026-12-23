@@ -239,6 +239,14 @@ export function PluginsSection({
           </button>
         </form>
       ) : null}
+      {plugins.some((p) => p.plugin_id === CONVERSATIONS_ID && p.state === "enabled") &&
+      !plugins.some((p) => p.plugin_id === "com.weft.whatsapp-web") ? (
+        <form action={submitPluginAction}>
+          <button className="button" type="submit" name="operation" value="whatsapp-web">
+            {t("webLine.install")}
+          </button>
+        </form>
+      ) : null}
       {hasSaluti ? null : <SalutiButton t={t} label="install" />}
       {plugins.length === 0 ? null : (
         <ul className="room__list">

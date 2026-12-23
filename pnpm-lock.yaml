@@ -316,6 +316,9 @@ importers:
       '@weft/plugin-whatsapp-business':
         specifier: workspace:*
         version: link:../../plugins/whatsapp-business
+      '@weft/plugin-whatsapp-web':
+        specifier: workspace:*
+        version: link:../../plugins/whatsapp-web
       '@weft/theme':
         specifier: workspace:*
         version: link:../theme
@@ -568,6 +571,12 @@ importers:
         version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
 
   plugins/whatsapp-business:
+    devDependencies:
+      vitest:
+        specifier: 5.1.2
+        version: 5.1.2(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(vite@8.4.4(@types/node@26.6.12)(yaml@2.9.1))
+
+  plugins/whatsapp-web:
     devDependencies:
       vitest:
         specifier: 5.1.2

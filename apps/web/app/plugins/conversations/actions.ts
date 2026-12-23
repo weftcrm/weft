@@ -5,6 +5,7 @@ import {
   CONVERSATIONS_ID,
   changeConversationEnrollment,
   configureMailbox,
+  controlWebLine,
   enrollConversationSequence,
   issueAssetLink,
   linkMail,
@@ -17,6 +18,7 @@ import {
   saveConversationSequence,
   saveConversationTemplate,
   saveConversationWaitRule,
+  saveWebLine,
   sendConversationReply,
   setConversationChannelActive,
   simulateMail,
@@ -440,15 +442,15 @@ export async function whatsappAction(form: FormData) {
     companyId = instanceCompanyId();
   if (!business || !companyId) redirect(INBOX_PATH);
   const value = (key: string) => field(form, key);
-  const op = value("operation"),
-    thread = value("thread");
+  const op = value("operation");
+  let thread = value("thread");
   const app = value("app"),
     verify = value("verify"),
     token = value("token");
   try {
     if (op === "media") await whatsappMedia({ business, companyId, actor }, value("message"));
-    else
-      await whatsappManage(
+    else {
+      const result = await whatsappManage(
         { business, companyId, actor },
         op,
         {
@@ -460,13 +462,68 @@ export async function whatsappAction(form: FormData) {
           operators: form.getAll("operator"),
           delegated: form.has("delegated"),
           purpose: value("purpose"),
-          target: value("target") || null,
+          target:
+            op === "resolve" && value("target") === "unlinked" ? null : value("target") || null,
           phone: value("phone"),
         },
         op === "save" && (app || verify || token) ? { app, verify, token } : undefined,
       );
+      if (op === "resolve" && typeof result === "string") thread = result;
+    }
   } catch {
     redirect(INBOX_PATH + "?notice=error");
   }
   redirect(thread ? INBOX_PATH + "?thread=" + encodeURIComponent(thread) : INBOX_PATH);
+}
+
+async function lineScope() {
+  const request = await headers();
+  await refuseRestricted(request);
+  const actor = await requirePerson(request);
+  const business = businessPool(),
+    companyId = instanceCompanyId();
+  if (!business || !companyId) redirect(INBOX_PATH);
+  return { business, companyId, actor };
+}
+export async function saveWebLineAction(form: FormData) {
+  const scope = await lineScope();
+  const value = (key: string) => field(form, key);
+  const apiKey = value("apiKey"),
+    secret = value("secret");
+  try {
+    if (
+      !(await saveWebLine(
+        scope,
+        {
+          session: value("session"),
+          phone: value("phone"),
+          site: value("site"),
+          label: value("label"),
+          operators: form.getAll("operator").map(String),
+          delegated: form.has("delegated"),
+          purpose: value("purpose"),
+          minute: Number(value("minute")),
+          daily: value("daily") ? Number(value("daily")) : null,
+          ack: form.has("ack"),
+          risk: form.has("risk"),
+        },
+        apiKey || secret ? { apiKey, secret } : undefined,
+      ))
+    )
+      throw Error();
+  } catch {
+    redirect(INBOX_PATH + "?notice=error");
+  }
+  redirect(INBOX_PATH);
+}
+export async function controlWebLineAction(
+  session: string,
+  action: "status" | "start" | "logout" | "qr",
+) {
+  const scope = await lineScope();
+  try {
+    return await controlWebLine(scope, session, action);
+  } catch {
+    return { status: "failed" };
+  }
 }

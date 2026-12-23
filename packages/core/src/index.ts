@@ -1071,6 +1071,14 @@ export {
 export { MONEY_CAP, RATE_CAP, rateBpsAt, taxLine } from "./tax.ts";
 export { officialTaxProviders } from "./tax-content.ts";
 export {
+  controlWebLine,
+  saveWebLine,
+  type WebLine,
+  webLines,
+  webLineWebhook,
+  webReviews,
+} from "./web-lines.ts";
+export {
   listApproved,
   type WhatsAppSettings,
   type WhatsAppTemplate,
