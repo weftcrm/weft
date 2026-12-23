@@ -4,7 +4,7 @@ import { type VaultScope, vaultKeys } from "../connectors/vault.ts";
 import { asViewer } from "../contacts.ts";
 import { open, seal } from "../two-factor.ts";
 import { type DirectId, directProviders, generate, modelsFor } from "./direct-http.ts";
-import { type HealthInput, healthPrompt } from "./health.ts";
+import { type HealthInput, healthConsent, healthPrompt } from "./health.ts";
 import { type AiQuestion, askQuestion, type QuestionAdapter, questionPrompt } from "./question.ts";
 import { routeAi } from "./router.ts";
 
@@ -280,6 +280,46 @@ async function run(
 /** One question adapter bound to one request ID. A repeated ID is refused by the claim. */
 export function directAdapter(s: VaultScope, call: Call): QuestionAdapter {
   return (q) => run(s, call, q, q.signal);
+}
+
+/** The providers a health request may use, as in healthDirect. */
+export const healthProvider = (id: string): id is "openai" | "mistral" =>
+  id === "openai" || id === "mistral";
+
+/** Same question path, classified as possible health data about one contact.
+ * Needs an EU key with health on and that contact's two consents. */
+export function directHealthQuestionAdapter(
+  s: VaultScope,
+  call: Call,
+  subject: string,
+): QuestionAdapter {
+  return async (q) => {
+    const deadline = AbortSignal.any([q.signal, AbortSignal.timeout(300000)]);
+    const v = await credential(s, call.revision, "claim", call.requestId);
+    let usage: Usage | null = null;
+    try {
+      if (!v.health || !healthProvider(v.id)) throw Error("ai_policy");
+      const provider = v.id;
+      const consented = () => healthConsent(s, provider, subject);
+      if (!(await consented())) throw Error("ai_policy");
+      const current = async () => !!(await db(s, "use", call.revision));
+      const prompt = questionPrompt(q);
+      // Asked again right before the HTTP call, and before the answer is kept.
+      const authorize = async () =>
+        (await consented()) &&
+        (await q.authorize()) === true &&
+        questionPrompt(q) === prompt &&
+        (await current());
+      const { text } = await dispatch(v, prompt, deadline, true, authorize, (u) => {
+        usage = u;
+      });
+      deadline.throwIfAborted();
+      if (!(await authorize())) throw Error("ai_policy");
+      return text;
+    } finally {
+      await settle(s, call.revision, call.requestId, v.receipt, usage);
+    }
+  };
 }
 export function questionDirect(s: VaultScope, call: Call, question: AiQuestion) {
   return askQuestion(directAdapter(s, call), question);

@@ -429,6 +429,13 @@ Each fresh runner measures two isolated installations. The base is the merge bas
 - The [sealed owner scenario](../apps/web/test/browser/owner.browser.test.ts) declares with a roster, imports with `{ purpose, historyPlugin }`, downloads **Scarica originale · original.pdf**, then expects 404 after a later No.
 - Include `0114_internal_history.sql` in the [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [migration](../packages/core/test/db/migrations.db.test.ts), [plugin](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures. [Relations](../packages/core/test/db/relations.db.test.ts) checks the `consent_live` grant and the new `consent_declare` signature.
 
+## Quote cover letter and supplier link (0123_quote_letters)
+
+- On PostgreSQL 18 and 19, [database tests](../packages/core/test/db/letter.db.test.ts) send through a mailbox thread made with `simulateMail` on a `.test` address, so a test transport decides the outcome. They close each layer of a live link on its own with `session_replication_role = replica`, so a second guard cannot hide a removed one.
+- The same suite installs a consent card to prove that a letter draft reaches the provider only with both consents, counting the HTTP calls, and spies on `sendConversationReply` to change the quote, the recipient or the attempt between the start of a send and the recording of the reply.
+- [Unit tests](../packages/core/test/letter.test.ts) cover the closed field list, and [the expiry test](../apps/web/test/share-expiry.test.ts) the language and zone of the public page.
+- Include `0123_quote_letters.sql` in the same five lists as the other migrations of the runner fingerprint.
+
 ## Record assistant (0113_record_assistant)
 
 - [Unit tests](../packages/core/test/record-assistant.test.ts) keep a requested call separate from a suggestion, quote hostile context without identifiers or unselected text, route one text question through metered and personal adapters without fallback, abandon a late provider without retry, strip controls from the provider reply, and reject unknown context types before dispatch.

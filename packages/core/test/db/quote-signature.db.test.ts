@@ -1146,6 +1146,23 @@ describe("the signature chain", () => {
     }
   });
 
+  it("refuses under a signing proof the cover letter, the supplier link and the file functions", async () => {
+    const quote = await chairs();
+    const { token } = await start(quote);
+    for (const sql of [
+      "select weft.quote_letter_for($1)",
+      "select weft.quote_share_source($1)",
+      "select weft.asset_link($1, sha256('x'), 60)",
+      "select weft.asset_authorized($1, sha256('x'))",
+      "select * from weft.asset_chunk($1, sha256('x'), null)",
+    ]) {
+      await expect(
+        underSigning(token, (client) => client.query(sql, [quote])),
+        sql,
+      ).rejects.toThrow("a signing proof runs only the signature");
+    }
+  });
+
   it("leaves no step open after the admission of the signature, for the next statement", async () => {
     const quote = await chairs();
     const { token } = await start(quote);
@@ -1322,6 +1339,15 @@ describe("the signature chain", () => {
          'fixture', now() + interval '1 hour')`,
       [company, pending, giulia.id, other],
     );
+    // The same action as the signature, on a quote that is not the request's.
+    const elsewhere = randomUUID();
+    await asCompany(
+      `insert into weft.action_attempts(company_id, id, actor_kind, actor_name, via, action_id,
+         action_version, target_kind, target_id, state, lease_owner, lease_expires_at)
+       values ($1, $2, 'user', $3, 'web', 'core.quote.signed', 1, 'quote', $4, 'pending',
+         'fixture', now() + interval '1 hour')`,
+      [company, elsewhere, giulia.id, other],
+    );
     const opened = [randomUUID(), randomUUID(), randomUUID()];
     const tries: [string, unknown[]][] = [
       [
@@ -1338,6 +1364,8 @@ describe("the signature chain", () => {
       ],
       ["select weft.touch_person_attempt($1, 60)", [pending]],
       ["select weft.finish_person_call($1, '{}'::jsonb)", [pending]],
+      ["select weft.touch_person_attempt($1, 60)", [elsewhere]],
+      ["select weft.finish_person_call($1, '{}'::jsonb)", [elsewhere]],
     ];
     await underSigning(token, async (client) => {
       for (const [sql, values] of tries) {
