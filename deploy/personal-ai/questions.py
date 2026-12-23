@@ -18,6 +18,13 @@ CANDIDATES = {
                "antigravity-pa.googleapis.com"},
 }
 TRIALS = {"OpenAI", "Grok"}
+# A question that needs one of these hosts cannot finish: they renew the sign-in.
+# The programs also try hosts for usage events and go on without them.
+RENEWAL = {"OpenAI": {"auth.openai.com"}, "Grok": {"auth.x.ai"}, "Gemini": {"oauth2.googleapis.com"}}
+# Fixed texts of the pinned programs on stderr. They only select a reason.
+TURNS = re.compile(rb"(?m)^Error: max turns reached\b")
+USAGE = re.compile(rb"(?m)^E(?:RROR|rror): .*(?:\b(?:hit|reached) your\b.{0,40}\blimit\b|\bstatus: 429\b)"
+                   rb"|^  \"http_status\": (?:402|429)\r?$")
 # Where a program records each question. Grok 1.0.116 always writes the question
 # and the whole answer there and has no option to stop it.
 SESSIONS = {"Grok": ".grok/sessions/"}

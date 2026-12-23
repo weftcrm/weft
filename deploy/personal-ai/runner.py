@@ -11,8 +11,8 @@ import sys
 from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
 
-from questions import CANDIDATES, TRIALS, destinations, filtered, profile, receipt, word
-from protocol import ASK_SECONDS, DESTINATIONS, FRAME, LIMITS, PROGRAMS, PROMPT, bridge, challenge, valid
+from questions import CANDIDATES, RENEWAL, TRIALS, TURNS, USAGE, destinations, filtered, profile, receipt, word
+from protocol import ASK_SECONDS, FRAME, LIMITS, PROGRAMS, PROMPT, bridge, challenge, valid
 from store import HOME, TEMP, WORK, Store, clear, prepare
 
 AVAILABLE = {"state": "available"}
@@ -22,6 +22,7 @@ PENDING = {"state": "pending"}
 # A stored profile that no longer signs in. Settings offers to connect again.
 EXPIRED = {"state": "available", "expired": True}
 BUS = Path("/bus")
+EVENTS = Path("/sys/fs/cgroup/pids.events")
 PIPE = asyncio.subprocess.PIPE
 
 
@@ -33,6 +34,14 @@ def signed_in(provider, rc, output):
         # "models" exits zero. Accept only the explicit account message.
         return bool(re.search(rb"(?m)^You are logged in with [^\r\n]+\.\s*$", output))
     return PROGRAMS[provider]["statusVerified"]
+
+
+def denied_threads():
+    # How often the kernel refused a thread of this container (cgroup v2).
+    with suppress(OSError):
+        if found := re.search(r"(?m)^max (\d+)$", EVENTS.read_text()):
+            return int(found[1])
+    return 0
 
 
 async def stop_tree(process):
@@ -69,22 +78,29 @@ class Job:
         self.hosts = None
         self.observed = set()
         self.refused = set()
+        # Connections closed without a host name to report.
+        self.unnamed = 0
+        self.denied = denied_threads()
+        self.errors = b""
 
     async def proxy(self, reader, writer):
         task = asyncio.current_task()
         if len(self.connections) >= 16:
+            self.unnamed += 1
             writer.close()
             return
         self.connections.add(task)
         try:
             header = b""
             if self.hosts is not None:
+                self.unnamed += 1
                 header = await reader.readuntil(b"\r\n\r\n")
                 # A host name has at most 253 characters. Longer is refused unrecorded.
                 match = re.fullmatch(rb"CONNECT ([a-z0-9.-]{1,253}):443 HTTP/1\.[01]",
                                      header.split(b"\r\n", 1)[0])
                 if not match:
                     return
+                self.unnamed -= 1
                 if (host := match[1].decode()) not in self.hosts:
                     # Names only, for the operator of a local trial.
                     if len(self.refused) < 16:
@@ -147,7 +163,9 @@ class Job:
         env = dict(HOME=str(HOME), TMPDIR=str(TEMP), PATH="/programs", LANG="C.UTF-8",
                    NO_COLOR="1", TERM="dumb", HTTPS_PROXY=proxy, https_proxy=proxy,
                    HTTP_PROXY=proxy, http_proxy=proxy, DISABLE_AUTOUPDATER="1",
-                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1",
+                   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC="1", GROK_TELEMETRY_ENABLED="0",
+                   # Codex starts one worker for each processor of the host.
+                   TOKIO_WORKER_THREADS="2",
                    CLAUDE_CODE_DISABLE_AUTO_MEMORY="1")
         if self.cancelled:
             raise asyncio.CancelledError
@@ -172,7 +190,10 @@ class Job:
                 rc = await process.wait()
                 if rc == 125:
                     raise RuntimeError("sandbox unavailable")
-                return rc, stdout.result() if action == "ask" else stdout.result() + stderr.result()
+                if action != "ask":
+                    return rc, stdout.result() + stderr.result()
+                self.errors = stderr.result()
+                return rc, stdout.result()
             finally:
                 self.process = None
                 await stop_tree(process)
@@ -239,16 +260,30 @@ class Job:
 
     def failed(self, reason):
         # Only a local trial gets a reason, from a closed list. Never the answer.
-        return dict(reason=reason, hosts=sorted(self.observed), refused=sorted(self.refused))
+        return dict(reason=reason, hosts=sorted(self.observed), refused=sorted(self.refused),
+                    unnamed=self.unnamed)
+
+    def stopped(self, reason="provider"):
+        # The most specific reason for a program that ended without an answer.
+        if denied_threads() > self.denied:
+            return self.failed("threads")
+        if self.remaining < 0:
+            return self.failed("output")
+        if self.refused & RENEWAL.get(self.provider, set()):
+            return self.failed("host")
+        if TURNS.search(self.errors):
+            return self.failed("turns")
+        if USAGE.search(self.errors):
+            return self.failed("usage")
+        if reason == "provider" and not self.observed:
+            return self.failed("start")
+        return self.failed(reason)
 
     async def verdict(self, rc, output, before):
         if self.cancelled or self.path.with_suffix(".removed").exists():
             return self.failed("signin")
         if rc:
-            # A refused provider host, such as a sign-in host for a token
-            # refresh, explains the failure. Other refused names do not.
-            needed = self.refused & DESTINATIONS[self.provider]
-            return self.failed("host" if needed else "provider")
+            return self.stopped()
         try:
             answer = await asyncio.to_thread(
                 filtered, self.provider, output, self.request["maxOutputBytes"], before,
@@ -266,7 +301,7 @@ class Job:
             return self.failed("nohost")
         if self.provider not in TRIALS:
             return dict(matched=True)
-        return dict(hosts=sorted(self.observed), refused=sorted(self.refused),
+        return dict(hosts=sorted(self.observed), refused=sorted(self.refused), unnamed=self.unnamed,
                     receipt=receipt(self.provider, self.observed))
 
     async def execute(self):
@@ -303,7 +338,7 @@ class Job:
                 result = await self.execute()
         except TimeoutError:
             if self.request.get("trial"):
-                result = self.failed("time")
+                result = self.stopped("time")
             elif self.submitted:
                 result = {"state": "uncertain"}
         except asyncio.CancelledError:
@@ -311,7 +346,7 @@ class Job:
                 result = {"state": "uncertain"}
         except Exception:
             if self.request.get("trial"):
-                result = self.failed("provider")
+                result = self.stopped()
         finally:
             if self.submitted and result == UNAVAILABLE:
                 result = {"state": "unanswered"}

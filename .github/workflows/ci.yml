@@ -59,6 +59,8 @@ jobs:
           # The pinned real programs, a fake loopback provider and the question arguments.
           for provider in OpenAI Grok; do
             docker compose run --rm --no-deps "${provider,,}" offline.py tools "$provider" || failed=1
+            # The same question through the supervisor, its sandbox and its limits, with an invented sign-in.
+            docker compose run --rm --no-deps "${provider,,}" offline.py signin "$provider" || failed=1
           done
           exit "$failed"
       - name: Remove disposable service, volumes and keys

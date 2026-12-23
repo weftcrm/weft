@@ -53,6 +53,9 @@ export const personalPrograms = {
       "--ignore-user-config",
       "-c",
       'web_search="disabled"',
+      // Usage events only. They go to ab.chatgpt.com, which questions refuse.
+      "-c",
+      "analytics.enabled=false",
       // 0.179.0 still offers these tools with web search off. ChatGPT apps and
       // plugins load remote connectors from chatgpt.com. Unknown names fail.
       "--no-subagents",
@@ -107,12 +110,14 @@ export const personalPrograms = {
       // 1.0.116 ignores an empty --tools list and still offers x_search and
       // image tools. Remove every built-in tool by name.
       "--disallowed-tools",
-      "run_terminal_command,read_file,search_replace,list_dir,grep,kill_command_or_subagent,todo_write,get_command_or_subagent_output,scheduler_create,scheduler_delete,scheduler_list,monitor,search_tool,use_tool,workflow,enter_plan_mode,exit_plan_mode,ask_user_question,send_feedback,image_gen,image_edit,image_to_video,reference_to_video,write,x_search",
+      "run_terminal_command,read_file,search_replace,list_dir,grep,kill_command_or_subagent,todo_write,get_command_or_subagent_output,scheduler_create,scheduler_delete,scheduler_list,monitor,search_tool,use_tool,workflow,enter_plan_mode,exit_plan_mode,ask_user_question,send_feedback,send_subagent_message,image_gen,image_edit,image_to_video,reference_to_video,write,x_search",
       "--disable-web-search",
       "--no-subagents",
       "--no-memory",
+      // No tool is offered, but the model can still try one. That costs a turn.
+      // With one turn the program ends without an answer.
       "--max-turns",
-      "1",
+      "3",
     ],
     toolsDisabled: false,
     prompt: "stdin",
