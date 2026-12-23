@@ -159,6 +159,7 @@ declare tenant uuid:=weft.require_company(); step jsonb:=e.step_snapshot->0; sit
  person uuid:=weft.conversation_contact(e.contact_id); live timestamptz; numbers text[]; phone text; lines integer;
  purpose text; first boolean;
 begin
+ perform weft.lock_team(tenant);
  if e.activity_id is not null then
  select a.scheduled_at into live from weft.activities a join weft.contacts k on k.company_id=a.company_id and k.id=weft.conversation_contact(a.contact_id)
  where a.company_id=tenant and a.id=e.activity_id and a.kind in ('meeting','call') and not a.completed
@@ -257,6 +258,7 @@ create function weft.web_reminder_step(p_id uuid,p_now timestamptz) returns json
 declare tenant uuid:=weft.require_company(); e weft.conversation_sequence_enrollments; m weft.conversation_messages;
  target jsonb; due timestamptz; person uuid; step jsonb; key text;
 begin
+ perform weft.lock_team(tenant);
  select * into strict e from weft.conversation_sequence_enrollments where company_id=tenant and id=p_id;
  person:=weft.conversation_contact(e.contact_id);
  if exists(select from weft.contacts where company_id=tenant and id=person and erased_at is not null) then return null; end if;
@@ -403,6 +405,7 @@ language plpgsql security definer set search_path='' as $$
 declare tenant uuid:=weft.require_company(); person uuid; site uuid; anchor timestamptz; seq weft.conversation_sequences;
  c weft.contacts; e weft.conversation_sequence_enrollments; fresh uuid;
 begin
+ perform weft.lock_team(tenant);
  if not weft.conversations_enabled() then return; end if;
  if p_activity is not null then
  select weft.conversation_contact(a.contact_id),a.scheduled_at into person,anchor from weft.activities a
