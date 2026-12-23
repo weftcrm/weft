@@ -47,7 +47,9 @@ alter table weft.conversation_sequence_enrollments
 alter table weft.conversation_messages add column web_enrollment uuid;
 -- The contact a reminder wrote to from the shared queue. contact_id stays null,
 -- so the conversation stays in the queue; web_reminder_owner says whose it is.
-alter table weft.conversation_threads add column web_contact uuid,
+-- web_since is the boundary: the creation of the first reminder sent there.
+-- What came before it stays what it was.
+alter table weft.conversation_threads add column web_contact uuid, add column web_since timestamptz,
  add foreign key(company_id,web_contact) references weft.contacts(company_id,id);
 create index web_reminder_threads on weft.conversation_threads(company_id,web_contact) where web_contact is not null;
 create index web_reminder_messages on weft.conversation_messages(company_id,web_enrollment) where web_enrollment is not null;
@@ -210,6 +212,48 @@ create function weft.web_reminder_owner(t weft.conversation_threads) returns uui
  select coalesce(weft.web_thread_contact(t),weft.conversation_contact(t.web_contact))
 $$;
 revoke all on function weft.web_reminder_owner(weft.conversation_threads) from public;
+
+-- A message of a shared reminder conversation from before its boundary: the
+-- number alone never makes it the person's. An arrival sent before the
+-- second of the boundary (a gateway time is in seconds) stays before it, also
+-- when it was delivered later.
+create function weft.web_prior(message uuid) returns boolean language sql stable set search_path='' as $$
+ select exists(select from weft.conversation_messages m join weft.conversation_threads t on (t.company_id,t.id)=(m.company_id,m.thread_id)
+ where m.company_id=weft.require_company() and m.id=message and t.contact_id is null and t.web_contact is not null
+ and m.web_enrollment is null and (t.web_since is null or m.created_at<t.web_since
+ or m.sent_at<date_trunc('second',t.web_since)))
+$$;
+revoke all on function weft.web_prior(uuid) from public;
+
+-- The person a message of a shared reminder conversation belongs to, from its
+-- boundary on; null for any other message.
+create function weft.web_message_contact(message uuid) returns uuid language sql stable set search_path='' as $$
+ select weft.web_reminder_owner(t) from weft.conversation_messages m join weft.conversation_threads t on (t.company_id,t.id)=(m.company_id,m.thread_id)
+ where m.company_id=weft.require_company() and m.id=message and t.contact_id is null and t.web_contact is not null
+ and not weft.web_prior(message)
+$$;
+revoke all on function weft.web_message_contact(uuid) from public;
+
+-- Who may see a reminder's person: their site, name and phone.
+create function weft.web_contact_visible(viewer uuid,person uuid) returns boolean language sql stable set search_path='' as $$
+ select exists(select from weft.contacts c where c.company_id=weft.require_company() and c.id=person
+ and c.site_id=any(weft.person_sites(viewer))
+ and array['name','phone']<@weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee))
+$$;
+revoke all on function weft.web_contact_visible(uuid,uuid) from public;
+
+-- A conversation linked or reviewed by hand follows the rules of 0118 as a
+-- whole: the boundary ends.
+create function weft.web_boundary_end() returns trigger language plpgsql set search_path='' as $$
+begin
+ if (new.contact_id is not null and old.contact_id is null) or (new.web_reviewed and not old.web_reviewed) then
+ new.web_contact:=null; new.web_since:=null;
+ end if;
+ return new;
+end $$;
+revoke all on function weft.web_boundary_end() from public;
+create trigger web_boundary_end before update of contact_id,web_reviewed on weft.conversation_threads
+ for each row execute function weft.web_boundary_end();
 
 -- Every number a contact has had, kept when the number changes, so a STOP of
 -- an old number still holds. A merge moves no row: the merge tree finds the
@@ -497,6 +541,8 @@ begin
  if m.delivery_status<>'uncertain' or m.external_id is not null then return null; end if;
  if args->>'status'='sent' then
  update weft.conversation_messages set delivery_status='sent',external_id=args->>'id' where company_id=tenant and id=ref;
+ update weft.conversation_threads set web_since=m.created_at where company_id=tenant and id=m.thread_id
+ and contact_id is null and web_contact is not null and web_since is null;
  perform weft.wa_reconcile(l.channel_id,args->>'id');
  update weft.conversation_sequence_enrollments set state='completed',next_due_at=null,last_sent_at=clock_timestamp(),web_reason=null,
  revision=gen_random_uuid(),updated_at=clock_timestamp() where company_id=tenant and id=e.id;
@@ -890,15 +936,22 @@ begin
  ' if thread_row.contact_id is not null then return coalesce(holder=viewer,false); end if;',
  $s$ if holder is null and thread_row.contact_id is not null and exists(select from weft.conversation_messages m
  where m.company_id=thread_row.company_id and m.thread_id=thread_row.id and m.web_enrollment is not null) then
- return weft.conversation_manager(viewer) and weft.mail_operator(viewer,q.site_id) and exists(
- select from weft.contacts c where c.company_id=thread_row.company_id and c.id=weft.web_reminder_owner(thread_row)
- and c.site_id=any(weft.person_sites(viewer))
- and array['name','phone']<@weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee));
+ return ((weft.conversation_manager(viewer) and weft.queue_operator(viewer,q)) or weft.conversation_owner(viewer))
+ and weft.web_contact_visible(viewer,weft.web_reminder_owner(thread_row));
  end if;
  if thread_row.contact_id is not null then return coalesce(holder=viewer,false); end if;
- if thread_row.web_contact is not null and not exists(select from weft.contacts c
- where c.company_id=thread_row.company_id and c.id=weft.web_reminder_owner(thread_row) and c.site_id=any(weft.person_sites(viewer))
- and array['name','phone']<@weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee)) then return false; end if;$s$),
+ if thread_row.web_contact is not null and not weft.web_contact_visible(viewer,weft.web_reminder_owner(thread_row))
+ and not exists(select from weft.conversation_messages m where m.company_id=thread_row.company_id
+ and m.thread_id=thread_row.id and weft.web_prior(m.id)) then return false; end if;$s$),
+ -- From its boundary on, a shared reminder conversation shows its messages only
+ -- to those who may see its person; the earlier part keeps its readers.
+ ('conversation_message_visible(uuid,uuid,uuid)','select contact is null or exists(',
+ 'select (contact is null and (weft.web_message_contact(message) is null or weft.web_contact_visible(viewer,weft.web_message_contact(message)))) or exists('),
+ -- An arrival joins a shared reminder conversation only from the number of
+ -- that one person: a number now shared or now someone else's opens its own.
+ ('wa_deliver(weft.wa_events)','and t.contact_id is not distinct from cid and (person is null or weft.queue_holder(t,q)=person)',
+ $s$and t.contact_id is not distinct from cid and (person is null or weft.queue_holder(t,q)=person)
+ and (t.web_contact is null or weft.web_reminder_owner(t)=(case when matches=1 then (select c.id from weft.queue_matches(phone) c) end))$s$),
  -- A reply to a reminder goes to the conversation the reminder wrote in and
  -- follows its rules: one open conversation for the line and the number.
  ('wa_deliver(weft.wa_events)',$s$ if tid is null then
@@ -917,6 +970,22 @@ $s$),
  ('web_covers(uuid[])','and d.contact_id=any(subjects))',
  $s$and d.contact_id=any(subjects)) || array(select t.id from weft.conversation_threads t where t.company_id=weft.require_company()
  and t.contact_id is null and (t.web_contact=any(subjects) or weft.web_reminder_owner(t)=any(subjects)))$s$),
+ -- Export, erasure and purpose erasure leave the part before the boundary.
+ ('web_cover_assets(uuid[],uuid)','and not weft.rights_shared(subject,''conversation_message'',m.id)',
+ 'and not weft.rights_shared(subject,''conversation_message'',m.id) and not weft.web_prior(m.id)'),
+ ('person_request(uuid,text)',$s$ and weft.rights_shared(p_subject,'conversation_message',m.id));$s$,
+ $s$ and (weft.rights_shared(p_subject,'conversation_message',m.id) or weft.web_prior(m.id)));$s$),
+ ('person_request(uuid,text)',$s$not weft.rights_shared(coalesce(t.contact_id,p_subject),'conversation_message',m.id)$s$,
+ $s$not weft.rights_shared(coalesce(t.contact_id,p_subject),'conversation_message',m.id) and not weft.web_prior(m.id)$s$),
+ -- An erasure that left an earlier part says that a review is needed.
+ ('person_request(uuid,text)','    perform weft.rights_append(1,p_subject);',
+ $s$    review:=exists(select from weft.conversation_messages m where m.company_id=tenant
+      and m.thread_id=any(weft.web_covers(array[p_subject])) and weft.web_prior(m.id));
+    perform weft.rights_append(1,p_subject);$s$),
+ ('person_request(uuid,text)',$s$return jsonb_build_object('review',false,'calendarCopies',copies);$s$,
+ $s$return jsonb_build_object('review',review,'calendarCopies',copies);$s$),
+ ('erase_subject_before_purpose(uuid)',$s$not weft.rights_shared(p_subject,'conversation_message',id)))$s$,
+ $s$not weft.rights_shared(p_subject,'conversation_message',id) and not weft.web_prior(id)))$s$),
  -- Reminder messages never go through the reply paths.
  ('web_send(text,uuid,jsonb)','and author_id=viewer and direction=''outbound'' for update;',
  'and author_id=viewer and direction=''outbound'' and web_enrollment is null for update;'),
@@ -939,15 +1008,18 @@ $s$),
  -- A shared conversation that also holds another person's messages keeps
  -- them, loses its link to the erased person and goes to review.
  ('erase_subject_before_purpose(uuid)',$s$external_thread_id=null,state='closed',awaiting_reply=false where company_id=tenant and (contact_id=erase_subject_before_purpose.p_subject or id=any(covers));$s$,
- $s$external_thread_id=null,state='closed',awaiting_reply=false,web_contact=null where company_id=tenant and (contact_id=erase_subject_before_purpose.p_subject
+ $s$external_thread_id=null,state='closed',awaiting_reply=false,web_contact=null,web_since=null where company_id=tenant and (contact_id=erase_subject_before_purpose.p_subject
  or (id=any(covers) and not (web_contact is not null and exists(select from weft.conversation_messages m where m.company_id=tenant
- and m.thread_id=conversation_threads.id and weft.rights_shared(erase_subject_before_purpose.p_subject,'conversation_message',m.id)))));
-  update weft.conversation_threads set web_contact=null,web_conflict=true where company_id=tenant and id=any(covers) and web_contact is not null;$s$),
+ and m.thread_id=conversation_threads.id and (weft.rights_shared(erase_subject_before_purpose.p_subject,'conversation_message',m.id)
+ or weft.web_prior(m.id))))));
+  update weft.conversation_threads set web_contact=null,web_since=null,web_conflict=true where company_id=tenant and id=any(covers) and web_contact is not null;$s$),
  -- A purpose erasure of the person stops new messages in the shared
  -- conversations of their reminders, and takes the arrivals still waiting there.
  ('purpose_conversation_stop()','select t.contact_id, q.purpose into person, queue_purpose',
  'select coalesce(t.contact_id,t.web_contact), q.purpose into person, queue_purpose'),
- ('purpose_collect(uuid)','and t.contact_id=any(tree)','and (t.contact_id=any(tree) or (t.contact_id is null and t.web_contact=any(tree)))')
+ ('purpose_collect(uuid)','and t.contact_id=any(tree)','and (t.contact_id=any(tree) or (t.contact_id is null and t.web_contact=any(tree) and ev.created_at>=t.web_since))'),
+ ('purpose_collect(uuid)','and (t.contact_id=any(tree) or t.id=any(weft.web_covers(tree)))',
+ 'and (t.contact_id=any(tree) or (t.id=any(weft.web_covers(tree)) and not weft.web_prior(m.id)))')
  ) changes(signature,needle,replacement) loop
  src:=pg_get_functiondef(('weft.'||r.signature)::regprocedure);
  if strpos(src,r.needle)=0 then raise exception 'Missing boundary in %',r.signature; end if;
