@@ -153,7 +153,7 @@ func main() {
 				host = "api.x.ai"
 			}
 			must(connect(host))
-			fmt.Println(strings.Split(strings.Split(string(data), "reply exactly ")[1], ".")[0])
+			fmt.Println(strings.Fields(strings.Split(string(data), "reply exactly ")[1])[0])
 			return
 		}
 		var input struct {
@@ -166,6 +166,16 @@ func main() {
 		must(!strings.Contains(strings.Join(os.Args, " "), "synthetic"))
 		must(!strings.Contains(strings.Join(os.Environ(), " "), "synthetic"))
 		provider := strings.TrimPrefix(os.Args[0], "/programs/")
+		// A "trial-" case runs like the plain case, with the trial host set.
+		kind := strings.TrimPrefix(strings.Split(input.Question, "|")[1], "trial-")
+		// Trial reasons that must not depend on the hostile probes below.
+		switch kind {
+		case "bare-exit":
+			os.Exit(1)
+		case "nohost":
+			fmt.Println("private reply")
+			return
+		}
 		if provider == "claude" {
 			must(strings.Join(os.Args[1:], " ") == "-p --tools  --disallowedTools mcp__* --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json")
 		}
@@ -181,7 +191,7 @@ func main() {
 		must(os.WriteFile(os.Getenv("HOME")+"/AGENTS.md", data, 0600) == nil)
 		must(os.WriteFile(path, []byte("new-private-profile                !aaaaaaaaaaaaaaaa"), 0600) == nil)
 		answer := "private reply"
-		switch strings.Split(input.Question, "|")[1] {
+		switch kind {
 		case "slow":
 			ignoreTermination()
 			detach("resistant")
@@ -208,6 +218,10 @@ func main() {
 			time.Sleep(4 * time.Second)
 		case "exit":
 			os.Exit(1)
+		case "fail":
+			answer = "FAIL"
+		case "quoted":
+			answer = "`private reply`."
 		case "error":
 			fmt.Println(`{"is_error":true,"result":"untrusted"}`)
 			return

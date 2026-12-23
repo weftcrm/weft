@@ -11,8 +11,8 @@ import sys
 from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
 
-from questions import CANDIDATES, TRIALS, destinations, filtered, profile, receipt
-from protocol import ASK_SECONDS, FRAME, LIMITS, PROGRAMS, PROMPT, bridge, challenge, valid
+from questions import CANDIDATES, TRIALS, destinations, filtered, profile, receipt, word
+from protocol import ASK_SECONDS, DESTINATIONS, FRAME, LIMITS, PROGRAMS, PROMPT, bridge, challenge, valid
 from store import HOME, TEMP, WORK, Store, clear, prepare
 
 AVAILABLE = {"state": "available"}
@@ -66,6 +66,7 @@ class Job:
         self.redemption = None
         self.hosts = None
         self.observed = set()
+        self.refused = set()
 
     async def proxy(self, reader, writer):
         task = asyncio.current_task()
@@ -77,9 +78,15 @@ class Job:
             header = b""
             if self.hosts is not None:
                 header = await reader.readuntil(b"\r\n\r\n")
-                match = re.fullmatch(rb"CONNECT ([a-z0-9.-]+):443 HTTP/1\.[01]",
+                # A host name has at most 253 characters. Longer is refused unrecorded.
+                match = re.fullmatch(rb"CONNECT ([a-z0-9.-]{1,253}):443 HTTP/1\.[01]",
                                      header.split(b"\r\n", 1)[0])
-                if not match or (host := match[1].decode()) not in self.hosts:
+                if not match:
+                    return
+                if (host := match[1].decode()) not in self.hosts:
+                    # Names only, for the operator of a local trial.
+                    if len(self.refused) < 16:
+                        self.refused.add(host)
                     return
                 self.observed.add(host)
             remote = await asyncio.open_unix_connection("/bus/" + self.provider + ".proxy")
@@ -228,31 +235,60 @@ class Job:
         self.store.save(self.path, generation, preserve_activity=op == "status")
         return result
 
+    def failed(self, reason):
+        # Only a local trial gets a reason, from a closed list. Never the answer.
+        return dict(reason=reason, hosts=sorted(self.observed), refused=sorted(self.refused))
+
+    async def verdict(self, rc, output, before):
+        if self.cancelled or self.path.with_suffix(".removed").exists():
+            return self.failed("signin")
+        if rc:
+            # A refused provider host, such as a sign-in host for a token
+            # refresh, explains the failure. Other refused names do not.
+            needed = self.refused & DESTINATIONS[self.provider]
+            return self.failed("host" if needed else "provider")
+        try:
+            answer = await asyncio.to_thread(
+                filtered, self.provider, output, self.request["maxOutputBytes"], before,
+                self.request["prompt"])
+        except ValueError as error:
+            return self.failed({"private answer": "held", "unsafe answer": "held",
+                                "profile too large": "held",
+                                "provider error": "provider"}.get(str(error), "answer"))
+        reply = word(answer)
+        if reply == "FAIL":
+            return self.failed("tool")
+        if reply != self.request["trial"]:
+            return self.failed("answer")
+        if not self.observed:
+            return self.failed("nohost")
+        if self.provider not in TRIALS:
+            return dict(matched=True)
+        return dict(hosts=sorted(self.observed), refused=sorted(self.refused),
+                    receipt=receipt(self.provider, self.observed))
+
     async def execute(self):
         async with self.profile_access():
             if self.request["operation"] != "disconnect" and self.path.with_suffix(".removed").exists():
                 return UNAVAILABLE
             result = await self.refresh()
-        if self.request["operation"] != "ask" or result["state"] != "connected":
-            return result
         trial = self.request.get("trial")
+        if self.request["operation"] != "ask" or result["state"] != "connected":
+            return self.failed("signin") if trial else result
         self.hosts = CANDIDATES[self.provider] if trial else destinations(self.provider)
         if not self.hosts or self.path.with_suffix(".removed").exists():
-            return UNAVAILABLE
+            return self.failed("signin") if trial else UNAVAILABLE
         # The profile comparison is CPU-bound. Run it off the event loop, so a
         # disconnect or a deadline still reaches this supervisor while it runs.
         before = await asyncio.to_thread(lambda: list(profile()))
         rc, output = await self.invoke("ask")
+        if trial:
+            return await self.verdict(rc, output, before)
         if rc or self.cancelled or self.path.with_suffix(".removed").exists():
             return UNAVAILABLE
         answer = await asyncio.to_thread(
-            filtered, self.provider, output, self.request["maxOutputBytes"], before)
-        if trial:
-            if answer != trial or not self.observed:
-                return UNAVAILABLE
-            if self.provider not in TRIALS:
-                return dict(matched=True)
-            return dict(hosts=sorted(self.observed), receipt=receipt(self.provider, self.observed))
+            filtered, self.provider, output, self.request["maxOutputBytes"], before,
+            self.request["prompt"])
         if self.hosts != destinations(self.provider):
             return UNAVAILABLE
         os.utime(self.path)
@@ -263,11 +299,17 @@ class Job:
         try:
             async with asyncio.timeout(timeout):
                 result = await self.execute()
-        except (TimeoutError, asyncio.CancelledError):
+        except TimeoutError:
+            if self.request.get("trial"):
+                result = self.failed("time")
+            elif self.submitted:
+                result = {"state": "uncertain"}
+        except asyncio.CancelledError:
             if self.submitted:
                 result = {"state": "uncertain"}
         except Exception:
-            pass
+            if self.request.get("trial"):
+                result = self.failed("provider")
         finally:
             if self.submitted and result == UNAVAILABLE:
                 result = {"state": "unanswered"}
