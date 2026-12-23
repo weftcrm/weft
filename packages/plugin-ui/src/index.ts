@@ -21,6 +21,7 @@ export {
   type PluginActionRef,
   type TextField,
 } from "./blocks.ts";
+export * from "./flow.ts";
 export { type ParseResult, parseBlock } from "./parse.ts";
 export {
   CONTACT_SLOTS,

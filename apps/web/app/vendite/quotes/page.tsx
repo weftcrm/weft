@@ -1,17 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { listSalesRevisions, readPayments, readSalesRevision, salesPrintInput } from "@weft/core";
+import {
+  lineFlows,
+  listSalesRevisions,
+  readPayments,
+  readSalesRevision,
+  salesPrintInput,
+} from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
 import type { MessageKey } from "../../../i18n/translate";
 import { instanceCompanyId } from "../../../lib/company";
-import { businessPool } from "../../../lib/database";
+import { businessPool, pluginHostPool } from "../../../lib/database";
 import { formatMinor } from "../../../lib/money";
 import { Icon } from "../../../ui/icon";
 import { Input, Select } from "../../../ui/input";
 import { Room } from "../../../ui/room";
 import { Submit } from "../../../ui/submit";
 import { viewer } from "../../contacts/read";
+import { FlowDialog } from "../../plugins/flow-dialog";
 import { createQuoteAction } from "./actions";
 import { quotesWhenReady } from "./available";
 import { Payments } from "./payments";
@@ -129,6 +136,11 @@ export default async function QuotesPage({
     ready && selected ? await readSalesRevision(pool, companyId, person, selected.id) : null;
   const payments =
     ready && selected && revision ? await readPayments(pool, companyId, person, selected.id) : null;
+  const host = pluginHostPool();
+  const flows =
+    ready && host && revision?.kind === "quote"
+      ? await lineFlows(pool, host, companyId, person).catch(() => [])
+      : [];
   const preview = revision ? salesPrintInput(revision, locale) : null;
   const key: MessageKey | undefined = code ? `quotes.notice.${code}` : undefined;
   const bad =
@@ -220,6 +232,29 @@ export default async function QuotesPage({
               <ol>
                 {preview.lines.map((line, i) => (
                   <li key={revision?.document.lines[i]?.id}>
+                    {flows
+                      .filter((f) =>
+                        revision?.document.lines[i]?.extensions.some(
+                          (x) => x.schema === f.content.flow?.extension,
+                        ),
+                      )
+                      .map((f) => (
+                        <FlowDialog
+                          key={f.pluginId + f.lineKind}
+                          pluginId={f.pluginId}
+                          generation={f.generation}
+                          content={f.content}
+                          locale={locale}
+                          target={{
+                            slot: "sales.quote.line",
+                            historical: true,
+                            quote: selected.id,
+                            line: revision?.document.lines[i]?.id,
+                            revision: preview.revision,
+                            lineKind: f.lineKind,
+                          }}
+                        />
+                      ))}
                     {line.quantity} ×{" "}
                     <span style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
                       {line.text}

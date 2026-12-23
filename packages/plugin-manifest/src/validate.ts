@@ -287,10 +287,173 @@ function increasingBounds(selector: string): boolean {
   return from < to && first <= last;
 }
 
+function validFlow(view: ManifestView) {
+  const content = view.content;
+  const f = content?.flow;
+  if (!content || !f) return view.slot !== "sales.quote.line";
+  const menu = view.slot === "app.menu";
+  if (
+    menu
+      ? !!(f.resource || f.confirm || f.purpose || f.series || f.source)
+      : !(f.resource && f.confirm && f.series)
+  )
+    return false;
+  if (
+    (f.manual && !f.purpose) ||
+    f.blocks[0]?.component !== "step" ||
+    content.blocks.some(
+      (b) =>
+        (b.component !== "button" && b.component !== "model") ||
+        (b.component === "button" && b.action),
+    )
+  )
+    return false;
+  const seen = new Set<string>();
+  const keys: string[] = f.manual ? [f.manual] : [];
+  let tables = 0;
+  const sides = new Set<string>();
+  let preview = false;
+  let summary = false;
+  for (const b of f.blocks) {
+    const kind = b.component;
+    const field = ["text", "note", "choice", "number"].includes(kind);
+    const attrs = ["component", "label"];
+    if (field) {
+      if (!b.name || seen.has(b.name)) return false;
+      seen.add(b.name);
+      attrs.push("name", "required");
+    }
+    if (kind === "choice") {
+      if (!b.options) return false;
+      keys.push(...b.options);
+      attrs.push("options", "multiple");
+    }
+    if (kind === "text" || kind === "note") {
+      if (!b.maxLength || (kind === "text" && b.maxLength > 256) || (menu ? b.review : !b.review))
+        return false;
+      attrs.push("maxLength", "review");
+    }
+    if (kind === "number") {
+      if (
+        !b.unit ||
+        !b.step ||
+        b.min === undefined ||
+        b.max === undefined ||
+        b.min >= b.max ||
+        (b.max - b.min) / b.step > 1e10
+      )
+        return false;
+      keys.push(b.unit);
+      attrs.push("unit", "min", "max", "step");
+    }
+    if (kind === "table") {
+      if (!b.columns || ++tables > 1 || (f.binding && b.columns.length !== 2)) return false;
+      keys.push(...b.columns);
+      attrs.push("columns");
+    }
+    if (
+      kind === "model" &&
+      (view.slot !== "contact.detail.tab" ||
+        !content.blocks.some((m) => m.component === "model" && m.label === b.label))
+    )
+      return false;
+    if (kind === "side") {
+      if (
+        !b.side ||
+        sides.has(b.side) ||
+        (sides.size && (sides.has("single") || b.side === "single"))
+      )
+        return false;
+      sides.add(b.side);
+      attrs.push("side");
+    }
+    if (kind === "preview") {
+      if (menu || preview) return false;
+      preview = true;
+    }
+    if (kind === "summary") {
+      if (summary) return false;
+      summary = true;
+    }
+    if (f.purpose && kind !== "step") attrs.push("protected");
+    if (Object.keys(b).some((k) => !attrs.includes(k))) return false;
+    keys.push(b.label);
+  }
+  return (
+    seen.size > 0 &&
+    (!f.binding || seen.size <= 32) &&
+    (summary || tables === 1) &&
+    (menu || preview) &&
+    keys.every(
+      (k) => Object.hasOwn(content.messages.en, k) && Object.hasOwn(content.messages.it, k),
+    )
+  );
+}
+function flowLinks(manifest: PluginManifest, view: ManifestView) {
+  const flow = view.content?.flow;
+  if (!flow) return true;
+  const action = (ref: string) =>
+    manifest.actions.find(
+      (a) => a.id + "@" + a.version === ref && !a.record && !a.mcp && !a.calls.length,
+    );
+  if (flow.extension && !flow.inspect) return false;
+  if (flow.inspect) {
+    const inspect = action(flow.inspect);
+    if (
+      view.slot !== "sales.quote.line" ||
+      flow.binding ||
+      inspect?.risk !== "read" ||
+      inspect.effects.some((x) => x !== "records.read")
+    )
+      return false;
+  }
+  const read = action(flow.calculate);
+  if (read?.risk !== "read" || read.effects.some((x) => x !== "records.read")) return false;
+  const { data } = manifest;
+  const grant = (resource: string, op: string) =>
+    data.grants.some(
+      (g) => g.resource === resource && g.op === op && "fields" in g && g.fields.includes("value"),
+    );
+  if (
+    flow.catalog &&
+    (data.companySchemas?.[flow.catalog]?.scope !== "company" || !grant(flow.catalog, "read"))
+  )
+    return false;
+  if (
+    flow.source &&
+    (!data.adds.companyRecordTypes?.includes(flow.source) ||
+      data.companySchemas?.[flow.source]?.scope === "company" ||
+      !grant(flow.source, "read") ||
+      !flow.purpose)
+  )
+    return false;
+  if (flow.purpose && !data.consentEvidence?.purposes.includes(flow.purpose)) return false;
+  if (flow.confirm) {
+    const write = action(flow.confirm);
+    if (
+      write?.risk !== "internal_write" ||
+      !write.effects.includes("records.write") ||
+      write.effects.some((x) => x !== "records.write" && x !== "records.read")
+    )
+      return false;
+    if (
+      !flow.resource ||
+      !data.adds.recordTypes.includes(flow.resource) ||
+      !grant(flow.resource, "create") ||
+      !grant(flow.resource, "read") ||
+      !data.adds.numberSeries?.includes(String(flow.series))
+    )
+      return false;
+  }
+  return true;
+}
+
 function checkViewContent(view: ManifestView, path: string): ManifestIssue | undefined {
   const content = view.content;
+  if (!validFlow(view)) return { code: "value", path: path + ".content.flow" };
   if (content === undefined) return undefined;
-  if (view.lineKind !== undefined) return { code: "value", path: `${path}.lineKind` };
+  if (view.lineKind !== undefined && view.slot !== "sales.quote.line")
+    return { code: "value", path: `${path}.lineKind` };
   const fieldNames = new Set<string>();
   for (const [index, block] of content.blocks.entries()) {
     const blockPath = `${path}.content.blocks[${index}]`;
@@ -384,6 +547,8 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   for (const [index, view] of manifest.ui.entries()) {
     const issue = checkViewContent(view, `manifest.ui[${index}]`);
     if (issue !== undefined) return issue;
+    if (!flowLinks(manifest, view))
+      return { code: "reference", path: "manifest.ui[" + index + "].content.flow" };
     if (view.lineKind && !lineKinds.has(view.lineKind)) {
       return { code: "reference", path: `manifest.ui[${index}].lineKind` };
     }

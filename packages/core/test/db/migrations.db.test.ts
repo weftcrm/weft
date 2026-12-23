@@ -121,6 +121,7 @@ const SHIPPED = [
   "0112_whatsapp",
   "0113_record_assistant",
   "0114_internal_history",
+  "0115_plugin_flows",
 ];
 
 const databases: TestDatabase[] = [];

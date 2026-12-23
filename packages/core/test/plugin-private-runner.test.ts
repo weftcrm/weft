@@ -36,11 +36,12 @@ vi.mock("../src/plugin-runner/supervisor.ts", () => ({
     async run(work: {
       digest: string;
       token: string;
+      result?: (value: unknown) => void;
       start: (emit: (input: unknown) => void, signal: AbortSignal) => Promise<void>;
     }) {
       runnerState.executed++;
       runnerState.lastDigest = work.digest;
-      await work.start(() => undefined, AbortSignal.timeout(5_000));
+      await work.start((input) => work.result?.(input), AbortSignal.timeout(5_000));
       return "complete";
     },
     async close() {
@@ -124,6 +125,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0112_whatsapp.sql",
     "packages/core/migrations/0113_record_assistant.sql",
     "packages/core/migrations/0114_internal_history.sql",
+    "packages/core/migrations/0115_plugin_flows.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -257,7 +259,10 @@ it("runs a verified private code plugin on target with empty artefacts and refus
           return { rows: [{ company: args?.[1] ?? "" }], command: "SELECT" };
         if (sql.includes("statement_timeout")) return { rows: [], command: "SET" };
         if (sql.includes("pg_locks")) return { rows: [{ n: 0 }], command: "SELECT" };
-        if (sql.includes("count(*)") && sql.includes("plugin_private_live")) {
+        if (
+          (sql.includes("count(*)") || sql.includes("select exists")) &&
+          sql.includes("plugin_private_live")
+        ) {
           return { rows: [{ result: true }], command: "SELECT" };
         }
         if (sql.includes("plugin_private_live")) {
@@ -283,6 +288,24 @@ it("runs a verified private code plugin on target with empty artefacts and refus
     expect(outcome).toBe("invalid");
     expect(runnerState.executed).toBe(1);
     expect(runnerState.lastDigest).toBe(codeDigest);
+    const result = vi.fn();
+    const context = { phase: "calculate", line: { id: randomUUID() } };
+    const values = { amount: 12.5 };
+    expect(
+      await targetRunner.runDeclaredAction(
+        company,
+        pluginId,
+        "saluti.greeting.preview@1",
+        { kind: "user", id: randomUUID(), credential: { kind: "web", session: "fixture" } },
+        { packageDigest: pkg.packageDigest, values, interaction: { context, result } },
+      ),
+    ).toBe("complete");
+    expect(result).toHaveBeenCalledWith({
+      operation: "saluti.greeting.preview@1",
+      context,
+      values,
+    });
+    expect(runnerState.executed).toBe(2);
   } finally {
     await targetRunner.close();
   }

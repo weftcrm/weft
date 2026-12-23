@@ -57,35 +57,7 @@ function codePointLength(value: string): number {
   return count;
 }
 
-/** Stream the request body with a hard byte cap, including chunked transfers. */
-async function readBoundedText(request: Request, limit: number): Promise<string | null> {
-  const declared = request.headers.get("content-length");
-  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > limit)) {
-    return null;
-  }
-  const reader = request.body?.getReader();
-  if (reader === undefined) return null;
-  let bytes = 0;
-  let text = "";
-  const decoder = new TextDecoder();
-  try {
-    for (;;) {
-      const chunk = await reader.read();
-      if (chunk.done) {
-        if (bytes === 0) return null;
-        return text + decoder.decode();
-      }
-      bytes += chunk.value.byteLength;
-      if (bytes > limit) {
-        await reader.cancel();
-        return null;
-      }
-      text += decoder.decode(chunk.value, { stream: true });
-    }
-  } finally {
-    reader.releaseLock();
-  }
-}
+import { readBoundedText } from "../../read-body";
 
 function validateValues(
   fields: readonly FieldBlock[],
@@ -177,7 +149,11 @@ export async function POST(
   }
 
   const slot = parsed.slot;
-  if (typeof slot !== "string" || !(VIEW_SLOTS as readonly string[]).includes(slot)) {
+  if (
+    slot === "sales.quote.line" ||
+    typeof slot !== "string" ||
+    !(VIEW_SLOTS as readonly string[]).includes(slot)
+  ) {
     return json({ status: "invalid" }, 400);
   }
   const validSlot = slot as ViewSlot;

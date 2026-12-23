@@ -99,7 +99,15 @@ async function request(choice){
   const response=await fetch("/consent",{method:"POST",cache:"no-store",credentials:"omit",redirect:"error",headers:{"Content-Type":"application/json"},body:JSON.stringify({token,choice})});
   if(!response.ok) throw Error();
   const data=await response.json();
-  if(choice) return finish(data.confirmation,data.review,data.tablet);
+  if(choice) {
+    // Notify open editors to reauthorize. Never share a token, identity or choice.
+    try {
+      const wake = new BroadcastChannel("weft.consent.changed");
+      wake.postMessage(null);
+      wake.close();
+    } catch {}
+    return finish(data.confirmation,data.review,data.tablet);
+  }
   if(data.appearance){
     document.body.style.fontFamily=data.appearance.stack;
     el("drawing").style.color=data.appearance.stroke;

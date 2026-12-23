@@ -15,7 +15,10 @@ const decoder = new TextDecoder("utf-8", { fatal: true });
 
 /** Newline framing, with one fixed-size buffer and no unbounded readline queue. */
 export class JsonFrames {
-  readonly #buffer = Buffer.alloc(MAX_RPC_BYTES);
+  readonly #buffer: Buffer;
+  constructor(limit: number = MAX_RPC_BYTES) {
+    this.#buffer = Buffer.alloc(limit);
+  }
   #length = 0;
 
   *push(chunk: Buffer): Generator<unknown> {
@@ -43,16 +46,21 @@ export class JsonFrames {
   }
 }
 
-export async function* frames(source: AsyncIterable<Buffer>): AsyncGenerator<unknown> {
-  const parser = new JsonFrames();
+// Only trusted host input carries two 2 MiB record sets plus bounded metadata.
+export const HOST_FRAME_BYTES = 5 * 1024 * 1024;
+export async function* frames(
+  source: AsyncIterable<Buffer>,
+  limit: number = MAX_RPC_BYTES,
+): AsyncGenerator<unknown> {
+  const parser = new JsonFrames(limit);
   for await (const chunk of source) yield* parser.push(chunk);
   parser.finish();
 }
 
-export function encode(value: unknown): string {
+export function encode(value: unknown, limit: number = MAX_RPC_BYTES): string {
   const line = JSON.stringify(value);
   if (line === undefined) throw new RunnerError("protocol");
-  if (Buffer.byteLength(line) > MAX_RPC_BYTES) throw new RunnerError("size");
+  if (Buffer.byteLength(line) > limit) throw new RunnerError("size");
   return `${line}\n`;
 }
 

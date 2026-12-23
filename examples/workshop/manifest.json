@@ -1,0 +1,396 @@
+{
+  "format": 2,
+  "id": "com.example.workshop",
+  "version": "1.0.0",
+  "publisher": "bottega",
+  "engines": {
+    "weft": ">=0.1.0 <1.0.0"
+  },
+  "requiresCapabilities": {},
+  "providesCapabilities": {},
+  "data": {
+    "adds": {
+      "recordTypes": ["workshop.sheet"],
+      "numberSeries": ["workshop"]
+    },
+    "grants": [
+      {
+        "resource": "workshop.sheet",
+        "op": "read",
+        "fields": ["value", "version"]
+      },
+      {
+        "resource": "workshop.sheet",
+        "op": "create",
+        "fields": ["record_key", "label", "value"]
+      }
+    ],
+    "export": false,
+    "search": []
+  },
+  "actions": [
+    {
+      "id": "workshop.measure",
+      "version": 1,
+      "risk": "read",
+      "effects": []
+    },
+    {
+      "id": "workshop.sign",
+      "version": 1,
+      "risk": "internal_write",
+      "effects": ["records.write"]
+    }
+  ],
+  "events": {
+    "emits": [],
+    "subscribes": []
+  },
+  "ui": [
+    {
+      "slot": "contact.detail.tab",
+      "kind": "declarative",
+      "view": "./views/survey.json",
+      "content": {
+        "title": {
+          "en": "Workshop survey",
+          "it": "Rilievo di laboratorio"
+        },
+        "messages": {
+          "en": {
+            "open": "Open",
+            "details": "Measurements",
+            "width": "Width",
+            "unit": "cm",
+            "finish": "Finish",
+            "oak": "Oak",
+            "ash": "Ash",
+            "pieces": "Components",
+            "sideA": "Side A",
+            "sideB": "Side B",
+            "note": "Workshop note",
+            "code": "Reference",
+            "summary": "Summary",
+            "table": "Comparison",
+            "preview": "Print preview",
+            "item": "Item",
+            "value": "Value"
+          },
+          "it": {
+            "open": "Apri",
+            "details": "Misure",
+            "width": "Larghezza",
+            "unit": "cm",
+            "finish": "Finitura",
+            "oak": "Rovere",
+            "ash": "Frassino",
+            "pieces": "Componenti",
+            "sideA": "Lato A",
+            "sideB": "Lato B",
+            "note": "Nota per il laboratorio",
+            "code": "Riferimento",
+            "summary": "Riepilogo",
+            "table": "Confronto",
+            "preview": "Anteprima di stampa",
+            "item": "Voce",
+            "value": "Valore"
+          }
+        },
+        "blocks": [
+          {
+            "component": "button",
+            "label": "open"
+          }
+        ],
+        "flow": {
+          "binding": "fields",
+          "calculate": "workshop.measure@1",
+          "confirm": "workshop.sign@1",
+          "resource": "workshop.sheet",
+          "series": "workshop",
+          "blocks": [
+            {
+              "component": "step",
+              "label": "details"
+            },
+            {
+              "component": "number",
+              "label": "width",
+              "name": "width",
+              "unit": "unit",
+              "min": 10,
+              "max": 500,
+              "step": 0.5,
+              "required": true
+            },
+            {
+              "component": "choice",
+              "label": "finish",
+              "name": "finish",
+              "options": ["oak", "ash"],
+              "required": true,
+              "multiple": false
+            },
+            {
+              "component": "step",
+              "label": "pieces"
+            },
+            {
+              "component": "text",
+              "label": "code",
+              "name": "code",
+              "maxLength": 40,
+              "required": true,
+              "review": "mandatory"
+            },
+            {
+              "component": "note",
+              "label": "note",
+              "name": "note",
+              "maxLength": 300,
+              "review": "optional"
+            },
+            {
+              "component": "summary",
+              "label": "summary"
+            },
+            {
+              "component": "table",
+              "label": "table",
+              "columns": ["item", "value"]
+            },
+            {
+              "component": "preview",
+              "label": "preview"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "slot": "sales.quote.line",
+      "kind": "declarative",
+      "view": "./views/line.json",
+      "content": {
+        "title": {
+          "en": "Configure panels",
+          "it": "Configura pannelli"
+        },
+        "messages": {
+          "en": {
+            "open": "Open",
+            "details": "Measurements",
+            "width": "Width",
+            "unit": "cm",
+            "finish": "Finish",
+            "oak": "Oak",
+            "ash": "Ash",
+            "pieces": "Components",
+            "sideA": "Side A",
+            "sideB": "Side B",
+            "note": "Workshop note",
+            "code": "Reference",
+            "summary": "Summary",
+            "table": "Comparison",
+            "preview": "Print preview",
+            "item": "Item",
+            "value": "Value"
+          },
+          "it": {
+            "open": "Apri",
+            "details": "Misure",
+            "width": "Larghezza",
+            "unit": "cm",
+            "finish": "Finitura",
+            "oak": "Rovere",
+            "ash": "Frassino",
+            "pieces": "Componenti",
+            "sideA": "Lato A",
+            "sideB": "Lato B",
+            "note": "Nota per il laboratorio",
+            "code": "Riferimento",
+            "summary": "Riepilogo",
+            "table": "Confronto",
+            "preview": "Anteprima di stampa",
+            "item": "Voce",
+            "value": "Valore"
+          }
+        },
+        "blocks": [
+          {
+            "component": "button",
+            "label": "open"
+          }
+        ],
+        "flow": {
+          "binding": "fields",
+          "calculate": "workshop.measure@1",
+          "confirm": "workshop.sign@1",
+          "resource": "workshop.sheet",
+          "series": "workshop",
+          "blocks": [
+            {
+              "component": "step",
+              "label": "details"
+            },
+            {
+              "component": "number",
+              "label": "width",
+              "name": "width",
+              "unit": "unit",
+              "min": 10,
+              "max": 500,
+              "step": 0.5,
+              "required": true
+            },
+            {
+              "component": "choice",
+              "label": "finish",
+              "name": "finish",
+              "options": ["oak", "ash"],
+              "required": true,
+              "multiple": false
+            },
+            {
+              "component": "step",
+              "label": "pieces"
+            },
+            {
+              "component": "side",
+              "label": "sideA",
+              "side": "A"
+            },
+            {
+              "component": "text",
+              "label": "code",
+              "name": "code",
+              "maxLength": 40,
+              "required": true,
+              "review": "mandatory"
+            },
+            {
+              "component": "side",
+              "label": "sideB",
+              "side": "B"
+            },
+            {
+              "component": "note",
+              "label": "note",
+              "name": "note",
+              "maxLength": 300,
+              "review": "optional"
+            },
+            {
+              "component": "summary",
+              "label": "summary"
+            },
+            {
+              "component": "table",
+              "label": "table",
+              "columns": ["item", "value"]
+            },
+            {
+              "component": "preview",
+              "label": "preview"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "slot": "app.menu",
+      "kind": "declarative",
+      "view": "./views/simulator.json",
+      "content": {
+        "title": {
+          "en": "Panel simulator",
+          "it": "Simulatore pannelli"
+        },
+        "messages": {
+          "en": {
+            "open": "Open",
+            "details": "Measurements",
+            "width": "Width",
+            "unit": "cm",
+            "finish": "Finish",
+            "oak": "Oak",
+            "ash": "Ash",
+            "pieces": "Components",
+            "sideA": "Side A",
+            "sideB": "Side B",
+            "note": "Workshop note",
+            "code": "Reference",
+            "summary": "Summary",
+            "table": "Comparison",
+            "preview": "Print preview",
+            "item": "Item",
+            "value": "Value"
+          },
+          "it": {
+            "open": "Apri",
+            "details": "Misure",
+            "width": "Larghezza",
+            "unit": "cm",
+            "finish": "Finitura",
+            "oak": "Rovere",
+            "ash": "Frassino",
+            "pieces": "Componenti",
+            "sideA": "Lato A",
+            "sideB": "Lato B",
+            "note": "Nota per il laboratorio",
+            "code": "Riferimento",
+            "summary": "Riepilogo",
+            "table": "Confronto",
+            "preview": "Anteprima di stampa",
+            "item": "Voce",
+            "value": "Valore"
+          }
+        },
+        "blocks": [
+          {
+            "component": "button",
+            "label": "open"
+          }
+        ],
+        "flow": {
+          "binding": "fields",
+          "calculate": "workshop.measure@1",
+          "blocks": [
+            {
+              "component": "step",
+              "label": "details"
+            },
+            {
+              "component": "number",
+              "label": "width",
+              "name": "width",
+              "unit": "unit",
+              "min": 10,
+              "max": 500,
+              "step": 0.5,
+              "required": true
+            },
+            {
+              "component": "choice",
+              "label": "finish",
+              "name": "finish",
+              "options": ["oak", "ash"],
+              "required": true,
+              "multiple": true
+            },
+            {
+              "component": "summary",
+              "label": "summary"
+            },
+            {
+              "component": "table",
+              "label": "table",
+              "columns": ["item", "value"]
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "jobs": []
+}

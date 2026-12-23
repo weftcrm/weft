@@ -266,6 +266,7 @@ export default async function PluginMenuPage({
               pluginId={view.pluginId}
               slot="app.menu"
               content={view.content}
+              generation={view.generation}
               locale={locale}
             />
           )}

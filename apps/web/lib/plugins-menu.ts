@@ -28,6 +28,7 @@ export interface PluginMenuView {
   readonly publisher: string;
   readonly content: ViewContent;
   readonly actionPackage?: string;
+  readonly generation?: string;
 }
 
 function loadMenuViewsFor(actor: PersonActor) {
@@ -71,6 +72,8 @@ async function loadViews(actor: PersonActor): Promise<readonly PluginMenuView[]>
         pluginId: plugin_id,
         publisher,
         content: view.content,
+        ...("revision" in official &&
+          typeof official.revision === "string" && { generation: official.revision }),
         ...("packageDigest" in official &&
         typeof official.packageDigest === "string" &&
         official.digest

@@ -510,6 +510,7 @@ export {
   verifyStoredPrivateApproval,
 } from "./plugin-integrity/private.ts";
 export { sweepOfficialPluginStages } from "./plugin-integrity/stages.ts";
+export { archivedSheets, lineFlows, pluginFlow } from "./plugin-runner/flow.ts";
 export { runHostedPlugin } from "./plugin-runner/index.ts";
 export {
   changePlugin,

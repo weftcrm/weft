@@ -133,6 +133,7 @@ import {
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { PRESETS, themeVariables } from "@weft/theme";
 import pg from "pg";
+import { workshopFiles } from "../../../../examples/workshop/package.ts";
 import { samplePdf } from "../../../../packages/core/test/knowledge-pdf-fixture.ts";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { type ReleaseRoot, releaseRoot } from "./release-root";
@@ -655,10 +656,19 @@ async function startApp(
   const child =
     cwd === undefined
       ? spawn("pnpm", ["run", "--silent", "serve:browser"], { ...options, cwd: PACKAGE })
-      : spawn(process.execPath, [fileURLToPath(new URL("../../server.ts", import.meta.url))], {
-          ...options,
-          cwd,
-        });
+      : spawn(
+          process.execPath,
+          [
+            ...(env.WORKSHOP_SOCKET
+              ? ["--import", new URL("./workshop-launcher.mjs", import.meta.url).href]
+              : []),
+            fileURLToPath(new URL("../../server.ts", import.meta.url)),
+          ],
+          {
+            ...options,
+            cwd,
+          },
+        );
   const running = () => child.exitCode === null && child.signalCode === null;
   const deadline = Date.now() + 90_000;
   for (;;) {
@@ -7905,15 +7915,34 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
   const page = await browser.newPage({ baseURL, locale: "it-IT", hasTouch: true });
   const luca = await open();
   const errors = [admin, page, luca].map(pageErrors);
+  const executable = process.platform === "linux";
+  const sampleStore = await mkdtemp(join(tmpdir(), "workshop-s42-"));
   let app: ChildProcess | undefined;
   try {
     const database = acceptanceDatabase("WEFT_DATABASE_URL");
     const code = await installAndIssueCode(company, database);
+    const publisher = generateKeyPairSync("ed25519"),
+      reviewer = generateKeyPairSync("ed25519");
+    const trustPath = join(release.web, "workshop-keys.json");
+    await writeFile(
+      trustPath,
+      encodePrivateTrustConfig({
+        reviewerActive: reviewer.publicKey,
+        publishers: { bottega: [publisher.publicKey] },
+      }),
+    );
     app = await startApp(
       READY_PORT,
       {
         WEFT_COMPANY_ID: company,
+        WEFT_PRIVATE_PLUGIN_KEYS: trustPath,
         WEFT_SALES_ACCEPTANCE: "1",
+        ...(executable
+          ? {
+              WEFT_PLUGIN_ARTEFACT_STORE: sampleStore,
+              WORKSHOP_SOCKET: join(sampleStore, "test.sock"),
+            }
+          : {}),
         WEFT_DATABASE_URL: database,
         WEFT_BUSINESS_DATABASE_URL: acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL"),
         WEFT_JOBS_DATABASE_URL: acceptanceDatabase("WEFT_JOBS_DATABASE_URL"),
@@ -7976,6 +8005,239 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await expect(page.locator("[data-quote-totals]")).toContainText("180,00 EUR");
         return new URL(page.url()).pathname;
       });
+    await test.step("interactive workshop in contact, menu and live quote line", async () => {
+      const pkg = createPrivatePluginPackage({
+        companyId: company,
+        files: executable
+          ? workshopFiles(join(PACKAGE, "../../examples/workshop"))
+          : {
+              "manifest.json": workshopFiles(join(PACKAGE, "../../examples/workshop"), false)[
+                "manifest.json"
+              ],
+            },
+        publisherPrivateKey: publisher.privateKey,
+        reviewerPrivateKey: reviewer.privateKey,
+      });
+      await admin.goto("/settings");
+      const install = admin.locator(".private-plugin");
+      await install.locator("input[name=privatePackage]").setInputFiles({
+        name: "workshop.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(JSON.stringify(pkg)),
+      });
+      await install.locator("button[type=submit]").first().click();
+      await install.locator("[name=consent]").check();
+      await install.getByRole("button", { name: "Installa plugin privato" }).click();
+      await expectAt(admin, /pluginAnswer=installed/);
+      const dialog = page.getByRole("dialog");
+      const button = (name: string) => dialog.getByRole("button", { name, exact: true });
+      const run = async (name: string) => {
+        await page.getByRole("button", { name, exact: true }).first().press("Enter");
+        await dialog.getByLabel(/Larghezza/).fill("90");
+      };
+      await page.setViewportSize({ width: 1440, height: 940 });
+      await page.goto("/plugins/com.example.workshop");
+      await run("Simulatore pannelli");
+      await dialog.getByLabel("Rovere").check();
+      await button("Calcola").click();
+      await expect(dialog.getByRole("table")).toBeVisible();
+      await expect(button("Conferma e firma")).toHaveCount(0);
+      if (executable) await expect(dialog.getByText("900 mm")).toBeVisible();
+      expect(
+        await page.evaluate(
+          () => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })),
+        ),
+      ).toBe(true);
+      let warned = false;
+      page.once("dialog", async (d) => {
+        warned = true;
+        await d.dismiss();
+      });
+      await button("Chiudi").click();
+      expect(warned).toBe(true);
+      await expect(dialog).toBeVisible();
+      page.once("dialog", (d) => d.accept());
+      await button("Chiudi").click();
+      await page.setViewportSize({ width: 820, height: 1000 });
+      await page.goto(contact);
+      const endpoint = "**/plugins/com.example.workshop/flow";
+      // Exercise the selector with a two-person response before the real single-contact exchange.
+      const first = { id: randomUUID(), name: "First sample" };
+      const second = { id: randomUUID(), name: "Second sample" };
+      let answered = false;
+      const recipients = async (route: import("@playwright/test").Route) => {
+        await route.fulfill({
+          status: 409,
+          json: {
+            status: "consent_missing",
+            requestable: true,
+            recipients: answered ? [second] : [first, second],
+          },
+        });
+      };
+      await page.route(endpoint, recipients);
+      await page
+        .getByRole("button", { name: "Rilievo di laboratorio", exact: true })
+        .first()
+        .press("Enter");
+      const choose = dialog.getByLabel("Persona per il consenso");
+      const link = dialog.getByRole("link", { name: "Richiedi consenso" });
+      await expect(choose).toHaveValue(first.id);
+      await expect(dialog.locator("strong").filter({ hasText: first.name })).toBeVisible();
+      await expect(link).toHaveAttribute(
+        "href",
+        "/contacts/" + first.id + "#consent-com.example.workshop/archive",
+      );
+      await choose.selectOption(second.id);
+      await expect(link).toHaveAttribute(
+        "href",
+        "/contacts/" + second.id + "#consent-com.example.workshop/archive",
+      );
+      await choose.selectOption(first.id);
+      answered = true;
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await expect(choose).toHaveCount(0);
+      await expect(dialog.locator("strong").filter({ hasText: second.name })).toBeVisible();
+      await expect(link).toHaveAttribute(
+        "href",
+        "/contacts/" + second.id + "#consent-com.example.workshop/archive",
+      );
+      await button("Chiudi").click();
+      await page.unroute(endpoint, recipients);
+      await run("Rilievo di laboratorio");
+      await expect(dialog.locator("strong").filter({ hasText: "Anna Bianchi" })).toBeVisible();
+      await dialog.getByLabel(/Finitura/).selectOption("oak");
+      await button("Continua").click();
+      await dialog.getByLabel(/Riferimento/).fill("A42");
+      const note = dialog.getByLabel(/Nota per il laboratorio/);
+      await expect(note).toHaveCount(0);
+      const consent = async (choice: "Sì" | "No") => {
+        const tab = page.waitForEvent("popup");
+        await dialog.getByRole("link", { name: "Richiedi consenso" }).click();
+        const controls = await tab;
+        const role = controls.getByLabel("Chi risponde");
+        await expect(role).toBeVisible();
+        await role.selectOption("self");
+        await controls.getByRole("button", { name: "Crea collegamento" }).click();
+        const input = controls.getByLabel("Collegamento personale");
+        await expect(input).toBeVisible();
+        const answer = controls;
+        await answer.goto(await input.inputValue());
+        await answer.getByRole("button", { name: choice, exact: true }).click();
+        await expect(answer.locator("#confirmation")).toBeVisible();
+        await page.bringToFront();
+        return answer;
+      };
+      await (await consent("No")).close();
+      await expect(dialog.getByText("La persona ha scelto No.")).toBeVisible();
+      await expect(note).toHaveCount(0);
+      await expect(dialog.getByLabel(/Riferimento/)).toHaveValue("A42");
+      const review = await consent("Sì");
+      await expect(dialog.getByText("Consenso ricevuto.")).toBeVisible();
+      await expect(dialog.getByLabel(/Riferimento/)).toHaveValue("A42");
+      await expect(note).toBeVisible();
+      await page.route(
+        endpoint,
+        (route) => route.fulfill({ status: 409, json: { status: "version_changed" } }),
+        { times: 1 },
+      );
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await expect(button("Confronta versioni")).toBeVisible();
+      await expect(button("Calcola")).toBeDisabled();
+      await button("Confronta versioni").click();
+      await button("Riprendi la mia bozza").click();
+      await button("Continua").click();
+      await expect(dialog.getByLabel(/Riferimento/)).toHaveValue("A42");
+      await note.fill("Private sample");
+      await button("Calcola").click();
+      await dialog.locator("select[name=note]").selectOption("include");
+      await dialog.locator("select[name=code]").selectOption("include");
+      await dialog.getByRole("checkbox").check();
+      const receipts: string[] = [];
+      await page.route(endpoint, async (route) => {
+        const body = route.request().postDataJSON();
+        if (body.phase !== "confirm") return route.continue();
+        receipts.push(body.request);
+        const response = await route.fetch();
+        expect(response.status()).toBe(200);
+        if (receipts.length === 1) return route.abort("connectionreset");
+        await route.fulfill({ response });
+      });
+      await button("Conferma e firma").click();
+      await expect(dialog.getByText(/Connessione interrotta/)).toBeVisible();
+      await page.evaluate(() => window.dispatchEvent(new Event("online")));
+      await expect(dialog.getByText(/Foglio firmato 1/)).toBeVisible();
+      expect(receipts.length === 2 && receipts[0] === receipts[1]).toBe(true);
+      await page.unroute(endpoint);
+      await button("Chiudi").click();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto(quote);
+      await run("Configura pannelli");
+      await dialog.getByLabel(/Finitura/).selectOption("ash");
+      await button("Continua").tap();
+      await dialog.getByLabel(/Riferimento/).fill("B41");
+      await dialog.getByLabel(/Nota per il laboratorio/).fill("Campione");
+      expect(
+        await dialog.evaluate(
+          (el) => el.clientWidth >= innerWidth - 2 && el.scrollWidth <= el.clientWidth,
+        ),
+      ).toBe(true);
+      await button("Calcola").tap();
+      await dialog.locator("select[name=code]").selectOption("correct");
+      await dialog.getByLabel("Testo corretto").fill("B42");
+      await dialog.locator("select[name=note]").selectOption("exclude");
+      await dialog.getByRole("checkbox").check();
+      await button("Conferma e firma").tap();
+      await expect(dialog.getByText(/Foglio firmato 2/)).toBeVisible();
+      await expect(dialog.getByText("B42", { exact: true })).toBeVisible();
+      await page.evaluate(() => {
+        window.print = () => {
+          const article = document.querySelector("dialog[data-print] article");
+          document.body.dataset.printed = article?.textContent ?? "";
+          document.body.dataset.parts = String(article?.querySelectorAll("section").length);
+          window.dispatchEvent(new Event("afterprint"));
+        };
+      });
+      await button("Stampa copia verificata").tap();
+      await expect(page.locator("body")).toHaveAttribute("data-printed", /B42/);
+      await expect(page.locator("body")).not.toHaveAttribute("data-printed", /Campione|B41/);
+      await expect(page.locator("body")).toHaveAttribute("data-parts", "2");
+      await button("Chiudi").tap();
+      await page.reload();
+      await page.getByRole("button", { name: "Configura pannelli" }).first().tap();
+      await expect(dialog.getByText(/Foglio firmato 2/)).toBeVisible();
+      await button("Chiudi").tap();
+      await expect(page.locator("[data-quote-totals]")).toContainText("180,00 EUR");
+      await page.goto(contact);
+      await page.getByRole("button", { name: "Rilievo di laboratorio · 1", exact: true }).click();
+      await expect(dialog.getByText(/Foglio firmato 1/)).toBeVisible();
+      await expect(button("Stampa copia verificata")).toHaveCount(0);
+      await expect(button("Stampa copia interna")).toBeVisible();
+      await button("Chiudi").click();
+      await page.getByRole("button", { name: "Rilievo di laboratorio", exact: true }).click();
+      await expect(button("Nuova versione")).toBeVisible();
+      await review.getByRole("button", { name: "Rivedi la scelta" }).click();
+      await review.getByRole("button", { name: "No", exact: true }).click();
+      await expect(review.getByText("Non useremo le note per nuovi rilievi.")).toBeVisible();
+      await review.close();
+      await page.bringToFront();
+      await expect(dialog.getByText(/Consenso non attivo/)).toBeVisible();
+      await expect(button("Nuova versione")).toHaveCount(0);
+      await page.evaluate(() => {
+        window.print = () => {
+          document.body.dataset.printed =
+            document.querySelector("dialog[data-print] article")?.textContent ?? "";
+          window.dispatchEvent(new Event("afterprint"));
+        };
+      });
+      await button("Stampa copia interna").click();
+      await expect(page.locator("body")).toHaveAttribute("data-printed", /Private sample/);
+      await button("Stampa copia verificata").click();
+      await expect(page.locator("body")).toHaveAttribute("data-printed", /A42/);
+      await expect(page.locator("body")).not.toHaveAttribute("data-printed", /Private sample/);
+      await button("Chiudi").click();
+      await page.goto(quote);
+    });
     await test.step("deposit, payment copy and settlement", async () => {
       await admin.setViewportSize({ width: 1440, height: 900 });
       await admin.goto(quote);
@@ -8036,6 +8298,12 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           "data-signed-sheet",
           createHash("sha256").update(signed).digest("hex"),
         );
+        await page.getByRole("button", { name: "Configura pannelli" }).first().click();
+        const locked = page.getByRole("dialog");
+        await expect(locked.getByText("Sola lettura")).toBeVisible();
+        await expect(locked.getByText(/Foglio firmato 2/)).toBeVisible();
+        await expect(locked.getByRole("button", { name: "Nuova versione" })).toHaveCount(0);
+        await locked.getByRole("button", { name: "Chiudi" }).click();
         return { pdf: bytes, signed };
       });
     async function checkCustomerAndDeal(view: Page) {
@@ -8175,6 +8443,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
     await Promise.all([admin.close(), page.close(), luca.close()]);
     await stopApp(app);
     await release.remove();
+    await rm(sampleStore, { recursive: true, force: true });
   }
 });
 
