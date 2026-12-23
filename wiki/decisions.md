@@ -1265,6 +1265,18 @@ STOP and a manual objection always win. A refusal or withdrawal is checked for e
 
 ## Dedicated machine recovery
 
-[Operator procedure](../docs/site/content/docs/self-hosting/dedicated.mdx) and [implementation](../deploy/production/server.py). Reuse the Compose services, disk measurement, launcher and migration checks. No schema change. The independent rights head names an authenticated journal including declarations. A transactionally consistent dump alone cannot prove freshness. Each opening invalidates the seal before logins return. Only the current source can certify a new tail after stopping consumers. Without a final seal, recover the source disk first. Never restore the head alongside the archive.
+[Operator procedure](../docs/site/content/docs/self-hosting/dedicated.mdx) and [implementation](../deploy/production/server.py). Reuse the Compose services, disk measurement, launcher and migration checks. No schema change.
 
-[Drill](../deploy/production/restore-test.sh) runs with new volumes on PostgreSQL 18 and 19. It checks files after erasure, a single withdrawn purpose and disabled logins. [Mutations](../deploy/production/mutants.py) weaken guards one by one. The database drill also changes two installed replay branches in rolled-back transactions.
+A dump alone cannot prove freshness, so an independent witness names an authenticated journal with a serial number and a time. Each opening writes a new unsealed journal before logins return, so an older sealed witness is recognised beside a newer journal. Only the current source certifies a new tail. The source never replays on itself: replay stops due reminders and belongs to a copy.
+
+**Normal states never block.** A pending rights request, a purpose item in review, an upload without its bytes and a disk near its cap are states of a healthy company. Commands report a count. A published file without its bytes still refuses. The hold itself is unchanged.
+
+**Later decisions travel with the journal.** [recovery-state.ts](../packages/core/src/recovery-state.ts) carries active users, roles, grants of the company's own roles, locations, sharing, objections and STOP, refusals, ended declarations and the owner's decisions on originals. It holds opaque ids and the salted fingerprints the database already stores, inside the encrypted journal. The copy applies them in the replay transaction. Access only shrinks: grants that differ are removed, never added, because an older release may not know a newer grant. Every session, credential and link closes whatever the state says. A password or authenticator changed after the backup needs a reset, except for an active owner, who gets a warning instead of a lockout. What cannot travel becomes a line the operator must confirm: written reasons, provider keys, plugins, channels.
+
+**A lost source is recoverable by a person.** `--accept-gap` needs an authentic witness, uses the newest authentic journal, shows the uncovered interval and records its acceptance in the witness. Above 15 minutes it asks twice. It never refuses for the length. We rejected an automatic opening, because nobody would then repeat the lost decisions.
+
+**Archives are sealed in chunks.** `pg_dump` streams into AES-GCM chunks bound to the archive name, a random identity, the position and the end, so no clear dump touches a disk and there is no 64 GiB limit. A restore authenticates the whole archive before it creates anything.
+
+A drill runs on copies while the source stays open. It writes no approval and cannot certify. [The CI rehearsal](../deploy/production/restore-test.sh) loses an open machine, drills, accepts a gap, opens, seals and restores again on PostgreSQL 18 and 19. [Mutants](../deploy/production/mutants.py) weaken the operator, and [the database suite](../packages/core/test/db/recovery-state.db.test.ts) weakens each statement of the carried state.
+
+Limits: queued work of the archive can run twice, private plugin packages are not in the archive, and a rollback of both the witness and the journal disk cannot be detected.

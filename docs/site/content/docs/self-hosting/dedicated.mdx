@@ -1,38 +1,97 @@
 ---
 title: Run and recover a dedicated server
-description: One Linux machine, encrypted backups and an offline check of withdrawals and erasures before reopening.
+description: One Linux machine, encrypted backups, a rehearsal without downtime, and a safe way back when the machine is lost.
 ---
 
 # Run and recover a dedicated server
 
-Use one dedicated Linux machine and one company. Plan downtime for backups, updates and restore drills. The scripts use the [Compose services](/docs/self-hosting/docker-compose), without the example company. Use only the production commands below. The test installer and direct Compose commands can bypass the recovery procedure.
+Use one dedicated Linux machine for one company. The scripts use the [Compose services](/docs/self-hosting/docker-compose), without the example company. Use only the commands below. The test installer and direct Compose commands can bypass the recovery procedure.
 
-**Know the recovery limit first.** A copy cannot know which rights changed after its backup. Before switching machines, stop the original with `seal`. If it fails while running, recover its current PostgreSQL disk first and seal that source. Losing that disk while the rights head is unsealed means the archive alone cannot be opened safely. Periodic copies reduce the gap but cannot prove there were no later withdrawals.
+**Know the recovery limit first.** A backup is a picture of yesterday. What people decided later is not in it: an erasure, a withdrawn consent, a STOP, a dismissed colleague. Weft writes these decisions every few minutes on a separate disk, the **witness**. A restore applies them before anyone can enter. When the machine is lost while Weft is open, the decisions after the last synchronization are lost too. Weft shows you that interval and asks you to accept it.
 
-## Prepare
+## Prepare the machine
 
-Ask the machine administrator for rootful Docker Engine with Compose and Buildx, local Docker volumes, Git, Bash, curl, util-linux, Python 3 and the distribution's `python3-cryptography`. Use a clean, trusted, root-owned release checkout. Use encrypted disks, including scratch and swap. Allow enough space for the images, database, files and three more copies of the archive during checks.
+You need root on a systemd Linux with rootful Docker Engine, Compose, Buildx, local Docker volumes, Git, Bash, curl, util-linux, rsync, Python 3 and the distribution's `python3-cryptography`. Encrypt every disk, including swap. Leave free space for the images, the database, the files and two more copies of one archive.
 
-Choose three private directories outside the checkout. Root must own them, mode 0700, with no symlinks or writable parent directories. Use separate filesystems and independent failure domains.
+You need three places. They must be three different filesystems.
 
-- `WEFT_HOME` holds settings and the recovery key. Keep a second copy of **weft.env and backup.key** in an independent secret store. Losing either can make recovery impossible.
-- `WEFT_BACKUPS` is separate storage away from Docker for encrypted archives and the encrypted rights journal in `rights`.
-- `WEFT_HEADS` is a trusted, durable location for the latest rights checkpoint. Keep it independent of backup administrators and snapshots. Never replace it with an older copy. It needs reliable file locks, atomic rename and durable writes. Only one machine may own the live deployment.
+| Variable | What it holds | Where |
+| --- | --- | --- |
+| `WEFT_HOME` | Settings and the recovery key | The system disk |
+| `WEFT_BACKUPS` | Encrypted archives and the rights journal | A second disk |
+| `WEFT_HEADS` | The witness: the last known rights and the lock | **Another machine or another provider** |
 
-Only the edge needs incoming TCP ports 80 and 443. Arrange a DNS name and certificates before public use. Docker can bypass host firewall rules. Review the exposure with the administrator. The database has no published port.
+The witness must be in a place that does not break together with the machine. If one fire, one theft or one unpaid bill can take both, you cannot recover. Never restore the witness from a snapshot. Never replace it with an older copy.
+
+Find the backup disk. The next commands **erase the disk you name**. Check its size and name twice.
+
+```sh
+lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINTS,MODEL
+disk=/dev/CHANGE-ME
+cryptsetup luksFormat "$disk"
+cryptsetup open "$disk" weft-backups
+mkfs.ext4 -L weft-backups /dev/mapper/weft-backups
+mkdir -p /mnt/weft-backups
+echo '/dev/mapper/weft-backups /mnt/weft-backups ext4 nosuid,nodev,noexec 0 2' >> /etc/fstab
+mount /mnt/weft-backups
+```
+
+Configure `/etc/crypttab` for your own way to unlock the disk at startup.
+
+The witness needs a filesystem with locks and durable writes. A small NFS version 4 export over a private network works. On the other machine, with your own addresses:
+
+```sh
+install -d -m 700 /srv/weft-witness
+echo '/srv/weft-witness 192.0.2.20(rw,sync,no_root_squash,no_subtree_check)' >> /etc/exports
+exportfs -ra
+```
+
+On the Weft machine:
+
+```sh
+mkdir -p /mnt/weft-witness
+echo '192.0.2.10:/srv/weft-witness /mnt/weft-witness nfs4 hard,nosuid,nodev,noexec,_netdev 0 0' >> /etc/fstab
+mount /mnt/weft-witness
+```
+
+Create the private directories and one file with their names. The scheduler reads the same file.
+
+```sh
+install -d -m 700 /var/lib/weft-server /mnt/weft-backups/weft /mnt/weft-witness/weft
+cat > /etc/weft-server.env <<'END'
+WEFT_HOME=/var/lib/weft-server
+WEFT_BACKUPS=/mnt/weft-backups/weft
+WEFT_HEADS=/mnt/weft-witness/weft
+END
+chmod 600 /etc/weft-server.env
+stat -c '%d %n' /var/lib/weft-server /mnt/weft-backups/weft /mnt/weft-witness/weft
+```
+
+The last command must print three different numbers. Every directory above them must belong to root, and nobody else may write there.
+
+### Address, certificate and firewall
+
+Create a DNS record for your host name that points to the machine, for example `weft.example.org` to `203.0.113.10`. Let only SSH and the two web ports in:
+
+```sh
+ufw default deny incoming
+ufw allow OpenSSH
+ufw allow 80,443/tcp
+ufw enable
+```
+
+Ports published by Docker do not pass through these rules. Weft publishes only 80 and 443. The database has no published port. The edge asks for its certificate at the first opening and renews it alone. It needs both ports reachable from the Internet and an address for `WEFT_EDGE_TLS` that a person reads.
 
 ## Install
 
-In a root shell at the release root, set the three paths to your prepared directories. Replace the reserved examples. Use the same path variables for every command.
+Put a clean release checkout, owned by root, in its own directory. Then, as root in that directory:
 
 ```sh
-read -r -p 'Settings directory: ' WEFT_HOME
-read -r -p 'Backup directory: ' WEFT_BACKUPS
-read -r -p 'Checkpoint directory: ' WEFT_HEADS
-export WEFT_HOME WEFT_BACKUPS WEFT_HEADS
+ln -sfn "$PWD" /opt/weft-release
+set -a; . /etc/weft-server.env; set +a
 export WEFT_SITE_ADDRESS=weft.example.org WEFT_EDGE_TLS=admin@example.org
 export WEFT_COMPANY_NAME='Example company'
-server=deploy/production/server.py
+server=/opt/weft-release/deploy/production/server.py
 "$server" init
 release=$(git rev-parse HEAD)
 git archive HEAD | docker build -f deploy/test-server/Dockerfile \
@@ -42,33 +101,225 @@ git archive HEAD | docker build -f deploy/test-server/Dockerfile \
 "$server" open --allow-delivery
 ```
 
-Save the generated settings and key securely immediately after `init`. Never show the settings, render Compose configuration to logs or turn on shell tracing. The default pinned database is PostgreSQL 19. For 18 select a reviewed, digest-pinned official 18 image in `WEFT_POSTGRES_IMAGE` before installation. Keep that major version for recovery. Never change it on an existing volume.
+Right after `init`, keep a second copy of **weft.env and backup.key** in a password manager or another safe place away from this machine. Without either one, no backup can be opened. Never show them, send them or print them in a log.
 
-Use the [first owner procedure](/docs/self-hosting/docker-compose) on a private terminal. Set the Compose project to `weft` and use the generated base file and settings. The existing one-time setup code must reach only the owner. Check HTTPS at `/stato`, then sign in and check a file. Mail is off initially. For plugins, follow the target measurement and launcher instructions in `deploy/test-server/README.md`. Only set `WEFT_PLUGIN_BROKER_UID` after measuring that machine and installing its launcher. Leave the separate Personal AI executor disconnected during recovery.
+PostgreSQL 19 is the default. For 18, put a digest-pinned official image in `WEFT_POSTGRES_IMAGE` before `install`. Never change the major version of an existing installation.
+
+Define this helper in each root shell. It reads logs and runs commands in the containers:
+
+```sh
+weft() {
+  WEFT_RELEASE=$(cat "$WEFT_HOME/release") docker compose -p weft --env-file "$WEFT_HOME/weft.env" \
+    -f "$WEFT_HOME/compose.yaml" -f "$WEFT_HOME/compose.override.yaml" "$@"
+}
+curl -fsSI https://weft.example.org/stato
+weft logs --tail 50 edge
+weft exec --workdir /srv/weft/packages/core app node src/cli.ts install-code
+```
+
+If the certificate is missing, the edge log says why. Usually the DNS record or a port is wrong. The last command prints the one-time code for the first owner. Give it only to that person. Then sign in and open a file.
+
+### Mail
+
+Mail is off at first. Password resets need it, also after a recovery. Add these lines to `$WEFT_HOME/weft.env` with your own values. A value cannot contain spaces, quotes, `#`, `$` or a backslash.
+
+```sh
+WEFT_SMTP_HOST=smtp.example.org
+WEFT_SMTP_PORT=465
+WEFT_SMTP_USER=weft
+WEFT_SMTP_PASSWORD=CHANGE-ME
+WEFT_SMTP_FROM=weft@example.org
+WEFT_MAIL_ALLOWLIST=olga@example.org,otto@example.org
+```
+
+Weft writes only to the exact addresses in the last line. Add every new colleague there. Then run `"$server" seal` and `"$server" open --allow-delivery`. Update the second copy of the settings.
+
+For plugins, follow the measurement and launcher instructions in `deploy/test-server/README.md`. Set `WEFT_PLUGIN_BROKER_UID` only after them.
 
 ## Keep it running
 
-Set up root's scheduler before taking live traffic. Supply the same three path variables, use the absolute path to the reviewed script, and alert an operator on a nonzero exit. Never schedule `open`.
+Create one service, one alert and three timers:
 
-| When | Command | What to expect |
-| --- | --- | --- |
-| Every five minutes | `"$server" sync` | Measure disk and copy rights. A missed measurement can stop growth after 15 minutes. |
-| Daily maintenance window | `"$server" backup` | Stop consumers, lock their logins, copy PostgreSQL and referenced bytes, authenticate the encrypted archive, then resume only a previously live source. |
-| Hourly and after maintenance | `"$server" status` | Release, migration, last verified backup, last successful offline restore, free space and waiting jobs. Investigate warnings or growing queues. |
+```sh
+cat > /etc/systemd/system/weft@.service <<'END'
+[Unit]
+Description=Weft %i
+RequiresMountsFor=/mnt/weft-backups /mnt/weft-witness
+OnFailure=weft-alert@%i.service
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/weft-server.env
+ExecStart=/opt/weft-release/deploy/production/server.py %i
+KillMode=mixed
+TimeoutStartSec=6h
+TimeoutStopSec=15min
+END
+cat > /etc/systemd/system/weft-alert@.service <<'END'
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger -p daemon.crit "Weft %i failed"
+END
+while read -r name when; do
+  printf '[Timer]\nOnCalendar=%s\nUnit=weft@%s.service\n[Install]\nWantedBy=timers.target\n' \
+    "$when" "$name" > "/etc/systemd/system/weft-$name.timer"
+done <<'END'
+sync *:0/5
+backup *-*-* 02:30:00
+status *:17
+END
+systemctl daemon-reload
+systemctl enable --now weft-sync.timer weft-backup.timer weft-status.timer
+systemctl list-timers 'weft-*'
+journalctl -u 'weft@*' --since today
+```
 
-Save the printed backup number including `.weft`. Keep 14 archives by default (`WEFT_KEEP`, minimum 2). The journal has its own lifecycle. A missing, changed or overdue latest backup raises a warning after integrity checks. The default age limit is 30 hours (`WEFT_MAX_AGE_HOURS`). Add space before free space falls below 10%. The existing disk budget starts at 5 GB with a 4 GB alert. Only the owner can raise the cap. It limits growth between measurements imperfectly. Allow room for logs and PostgreSQL writes. Use the memory settings in `deploy/production/compose.yaml` to adjust individual limits in `weft.env`.
+Replace the `logger` line with a message to a person: a log nobody reads is not an alert. Never schedule `open`.
 
-If a command fails, check the named setting or phase privately. A failed backup can leave services stopped. Repair the fault, run `seal` on the source, then check status before a deliberate opening. Never delete the rights head or initialize a replacement to clear a warning.
+| Command | What it does |
+| --- | --- |
+| `sync` | Measures the disk and writes the current rights on the witness. |
+| `backup` | Stops Weft, writes and rereads an encrypted archive, then opens Weft again if it was open. |
+| `status` | Release, last backup, last tested restore, last synchronization, free space, waiting jobs and requests. It fails when something needs a person. |
+
+A command waits up to 10 minutes for another one to end (`WEFT_WAIT_SECONDS`). If a copy fails, Weft opens again without a new backup, and the command fails so that the alert starts. `status` warns when the last synchronization is older than 15 minutes (`WEFT_MAX_SYNC_MINUTES`) or the last backup older than 30 hours (`WEFT_MAX_AGE_HOURS`). Weft keeps 14 archives (`WEFT_KEEP`, at least 2).
+
+A request that waits for a person and an upload that never ended are normal. They stop no command. `status` shows how many requests wait. Their data stay held, also after a restore.
+
+Keep the clock synchronized. Add space before less than 10% is free. The disk budget starts at 5 GB with an alert at 4 GB. Only the owner raises it. Change memory limits in `weft.env` with the names in `deploy/production/compose.yaml`.
+
+## Rehearse without stopping Weft
+
+Do this every few months, and after every update. You need an empty machine with the same release and the same images. The source stays open.
+
+On the empty machine, block all traffic of the containers, in and out. Repeat this after a restart.
+
+```sh
+nic=$(ip route show default | awk '{print $5; exit}')
+for tables in iptables ip6tables; do
+  $tables -I DOCKER-USER -i "$nic" -j DROP
+  $tables -I DOCKER-USER -o "$nic" -j DROP
+done
+install -d -m 700 /root/drill /root/drill/home /root/drill/backups /root/drill/backups/rights /root/drill/witness
+```
+
+On the source, copy one archive, the witness and the settings. Copy the witness before the journal. Use the number printed by `backup`.
+
+```sh
+number=CHANGE-ME.weft
+target=root@192.0.2.30:/root/drill
+company=$(sed -n 's/^WEFT_COMPANY_ID=//p' "$WEFT_HOME/weft.env")
+rsync "$WEFT_HEADS/$company.head" "$target/witness/"
+rsync -r "$WEFT_BACKUPS/rights/" "$target/backups/rights/"
+rsync "$WEFT_BACKUPS/$company-$number" "$target/backups/"
+rsync "$WEFT_HOME/weft.env" "$WEFT_HOME/backup.key" "$target/home/"
+```
+
+On the empty machine, in a checkout of the release that made the archive, with its image already built:
+
+```sh
+export WEFT_HOME=/root/drill/home WEFT_BACKUPS=/root/drill/backups WEFT_HEADS=/root/drill/witness
+number=CHANGE-ME.weft
+deploy/production/server.py restore "$number" --drill
+```
+
+A drill does everything a real restore does and ends with `Drill passed`. It never opens, and nothing it writes can replace the source. Copy `/root/drill/witness/*.tested` to `WEFT_HEADS` on the source, so that `status` shows the date. Then [empty the machine](#empty-a-machine) and delete `/root/drill`, which holds the key.
+
+## Move to another machine
+
+Use this when the source still works.
+
+1. On the source, stop the timers with `systemctl disable --now weft-sync.timer weft-backup.timer weft-status.timer`. Run `"$server" seal`, then `"$server" backup`. Leave Weft closed.
+2. On the new machine, prepare the disks, the settings file and the image as above. Do not run `init` or `install`. Put `weft.env` and `backup.key` in `WEFT_HOME`. Connect the genuine backup disk and witness. No other machine may use them.
+3. Block the traffic as for a rehearsal. In the release that made the archive, run `"$server" restore "$number"`.
+4. Read every line it prints. See [what to check](#before-you-open-a-restored-copy).
+5. Remove the four rules with the same commands and `-D` instead of `-I`. Run `"$server" open --allow-delivery` in a terminal. Turn the timers on. Never open the old machine again.
+
+## When the machine is lost
+
+If its disk still works, start there: put the disk in a working machine, run `seal`, and move as above. Nothing is lost.
+
+If the disk is gone, prepare a new machine as in steps 2 and 3 above, then run:
+
+```sh
+"$server" restore "$number" --accept-gap
+```
+
+Weft uses the last decisions on the witness. It shows the time of the last synchronization and asks when the source stopped. It shows the interval nobody can recover and asks you to type it. Above 15 minutes it warns you more strongly and asks a second sentence. It never refuses because the interval is long.
+
+Before you open, ask the people of the company what they decided in that interval: erasures, withdrawn consent, STOP, objections, dismissed colleagues, changed roles and passwords. Repeat those decisions as soon as Weft is open. The accepted interval stays in the witness, and `status` keeps showing it.
+
+A missing, altered or foreign witness still stops the restore, with this option too. So does a witness that is older than the journal beside it, without this option. Look for the real witness. Do not build a new one.
+
+## Before you open a restored copy
+
+Every restore closes all sessions, assistant connections, quote links, document links, signature and consent requests, import sessions and password links. People sign in again. Send new links.
+
+It then applies the last known state: dismissed users, roles, permissions of your own roles, locations, sharing, objections and STOP on every channel, refusals, and the owner's decisions about original files.
+
+`restore` prints what a person must check, and `status` repeats it. `open` asks you to type `CHECKED`. It can say:
+
+- Someone changed the password or authenticator after the backup. That person must ask for a new password by email, so configure mail first. **An owner is the exception: the old password and authenticator work again.** Change them at the first sign-in.
+- A contact said STOP from a number this copy does not have. Do not add that number without asking.
+- A plugin, a key, a channel, a mailbox or an automation changed after the backup. If you revoked a key at a provider, it stays revoked there. Remove it here too.
+- Written reasons of decisions about original files are only on the lost machine.
+
+These things are not in the archive:
+
+- **Queued work can run twice.** A job that waited at the time of the backup waits again, even if the source had already done it. This is a limit: you can count jobs while Weft is closed, but not cancel them. Look before you open:
+
+  ```sh
+  weft exec -T db psql -U postgres -d weft -c \
+    "select kind, state, count(*) from weft.jobs where state in ('queued','leased','failed') group by 1, 2"
+  ```
+
+  To hold mail, remove the addresses from `WEFT_MAIL_ALLOWLIST` before you open. Compare messages, letters, webhooks and payments with the provider.
+- **Private plugin packages.** Keep a copy of `/var/lib/weft-plugin-launcher/artefacts` and install the launcher again.
+- **Business changes after the backup**, and people created after it.
+- **The certificate.** The edge asks for a new one.
 
 ## Update or go back
 
-Keep the previous checkout, image and settings. Build the new release with the same build commands, from its clean checkout. Run `"$server" update` there. It takes the backup before applying checked migrations and leaves services closed. Keep its backup number. Check `status`, then use `open --allow-delivery` and verify HTTPS. If a service check fails, the command attempts to stop consumers again. Confirm they stopped.
+Keep the previous checkout, image and settings. Build the new release in its own checkout with the same build commands. Run `update` from there. It makes a backup first, applies the migrations and leaves Weft closed:
 
-Migrations commit separately. Running old code against a newer schema can fail or damage data. After a partial migration use the previous release and its pre-update archive on an empty isolated machine as below. Preserve the independent head. Later business writes will be missing. A restore cannot undo messages, payments or other external effects. Reconcile those before reopening.
+```sh
+deploy/production/server.py update
+ln -sfn "$PWD" /opt/weft-release
+"$server" status
+"$server" open --allow-delivery
+```
 
-## Restore or practise
+Never start old code on a newer database. To go back, keep the archive that `update` made, [empty the machine](#empty-a-machine), put the previous release in `/opt/weft-release` and restore that archive. Business changes after it are lost. Messages and payments already sent do not come back.
 
-1. Stop the live source with `"$server" seal`. Leave it stopped. The final copy includes the operation sequence and required purpose declarations. The independent checkpoint authenticates company, sequence length and content. Opening invalidates the seal before writers return. An old checkpoint copied together with its journal defeats this guarantee.
-2. Use an empty, isolated Docker machine with incoming and outgoing traffic blocked. Preload the same release and database images. Provide the original settings and key in a fresh private directory. Use the genuine backup and checkpoint mounts with exclusive access. Do not copy Docker volumes or run `init`.
-3. At the archived release, set the three path variables and `server` as above. Run `"$server" restore NUMBER.weft`, replacing the whole filename with the saved number. Run `"$server" status`. Only PostgreSQL should be running. No web, workers, queue processing, exports, assistant or MCP process starts. The command replays rights before writing surviving files, then checks hashes and lengths. Missing or stale evidence, a hold requiring review or a failed check means stay offline. Recover the authoritative evidence and retry on an empty target.
-4. For a drill, destroy only the disposable machine's volumes and key copies. Return exclusive storage access to the original and open it. For a real cutover, permanently fence the original, reconcile pending deliveries and review connector settings. Only then deliberately run `"$server" open --allow-delivery` in a terminal on the replacement. This rechecks the seal, replay and files. Workers can now deliver queued email, messages, webhooks and payments. Restore network access only as approved. Resume scheduled checks.
+## Empty a machine
+
+`restore` needs a machine with no Weft containers and volumes. After a failed restore, a drill or before going back, empty it. **This deletes the database and the files on this machine for good.** Check the name of the machine, and that the archive and the witness are on other disks.
+
+```sh
+hostname
+docker volume ls --filter name=^weft_
+docker ps -aq --filter label=com.docker.compose.project=weft | xargs -r docker rm -f
+docker volume ls -q --filter name=^weft_ | xargs -r docker volume rm
+docker network ls -q --filter label=com.docker.compose.project=weft | xargs -r docker network rm
+```
+
+Keep `weft.env` and `backup.key` for the next `restore`.
+
+## When a command refuses
+
+| Message | What to do |
+| --- | --- |
+| `another Weft command is still running` | Wait. See it with `journalctl -u 'weft@*'`. |
+| `not enough free space for a backup` | Add space to `WEFT_BACKUPS`. Weft was not stopped. |
+| `Weft is open again, and this command did not finish` | Read the reason before it, repair it and run `backup`. |
+| `missing file` or `file and record disagree` | A published file is missing or damaged on the Docker disk. Check that disk. Do not delete the record. |
+| `missing or stale recovery approval` | Run `seal` on the source, then `open`. On a copy, restore again. |
+| `rights head unsealed` | The source did not stop cleanly. Seal it, or see [the lost machine](#when-the-machine-is-lost). |
+| `a newer rights journal exists` | This witness is old. Find the newest one. |
+| `restored copy cannot certify itself` | This is a copy that never opened. Open it, or use the source. |
+| `use the archived release first` | Check out and build the release in the message. |
+| `need an empty dedicated Docker host` | [Empty the machine](#empty-a-machine). |
+| `refused during ...` | The words after it name the step. Look at `docker ps -a` and `weft logs`. |
+
+The assistant service has a limited health check. It proves that the process runs, not that it reaches the database. After an opening, ask one question from an assistant.
+
+Never delete the witness and never run `init` again to clear a message.
