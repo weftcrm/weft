@@ -477,6 +477,16 @@ In [deploy/personal-ai](../deploy/personal-ai/README.md), CI builds [fixture.go]
 
 [offline.py](../deploy/personal-ai/offline.py) checks the gateway tunnel and runs each pinned program’s status command offline in an empty home. This verifies signed-out behavior only. The [core unit test](../packages/core/test/ai.test.ts) expects Grok’s `models` command. The [sealed owner browser test](../apps/web/test/browser/owner.browser.test.ts) simulates a busy executor, cancellation after reload and manual code entry. It also checks that cancelling a question closes the executor connection and that an uncertain outcome causes no automatic retry. A bare proxy 502 shows an uncertain outcome; only the explicit `x-weft-outcome: unanswered` marker shows a question as unanswered. The [database test](../packages/core/test/db/ai.db.test.ts) checks authorization immediately before sending and before delivery, health metadata rejection in ordinary questions, and live field visibility in the dedicated reader.
 
+The simpler sign-in has its own checks. [check.py](../deploy/personal-ai/check.py) expects `confirm` beside the device code for Grok only, because the stand-in prints Grok's "Confirm this code in your browser" line. [offline.py](../deploy/personal-ai/offline.py) expects a stored profile that fails its status command to report `expired` on status and plain `available` on disconnect. The [web unit test](../apps/web/test/personal-ai.test.tsx) renders every card state in Italian and English. It also checks the following:
+
+- The clipboard is read only inside the click handler, and a refused or missing clipboard leaves the field usable.
+- A pasted code submits once.
+- Polling runs every 3 seconds with a body of `{"provider": …}` only, stops on a final state, on abort or after 15 minutes, never has two requests in flight and goes on through errors.
+- The status route answers only the signed-in person's own connection and refuses a code or unknown keys.
+- No redirect address or log line carries the code.
+
+The [settings prompt test](../packages/core/test/settings-prompt.test.ts) expects the Settings prompt without `context` and the record prompt unchanged, byte for byte. The database test checks that the Settings adapter refuses context, maps `expired` only where a connection is stored and passes `confirm` only as a boolean. The sealed browser test counts clipboard reads through a stand-in clipboard: none before the click, one after. It also follows a simulated Grok device sign-in: one tap copies the code and opens the checked address, the status is polled until it connects, and no address or status body carries the code.
+
 ## Personal MCP keys
 
 [`consent.db.test.ts`](../packages/core/test/db/consent.db.test.ts) is in the database class, so `pnpm test:db` runs it on PostgreSQL 19 and 18. To run that file alone:

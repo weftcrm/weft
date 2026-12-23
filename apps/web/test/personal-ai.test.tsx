@@ -1,0 +1,404 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Personal AI subscriptions in Settings: the sign-in card in every state, the
+// browser-side steps (clipboard, single submit, status polling) and the routes.
+// Simulated states and fake codes only.
+import { readFileSync } from "node:fs";
+import { renderToStaticMarkup } from "react-dom/server";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { connectAccount } from "../app/settings/ai/personal/actions";
+import PersonalPage from "../app/settings/ai/personal/page";
+import {
+  POLL_EVERY_MS,
+  POLL_LIMIT_MS,
+  pollStatus,
+  readPastedCode,
+  submitOnce,
+  validCode,
+} from "../app/settings/ai/personal/signin";
+import { POST as status } from "../app/settings/ai/personal/status/route";
+import { resetFakeRequest } from "./fake-request";
+
+const CODE = "fake-code-0123456789";
+
+const core = vi.hoisted(() => ({
+  states: {} as Record<string, { state: string; questions?: true }>,
+  calls: [] as unknown[][],
+}));
+const visitor = vi.hoisted(() => ({ id: "person-a" }));
+const navigation = vi.hoisted(() => ({ redirects: [] as string[] }));
+
+vi.mock("next/headers", () => import("./fake-request"));
+vi.mock("next/navigation", () => ({
+  useRouter: () => ({ replace: () => undefined }),
+  notFound: () => {
+    throw new Error("not found");
+  },
+  redirect: (url: string) => {
+    navigation.redirects.push(url);
+    throw new Error("NEXT_REDIRECT");
+  },
+}));
+vi.mock("../lib/database", () => ({ businessPool: () => ({}) }));
+vi.mock("../lib/company", () => ({ instanceCompanyId: () => "company" }));
+vi.mock("../lib/visitor", () => ({
+  requirePerson: async () => ({ kind: "user", id: visitor.id }),
+  refuseRestricted: async () => {},
+}));
+vi.mock("../lib/auth", async (original) => ({
+  ...(await original<typeof import("../lib/auth")>()),
+  isOwner: async () => true,
+  authSettings: () => ({ baseURL: "https://weft.example.test" }),
+}));
+vi.mock("@weft/core", async (original) => ({
+  ...(await original<typeof import("@weft/core")>()),
+  listConnectors: async () => [{ enabled: true }],
+  orbioOptions: async () => null,
+  surplusOptions: async () => null,
+  personalAccount: async (
+    scope: { actor: { id: string } },
+    provider: string,
+    op: string,
+    ...rest: unknown[]
+  ) => {
+    core.calls.push([scope.actor.id, provider, op, ...rest]);
+    return core.states[`${scope.actor.id}:${provider}`] ?? { state: "available" };
+  },
+}));
+
+const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+const render = async (query: Record<string, string> = {}) =>
+  renderToStaticMarkup(await PersonalPage({ searchParams: Promise.resolve(query) }));
+
+/** One provider's card, from its label to the next section. */
+const card = (html: string, label: string) => {
+  const start = html.indexOf(`aria-label="${label}"`);
+  const end = html.indexOf("<section", start + 1);
+  return html.slice(start, end < 0 ? undefined : end);
+};
+
+beforeEach(() => {
+  resetFakeRequest({ cookie: "it" });
+  core.states = {};
+  core.calls = [];
+  navigation.redirects = [];
+  visitor.id = "person-a";
+});
+
+describe("the provider card", () => {
+  it("offers a connection with one button when not connected", async () => {
+    const html = card(await render(), "Claude");
+    expect(html).toContain("Non collegato");
+    expect(html).toContain("Usa il tuo abbonamento Claude. Ti servono due clic.");
+    expect(html).toContain("Collega Claude");
+  });
+
+  it("shows Da ricollegare with a way to start again when a connection expired", async () => {
+    core.states["person-a:Grok"] = { state: "expired" };
+    const html = card(await render(), "Grok");
+    expect(html).toContain("Da ricollegare");
+    expect(html).toContain("L’accesso a Grok è scaduto o non è più valido.");
+    expect(html).toContain("Ricollega Grok");
+  });
+
+  it("waits for a sign-in in progress after a reload, with a cancel button", async () => {
+    core.states["person-a:OpenAI"] = { state: "pending" };
+    const html = card(await render(), "ChatGPT");
+    expect(html).toContain("Accesso in corso");
+    expect(html).toContain("In attesa della conferma.");
+    expect(html).toContain("Annulla accesso");
+  });
+
+  it("shows a connected card with the test note, the question and the actions in one row", async () => {
+    core.states["person-a:Claude"] = { state: "connected", questions: true };
+    const html = card(await render(), "Claude");
+    expect(html).toContain("badge--green");
+    expect(html).toContain("Domanda di prova");
+    expect(html).toContain(
+      "Qui è solo una prova: il programma non vede contatti né altri dati del CRM.",
+    );
+    expect(html).toContain(
+      '<a href="/contacts">Per domande sui tuoi dati usa l’assistente su una scheda.</a>',
+    );
+    expect(html).toContain('class="field__input signin__question"');
+    const row = html.slice(html.indexOf("signin__actions"));
+    expect(row.indexOf("Chiedi")).toBeLessThan(row.indexOf("Prova connessione"));
+    expect(row).toContain('form="personal-disconnect-Claude"');
+    expect(html).toContain('id="personal-probe-Claude"');
+  });
+
+  it("keeps a connected card without questions usable", async () => {
+    core.states["person-a:Gemini"] = { state: "connected" };
+    const html = card(await render(), "Gemini");
+    expect(html).toContain("Collegato, domande non ancora attive");
+    expect(html).toContain("Scollega");
+    expect(html).not.toContain("Prova connessione");
+  });
+
+  it("offers a retry when the status failed and says when the installation has no executor", async () => {
+    core.states["person-a:Claude"] = { state: "failed" };
+    core.states["person-a:Grok"] = { state: "unavailable" };
+    const html = await render();
+    expect(card(html, "Claude")).toContain("Riprova");
+    expect(card(html, "Claude")).toContain("badge--red");
+    expect(card(html, "Grok")).toContain("Non disponibile su questa installazione.");
+  });
+
+  it("puts the result message on the provider it refers to", async () => {
+    const html = await render({ result: "failed", provider: "Grok" });
+    expect(card(html, "Grok")).toContain("Operazione non riuscita. Riprova.");
+    expect(card(html, "Claude")).not.toContain("Operazione non riuscita");
+    const verified = await render({ result: "verified", provider: "Claude" });
+    expect(card(verified, "Claude")).toContain("Il fornitore ha risposto correttamente.");
+  });
+
+  it("ignores a result that names no known outcome", async () => {
+    const html = await render({ result: "<b>", provider: "Claude" });
+    expect(html).not.toContain("&lt;b&gt;");
+    expect(html).not.toContain("signin__notice--");
+  });
+
+  it("lists the API key links separately", async () => {
+    const html = await render();
+    expect(html).toMatch(
+      /<ul class="signin__links"><li><a href="\/settings\/ai#direct">[^<]+<\/a><\/li><li><a href="\/settings#settings-connectors">/,
+    );
+  });
+
+  it("renders in English too", async () => {
+    resetFakeRequest({ cookie: "en" });
+    core.states["person-a:Claude"] = { state: "expired" };
+    const html = card(await render(), "Claude");
+    expect(html).toContain("Reconnect needed");
+    expect(html).toContain("Reconnect Claude");
+  });
+
+  it("reads only the signed-in person's accounts", async () => {
+    visitor.id = "person-b";
+    core.states["person-a:Claude"] = { state: "connected", questions: true };
+    const html = card(await render(), "Claude");
+    expect(html).toContain("Non collegato");
+    expect(core.calls.every(([id]) => id === "person-b")).toBe(true);
+  });
+});
+
+describe("the clipboard and a pasted code", () => {
+  it("accepts only what the server accepts", () => {
+    expect(validCode(`  ${CODE}\n`)).toBe(CODE);
+    expect(validCode("two words")).toBeNull();
+    expect(validCode("")).toBeNull();
+    expect(validCode("x".repeat(2049))).toBeNull();
+  });
+
+  it("reports a refused or missing clipboard, so the field stays the way in", async () => {
+    expect(await readPastedCode(undefined)).toEqual({ refused: true });
+    expect(await readPastedCode({})).toEqual({ refused: true });
+    expect(
+      await readPastedCode({ readText: () => Promise.reject(new Error("NotAllowedError")) }),
+    ).toEqual({ refused: true });
+    expect(await readPastedCode({ readText: async () => "not a code" })).toEqual({
+      invalid: true,
+    });
+    expect(await readPastedCode({ readText: async () => CODE })).toEqual({ code: CODE });
+  });
+
+  it("submits a valid pasted code once", () => {
+    const sent: string[] = [];
+    const once = submitOnce((code) => sent.push(code));
+    expect(once.offer("not a code")).toBe(false);
+    expect(once.offer(CODE)).toBe(true);
+    expect(once.offer(CODE)).toBe(false);
+    expect(once.offer("another-fake-code")).toBe(false);
+    expect(sent).toEqual([CODE]);
+  });
+
+  it("reads the clipboard only inside the paste button's click handler", () => {
+    const connect = source("../app/settings/ai/personal/connect.tsx");
+    const signin = source("../app/settings/ai/personal/signin.ts");
+    expect(connect).not.toContain("readText");
+    expect(signin.match(/readText\(/g)).toHaveLength(1);
+    expect(connect.split("readPastedCode(").length - 1).toBe(1);
+    const at = connect.indexOf("readPastedCode(navigator.clipboard)");
+    const handler = connect.lastIndexOf("onClick={async () => {", at);
+    expect(handler).toBeGreaterThan(-1);
+    expect(connect.slice(handler, at)).not.toContain("}}");
+  });
+});
+
+describe("status polling", () => {
+  const clock = () => {
+    let time = 0;
+    return {
+      now: () => time,
+      wait: vi.fn(async (ms: number) => {
+        time += ms;
+      }),
+    };
+  };
+
+  it("asks every 3 seconds until connected, with only the provider in the body", async () => {
+    const { now, wait } = clock();
+    const bodies: string[] = [];
+    const replies = ["pending", "pending", "connected"];
+    const end = await pollStatus({
+      provider: "OpenAI",
+      signal: new AbortController().signal,
+      now,
+      wait,
+      request: async (body) => {
+        bodies.push(body);
+        return replies.shift() ?? null;
+      },
+    });
+    expect(end).toBe("connected");
+    expect(bodies).toEqual(Array(3).fill('{"provider":"OpenAI"}'));
+    expect(wait.mock.calls.map(([ms]) => ms)).toEqual([3000, 3000]);
+    expect(POLL_EVERY_MS).toBe(3000);
+  });
+
+  it("stops on a final state that is not connected", async () => {
+    for (const state of ["available", "expired", "failed", "unavailable"]) {
+      const { now, wait } = clock();
+      expect(
+        await pollStatus({
+          provider: "Grok",
+          signal: new AbortController().signal,
+          now,
+          wait,
+          request: async () => state,
+        }),
+      ).toBe("ended");
+    }
+  });
+
+  it("gives up after 15 minutes", async () => {
+    const { now, wait } = clock();
+    let asked = 0;
+    const end = await pollStatus({
+      provider: "Grok",
+      signal: new AbortController().signal,
+      now,
+      wait,
+      request: async () => {
+        asked++;
+        return "pending";
+      },
+    });
+    expect(end).toBe("timeout");
+    expect(POLL_LIMIT_MS).toBe(15 * 60 * 1000);
+    expect(asked).toBe(POLL_LIMIT_MS / POLL_EVERY_MS);
+  });
+
+  it("keeps asking through a failed request", async () => {
+    const { now, wait } = clock();
+    const replies: (() => Promise<string | null>)[] = [
+      () => Promise.reject(new Error("offline")),
+      async () => null,
+      async () => "connected",
+    ];
+    expect(
+      await pollStatus({
+        provider: "Grok",
+        signal: new AbortController().signal,
+        now,
+        wait,
+        request: () => (replies.shift() as () => Promise<string | null>)(),
+      }),
+    ).toBe("connected");
+  });
+
+  it("stops when cancelled, with never two requests in flight", async () => {
+    const controller = new AbortController();
+    let inFlight = 0,
+      most = 0,
+      asked = 0;
+    const end = await pollStatus({
+      provider: "OpenAI",
+      signal: controller.signal,
+      wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms / 1000)),
+      request: async () => {
+        inFlight++;
+        most = Math.max(most, inFlight);
+        asked++;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+        inFlight--;
+        if (asked === 4) controller.abort();
+        return "pending";
+      },
+    });
+    expect(end).toBe("stopped");
+    expect(most).toBe(1);
+    expect(asked).toBe(4);
+  });
+
+  it("stops polling when the card goes away or the page closes", () => {
+    const connect = source("../app/settings/ai/personal/connect.tsx");
+    expect(connect).toContain('window.addEventListener("pagehide", stop)');
+    expect(connect).toMatch(
+      /return \(\) => \{\s+window\.removeEventListener\("pagehide", stop\);\s+controller\.abort\(\);/,
+    );
+  });
+});
+
+describe("the status route", () => {
+  const post = (body: unknown, origin = "https://weft.example.test") => {
+    const text = JSON.stringify(body);
+    return status(
+      new Request("https://weft.example.test/settings/ai/personal/status", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(text)),
+          origin,
+        },
+        body: text,
+      }),
+    );
+  };
+
+  it("answers the state of the signed-in person's own connection", async () => {
+    core.states["person-a:OpenAI"] = { state: "pending" };
+    const response = await post({ provider: "OpenAI" });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ state: "pending" });
+    expect(core.calls).toEqual([["person-a", "OpenAI", "status"]]);
+    visitor.id = "person-b";
+    expect(await (await post({ provider: "OpenAI" })).json()).toEqual({ state: "available" });
+  });
+
+  it("refuses anything but a known provider, and other origins", async () => {
+    for (const body of [{ provider: "OpenAI", code: CODE }, { provider: "Other" }, {}, null])
+      expect((await post(body)).status).toBe(403);
+    expect((await post({ provider: "OpenAI" }, "https://other.example.test")).status).toBe(403);
+    expect(core.calls).toEqual([]);
+  });
+});
+
+describe("a pasted code", () => {
+  it("goes only to the executor call, never to an address or a log", async () => {
+    const logs = [vi.spyOn(console, "log"), vi.spyOn(console, "error"), vi.spyOn(console, "warn")];
+    for (const state of ["available", "failed"]) {
+      core.states["person-a:Claude"] = { state };
+      const form = new FormData();
+      form.set("code", CODE);
+      await connectAccount("Claude", { next: "a".repeat(32) }, form).catch(() => {});
+    }
+    expect(navigation.redirects).toEqual([
+      "/settings/ai/personal?result=connected&provider=Claude",
+      "/settings/ai/personal?result=failed&provider=Claude",
+    ]);
+    expect(core.calls.at(-1)?.at(-1)).toEqual({ attempt: "a".repeat(32), code: CODE });
+    expect(await render()).not.toContain(CODE);
+    for (const log of logs) {
+      for (const call of log.mock.calls) expect(JSON.stringify(call)).not.toContain(CODE);
+      log.mockRestore();
+    }
+  });
+
+  it("is refused for a provider Weft does not know", async () => {
+    await expect(connectAccount("Other" as "Claude", null, new FormData())).rejects.toThrow(
+      "personal_provider",
+    );
+    expect(core.calls).toEqual([]);
+  });
+});

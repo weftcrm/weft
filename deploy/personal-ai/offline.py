@@ -9,7 +9,7 @@ import ssl
 import subprocess
 import sys
 import time
-from unittest.mock import patch, Mock
+from unittest.mock import AsyncMock, patch, Mock
 from contextlib import suppress
 from pathlib import Path
 
@@ -88,6 +88,20 @@ def check_storage(store):
     assert not marker.exists()
 
 
+async def check_expired(provider, store):
+    # A stored profile whose status no longer signs in reports expired, so
+    # Settings can offer to connect again. Other operations stay available.
+    for operation, expected in (("status", {"state": "available", "expired": True}),
+                                ("disconnect", {"state": "available"})):
+        job = Job(provider, {"directory": secrets.token_hex(32), "operation": operation}, store)
+        prepare(HOME)
+        (HOME / "private").write_bytes(b"synthetic-profile")
+        store.save(job.path, "generation")
+        with patch.object(job, "invoke", AsyncMock(return_value=(1, b""))):
+            assert await job.refresh() == expected, (operation, provider)
+        job.path.unlink(missing_ok=True)
+
+
 async def check(provider):
     prepare(HOME)
     job = Job(provider, {"directory": secrets.token_hex(32)}, Store(provider))
@@ -117,6 +131,7 @@ else:
     elif rc != 1:
         raise SystemExit(f"{provider} unexpected signed-out status {rc}")
     check_storage(job.store)
+    await check_expired(provider, job.store)
     print(provider, "empty profile, signed out", rc)
 
 

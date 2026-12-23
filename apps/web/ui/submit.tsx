@@ -14,6 +14,8 @@ export function Submit({
   reference,
   disabled = false,
   undo = false,
+  form,
+  ghost = false,
 }: {
   label: string;
   shortLabel?: string;
@@ -22,12 +24,23 @@ export function Submit({
   reference?: string;
   disabled?: boolean;
   undo?: boolean;
+  /** The id of the form it submits, when the button sits outside that form. */
+  form?: string;
+  /** A quiet button, for an action such as disconnecting. */
+  ghost?: boolean;
 }) {
   const { pending } = useFormStatus();
   return (
     <button
       type="submit"
-      className={primary ? "button button--primary submit" : "button submit"}
+      form={form}
+      className={
+        primary
+          ? "button button--primary submit"
+          : ghost
+            ? "button button--ghost submit"
+            : "button submit"
+      }
       aria-label={shortLabel === undefined ? undefined : label}
       disabled={disabled || pending}
       aria-busy={pending || disabled}

@@ -242,6 +242,7 @@ for provider in PROGRAMS:
         assert post(dict(connect, code="synthetic"), submit)["state"] == "available"
     else:
         assert details["device"] == "ABCD-EFGH"
+        assert details["confirm"] is (provider == "Grok"), (provider, details)
         time.sleep(2.2)
     time.sleep(.4)
     state = post(status)

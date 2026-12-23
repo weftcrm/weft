@@ -19,6 +19,8 @@ AVAILABLE = {"state": "available"}
 UNAVAILABLE = {"state": "unavailable"}
 BUSY = {"state": "busy"}
 PENDING = {"state": "pending"}
+# A stored profile that no longer signs in. Settings offers to connect again.
+EXPIRED = {"state": "available", "expired": True}
 BUS = Path("/bus")
 PIPE = asyncio.subprocess.PIPE
 
@@ -214,7 +216,7 @@ class Job:
         # Its follow-up status still has the ordinary invocation deadline.
         async with asyncio.timeout(28 if op == "connect" else None):
             if not signed_in(self.provider, *await self.invoke("status")):
-                return AVAILABLE
+                return EXPIRED if op == "status" else AVAILABLE
         result = dict(state="connected", generation=generation)
         if op == "status":
             result["questions"] = bool(destinations(self.provider))

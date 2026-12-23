@@ -681,6 +681,7 @@ export {
   type PersonalRequest,
   personalAccount,
   personalQuestion,
+  personalSettingsQuestion,
 } from "./ai/personal.ts";
 export { personalPrograms, personalProviders, personalQuestionsEnabled } from "./ai/programs.ts";
 export {

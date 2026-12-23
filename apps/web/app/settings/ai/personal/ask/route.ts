@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { personalProviders, personalQuestion } from "@weft/core";
+import { personalProviders, personalSettingsQuestion } from "@weft/core";
 import { sameOrigin } from "../../../../../lib/access";
 import { authSettings } from "../../../../../lib/auth";
 import { instanceCompanyId } from "../../../../../lib/company";
@@ -31,7 +31,8 @@ export async function POST(request: Request) {
       typeof question !== "string"
     )
       throw Error();
-    const answer = await personalQuestion(
+    // The Settings prompt has no context field and says that no CRM data is here.
+    const answer = await personalSettingsQuestion(
       { actor, business, companyId },
       provider,
     )({

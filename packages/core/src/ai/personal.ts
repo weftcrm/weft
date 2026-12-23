@@ -9,16 +9,31 @@ import { type VaultScope, vaultKeys } from "../connectors/vault.ts";
 import { canReadContact } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import { personalPrograms, personalProviders, personalQuestionsEnabled } from "./programs.ts";
-import { type AiQuestion, askQuestion, type QuestionAdapter, questionPrompt } from "./question.ts";
+import {
+  type AiQuestion,
+  askQuestion,
+  type QuestionAdapter,
+  questionPrompt,
+  settingsQuestionPrompt,
+} from "./question.ts";
 import { routeAi } from "./router.ts";
 
 type Provider = (typeof personalProviders)[number];
 type Operation = "status" | "connect" | "disconnect" | "probe";
-type State = "busy" | "pending" | "available" | "connected" | "unavailable" | "verified" | "failed";
+type State =
+  | "busy"
+  | "pending"
+  | "available"
+  | "expired"
+  | "connected"
+  | "unavailable"
+  | "verified"
+  | "failed";
 export interface PersonalResult {
   state: State;
   questions?: true;
-  challenge?: { address: string; device?: string; next?: string };
+  /** confirm: the program printed that the person only confirms the code. */
+  challenge?: { address: string; device?: string; next?: string; confirm?: true };
 }
 
 /** The trusted installation service owns login and encrypted storage. It must
@@ -280,7 +295,11 @@ export async function personalAccount(
         )
           return {
             state: "available",
-            challenge: { address: address.href, device: details.device },
+            challenge: {
+              address: address.href,
+              device: details.device,
+              ...(details.confirm === true && { confirm: true as const }),
+            },
           };
       }
       return { state: "failed" };
@@ -289,6 +308,14 @@ export async function personalAccount(
     if ((operation === "connect" || operation === "status") && reply.state === "pending")
       return { state: "pending" };
     if (reply.state === "unavailable") return { state: "unavailable" };
+    // A stored profile that no longer signs in. Only status reports it.
+    if (
+      directory &&
+      operation === "status" &&
+      reply.state === "available" &&
+      reply.expired === true
+    )
+      return { state: "expired" };
     if (reply.state === "available" && operation !== "connect") return { state: "available" };
     if (directory && reply.state === "connected" && operation !== "disconnect")
       return personalPrograms[provider].questions && reply.questions === true
@@ -377,12 +404,41 @@ export function personalQuestion(
   };
 }
 
+/** Server-only. The Settings test question: the person's own typed text and
+ * nothing else. Its prompt has no context field (settingsQuestionPrompt). */
+export function personalSettingsQuestion(
+  scope: VaultScope,
+  provider: Provider,
+  installation = personalInstallation(),
+): QuestionAdapter {
+  return async (request) => {
+    if (
+      Object.keys(request).some(
+        (key) => !["question", "context", "maxOutputBytes", "signal", "authorize"].includes(key),
+      ) ||
+      typeof request.question !== "string" ||
+      !Array.isArray(request.context) ||
+      request.context.length
+    )
+      throw new Error("ai_policy");
+    return sendPersonal(
+      scope,
+      provider,
+      { ...request, context: [] },
+      installation,
+      undefined,
+      settingsQuestionPrompt,
+    );
+  };
+}
+
 async function sendPersonal(
   scope: VaultScope,
   provider: Provider,
   request: AiQuestion,
   installation: PersonalInstallation,
   authorizeHealth?: () => Promise<boolean>,
+  build: (input: AiQuestion) => string = questionPrompt,
 ) {
   let dispatchSignal: AbortSignal | undefined;
   let received = false;
@@ -440,7 +496,7 @@ async function sendPersonal(
         provider: {
           region: "US",
           async send() {
-            const prompt = questionPrompt(input);
+            const prompt = build(input);
             if (!generation || !(await current())) throw Error();
             signal.throwIfAborted();
             const asked = AbortSignal.any([signal, AbortSignal.timeout(askTimeoutMs)]);

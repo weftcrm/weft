@@ -103,11 +103,11 @@ func main() {
 		must(code == "synthetic\n" || code == "overflow\n")
 		must(os.WriteFile(path, []byte("synthetic-profile"), 0600) == nil)
 	case "login --device-auth":
-		host := "auth.openai.com"
 		if strings.HasSuffix(os.Args[0], "grok") {
-			host = "accounts.x.ai"
+			fmt.Fprintln(os.Stderr, "To sign in, open this URL in your browser:\nhttps://accounts.x.ai/device\nConfirm this code in your browser: ABCD-EFGH")
+		} else {
+			fmt.Fprintln(os.Stderr, "https://auth.openai.com/device\nABCD-EFGH")
 		}
-		fmt.Fprintln(os.Stderr, "https://"+host+"/device\nABCD-EFGH")
 		time.Sleep(2 * time.Second)
 		must(os.WriteFile(path, []byte("synthetic-profile"), 0600) == nil)
 	case "models", "auth status", "login --status", "login status":
