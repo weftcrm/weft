@@ -924,6 +924,7 @@ export const READ_DEPENDENCIES = {
     "weft.contact_statuses",
     "weft.conversation_channels",
     "weft.conversation_messages",
+    "weft.conversation_threads",
     "weft.deal_moves",
     "weft.deal_stages",
     "weft.document_series",
