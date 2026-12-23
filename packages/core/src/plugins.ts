@@ -32,7 +32,7 @@ import {
   verifyStoredManifestBinding,
   verifyStoredPrivateApproval,
 } from "./plugin-integrity/private.ts";
-import { additiveUpgrade, supportsEngine } from "./plugin-integrity/upgrade.ts";
+import { additiveUpgrade, erasureUpgrade, supportsEngine } from "./plugin-integrity/upgrade.ts";
 import {
   ArtefactMismatch,
   verifyStoredArtefact,
@@ -50,6 +50,7 @@ const UI_SLOTS: readonly string[] = VIEW_SLOTS;
 export const PLUGIN_ANSWERS = [
   "upgraded",
   "migration_invalid",
+  "erasure_review",
   "engine_mismatch",
   "installed",
   "enabled",
@@ -294,6 +295,8 @@ export interface PrivatePluginOptions {
   readonly store?: string;
   readonly checkoutRoot?: string;
   readonly now?: Date;
+  /** The owner reviewed an update that erases less for a purpose. */
+  readonly acceptWeakerErasure?: boolean;
 }
 
 /**
@@ -339,6 +342,15 @@ export async function installPrivatePlugin(
         current.version !== verified.manifest.version;
       if (current && !additiveUpgrade(current.verified_manifest, verified.manifest))
         return answer("migration_invalid");
+      if (current) {
+        const refused = await weakerErasure(
+          client,
+          current.verified_manifest,
+          verified.manifest,
+          options,
+        );
+        if (refused) return refused;
+      }
       let enable = true;
       if (verified.codeBytes !== undefined && verified.codeDigest !== null) {
         if (!store) return answer(integrityUnavailable("private_artefact_store").answer);
@@ -399,6 +411,22 @@ export async function installPrivatePlugin(
   );
 }
 
+// An update, or a return to the previous package, that erases less for a
+// purpose needs the owner's acceptance at that moment.
+async function weakerErasure(
+  client: pg.PoolClient,
+  installed: PluginManifest,
+  next: PluginManifest,
+  options: PrivatePluginOptions,
+) {
+  if (erasureUpgrade(installed, next) !== "weaker") return null;
+  if (options.acceptWeakerErasure !== true) return answer("erasure_review");
+  const owner = await client.query<{ owner: boolean }>(
+    "select weft.require_erasure_owner() as owner",
+  );
+  return owner.rows[0]?.owner === true ? null : answer("denied");
+}
+
 export async function restorePlugin(
   business: pg.Pool,
   companyId: string,
@@ -449,6 +477,20 @@ export async function restorePlugin(
         ).ok
       )
         return answer("private_approval_invalid");
+      const installed = (
+        await client.query<StoredPrivatePackageRow>("select * from weft.plugin_private_for($1)", [
+          id,
+        ])
+      ).rows[0];
+      if (installed) {
+        const refused = await weakerErasure(
+          client,
+          installed.verified_manifest,
+          row.manifest,
+          options,
+        );
+        if (refused) return refused;
+      }
       if (row.code_digest !== null) {
         const root = options.checkoutRoot ?? repositoryRoot();
         const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
@@ -950,6 +992,20 @@ export async function sweepPlugins(jobs: pg.Pool, companyId: string): Promise<nu
     if (!available.rows[0]?.permitted) return 0;
     const removed = await client.query<{ count: number }>("select weft.sweep_plugins() as count");
     return removed.rows[0]?.count ?? 0;
+  });
+}
+
+/** Work through queued purpose erasures in a small batch. A no-op until migration 0122 grants it. */
+export async function sweepPurposeErasures(jobs: pg.Pool, companyId: string): Promise<number> {
+  return withCompany(jobs, companyId, async (client) => {
+    const available = await client.query<{ permitted: boolean | null }>(
+      "select pg_catalog.has_function_privilege(pg_catalog.to_regprocedure('weft.sweep_purpose_erasures()'), 'EXECUTE') as permitted",
+    );
+    if (!available.rows[0]?.permitted) return 0;
+    const processed = await client.query<{ count: number }>(
+      "select weft.sweep_purpose_erasures() as count",
+    );
+    return processed.rows[0]?.count ?? 0;
   });
 }
 

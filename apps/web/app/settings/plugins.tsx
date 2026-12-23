@@ -279,6 +279,11 @@ export function PluginsSection({
                       name="digest"
                       value={plugin.privatePackage.package_digest}
                     />
+                    {/* Needed only when the previous package erases less. */}
+                    <label>
+                      <input type="checkbox" name="erasure" value="yes" />{" "}
+                      {t("settings.plugins.private.erasureAccept")}
+                    </label>
                     <button
                       type="submit"
                       className="button"

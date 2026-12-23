@@ -13,7 +13,19 @@ accepts `contact.detail.tab` and `app.menu`. The `view` path remains required
 for format-2 cards. The core never reads that file. Unknown slots and
 components report `unknown_slot` and `unknown_component`, respectively.
 `checkStoredManifest(parsed)` applies the same shape and semantic rules to a
-parsed card, such as a JSONB value, without rendering summaries. Storage
+parsed card, such as a JSONB value, without rendering summaries.
+Optional `data.purposeErasure` (`version: 1`) lists, for each record type
+and purpose, `erase`: `record` (the whole record), `parts` (only the listed
+`parts`) or `none` (the type is not part of the purpose). A part has a
+`path` such as `weight`, `readings[].value` or `readings[].points[].value`,
+an optional `owner` path to a contact ID (or `person`, the subject field of
+the flow) and `file: true` when it holds a file ID. A whole record can name
+its owner the same way. `purposeErasureComplete(manifest, purpose)` is true
+only when every record type is declared for the purpose, every protected
+flow block is a declared part, and the consent proof and state are erased.
+Cards may set `eraseOnDecline`, or promise erasure in their wording, only
+when that check is true. An update or a rollback that erases less for a
+purpose needs the owner's acceptance when it is installed. Storage
 callers must bound the size of that value. Use `checkManifestJson` for raw
 wire text to check its size, depth and duplicate keys.
 `checkManifestView(declaration)` checks only an individual view.

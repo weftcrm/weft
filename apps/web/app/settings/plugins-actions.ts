@@ -81,6 +81,7 @@ export async function submitPluginAction(form: FormData): Promise<void> {
             person,
             String(form.get("plugin")),
             String(form.get("digest")),
+            { acceptWeakerErasure: form.get("erasure") === "yes" },
           )
         ).answer;
       } else if (action === "bind") {

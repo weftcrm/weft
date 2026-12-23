@@ -2,7 +2,12 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { checkManifestJson, MAX_ACTION_VERSION, parseActionRef, summarize } from "./index.ts";
-import { checkManifest, checkStoredManifest } from "./validate.ts";
+import {
+  checkManifest,
+  checkStoredManifest,
+  type PluginManifest,
+  purposeErasureComplete,
+} from "./validate.ts";
 
 it("requires a review rule on every printable text and note", () => {
   const title = { en: "Sample", it: "Esempio" };
@@ -264,6 +269,206 @@ describe("checkManifest", () => {
       ok: false,
       issues: [{ code: "reference", path: "manifest.data.consentEvidence" }],
     });
+  });
+
+  it("accepts erase promises only when purpose erasure is declared", () => {
+    const proof = "shared.proof",
+      state = "shared.state";
+    const copy = {
+      version: "1",
+      self: {
+        question: "May we keep this record?",
+        explanation: "We keep the record for this purpose.",
+        decline: "You can still use the service.",
+        detail: "You can change this later.",
+        yes: "Saved.",
+        no: "We'll delete them",
+      },
+      parent: {
+        question: "May we keep this record?",
+        explanation: "We keep the record for this purpose.",
+        decline: "You can still use the service.",
+        detail: "You can change this later.",
+        yes: "Saved.",
+        no: "We'll delete them",
+      },
+      guardian: {
+        question: "May we keep this record?",
+        explanation: "We keep the record for this purpose.",
+        decline: "You can still use the service.",
+        detail: "You can change this later.",
+        yes: "Saved.",
+        no: "We'll delete them",
+      },
+      soleParent: {
+        question: "May we keep this record?",
+        explanation: "We keep the record for this purpose.",
+        decline: "You can still use the service.",
+        detail: "You can change this later.",
+        yes: "Saved.",
+        no: "We'll delete them",
+      },
+      renew: {
+        question: "May we keep this record?",
+        explanation: "We keep the record for this purpose.",
+        decline: "You can still use the service.",
+        detail: "You can change this later.",
+        yes: "Saved.",
+        no: "We'll delete them",
+      },
+      declared: {
+        question: "May we keep this record?",
+        explanation: "We keep the record for this purpose.",
+        decline: "You can still use the service.",
+        detail: "You can change this later.",
+        yes: "Saved.",
+        no: "We'll delete them",
+      },
+    };
+    const data = {
+      adds: { companyRecordTypes: [proof, state] },
+      search: [],
+      export: false,
+      grants: [],
+      companySchemas: {
+        [proof]: { immutable: true },
+        [state]: {
+          publicFields: { use: "text", ref: "text", withdrawn: "boolean" },
+        },
+      },
+      consentEvidence: {
+        proof,
+        state,
+        purposes: ["archive"],
+        fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn" },
+      },
+      consentRequests: { archive: copy },
+    };
+    expect(checkManifest(card({ data })).ok).toBe(false);
+    expect(
+      checkManifest(
+        card({
+          data: {
+            ...data,
+            purposeErasure: {
+              version: 1,
+              records: [
+                { resource: proof, purpose: "archive", erase: "record" },
+                { resource: state, purpose: "archive", erase: "record" },
+              ],
+            },
+          },
+        }),
+      ).ok,
+    ).toBe(true);
+    // A type left out, or the proof declared as not belonging, keeps the promise closed.
+    for (const records of [
+      [{ resource: proof, purpose: "archive", erase: "record" }],
+      [
+        { resource: proof, purpose: "archive", erase: "none" },
+        { resource: state, purpose: "archive", erase: "record" },
+      ],
+    ])
+      expect(
+        checkManifest(card({ data: { ...data, purposeErasure: { version: 1, records } } })).ok,
+      ).toBe(false);
+  });
+
+  it("names the person of each part, nested lists included, and stays complete", () => {
+    const visits = "clinic.visits",
+      notes = "clinic.notes";
+    const flow = {
+      id: "visit",
+      slot: "contact.tab",
+      title: "Visit",
+      content: {
+        flow: {
+          resource: visits,
+          purpose: "care",
+          blocks: [
+            { name: "patient", component: "person", label: "Patient" },
+            { name: "weight", component: "number", label: "Weight", protected: true },
+          ],
+        },
+      },
+    };
+    const declare = (records: unknown[], ui: unknown[] = []) =>
+      checkManifest(
+        card({
+          ui,
+          data: {
+            adds: { recordTypes: [visits, notes] },
+            search: [],
+            export: false,
+            grants: [],
+            purposeErasure: { version: 1, records },
+          },
+        }),
+      );
+    const valid = [
+      {
+        resource: visits,
+        purpose: "care",
+        erase: "parts",
+        parts: [
+          { path: "readings[].value", owner: "readings[].person" },
+          { path: "scan", file: true },
+        ],
+      },
+      { resource: notes, purpose: "care", erase: "none" },
+    ];
+    const plain = declare(valid);
+    expect(plain.ok).toBe(true);
+    if (plain.ok) {
+      expect(purposeErasureComplete(plain.manifest, "care")).toBe(true);
+      expect(purposeErasureComplete(plain.manifest, "other")).toBe(false);
+    }
+    for (const records of [
+      // duplicate entry, unknown type, parts without "parts", owner and person together
+      [...valid, valid[1]],
+      [{ resource: "clinic.unknown", purpose: "care", erase: "record" }],
+      [{ resource: visits, purpose: "care", erase: "record", parts: [{ path: "x" }] }],
+      [{ resource: visits, purpose: "care", erase: "record", owner: "a", person: "b" }],
+      [{ resource: notes, purpose: "care", erase: "none", owner: "who" }],
+      // a person that is not a person block of a flow writing the type
+      [{ resource: visits, purpose: "care", erase: "record", person: "patient" }],
+      // a path with a wrong shape
+      [{ resource: visits, purpose: "care", erase: "parts", parts: [{ path: "a..b" }] }],
+      [
+        {
+          resource: visits,
+          purpose: "care",
+          erase: "parts",
+          parts: [{ path: "weight" }, { path: "weight" }],
+        },
+      ],
+    ])
+      expect(declare(records).ok).toBe(false);
+    // Until a flow declares person blocks, a part cannot name one (see the flow contract).
+    expect(
+      declare([
+        { resource: visits, purpose: "care", erase: "parts", parts: [{ path: "w", person: "p" }] },
+      ]).ok,
+    ).toBe(false);
+    // A protected block of the purpose's flow left out keeps the declaration incomplete.
+    const stored = (parts: unknown[]) =>
+      ({
+        ui: [flow],
+        data: {
+          adds: { recordTypes: [visits, notes] },
+          purposeErasure: {
+            version: 1,
+            records: [
+              { resource: visits, purpose: "care", erase: "parts", parts },
+              { resource: notes, purpose: "care", erase: "none" },
+            ],
+          },
+        },
+      }) as unknown as PluginManifest;
+    expect(purposeErasureComplete(stored([{ path: "weight", person: "patient" }]), "care")).toBe(
+      true,
+    );
+    expect(purposeErasureComplete(stored([{ path: "scan", file: true }]), "care")).toBe(false);
   });
 
   it("keeps company scope separate from subject fields and visibility", () => {

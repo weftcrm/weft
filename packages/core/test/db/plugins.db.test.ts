@@ -110,6 +110,7 @@ import {
   setPersonRoles,
   setPersonSites,
   sweepPlugins,
+  sweepPurposeErasures,
   undoPluginRecord,
   unmergeContacts,
   withCompany,
@@ -2693,6 +2694,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0119_consent_history_closed.sql",
     "packages/core/migrations/0120_record_ai_destinations.sql",
     "packages/core/migrations/0121_flow_structure.sql",
+    "packages/core/migrations/0122_purpose_erasure.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -3252,6 +3254,74 @@ process.stdout.write(input.values ? input.operation + ":" + input.values.label :
     await rm(trustDir, { recursive: true, force: true });
     await rm(readyRoot, { recursive: true, force: true });
   }
+});
+
+// A signed update, or a return to the previous package, that erases less for
+// a purpose waits for the owner's acceptance at that moment.
+it("asks the owner before an update or a rollback erases less for a purpose", async () => {
+  const publisher = generateKeyPairSync("ed25519"),
+    reviewer = generateKeyPairSync("ed25519");
+  const trust = parsePrivateTrustConfig(
+    encodePrivateTrustConfig({
+      reviewerActive: reviewer.publicKey,
+      publishers: { bottega: [publisher.publicKey] },
+    }),
+  );
+  const pluginId = "com.example.bottega.erasure";
+  const card = sampleConsentCard();
+  const install = (version: string, proof: "record" | "none", accept = false) => {
+    const manifest = {
+      ...card,
+      id: pluginId,
+      publisher: "bottega",
+      version,
+      data: {
+        ...card.data,
+        purposeErasure: {
+          version: 1,
+          records: [
+            { resource: "courses.proof", purpose: "suggestions", erase: proof },
+            { resource: "courses.state", purpose: "suggestions", erase: "record" },
+          ],
+        },
+      },
+    };
+    const raw = JSON.stringify(
+      createPrivatePluginPackage({
+        companyId: company,
+        files: { "manifest.json": JSON.stringify(manifest) },
+        publisherPrivateKey: publisher.privateKey,
+        reviewerPrivateKey: reviewer.privateKey,
+      }),
+    );
+    const preview = inspectPrivatePluginPackage(raw, company, trust, "en");
+    if (!preview.ok) throw Error(preview.answer);
+    return installPrivatePlugin(business, company, owner, raw, preview.preview.consentDigest, {
+      trust,
+      acceptWeakerErasure: accept,
+    });
+  };
+  const current = async () =>
+    (await listPlugins(business, company, owner))?.find((p) => p.plugin_id === pluginId);
+  expect(await install("1.0.0", "record")).toEqual({ answer: "installed" });
+  expect(await install("1.1.0", "none")).toEqual({ answer: "erasure_review" });
+  expect((await current())?.version).toBe("1.0.0");
+  expect(await install("1.1.0", "none", true)).toEqual({ answer: "upgraded" });
+  // Erasing more needs no acceptance.
+  expect(await install("1.2.0", "record")).toEqual({ answer: "upgraded" });
+  const digest = (await current())?.privatePackage?.package_digest;
+  if (!digest) throw Error("missing package");
+  expect(await restorePlugin(business, company, owner, pluginId, digest, { trust })).toEqual({
+    answer: "erasure_review",
+  });
+  expect((await current())?.version).toBe("1.2.0");
+  expect(
+    await restorePlugin(business, company, owner, pluginId, digest, {
+      trust,
+      acceptWeakerErasure: true,
+    }),
+  ).toEqual({ answer: "restored" });
+  expect((await current())?.version).toBe("1.1.0");
 });
 
 it("rolls back interrupted signed upgrades and preserves records across upgrade and restore", async () => {
@@ -4467,6 +4537,8 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
   });
   expect(await update(false, stateVersion + 1)).toEqual({ status: "denied" });
   await checkModel(asset, false);
+  // The withdrawal queued the erasure of these people; new evidence waits for it.
+  expect(await sweepPurposeErasures(jobs, company)).toBeGreaterThan(0);
   bearer = await newContext();
   for (const [resource, recordKey] of [
     [proof, "new-proof"],
@@ -6671,6 +6743,13 @@ it("inventories personal stores and the reason for each exclusion", async () => 
       "Plugin transport and installation state, no core subject mapping",
     "weft.product_variants": "Field definitions and catalog configuration",
     "weft.products": "Field definitions and catalog configuration",
+    "weft.purpose_declarations":
+      "Purpose erasure declaration snapshots: record types and paths, no person data",
+    "weft.purpose_erasure_items":
+      "Purpose erasure items: outcome, reason and record id; the kept withdrawal state holds only purpose, state, time and proof reference",
+    "weft.purpose_erasures": "Purpose erasure jobs and owner outcomes without protected values",
+    "weft.purpose_holds": "Paths blocked for reading during review, without the values",
+    "weft.purpose_runs": "Engine run marker for the current transaction, no person data",
     "weft.push_devices": "Notification delivery references and staff preferences",
     "weft.push_queue": "Notification delivery references and staff preferences",
     "weft.quote_line_facts": "Staging and print metadata without original bytes",
@@ -7333,6 +7412,29 @@ it("records one consent answer and rejects stale links and declarations as evide
   await expect(changeCard("incomplete", { soleParent: undefined })).rejects.toThrow(
     "invalid consent request",
   );
+  const declared = structuredClone(card) as typeof card & {
+    data: typeof card.data & {
+      purposeErasure: {
+        version: 1;
+        records: { resource: string; purpose: string; erase: "none" | "record" | "parts" }[];
+      };
+      consentRequests: typeof card.data.consentRequests & {
+        suggestions: typeof card.data.consentRequests.suggestions & {
+          eraseOnDecline?: boolean;
+        };
+      };
+    };
+  };
+  // A complete declaration accounts for every record type of the purpose.
+  declared.data.purposeErasure = {
+    version: 1,
+    records: [
+      { resource: "courses.proof", purpose: "suggestions", erase: "record" },
+      { resource: "courses.state", purpose: "suggestions", erase: "record" },
+    ],
+  };
+  declared.data.consentRequests.suggestions.eraseOnDecline = true;
+  expect(checkManifestJson(JSON.stringify(declared)).ok).toBe(true);
   for (const invalid of [
     { eraseOnDecline: true },
     ...[
@@ -9958,6 +10060,15 @@ it("commits interactive sheets, decisions and audit exactly once and rolls back 
     healthPurposes: ["archive"],
     fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn", revokedAt: "when" },
   };
+  guarded.data.purposeErasure = {
+    version: 1,
+    records: [
+      { resource: proof, purpose: "archive", erase: "record" },
+      { resource: state, purpose: "archive", erase: "record" },
+      // Only the protected block belongs to the purpose; the rest of the sheet stays.
+      { resource: "workshop.sheet", purpose: "archive", erase: "parts", parts: [{ path: "code" }] },
+    ],
+  };
   for (const resource of [proof, state]) {
     guarded.data.grants.push(
       ...saluti.data.grants
@@ -10095,6 +10206,7 @@ it("commits interactive sheets, decisions and audit exactly once and rolls back 
       fields: { value: { ...evidence, withdrawn: true, when: new Date().toISOString() } },
     }),
   ).toMatchObject({ status: "saved" });
+  expect(await sweepPurposeErasures(jobs, company)).toBeGreaterThan(0);
   expect(await guard(ready)).toMatchObject({ status: "consent_missing" });
   const reopened = await guard({ phase: "open" });
   expect(reopened).toMatchObject({

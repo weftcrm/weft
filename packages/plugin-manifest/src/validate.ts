@@ -154,6 +154,33 @@ export interface ManifestJob {
   readonly misfire: "skip";
 }
 
+/** Where one part of a stored value lives, and whose data it is. */
+export interface PurposeErasurePart {
+  /** Dotted path into the value; "[]" after a key means every element of that list. */
+  readonly path: string;
+  /** Path to a contact id in the same value (relative to the list element when it shares the list). */
+  readonly owner?: string;
+  /** A flow person block whose value is the contact id (sheets). */
+  readonly person?: string;
+  /** The value at path is the id of a stored file that belongs to this purpose. */
+  readonly file?: true;
+}
+
+/** One record type for one purpose. "none" says the type does not belong to the purpose. */
+export interface PurposeErasureRecord {
+  readonly resource: string;
+  readonly purpose: string;
+  readonly erase: "none" | "record" | "parts";
+  readonly owner?: string;
+  readonly person?: string;
+  readonly parts?: readonly PurposeErasurePart[];
+}
+
+export interface PurposeErasure {
+  readonly version: 1;
+  readonly records: readonly PurposeErasureRecord[];
+}
+
 export interface PluginManifest {
   readonly sequenceTriggers?: readonly TemporalTrigger[];
   readonly format: 2;
@@ -177,6 +204,7 @@ export interface PluginManifest {
       >
     >;
     readonly consentRequests?: Readonly<Record<string, ConsentRequest>>;
+    readonly purposeErasure?: PurposeErasure;
     readonly consentEvidence?: {
       readonly ai?: {
         readonly health: string;
@@ -668,6 +696,46 @@ function validMeasurement(field: {
   );
 }
 
+/** Every record type of the plugin: contact records, company records and flow sheets. */
+export function pluginRecordTypes(manifest: PluginManifest): string[] {
+  return [
+    ...new Set([
+      ...manifest.data.adds.recordTypes,
+      ...(manifest.data.adds.companyRecordTypes ?? []),
+    ]),
+  ];
+}
+
+/**
+ * True when the declaration accounts for every record type of the plugin for this purpose,
+ * names every protected block of the purpose's flows, and covers the consent proof and state.
+ */
+export function purposeErasureComplete(manifest: PluginManifest, purpose: string): boolean {
+  const declaration = manifest.data.purposeErasure;
+  if (declaration?.version !== 1) return false;
+  const entries = new Map<string, PurposeErasureRecord>();
+  for (const record of declaration.records)
+    if (record.purpose === purpose) entries.set(record.resource, record);
+  if (pluginRecordTypes(manifest).some((type) => !entries.has(type))) return false;
+  for (const view of manifest.ui) {
+    const flow = view.content?.flow;
+    if (flow?.purpose !== purpose || !flow.resource) continue;
+    const entry = entries.get(flow.resource);
+    if (!entry || entry.erase === "none") return false;
+    if (entry.erase === "parts") {
+      const listed = new Set((entry.parts ?? []).map((part) => part.path));
+      for (const block of flow.blocks)
+        if (block.name && block.protected && !listed.has(block.name)) return false;
+    }
+  }
+  const evidence = manifest.data.consentEvidence;
+  if (evidence?.purposes.includes(purpose)) {
+    for (const resource of [evidence.proof, evidence.state])
+      if ((entries.get(resource)?.erase ?? "none") === "none") return false;
+  }
+  return true;
+}
+
 function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   for (const [index, trigger] of (manifest.sequenceTriggers ?? []).entries()) {
     const filter = trigger.triggerFilter;
@@ -779,7 +847,9 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   }
   for (const [purpose, request] of Object.entries(manifest.data.consentRequests ?? {})) {
     const path = `manifest.data.consentRequests.${purpose}`;
-    if (request.eraseOnDecline) return { code: "consent_erasure_unavailable", path };
+    const erasureReady = purposeErasureComplete(manifest, purpose);
+    if (request.eraseOnDecline && !erasureReady)
+      return { code: "consent_erasure_unavailable", path };
     for (const variant of [
       "self",
       "declared",
@@ -793,10 +863,11 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
     ] as const) {
       for (const [field, content] of Object.entries(request[variant] ?? {})) {
         if (
-          ((field === "decline" || field === "no") && /cancellazion/i.test(content)) ||
-          /cancelliamo|cancelleremo|eliminiamo|elimineremo|rimuoviamo|rimuoveremo|verranno cancellat|saranno cancellat|vengono cancellat|we['’]ll (delet|eras|remov)|data (is|are) (delet|eras|remov)|will (be )?(delet|eras|remov)|we (delet|eras|remov)/i.test(
-            content,
-          )
+          !erasureReady &&
+          (((field === "decline" || field === "no") && /cancellazion/i.test(content)) ||
+            /cancelliamo|cancelleremo|eliminiamo|elimineremo|rimuoviamo|rimuoveremo|verranno cancellat|saranno cancellat|vengono cancellat|we['’]ll (delet|eras|remov)|data (is|are) (delet|eras|remov)|will (be )?(delet|eras|remov)|we (delet|eras|remov)/i.test(
+              content,
+            ))
         )
           return { code: "consent_erasure_unavailable", path: `${path}.${variant}.${field}` };
         if (
@@ -855,7 +926,51 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   return undefined;
 }
 
+/** Names of the person blocks of the flows that write this resource. */
+function flowPeople(manifest: PluginManifest, resource: string) {
+  const names = new Set<string>();
+  for (const view of manifest.ui) {
+    const flow = view.content?.flow;
+    if (flow?.resource !== resource) continue;
+    for (const block of flow.blocks)
+      if ((block.component as string) === "person" && block.name) names.add(block.name);
+  }
+  return names;
+}
+
 function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
+  const erasure = manifest.data.purposeErasure;
+  if (erasure) {
+    const types = new Set(pluginRecordTypes(manifest));
+    const seen = new Set<string>();
+    for (const [index, record] of erasure.records.entries()) {
+      const path = `manifest.data.purposeErasure.records[${index}]`;
+      const key = `${record.resource}/${record.purpose}`;
+      if (seen.has(key) || !types.has(record.resource)) return { code: "reference", path };
+      seen.add(key);
+      if (
+        manifest.data.consentEvidence &&
+        !manifest.data.consentEvidence.purposes.includes(record.purpose)
+      )
+        return { code: "reference", path };
+      const people = flowPeople(manifest, record.resource);
+      const owned = (item: { owner?: string; person?: string }) =>
+        !(item.owner && item.person) && (!item.person || people.has(item.person));
+      if (
+        (record.erase === "parts") !== !!record.parts ||
+        (record.erase === "none" && (record.owner || record.person)) ||
+        (record.erase === "parts" && (record.owner || record.person)) ||
+        !owned(record)
+      )
+        return { code: "reference", path };
+      const paths = new Set<string>();
+      for (const [partIndex, part] of (record.parts ?? []).entries()) {
+        if (paths.has(part.path) || !owned(part))
+          return { code: "reference", path: `${path}.parts[${partIndex}]` };
+        paths.add(part.path);
+      }
+    }
+  }
   for (const connector of manifest.connectors) {
     const actions = new Set<string>(),
       routes = new Set<string>();

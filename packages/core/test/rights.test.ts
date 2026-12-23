@@ -33,8 +33,11 @@ it("requires every core and extension handler and suppresses shared data", async
 it("rejects extra text, missing entries, duplicates and a stale replica", () => {
   const event = { id: randomUUID(), subject: randomUUID(), operation: 1 as const, ordinal: 1 };
   validateJournal([event], 1);
+  validateJournal([{ ...event, operation: 6 }], 1);
+  validateJournal([{ ...event, operation: 7 }], 1);
   const withText = { ...event, body: "not allowed" };
   for (const list of [[withText], [], [{ ...event, ordinal: 2 }], [event, event]])
     expect(() => validateJournal(list, 1)).toThrow();
   expect(() => validateJournal([event], 2)).toThrow();
+  expect(() => validateJournal([{ ...event, operation: 8 as 1 }], 1)).toThrow();
 });

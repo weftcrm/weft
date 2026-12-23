@@ -3,7 +3,13 @@ import type pg from "pg";
 import { withCompany } from "./context.ts";
 import { coreStores } from "./rights.ts";
 
-type Entry = { id: string; ordinal: number; operation: 1 | 2 | 3 | 4 | 5; subject: string };
+type Entry = { id: string; ordinal: number; operation: 1 | 2 | 3 | 4 | 5 | 6 | 7; subject: string };
+/**
+ * What a plugin declared for one purpose when an erasure was carried out. It
+ * names record types and fields, never a person or a value. Its id is the hash
+ * of its body, and a journal entry of operation 7 names it.
+ */
+export type PurposeDeclaration = { id: string; body: unknown };
 const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
 export function validateJournal(entries: readonly Entry[], head: number) {
   if (
@@ -14,7 +20,7 @@ export function validateJournal(entries: readonly Entry[], head: number) {
         !uuid.test(entry.id) ||
         !uuid.test(entry.subject) ||
         entry.ordinal !== i + 1 ||
-        ![1, 2, 3, 4, 5].includes(entry.operation),
+        ![1, 2, 3, 4, 5, 6, 7].includes(entry.operation),
     ) ||
     new Set(entries.map((entry) => entry.id)).size !== entries.length
   )
@@ -22,11 +28,22 @@ export function validateJournal(entries: readonly Entry[], head: number) {
 }
 
 export interface RightsReplica {
-  /** Durable, append-only. Reject any conflicting prefix. */
-  replicate(company: string, entries: readonly Entry[]): Promise<void>;
+  /** Durable, append-only. Reject any conflicting prefix. Keep every declaration. */
+  replicate(
+    company: string,
+    entries: readonly Entry[],
+    declarations: readonly PurposeDeclaration[],
+  ): Promise<void>;
   /** Verify independently against the live high-water mark, never the restored copy. */
-  verifiedSnapshot(company: string): Promise<{ entries: readonly Entry[]; head: number } | null>;
+  verifiedSnapshot(company: string): Promise<{
+    entries: readonly Entry[];
+    head: number;
+    declarations?: readonly PurposeDeclaration[];
+  } | null>;
 }
+
+/** The replay of an erasure of one purpose could not finish. The restore stays closed. */
+export class PurposeRestoreClosed extends Error {}
 
 async function journal(client: pg.PoolClient) {
   return (
@@ -35,10 +52,24 @@ async function journal(client: pg.PoolClient) {
     )
   ).rows;
 }
+async function declarations(client: pg.PoolClient, entries: readonly Entry[]) {
+  const ids = entries.filter((entry) => entry.operation === 7).map((entry) => entry.subject);
+  if (ids.length === 0) return [];
+  return (
+    await client.query<PurposeDeclaration>(
+      "select id, body from weft.purpose_declarations where company_id=weft.require_company() and id=any($1::uuid[]) order by id",
+      [ids],
+    )
+  ).rows;
+}
+
 export async function replicateRights(pool: pg.Pool, company: string, replica: RightsReplica) {
-  const entries = await withCompany(pool, company, journal);
+  const { entries, declared } = await withCompany(pool, company, async (client) => {
+    const entries = await journal(client);
+    return { entries, declared: await declarations(client, entries) };
+  });
   validateJournal(entries, entries.length);
-  await replica.replicate(company, entries);
+  await replica.replicate(company, entries, declared);
 }
 
 /** Offline migrator only. Keep web, queues, indexers and exports stopped until this resolves. */
@@ -73,14 +104,38 @@ export async function replayRights(
       })
     )
       throw new Error("Divergent rights journal");
+    // Put back the declarations the replica kept. Each id must be the hash of
+    // its body, so a replica cannot change what an erasure removes.
+    for (const declaration of snapshot.declarations ?? []) {
+      const stored = await client.query<{ id: string }>(
+        "select weft.purpose_declaration_restore($1::jsonb) as id",
+        [JSON.stringify(declaration.body)],
+      );
+      if (stored.rows[0]?.id !== declaration.id) throw new Error("Invalid purpose declaration");
+    }
     for (const entry of snapshot.entries.slice(local.length)) {
-      const result = await client.query("select weft.replay_right($1,$2,$3,$4) as ready", [
-        entry.id,
-        entry.ordinal,
-        entry.operation,
-        entry.subject,
-      ]);
-      if (result.rows[0]?.ready !== true) throw new Error("Privacy review required");
+      let ready: boolean;
+      try {
+        const result = await client.query("select weft.replay_right($1,$2,$3,$4) as ready", [
+          entry.id,
+          entry.ordinal,
+          entry.operation,
+          entry.subject,
+        ]);
+        ready = result.rows[0]?.ready === true;
+      } catch (error) {
+        if ((error as { code?: string }).code !== "WPD01") throw error;
+        throw new PurposeRestoreClosed(
+          "Purpose erasure declaration unavailable in the replica: the restore stays closed. " +
+            "Recover the declarations from the rights replica before opening this copy.",
+        );
+      }
+      if (!ready && entry.operation === 7)
+        throw new PurposeRestoreClosed(
+          "A restored item could not be erased for its purpose: the restore stays closed. " +
+            "Repair the item in the offline copy and replay again.",
+        );
+      if (!ready) throw new Error("Privacy review required");
       for (const apply of extensions.values()) await apply(entry);
     }
   });
