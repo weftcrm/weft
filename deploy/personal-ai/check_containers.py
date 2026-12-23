@@ -20,7 +20,9 @@ for container in json.loads(docker("inspect", *ids)):
     assert host["CapDrop"] == ["ALL"], service
     assert "no-new-privileges:true" in host["SecurityOpt"], service
     assert host["IpcMode"] == "none" and not host["PidMode"], service
-    assert host["PidsLimit"] == (64 if service.startswith("grok") else 32), service
+    # The launcher filter keeps these two at one process whatever the limit.
+    pids = {"openai": 64, "grok": 128}.get(service.split("-")[0], 32)
+    assert host["PidsLimit"] == pids, service
     assert host["Memory"] == host["MemorySwap"] == 1024**3, service
     assert host["NanoCpus"] == 1_000_000_000, service
     mounts = container["Mounts"]

@@ -54,11 +54,13 @@ services:
     command: [runner.py, Gemini]
   openai:
     <<: *runner
+    # Linux counts threads here. The launcher restricts ChatGPT to one process.
+    pids_limit: 64
     command: [runner.py, OpenAI]
   grok:
     <<: *runner
-    # Linux counts threads here. The launcher restricts Grok to one process.
-    pids_limit: 64
+    # Same limit, same launcher filter. Grok fixes its own number of threads.
+    pids_limit: 128
     command: [runner.py, Grok]
 
   # Each replica owns its PID namespace, scratch space and one question.
@@ -73,10 +75,11 @@ services:
   openai-ask:
     <<: *runner
     scale: ${QUESTION_SLOTS:-2}
+    pids_limit: 64
     command: [runner.py, OpenAI, ask]
   grok-ask:
     <<: *runner
-    pids_limit: 64
+    pids_limit: 128
     scale: ${QUESTION_SLOTS:-2}
     command: [runner.py, Grok, ask]
 
@@ -95,17 +98,19 @@ services:
     command: [runner.py, Gemini, "61004"]
   openai-login-1:
     <<: *runner
+    pids_limit: 64
     command: [runner.py, OpenAI, "61005"]
   openai-login-2:
     <<: *runner
+    pids_limit: 64
     command: [runner.py, OpenAI, "61006"]
   grok-login-1:
     <<: *runner
-    pids_limit: 64
+    pids_limit: 128
     command: [runner.py, Grok, "61007"]
   grok-login-2:
     <<: *runner
-    pids_limit: 64
+    pids_limit: 128
     command: [runner.py, Grok, "61008"]
 
 volumes:

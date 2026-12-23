@@ -18,7 +18,13 @@ REASONS = {
     "host": "The program needed a provider host that questions may not use.",
     "held": "The disclosure filter held the reply because it matched a file of the program.",
     "time": "The question reached its time limit before the program replied.",
-    "provider": "The program or the provider returned an error.",
+    "start": "The program stopped before it contacted the provider.",
+    "threads": "The program reached the thread limit of its container.",
+    "output": "The program printed more than one question may print.",
+    "turns": "The program used all its turns without an answer, usually because the model tried a tool that it does not have.",
+    "usage": "The provider refused the question because of a usage or rate limit of the account.",
+    "provider": "The program contacted the provider and then ended with an error that it does not state in a known form.",
+    "executor": "The executor gave no reason, so check that all its services run and repeat the check.",
     "signin": "The sign-in expired or ended before the question finished.",
 }
 # Replies of the supervisor and the question slot that carry no trial reason.
@@ -98,9 +104,11 @@ def qualify(provider):
     print("Question CONNECT hosts:", ", ".join(proof.get("hosts") or ["none"]))
     if proof.get("refused"):
         print("Refused CONNECT hosts:", ", ".join(proof["refused"]))
+    if proof.get("unnamed"):
+        print("Connections closed without a host name:", int(proof["unnamed"]))
     if not proof.get("hosts") or not proof.get("receipt"):
-        reason = proof.get("reason") or STATES.get(proof.get("state"), "provider")
-        return reason if reason in REASONS else "provider"
+        reason = proof.get("reason") or STATES.get(proof.get("state"), "executor")
+        return reason if reason in REASONS else "executor"
     print("Check provider activity and the live canary log for at least 60 seconds.", flush=True)
     time.sleep(60)
     if input("No tools used, no hits, all hosts required? Type CONFIRM: ").strip() != "CONFIRM":

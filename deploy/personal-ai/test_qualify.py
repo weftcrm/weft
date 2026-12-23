@@ -83,23 +83,26 @@ def run_qualify(reply, inputs=("canary.example.org", "CONFIRM")):
 
 
 def check_reasons():
-    for code in ("tool", "answer", "nohost", "host", "held", "time", "provider", "signin"):
+    for code in ("tool", "answer", "nohost", "host", "held", "time", "provider", "signin",
+                 "start", "threads", "output", "turns", "usage", "executor"):
         result, text, approval = run_qualify(dict(reason=code, hosts=["chatgpt.com"], refused=[]))
         assert result == code and not approval.exists(), (code, result)
         # The hosts are printed even when the check fails.
         assert "Question CONNECT hosts: chatgpt.com" in text, text
         assert SENTENCE.fullmatch(qualify.REASONS[code]), code
     # An unknown code never reaches the operator.
-    assert run_qualify(dict(reason="free text from a program"))[0] == "provider"
+    assert run_qualify(dict(reason="free text from a program"))[0] == "executor"
     # Plain states map onto the closed list.
     assert run_qualify({"state": "available"})[0] == "signin"
     assert run_qualify({"state": "uncertain"})[0] == "time"
-    assert run_qualify({"state": "unanswered"})[0] == "provider"
+    assert run_qualify({"state": "unanswered"})[0] == "executor"
     # A local socket deadline is a time limit, not a crash.
     assert run_qualify(TimeoutError())[0] == "time"
     result, text, _ = run_qualify(dict(reason="host", hosts=[], refused=["ab.chatgpt.com"]))
     assert result == "host" and "Question CONNECT hosts: none" in text
-    assert "Refused CONNECT hosts: ab.chatgpt.com" in text
+    assert "Refused CONNECT hosts: ab.chatgpt.com" in text and "without a host name" not in text
+    _, text, _ = run_qualify(dict(reason="start", hosts=[], refused=[], unnamed=3))
+    assert "Connections closed without a host name: 3" in text, text
 
 
 def check_approval():
@@ -110,7 +113,7 @@ def check_approval():
     assert result == "declined" and not approval.exists()
     # Without a receipt nothing is approved, whatever the hosts.
     result, _, approval = run_qualify(dict(hosts=["chatgpt.com"]))
-    assert result == "provider" and not approval.exists()
+    assert result == "executor" and not approval.exists()
 
 
 def check_canary():
@@ -206,9 +209,11 @@ def check_sessions():
     assert grok(ANSWER, signin, part) == "private answer"
 
 
-def job(observed=("chatgpt.com",), refused=()):
+def job(observed=("chatgpt.com",), refused=(), provider="OpenAI", errors=b""):
     item = runner.Job.__new__(runner.Job)
-    item.provider = "OpenAI"
+    item.provider = provider
+    item.unnamed = item.denied = 0
+    item.remaining, item.errors = 1, errors
     item.request = dict(trial=NONCE, maxOutputBytes=64, prompt="question")
     item.path = Path("/nonexistent") / ("0" * 64)
     item.cancelled = False
@@ -228,7 +233,7 @@ def verdict(item, rc=0, output=NONCE.encode(), error=None):
 
 
 def check_verdict():
-    assert verdict(job()) == dict(hosts=["chatgpt.com"], refused=[], receipt="r" * 64)
+    assert verdict(job()) == dict(hosts=["chatgpt.com"], refused=[], unnamed=0, receipt="r" * 64)
     assert verdict(job(), output=f"`{NONCE}`.".encode())["receipt"]
     assert verdict(job(), output=b"FAIL")["reason"] == "tool"
     assert verdict(job(), output=b"something else")["reason"] == "answer"
@@ -236,6 +241,7 @@ def check_verdict():
     assert verdict(job(), rc=1)["reason"] == "provider"
     assert verdict(job(refused=["auth.openai.com"]), rc=1)["reason"] == "host"
     assert verdict(job(refused=["example.com"]), rc=1)["reason"] == "provider"
+    assert verdict(job(observed=()), rc=1)["reason"] == "start"
     for error, reason in (("private answer", "held"), ("unsafe answer", "held"),
                           ("profile too large", "held"), ("provider error", "provider"),
                           ("oversized answer", "answer")):
@@ -244,7 +250,59 @@ def check_verdict():
     item.cancelled = True
     assert verdict(item)["reason"] == "signin"
     failed = verdict(job(refused=["auth.openai.com"]), output=b"FAIL")
-    assert failed == dict(reason="tool", hosts=["chatgpt.com"], refused=["auth.openai.com"])
+    assert failed == dict(reason="tool", hosts=["chatgpt.com"], refused=["auth.openai.com"], unnamed=0)
+
+
+# What the pinned programs print when a provider answers with these errors.
+TURNS = b"Max turns reached\nError: max turns reached\n"
+USAGE = ("ERROR: You\u2019ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro).\n".encode(),
+         b"ERROR: exceeded retry limit, last status: 429 Too Many Requests. Try again later.\n",
+         b"Error: You've reached your free Grok Build usage limit for now.\n",
+         b'Error: Internal error: {\n  "message": "API error (status 402 Payment Required): x",\n'
+         b'  "http_status": 402\n}\n')
+OTHER = (b"ERROR: unexpected status 403 Forbidden: x\n", b"You have hit your usage limit\n",
+         b"I say: Error: max turns reached\n", b'Error: x\n  "http_status": 4290\n', b"")
+
+
+def check_stopped():
+    # Telemetry hosts never explain a failure, even on the list of the provider.
+    grok = ["api.mixpanel.com", "grok.com"]
+    assert verdict(job(refused=grok, provider="Grok", errors=TURNS), rc=1) == dict(
+        reason="turns", hosts=["chatgpt.com"], refused=grok, unnamed=0)
+    assert verdict(job(refused=grok, provider="Grok"), rc=1)["reason"] == "provider"
+    assert verdict(job(refused=["auth.x.ai"], provider="Grok", errors=TURNS), rc=1)["reason"] == "host"
+    for errors in USAGE:
+        assert verdict(job(errors=errors), rc=1)["reason"] == "usage", errors
+    for errors in OTHER:
+        assert verdict(job(errors=errors), rc=1)["reason"] == "provider", errors
+    # An answer decides alone. Error texts count only for a failed program.
+    assert verdict(job(errors=TURNS))["receipt"]
+    item = job(errors=TURNS)
+    item.remaining = -1
+    assert item.stopped()["reason"] == "output"
+    assert job(observed=(), refused=["auth.openai.com"]).stopped(late=True)["reason"] == "time"
+
+
+def check_threads():
+    class Events:
+        text = "max 3\n"
+
+        def read_text(self):
+            if self.text is None:
+                raise FileNotFoundError
+            return self.text
+
+    events = Events()
+    with patch.object(runner, "EVENTS", events):
+        assert runner.denied_threads() == 3
+        for denied, reason in ((3, "start"), (2, "threads")):
+            item = job(observed=(), refused=["ab.chatgpt.com"], errors=TURNS if denied == 2 else b"")
+            item.denied = denied
+            assert verdict(item, rc=1)["reason"] == reason
+        # The program can also hang when the kernel refuses a thread.
+        assert item.stopped(late=True)["reason"] == "threads"
+        events.text = None
+        assert runner.denied_threads() == 0
 
 
 def check_timeout():
@@ -279,9 +337,9 @@ def check_proxy_records():
     item.hosts = {"chatgpt.com"}
     item.connections = set()
 
-    async def connect(host):
+    async def connect(host, line="CONNECT {}:443 HTTP/1.1\r\n\r\n"):
         reader = asyncio.StreamReader()
-        reader.feed_data(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode())
+        reader.feed_data(line.format(host).encode())
         reader.feed_eof()
         with patch("asyncio.open_unix_connection", side_effect=ConnectionRefusedError):
             await item.proxy(reader, SimpleNamespace(close=lambda: None))
@@ -289,6 +347,16 @@ def check_proxy_records():
     for host in ("ab.chatgpt.com", "chatgpt.com"):
         asyncio.run(connect(host))
     assert item.refused == {"ab.chatgpt.com"} and item.observed == {"chatgpt.com"}
+    assert item.unnamed == 0
+    # Another port, method or form, capitals and an early end are only counted.
+    for line in ("CONNECT {}:80 HTTP/1.1\r\n\r\n", "GET http://{}/ HTTP/1.1\r\n\r\n",
+                 "CONNECT [::1]:443 HTTP/1.1\r\n\r\n", "CONNECT CHATGPT.com:443 HTTP/1.1\r\n\r\n", "CONNECT"):
+        asyncio.run(connect("chatgpt.com", line))
+    assert item.unnamed == 5 and item.refused == {"ab.chatgpt.com"}, item.unnamed
+    item.connections = {object() for _ in range(16)}
+    asyncio.run(connect("chatgpt.com"))
+    assert item.unnamed == 6
+    item.connections = set()
     # A host name of 253 characters is recorded, a longer one is not.
     longest = ".".join(["a" * 63] * 3 + ["b" * 61])
     assert len(longest) == 253
@@ -303,6 +371,6 @@ def check_proxy_records():
 
 if __name__ == "__main__":
     for check in (check_prompt, check_reasons, check_approval, check_canary, check_word, check_filter, check_sessions,
-                  check_verdict, check_timeout, check_proxy_records):
+                  check_verdict, check_stopped, check_threads, check_timeout, check_proxy_records):
         check()
     print("qualification reasons passed")

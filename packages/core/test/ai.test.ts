@@ -141,6 +141,8 @@ it("keeps remote login and stdin-only prompt arguments in the official registry"
     "--ignore-user-config",
     "-c",
     'web_search="disabled"',
+    "-c",
+    "analytics.enabled=false",
     "--no-subagents",
     "--disable",
     "apps",
@@ -199,6 +201,7 @@ it("keeps remote login and stdin-only prompt arguments in the official registry"
       "exit_plan_mode",
       "ask_user_question",
       "send_feedback",
+      "send_subagent_message",
       "image_gen",
       "image_edit",
       "image_to_video",
@@ -210,7 +213,7 @@ it("keeps remote login and stdin-only prompt arguments in the official registry"
     "--no-subagents",
     "--no-memory",
     "--max-turns",
-    "1",
+    "3",
   ]);
   expect(p.Gemini.questions).toBe(false);
   expect(p.Grok.statusVerified).toBe(false);
