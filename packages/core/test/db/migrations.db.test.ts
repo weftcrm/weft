@@ -132,7 +132,8 @@ const SHIPPED = [
   "0122_quote_signature",
   "0123_quote_letters",
   "0124_purpose_erasure",
-  "0125_web_reminders",
+  "0125_plugin_documents",
+  "0126_web_reminders",
 ];
 
 const databases: TestDatabase[] = [];

@@ -70,3 +70,53 @@ export {
   MAX_RPC_BYTES,
   MAX_RPC_DEPTH,
 } from "./wire.ts";
+
+/** Sales document actions receive these values in context, with empty values and no RPC grants. */
+export interface DocumentBinding {
+  quoteId: string;
+  revision: number;
+  lineId: string;
+  sheetId: string;
+  version: number;
+}
+export interface PurchaseSheet {
+  binding: DocumentBinding;
+  payload: {
+    choices: Record<string, { side: "A" | "B" | "single" | null; value: string | string[] }>;
+    requiredText: boolean;
+  };
+}
+export interface SupplierDocumentInput {
+  lang: "it" | "en";
+  selection: DocumentBinding;
+  sheet: PurchaseSheet;
+  supplierId: string;
+  settings: { supplierIds: string[]; durationSeconds: number };
+}
+export interface OrderDocumentInput {
+  lang: "it" | "en";
+  order: {
+    id: string;
+    revisionId: string;
+    revision: number;
+    number: string;
+    buyer: string;
+    lines: { text: string; technical: DocumentBinding | "not_applicable" | "missing" }[];
+    totals: string[];
+  };
+  tax: {
+    revisionId: string;
+    pack: string;
+    version: string;
+    regime: string;
+    kind: "person" | "company";
+    identifiers: { label: string; value: string }[];
+    status: "ready" | "missing" | "disabled" | "unverified";
+    verified: boolean;
+  };
+  settings: { company: string; address: string; privacyEmail: string; bank: string };
+  sheets: PurchaseSheet[];
+}
+export interface DocumentPages {
+  pages: string[][];
+}

@@ -19,6 +19,7 @@ export function QuoteLetterShare({
   quoteId,
   letter,
   share,
+  bound,
   texts,
   mail,
   writable,
@@ -27,6 +28,7 @@ export function QuoteLetterShare({
   locale: Locale;
   quoteId: string;
   letter: QuoteLetter | null;
+  bound?: boolean;
   share: QuoteShareView | null;
   texts: readonly ShareFreeText[];
   mail: readonly LetterMailTarget[];
@@ -93,96 +95,98 @@ export function QuoteLetterShare({
           </div>
         ) : null}
       </section>
-      <section className="room__section" id="share" data-quote-share="">
-        <h2 className="room__heading">{t("quotes.share.heading")}</h2>
-        <p className="field__hint">{t("quotes.share.hint")}</p>
-        {texts.map((item) => (
-          <form
-            key={item.hash}
-            action={decideShareTextAction}
-            className="form"
-            data-share-text={item.hash}
-          >
-            <input type="hidden" name="quote" value={quoteId} />
-            <input type="hidden" name="hash" value={item.hash} />
-            <p className="room__text">{item.original}</p>
-            {item.choice ? (
-              <p className="field__hint">
-                {t(
-                  item.choice === "include"
-                    ? "quotes.share.choice.include"
-                    : item.choice === "correct"
-                      ? "quotes.share.choice.correct"
-                      : "quotes.share.choice.exclude",
-                )}
-                {item.corrected ? `: ${item.corrected}` : ""}
-              </p>
-            ) : null}
-            {writable ? (
-              <>
-                <label className="field__hint">
-                  <input type="radio" name="choice" value="include" required />{" "}
-                  {t("quotes.share.include")}
-                </label>
-                <label className="field__hint">
-                  <input type="radio" name="choice" value="correct" /> {t("quotes.share.correct")}
-                </label>
-                <label className="field__hint">
-                  <input type="radio" name="choice" value="exclude" /> {t("quotes.share.exclude")}
-                </label>
-                <TextArea
-                  name="corrected"
-                  label={t("quotes.share.corrected")}
-                  maxLength={8000}
-                  required={false}
-                  rows={2}
-                />
-                <Submit label={t("quotes.share.decide")} />
-              </>
-            ) : null}
-          </form>
-        ))}
-        {share?.live ? (
-          <p className="room__text" data-quote-share-live="">
-            {t("quotes.share.live", {
-              opens: String(share.opensUsed),
-              max: String(share.maxOpens),
-            })}
-          </p>
-        ) : (
-          <p className="room__text">{t("quotes.share.empty")}</p>
-        )}
-        {writable ? (
-          <ShareIssueForm
-            quoteId={quoteId}
-            live={share?.live === true}
-            stamp={texts
-              .map((item) => `${item.hash}:${item.choice ?? ""}:${item.corrected ?? ""}`)
-              .join("|")}
-            previewLabel={t("quotes.share.preview")}
-            confirmLabel={t("quotes.share.issue")}
-            once={t("quotes.share.once")}
-            problem={t("quotes.share.problem")}
-            problems={{
-              share_field: t("quotes.notice.share_field"),
-              share_undecided: t("quotes.notice.share_undecided"),
-              share_changed: t("quotes.notice.share_changed"),
-              share_unprintable: t("quotes.notice.share_unprintable"),
-              sales_off: t("quotes.notice.share_sales_off"),
-              denied: t("quotes.notice.share_denied"),
-            }}
-            catalogueLabel={t("quotes.share.catalogue")}
-            fieldsLabel={t("quotes.share.fields")}
-            fieldName={fieldName}
-          />
-        ) : null}
-        {writable && share?.live ? (
-          <form action={revokeQuoteShareAction} className="quote-actions">
-            <input type="hidden" name="quote" value={quoteId} />
-            <Submit label={t("quotes.share.revoke")} />
-          </form>
-        ) : null}
-      </section>
+      {bound ? null : (
+        <section className="room__section" id="share" data-quote-share="">
+          <h2 className="room__heading">{t("quotes.share.heading")}</h2>
+          <p className="field__hint">{t("quotes.share.hint")}</p>
+          {texts.map((item) => (
+            <form
+              key={item.hash}
+              action={decideShareTextAction}
+              className="form"
+              data-share-text={item.hash}
+            >
+              <input type="hidden" name="quote" value={quoteId} />
+              <input type="hidden" name="hash" value={item.hash} />
+              <p className="room__text">{item.original}</p>
+              {item.choice ? (
+                <p className="field__hint">
+                  {t(
+                    item.choice === "include"
+                      ? "quotes.share.choice.include"
+                      : item.choice === "correct"
+                        ? "quotes.share.choice.correct"
+                        : "quotes.share.choice.exclude",
+                  )}
+                  {item.corrected ? `: ${item.corrected}` : ""}
+                </p>
+              ) : null}
+              {writable ? (
+                <>
+                  <label className="field__hint">
+                    <input type="radio" name="choice" value="include" required />{" "}
+                    {t("quotes.share.include")}
+                  </label>
+                  <label className="field__hint">
+                    <input type="radio" name="choice" value="correct" /> {t("quotes.share.correct")}
+                  </label>
+                  <label className="field__hint">
+                    <input type="radio" name="choice" value="exclude" /> {t("quotes.share.exclude")}
+                  </label>
+                  <TextArea
+                    name="corrected"
+                    label={t("quotes.share.corrected")}
+                    maxLength={8000}
+                    required={false}
+                    rows={2}
+                  />
+                  <Submit label={t("quotes.share.decide")} />
+                </>
+              ) : null}
+            </form>
+          ))}
+          {share?.live ? (
+            <p className="room__text" data-quote-share-live="">
+              {t("quotes.share.live", {
+                opens: String(share.opensUsed),
+                max: String(share.maxOpens),
+              })}
+            </p>
+          ) : (
+            <p className="room__text">{t("quotes.share.empty")}</p>
+          )}
+          {writable ? (
+            <ShareIssueForm
+              quoteId={quoteId}
+              live={share?.live === true}
+              stamp={texts
+                .map((item) => `${item.hash}:${item.choice ?? ""}:${item.corrected ?? ""}`)
+                .join("|")}
+              previewLabel={t("quotes.share.preview")}
+              confirmLabel={t("quotes.share.issue")}
+              once={t("quotes.share.once")}
+              problem={t("quotes.share.problem")}
+              problems={{
+                share_field: t("quotes.notice.share_field"),
+                share_undecided: t("quotes.notice.share_undecided"),
+                share_changed: t("quotes.notice.share_changed"),
+                share_unprintable: t("quotes.notice.share_unprintable"),
+                sales_off: t("quotes.notice.share_sales_off"),
+                denied: t("quotes.notice.share_denied"),
+              }}
+              catalogueLabel={t("quotes.share.catalogue")}
+              fieldsLabel={t("quotes.share.fields")}
+              fieldName={fieldName}
+            />
+          ) : null}
+          {writable && share?.live ? (
+            <form action={revokeQuoteShareAction} className="quote-actions">
+              <input type="hidden" name="quote" value={quoteId} />
+              <Submit label={t("quotes.share.revoke")} />
+            </form>
+          ) : null}
+        </section>
+      )}
     </>
   );
 }

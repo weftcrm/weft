@@ -2699,7 +2699,8 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0122_quote_signature.sql",
     "packages/core/migrations/0123_quote_letters.sql",
     "packages/core/migrations/0124_purpose_erasure.sql",
-    "packages/core/migrations/0125_web_reminders.sql",
+    "packages/core/migrations/0125_plugin_documents.sql",
+    "packages/core/migrations/0126_web_reminders.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6852,6 +6853,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.oauth_grants": "Staff accounts and authorization only",
     "weft.oauth_refresh": "Staff accounts and authorization only",
     "weft.oauth_requests": "Staff accounts and authorization only",
+    "weft.order_document_checks":
+      "Owner review and identifiers in the buyer export, held with the order.",
     "weft.order_revisions": "Quote export and contract review",
     "weft.outbox": "Job scheduling and operational references",
     "weft.payment_events": "Quote export and contract review",
@@ -6865,6 +6868,9 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.plugin_event_contexts":
       "Plugin transport and installation state, no core subject mapping",
     "weft.plugin_jobs": "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_document_events": "Staff audit of document decisions without document contents",
+    "weft.plugin_documents":
+      "Actor-bound previews erased on hold. Issued order copies stay under contract review.",
     "weft.plugin_sheet_owners":
       "Subject and purpose of each protected sheet value. Withdrawal and erase_sheet_values remove only that person's values; the row keeps no value.",
     "weft.plugin_sheets":
@@ -12694,7 +12700,16 @@ it("signs and prints a quote whose line a flow filled with protected values of t
     SMS_ID,
     startQuoteSignature,
   } = await import("../../src/index.ts");
-  const h = await reviewHarness();
+  const h = await reviewHarness((manifest) => {
+    manifest.documents = {
+      supplierDocument: "workshop.supplier@1",
+      orderDocument: "workshop.order@1",
+      purchaseFields: ["layout", "note", "subject_note"],
+      supplierRows: ["single", "two"],
+    };
+    for (const id of ["workshop.supplier", "workshop.order"])
+      manifest.actions.push({ id, version: 1, risk: "read", effects: [] });
+  });
   const { call, open, consent, row, contact, relative, base } = h;
   vi.stubEnv("WEFT_VAULT_KEY", randomBytes(32).toString("hex"));
   try {
@@ -12732,6 +12747,38 @@ it("signs and prints a quote whose line a flow filled with protected values of t
       origins: { note: "proposed", subject_note: "proposed" },
     });
     if (!saved.saved) throw Error("missing sheet " + JSON.stringify(saved));
+    const docs = await import("../../src/plugin-documents.ts");
+    const client = { pool: business, companyId: h.tenant, actor: h.person };
+    expect(await docs.documentSettings(client)).toMatchObject({
+      available: [
+        expect.objectContaining({
+          plugin: h.pluginId,
+          generation: h.generation,
+          rows: ["single", "two"],
+        }),
+      ],
+    });
+    const settings = { plugin: h.pluginId, generation: h.generation, suppliers: ["Joinery"] };
+    await docs.saveDocumentSettings(client, settings);
+    const preview = () =>
+      docs.previewPluginDocument(
+        client,
+        jobs,
+        h.quote,
+        "en",
+        { line: h.lineId, supplier: "Joinery" },
+        h.options,
+      );
+    const draft = await preview();
+    expect(draft.excluded).toEqual(expect.arrayContaining(["note", "subject_note", "person_b"]));
+    expect(JSON.stringify(h.inputs.at(-1))).not.toMatch(
+      /Alice private|Bob private|person_b|subject_note/,
+    );
+    await expect(docs.confirmPluginDocument(client, h.quote, draft.id, true)).rejects.toThrow();
+    await admin.query(
+      "update weft.plugins set manifest=manifest||jsonb_build_object('fiscalIdentifiers',array[]::text[]) where company_id=$1 and plugin_id=$2",
+      [h.tenant, "com.weft.tax-it"],
+    );
     // A simulated SMS provider and an approved code template, as for any signature.
     expect((await installOfficialPlugin(...base, SMS_ID)).answer).toBe("installed");
     const scope = { business, companyId: h.tenant, actor: h.person };
@@ -12814,6 +12861,73 @@ it("signs and prints a quote whose line a flow filled with protected values of t
       note: "Bob private",
       subject_note: "Alice private",
     });
+    await expect(docs.confirmPluginDocument(client, h.quote, draft.id, true)).rejects.toThrow();
+    const accepted = await preview();
+    const delivery = await docs.confirmPluginDocument(client, h.quote, accepted.id, true);
+    if (!("url" in delivery)) throw Error();
+    expect((await docs.documentList(client, h.quote)).links).toHaveLength(1);
+    const pending = await preview();
+    await consent("no", relative, true);
+    expect((await docs.documentList(client, h.quote)).links).toHaveLength(0);
+    await expect(docs.confirmPluginDocument(client, h.quote, pending.id, true)).rejects.toThrow();
+    const after = await preview();
+    expect(after.pdf).toBeTruthy();
+    expect(JSON.stringify(h.inputs.at(-1))).not.toContain(relative);
+    // Visit all four pairs of consent states, changing one person at a time.
+    // A consent renewal must not bring back a withdrawn link or note.
+    for (const [person, choice] of [
+      [contact, "no"],
+      [relative, "yes"],
+      [contact, "yes"],
+      [relative, "no"],
+    ] as const) {
+      const reviewed = await preview();
+      const issued = await docs.confirmPluginDocument(client, h.quote, reviewed.id, true);
+      if (!("url" in issued)) throw Error();
+      const asset = new URL(issued.url, "https://example.test").searchParams.get("file");
+      await consent(choice, person, true);
+      if (choice === "no")
+        expect(
+          (await admin.query("select id from weft.private_assets where id=$1", [asset])).rows,
+        ).toHaveLength(0);
+      const next = await preview();
+      expect(next.excluded).toContain("note");
+      const wire = JSON.stringify(h.inputs.at(-1));
+      for (const field of [contact, relative, "Alice private", "Bob private", "subject_note"])
+        expect(wire).not.toContain(field);
+    }
+    const orderId = (
+      await admin.query("select id from weft.order_revisions where quote_id=$1", [h.quote])
+    ).rows[0].id;
+    const revision = (
+      await admin.query(
+        "select number,tax_snapshot,document_case from weft.order_revisions where id=$1",
+        [orderId],
+      )
+    ).rows[0];
+    await docs.saveDocumentSettings(client, {
+      ...settings,
+      company: {
+        company: "Workshop",
+        address: "Main",
+        privacyEmail: "a@example.test",
+        bank: "Example",
+      },
+    });
+    await docs.verifyDocumentCase(client, h.quote, orderId, {});
+    const order = await docs.previewPluginDocument(
+      client,
+      jobs,
+      h.quote,
+      "en",
+      { orderId },
+      h.options,
+    );
+    expect(
+      readPrintedText(Buffer.from(order.pdf, "base64"), await loadPrintFonts())
+        .runs.map((r) => r.text)
+        .join(" "),
+    ).toContain(revision.number);
   } finally {
     vi.unstubAllEnvs();
     await h.cleanup();

@@ -8370,15 +8370,20 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         return new URL(page.url()).pathname;
       });
     await test.step("interactive workshop in contact, menu and live quote line", async () => {
+      const files = workshopFiles(join(PACKAGE, "../../examples/workshop"), executable);
+      if (executable) {
+        const manifest = JSON.parse(files["manifest.json"]);
+        manifest.actions.push({ id: "workshop.supplier", version: 1, risk: "read", effects: [] });
+        manifest.documents = {
+          supplierDocument: "workshop.supplier@1",
+          purchaseFields: ["layout"],
+          supplierRows: ["single", "two"],
+        };
+        files["manifest.json"] = JSON.stringify(manifest);
+      }
       const pkg = createPrivatePluginPackage({
         companyId: company,
-        files: executable
-          ? workshopFiles(join(PACKAGE, "../../examples/workshop"))
-          : {
-              "manifest.json": workshopFiles(join(PACKAGE, "../../examples/workshop"), false)[
-                "manifest.json"
-              ],
-            },
+        files: executable ? files : { "manifest.json": files["manifest.json"] },
         publisherPrivateKey: publisher.privateKey,
         reviewerPrivateKey: reviewer.privateKey,
       });
@@ -8393,6 +8398,15 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await install.locator("[name=consent]").check();
       await install.getByRole("button", { name: "Installa plugin privato" }).click();
       await expectAt(admin, /pluginAnswer=installed/);
+      if (executable) {
+        await admin.goto("/vendite/share");
+        const settings = admin.locator("[data-document-settings]");
+        await settings.locator("select").selectOption({ index: 1 });
+        await settings.locator("textarea").fill("Joinery");
+        await settings.getByRole("checkbox").check();
+        await settings.getByRole("button").click();
+        await expect(settings.getByRole("status")).toContainText("Impostazioni salvate.");
+      }
       const dialog = page.getByRole("dialog");
       const button = (name: string) => dialog.getByRole("button", { name, exact: true });
       const run = async (name: string) => {
@@ -8654,6 +8668,20 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(page.locator("body")).toHaveAttribute("data-parts", "2");
       await button("Chiudi").tap();
       await page.reload();
+      await expect(page.locator("[data-quote-share]")).toHaveCount(0);
+      if (executable) {
+        const documents = page.locator("[data-plugin-documents]");
+        await documents.getByRole("button", { name: "Anteprima" }).click();
+        await expect(documents.locator("a[download]")).toHaveAttribute(
+          "href",
+          /^data:application\/pdf;base64,JVBER/,
+        );
+        await expect(documents).toContainText("Campi esclusi");
+        await expect(documents).not.toContainText("Campione");
+        await expect(documents.getByRole("button", { name: "Conferma emissione" })).toHaveCount(0);
+        expect(await documents.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+      }
+
       await page.getByRole("button", { name: "Configura pannelli" }).first().tap();
       await expect(dialog.getByText(/Foglio firmato 2/)).toBeVisible();
       await button("Chiudi").tap();
