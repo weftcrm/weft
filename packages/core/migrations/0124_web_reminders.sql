@@ -226,6 +226,9 @@ create table weft.web_reminder_numbers(
 alter table weft.web_reminder_numbers enable row level security;
 alter table weft.web_reminder_numbers force row level security;
 create policy tenant on weft.web_reminder_numbers using(company_id=weft.current_company_id());
+-- Only the trigger below writes here, also for a channel written outside a
+-- company transaction. No application role has a grant on the table.
+create policy record on weft.web_reminder_numbers for insert with check(true);
 insert into weft.web_reminder_numbers(company_id,contact_id,phone) select distinct a.company_id,a.contact_id,regexp_replace(a.value,'[^0-9]','','g')
  from weft.contact_channels a where a.kind='phone' and regexp_replace(a.value,'[^0-9]','','g') ~ '^[0-9]{8,15}$';
 
