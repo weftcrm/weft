@@ -267,6 +267,7 @@ STATED = {
                  b'  "http_status": 402\n}\n'),
     # Near misses, and errors that name no cause.
     "ended": (b"You have hit your usage limit\n", b"I say: Error: max turns reached\n",
+              b"I say: ERROR: You have hit your usage limit\n",
               b'Error: x\n  "http_status": 4290\n', b"ERROR: unexpected status 200 OK\n",
               b"ERROR: You have hit your head on the limit\n", b"ERROR: stream closed\n", b""),
 }
@@ -396,6 +397,10 @@ def check_question_reason():
     # The answer is fine, and then a file of this server fails. Never the provider.
     assert asyncio.run(ask(b"four")) == dict(state="unanswered", reason="server")
     assert asyncio.run(ask(NONCE.encode(), trial=NONCE))["reason"] == "server"
+    with patch.object(runner, "denied_threads", lambda: 1):
+        # Refused threads explain a failed program, not a later fault.
+        assert asyncio.run(ask(rc=1))["reason"] == "threads"
+        assert asyncio.run(ask(b"four"))["reason"] == "server"
     # After a deadline nobody knows whether the provider answered.
     assert asyncio.run(ask(late=True)) == dict(state="uncertain")
     assert asyncio.run(ask(late=True, trial=NONCE))["reason"] == "time"
