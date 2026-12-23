@@ -123,8 +123,8 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   sheet_redact: m(
     "weft.purpose_item_apply(uuid)",
-    "where company_id=tenant and id=s.id;\n    perform weft.purpose_item_done(p_item, case",
-    "where false;\n    perform weft.purpose_item_done(p_item, case",
+    "where company_id=tenant and id=s.id;\n    -- An owner row whose values are all gone",
+    "where false;\n    -- An owner row whose values are all gone",
   ),
   // A new snapshot per erasure; a running one keeps its own.
   snapshot_refresh: m(
