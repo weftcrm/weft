@@ -461,6 +461,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       "function weft.mail_status(): EXECUTE",
       "function weft.inbound_accept(p_reference uuid, p_action text, p_event text, p_payload bytea, p_proof bytea): EXECUTE",
       "function weft.consent_file(p_receipt uuid): EXECUTE",
+      "function weft.consent_history(p_token bytea, p_plugin text, p_subject uuid, p_purpose text): EXECUTE",
       "function weft.consent_internal(p_token bytea, p_plugin text, p_subject uuid, p_purpose text): EXECUTE",
       "function weft.consent_live(p_token bytea, p_plugin text, p_target uuid, p_subject uuid, p_purpose text): EXECUTE",
       "function weft.consent_options(p_subject uuid): EXECUTE",

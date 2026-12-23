@@ -9,6 +9,7 @@ import { connectorStatus, dispatchResponse } from "../connectors/responses.ts";
 import { asViewer, ViewerMismatchError } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import {
+  declaredHistory,
   internalDeclaration,
   listPluginRecords,
   liveConsent,
@@ -384,12 +385,16 @@ async function startPluginRunner(
           const call = request(raw, token);
           if (!(await current(signal))) throw new RunnerError("context_denied");
           const bounds = { signal, statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS };
-          if (call.method === "consent.declared" || call.method === "consent.status") {
+          if (
+            call.method === "consent.declared" ||
+            call.method === "consent.history" ||
+            call.method === "consent.status"
+          ) {
             const purpose = String(call.params.purpose);
             if (
               target.actor.credential.kind !== "web" ||
               !Object.hasOwn(liveManifest?.data?.consentRequests ?? {}, purpose) ||
-              (call.method === "consent.declared" &&
+              ((call.method === "consent.declared" || call.method === "consent.history") &&
                 liveManifest?.data?.consentRequests?.[purpose]?.internalDeclaration !== true)
             )
               return denied(call);
@@ -404,7 +409,9 @@ async function startPluginRunner(
                     bounds,
                     call.params.subject as string | undefined,
                   )
-                : await internalDeclaration(pools.business, target, token, purpose, bounds);
+                : call.method === "consent.history"
+                  ? await declaredHistory(pools.business, target, token, purpose, bounds)
+                  : await internalDeclaration(pools.business, target, token, purpose, bounds);
             if (declared === null || !(await current(signal))) return denied(call);
             return { id: call.id, ok: true, result: declared };
           }

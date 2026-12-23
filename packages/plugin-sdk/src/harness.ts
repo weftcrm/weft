@@ -41,7 +41,7 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
   const { params } = request;
   if (request.method === "consent.status")
     return Object.hasOwn(manifest.data.consentRequests ?? {}, String(params.purpose));
-  if (request.method === "consent.declared")
+  if (request.method === "consent.declared" || request.method === "consent.history")
     return manifest.data.consentRequests?.[String(params.purpose)]?.internalDeclaration === true;
   if (request.method === "connectors.call")
     return manifest.connectors.some(
@@ -214,7 +214,11 @@ export function createTestHarness(options?: {
           error: { code: "grant", message: "The manifest does not grant this call." },
         };
       }
-      if (request.method === "consent.status" || request.method === "consent.declared")
+      if (
+        request.method === "consent.status" ||
+        request.method === "consent.declared" ||
+        request.method === "consent.history"
+      )
         displayOnly = true;
       if (!handle) {
         return {
