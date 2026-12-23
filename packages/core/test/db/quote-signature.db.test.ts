@@ -1146,69 +1146,483 @@ describe("the signature chain", () => {
     }
   });
 
-  // Every function an application role may run, with no arguments it could
-  // guess: under a signing proof outside its signature, each answers as it
-  // does with no proof at all. A function added later is held to it too,
-  // unless it is listed here on purpose.
+  it("leaves no step open after the admission of the signature, for the next statement", async () => {
+    const quote = await chairs();
+    const { token } = await start(quote);
+    const other = await chairs(stranger);
+    for (const sql of [
+      "select count(*) from weft.my_bundles()",
+      "select weft.quote_print_source($1)",
+    ]) {
+      await expect(
+        underSigning(token, async (client) => {
+          await client.query(
+            "select weft.admit_person_action('core.quote.signed', 1, 'quote', $1)",
+            [quote],
+          );
+          return client.query(sql, sql.includes("$1") ? [other] : []);
+        }),
+      ).rejects.toThrow("a signing proof runs only the signature");
+    }
+  });
+
+  it("lets no application role hold a signing proof, write its depth or run a held body", async () => {
+    const roles = ["weft_business", "weft_runtime", "weft_jobs", "weft_assistant", "weft_indexer"];
+    const held = (
+      await admin.query<{ fn: string }>(
+        `select p.oid::regprocedure::text as fn from pg_proc p
+          where p.pronamespace = 'weft'::regnamespace
+            and (p.proname in ('signing_hold', 'signing_release') or p.proname like '%\\_held')`,
+      )
+    ).rows.map((row) => row.fn);
+    expect(held).toHaveLength(8);
+    const granted = (
+      await admin.query<{ grant: string }>(
+        `select r.rolname || ' ' || f as grant from unnest($1::text[]) f, pg_roles r
+          where r.rolname = any($2) and has_function_privilege(r.oid, f::regprocedure, 'execute')
+         union all
+         select r.rolname || ' writes session_proofs' from pg_roles r
+          where r.rolname = any($2)
+            and has_table_privilege(r.oid, 'weft.session_proofs', 'insert, update, delete, truncate')`,
+        [held, roles],
+      )
+    ).rows.map((row) => row.grant);
+    expect(granted).toEqual([]);
+  });
+
+  // Every function an application role may run: under a signing proof, each
+  // answers as it does with no proof at all, with no arguments, with the id of
+  // another customer's quote and with the id of another customer. A function
+  // added later is held to it too, unless it is listed here on purpose.
   it("gives a signing proof outside its signature nothing that no proof gives, in any function", async () => {
     const quote = await chairs();
     const { token } = await start(quote);
-    const role = (await business.query<{ role: string }>("select current_user as role")).rows[0]!
-      .role;
-    const functions = (
-      await admin.query<{ call: string; returns_set: boolean }>(
-        `select format('%I.%I(%s)', n.nspname, p.proname,
-                  coalesce((select string_agg(case when p.provariadic <> 0 and a.n = p.pronargs
-                    then 'variadic ' else '' end || 'null::' || format_type(a.t, null), ', ' order by a.n)
-                    from unnest(p.proargtypes::oid[]) with ordinality a(t, n)), '')) as call,
-                p.proretset as returns_set
-           from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-          where n.nspname like 'weft%' and p.prokind = 'f'
-            and p.prorettype <> 'trigger'::regtype and p.prorettype <> 'event_trigger'::regtype
-            and has_function_privilege($1, p.oid, 'execute')
-          order by 1`,
-        [role],
-      )
-    ).rows;
-    expect(functions.length).toBeGreaterThan(100);
-    const answers = async (client: pg.PoolClient) => {
-      const out = new Map<string, string>();
-      await client.query("set local statement_timeout = '5s'");
-      await client.query("set local lock_timeout = '1s'");
-      for (const fn of functions) {
-        await client.query("savepoint probe");
-        try {
-          const result = await client.query(
-            fn.returns_set ? `select count(*) as n from ${fn.call} x` : `select ${fn.call} as v`,
+    const walk = await catalogue(await chairs(stranger));
+    const plain = await withoutProof(walk.answers);
+    expect(
+      differences("after prove_signing", plain, await underSigning(token, walk.answers)),
+    ).toEqual([]);
+    // The check before a code is sent ends its own transaction's work: after it, nothing.
+    const recheck = await underSigning(token, async (client) => {
+      const checked = await client.query("select weft.quote_sign_recheck($1) as value", [
+        createHash("sha256").update(token).digest(),
+      ]);
+      expect(checked.rows[0].value).toBeNull();
+      return walk.answers(client);
+    });
+    expect(differences("after quote_sign_recheck", plain, recheck)).toEqual([]);
+  }, 180_000);
+
+  // The same walk after every statement of a real confirmation, in its own
+  // transaction: after the proof, after the admission of the signature and
+  // after each step of the call, of the signature and of what follows it, up
+  // to the last statement before the commit. Between two statements no
+  // function of the chain runs, so no step may be open.
+  it("leaves no step open between any two statements of a confirmation", async () => {
+    // One quote of a deal, so the deal follows the order, and one quote of a
+    // new contact, so the contact becomes a customer.
+    const withDeal = await chairs(anna);
+    const deal = await createDeal(business, company, giulia, anna, "Sala firmata");
+    const fixture = await admin.connect();
+    try {
+      await fixture.query("begin");
+      await fixture.query("set local session_replication_role = replica");
+      await fixture.query("update weft.quotes set deal_id = $1 where id = $2", [deal, withDeal]);
+      await fixture.query("commit");
+    } finally {
+      fixture.release();
+    }
+    const newcomer = await person("Nora Nuova", "+39 333 777 4545");
+    const cases = [
+      { quote: withDeal, signer: anna, last4: "2233" },
+      { quote: await chairs(newcomer), signer: newcomer, last4: "4545" },
+    ];
+    const walk = await catalogue(await chairs(stranger));
+    const plain = await withoutProof(walk.answers);
+    const found: string[] = [];
+    const points: string[] = [];
+    for (const { quote, signer, last4 } of cases) {
+      const { token, request } = await start(quote, signer, last4);
+      const code = await codeFor(token);
+      let refused = false;
+      const spy = watchSigning(business, async (client, statement) => {
+        points.push(statement);
+        found.push(...differences(statement, plain, await walkHere(client, walk.answers)));
+        if (/admit_person_action/.test(statement) && !refused) {
+          // A refused call of the chain, caught in a savepoint, leaves nothing open either.
+          refused = true;
+          points.push("refused");
+          await client.query("savepoint refused");
+          await client
+            .query("select weft.quote_sign(gen_random_uuid(), $1, gen_random_uuid())", [quote])
+            .then(
+              () => found.push("refused: quote_sign of a wrong request answered"),
+              () => undefined,
+            );
+          await client.query("rollback to savepoint refused");
+          found.push(
+            ...differences("after a refused call", plain, await walkHere(client, walk.answers)),
           );
-          out.set(fn.call, `ok ${JSON.stringify(result.rows[0])}`);
-        } catch (error) {
-          out.set(fn.call, `error ${(error as { code?: string }).code}`);
         }
-        await client.query("rollback to savepoint probe");
-      }
-      return out;
-    };
-    const plain = await (async () => {
-      const client = await business.connect();
+      });
+      expect(await confirmSignature(spy, company, token, code)).toMatchObject({ ok: true });
+      expect(await requestState(request)).toMatchObject({ state: "signed" });
+    }
+    // The walk ran after the proof, the admissions, the signature, the order,
+    // the deal, the customer and the end of every call.
+    for (const needed of [
+      "prove_signing",
+      "admit_person_action",
+      "open_person_attempt",
+      "touch_person_attempt",
+      "quote_sign",
+      "order_write",
+      "deal_move",
+      "contact_become_customer",
+      "finish_person_call",
+    ]) {
+      expect(
+        points.some((point) => point.includes(`weft.${needed}(`)),
+        needed,
+      ).toBe(true);
+    }
+    expect(points.filter((point) => point === "refused")).toHaveLength(2);
+    expect(found).toEqual([]);
+  }, 600_000);
+
+  it("keeps the depth of a signing proof from going below zero", async () => {
+    const quote = await chairs();
+    const { request } = await start(quote);
+    const client = await admin.connect();
+    try {
+      await client.query("begin");
+      await client.query("select set_config('weft.company_id', $1, true)", [company]);
+      await client.query(
+        `insert into weft.session_proofs(company_id, xact, person, session_id, signing)
+         values ($1, pg_current_xact_id(), $2, gen_random_uuid(), $3)`,
+        [company, giulia.id, request],
+      );
+      await expect(client.query("select weft.signing_release()")).rejects.toThrow("session_proofs");
+    } finally {
+      await client.query("rollback").catch(() => undefined);
+      client.release();
+    }
+  });
+});
+
+/** The functions an application role may run, and how to call each without effect on the test. */
+async function catalogue(otherQuote: string) {
+  const role = (await business.query<{ role: string }>("select current_user as role")).rows[0]!
+    .role;
+  const functions = (
+    await admin.query<{ call: string; returns_set: boolean }>(
+      `select format('%I.%I(%s)', n.nspname, p.proname,
+                coalesce((select string_agg(case when p.provariadic <> 0 and a.n = p.pronargs
+                  then 'variadic ' else '' end || 'null::' || format_type(a.t, null), ', ' order by a.n)
+                  from unnest(p.proargtypes::oid[]) with ordinality a(t, n)), '')) as call,
+              p.proretset as returns_set
+         from pg_proc p join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname like 'weft%' and p.prokind = 'f'
+          and p.prorettype <> 'trigger'::regtype and p.prorettype <> 'event_trigger'::regtype
+          and has_function_privilege($1, p.oid, 'execute')
+        order by 1`,
+      [role],
+    )
+  ).rows;
+  expect(functions.length).toBeGreaterThan(100);
+  // Each function with no arguments, then with every uuid naming another
+  // customer's quote, then naming that customer.
+  const calls = functions.flatMap((fn) => {
+    const select = (call: string) =>
+      fn.returns_set ? `select count(*) as n from ${call} x` : `select ${call} as v`;
+    const base = [{ key: fn.call, sql: select(fn.call) }];
+    if (!fn.call.includes("null::uuid")) return base;
+    return [
+      ...base,
+      ...[otherQuote, stranger].map((id) => ({
+        key: `${fn.call} with ${id === stranger ? "another contact" : "another quote"}`,
+        sql: select(fn.call.replaceAll("null::uuid", `'${id}'::uuid`)),
+      })),
+    ];
+  });
+  const answers = async (client: pg.ClientBase) => {
+    const out = new Map<string, string>();
+    await client.query("savepoint walk");
+    await client.query("set local statement_timeout = '5s'");
+    await client.query("set local lock_timeout = '1s'");
+    for (const call of calls) {
+      await client.query("savepoint probe");
       try {
-        await client.query("begin");
-        await client.query("select set_config('weft.company_id', $1, true)", [company]);
-        return await answers(client);
-      } finally {
-        await client.query("rollback").catch(() => undefined);
-        client.release(true);
+        const result = await client.query(call.sql);
+        out.set(call.key, `ok ${JSON.stringify(result.rows[0])}`);
+      } catch (error) {
+        out.set(call.key, `error ${(error as { code?: string }).code}`);
       }
-    })();
-    const signing = await underSigning(token, answers);
-    // Listed on purpose: what the clock makes differ each call.
-    const clock = (answer: string | undefined) =>
-      answer?.replace(/"database_ms":[0-9.]+/g, '"database_ms":0');
-    const differs = [...signing.entries()]
-      .filter(([call, answer]) => clock(plain.get(call)) !== clock(answer))
-      .map(([call, answer]) => `${call}: ${plain.get(call)} -> ${answer}`);
-    expect(differs).toEqual([]);
-  }, 120_000);
+      await client.query("rollback to savepoint probe");
+    }
+    await client.query("rollback to savepoint walk");
+    return out;
+  };
+  return { answers };
+}
+
+/** The answers of a walk with no proof at all. */
+async function withoutProof(answers: (client: pg.ClientBase) => Promise<Map<string, string>>) {
+  const client = await business.connect();
+  try {
+    await client.query("begin");
+    await client.query("select set_config('weft.company_id', $1, true)", [company]);
+    return await answers(client);
+  } finally {
+    await client.query("rollback").catch(() => undefined);
+    client.release(true);
+  }
+}
+
+/** Walks inside the transaction of the chain, which the walk leaves as it found it. */
+function walkHere(
+  client: pg.ClientBase,
+  answers: (client: pg.ClientBase) => Promise<Map<string, string>>,
+) {
+  return answers(client);
+}
+
+/**
+ * Every answer a signing proof got that no proof gets, at one point of the
+ * chain. A refusal where no proof answers gives nothing, so it is no finding.
+ */
+function differences(point: string, plain: Map<string, string>, signing: Map<string, string>) {
+  // Listed on purpose: what the clock makes differ each call.
+  const clock = (answer: string | undefined) =>
+    answer?.replace(/"database_ms":[0-9.]+/g, '"database_ms":0');
+  return [...signing.entries()]
+    .filter(([call, answer]) => clock(plain.get(call)) !== clock(answer))
+    .filter(([, answer]) => !answer.startsWith("error 42501"))
+    .map(([call, answer]) => `${point}: ${call}: ${plain.get(call)} -> ${answer}`);
+}
+
+/**
+ * The pool, with a hook after each statement of a transaction that proved a
+ * signing screen, until that transaction ends.
+ */
+function watchSigning(
+  pool: pg.Pool,
+  after: (client: pg.ClientBase, statement: string) => Promise<void>,
+): pg.Pool {
+  const wrap = (client: pg.PoolClient): pg.PoolClient => {
+    // The client goes back to the shared pool as it came.
+    const own = client.query;
+    const release = client.release;
+    client.release = ((...args: Parameters<typeof release>) => {
+      client.query = own;
+      client.release = release;
+      return release.apply(client, args);
+    }) as typeof release;
+    const query = own.bind(client) as (...args: unknown[]) => Promise<unknown>;
+    let signing = false;
+    let busy = false;
+    const plainClient = { query } as unknown as pg.ClientBase;
+    (client as unknown as { query: unknown }).query = async (...args: unknown[]) => {
+      const first = args[0] as string | { text?: string };
+      const text = typeof first === "string" ? first : (first?.text ?? "");
+      const result = await query(...args);
+      if (busy) return result;
+      if (/^\s*(commit|rollback|begin)\b/i.test(text)) signing = false;
+      if (text.includes("weft.prove_signing")) signing = true;
+      if (signing) {
+        busy = true;
+        try {
+          await after(plainClient, text.replace(/\s+/g, " ").trim());
+        } finally {
+          busy = false;
+        }
+      }
+      return result;
+    };
+    return client;
+  };
+  return new Proxy(pool, {
+    get(target, key) {
+      if (key === "connect") return async () => wrap(await target.connect());
+      const value = Reflect.get(target, key, target);
+      return typeof value === "function" ? value.bind(target) : value;
+    },
+  });
+}
+
+describe("each guard of a screen", () => {
+  /** A raw fixture change with the triggers off, for a state no screen could reach. */
+  async function fixture(sql: string, values: unknown[]) {
+    const client = await admin.connect();
+    try {
+      await client.query("begin");
+      await client.query("set local session_replication_role = replica");
+      await client.query(sql, values);
+      await client.query("commit");
+    } finally {
+      client.release();
+    }
+  }
+  const hashOf = (token: string) => createHash("sha256").update(token).digest();
+
+  // V1, the active salesperson in quote_sign_problem, is kept but cannot act
+  // first: every path that asks it proves the salesperson before, and each
+  // proof refuses a deactivated person (prove_session at start, the session
+  // check of quote_sign_live when a code is sent and at confirmation).
+  it("closes the screen of a salesperson deactivated after the start, before any code", async () => {
+    const quote = await chairs();
+    const { token } = await start(quote);
+    await fixture("update weft_auth.users set deactivated_at = now() where id = $1", [giulia.id]);
+    try {
+      const before = sent.length;
+      expect(await sendSignatureCode(business, company, token, transport)).toEqual({
+        ok: false,
+        reason: "unavailable",
+      });
+      expect(sent.length).toBe(before);
+    } finally {
+      await fixture("update weft_auth.users set deactivated_at = null where id = $1", [giulia.id]);
+    }
+    expect(await status(quote)).toBe("draft");
+  });
+
+  it("refuses a quote whose contact was merged away (V2)", async () => {
+    const somebody = await person("Ada Unita", "+39 333 222 1212");
+    const quote = await chairs(somebody);
+    await fixture("update weft.contacts set merged_into = $1 where id = $2", [anna, somebody]);
+    expect((await signatureOptions(business, company, giulia, quote))?.problem).toBe("contact");
+  });
+
+  it("refuses a quote that is no longer a draft (V3)", async () => {
+    const quote = await chairs();
+    const { token } = await start(quote);
+    expect(await confirmSignature(business, company, token, await codeFor(token))).toMatchObject({
+      ok: true,
+    });
+    expect((await signatureOptions(business, company, giulia, quote))?.problem).toBe("state");
+  }, 30_000);
+
+  it("refuses a family member merged into another contact as signer (V4)", async () => {
+    const signer = await relative();
+    const quote = await chairs(anna);
+    await fixture("update weft.contacts set merged_into = $1 where id = $2", [marco, signer.id]);
+    expect(await reason(start(quote, signer.id, signer.last4))).toBe("signer");
+  });
+
+  it("refuses a number of a country the SMS settings do not allow (V5)", async () => {
+    const signer = await person("Luisa Bianchi", "+41 79 555 0102");
+    await family(anna, signer);
+    const quote = await chairs(anna);
+    expect(await reason(start(quote, signer, "0102"))).toBe("sms_country");
+  });
+
+  it("closes the earlier screen of the same revision when a new one starts (V6)", async () => {
+    const quote = await chairs();
+    const first = await start(quote);
+    const second = await start(quote);
+    expect(await requestState(first.request)).toEqual({
+      state: "closed",
+      closed_reason: "replaced",
+    });
+    expect(await requestState(second.request)).toEqual({ state: "open", closed_reason: null });
+    expect((await openSignature(business, company, first.token))?.state).not.toBe("open");
+  });
+
+  it("gives the number of a screen to no staff identity (V7)", async () => {
+    const quote = await chairs();
+    const { token } = await start(quote);
+    const sql = "select weft.quote_sign_channel($1) as value";
+    expect(
+      (await withCompany(business, company, (client) => client.query(sql, [hashOf(token)]))).rows[0]
+        .value,
+    ).toMatchObject({ phone: "+39 340 111 2233" });
+    expect(
+      (await asViewer(business, company, giulia, (client) => client.query(sql, [hashOf(token)])))
+        .rows[0].value,
+    ).toBeNull();
+  });
+
+  it("lets no staff identity close the delivery of a screen's code (V8)", async () => {
+    const quote = await chairs();
+    const { token, request } = await start(quote);
+    await codeFor(token);
+    const delivery = (
+      await admin.query<{ id: string }>(
+        "select id from weft.sms_deliveries where target_ref = $1 order by created_at desc limit 1",
+        [request],
+      )
+    ).rows[0]!.id;
+    await fixture("update weft.sms_deliveries set delivery_status = 'pending' where id = $1", [
+      delivery,
+    ]);
+    const sql = "select weft.quote_sign_sent($1, $2, 'rejected', null, null, null, 'x') as value";
+    expect(
+      (
+        await asViewer(business, company, giulia, (client) =>
+          client.query(sql, [hashOf(token), delivery]),
+        )
+      ).rows[0].value,
+    ).toBe(false);
+    expect(
+      (
+        await admin.query("select delivery_status from weft.sms_deliveries where id = $1", [
+          delivery,
+        ])
+      ).rows[0].delivery_status,
+    ).toBe("pending");
+    expect(
+      await count(
+        "select count(*)::int n from weft.sms_codes where target_ref = $1 and status = 'active'",
+        [request],
+      ),
+    ).toBe(1);
+  });
+
+  it("ends the screen and its code when the signer is erased (V9)", async () => {
+    const signer = await relative();
+    const quote = await chairs(anna);
+    const { token, request } = await start(quote, signer.id, signer.last4);
+    await codeFor(token);
+    await admin.query("update weft.contacts set assignee = $1 where id = $2", [
+      owner.id,
+      signer.id,
+    ]);
+    expect(await personRights(business, company, owner, signer.id, "erase")).not.toMatchObject({
+      review: true,
+    });
+    expect(
+      await count(
+        "select count(*)::int n from weft.sms_codes where target_ref = $1 and status = 'active'",
+        [request],
+      ),
+    ).toBe(0);
+    expect(
+      await count("select count(*)::int n from weft_auth.sessions where signing_request = $1", [
+        request,
+      ]),
+    ).toBe(0);
+    expect((await openSignature(business, company, token))?.state).not.toBe("open");
+  });
+
+  it("holds the erasure of the contact of a quote, so only the signer branch of V9 can run", async () => {
+    // erase_subject returns before its signature cleanup while the contact
+    // has a quote, so the quote-contact branch of that cleanup cannot match.
+    const holder = await person("Elsa Erasa", "+39 338 500 6161");
+    const signer = await person("Ugo Erasa", "+39 338 500 6262");
+    await family(holder, signer);
+    const quote = await chairs(holder);
+    const { token } = await start(quote, signer, "6262");
+    await codeFor(token);
+    await admin.query("update weft.contacts set assignee = $1 where id = $2", [owner.id, holder]);
+    expect(await personRights(business, company, owner, holder, "erase")).toMatchObject({
+      review: true,
+    });
+    expect(
+      await count("select count(*)::int n from weft.contacts where id = $1 and erased_at is null", [
+        holder,
+      ]),
+    ).toBe(1);
+  });
 });
 
 describe("confirmations at the same time", () => {
