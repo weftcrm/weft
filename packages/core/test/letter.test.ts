@@ -23,18 +23,10 @@ it("starts the generic supplier document with the closed field list", () => {
     "reference",
     "product",
     "description",
-    "measurements",
     "variant",
-    "options",
     "quantity",
-    "delivery_date",
   ]);
-  expect([...SHARE_FIELDS_OFF]).toEqual([
-    "customer_name",
-    "delivery_address",
-    "delivery_phone",
-    "delivery_notes",
-  ]);
+  expect([...SHARE_FIELDS_OFF]).toEqual(["customer_name", "delivery_address", "delivery_phone"]);
   expect([...SHARE_FIELDS_NEVER]).toEqual([
     "prices",
     "discounts",
@@ -48,15 +40,11 @@ it("starts the generic supplier document with the closed field list", () => {
     reference: true,
     product: true,
     description: true,
-    measurements: true,
     variant: true,
-    options: true,
     quantity: true,
-    delivery_date: true,
     customer_name: false,
     delivery_address: false,
     delivery_phone: false,
-    delivery_notes: false,
   });
 });
 

@@ -766,8 +766,8 @@ export const exclusions = [
   ),
   exclude(
     "Enter discounts in Weft, including on new order lines. Use Weft for quote revisions, signed acceptance, printing, PDF downloads, print settings, supplier-link settings, cover letters, supplier links, bank accounts, payments and line kind registration.",
-    "bank_account.added bank_account.archived payment.recorded catalog.print_settings_changed catalog.share_settings_changed quote.accepted quote.printed quote.revised quote.letter_saved quote.letter_approved quote.letter_sent quote.share_issued quote.share_revoked quote.share_text_decided quote_line_kind.registered",
-    "paymentAction changePrintSettingsAction changeShareSettingsAction printQuoteAction reviseQuoteAction saveQuoteLetterAction prepareQuoteLetterAction approveQuoteLetterAction sendQuoteLetterAction decideShareTextAction issueQuoteShareAction revokeQuoteShareAction vendite/quotes/print vendite/quotes/letter vendite/quotes/[id]/accept files/s/download files/s/preview vendite/share",
+    "bank_account.added bank_account.archived payment.recorded catalog.print_settings_changed catalog.share_settings_changed quote.accepted quote.printed quote.revised quote.letter_saved quote.letter_approved quote.letter_sent quote.letter_send_closed quote.share_issued quote.share_revoked quote.share_text_decided quote_line_kind.registered",
+    "paymentAction changePrintSettingsAction changeShareSettingsAction printQuoteAction reviseQuoteAction saveQuoteLetterAction approveQuoteLetterAction sendQuoteLetterAction closeQuoteLetterSendAction decideShareTextAction previewQuoteShareAction issueQuoteShareAction revokeQuoteShareAction vendite/quotes/print vendite/quotes/letter vendite/quotes/[id]/accept files/s/download files/s/preview vendite/share",
     ["quote.create.discounted", "quote.line_add.discounted", "order.revise.discounted"],
   ),
   exclude(

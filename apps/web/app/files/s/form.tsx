@@ -2,8 +2,9 @@
 "use client";
 // The supplier form. The token arrives in the fragment, is posted for a
 // preview that does not consume an open, then for a confirmed download.
-// A resume of the same download keeps the same download id.
-import { useEffect, useState } from "react";
+// Each download starts from the beginning of the file and consumes one open.
+import { type FormEvent, useEffect, useState } from "react";
+import type { Locale } from "../../../i18n/locale";
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -14,17 +15,18 @@ interface Preview {
   expiresAt: string;
 }
 
-function downloadIdOf(file: string, token: string): string {
-  const key = `weft-share-${file}-${token}`;
-  const saved = sessionStorage.getItem(key);
-  if (saved && UUID.test(saved)) return saved;
-  const made = crypto.randomUUID();
-  sessionStorage.setItem(key, made);
-  return made;
+function expiryOf(value: string, locale: Locale): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return new Intl.DateTimeFormat(locale, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  }).format(date);
 }
 
 export function ShareForm({
   file,
+  locale,
   unavailable,
   download,
   company,
@@ -32,6 +34,7 @@ export function ShareForm({
   expires,
 }: {
   file: string;
+  locale: Locale;
   unavailable: string;
   download: string;
   company: string;
@@ -40,7 +43,6 @@ export function ShareForm({
 }) {
   const [token, setToken] = useState("");
   const [preview, setPreview] = useState<Preview | null | undefined>(undefined);
-  const [downloadId, setDownloadId] = useState("");
   useEffect(() => {
     const hash = window.location.hash.slice(1);
     if (TOKEN.test(hash)) setToken(hash);
@@ -62,7 +64,6 @@ export function ShareForm({
       setPreview(null);
       return;
     }
-    setDownloadId(downloadIdOf(file, token));
     const body = new URLSearchParams({ file, token });
     void fetch("/files/s/preview", {
       method: "POST",
@@ -81,6 +82,10 @@ export function ShareForm({
       })
       .catch(() => setPreview(null));
   }, [file, token]);
+  function start(event: FormEvent<HTMLFormElement>) {
+    const input = event.currentTarget.elements.namedItem("download");
+    if (input instanceof HTMLInputElement) input.value = crypto.randomUUID();
+  }
   if (preview === undefined) return null;
   if (preview === null) {
     return (
@@ -98,13 +103,13 @@ export function ShareForm({
         {fileName}: {preview.fileName}
       </p>
       <p className="room__text">
-        {expires}: {preview.expiresAt}
+        {expires}: {expiryOf(preview.expiresAt, locale)}
       </p>
-      <form className="form" method="post" action="/files/s/download">
+      <form className="form" method="post" action="/files/s/download" onSubmit={start}>
         <input type="hidden" name="file" value={file} />
         <input type="hidden" name="token" value={token} />
-        <input type="hidden" name="download" value={downloadId} />
-        <button type="submit" className="button button--primary" disabled={downloadId === ""}>
+        <input type="hidden" name="download" value="" />
+        <button type="submit" className="button button--primary">
           {download}
         </button>
       </form>

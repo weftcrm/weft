@@ -1,36 +1,49 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { QuoteLetter, QuoteShareView, ShareFreeText } from "@weft/core";
+import type { LetterMailTarget, QuoteLetter, QuoteShareView, ShareFreeText } from "@weft/core";
+import type { Locale } from "../../../../i18n/locale";
 import type { Translate } from "../../../../i18n/translate";
-import { Icon } from "../../../../ui/icon";
 import { TextArea } from "../../../../ui/input";
 import { Submit } from "../../../../ui/submit";
 import {
-  approveQuoteLetterAction,
+  closeQuoteLetterSendAction,
   decideShareTextAction,
-  prepareQuoteLetterAction,
   revokeQuoteShareAction,
-  saveQuoteLetterAction,
-  sendQuoteLetterAction,
 } from "../letter-actions";
+import { LetterAssistant } from "./letter-assistant";
+import { LetterForm } from "./letter-form";
 import { ShareIssueForm } from "./share-issue";
 
 export function QuoteLetterShare({
   t,
+  locale,
   quoteId,
   letter,
   share,
   texts,
+  mail,
   writable,
 }: {
   t: Translate;
+  locale: Locale;
   quoteId: string;
   letter: QuoteLetter | null;
   share: QuoteShareView | null;
   texts: readonly ShareFreeText[];
+  mail: readonly LetterMailTarget[];
   writable: boolean;
 }) {
   const locked =
     letter?.sent === true || letter?.state === "sending" || letter?.state === "uncertain";
+  const fieldName = {
+    reference: t("shareSettings.field.reference"),
+    product: t("shareSettings.field.product"),
+    description: t("shareSettings.field.description"),
+    variant: t("shareSettings.field.variant"),
+    quantity: t("shareSettings.field.quantity"),
+    customer_name: t("shareSettings.field.customer_name"),
+    delivery_address: t("shareSettings.field.delivery_address"),
+    delivery_phone: t("shareSettings.field.delivery_phone"),
+  };
   return (
     <>
       <section className="room__section" id="letter" data-quote-letter="">
@@ -41,52 +54,41 @@ export function QuoteLetterShare({
             {t("quotes.notice.letter_uncertain")}
           </p>
         ) : null}
-        {locked ? (
-          <p className="room__text" data-quote-letter-body="">
-            {letter?.body}
-          </p>
-        ) : (
-          <form action={saveQuoteLetterAction} className="form">
-            <input type="hidden" name="quote" value={quoteId} />
-            <TextArea
-              name="body"
-              label={t("quotes.letter.body")}
-              hint={t("quotes.letter.body.hint")}
-              maxLength={8000}
-              defaultValue={letter?.body ?? ""}
-              required
-              disabled={!writable}
-              rows={8}
-            />
-            {writable ? <Submit label={t("quotes.letter.save")} /> : null}
-          </form>
-        )}
-        {writable && !locked ? (
-          <form action={prepareQuoteLetterAction} className="quote-actions">
-            <input type="hidden" name="quote" value={quoteId} />
-            <Submit label={t("quotes.letter.prepare")} />
-          </form>
-        ) : null}
-        {writable && letter && letter.body.length > 0 && !letter.approved && !locked ? (
-          <form action={approveQuoteLetterAction} className="quote-actions">
-            <input type="hidden" name="quote" value={quoteId} />
-            <Submit label={t("quotes.letter.approve")} primary />
-          </form>
-        ) : null}
-        {letter?.approved ? (
-          <form method="post" action="/vendite/quotes/letter">
-            <input type="hidden" name="quote" value={quoteId} />
-            <button type="submit" className="button">
-              <Icon name="file" size={15} />
-              {t("quotes.letter.print")}
-            </button>
-          </form>
-        ) : null}
-        {writable && letter?.approved && letter.state === "approved" ? (
-          <form action={sendQuoteLetterAction} className="quote-actions">
-            <input type="hidden" name="quote" value={quoteId} />
-            <Submit label={t("quotes.letter.send")} primary />
-          </form>
+        <LetterForm
+          quoteId={quoteId}
+          letter={letter}
+          mail={mail}
+          writable={writable}
+          locked={locked}
+          labels={{
+            print: t("quotes.letter.print"),
+            body: t("quotes.letter.body"),
+            bodyHint: t("quotes.letter.body.hint"),
+            save: t("quotes.letter.save"),
+            approved: t("quotes.letter.approved"),
+            dirty: t("quotes.letter.dirty"),
+            approve: t("quotes.letter.approve"),
+            noMail: t("quotes.letter.noMail"),
+            sendHint: t("quotes.letter.sendHint"),
+            channel: t("quotes.letter.channel"),
+            recipient: t("quotes.letter.recipient"),
+            send: t("quotes.letter.send"),
+          }}
+        />
+        {writable && !locked ? <LetterAssistant quote={quoteId} locale={locale} /> : null}
+        {writable && letter?.state === "uncertain" ? (
+          <div className="quote-actions">
+            <form action={closeQuoteLetterSendAction}>
+              <input type="hidden" name="quote" value={quoteId} />
+              <input type="hidden" name="outcome" value="sent" />
+              <Submit label={t("quotes.letter.closeSent")} />
+            </form>
+            <form action={closeQuoteLetterSendAction}>
+              <input type="hidden" name="quote" value={quoteId} />
+              <input type="hidden" name="outcome" value="approved" />
+              <Submit label={t("quotes.letter.closeNotSent")} />
+            </form>
+          </div>
         ) : null}
       </section>
       <section className="room__section" id="share" data-quote-share="">
@@ -152,9 +154,15 @@ export function QuoteLetterShare({
           <ShareIssueForm
             quoteId={quoteId}
             live={share?.live === true}
-            label={t("quotes.share.issue")}
+            stamp={texts
+              .map((item) => `${item.hash}:${item.choice ?? ""}:${item.corrected ?? ""}`)
+              .join("|")}
+            previewLabel={t("quotes.share.preview")}
+            confirmLabel={t("quotes.share.issue")}
             once={t("quotes.share.once")}
             problem={t("quotes.share.problem")}
+            fieldsLabel={t("quotes.share.fields")}
+            fieldName={fieldName}
           />
         ) : null}
         {writable && share?.live ? (

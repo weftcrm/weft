@@ -4,7 +4,7 @@ import { type VaultScope, vaultKeys } from "../connectors/vault.ts";
 import { asViewer } from "../contacts.ts";
 import { CONTACT_ACTIVITY_ADDED_REF, performAction } from "../core-actions.ts";
 import { staffKnowledge } from "../knowledge/index.ts";
-import { availableDirect, directAdapter } from "./direct.ts";
+import { availableDirect, directAdapter, directHealthQuestionAdapter } from "./direct.ts";
 import { orbioOptions, requestOrbio } from "./orbio.ts";
 import {
   type PersonalInstallation,
@@ -49,7 +49,7 @@ type View = {
   turns: Turn[];
 };
 type Source = { revision: string; title: string; body: string };
-type Options = { personal?: PersonalInstallation };
+type Options = { personal?: PersonalInstallation; health?: boolean };
 type Destination = {
   label: string;
   revision: string;
@@ -97,8 +97,9 @@ async function event<T>(scope: VaultScope, contact: string, op: string, data: ob
 async function destinations(scope: VaultScope, view: View, options: Options) {
   if (!view.enabled) return [];
   const limited = { ...scope, recordAi: true };
-  const orbio = (await orbioOptions(limited))?.decision;
-  const surplus = await surplusOptions(limited);
+  const health = options.health === true;
+  const orbio = health ? undefined : (await orbioOptions(limited))?.decision;
+  const surplus = health ? undefined : await surplusOptions(limited);
   const items: Destination[] = [];
   if (orbio?.provider && orbio.revision) {
     const revision = orbio.revision;
@@ -138,7 +139,7 @@ async function destinations(scope: VaultScope, view: View, options: Options) {
   }
   // The direct key has its own role list. The database repeats this check.
   const direct = await availableDirect(scope).catch(() => null);
-  if (direct?.revision) {
+  if (direct?.revision && (!health || direct.health === true)) {
     const revision = direct.revision;
     items.push({
       label: direct.id + " / " + direct.model,
@@ -146,12 +147,16 @@ async function destinations(scope: VaultScope, view: View, options: Options) {
       route: "direct",
       payer: "key",
       // The send event ID is the paid call's ID, so a replay cannot claim twice.
-      ask: (send) => directAdapter(scope, { revision, requestId: send }),
+      ask: (send) =>
+        health
+          ? directHealthQuestionAdapter(scope, { revision, requestId: send })
+          : directAdapter(scope, { revision, requestId: send }),
     });
   }
   // Only this person's own connection, and only on a full web session.
+  // Ordinary personal text is not a health path, so a health request skips it.
   const installation = options.personal ?? personalInstallation();
-  if (installation.official && scope.actor.credential.kind === "web")
+  if (!health && installation.official && scope.actor.credential.kind === "web")
     for (const account of view.personal) {
       const provider = account.provider as PersonalProvider;
       if (!personalProviders.includes(provider) || !personalPrograms[provider].questions) continue;

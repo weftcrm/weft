@@ -441,6 +441,8 @@ export const LETTER_APPROVED = "core.quote.letter_approved";
 export const LETTER_APPROVED_REF = `${LETTER_APPROVED}@1`;
 export const LETTER_SENT = "core.quote.letter_sent";
 export const LETTER_SENT_REF = `${LETTER_SENT}@1`;
+export const LETTER_SEND_CLOSED = "core.quote.letter_send_closed";
+export const LETTER_SEND_CLOSED_REF = `${LETTER_SEND_CLOSED}@1`;
 export const SHARE_ISSUED = "core.quote.share_issued";
 export const SHARE_ISSUED_REF = `${SHARE_ISSUED}@1`;
 export const SHARE_REVOKED = "core.quote.share_revoked";
@@ -501,7 +503,7 @@ const LETTER_SAVED_ACTION: ActionDef<{ body: string }> = {
   target: "quote",
   allow: {
     system: [],
-    grant: { resource: "quote", operation: "read", fields: ["title", "lines"] },
+    grant: { resource: "quote", operation: "update", fields: ["lines"] },
   },
   undo: { kind: "none", reason: "Save the previous letter text again." },
   content: KEEP,
@@ -518,22 +520,25 @@ const LETTER_SAVED_ACTION: ActionDef<{ body: string }> = {
   },
 };
 
-const LETTER_APPROVED_ACTION: ActionDef<{ hash: Buffer }> = {
+const LETTER_APPROVED_ACTION: ActionDef<{ revision: number; hash: Buffer }> = {
   id: LETTER_APPROVED,
   version: 1,
   target: "quote",
   allow: {
     system: [],
-    grant: { resource: "quote", operation: "read", fields: ["title", "lines"] },
+    grant: { resource: "quote", operation: "update", fields: ["lines"] },
   },
   undo: { kind: "none", reason: "An approved letter stays bound to that text and revision." },
   content: KEEP,
-  statements: { approve_letter: "select weft.quote_letter_approve($1, $2, $3) as letter" },
+  statements: {
+    approve_letter: "select weft.quote_letter_approve($1, $2, $3, $4) as letter",
+  },
   async run(data, call) {
     await requireSalesBarrier();
     const result = await data.run<{ letter: unknown }>("approve_letter", [
       call.callId,
       call.target.id,
+      call.input.revision,
       call.input.hash,
     ]);
     const letter = result.rows[0]?.letter;
@@ -541,25 +546,28 @@ const LETTER_APPROVED_ACTION: ActionDef<{ hash: Buffer }> = {
   },
 };
 
-const LETTER_SENT_ACTION: ActionDef<{ hash: Buffer }> = {
+const LETTER_SENT_ACTION: ActionDef<{ revision: number; hash: Buffer }> = {
   id: LETTER_SENT,
   version: 1,
   target: "quote",
   allow: {
     system: [],
-    grant: { resource: "quote", operation: "read", fields: ["title", "lines"] },
+    grant: { resource: "quote", operation: "update", fields: ["lines"] },
   },
   undo: {
     kind: "none",
-    reason: "A sent letter is not rewritten. An uncertain send is not retried.",
+    reason: "A sent letter is not rewritten. An uncertain send is closed by the owner.",
   },
   content: KEEP,
-  statements: { begin_send: "select weft.quote_letter_begin_send($1, $2, $3) as started" },
+  statements: {
+    begin_send: "select weft.quote_letter_begin_send($1, $2, $3, $4) as started",
+  },
   async run(data, call) {
     await requireSalesBarrier();
     const result = await data.run<{ started: unknown }>("begin_send", [
       call.callId,
       call.target.id,
+      call.input.revision,
       call.input.hash,
     ]);
     const started = result.rows[0]?.started;
@@ -567,20 +575,50 @@ const LETTER_SENT_ACTION: ActionDef<{ hash: Buffer }> = {
   },
 };
 
-const SHARE_ISSUED_ACTION: ActionDef<{ bytes: Buffer; hash: Buffer }> = {
+const LETTER_SEND_CLOSED_ACTION: ActionDef<{ outcome: string }> = {
+  id: LETTER_SEND_CLOSED,
+  version: 1,
+  target: "quote",
+  allow: {
+    system: [],
+    grant: { resource: "quote", operation: "update", fields: ["lines"] },
+  },
+  undo: {
+    kind: "none",
+    reason: "An uncertain send stays closed as sent or as not sent.",
+  },
+  content: KEEP,
+  statements: {
+    close_send: "select weft.quote_letter_close_send($1, $2, $3) as letter",
+  },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const result = await data.run<{ letter: unknown }>("close_send", [
+      call.callId,
+      call.target.id,
+      call.input.outcome,
+    ]);
+    const letter = result.rows[0]?.letter;
+    return { output: withoutPrevious(letter), content: { previous: previousOf(letter) } };
+  },
+};
+
+const SHARE_ISSUED_ACTION: ActionDef<{ bytes: Buffer; hash: Buffer; revision: number }> = {
   id: SHARE_ISSUED,
   version: 1,
   target: "quote",
   allow: {
     system: [],
-    grant: { resource: "quote", operation: "read", fields: ["title", "lines"] },
+    grant: { resource: "quote", operation: "update", fields: ["lines"] },
   },
   undo: {
     kind: "none",
     reason: "Revoke the supplier link. A new issue replaces the previous one.",
   },
   content: KEEP,
-  statements: { issue_share: "select weft.quote_share_issue($1, $2, $3, $4) as issued" },
+  statements: {
+    issue_share: "select weft.quote_share_issue($1, $2, $3, $4, $5) as issued",
+  },
   async run(data, call) {
     await requireSalesBarrier();
     const result = await data.run<{ issued: unknown }>("issue_share", [
@@ -588,6 +626,7 @@ const SHARE_ISSUED_ACTION: ActionDef<{ bytes: Buffer; hash: Buffer }> = {
       call.target.id,
       call.input.bytes,
       call.input.hash,
+      call.input.revision,
     ]);
     const issued = result.rows[0]?.issued;
     return { output: withoutPrevious(issued), content: { previous: previousOf(issued) } };
@@ -600,7 +639,7 @@ const SHARE_REVOKED_ACTION: ActionDef<Record<string, never>> = {
   target: "quote",
   allow: {
     system: [],
-    grant: { resource: "quote", operation: "read", fields: ["title", "lines"] },
+    grant: { resource: "quote", operation: "update", fields: ["lines"] },
   },
   undo: { kind: "none", reason: "Issue a new supplier link if the quote still needs one." },
   content: KEEP,
@@ -630,7 +669,7 @@ const SHARE_TEXT_DECIDED_ACTION: ActionDef<{
   target: "quote",
   allow: {
     system: [],
-    grant: { resource: "quote", operation: "read", fields: ["title", "lines"] },
+    grant: { resource: "quote", operation: "update", fields: ["lines"] },
   },
   undo: { kind: "none", reason: "Decide that free text again on the same revision." },
   content: KEEP,
@@ -672,6 +711,7 @@ export const QUOTE_ACTIONS = Object.freeze([
   LETTER_SAVED_ACTION,
   LETTER_APPROVED_ACTION,
   LETTER_SENT_ACTION,
+  LETTER_SEND_CLOSED_ACTION,
   SHARE_ISSUED_ACTION,
   SHARE_REVOKED_ACTION,
   SHARE_TEXT_DECIDED_ACTION,

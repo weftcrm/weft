@@ -45,6 +45,7 @@ const LABELS = {
   "core.quote.letter_saved": "history.action.letterSaved",
   "core.quote.letter_approved": "history.action.letterApproved",
   "core.quote.letter_sent": "history.action.letterSent",
+  "core.quote.letter_send_closed": "history.action.letterSendClosed",
   "core.quote.share_issued": "history.action.shareIssued",
   "core.quote.share_revoked": "history.action.shareRevoked",
   "core.quote.share_text_decided": "history.action.shareText",

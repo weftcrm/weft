@@ -29,7 +29,8 @@ export default async function ShareDownloadPage({
 }: {
   searchParams?: Promise<Record<string, string | string[] | undefined>>;
 }) {
-  const t = translator(await requestLocale());
+  const locale = await requestLocale();
+  const t = translator(locale);
   const query = (await searchParams) ?? {};
   return (
     <Room
@@ -39,6 +40,7 @@ export default async function ShareDownloadPage({
     >
       <ShareForm
         file={one(query.file)}
+        locale={locale}
         unavailable={t("quotes.share.public.unavailable")}
         download={t("quotes.share.public.download")}
         company={t("quotes.share.public.company")}

@@ -3,9 +3,10 @@
 
 import {
   approveQuoteLetter,
+  closeQuoteLetterSend,
   decideShareText,
   issueQuoteShare,
-  prepareQuoteLetter,
+  previewQuoteShareDocument,
   QuoteDeniedError,
   QuoteInputError,
   QuoteSalesOffError,
@@ -37,6 +38,8 @@ function refused(error: unknown): string {
   if (error instanceof QuoteDeniedError) return "denied";
   if (error instanceof QuoteInputError) {
     if (error.message.includes("conversation")) return "letter_thread";
+    if (error.message.includes("recipient")) return "letter_recipient";
+    if (error.message.includes("share field refused")) return "share_field";
     if (error.message.includes("prepare")) return "letter_prepare";
     return "invalid";
   }
@@ -68,24 +71,6 @@ export async function saveQuoteLetterAction(form: FormData): Promise<void> {
   redirect("/vendite/quotes?code=unavailable");
 }
 
-export async function prepareQuoteLetterAction(form: FormData): Promise<void> {
-  const person = await personOf();
-  const pool = businessPool();
-  const companyId = instanceCompanyId();
-  const quote = uuid(text(form, "quote"));
-  let code = "letter_saved";
-  if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
-  else {
-    try {
-      await prepareQuoteLetter(pool, companyId, person, quote);
-    } catch (error) {
-      code = refused(error);
-    }
-  }
-  if (quote) redirect(`/vendite/quotes/${quote}?code=${code}#letter`);
-  redirect("/vendite/quotes?code=unavailable");
-}
-
 export async function approveQuoteLetterAction(form: FormData): Promise<void> {
   const person = await personOf();
   const pool = businessPool();
@@ -95,7 +80,10 @@ export async function approveQuoteLetterAction(form: FormData): Promise<void> {
   if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
   else {
     try {
-      await approveQuoteLetter(pool, companyId, person, quote);
+      await approveQuoteLetter(pool, companyId, person, quote, {
+        revision: text(form, "revision"),
+        hash: text(form, "hash"),
+      });
     } catch (error) {
       code = refused(error);
     }
@@ -113,8 +101,33 @@ export async function sendQuoteLetterAction(form: FormData): Promise<void> {
   if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
   else {
     try {
-      const letter = await sendQuoteLetter(pool, companyId, person, quote);
+      const letter = await sendQuoteLetter(pool, companyId, person, quote, {
+        revision: text(form, "revision"),
+        hash: text(form, "hash"),
+        threadId: text(form, "thread"),
+        recipient: text(form, "recipient"),
+      });
       if (letter.state === "uncertain") code = "letter_uncertain";
+      else if (letter.state === "approved") code = "letter_refused";
+    } catch (error) {
+      code = refused(error);
+    }
+  }
+  if (quote) redirect(`/vendite/quotes/${quote}?code=${code}#letter`);
+  redirect("/vendite/quotes?code=unavailable");
+}
+
+export async function closeQuoteLetterSendAction(form: FormData): Promise<void> {
+  const person = await personOf();
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  const outcome = text(form, "outcome");
+  let code = outcome === "sent" ? "letter_sent" : "letter_closed";
+  if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
+  else {
+    try {
+      await closeQuoteLetterSend(pool, companyId, person, quote, outcome);
     } catch (error) {
       code = refused(error);
     }
@@ -145,6 +158,42 @@ export async function decideShareTextAction(form: FormData): Promise<void> {
   redirect("/vendite/quotes?code=unavailable");
 }
 
+export interface SharePreviewState {
+  readonly revision?: number;
+  readonly hash?: string;
+  readonly fields?: Record<string, boolean>;
+  readonly lines?: readonly string[];
+  readonly pdf?: string;
+  readonly problem?: string;
+  readonly attempt: number;
+}
+
+export async function previewQuoteShareAction(
+  previous: SharePreviewState,
+  form: FormData,
+): Promise<SharePreviewState> {
+  const person = await personOf();
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  if (pool === undefined || companyId === undefined || quote === undefined) {
+    return { problem: "unavailable", attempt: previous.attempt + 1 };
+  }
+  try {
+    const preview = await previewQuoteShareDocument(pool, companyId, person, quote);
+    return {
+      revision: preview.revision,
+      hash: preview.hash,
+      fields: preview.fields,
+      lines: preview.lines,
+      pdf: preview.pdf,
+      attempt: previous.attempt + 1,
+    };
+  } catch (error) {
+    return { problem: refused(error), attempt: previous.attempt + 1 };
+  }
+}
+
 export interface ShareIssueState {
   readonly url?: string;
   readonly problem?: string;
@@ -163,7 +212,10 @@ export async function issueQuoteShareAction(
     return { problem: "unavailable", attempt: previous.attempt + 1 };
   }
   try {
-    const issued = await issueQuoteShare(pool, companyId, person, quote);
+    const issued = await issueQuoteShare(pool, companyId, person, quote, {
+      revision: text(form, "revision"),
+      hash: text(form, "hash"),
+    });
     revalidatePath(`/vendite/quotes/${quote}`);
     return { url: issued.url, attempt: previous.attempt + 1 };
   } catch (error) {

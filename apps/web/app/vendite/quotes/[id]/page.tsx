@@ -3,6 +3,7 @@ import "./quote.css";
 import {
   CatalogDeniedError,
   lineFlows,
+  listLetterMailTargets,
   listPriceLists,
   listPrices,
   listProducts,
@@ -76,8 +77,12 @@ const CODES = [
   "letter_uncertain",
   "letter_thread",
   "letter_prepare",
+  "letter_recipient",
+  "letter_refused",
+  "letter_closed",
   "share_text",
   "share_revoked",
+  "share_field",
 ] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -168,6 +173,7 @@ export default async function QuoteEditorPage({
   const letter = await readQuoteLetter(pool, companyId, person, quote.id);
   const share = await readQuoteShare(pool, companyId, person, quote.id);
   const free = await listShareFreeTexts(pool, companyId, person, quote.id);
+  const mail = await listLetterMailTargets(pool, companyId, person, quote.id);
   // The print a call just returned leads the list, marked, wherever it was:
   // an earlier print of the same bytes may sit lower, or past the newest.
   const asked = one(query?.print);
@@ -380,11 +386,13 @@ export default async function QuoteEditorPage({
       />
       <QuoteLetterShare
         t={t}
+        locale={locale}
         quoteId={quote.id}
         letter={letter}
         share={share}
         texts={free?.texts ?? []}
-        writable={writable && quote.status !== "cancelled"}
+        mail={mail}
+        writable={writable && (quote.status === "draft" || quote.status === "accepted")}
       />
       {quote.canEdit && writable ? (
         <>

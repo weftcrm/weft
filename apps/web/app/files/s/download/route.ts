@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Downloads the one generated supplier file. No Weft account is required.
-// The first confirmed POST of a download id counts one open. A resume of
-// the same download id does not count twice. Every refusal is the same.
+// Every confirmed POST that starts from the beginning of the file consumes
+// one open, whatever download id it carries. Every refusal is the same.
 import { attachmentHeaders, openShareDownload } from "@weft/core";
 import type { NextRequest } from "next/server";
 import { sameOrigin } from "../../../../lib/access";

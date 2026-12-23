@@ -281,6 +281,30 @@ async function run(
 export function directAdapter(s: VaultScope, call: Call): QuestionAdapter {
   return (q) => run(s, call, q, q.signal);
 }
+
+/** Same question path, classified as possible health data. Needs an EU key with health on. */
+export function directHealthQuestionAdapter(s: VaultScope, call: Call): QuestionAdapter {
+  return async (q) => {
+    const deadline = AbortSignal.any([q.signal, AbortSignal.timeout(300000)]);
+    const v = await credential(s, call.revision, "claim", call.requestId);
+    let usage: Usage | null = null;
+    try {
+      if (!v.health) throw Error("ai_policy");
+      const current = async () => !!(await db(s, "use", call.revision));
+      const prompt = questionPrompt(q);
+      const authorize = async () =>
+        (await q.authorize()) === true && questionPrompt(q) === prompt && (await current());
+      const { text } = await dispatch(v, prompt, deadline, true, authorize, (u) => {
+        usage = u;
+      });
+      deadline.throwIfAborted();
+      if (!(await authorize())) throw Error("ai_policy");
+      return text;
+    } finally {
+      await settle(s, call.revision, call.requestId, v.receipt, usage);
+    }
+  };
+}
 export function questionDirect(s: VaultScope, call: Call, question: AiQuestion) {
   return askQuestion(directAdapter(s, call), question);
 }

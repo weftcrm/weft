@@ -3,15 +3,21 @@
 // closed field list are owner settings. A free-text decision is bound to that
 // text and that quote revision. Unknown keys are refused. A supplier opens
 // one generated file without a Weft account. Visit does not consume an open.
+// Every request that starts from the beginning of the file consumes one open.
 import { createHash, randomUUID } from "node:crypto";
 import PDFDocument from "pdfkit";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
-import { assistantQuestionAdapter } from "./ai/assistant.ts";
-import { askQuestion } from "./ai/question.ts";
+import {
+  askRecord,
+  previewRecord,
+  type RecordQuestion,
+  type RecordSend,
+  recordAssistant,
+} from "./ai/assistant.ts";
 import { ActionDeniedError, ActionFailedError } from "./audit.ts";
 import type { VaultScope } from "./connectors/vault.ts";
-import { asViewer } from "./contacts.ts";
+import { asViewer, readContact } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 import { listConversationThreads, sendConversationReply } from "./conversations.ts";
 import { performAction } from "./core-actions.ts";
@@ -21,6 +27,7 @@ import { loadPrintFonts, printCoverage } from "./print.ts";
 import {
   LETTER_APPROVED_REF,
   LETTER_SAVED_REF,
+  LETTER_SEND_CLOSED_REF,
   LETTER_SENT_REF,
   SHARE_ISSUED_REF,
   SHARE_REVOKED_REF,
@@ -42,18 +49,14 @@ export const SHARE_FIELDS_ON = Object.freeze([
   "reference",
   "product",
   "description",
-  "measurements",
   "variant",
-  "options",
   "quantity",
-  "delivery_date",
 ] as const);
 
 export const SHARE_FIELDS_OFF = Object.freeze([
   "customer_name",
   "delivery_address",
   "delivery_phone",
-  "delivery_notes",
 ] as const);
 
 export const SHARE_FIELDS_NEVER = Object.freeze([
@@ -79,23 +82,21 @@ const ALLOWED = new Set<string>([...SHARE_FIELDS_ON, ...SHARE_FIELDS_OFF]);
 const NEVER = new Set<string>(SHARE_FIELDS_NEVER);
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
+const HEX = /^[0-9a-f]{64}$/;
 const LETTER_MAX = 8000;
 const CHUNK = 65536;
+const HEALTH = { health: true } as const;
 
 export function defaultShareFields(): ShareFields {
   return {
     reference: true,
     product: true,
     description: true,
-    measurements: true,
     variant: true,
-    options: true,
     quantity: true,
-    delivery_date: true,
     customer_name: false,
     delivery_address: false,
     delivery_phone: false,
-    delivery_notes: false,
   };
 }
 
@@ -115,6 +116,10 @@ export function parseShareFields(input: unknown): ShareFields {
 
 export function shareTextHash(original: string, revision: number): string {
   return createHash("sha256").update(`${revision}\n${original}`, "utf8").digest("hex");
+}
+
+export function letterBodyHash(body: string): string {
+  return createHash("sha256").update(letterBody(body), "utf8").digest("hex");
 }
 
 export function applyShareTextDecision(input: {
@@ -162,6 +167,7 @@ export interface ShareSettings {
 export interface QuoteLetter {
   readonly revision: number;
   readonly body: string;
+  readonly hash: string;
   readonly state: "draft" | "approved" | "sending" | "sent" | "uncertain";
   readonly approved: boolean;
   readonly sent: boolean;
@@ -191,6 +197,15 @@ export interface SharePreview {
   readonly expiresAt: Date;
 }
 
+export interface ShareDocumentPreview {
+  readonly revision: number;
+  readonly fields: ShareFields;
+  readonly lines: readonly string[];
+  readonly hash: string;
+  readonly pdf: string;
+  readonly fileName: string;
+}
+
 export interface ShareIssue {
   readonly url: string;
   readonly asset: string;
@@ -204,9 +219,34 @@ export interface ShareDownload {
   readonly mediaType: string;
 }
 
+export interface LetterMailTarget {
+  readonly threadId: string;
+  readonly channel: string;
+  readonly recipient: string;
+}
+
+export interface LetterShown {
+  readonly revision: unknown;
+  readonly hash: unknown;
+}
+
+export interface LetterSendShown extends LetterShown {
+  readonly threadId: unknown;
+  readonly recipient: unknown;
+}
+
 function sqlCode(error: unknown): unknown {
   const cause = error instanceof ActionFailedError ? error.cause : error;
   return typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
+}
+
+function sqlMessage(error: unknown): string {
+  const cause = error instanceof ActionFailedError ? error.cause : error;
+  if (cause instanceof Error) return cause.message;
+  if (typeof cause === "object" && cause !== null && "message" in cause) {
+    return String((cause as { message: unknown }).message);
+  }
+  return error instanceof Error ? error.message : "";
 }
 
 function isSalesOff(error: unknown): boolean {
@@ -240,14 +280,24 @@ function letterBody(value: unknown): string {
   return body;
 }
 
-function letterHash(body: string): Buffer {
-  return createHash("sha256").update(body, "utf8").digest();
+function shownOf(input: LetterShown): { revision: number; hash: Buffer } {
+  const revision = Number(input.revision);
+  if (!Number.isInteger(revision) || revision < 1) throw new QuoteInputError("letter refused");
+  if (typeof input.hash !== "string" || !HEX.test(input.hash)) {
+    throw new QuoteInputError("letter refused");
+  }
+  return { revision, hash: Buffer.from(input.hash, "hex") };
 }
 
 function refuse(error: unknown): never {
   if (isSalesOff(error)) throw new QuoteSalesOffError();
   if (isDenied(error)) throw new QuoteDeniedError();
-  if (sqlCode(error) === "22023") throw new QuoteInputError("the letter or share was refused");
+  if (sqlCode(error) === "22023") {
+    if (sqlMessage(error).includes("share field refused")) {
+      throw new QuoteInputError("share field refused");
+    }
+    throw new QuoteInputError("the letter or share was refused");
+  }
   throw error;
 }
 
@@ -321,9 +371,6 @@ function shareLines(source: Record<string, unknown>): string[] {
   if (typeof source.customer_name === "string") lines.push(source.customer_name);
   if (typeof source.delivery_address === "string") lines.push(source.delivery_address);
   if (typeof source.delivery_phone === "string") lines.push(source.delivery_phone);
-  if (typeof source.delivery_notes === "string" && source.delivery_notes.length > 0) {
-    lines.push(source.delivery_notes);
-  }
   const rows = Array.isArray(source.lines) ? source.lines : [];
   for (const row of rows) {
     if (row === null || typeof row !== "object") continue;
@@ -331,15 +378,60 @@ function shareLines(source: Record<string, unknown>): string[] {
     const parts: string[] = [];
     if (typeof line.product === "string" && line.product) parts.push(line.product);
     if (typeof line.description === "string" && line.description) parts.push(line.description);
-    if (typeof line.measurements === "string" && line.measurements) parts.push(line.measurements);
     if (typeof line.variant === "string" && line.variant) parts.push(line.variant);
-    if (typeof line.options === "string" && line.options) parts.push(line.options);
     if (typeof line.quantity === "number") parts.push(String(line.quantity));
-    if (typeof line.delivery_date === "string" && line.delivery_date)
-      parts.push(line.delivery_date);
     if (parts.length > 0) lines.push(parts.join(" · "));
   }
   return lines;
+}
+
+async function quoteOf(pool: pg.Pool, companyId: string, actor: PersonActor, quote: string) {
+  const quotes = await listQuotes(pool, companyId, actor, null);
+  const found = quotes.find((row) => row.id === quote);
+  if (!found) throw new QuoteDeniedError();
+  return found;
+}
+
+async function shareSource(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quote: string,
+): Promise<Record<string, unknown>> {
+  try {
+    return await asViewer(pool, companyId, actor, async (client) => {
+      const result = await client.query<{ source: Record<string, unknown> }>(
+        "select weft.quote_share_source($1) as source",
+        [quote],
+      );
+      const row = result.rows[0]?.source;
+      if (!row) throw new QuoteDeniedError();
+      return row;
+    });
+  } catch (error) {
+    refuse(error);
+  }
+}
+
+async function shareDocument(source: Record<string, unknown>): Promise<{
+  bytes: Buffer;
+  hash: string;
+  revision: number;
+  lines: string[];
+  fields: ShareFields;
+}> {
+  const company = typeof source.company === "string" ? source.company : "Weft";
+  const lines = shareLines(source);
+  const bytes = await pdfBytes(company, lines);
+  const revision = typeof source.revision === "number" ? source.revision : Number(source.revision);
+  if (!Number.isInteger(revision) || revision < 1) throw new QuoteInputError("share refused");
+  return {
+    bytes,
+    hash: createHash("sha256").update(bytes).digest("hex"),
+    revision,
+    lines,
+    fields: parseShareFields(source.fields),
+  };
 }
 
 /** Owner share settings. Null without the Sales settings grant. */
@@ -422,7 +514,16 @@ export async function readQuoteLetter(
         "select weft.quote_letter_for($1) as letter",
         [quote],
       );
-      return result.rows[0]?.letter ?? null;
+      const row = result.rows[0]?.letter;
+      if (!row) return null;
+      return {
+        revision: row.revision,
+        body: row.body,
+        hash: typeof row.hash === "string" ? row.hash : "",
+        state: row.state,
+        approved: row.approved === true,
+        sent: row.sent === true,
+      };
     });
   } catch (error) {
     if (isDenied(error)) return null;
@@ -462,10 +563,10 @@ export async function approveQuoteLetter(
   companyId: string,
   actor: PersonActor,
   quoteId: unknown,
+  shown: LetterShown,
 ): Promise<QuoteLetter> {
   const quote = quoteIdOf(quoteId);
-  const current = await readQuoteLetter(pool, companyId, actor, quote);
-  if (!current || current.body.length === 0) throw new QuoteInputError("letter refused");
+  const { revision, hash } = shownOf(shown);
   try {
     await ready();
     await performAction(pool, {
@@ -474,7 +575,7 @@ export async function approveQuoteLetter(
       via: "web",
       action: LETTER_APPROVED_REF,
       target: { kind: "quote", id: quote },
-      input: { hash: letterHash(current.body) },
+      input: { revision, hash },
     });
   } catch (error) {
     refuse(error);
@@ -484,33 +585,52 @@ export async function approveQuoteLetter(
   return letter;
 }
 
-/** Optional assistant draft. A handwritten save is still required before approval. */
-export async function prepareQuoteLetter(
+async function letterContact(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
   quoteId: unknown,
-): Promise<QuoteLetter> {
+): Promise<{ quote: string; contact: string }> {
   const quote = quoteIdOf(quoteId);
-  const quotes = await listQuotes(pool, companyId, actor, null);
-  const found = quotes.find((row) => row.id === quote);
-  if (!found) throw new QuoteDeniedError();
+  const found = await quoteOf(pool, companyId, actor, quote);
+  return { quote, contact: found.contactId };
+}
+
+/** Record assistant view for a letter draft. Free text counts as possible health data. */
+export async function letterAssistant(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+) {
+  const { contact } = await letterContact(pool, companyId, actor, quoteId);
   const scope: VaultScope = { business: pool, companyId, actor };
-  const adapter = await assistantQuestionAdapter(scope);
-  if (!adapter) throw new QuoteInputError("letter prepare refused");
-  const current = await readQuoteLetter(pool, companyId, actor, quote);
-  const draft = await askQuestion(adapter, {
-    question:
-      "Write a short cover letter for this quote. Use only the quoted context. Do not add prices, contacts or health data.",
-    context: [
-      { kind: "record", text: found.title },
-      { kind: "note", text: current?.body ?? "" },
-    ],
-    maxOutputBytes: LETTER_MAX,
-    signal: AbortSignal.timeout(30_000),
-    authorize: async () => (await readQuoteLetter(pool, companyId, actor, quote)) !== null,
-  });
-  return saveQuoteLetter(pool, companyId, actor, quote, draft);
+  return recordAssistant(scope, contact, HEALTH);
+}
+
+export async function previewLetterDraft(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+  input: RecordQuestion,
+) {
+  const { contact } = await letterContact(pool, companyId, actor, quoteId);
+  const scope: VaultScope = { business: pool, companyId, actor };
+  return previewRecord(scope, contact, input, HEALTH);
+}
+
+export async function askLetterDraft(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+  input: RecordSend,
+  signal: AbortSignal,
+) {
+  const { contact } = await letterContact(pool, companyId, actor, quoteId);
+  const scope: VaultScope = { business: pool, companyId, actor };
+  return askRecord(scope, contact, input, signal, HEALTH);
 }
 
 async function finishLetter(
@@ -518,11 +638,39 @@ async function finishLetter(
   companyId: string,
   actor: PersonActor,
   quote: string,
-  outcome: "sent" | "uncertain",
+  outcome: "sent" | "uncertain" | "approved",
 ): Promise<void> {
   await asViewer(pool, companyId, actor, async (client) => {
     await client.query("select weft.quote_letter_finish_send($1, $2)", [quote, outcome]);
   });
+}
+
+export async function listLetterMailTargets(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+): Promise<LetterMailTarget[]> {
+  const quote = quoteIdOf(quoteId);
+  const found = await quoteOf(pool, companyId, actor, quote);
+  const contact = await readContact(pool, companyId, actor, found.contactId);
+  const recipient = contact?.channels.find((channel) => channel.kind === "email")?.value ?? "";
+  if (recipient.length === 0) return [];
+  try {
+    const threads = await listConversationThreads(pool, companyId, actor, {
+      contactId: found.contactId,
+      kind: "email",
+    });
+    return threads.rows
+      .filter((row) => row.channelKind === "email")
+      .map((row) => ({
+        threadId: row.id,
+        channel: row.channelLabel || "email",
+        recipient,
+      }));
+  } catch {
+    return [];
+  }
 }
 
 export async function sendQuoteLetter(
@@ -530,16 +678,24 @@ export async function sendQuoteLetter(
   companyId: string,
   actor: PersonActor,
   quoteId: unknown,
+  shown: LetterSendShown,
 ): Promise<QuoteLetter> {
   const quote = quoteIdOf(quoteId);
-  const quotes = await listQuotes(pool, companyId, actor, null);
-  const found = quotes.find((row) => row.id === quote);
-  if (!found) throw new QuoteDeniedError();
-  const threads = await listConversationThreads(pool, companyId, actor, {
-    contactId: found.contactId,
-  });
-  const thread = threads.rows.find((row) => row.channelKind === "email") ?? threads.rows[0] ?? null;
-  if (!thread) throw new QuoteInputError("letter send needs a conversation");
+  const { revision, hash } = shownOf(shown);
+  if (typeof shown.threadId !== "string" || !UUID.test(shown.threadId)) {
+    throw new QuoteInputError("letter send needs a conversation");
+  }
+  const threadId = shown.threadId.toLowerCase();
+  if (typeof shown.recipient !== "string" || shown.recipient.length === 0) {
+    throw new QuoteInputError("letter send needs a conversation");
+  }
+  const recipient = shown.recipient;
+  const targets = await listLetterMailTargets(pool, companyId, actor, quote);
+  const target = targets.find((row) => row.threadId === threadId);
+  if (!target) throw new QuoteInputError("letter send needs a conversation");
+  if (target.recipient !== recipient) {
+    throw new QuoteInputError("letter recipient changed");
+  }
   const current = await readQuoteLetter(pool, companyId, actor, quote);
   if (!current?.approved) throw new QuoteInputError("letter refused");
   let body = current.body;
@@ -551,7 +707,7 @@ export async function sendQuoteLetter(
       via: "web",
       action: LETTER_SENT_REF,
       target: { kind: "quote", id: quote },
-      input: { hash: letterHash(current.body) },
+      input: { revision, hash },
     });
     if (typeof started?.body === "string") body = started.body;
   } catch (error) {
@@ -560,7 +716,7 @@ export async function sendQuoteLetter(
   const clientKey = `letter-${randomUUID().replaceAll("-", "")}`;
   try {
     const sent = await sendConversationReply(pool, companyId, actor, {
-      threadId: thread.id,
+      threadId: target.threadId,
       clientKey,
       body,
     });
@@ -569,8 +725,40 @@ export async function sendQuoteLetter(
       sent.deliveryStatus === "delivered" ||
       sent.deliveryStatus === "read";
     await finishLetter(pool, companyId, actor, quote, ok ? "sent" : "uncertain");
-  } catch {
-    await finishLetter(pool, companyId, actor, quote, "uncertain");
+  } catch (error) {
+    const certain = error instanceof ActionDeniedError || error instanceof RangeError;
+    try {
+      await finishLetter(pool, companyId, actor, quote, certain ? "approved" : "uncertain");
+    } catch {
+      // A concurrent read already closed sending as uncertain.
+    }
+  }
+  const letter = await readQuoteLetter(pool, companyId, actor, quote);
+  if (!letter) throw new QuoteDeniedError();
+  return letter;
+}
+
+export async function closeQuoteLetterSend(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+  outcome: unknown,
+): Promise<QuoteLetter> {
+  const quote = quoteIdOf(quoteId);
+  if (outcome !== "sent" && outcome !== "approved") throw new QuoteInputError("letter refused");
+  try {
+    await ready();
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: LETTER_SEND_CLOSED_REF,
+      target: { kind: "quote", id: quote },
+      input: { outcome },
+    });
+  } catch (error) {
+    refuse(error);
   }
   const letter = await readQuoteLetter(pool, companyId, actor, quote);
   if (!letter) throw new QuoteDeniedError();
@@ -699,30 +887,42 @@ export async function readQuoteShare(
   }
 }
 
+/** Fields in force and the exact PDF, before a link exists. */
+export async function previewQuoteShareDocument(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+): Promise<ShareDocumentPreview> {
+  const quote = quoteIdOf(quoteId);
+  await ready();
+  const source = await shareSource(pool, companyId, actor, quote);
+  const made = await shareDocument(source);
+  return {
+    revision: made.revision,
+    fields: made.fields,
+    lines: made.lines,
+    hash: made.hash,
+    pdf: made.bytes.toString("base64"),
+    fileName: SHARE_FILE_NAME,
+  };
+}
+
 export async function issueQuoteShare(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
   quoteId: unknown,
+  shown: LetterShown,
 ): Promise<ShareIssue> {
   const quote = quoteIdOf(quoteId);
-  let source: Record<string, unknown>;
-  try {
-    source = await asViewer(pool, companyId, actor, async (client) => {
-      const result = await client.query<{ source: Record<string, unknown> }>(
-        "select weft.quote_share_source($1) as source",
-        [quote],
-      );
-      const row = result.rows[0]?.source;
-      if (!row) throw new QuoteDeniedError();
-      return row;
-    });
-  } catch (error) {
-    refuse(error);
+  const { revision } = shownOf(shown);
+  const source = await shareSource(pool, companyId, actor, quote);
+  const made = await shareDocument(source);
+  if (made.revision !== revision || made.hash !== shown.hash) {
+    throw new QuoteInputError("share refused");
   }
-  const company = typeof source.company === "string" ? source.company : "Weft";
-  const bytes = await pdfBytes(company, shareLines(source));
-  const { token, hash } = newCapabilityToken();
+  const { token, hash: tokenHash } = newCapabilityToken();
   let asset = "";
   let seconds: number = SHARE_LIMITS.defaultSeconds;
   try {
@@ -733,7 +933,7 @@ export async function issueQuoteShare(
       via: "web",
       action: SHARE_ISSUED_REF,
       target: { kind: "quote", id: quote },
-      input: { bytes, hash },
+      input: { bytes: made.bytes, hash: tokenHash, revision },
     });
     asset = typeof issued?.asset === "string" ? issued.asset : "";
     seconds = typeof issued?.seconds === "number" ? issued.seconds : seconds;
@@ -802,7 +1002,7 @@ export async function previewQuoteShare(
   }
 }
 
-/** Public download. The first confirmed POST of a download id counts one open. */
+/** Public download. Every request that starts from the beginning consumes one open. */
 export async function openShareDownload(
   pool: pg.Pool,
   companyId: string,

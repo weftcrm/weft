@@ -7515,8 +7515,16 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
         const form = texts.nth(index);
         await form.getByLabel("Includi").check(act);
         await form.getByRole("button", { name: "Salva la decisione" }).click(act);
+        // Each save returns to the same ?code=share_text address. The status
+        // from the previous save stays visible, so wait until this form shows
+        // the stored choice and no submit is still pending.
+        await expect(form.getByText("Incluso")).toBeVisible();
         await expect(page.getByText("Decisione sul testo salvata.")).toBeVisible();
+        await expect(page.locator("button[aria-busy='true']")).toHaveCount(0);
       }
+      await page.getByRole("button", { name: "Anteprima del documento" }).click(act);
+      await expect(page.locator("[data-quote-share-preview]")).toBeVisible();
+      await expect(page.getByText("Campi in vigore")).toBeVisible();
       await page.getByRole("button", { name: "Genera il documento" }).click(act);
       const issued = page.locator("[data-quote-share-url] code");
       await expect(issued).toBeVisible();
