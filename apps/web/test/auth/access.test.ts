@@ -163,6 +163,9 @@ describe("pages and server actions", () => {
       "/reset-password",
       "/setup",
       "/stato",
+      "/files/s",
+      "/files/s/preview",
+      "/files/s/download",
     ]);
     for (const path of PUBLIC_PATHS) {
       expect(anonymous("GET", path), path).toBe("allow");

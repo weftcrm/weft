@@ -2697,7 +2697,8 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0120_record_ai_destinations.sql",
     "packages/core/migrations/0121_flow_structure.sql",
     "packages/core/migrations/0122_quote_signature.sql",
-    "packages/core/migrations/0123_purpose_erasure.sql",
+    "packages/core/migrations/0123_quote_letters.sql",
+    "packages/core/migrations/0124_purpose_erasure.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6889,10 +6890,15 @@ it("inventories personal stores and the reason for each exclusion", async () => 
       "Target of one plugin write for its transaction only, removed when the write ends",
     "weft.push_devices": "Notification delivery references and staff preferences",
     "weft.push_queue": "Notification delivery references and staff preferences",
+    "weft.quote_letters": "Quote export and contract review",
     "weft.quote_line_facts": "Staging and print metadata without original bytes",
     "weft.quote_line_kinds": "Field definitions and catalog configuration",
     "weft.quote_lines": "Quote export and contract review",
     "weft.quote_prints": "Staging and print metadata without original bytes",
+    "weft.quote_share_downloads": "Quote export and contract review",
+    "weft.quote_share_settings": "Field definitions and catalog configuration",
+    "weft.quote_share_texts": "Quote export and contract review",
+    "weft.quote_shares": "Quote export and contract review",
     "weft.quote_signatures":
       "quoteSignatures exports the evidence of each signature; it holds the signer's erasure for a privacy review as a contractual document",
     "weft.quote_signing_requests":
@@ -8416,7 +8422,7 @@ it("records one consent answer and rejects stale links and declarations as evide
     "consent_history",
     "consent_options",
     "contact_private_assets",
-    // 0121: flow sources and printed sheets apply the 0119 history rule. 0123
+    // 0121: flow sources and printed sheets apply the 0119 history rule. 0124
     // wraps both to also close a value whose owner nobody can tell.
     "flow_source_before_purpose",
     "import_original",

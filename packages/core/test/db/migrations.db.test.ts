@@ -130,7 +130,8 @@ const SHIPPED = [
   "0120_record_ai_destinations",
   "0121_flow_structure",
   "0122_quote_signature",
-  "0123_purpose_erasure",
+  "0123_quote_letters",
+  "0124_purpose_erasure",
 ];
 
 const databases: TestDatabase[] = [];
@@ -239,10 +240,10 @@ describe("migration runner", () => {
     expect(result.rows).toEqual([{ size: 32, matches: true, cross_company: false }]);
   }, 15_000);
 
-  // Refusals recorded before 0114 have no had_proof. 0123 classifies them once,
+  // Refusals recorded before 0114 have no had_proof. 0124 classifies them once,
   // in batches, from what the evidence shows: proof kept as revoked, no proof
   // as a plain No, an erased person left alone.
-  it("classifies old refusals once when 0123 runs on a database at 0119", {
+  it("classifies old refusals once when 0124 runs on a database at 0119", {
     timeout: 120_000,
   }, async () => {
     const database = await emptyDatabase();
@@ -323,8 +324,8 @@ describe("migration runner", () => {
        where c.name in ('Sample 1','Sample 2') order by c.name`,
     );
     expect(status.rows.map((row) => row.status)).toEqual(["revoked", "no"]);
-    // 0120 to 0123 with 12 004 refusals; the measured time is in the pull request.
-    console.info(`0120 to 0123 over ${bulk + 4} refusals: ${Math.round(elapsed)} ms`);
+    // 0120 to 0124 with 12 004 refusals; the measured time is in the pull request.
+    console.info(`0120 to 0124 over ${bulk + 4} refusals: ${Math.round(elapsed)} ms`);
     expect(elapsed).toBeLessThan(60_000);
   });
 

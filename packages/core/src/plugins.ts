@@ -981,7 +981,7 @@ export async function sweepPlugins(jobs: pg.Pool, companyId: string): Promise<nu
   });
 }
 
-/** Work through queued purpose erasures in a small batch. A no-op until migration 0123 grants it. */
+/** Work through queued purpose erasures in a small batch. A no-op until migration 0124 grants it. */
 export async function sweepPurposeErasures(jobs: pg.Pool, companyId: string): Promise<number> {
   return withCompany(jobs, companyId, async (client) => {
     const available = await client.query<{ permitted: boolean | null }>(

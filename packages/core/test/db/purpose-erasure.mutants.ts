@@ -866,13 +866,13 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   // Old refusals are classified once by the migration. These change the
   // text of the migration itself, so the migration test catches them.
   classify: {
-    fn: "0123_purpose_erasure",
+    fn: "0124_purpose_erasure",
     from: "set had_proof = coalesce(weft.consent_status(r.subject, p, r.purpose)='revoked', false)",
     to: "set had_proof = false",
     suite: MIGRATION_TEST,
   },
   classify_erased: {
-    fn: "0123_purpose_erasure",
+    fn: "0124_purpose_erasure",
     from: "            and x.had_proof is null and x.plugin is not null\n            and not exists(select from weft.contacts c where c.company_id=tenant and c.id=x.subject\n              and c.erased_at is not null)",
     to: "            and x.had_proof is null and x.plugin is not null",
     suite: MIGRATION_TEST,
