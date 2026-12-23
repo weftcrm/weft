@@ -83,6 +83,16 @@ export const OFFICIAL_RELEASE = [
     }
   },
   {
+    "id": "com.weft.sms",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "sms",
+    "digest": "65102dd6d9a4f98243f056bb51946d1969a5b01847963672ed78fba5a54ed81a",
+    "files": {
+      "manifest.json": "55855b979be68e12a5cce02f219a6f76b080d2859ceb6c38dcc75a6dea71bc05"
+    }
+  },
+  {
     "id": "com.weft.surplus",
     "publisher": "weft",
     "version": "0.1.0",

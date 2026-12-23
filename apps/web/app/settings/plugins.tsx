@@ -180,6 +180,13 @@ export function PluginsSection({
           </button>
         </form>
       )}
+      {!plugins.some((p) => p.plugin_id === "com.weft.sms") && (
+        <form action={submitPluginAction}>
+          <button type="submit" className="button" name="operation" value="sms">
+            {locale === "it" ? "Installa SMS" : "Install SMS"}
+          </button>
+        </form>
+      )}
       {plugins.some((plugin) => plugin.plugin_id === AFTER_SALES) ? null : (
         <form action={submitPluginAction}>
           <button type="submit" className="button" name="operation" value="after-sales">

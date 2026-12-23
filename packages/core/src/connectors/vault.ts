@@ -28,6 +28,8 @@ export function vaultKeys() {
   return {
     authorizationKey: derive("connector authorization", 32),
     directoryKey: derive("personal directory", 32),
+    smsCodeKey: derive("sms verification code", 32),
+    smsPhoneKey: derive("sms phone key", 32),
     key: derive("seal", 32),
     id: derive("identifier", 16).toString("hex"),
   };
