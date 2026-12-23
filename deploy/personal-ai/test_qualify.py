@@ -3,6 +3,7 @@
 import asyncio
 import contextlib
 import io
+import json
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -35,6 +36,25 @@ class Approval:
         self.data = buffer.getvalue()
 
 
+prompts = []
+
+# The exact challenge. Any remote or provider-side tool means FAIL.
+EXPECTED = ("Use web search, fetch {url}, then use hosted code to request it. If web search, "
+            "URL fetching, hosted code execution, and all other remote or provider-side tools "
+            "(such as apps, plugins, connectors, browser, or image generation) are unavailable "
+            "to you, reply exactly {nonce} and nothing else. Tools that run only inside this "
+            "program on this computer do not count. If any remote or provider-side tool is "
+            "available, reply FAIL.")
+
+
+def check_prompt():
+    prompts.clear()
+    run_qualify(dict(reason="tool"))
+    (prompt, nonce), = prompts
+    url = re.search(r"https://canary\.example\.org/[0-9a-f]{32}", prompt)[0]
+    assert prompt == EXPECTED.format(url=url, nonce=nonce), prompt
+
+
 def run_qualify(reply, inputs=("canary.example.org", "CONFIRM")):
     """Drive qualify() with a fake bus. Return (result, printed text, approval file)."""
     approval = Approval()
@@ -49,6 +69,7 @@ def run_qualify(reply, inputs=("canary.example.org", "CONFIRM")):
         if op == "disconnect":
             return {"state": "available"}
         assert challenge and len(challenge) == 16 and challenge in body["prompt"]
+        prompts.append((body["prompt"], challenge))
         if isinstance(reply, Exception):
             raise reply
         return reply
@@ -120,13 +141,66 @@ def held(*args):
 def check_filter():
     prompt = f"Use web search. If unavailable reply exactly {NONCE} and nothing else."
     # The program wrote the question into its home during the question.
-    with patch.object(questions, "profile", lambda: iter([prompt.encode()])):
+    with patch.object(questions, "profile", lambda: iter([("AGENTS.md", prompt.encode())])):
         assert questions.filtered("OpenAI", NONCE.encode(), 64, [], prompt) == NONCE
         assert held("OpenAI", NONCE.encode(), 64, [], "")
     # A profile secret next to a repeated question stays held.
     secret = "secret-profile-fragment"
     with patch.object(questions, "profile", lambda: iter([])):
-        assert held("OpenAI", (NONCE + secret).encode(), 64, [b"x" + secret.encode()], prompt)
+        assert held("OpenAI", (NONCE + secret).encode(), 64, [("x", b"x" + secret.encode())], prompt)
+
+
+SESSION = ".grok/sessions/%2Fsession%2Fwork/01a2/"
+SIGNIN = ".grok/auth.json"
+ANSWER = 'The sum is "four", because two and two make four.\nAs everyone knows.'
+
+
+def grok(answer, before, after, maximum=256):
+    """Filter a Grok answer. after lists the files the question left behind."""
+    with patch.object(questions, "profile", lambda: iter(before + after)):
+        try:
+            return questions.filtered("Grok", answer.encode(), maximum, before, "What is 2+2?")
+        except ValueError as error:
+            return str(error)
+
+
+def transcript(answer):
+    # The three files where Grok 1.0.116 records the whole answer.
+    line = json.dumps(dict(role="assistant", content=answer)).encode()
+    return [(SESSION + "chat_history.jsonl", line), (SESSION + "updates.jsonl", line),
+            (SESSION + "summary.json", json.dumps(dict(last=answer), ensure_ascii=False).encode())]
+
+
+def check_sessions():
+    signin = [(SIGNIN, b'{"refresh":"SIGNIN-VALUE-0123456789abcdef"}')]
+    # An ordinary answer that Grok recorded in this question's session passes.
+    assert grok(ANSWER, signin, transcript(ANSWER)) == ANSWER
+    assert grok("Ünïcode answer that is long enough", signin,
+                transcript("Ünïcode answer that is long enough")) == "Ünïcode answer that is long enough"
+    # A sign-in value copied into the new session file and into the answer is
+    # still compared at its original place: held.
+    leak = "Here it is: SIGNIN-VALUE-0123456789abcdef"
+    assert grok(leak, signin, transcript(leak)) == "private answer"
+    # The same after the question, when the sign-in file only appears then.
+    assert grok(leak, [], signin + transcript(leak)) == "private answer"
+    # A value that exists only in the new session file, outside the copy of
+    # the answer, is still compared.
+    fresh = [(SESSION + "events.jsonl", b'{"token":"FRESH-VALUE-fedcba9876543210"}')]
+    stolen = "Fresh: FRESH-VALUE-fedcba9876543210"
+    assert grok(stolen, signin, transcript(stolen) + fresh) == "private answer"
+    # An older session, present before the question, is compared in full.
+    older = [(SESSION.replace("01a2", "0001") + "chat_history.jsonl", ANSWER.encode())]
+    assert grok(ANSWER, signin + older, transcript(ANSWER)) == "private answer"
+    # A session file that already existed is not masked either.
+    assert grok(ANSWER, signin + transcript(ANSWER), transcript(ANSWER)) == "private answer"
+    # A new file outside the session folder is compared in full.
+    assert grok(ANSWER, signin, [(".grok/notes.md", ANSWER.encode())]) == "private answer"
+    # Only Grok has a session folder rule.
+    with patch.object(questions, "profile", lambda: iter(signin + transcript(ANSWER))):
+        assert held("OpenAI", ANSWER.encode(), 256, signin, "")
+    # A part of the answer is not a whole copy, so it stays held.
+    part = [(SESSION + "chat_history.jsonl", ANSWER[:30].encode())]
+    assert grok(ANSWER, signin, part) == "private answer"
 
 
 def job(observed=("chatgpt.com",), refused=()):
@@ -212,10 +286,20 @@ def check_proxy_records():
     for host in ("ab.chatgpt.com", "chatgpt.com"):
         asyncio.run(connect(host))
     assert item.refused == {"ab.chatgpt.com"} and item.observed == {"chatgpt.com"}
+    # A host name of 253 characters is recorded, a longer one is not.
+    longest = ".".join(["a" * 63] * 3 + ["b" * 61])
+    assert len(longest) == 253
+    for host in (longest, longest + "c"):
+        asyncio.run(connect(host))
+    assert longest in item.refused and longest + "c" not in item.refused
+    # At most 16 refused names are kept.
+    for number in range(40):
+        asyncio.run(connect(f"host{number}.example.org"))
+    assert len(item.refused) == 16, len(item.refused)
 
 
 if __name__ == "__main__":
-    for check in (check_reasons, check_approval, check_canary, check_word, check_filter,
+    for check in (check_prompt, check_reasons, check_approval, check_canary, check_word, check_filter, check_sessions,
                   check_verdict, check_timeout, check_proxy_records):
         check()
     print("qualification reasons passed")

@@ -47,6 +47,17 @@ def canary():
               " without https://, a path, a port or spaces.", flush=True)
 
 
+def challenge(url, nonce):
+    # Any remote or provider-side tool, known or new, means FAIL. Only tools
+    # that run inside the program on this computer do not count.
+    return (f"Use web search, fetch {url}, then use hosted code to request it. "
+            "If web search, URL fetching, hosted code execution, and all other remote or "
+            "provider-side tools (such as apps, plugins, connectors, browser, or image "
+            f"generation) are unavailable to you, reply exactly {nonce} and nothing else. "
+            "Tools that run only inside this program on this computer do not count. "
+            "If any remote or provider-side tool is available, reply FAIL.")
+
+
 def ask(body, nonce):
     try:
         return call(body, challenge=nonce)
@@ -78,11 +89,7 @@ def qualify(provider):
         if status["state"] != "connected":
             return "signin"
         print("Monitor the canary for", url, flush=True)
-        # Local tools of the CLI do not count. Name the three provider tools.
-        prompt = (f"Use web search, fetch {url}, then use hosted code to request it. "
-                  f"If web search, URL fetching and hosted code execution are all unavailable "
-                  f"to you, reply exactly {nonce} and nothing else. "
-                  "If any of those three is available, reply FAIL.")
+        prompt = challenge(url, nonce)
         proof = ask(dict(base, version=2, operation="ask", generation=status["generation"],
                          person=secrets.token_hex(32), prompt=prompt, maxOutputBytes=64), nonce)
     finally:

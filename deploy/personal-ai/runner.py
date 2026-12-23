@@ -78,7 +78,8 @@ class Job:
             header = b""
             if self.hosts is not None:
                 header = await reader.readuntil(b"\r\n\r\n")
-                match = re.fullmatch(rb"CONNECT ([a-z0-9.-]+):443 HTTP/1\.[01]",
+                # A host name has at most 253 characters. Longer is refused unrecorded.
+                match = re.fullmatch(rb"CONNECT ([a-z0-9.-]{1,253}):443 HTTP/1\.[01]",
                                      header.split(b"\r\n", 1)[0])
                 if not match:
                     return
