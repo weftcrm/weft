@@ -44,8 +44,9 @@ while IFS=$'\t' read -r name kind file only; do
   elif grep -qE "Test timed out|Hook timed out" <<<"$output"; then
     echo "TIMEOUT $name"
     survived=$((survived + 1))
-  elif grep -q "does not match" <<<"$output"; then
-    # A fragment that is no longer in the function catches nothing.
+  elif grep -qE "does not match|does not install" <<<"$output"; then
+    # A fragment that is no longer in the function, or a change the server
+    # refuses, catches nothing.
     echo "BROKEN $name"
     survived=$((survived + 1))
   else

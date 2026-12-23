@@ -732,22 +732,46 @@ begin
 end $$;
 revoke all on function weft.withdraw_evidence(uuid,boolean) from public;
 
--- Every reader of a sheet (plugin_flow, sheet_archive and a source sheet)
--- closes a value nobody can tell apart, as it closes the values of a person
--- out of reach (weft.sheet_value_whose).
+-- The protected values of a sheet that no reader may show now: a value its
+-- owner rows cannot tell apart, and a value whose person and purpose wait for
+-- an erasure (queued, running, or waiting for the owner to say who withdrew,
+-- when every person of the state waits). A sheet saved before 0121 waits with
+-- the people the collection reads it for: its subject and linked people, for
+-- its purpose or, with none, for any. When the erasure ends, or the owner
+-- says the person did not withdraw, the values are read again.
+create function weft.sheet_closed_fields(p_sheet uuid) returns text[]
+language sql stable set search_path='' as $$
+  select coalesce(array_agg(distinct w.field order by w.field), '{}')
+  from weft.plugin_sheets s cross join lateral weft.sheet_value_whose(s.id, null, null) w
+  where s.company_id=weft.current_company_id() and s.id=$1
+    and (w.whose='unknown'
+      or (w.subject_id is not null and weft.purpose_erasure_blocks(w.subject_id, s.plugin, w.purpose))
+      or (w.whose='legacy' and exists(select from weft.purpose_erasures e
+        where e.company_id=s.company_id and e.plugin=s.plugin
+          and e.purpose=coalesce(s.target->>'purpose', e.purpose)
+          and (weft.purpose_erasure_blocks(s.subject_id, s.plugin, e.purpose)
+            or exists(select from weft.record_subjects rs where rs.company_id=s.company_id
+              and rs.kind='plugin' and rs.record_id=s.id and rs.ended_at is null
+              and weft.purpose_erasure_blocks(rs.subject_id, s.plugin, e.purpose))))))
+$$;
+revoke all on function weft.sheet_closed_fields(uuid) from public;
+
+-- Every reader of a sheet (plugin_flow at opening and in print, sheet_archive
+-- and a source sheet) closes those values, as it closes the values of a person
+-- out of reach. A closed value takes the computed output with it.
 alter function weft.sheet_open_payload(uuid,uuid,weft.plugin_sheets,weft.plugins,boolean)
   rename to sheet_open_payload_before_purpose;
 create function weft.sheet_open_payload(viewer uuid,anchor uuid,sheet weft.plugin_sheets,card weft.plugins,print boolean)
 returns jsonb language plpgsql stable set search_path='' as $$
-declare result jsonb; unknown text[];
+declare result jsonb; closed text[];
 begin
   result := weft.sheet_open_payload_before_purpose(viewer,anchor,sheet,card,print);
-  unknown := array(select w.field from weft.sheet_value_whose(sheet.id, null, null) w where w.whose='unknown');
-  if cardinality(unknown)=0 then return result; end if;
+  closed := weft.sheet_closed_fields(sheet.id);
+  if cardinality(closed)=0 then return result; end if;
   return result||jsonb_build_object(
     'closed',(select to_jsonb(array_agg(distinct x order by x)) from (
-      select jsonb_array_elements_text(coalesce(result->'closed','[]')) x union select unnest(unknown)) y),
-    'values',coalesce(result->'values','{}')-unknown,'decisions',coalesce(result->'decisions','{}')-unknown,
+      select jsonb_array_elements_text(coalesce(result->'closed','[]')) x union select unnest(closed)) y),
+    'values',coalesce(result->'values','{}')-closed,'decisions',coalesce(result->'decisions','{}')-closed,
     'output','{"summary":[],"rows":[]}'::jsonb);
 end $$;
 revoke all on function weft.sheet_open_payload(uuid,uuid,weft.plugin_sheets,weft.plugins,boolean) from public;
@@ -756,10 +780,9 @@ alter function weft.flow_source(uuid,weft.plugins,uuid,jsonb,uuid) rename to flo
 create function weft.flow_source(viewer uuid,card weft.plugins,owner uuid,block jsonb,item uuid)
 returns jsonb language sql stable set search_path='' as $$
   select case when x.r is null then null else x.r||jsonb_build_object(
-      'values',coalesce(x.r->'values','{}')-y.unknown,'owners',coalesce(x.r->'owners','{}')-y.unknown) end
+      'values',coalesce(x.r->'values','{}')-y.closed,'owners',coalesce(x.r->'owners','{}')-y.closed) end
   from (select weft.flow_source_before_purpose($1,$2,$3,$4,$5) r) x
-  cross join lateral (select coalesce(array(select w.field
-    from weft.sheet_value_whose((x.r->>'id')::uuid, null, null) w where w.whose='unknown'), '{}') unknown) y
+  cross join lateral (select coalesce(weft.sheet_closed_fields((x.r->>'id')::uuid), '{}') closed) y
 $$;
 revoke all on function weft.flow_source(uuid,weft.plugins,uuid,jsonb,uuid) from public;
 

@@ -719,15 +719,73 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "      and (o.removed_at is null or false and exists(",
     "A closed row of the person and purpose leads weft.purpose_collect to its sheet, and weft.purpose_item_apply holds every value weft.sheet_value_whose calls unknown, so the item is already in review when the check runs. The check stays for a value that comes back by another path.",
   ),
-  reader_unknown: m(
+  reader_closed: m(
     "weft.sheet_open_payload(uuid,uuid,weft.plugin_sheets,weft.plugins,boolean)",
-    "  if cardinality(unknown)=0 then return result; end if;",
+    "  if cardinality(closed)=0 then return result; end if;",
     "  return result;",
   ),
-  flow_unknown: m(
+  flow_closed: m(
     "weft.flow_source(uuid,weft.plugins,uuid,jsonb,uuid)",
-    "'values',coalesce(x.r->'values','{}')-y.unknown",
+    "'values',coalesce(x.r->'values','{}')-y.closed",
     "'values',coalesce(x.r->'values','{}')",
+  ),
+  // Every reader closes a value nobody can tell apart and a value whose
+  // person and purpose wait for an erasure.
+  closed_unknown: m(
+    "weft.sheet_closed_fields(uuid)",
+    "    and (w.whose='unknown'\n      or",
+    "    and (false\n      or",
+  ),
+  closed_owner: m(
+    "weft.sheet_closed_fields(uuid)",
+    "      or (w.subject_id is not null and weft.purpose_erasure_blocks(w.subject_id, s.plugin, w.purpose))",
+    "      or (false)",
+  ),
+  closed_legacy: m(
+    "weft.sheet_closed_fields(uuid)",
+    "          and (weft.purpose_erasure_blocks(s.subject_id, s.plugin, e.purpose)\n            or exists",
+    "          and (false\n            or exists",
+  ),
+  closed_linked: m(
+    "weft.sheet_closed_fields(uuid)",
+    "            or exists(select from weft.record_subjects rs",
+    "            or false and exists(select from weft.record_subjects rs",
+  ),
+  closed_legacy_purpose: m(
+    "weft.sheet_closed_fields(uuid)",
+    "\n          and e.purpose=coalesce(s.target->>'purpose', e.purpose)",
+    "",
+  ),
+  closed_legacy_any: m(
+    "weft.sheet_closed_fields(uuid)",
+    "e.purpose=coalesce(s.target->>'purpose', e.purpose)",
+    "e.purpose=s.target->>'purpose'",
+  ),
+  // Found by review 4: each guard has its own test.
+  r4_state_people_owners: m(
+    "weft.purpose_state_people(uuid)",
+    "      select o.subject_id x from weft.plugin_sheet_owners o\n        where o.company_id=weft.current_company_id() and o.evidence_id=$1\n      union select s.subject_id from",
+    "      select s.subject_id x from",
+  ),
+  r4_erase_sheet_values_mine: m(
+    "weft.erase_sheet_values(uuid,uuid,text)",
+    "      where w.whose='mine' and w.field=any(owner.fields)));",
+    "      where w.field=any(owner.fields)));",
+  ),
+  r4_blocks_answer: m(
+    "weft.consent_answer(bytea,boolean,text,bytea)",
+    "\n    or weft.purpose_erasure_blocks(r.subject,r.plugin,r.purpose) or",
+    " or",
+  ),
+  r4_blocks_declare: m(
+    "weft.consent_declare(uuid,uuid,text,text,uuid,bytea,text,uuid[],text)",
+    " or weft.purpose_erasure_blocks(p_subject,p_plugin,p_purpose)\n    or weft.consent_status",
+    "\n    or weft.consent_status",
+  ),
+  r4_residue_settle: m(
+    "weft.purpose_settle(uuid)",
+    "  perform weft.purpose_residue(p_erasure);\n  if not exists",
+    "  if not exists",
   ),
   sheet_stop_manual: m(
     "weft.purpose_sheet_stopped(uuid,uuid,text,uuid[],jsonb)",
@@ -840,5 +898,8 @@ export async function applyMutant(admin: pg.Client, name: string | undefined) {
   );
   const def = found.rows[0]?.def ?? "";
   if (!def.includes(mutant.from)) throw Error(`mutant ${name} does not match ${mutant.fn}`);
-  await admin.query(def.replace(mutant.from, () => mutant.to));
+  // A mutant the server refuses to install changes nothing either.
+  await admin.query(def.replace(mutant.from, () => mutant.to)).catch((error: Error) => {
+    throw Error(`mutant ${name} does not install: ${error.message}`);
+  });
 }
