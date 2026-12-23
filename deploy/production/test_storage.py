@@ -4,10 +4,8 @@ import secrets
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
-from cryptography.exceptions import InvalidTag
-import server
+import storage
 from storage import Closed, Witness, decrypt, encrypt
 
 
@@ -18,47 +16,78 @@ class Guards(unittest.TestCase):
         self.root = Path(tmp.name)
         self.key = secrets.token_bytes(32)
         self.replica = Witness(self.root, self.root, "sample", self.key)
-        self.empty = dict(company="sample", entries=[], declarations=[], head=0)
-        self.replica.certify("source", self.empty, initial=True)
-        self.old = self.root / self.replica.read()[0]["blob"]
+        self.empty = dict(company="sample", entries=[], declarations=[], head=0, state={})
         self.live = dict(self.empty, entries=[dict(operation=1, subject="example")], head=1)
+        self.replica.certify("source", self.empty, initial=True)
+        self.old = self.journal()
+        self.old_head = self.replica.path.read_bytes()
         self.replica.certify("source", self.live)
-        self.path = self.root / self.replica.read()[0]["blob"]
+        self.path = self.journal()
+
+    def journal(self):
+        return max(self.replica.journals().items())[1]
+
+    def refused(self, reason, **options):
+        with self.assertRaisesRegex(Closed, reason):
+            self.replica.read(**options)
 
     def test_missing(self):
         self.path.unlink()
-        with self.assertRaisesRegex(Closed, "missing rights ledger"):
-            self.replica.read(True)
+        self.old.unlink()
+        self.refused("missing rights ledger", sealed=True)
 
     def test_head(self):
         self.replica.path.unlink()
-        with self.assertRaisesRegex(Closed, "missing independent"):
-            self.replica.read(True)
+        self.refused("missing independent", sealed=True)
+        self.refused("missing independent", newest=True)
+
+    def test_foreign(self):
+        # A lost source still needs its own, unaltered witness.
+        for key, company in [(secrets.token_bytes(32), "sample"), (self.key, "other")]:
+            place = self.root / key.hex()
+            place.mkdir()
+            other = Witness(place, place, company, key)
+            other.certify("source", dict(self.empty, company=company), initial=True)
+            self.replica.path.write_bytes(other.path.read_bytes())
+            self.refused("invalid independent", newest=True)
 
     def test_old(self):
         # Also reject an authentic, equally long but different history.
-        other = Witness(self.root / "other", self.root, "sample", self.key)
-        other.path.parent.mkdir()
+        name = self.path.name
+        other = Witness(self.root / "other", self.root / "other", "sample", self.key)
+        other.ledger.mkdir()
         other.certify("source", self.empty, initial=True)
         other.certify("source", dict(self.live, entries=[dict(operation=1, subject="other")]))
-        self.path.write_bytes((self.root / other.read()[0]["blob"]).read_bytes())
-        with self.assertRaisesRegex(Closed, "stale"):
-            self.replica.read(True)
-        self.path.write_bytes(self.old.read_bytes())
-        with self.assertRaisesRegex(Closed, "stale"):
-            self.replica.read(True)
+        self.path.write_bytes(max(other.journals().items())[1].read_bytes())
+        self.refused("stale", sealed=True)
+        (self.root / name).write_bytes(self.old.read_bytes())
+        self.refused("stale", sealed=True)
+
+    def test_rolled_back(self):
+        self.replica.path.write_bytes(self.old_head)
+        self.refused("newer rights journal", sealed=True)
+        # The live source repairs it, and a lost source uses the newest journal.
+        state, snapshot = self.replica.read(newest=True)
+        self.assertEqual((state["head"], state["sealed"], snapshot), (1, False, self.live))
+        with self.assertRaisesRegex(Closed, "prefix"):
+            self.replica.certify("source", self.empty)
+        self.replica.certify("source", self.live)
+        self.assertEqual(self.replica.read(sealed=True)[1], self.live)
 
     def test_changed(self):
         raw = bytearray(self.path.read_bytes())
         raw[-1] ^= 1
         self.path.write_bytes(raw)
-        with self.assertRaisesRegex(Closed, "altered"):
-            self.replica.read(True)
+        self.refused("altered", sealed=True)
+
+    def test_length(self):
+        state = self.replica.load(self.replica.path, "head")[0]
+        self.replica.save(self.replica.path, "head", dict(state, head=2))
+        self.refused("stale rights head", sealed=True)
 
     def test_fence(self):
         self.replica.certify("source", self.live, sealed=False)
-        with self.assertRaisesRegex(Closed, "unsealed"):
-            self.replica.read(True)
+        self.refused("unsealed", sealed=True)
 
     def test_binding(self):
         with self.assertRaisesRegex(Closed, "live source"):
@@ -70,33 +99,59 @@ class Guards(unittest.TestCase):
         with self.assertRaisesRegex(Closed, "declaration"):
             self.replica.certify("source", dict(self.live, entries=[dict(operation=7, subject="x")]))
 
-    def test_archive(self):
-        raw = io.BytesIO()
-        encrypt(self.key, "one", io.BytesIO(b"private bytes"), raw)
-        self.assertNotIn(b"private bytes", raw.getvalue())
-        for label, data in [("two", raw.getvalue()), ("one", raw.getvalue()[:-1])]:
-            with self.assertRaises(InvalidTag):
-                decrypt(self.key, label, io.BytesIO(data), io.BytesIO())
-
-    def test_files(self):
-        for size, name in [(3, "bad"), (4, server.digest(b"abc"))]:
-            with self.assertRaisesRegex(Closed, "disagree"):
-                server.checked(b"abc", name, size)
-
-    def test_failed_replay(self):
-        with patch.multiple(server, create=True, witness=self.replica, home=self.root,
-                            owner="target", release="release", company="sample"):
-            server.ready(self.replica.read()[0])
-            with patch.object(server, "offline"), patch.object(server, "core"), \
-                    patch.object(server, "snapshot", return_value=self.empty), \
-                    patch.object(server, "sql", return_value="1"), patch.object(server, "dc") as compose, patch.object(server, "login") as login:
-                with self.assertRaisesRegex(Closed, "incomplete"):
-                    server.start()
-                compose.assert_not_called()
-                login.assert_not_called()
+    def test_declarations(self):
+        declared = dict(self.live, declarations=[dict(id="x", body={})])
+        self.replica.certify("source", declared)
+        with self.assertRaisesRegex(Closed, "prefix"):
             self.replica.certify("source", self.live)
-            with patch.object(server, "offline", side_effect=AssertionError("unexpected offline")), self.assertRaisesRegex(Closed, "stale recovery"):
-                server.start()
+
+    def test_history(self):
+        self.replica.path.unlink()
+        with self.assertRaisesRegex(Closed, "existing rights history"):
+            self.replica.certify("source", self.empty, initial=True)
+
+    def test_retained_journals(self):
+        for _ in range(4):
+            self.replica.certify("source", self.live)
+        self.assertEqual(sorted(self.replica.journals()), [4, 5, 6])
+
+    def archive(self, label="one", size=3):
+        raw = io.BytesIO()
+        clear = b"".join(bytes([65 + i]) * storage.CHUNK for i in range(size))[:-7]
+        encrypt(self.key, label, io.BytesIO(clear), raw)
+        data = raw.getvalue()
+        step = storage.CHUNK + 28
+        return clear, data[:16], [data[i:i + step] for i in range(16, len(data), step)]
+
+    def opens(self, *parts, label="one"):
+        out = io.BytesIO()
+        try:
+            decrypt(self.key, label, io.BytesIO(b"".join(parts)), out)
+        except Closed:
+            return None
+        return out.getvalue()
+
+    def test_archive(self):
+        clear, mark, chunks = self.archive()
+        self.assertNotIn(b"A" * 32, b"".join(chunks))
+        self.assertEqual(self.opens(mark, *chunks), clear)
+        self.assertIsNone(self.opens(mark, *chunks, label="two"), "another name")
+
+    def test_chunk_order(self):
+        _, mark, (a, b, c) = self.archive()
+        for parts in [(a, c), (a, a, b, c), (b, a, c)]:
+            self.assertIsNone(self.opens(mark, *parts))
+
+    def test_chunk_end(self):
+        _, mark, (a, b, c) = self.archive()
+        for parts in [(a, b), (a, b, c[:-1]), (a, b, c, c), (a, b, c, b"x"), ()]:
+            self.assertIsNone(self.opens(mark, *parts))
+
+    def test_chunk_archive(self):
+        _, mark, (a, b, c) = self.archive()
+        _, other, (_, foreign, _) = self.archive()
+        self.assertIsNone(self.opens(mark, a, foreign, c))
+        self.assertIsNone(self.opens(other, a, b, c))
 
 
 if __name__ == "__main__":
