@@ -113,13 +113,33 @@ create function weft.document_bound(q uuid) returns boolean language sql stable 
 $$;
 revoke all on function weft.document_bound(uuid) from public;
 
+-- Climb to the survivor and descend through every branch. UNION on the ID
+-- alone bounds both walks even if legacy data contains a merge cycle.
+-- This read acquires no row locks. Never use it to redact purchase choices.
+create function weft.document_contact_family(who uuid) returns uuid[]
+language sql stable set search_path='' as $$
+  with recursive ancestors(id) as (
+    select who
+    union select c.merged_into from weft.contacts c join ancestors a on c.id=a.id
+      where c.company_id=weft.require_company() and c.merged_into is not null
+  ), family(id) as (
+    select id from ancestors
+    union select c.id from weft.contacts c join family f on c.merged_into=f.id
+      where c.company_id=weft.require_company()
+  )
+  select array_agg(id order by id) from family
+$$;
+revoke all on function weft.document_contact_family(uuid) from public;
+
 -- Both the immutable file and its open capabilities go away on a rights event.
 create function weft.document_forget(who uuid) returns void language plpgsql set search_path='' as $$
-declare tenant uuid:=weft.require_company(); ids uuid[]; tree uuid[]:=weft.purpose_tree(who);
+declare tenant uuid:=weft.require_company(); ids uuid[]; tree uuid[]:=weft.document_contact_family(who);
 begin
   delete from weft.plugin_documents where company_id=tenant and issued_at is null and participants && tree;
   ids:=array(select s.asset_id from weft.quote_shares s where s.company_id=tenant and
-    (s.participants && tree or (s.line_id is null and exists(select from weft.plugin_sheets f join weft.record_subjects r
+    (s.participants && tree or (s.line_id is null and exists(
+      select from weft.quotes q where q.company_id=tenant and q.id=s.quote_id and q.contact_id=any(tree)))
+      or (s.line_id is null and exists(select from weft.plugin_sheets f join weft.record_subjects r
       on r.company_id=f.company_id and r.kind='plugin' and r.record_id=f.id
       where f.company_id=tenant and f.target->>'quote'=s.quote_id::text and r.subject_id=any(tree)))));
   delete from weft.quote_share_downloads where company_id=tenant and share_id in
@@ -142,7 +162,11 @@ declare target_id uuid; started boolean; tree uuid[];
 begin
   if weft.current_company_id() is null then return new; end if;
   if tg_table_name='contacts' then
-    perform weft.document_forget(new.id);
+    -- AFTER UPDATE sees the new component. The old parent still identifies
+    -- the detached family, including on an undo or a move between roots.
+    if old.merged_into is not null then perform weft.document_forget(old.merged_into); end if;
+    if new.merged_into is not null then perform weft.document_forget(new.merged_into);
+    else perform weft.document_forget(new.id); end if;
     if new.erased_at is not null then
       started:=weft.purpose_engine_begin();
       tree:=weft.purpose_tree(new.id);
@@ -161,7 +185,6 @@ begin
         from affected a where h.company_id=new.company_id and h.id=a.id;
       perform weft.purpose_engine_end(started);
     end if;
-    if new.merged_into is not null then perform weft.document_forget(new.merged_into); end if;
     return new;
   elsif tg_table_name='plugin_sheet_owners' then perform weft.document_forget(new.subject_id); return new;
   elsif tg_table_name='plugin_sheets' then target_id:=(new.target->>'quote')::uuid;
@@ -182,7 +205,7 @@ create trigger document_sheet_access after update of target on weft.plugin_sheet
 create trigger document_owner after update of removed_at on weft.plugin_sheet_owners for each row
   when (new.removed_at is not null) execute function weft.document_close();
 create trigger document_contact after update of merged_into,erased_at on weft.contacts for each row
-  when (new.merged_into is not null or new.erased_at is not null) execute function weft.document_close();
+  when (old.merged_into is distinct from new.merged_into or new.erased_at is not null) execute function weft.document_close();
 
 -- A private, repeatable source. No sheet id, field value or verification flag comes from the caller.
 create function weft.document_context(viewer uuid,q weft.quotes,opts jsonb) returns jsonb
@@ -259,7 +282,7 @@ begin
     then raise exception 'missing sheet' using errcode='22023'; end if;
   persons:=array(select distinct x from unnest(persons) x order by x);
   if exists(select from unnest(persons) x where weft.flow_person_ok(viewer,q.contact_id,x) is not true
-    or exists(select from unnest(weft.purpose_tree(x)) t where weft.rights_pending(t))) then raise no_data_found; end if;
+    or exists(select from unnest(weft.document_contact_family(x)) t where weft.rights_pending(t))) then raise no_data_found; end if;
   return coalesce(result,'{}')||jsonb_build_object('plugin',card.plugin_id,'version',card.manifest->>'version','generation',card.context_revision,
     'revision',q.revision,'status',q.status,'orderId',ord.id,'sheets',sheets,'people',persons,'reserved',reserved,
     'seconds',settings.seconds,'opens',settings.max_opens,'suppliers',config->'suppliers','options',opts);
@@ -282,7 +305,7 @@ create function weft.document_readable(viewer uuid,anchor uuid,d weft.plugin_doc
 returns boolean language sql stable set search_path='' as $$
   select not exists(select from unnest(d.participants) x
     where weft.flow_person_ok(viewer,anchor,x) is not true
-      or exists(select from unnest(weft.purpose_tree(x)) t where weft.rights_pending(t)))
+      or exists(select from unnest(weft.document_contact_family(x)) t where weft.rights_pending(t)))
     and (weft.record_web_owner(viewer) or (not d.owner_only and not exists(
       select from jsonb_array_elements(d.evidence->'bindings') b join weft.plugin_sheets h
         on h.company_id=d.company_id and h.target->>'quote'=d.quote_id::text
@@ -343,7 +366,7 @@ begin
     select * into ord from weft.order_revisions where company_id=tenant and quote_id=q.id order by revision desc limit 1;
     if ord.id is not null and jsonb_typeof(ord.document_case->'labels')='array'
       and weft.flow_person_ok(viewer,q.contact_id,q.contact_id)
-      and not exists(select from unnest(weft.purpose_tree(q.contact_id)) t where weft.rights_pending(t)) then
+      and not exists(select from unnest(weft.document_contact_family(q.contact_id)) t where weft.rights_pending(t)) then
       fiscal:=(ord.document_case-'buyer')||jsonb_build_object('revision',ord.id,
         'regime',ord.tax_snapshot->>'regimeId','pack',ord.tax_snapshot->>'pluginId',
         'version',ord.tax_snapshot->>'version','checked',exists(select from weft.order_document_checks
@@ -473,10 +496,12 @@ begin
         and config.document_settings->'suppliers' ? p_share.recipient)
       and exists(select from weft.plugins p where p.company_id=q.company_id
         and p.context_revision=p_share.generation and p.state='enabled' and not p.integrity_failed)
-      and not exists(select from unnest(p_share.participants) x where exists(select from unnest(weft.purpose_tree(x)) t where weft.rights_pending(t))
+      and not exists(select from unnest(p_share.participants) x where exists(select from unnest(weft.document_contact_family(x)) t where weft.rights_pending(t))
         or weft.flow_person_ok(p_share.issuer,q.contact_id,x) is not true);
   end if;
   if weft.document_bound(q.id) then return false; end if;
+  if exists(select from unnest(weft.document_contact_family(q.contact_id)) t where weft.rights_pending(t))
+    then return false; end if;
   if p_share.source_hash is distinct$part$);
   body:=pg_get_functiondef('weft.quote_share_revoke(uuid,uuid)'::regprocedure);
   execute replace(body,'kept := array[share.id::text, share.asset_id::text];',$part$
@@ -541,8 +566,8 @@ declare tenant uuid:=weft.current_company_id(); people uuid[]; actors uuid[]; ol
 begin
   if tenant is null or tenant<>old.company_id then return null; end if;
   case tg_table_name
-    when 'contacts' then people:=weft.purpose_tree(old.id);
-    when 'contact_relations' then people:=weft.purpose_tree(old.first_id)||weft.purpose_tree(old.second_id);
+    when 'contacts' then people:=weft.document_contact_family(old.id);
+    when 'contact_relations' then people:=weft.document_contact_family(old.first_id)||weft.document_contact_family(old.second_id);
     when 'plugins' then
       if old.plugin_id<>'com.weft.vendite' then old_generation:=old.context_revision; end if;
     when 'role_grants' then actors:=array(select user_id from weft.user_roles

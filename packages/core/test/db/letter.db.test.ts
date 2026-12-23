@@ -2485,6 +2485,70 @@ async function checkDocumentHistories(quote: string, people: string[], assets: s
   try {
     await db.query("begin");
     await db.query("select set_config('weft.company_id',$1,true)", [first.id]);
+    const routines = await db.query(
+      `select proname,has_function_privilege('weft_business',p.oid,'execute') allowed,
+        exists(select from aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) a where grantee=0 and privilege_type='EXECUTE') public_exec
+        from pg_proc p where p.pronamespace='weft'::regnamespace and proname=any($1::text[])`,
+      [
+        [
+          "freeze_document_case",
+          "document_freeze",
+          "document_bound",
+          "document_contact_family",
+          "document_forget",
+          "hold_subject",
+          "document_close",
+          "document_context",
+          "document_readable",
+          "plugin_document",
+          "withdraw_evidence",
+          "document_purpose_close",
+          "document_access_changed",
+        ],
+      ],
+    );
+    expect(routines.rows).toHaveLength(13);
+    for (const row of routines.rows)
+      expect(row, row.proname).toMatchObject({
+        allowed: row.proname === "plugin_document",
+        public_exec: false,
+      });
+    // pg_trigger stores INSERT, DELETE and UPDATE as bits 4, 8 and 16.
+    const triggers = await db.query(`select tgname,relname,(tgtype::int & 28) events,
+      array(select attname::text from pg_attribute where attrelid=tgrelid and attnum=any(tgattr) order by attname) columns from pg_trigger join pg_class on tgrelid=pg_class.oid
+      where relnamespace='weft'::regnamespace and (tgname like 'document_%' or tgname='z_document_case' or
+        (tgname='rights_lock' and relname in ('plugin_documents','order_document_checks')))`);
+    for (const [name, events] of Object.entries({
+      z_document_case: 4,
+      document_freeze: 4,
+      document_order: 4,
+      document_sheet: 4,
+      document_sheet_access: 16,
+      document_owner: 16,
+      document_contact: 16,
+      document_purpose: 20,
+      document_move: 16,
+      document_relation: 24,
+      document_membership: 24,
+      document_sites: 24,
+      document_grants: 24,
+      document_provider: 16,
+      document_provider_removed: 8,
+    })) {
+      expect(triggers.rows).toContainEqual(expect.objectContaining({ tgname: name, events }));
+    }
+    for (const [tgname, columns] of Object.entries({
+      document_sheet_access: ["target"],
+      document_owner: ["removed_at"],
+      document_contact: ["erased_at", "merged_into"],
+      document_purpose: ["source"],
+      document_move: ["assignee", "site_id"],
+      document_relation: ["type"],
+    }))
+      expect(triggers.rows).toContainEqual(expect.objectContaining({ tgname, columns }));
+    expect(triggers.rows.filter((r) => r.tgname === "rights_lock" && r.events === 28)).toHaveLength(
+      2,
+    );
     const operations = ["withdraw", "hold", "erase", "merge", "replay", "purpose"] as const;
     const evidence = new Map<string, string>();
     for (const who of people) {
@@ -2593,7 +2657,7 @@ async function checkDocumentHistories(quote: string, people: string[], assets: s
           [quote, payload],
         )
       ).rows[0];
-    expect((await replaceSheet()).purchase_people).toEqual([people[0]]);
+    await expect(replaceSheet()).resolves.toMatchObject({ purchase_people: [people[0]] });
     expect(await live()).toEqual([]);
     await db.query("rollback to replacement");
     await db.query("set local session_replication_role=replica");
@@ -2748,6 +2812,95 @@ async function checkDocumentHistories(quote: string, people: string[], assets: s
       [quote, assets[0]],
     );
     expect(await live()).toEqual([assets[1]]);
+    await db.query("rollback to replacement");
+    const pending = async () =>
+      (
+        await db.query(
+          "select id from weft.plugin_documents where quote_id=$1 and issued_at is null",
+          [quote],
+        )
+      ).rows;
+    expect((await pending()).length).toBeGreaterThanOrEqual(2);
+    // Construct a pre-upgrade chain with a sibling. A request on a leaf
+    // must reach the root. Erasing that leaf must not redact the root.
+    const [buyer, second] = people;
+    const leaf = first.mailAnna;
+    await db.query("set local session_replication_role=replica");
+    await db.query("update weft.contacts set merged_into=$2 where id=$1", [leaf, buyer]);
+    await db.query("set local session_replication_role=origin");
+    await db.query("savepoint family");
+    await event(leaf, "erase");
+    expect(await stored()).toEqual([]);
+    expect(await pending()).toEqual([]);
+    expect(
+      (
+        await db.query(
+          "select purchase_owners,purchase_current,purchase->'choices' choices from weft.plugin_sheets where target->>'quote'=$1::text",
+          [quote],
+        )
+      ).rows,
+    ).toEqual(
+      Array(2).fill({
+        purchase_owners: { finish: buyer },
+        purchase_current: true,
+        choices: { finish: { side: null, value: "Oak" } },
+      }),
+    );
+    await db.query("rollback to family");
+    await db.query("set local session_replication_role=replica");
+    await db.query("update weft.contacts set merged_into=$2 where id=$1", [second, buyer]);
+    const family = async () =>
+      (await db.query("select weft.document_contact_family($1) ids", [leaf])).rows[0].ids;
+    expect(await family()).toEqual([...people, leaf].sort());
+    await db.query("update weft.contacts set merged_into=$2 where id=$1", [leaf, second]);
+    expect(await family()).toEqual([...people, leaf].sort());
+    await db.query("set local statement_timeout='5s'");
+    await db.query("update weft.contacts set merged_into=$2 where id=$1", [buyer, leaf]);
+    expect(await family()).toEqual([...people, leaf].sort());
+    await db.query("rollback to family");
+    await db.query("set local session_replication_role=replica");
+    await db.query(
+      "update weft.quote_shares set participants=case when asset_id=$2 then array[$3::uuid] else array[$4::uuid] end where quote_id=$1",
+      [quote, assets[0], buyer, second],
+    );
+    await db.query("set local session_replication_role=origin");
+    await db.query("update weft.contacts set merged_into=$2 where id=$1", [leaf, second]);
+    expect(await stored()).toEqual([]);
+    await db.query("rollback to family");
+    await db.query("update weft.contacts set merged_into=$2 where id=$1", [leaf, second]);
+    expect(await pending()).toEqual([]);
+    expect(await stored()).toEqual([]);
+    await db.query("rollback to replacement");
+    // A pre-upgrade link blocked solely by a merged participant must
+    // disappear before that participant regains access on undo.
+    await db.query("set local session_replication_role=replica");
+    await db.query("update weft.contacts set merged_into=$2 where id=$1", [second, leaf]);
+    expect(await live()).toEqual([]);
+    expect(await stored()).toHaveLength(2);
+    await db.query("set local session_replication_role=origin");
+    await db.query("update weft.contacts set merged_into=null where id=$1", [second]);
+    expect(await live()).toEqual([]);
+    expect(await stored()).toEqual([]);
+    expect(await pending()).toEqual([]);
+    await db.query("rollback to replacement");
+    // A real ordinary link has neither participants nor a sheet. The
+    // buyer and its family must still be checked on every open.
+    await db.query("set local session_replication_role=replica");
+    await db.query(
+      "update weft.plugin_sheets set target=target-'quote' where target->>'quote'=$1::text",
+      [quote],
+    );
+    await db.query(
+      "update weft.quote_shares s set line_id=null,participants=null,source_hash=weft.quote_share_fingerprint(q,s.fields) from weft.quotes q where q.id=s.quote_id and q.id=$1 and s.asset_id=$2",
+      [quote, assets[0]],
+    );
+    await db.query("update weft.contacts set merged_into=$2 where id=$1", [leaf, buyer]);
+    expect(await live()).toEqual([assets[0]]);
+    await db.query("select weft.rights_append(5,$1)", [leaf]);
+    expect(await live()).toEqual([]);
+    await db.query("set local session_replication_role=origin");
+    await db.query("select weft.document_forget($1)", [leaf]);
+    expect(await stored()).toEqual([]);
     await db.query("rollback to replacement");
     // Simulate a pre-upgrade merge, with no document triggers installed yet.
     for (const legacy of [false, true]) {
@@ -3297,6 +3450,12 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     }
     await setProof({ "Buyer code": "ABC" });
     const lineSource = { line: lineId, supplier: "Joinery", reference: randomUUID() };
+    await fixture("update weft.plugin_sheets set target=$2 where id=$1", [
+      sheet.id,
+      { ...sheet.target, slot: "other" },
+    ]);
+    await expect(source(lineSource)).rejects.toMatchObject({ code: "P0002" });
+    await fixture("update weft.plugin_sheets set target=$2 where id=$1", [sheet.id, sheet.target]);
     // Isolate quote update permission from the participant grants.
     const grant = await fixture(
       "delete from weft.role_grants where id=(select id from weft.role_grants where resource='quote' and operation='update' and role_id in (select role_id from weft.user_roles where user_id=$1) limit 1) returning *",
@@ -3479,6 +3638,10 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     await assign(first.giulia.id);
     expect((await docs.originalDocument(seller, quote, previewOrder.id)).pdf).toBeTruthy();
     await restrict(true);
+    const replacementId = randomUUID();
+    await fixture("update weft.plugin_sheets set id=$2 where id=$1", [sheet.id, replacementId]);
+    await refused(previewOrder.id);
+    await fixture("update weft.plugin_sheets set id=$2 where id=$1", [replacementId, sheet.id]);
     await refused(previewOrder.id);
     await expect(
       docs.previewPluginDocument(seller, business, quote, "en", { orderId }),
@@ -3615,6 +3778,54 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
       "preview",
       "verify",
     ]);
+    const { mergeContacts, unmergeContacts } = await import("../../src/index.ts");
+    const absorbed = await createContact(business, first.id, first.owner, {
+      kind: "person",
+      name: "Additional reader",
+      siteId: first.milano,
+    });
+    for (const action of ["merge", "undo", "configure", "revoke"]) {
+      const pair = [];
+      for (const line of lines) {
+        const preview = await docs.previewPluginDocument(client, business, quote, "en", {
+          line,
+          supplier: "Joinery",
+        });
+        const result = await docs.confirmPluginDocument(client, quote, preview.id, true);
+        if (!("url" in result)) throw Error();
+        pair.push(tokenOf(result.url));
+      }
+      const previews = [(await supplierPreview()).id, (await supplierPreview()).id];
+      expect((await docs.documentList(client, quote)).links).toHaveLength(2);
+      if (action === "merge") await mergeContacts(business, first.id, first.owner, other, absorbed);
+      if (action === "undo")
+        await unmergeContacts(business, first.id, first.owner, other, absorbed);
+      if (action === "configure") await docs.saveDocumentSettings(client, settings);
+      if (action === "revoke") await revokeQuoteShare(business, first.id, first.owner, quote);
+      if (action !== "revoke")
+        expect(
+          (
+            await admin.query("select id from weft.plugin_documents where id=any($1::uuid[])", [
+              previews,
+            ])
+          ).rows,
+          action,
+        ).toEqual([]);
+      expect(
+        (
+          await admin.query(
+            "select id from weft.quote_shares where quote_id=$1 and revoked_at is null",
+            [quote],
+          )
+        ).rows,
+        action,
+      ).toEqual([]);
+      for (const link of pair)
+        expect(
+          await previewQuoteShare(business, first.id, link.asset, link.token),
+          action,
+        ).toBeNull();
+    }
     const race = await supplierPreview();
     const competed = await Promise.allSettled(
       [true, true].map(() => docs.confirmPluginDocument(client, quote, race.id, true)),
