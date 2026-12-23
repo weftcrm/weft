@@ -4,7 +4,7 @@ import {
   changeAfterSales,
   type ReminderState,
   readAfterSales,
-  webReminderStatus,
+  webReminderStatuses,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
@@ -79,17 +79,17 @@ export async function Queue({
     choicePage,
     ...(focus ? { focus } : {}),
   });
-  const reminders = new Map<string, ReminderState>();
-  if (reminder)
-    for (const row of queue.cases)
-      if (row.appointment) {
-        const state = await webReminderStatus(
-          { business: pool, companyId: company, actor },
-          "after_sales",
-          row.id,
-        ).catch(() => null);
-        if (state) reminders.set(row.id, state);
-      }
+  const reminders = new Map<string, ReminderState>(
+    reminder
+      ? Object.entries(
+          await webReminderStatuses(
+            { business: pool, companyId: company, actor },
+            "after_sales",
+            queue.cases.filter((row) => row.appointment).map((row) => row.id),
+          ).catch(() => ({})),
+        )
+      : [],
+  );
   const base = `/plugins/${AFTER_SALES}`;
   function link(number: number, pick: number) {
     return `${base}?${new URLSearchParams({ closed: closed ? "1" : "0", page: String(number), pick: String(pick), q: search })}`;

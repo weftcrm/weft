@@ -294,21 +294,51 @@ export type ReminderState = {
   reason: string | null;
   at: string | null;
   appointment?: string;
+  /** Time zone of the appointment's site, for the times shown. */
+  zone?: string | null;
 };
-/** The reminder of one appointment, for a person who can open it. */
-export async function webReminderStatus(
+/** The reminders of several appointments, for a person who can open each one. */
+export async function webReminderStatuses(
   { business, companyId, actor }: VaultScope,
   kind: "activity" | "after_sales",
-  id: string,
-): Promise<ReminderState | null> {
+  ids: readonly string[],
+): Promise<Record<string, ReminderState>> {
+  if (ids.length === 0) return {};
   return asViewer(
     business,
     companyId,
     actor,
     async (client) =>
-      (await client.query("select weft.web_reminder_status($1,$2) as result", [kind, id])).rows[0]
-        .result,
+      (await client.query("select weft.web_reminder_status($1,$2::uuid[]) as result", [kind, ids]))
+        .rows[0].result ?? {},
   );
+}
+/** The reminder of one appointment, for a person who can open it. */
+export async function webReminderStatus(
+  scope: VaultScope,
+  kind: "activity" | "after_sales",
+  id: string,
+): Promise<ReminderState | null> {
+  return (await webReminderStatuses(scope, kind, [id]))[id] ?? null;
+}
+
+/**
+ * Plans the appointments of the sites whose reminder settings or lines
+ * changed (weft_jobs), one short transaction per batch, until none is left.
+ */
+export async function planWebReminders(pool: VaultScope["business"], company: string, batch = 200) {
+  let batches = 0;
+  while (
+    await withCompany(
+      pool,
+      company,
+      async (client) =>
+        (await client.query("select weft.web_reminder_plan_batch($1) as more", [batch])).rows[0]
+          .more === true,
+    )
+  )
+    batches++;
+  return batches;
 }
 
 /**

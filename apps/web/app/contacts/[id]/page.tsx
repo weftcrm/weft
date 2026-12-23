@@ -35,7 +35,7 @@ import {
   metaQueued,
   personRights,
   type ReminderState,
-  webReminderStatus,
+  webReminderStatuses,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
@@ -794,17 +794,16 @@ export default async function ContactPage({
   const dealBundle = loadedDeals;
   const quoteBundle = loadedQuotes;
   // The WhatsApp reminder of each listed meeting and call, for people who can open it.
-  const reminders: Record<string, ReminderState> = {};
-  if (pool && companyId && activities)
-    for (const row of activities.rows)
-      if (row.kind === "meeting" || row.kind === "call") {
-        const state = await webReminderStatus(
+  const reminders: Record<string, ReminderState> =
+    pool && companyId && activities
+      ? await webReminderStatuses(
           { business: pool, companyId, actor: person },
           "activity",
-          row.id,
-        ).catch(() => null);
-        if (state) reminders[row.id] = state;
-      }
+          activities.rows
+            .filter((row) => row.kind === "meeting" || row.kind === "call")
+            .map((row) => row.id),
+        ).catch(() => ({}))
+      : {};
   // With the time zone of the server beside it, as elsewhere in the app.
   const time = new Intl.DateTimeFormat(locale, {
     year: "numeric",

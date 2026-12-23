@@ -541,6 +541,7 @@ describe("database roles", () => {
       "the role holds function weft.sweep_task_snapshots(): EXECUTE, which no migration grants",
       "the role holds function weft.unlock_effect(p_id uuid): EXECUTE, which no migration grants",
       "the role holds function weft.wa_worker(ticket uuid, bytes bytea, filename text, mime text): EXECUTE, which no migration grants",
+      "the role holds function weft.web_reminder_plan_batch(p_limit integer): EXECUTE, which no migration grants",
       "the role holds function weft.web_reminder_send(op text, ref uuid, args jsonb): EXECUTE, which no migration grants",
     ]);
     // weft_jobs is accepted by a pool made for it.

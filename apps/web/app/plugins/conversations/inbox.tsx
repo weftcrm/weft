@@ -389,7 +389,7 @@ export function ConversationsInbox({
                         required={false}
                         defaultValue={saved?.purpose ?? ""}
                       />
-                      <button type="submit">{t("webLine.save")}</button>
+                      <button type="submit">{t("reminder.save")}</button>
                     </form>
                   </details>
                 );

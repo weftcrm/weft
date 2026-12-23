@@ -254,12 +254,12 @@ const REMINDER_REASONS = [
   "limit",
   "uncertain",
   "blocked",
-  "unassigned",
   "access",
   "stopped",
   "passed",
   "completed",
   "cancelled",
+  "restored",
 ] as const;
 
 /** Plain words for a reminder state and its reason. */
@@ -283,9 +283,12 @@ export function Reminder({
 }) {
   const at =
     state.at && state.state === "planned"
-      ? new Intl.DateTimeFormat(locale, { dateStyle: "short", timeStyle: "short" }).format(
-          new Date(state.at),
-        )
+      ? new Intl.DateTimeFormat(locale, {
+          dateStyle: "short",
+          timeStyle: "short",
+          // The site's wall time, as the message says it.
+          ...(state.zone ? { timeZone: state.zone } : {}),
+        }).format(new Date(state.at))
       : null;
   return (
     <p data-testid="reminder-state">
