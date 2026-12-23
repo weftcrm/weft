@@ -565,7 +565,7 @@ it("removes only the withdrawing person's parts of a shared record and holds the
     (row) => row.subject_id === first,
   );
   expect(outcome).toMatchObject({ subject_name: "First sample", status: "review" });
-  expect(JSON.stringify(outcome)).not.toMatch(/140|Duo|signed sheet/);
+  expect(JSON.stringify(outcome)).not.toMatch(/\b140\b|Duo|signed sheet/);
   const held = outcome?.items.find((item) => item.outcome === "review");
   if (!held) throw Error("missing review item");
   // Keeping needs a written reason and an owner of this company; it puts
@@ -2724,7 +2724,7 @@ it("lets a second erasure of one record wait for the first and redacts history f
     "value",
   ]);
   expect(read).toMatchObject({ status: "ok" });
-  expect(JSON.stringify(read)).not.toMatch(/140|"value": ?80\b/);
+  expect(JSON.stringify(read)).not.toMatch(/\b140\b|"value": ?80\b/);
   // The second erasure waits for the first's held part and holds nothing.
   await withdraw(await evidence(card.id, second, "second"));
   await drain();

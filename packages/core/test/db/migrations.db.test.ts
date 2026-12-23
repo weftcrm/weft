@@ -134,6 +134,7 @@ const SHIPPED = [
   "0124_purpose_erasure",
   "0125_plugin_documents",
   "0126_original_owner",
+  "0127_web_reminders",
 ];
 
 const databases: TestDatabase[] = [];

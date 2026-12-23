@@ -334,6 +334,7 @@ describe("action registry", () => {
       "core.conversations.queue.oppose@1",
       "core.conversations.queue.release@1",
       "core.conversations.queue.save@1",
+      "core.conversations.reminder.outcome@1",
       "core.conversations.sequence.changed@1",
       "core.conversations.sequence.enrolled@1",
       "core.conversations.sequence.enrolled@2",

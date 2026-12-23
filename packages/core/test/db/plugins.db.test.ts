@@ -2701,6 +2701,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0124_purpose_erasure.sql",
     "packages/core/migrations/0125_plugin_documents.sql",
     "packages/core/migrations/0126_original_owner.sql",
+    "packages/core/migrations/0127_web_reminders.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6750,6 +6751,9 @@ it("inventories personal stores and the reason for each exclusion", async () => 
       "Unlinked malformed envelopes have no verified contact identity. Sealed for recovery and expire like unlinked mail",
     "weft.conversation_queues": "Company sites and staff delegation only",
     "weft.wa_lines": "Company provider account and line configuration only",
+    "weft.web_reminder_sites": "Company site, line, window and wording settings only",
+    "weft.web_reminder_numbers":
+      "Earlier phone numbers of a contact kept so STOP still holds: exported with the channels, erased with the contact",
     "weft.wa_keys": "Sealed company credentials only",
     "weft.wa_numbers": "Tenant-scoped suppression digests only, resolved for linked messages",
     "weft.wa_oppositions":

@@ -103,6 +103,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0124_purpose_erasure.sql",
   "packages/core/migrations/0125_plugin_documents.sql",
   "packages/core/migrations/0126_original_owner.sql",
+  "packages/core/migrations/0127_web_reminders.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",
