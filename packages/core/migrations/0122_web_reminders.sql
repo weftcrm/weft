@@ -120,7 +120,9 @@ begin
  if new.imported or new.state<>'active' or new.anchor_at is null or new.next_due_at is null then return new; end if;
  if tg_op='UPDATE' and old.state='active' and new.anchor_at is not distinct from old.anchor_at
  and new.step_snapshot is not distinct from old.step_snapshot then return new; end if;
- site:=weft.web_reminder_managed(new.sequence_id);
+ -- The row's own company, so an ordinary enrollment changed outside a company
+ -- transaction (maintenance, tests) passes untouched.
+ select q.web_site into site from weft.conversation_sequences q where q.company_id=new.company_id and q.id=new.sequence_id;
  if site is null then return new; end if;
  due:=weft.web_reminder_plan(new.anchor_at,site,new.step_snapshot->0,clock_timestamp());
  if due is null then
