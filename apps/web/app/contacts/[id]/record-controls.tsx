@@ -73,7 +73,9 @@ export function RecordTabs({
   function select(id: Tab) {
     setRecordTab(id);
     setActive(id);
-    window.history.replaceState(window.history.state, "", `#${id}`);
+    // Passing Next's own history state bypasses its URL update. A server
+    // action would then restore the previous fragment on revalidation.
+    window.history.replaceState(null, "", `#${id}`);
   }
   return (
     <>

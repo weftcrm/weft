@@ -2128,7 +2128,13 @@ test.describe("contacts in a real browser", () => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await assistant.getByRole("button", { name: "Annulla chiamata" }).press("Enter");
     await expect(assistant).toContainText("Chiamata annullata.");
+    await expect(page).toHaveURL(/#overview$/);
+    await expect(page.getByRole("tab", { name: "Panoramica" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
     await assistant.locator("summary").first().click();
+    await expect(assistant.locator("details").first()).toHaveJSProperty("open", false);
   });
 
   test("adds no contact on an answer for values changed while the check ran: the next press checks the new ones", async ({
