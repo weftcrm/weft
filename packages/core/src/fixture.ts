@@ -19,6 +19,7 @@ export const FIXTURE_COMPANY_NAME = "Bottega Esempio";
 export async function loadFixture(
   pool: pg.Pool,
   companyId: string,
+  companyName = FIXTURE_COMPANY_NAME,
 ): Promise<{ company: "created" | "kept"; installation: "recorded" | "kept" }> {
   const found = await withCompany(pool, companyId, (client) =>
     client.query("select 1 from weft.companies where id = $1", [companyId]),
@@ -28,7 +29,7 @@ export async function loadFixture(
     await withCompany(pool, companyId, (client) =>
       client.query("insert into weft.companies (id, name) values ($1, $2)", [
         companyId,
-        FIXTURE_COMPANY_NAME,
+        companyName,
       ]),
     );
     company = "created";
