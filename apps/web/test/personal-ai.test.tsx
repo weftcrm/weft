@@ -12,6 +12,7 @@ import {
   POLL_LIMIT_MS,
   pollStatus,
   readPastedCode,
+  statusRequest,
   submitOnce,
   validCode,
 } from "../app/settings/ai/personal/signin";
@@ -329,6 +330,38 @@ describe("status polling", () => {
     expect(end).toBe("stopped");
     expect(most).toBe(1);
     expect(asked).toBe(4);
+  });
+
+  it("queues the status reads of every card on the page: one request in flight", async () => {
+    let inFlight = 0,
+      most = 0;
+    const bodies: unknown[] = [];
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      expect(url).toBe("/settings/ai/personal/status");
+      bodies.push(init.body);
+      inFlight++;
+      most = Math.max(most, inFlight);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      inFlight--;
+      return new Response(JSON.stringify({ state: "pending" }));
+    });
+    try {
+      const signal = new AbortController().signal;
+      const replies = await Promise.all(
+        ["Grok", "OpenAI", "Grok"].map((provider) =>
+          statusRequest(JSON.stringify({ provider }), signal),
+        ),
+      );
+      expect(replies).toEqual(["pending", "pending", "pending"]);
+      expect(most).toBe(1);
+      expect(bodies).toEqual([
+        '{"provider":"Grok"}',
+        '{"provider":"OpenAI"}',
+        '{"provider":"Grok"}',
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("stops polling when the card goes away or the page closes", () => {
