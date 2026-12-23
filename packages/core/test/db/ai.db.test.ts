@@ -402,7 +402,9 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       for (const [reason, cause] of [
         [undefined, undefined],
         ["usage", "usage"],
+        ["server", "server"],
         ["text of a program", undefined],
+        ["constructor", undefined],
       ]) {
         why = reason;
         await expect(silent(ask)).rejects.toMatchObject({ message: "ai_unanswered", cause });

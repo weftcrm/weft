@@ -804,6 +804,11 @@ describe("a question without an answer", () => {
       expect(response.headers.has("x-weft-reason")).toBe(false);
       expect(failureText(response, texts)).toBe("unanswered");
     }
+    // The same for a header that does not come from this route.
+    for (const why of ["constructor", "toString", "__proto__", "ended", "", "x".repeat(200_000)]) {
+      const headers = new Headers({ "x-weft-outcome": "unanswered", "x-weft-reason": why });
+      expect(failureText({ status: 502, headers }, texts)).toBe("unanswered");
+    }
     // A reason counts only for a question that was really left without an answer.
     const lost = await send(new Error("ai_uncertain", { cause: "usage" }));
     expect(lost.headers.has("x-weft-reason")).toBe(false);
@@ -819,7 +824,18 @@ describe("a question without an answer", () => {
         expect(text.replaceAll("{provider}", "")).not.toMatch(
           /[{}]|https?:|\.(com|ai)\b|thread|token|host|timeout|\d/i,
         );
+        // The reason, then the next step.
         expect(text).toMatch(/\. .+\.$/);
+        // Only a stated quota speaks of the plan, only an error status of the account.
+        expect(/\b(?:plan|piano)\b/.test(text)).toBe(reason === "usage");
+        expect(/ (?:account) \{provider\}|\{provider\} account/.test(text)).toBe(
+          reason === "provider",
+        );
+        // A fault of the server asks the person for nothing but patience.
+        if (["threads", "start", "server"].includes(reason)) {
+          expect(text).toContain(messages === en ? "manages the server" : "gestisce il server");
+          expect(text).not.toMatch(/other words|shorter|simpler|altre parole|breve|semplice/);
+        }
       }
   });
 });

@@ -32,7 +32,7 @@ Set these optional positive integer variables before starting Compose. `LOGIN_SE
 
 Set `QUESTION_SLOTS` to an integer from 1 through 32 before `docker compose up`. Compose starts that many question replicas per program (default 2). Each replica adds a 1 GiB memory ceiling, including its 512 MiB tmpfs. With four programs the combined ceiling is 13 GiB plus 4 GiB per slot level, or 21 GiB across 21 containers by default. Allow additional memory for the host and Docker. Drain questions before resizing and restart stopped replicas to restore capacity.
 
-Each person can run one question across all programs. The executor returns `busy` immediately if that person has a question running or all slots for the requested program are occupied. Status, fixed tests and disconnect use the short supervisor. A per-account lock protects trusted credential refreshes and is released before question input. Disconnect revokes the directory and cancels that account’s active question. After submission, an invalid or rejected result is `unanswered`, with a `reason` from the same closed list as the check below when one is known. A deadline or loss of the response is `uncertain`. Neither outcome triggers another send. A question has its own deadline, `ASK_SECONDS`, between 28 and 95 seconds (default 90). Set it in the environment of both the runners and the gateway; Compose passes it to both. Weft waits up to 100 seconds for the reply and treats a later reply as `uncertain`. The comparison of the profile against the answer runs off the supervisor loop, so a disconnect or a deadline still reaches a running question. The real time a provider takes to answer through a real account is not measured yet.
+Each person can run one question across all programs. The executor returns `busy` immediately if that person has a question running or all slots for the requested program are occupied. Status, fixed tests and disconnect use the short supervisor. A per-account lock protects trusted credential refreshes and is released before question input. Disconnect revokes the directory and cancels that account’s active question. After submission, an invalid or rejected result is `unanswered`. When the reason is known, the reply names it: `usage`, `limited`, `host`, `turns`, `held`, `long`, `unreadable`, `output`, `threads`, `start`, `provider` or `server`. The check below has more reasons, which exist only in its terminal. An error that the program does not explain has no reason in a reply. A deadline or loss of the response is `uncertain`. Neither outcome triggers another send. A question has its own deadline, `ASK_SECONDS`, between 28 and 95 seconds (default 90). Set it in the environment of both the runners and the gateway; Compose passes it to both. Weft waits up to 100 seconds for the reply and treats a later reply as `uncertain`. The comparison of the profile against the answer runs off the supervisor loop, so a disconnect or a deadline still reaches a running question. The real time a provider takes to answer through a real account is not measured yet.
 
 ## Isolation and checks
 
@@ -56,22 +56,26 @@ Claude admits questions with an empty tool list and an explicit MCP denial. Revi
 
 When the check fails it ends with one sentence for one of these reasons. It never prints the answer, a token, a code or a profile path.
 
-| Reason                        | Meaning                                                                                                                              |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Tool available                | The program replied FAIL: it says a remote or provider-side tool is available, such as web search, apps or image generation.         |
-| Unexpected answer             | The reply is not the challenge code alone, or is longer than 64 bytes. Repeat the check once if the program only announced a tool.   |
-| No host                       | The program answered without a CONNECT to a permitted question host.                                                                 |
-| Host not allowed              | The program failed after the gateway refused the host that renews its sign-in, which questions may not use. Sign in again.           |
-| Stopped early                 | The program ended with an error before it contacted a permitted provider host.                                                       |
-| Thread limit                  | The kernel refused a thread because the container reached its task limit. See `pids_limit` in the Compose file.                      |
-| Output limit                  | The program printed more than 64 KiB.                                                                                                |
-| Turn limit                    | The program used its three turns without an answer. The model usually tried a tool that it does not have. Repeat the check.          |
-| Usage limit                   | The program says that the account reached a usage or rate limit.                                                                     |
-| Held by the disclosure filter | The reply matched a file of the program, or the reply is token-shaped.                                                               |
-| Time limit                    | The question took longer than `ASK_SECONDS`.                                                                                         |
-| Provider error                | The program contacted the provider and ended with another error, such as a refused plan or model. Check the account at the provider. |
-| Executor                      | The executor gave no reason. Check that all its services run.                                                                        |
-| Sign-in expired               | The sign-in did not finish, or ended before the question.                                                                            |
+| Reason                        | Meaning                                                                                                                                                 |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tool available                | The program replied FAIL: it says a remote or provider-side tool is available, such as web search, apps or image generation.                            |
+| Unexpected answer             | The reply is not the challenge code alone, or is longer than 64 bytes. Repeat the check once if the program only announced a tool.                      |
+| No host                       | The program answered without a CONNECT to a permitted question host.                                                                                    |
+| Host not allowed              | The program failed after the gateway refused the host that renews its sign-in, which questions may not use. A new sign-in may help.                     |
+| Stopped early                 | The program ended with an error before it opened a connection to a permitted provider host.                                                             |
+| Thread limit                  | The kernel refused a thread because the container reached its task limit. See `pids_limit` in the Compose file.                                         |
+| Output limit                  | The program printed more than 64 KiB in all, error messages included.                                                                                   |
+| Turn limit                    | The program used its three turns without an answer. Repeat the check.                                                                                   |
+| Usage limit                   | The program says that the plan of the account reached a usage limit.                                                                                    |
+| Requests limited              | The provider answered with status 429 or named a rate limit. This can also be a short or general limit. Try again later.                                |
+| Unreadable reply              | The program ended without an error, but its reply was empty or not readable.                                                                            |
+| Held by the disclosure filter | The reply matched a file of the program, or the reply is token-shaped.                                                                                  |
+| Time limit                    | The question took longer than `ASK_SECONDS`.                                                                                                            |
+| Provider error                | The provider answered with an HTTP error status, such as a refused plan or model. Check the account at the provider.                                    |
+| Unknown error                 | The program opened a connection to the provider and then ended with an error that it does not state in a known form.                                    |
+| Server fault                  | Something failed on this server: something killed the program, its files grew too large, or a file could not be read or written. Check memory and disk. |
+| Executor                      | The executor gave no reason. Check that all its services run.                                                                                           |
+| Sign-in expired               | The sign-in did not finish, or ended before the question.                                                                                               |
 
 ### Provider activity
 

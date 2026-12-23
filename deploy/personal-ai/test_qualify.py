@@ -84,7 +84,8 @@ def run_qualify(reply, inputs=("canary.example.org", "CONFIRM")):
 
 def check_reasons():
     for code in ("tool", "answer", "nohost", "host", "held", "time", "provider", "signin",
-                 "start", "threads", "output", "turns", "usage", "executor"):
+                 "start", "threads", "output", "turns", "usage", "executor",
+                 "limited", "unreadable", "ended", "server"):
         result, text, approval = run_qualify(dict(reason=code, hosts=["chatgpt.com"], refused=[]))
         assert result == code and not approval.exists(), (code, result)
         # The hosts are printed even when the check fails.
@@ -214,6 +215,7 @@ def job(observed=("chatgpt.com",), refused=(), provider="OpenAI", errors=b""):
     item.provider = provider
     item.unnamed = item.denied = 0
     item.reason = item.attempt = item.details = None
+    item.returned = False
     item.remaining, item.errors = 1, errors
     item.request = dict(trial=NONCE, maxOutputBytes=64, prompt="question")
     item.path = Path("/nonexistent") / ("0" * 64)
@@ -222,10 +224,8 @@ def job(observed=("chatgpt.com",), refused=(), provider="OpenAI", errors=b""):
     return item
 
 
-def verdict(item, rc=0, output=NONCE.encode(), error=None):
+def verdict(item, rc=0, output=NONCE.encode()):
     def filtered(provider, output, maximum, before, prompt):
-        if error:
-            raise ValueError(error)
         return output.decode().strip()
 
     with (patch.object(runner, "filtered", filtered),
@@ -239,14 +239,10 @@ def check_verdict():
     assert verdict(job(), output=b"FAIL")["reason"] == "tool"
     assert verdict(job(), output=b"something else")["reason"] == "answer"
     assert verdict(job(observed=()))["reason"] == "nohost"
-    assert verdict(job(), rc=1)["reason"] == "provider"
+    assert verdict(job(), rc=1)["reason"] == "ended"
     assert verdict(job(refused=["auth.openai.com"]), rc=1)["reason"] == "host"
-    assert verdict(job(refused=["example.com"]), rc=1)["reason"] == "provider"
+    assert verdict(job(refused=["example.com"]), rc=1)["reason"] == "ended"
     assert verdict(job(observed=()), rc=1)["reason"] == "start"
-    for error, reason in (("private answer", "held"), ("unsafe answer", "held"),
-                          ("profile too large", "held"), ("provider error", "provider"),
-                          ("oversized answer", "answer")):
-        assert verdict(job(), error=error)["reason"] == reason, error
     item = job()
     item.cancelled = True
     assert verdict(item)["reason"] == "signin"
@@ -254,15 +250,26 @@ def check_verdict():
     assert failed == dict(reason="tool", hosts=["chatgpt.com"], refused=["auth.openai.com"], unnamed=0)
 
 
-# What the pinned programs print when a provider answers with these errors.
+# What the pinned programs print on stderr, by the reason that it states.
 TURNS = b"Max turns reached\nError: max turns reached\n"
-USAGE = ("ERROR: You\u2019ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro).\n".encode(),
-         b"ERROR: exceeded retry limit, last status: 429 Too Many Requests. Try again later.\n",
-         b"Error: You've reached your free Grok Build usage limit for now.\n",
-         b'Error: Internal error: {\n  "message": "API error (status 402 Payment Required): x",\n'
-         b'  "http_status": 402\n}\n')
-OTHER = (b"ERROR: unexpected status 403 Forbidden: x\n", b"You have hit your usage limit\n",
-         b"I say: Error: max turns reached\n", b'Error: x\n  "http_status": 4290\n', b"")
+STATED = {
+    "turns": (TURNS,),
+    "usage": ("ERROR: You\u2019ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro).\n".encode(),
+              b"Error: You've reached your free Grok Build usage limit for now.\n",
+              "Error: You\u2019ve hit the credit limit for your plan.\n".encode()),
+    # A 429 or a rate limit is not a quota of the plan.
+    "limited": (b"ERROR: exceeded retry limit, last status: 429 Too Many Requests. Try again later.\n",
+                b"Error: You've hit your team's API rate limit.\n",
+                b"Error: You've hit the rate limit for your plan. Try again later.\n",
+                b'Error: Internal error: {\n  "message": "x",\n  "http_status": 429\n}\n'),
+    "provider": (b"ERROR: unexpected status 403 Forbidden: x\n",
+                 b'Error: Internal error: {\n  "message": "API error (status 402 Payment Required): x",\n'
+                 b'  "http_status": 402\n}\n'),
+    # Near misses, and errors that name no cause.
+    "ended": (b"You have hit your usage limit\n", b"I say: Error: max turns reached\n",
+              b'Error: x\n  "http_status": 4290\n', b"ERROR: unexpected status 200 OK\n",
+              b"ERROR: You have hit your head on the limit\n", b"ERROR: stream closed\n", b""),
+}
 
 
 def check_stopped():
@@ -270,18 +277,18 @@ def check_stopped():
     grok = ["api.mixpanel.com", "grok.com"]
     assert verdict(job(refused=grok, provider="Grok", errors=TURNS), rc=1) == dict(
         reason="turns", hosts=["chatgpt.com"], refused=grok, unnamed=0)
-    assert verdict(job(refused=grok, provider="Grok"), rc=1)["reason"] == "provider"
-    assert verdict(job(refused=["auth.x.ai"], provider="Grok", errors=TURNS), rc=1)["reason"] == "host"
-    for errors in USAGE:
-        assert verdict(job(errors=errors), rc=1)["reason"] == "usage", errors
-    for errors in OTHER:
-        assert verdict(job(errors=errors), rc=1)["reason"] == "provider", errors
+    assert verdict(job(refused=grok, provider="Grok"), rc=1)["reason"] == "ended"
+    for reason, texts in STATED.items():
+        for errors in texts:
+            assert verdict(job(errors=errors), rc=1)["reason"] == reason, errors
+            # A refused renewal explains only what the program does not state.
+            explained = "host" if reason in ("provider", "ended") else reason
+            assert verdict(job(refused=["auth.openai.com"], errors=errors), rc=1)["reason"] == explained, errors
+    # A program that something killed is a fault of this server.
+    for values in ({}, dict(observed=()), dict(refused=["auth.openai.com"]), dict(errors=TURNS)):
+        assert verdict(job(**values), rc=-9)["reason"] == "server", values
     # An answer decides alone. Error texts count only for a failed program.
     assert verdict(job(errors=TURNS))["receipt"]
-    item = job(errors=TURNS)
-    item.remaining = -1
-    assert item.stopped()["reason"] == "output"
-    assert job(observed=(), refused=["auth.openai.com"]).stopped(late=True)["reason"] == "time"
 
 
 def check_threads():
@@ -297,47 +304,101 @@ def check_threads():
     with patch.object(runner, "EVENTS", events):
         assert runner.denied_threads() == 3
         for denied, reason in ((3, "start"), (2, "threads")):
-            item = job(observed=(), refused=["ab.chatgpt.com"], errors=TURNS if denied == 2 else b"")
+            item = job(observed=(), refused=["ab.chatgpt.com"])
             item.denied = denied
             assert verdict(item, rc=1)["reason"] == reason
-        # The program can also hang when the kernel refuses a thread.
-        assert item.stopped(late=True)["reason"] == "threads"
+        # What the program states itself comes first.
+        item.errors = TURNS
+        assert verdict(item, rc=1)["reason"] == "turns"
+        assert verdict(item, rc=-6)["reason"] == "threads"
+        assert item.broken() == "threads"
+        # After the program ended, a fault is never its own.
+        item.returned, item.remaining = True, -1
+        assert item.broken() == "server"
+        item.returned, item.denied = False, 3
+        assert item.broken() == "output"
         events.text = None
         assert runner.denied_threads() == 0
 
 
+async def ask(output=b"", rc=0, home=(), late=False, trial=None, **values):
+    """Run a whole question with the real filter. Only the program and the files are simulated."""
+    item = job(**values)
+    item.request = dict(operation="ask", maxOutputBytes=64, prompt="question", **({"trial": trial} if trial else {}))
+    item.submitted, item.redemption = True, None
+    item.ready = asyncio.get_running_loop().create_future()
+
+    async def refresh():
+        return dict(state="connected", generation="0" * 32)
+
+    async def invoke(_):
+        if late:
+            await asyncio.sleep(9)
+        if isinstance(output, int):
+            # The real reader and the limit that stdout and stderr share.
+            item.remaining = runner.LIMITS["outputBytes"]
+            stream = asyncio.StreamReader()
+            stream.feed_data(b"x" * output)
+            stream.feed_eof()
+            async with asyncio.TaskGroup() as group:
+                group.create_task(item.read_output(stream, None))
+        return rc, output
+
+    @contextlib.asynccontextmanager
+    async def access():
+        yield
+
+    snapshots = iter([[], list(home)])
+
+    def profile():
+        files = next(snapshots)
+        if None in files:
+            raise ValueError("profile too large")
+        return files
+
+    item.refresh, item.invoke, item.profile_access = refresh, invoke, access
+    with (patch.object(runner, "profile", profile), patch.object(questions, "profile", profile),
+          patch.object(runner, "destinations", lambda _: {"chatgpt.com"}), patch.object(runner, "clear"),
+          patch.object(runner, "receipt", side_effect=OSError)):
+        return await item.run(.05 if late else 5)
+
+
+LONG_WORD = b"SIGNIN-VALUE-0123456789"
+BROKEN = [  # The reason for a person, the reason of the check when it differs, the case.
+    ("long", "answer", dict(output=b"four " * 20)),
+    ("held", None, dict(output=LONG_WORD, home=[("auth.json", b"x" + LONG_WORD)])),
+    ("held", None, dict(output=b"sk-abcdefghijklmnopqrstuvwx")),
+    ("unreadable", None, dict(output=b" \n")),
+    ("unreadable", None, dict(output=b"four \xff")),
+    ("unreadable", None, dict(output=b"four", provider="Claude")),
+    ("unreadable", None, dict(output=b"[]", provider="Claude")),
+    ("unreadable", None, dict(output=b"{}", provider="Claude")),
+    ("unreadable", None, dict(output=b'{"result":" "}', provider="Claude")),
+    # More text than all output may hold, whatever the length of the answer.
+    ("output", None, dict(output=65537)),
+    # Faults of this server: a home that grew too large, and a killed program.
+    ("server", None, dict(output=LONG_WORD, home=[None])),
+    ("server", None, dict(rc=-9)),
+    ("start", None, dict(rc=1, observed=())),
+    # The program failed and names no cause. A person gets no reason.
+    (None, "ended", dict(rc=1)),
+    (None, "ended", dict(output=b'{"is_error":true,"result":"x"}', provider="Claude")),
+]
+
+
 def check_question_reason():
-    # A question of a person gets a reason from the same list, never a text.
-    async def ended(rc, error=None, **values):
-        item = job(**values)
-        item.request = dict(operation="ask", maxOutputBytes=64, prompt="question")
-        item.submitted, item.redemption = True, None
-        item.ready = asyncio.get_running_loop().create_future()
-
-        async def refresh():
-            return dict(state="connected", generation="0" * 32)
-
-        async def invoke(_):
-            return rc, b"private"
-
-        @contextlib.asynccontextmanager
-        async def access():
-            yield
-
-        def filtered(*_):
-            raise ValueError(error)
-
-        item.refresh, item.invoke, item.profile_access = refresh, invoke, access
-        with (patch.object(runner, "filtered", filtered), patch.object(runner, "profile", lambda: []),
-              patch.object(runner, "destinations", lambda _: {"chatgpt.com"}), patch.object(runner, "clear")):
-            return await item.run()
-
-    for rc, error, values, why in ((1, None, dict(errors=USAGE[0]), "usage"),
-                                   (1, None, dict(observed=()), "start"),
-                                   (0, "private answer", {}, "held"),
-                                   (0, "oversized answer", {}, "output"),
-                                   (0, "provider error", {}, "provider")):
-        assert asyncio.run(ended(rc, error, **values)) == dict(state="unanswered", reason=why), why
+    # A question of a person and the check both get only what is known.
+    for person, check, case in BROKEN:
+        reply = asyncio.run(ask(**case))
+        assert reply == dict(state="unanswered", **({"reason": person} if person else {})), (case, reply)
+        reply = asyncio.run(ask(**case, trial=NONCE))
+        assert reply["reason"] == (check or person), (case, reply)
+    # The answer is fine, and then a file of this server fails. Never the provider.
+    assert asyncio.run(ask(b"four")) == dict(state="unanswered", reason="server")
+    assert asyncio.run(ask(NONCE.encode(), trial=NONCE))["reason"] == "server"
+    # After a deadline nobody knows whether the provider answered.
+    assert asyncio.run(ask(late=True)) == dict(state="uncertain")
+    assert asyncio.run(ask(late=True, trial=NONCE))["reason"] == "time"
 
 
 def check_timeout():

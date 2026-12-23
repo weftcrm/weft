@@ -10,7 +10,9 @@ export function failureText(
 ) {
   if (status === 403) return texts.failed;
   if (headers.get("x-weft-outcome") !== "unanswered") return texts.uncertain;
-  return texts.reasons[headers.get("x-weft-reason") ?? ""] ?? texts.unanswered;
+  // Own entries only: "constructor" is also a property of every object.
+  const why = headers.get("x-weft-reason") ?? "";
+  return (Object.hasOwn(texts.reasons, why) && texts.reasons[why]) || texts.unanswered;
 }
 
 export function Ask({

@@ -242,6 +242,19 @@ func main() {
 			time.Sleep(4 * time.Second)
 		case "exit":
 			os.Exit(1)
+		case "killed":
+			syscall.Kill(os.Getpid(), syscall.SIGKILL)
+		case "quota":
+			fmt.Fprintln(os.Stderr, "ERROR: You\u2019ve hit your usage limit. Try again later.")
+			os.Exit(1)
+		case "limited":
+			fmt.Fprintln(os.Stderr, "ERROR: exceeded retry limit, last status: 429 Too Many Requests. Try again later.")
+			os.Exit(1)
+		case "empty":
+			return
+		case "garbled":
+			os.Stdout.Write([]byte("private \xff reply"))
+			return
 		case "fail":
 			answer = "FAIL"
 		case "quoted":

@@ -18,13 +18,20 @@ CANDIDATES = {
                "antigravity-pa.googleapis.com"},
 }
 TRIALS = {"OpenAI", "Grok"}
-# A question that needs one of these hosts cannot finish: they renew the sign-in.
-# The programs also try hosts for usage events and go on without them.
+# The programs renew the sign-in at these hosts, which questions may not use. They
+# also try hosts for usage events and go on without them.
 RENEWAL = {"OpenAI": {"auth.openai.com"}, "Grok": {"auth.x.ai"}, "Gemini": {"oauth2.googleapis.com"}}
-# Fixed texts of the pinned programs on stderr. They only select a reason.
+# Fixed texts of the pinned programs on stderr. They only select a reason, and
+# each one states that reason itself. Any other text gives none.
 TURNS = re.compile(rb"(?m)^Error: max turns reached\b")
-USAGE = re.compile(rb"(?m)^E(?:RROR|rror): .*(?:\b(?:hit|reached) your\b.{0,40}\blimit\b|\bstatus: 429\b)"
-                   rb"|^  \"http_status\": (?:402|429)\r?$")
+# A quota of the plan, in the words of the program. A 429 alone can also be a
+# short limit or a busy service.
+USAGE = re.compile(rb"(?m)^E(?:RROR|rror): .*\b(?:(?:hit|reached) your (?:free )?(?:Grok Build )?"
+                   rb"(?:usage|weekly) limit|hit the credit limit for your plan)\b")
+LIMITED = re.compile(rb"(?m)^E(?:RROR|rror): .*(?:\brate limit\b|\bstatus: 429\b)"
+                     rb"|^  \"http_status\": 429\r?$")
+# An HTTP error status that came back over the encrypted connection.
+STATUS = re.compile(rb"(?m)^ERROR: unexpected status [45]\d\d\b|^  \"http_status\": [45]\d\d\r?$")
 # Where a program records each question. Grok 1.0.116 always writes the question
 # and the whole answer there and has no option to stop it.
 SESSIONS = {"Grok": ".grok/sessions/"}
@@ -63,15 +70,30 @@ def word(answer):
     return re.fullmatch(r"[\s`'\"*]*(.*?)[\s`'\"*]*\.?[\s`'\"*]*", answer, re.S)[1]
 
 
-def filtered(provider, output, maximum, before, prompt=""):
-    if provider == "Claude":
+def readable(provider, output):
+    if provider != "Claude":
+        try:
+            return output.decode().strip()
+        except UnicodeDecodeError:
+            raise ValueError("unreadable answer") from None
+    try:
         result = json.loads(output)
-        if result.get("is_error"):
-            raise ValueError("provider error")
-        answer = result["result"]
-    else:
-        answer = output.decode().strip()
-    if not answer.strip() or TOKEN.search(answer):
+        failed, answer = result.get("is_error"), result.get("result")
+    except (ValueError, AttributeError):
+        raise ValueError("unreadable answer") from None
+    if failed:
+        # The program says that it failed, not who caused it.
+        raise ValueError("program error")
+    if not isinstance(answer, str):
+        raise ValueError("unreadable answer")
+    return answer
+
+
+def filtered(provider, output, maximum, before, prompt=""):
+    answer = readable(provider, output)
+    if not answer.strip():
+        raise ValueError("unreadable answer")
+    if TOKEN.search(answer):
         raise ValueError("unsafe answer")
     data = answer.encode()
     if len(data) > maximum:

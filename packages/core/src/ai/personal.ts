@@ -436,16 +436,20 @@ export function personalSettingsQuestion(
 }
 
 /** Why a sent question has no answer. The executor picks from this closed list
- * and sends no text of the program. It is the cause of an ai_unanswered error. */
+ * only what it knows, and sends no text of the program. It is the cause of an ai_unanswered error. */
 export const personalReasons = [
   "usage",
+  "limited",
   "host",
   "turns",
   "held",
+  "long",
+  "unreadable",
   "output",
   "threads",
   "start",
   "provider",
+  "server",
 ] as const;
 export type PersonalReason = (typeof personalReasons)[number];
 
