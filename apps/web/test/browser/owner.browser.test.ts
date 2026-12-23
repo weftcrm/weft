@@ -6513,7 +6513,7 @@ async function checkPersonalAi(browser: Browser) {
     await card.getByLabel("Domanda di prova").fill("Filtrata");
     await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
     await expect(
-      card.getByText(/Claude segnala che hai raggiunto il limite di utilizzo/),
+      card.getByText(/il programma di Claude ha segnalato un limite di utilizzo/),
     ).toBeVisible();
     await expectAccessible(page, "Personal AI reason on phone");
     expect(asks).toBe(4);

@@ -237,9 +237,12 @@ class Backend:
         self.requests.append(request)
         if isinstance(self.refusal, tuple):
             status, body = self.refusal
-            data = json.dumps(body).encode()
-            return (b"HTTP/1.1 %d X\r\nContent-Type: application/json\r\nx-request-id: invented\r\n"
-                    b"Content-Length: %d\r\n\r\n" % (status, len(data)) + data)
+            data, kind = json.dumps(body).encode(), b"application/json"
+            if status == 200:
+                # An error inside a stream that started well.
+                data, kind = b"event: response.failed\ndata: " + data + b"\n\n", b"text/event-stream"
+            return (b"HTTP/1.1 %d X\r\nContent-Type: %s\r\nx-request-id: invented\r\n"
+                    b"Content-Length: %d\r\n\r\n" % (status, kind, len(data)) + data)
         output = [entry.get("output") for entry in request.get("input", [])
                   if isinstance(entry, dict) and entry.get("type") == "custom_tool_call_output"]
         if output and self.result is None:
@@ -419,15 +422,27 @@ def certificate(host):
     return context, public
 
 
-# Invented answers of the provider, and the reason that the message of the real
-# program must give. A new version with other words fails here.
+QUOTA = ("You’ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), visit "
+         "https://chatgpt.com/settings/usage to purchase more credits or try again later.")
+# The name of a case, the reason that the message of the real program must give,
+# and an invented answer of the provider. A new version with other words fails here.
 REFUSALS = {
-    "OpenAI": (("usage", (429, dict(error=dict(type="usage_limit_reached", plan_type="plus")))),
-               ("limited", (429, dict(error=dict(type="usage_limit_reached", plan_type="enterprise")))),
-               ("limited", (429, dict(error=dict(type="rate_limit_exceeded")))),
-               ("provider", (403, dict(detail="invented")))),
-    "Grok": (("usage", (429, dict(error="x", code="subscription:free-usage-exhausted"))),
-             ("limited", (429, {})), ("provider", (403, dict(error="invented"))), ("turns", "turns")),
+    "OpenAI": (
+        ("quota of the plan", "usage", (429, dict(error=dict(type="usage_limit_reached", plan_type="plus")))),
+        ("limit without a plan", "limited",
+         (429, dict(error=dict(type="usage_limit_reached", plan_type="enterprise")))),
+        ("other 429", "limited", (429, dict(error=dict(type="rate_limit_exceeded")))),
+        ("status 403", "provider", (403, dict(detail="invented"))),
+        # Accepted on purpose. The program prints only the words of the provider,
+        # so the texts for a person say what it reported and claim nothing else.
+        ("invalid_prompt with the usage sentence gives usage, because the reason repeats the program", "usage",
+         (200, dict(type="response.failed", response=dict(id="resp_1", status="failed", error=dict(
+             code="invalid_prompt", message=QUOTA)))))),
+    "Grok": (
+        ("quota of the free plan", "usage", (429, dict(error="x", code="subscription:free-usage-exhausted"))),
+        ("429 without a text", "limited", (429, {})),
+        ("status 403", "provider", (403, dict(error="invented"))),
+        ("a tool in every turn", "turns", "turns")),
 }
 
 
@@ -484,15 +499,16 @@ async def signed_in_question(provider, workers=None, refusal=None):
 
 def check_signin(provider):
     backend, result, job = asyncio.run(signed_in_question(provider))
-    # Print the reason only. The program never saw a real account here.
-    assert result.get("receipt"), f"{provider} ended with {result}\n{job.errors.decode(errors='replace')[-2000:]}"
+    # Names and reasons only, never stderr or the body of an answer.
+    assert result.get("receipt"), f"{provider}, valid answer: expected a receipt, got {result.get('reason')}"
     # No refused host: the arguments and the environment turn usage events off.
     assert result["hosts"] == [HOSTS[provider]] and not result["refused"], result
     assert result["unnamed"] == 0 and runner.denied_threads() == job.denied, result
     check_requests(provider, backend)
-    for reason, refusal in REFUSALS[provider]:
-        _, result, job = asyncio.run(signed_in_question(provider, refusal=refusal))
-        assert result["reason"] == reason, (refusal, result, job.errors[-500:])
+    for name, reason, refusal in REFUSALS[provider]:
+        _, result, _ = asyncio.run(signed_in_question(provider, refusal=refusal))
+        assert result.get("reason") == reason, (
+            f"{provider}, {name}: expected {reason}, got {result.get('reason')}")
     if provider == "OpenAI":
         # A host with many processors. The limit stops the program and says so.
         _, result, _ = asyncio.run(signed_in_question(provider, workers="64"))

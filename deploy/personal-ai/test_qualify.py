@@ -312,7 +312,8 @@ def check_stopped():
         # The whole message, at the start of a line, as the last one, from its own program.
         line = text.removeprefix("Max turns reached\n")
         for other in ("note: " + line, line + "Another message\n", line.rstrip()[:-12] + "\n",
-                      line.rstrip() + " for this minute\n", line.replace("rror: ", "rror: local ", 1)
+                      line.rstrip() + " for this minute\n", line.rstrip(), line + "\n", line + "\f",
+                      line.rstrip() + "\f\n", line.rstrip() + "\v\n", line.rstrip() + "\t\n", line.rstrip() + "\r\n", line.replace("rror: ", "rror: local ", 1)
                       .replace("RROR: ", "RROR: local ", 1)):
             assert stated(provider, other) == "ended", (case, other)
         for stranger in {"OpenAI", "Grok", "Claude", "Gemini"} - {provider}:

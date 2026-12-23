@@ -24,13 +24,15 @@ RENEWAL = {"OpenAI": {"auth.openai.com"}, "Grok": {"auth.x.ai"}, "Gemini": {"oau
 
 
 def final(*texts):
-    # The whole last message on stderr. A text that only resembles it gives no reason.
-    return re.compile(rb"(?m)^(?:%s)\s*\Z" % "|".join(texts).encode())
+    # The whole last message on stderr, with the line end that the programs print.
+    # A text that only resembles it gives no reason.
+    return re.compile(rb"(?m)^(?:%s)\n\Z" % "|".join(texts).encode())
 
 
 # What codex 0.179.0 and Grok 1.0.116 print last for a known answer of the
 # provider. test_qualify.py quotes every message and offline.py makes the real
-# programs print them. Any other text leaves the reason open.
+# programs print them. Any other text leaves the reason open. A provider can put
+# the same words in another error, so a reason only reports what the program said.
 LATER = (r"or try again (?:later|at (?:[A-Z][a-z]{2} \d{1,2}(?:st|nd|rd|th), \d{4} )?\d{1,2}:\d\d [AP]M)\.")
 REQUEST = r"(?:, cf-ray: [\w-]+)?(?:, request id: [\w-]+)?"
 STATED = {
