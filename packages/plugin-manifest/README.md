@@ -18,8 +18,8 @@ Optional `data.purposeErasure` (`version: 1`) lists, for each record type
 and purpose, `erase`: `record` (the whole record), `parts` (only the listed
 `parts`) or `none` (the type is not part of the purpose). A part has a
 `path` such as `weight`, `readings[].value` or `readings[].points[].value`,
-an optional `owner` path to a contact ID (or `person`, the subject field of
-the flow) and `file: true` when it holds a file ID. A whole record can name
+an optional `owner` path to a contact ID in the same value (or `person`,
+a flow person block, for sheets) and `file: true` when it holds a file ID. A whole record can name
 its owner the same way. `purposeErasureComplete(manifest, purpose)` is true
 only when every record type is declared for the purpose, every protected
 flow block is a declared part, and the consent proof and state are erased.
