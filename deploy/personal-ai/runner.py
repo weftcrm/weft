@@ -11,7 +11,7 @@ import sys
 from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
 
-from questions import CANDIDATES, RENEWAL, TRIALS, TURNS, USAGE, destinations, filtered, profile, receipt, word
+from questions import CANDIDATES, RENEWAL, STATED, TRIALS, destinations, filtered, profile, receipt, word
 from protocol import ASK_SECONDS, FRAME, LIMITS, PROGRAMS, PROMPT, bridge, challenge, valid
 from store import HOME, TEMP, WORK, Store, clear, prepare
 
@@ -21,6 +21,9 @@ BUSY = {"state": "busy"}
 PENDING = {"state": "pending"}
 # A stored profile that no longer signs in. Settings offers to connect again.
 EXPIRED = {"state": "available", "expired": True}
+# Why the filter did not release a reply.
+FILTER = {"private answer": "held", "unsafe answer": "held", "unreadable answer": "unreadable",
+          "oversized answer": "long", "profile too large": "server", "program error": "ended"}
 BUS = Path("/bus")
 EVENTS = Path("/sys/fs/cgroup/pids.events")
 PIPE = asyncio.subprocess.PIPE
@@ -82,6 +85,9 @@ class Job:
         self.unnamed = 0
         self.denied = denied_threads()
         self.errors = b""
+        # Why a sent question has no answer, from a closed list.
+        self.reason = None
+        self.returned = False
 
     async def proxy(self, reader, writer):
         task = asyncio.current_task()
@@ -263,35 +269,46 @@ class Job:
         return dict(reason=reason, hosts=sorted(self.observed), refused=sorted(self.refused),
                     unnamed=self.unnamed)
 
-    def stopped(self, late=False):
-        # The most specific reason for a program that ended without an answer.
-        if denied_threads() > self.denied:
-            return self.failed("threads")
-        if late:
-            return self.failed("time")
-        if self.remaining < 0:
-            return self.failed("output")
+    def stopped(self, rc):
+        # Why the program ended with an error. First what the program states
+        # itself, then what this supervisor saw. Never a guess.
+        if rc < 0:
+            # Killed by a signal, for example when the memory is full.
+            return "threads" if denied_threads() > self.denied else "server"
+        for reason, message in STATED.get(self.provider, {}).items():
+            # Without a permitted CONNECT the provider cannot have answered.
+            if message.search(self.errors) and (self.observed or reason == "turns"):
+                return reason
         if self.refused & RENEWAL.get(self.provider, set()):
-            return self.failed("host")
-        if TURNS.search(self.errors):
-            return self.failed("turns")
-        if USAGE.search(self.errors):
-            return self.failed("usage")
-        return self.failed("provider" if self.observed else "start")
+            return "host"
+        if denied_threads() > self.denied:
+            return "threads"
+        # The proxy is the only way out, so no permitted CONNECT means that
+        # the question never left. One such CONNECT proves only an attempt.
+        return "ended" if self.observed else "start"
+
+    def broken(self):
+        # A fault of this supervisor. The program explains it only while it runs.
+        if not self.returned:
+            if denied_threads() > self.denied:
+                return "threads"
+            if self.remaining < 0:
+                return "output"
+        return "server"
 
     async def verdict(self, rc, output, before):
         if self.cancelled or self.path.with_suffix(".removed").exists():
             return self.failed("signin")
         if rc:
-            return self.stopped()
+            return self.failed(self.stopped(rc))
         try:
             answer = await asyncio.to_thread(
                 filtered, self.provider, output, self.request["maxOutputBytes"], before,
                 self.request["prompt"])
         except ValueError as error:
-            return self.failed({"private answer": "held", "unsafe answer": "held",
-                                "profile too large": "held",
-                                "provider error": "provider"}.get(str(error), "answer"))
+            reason = FILTER.get(str(error), "server")
+            # Too long for the challenge code is only another wrong answer.
+            return self.failed("answer" if reason == "long" else reason)
         reply = word(answer)
         if reply == "FAIL":
             return self.failed("tool")
@@ -319,13 +336,20 @@ class Job:
         # disconnect or a deadline still reaches this supervisor while it runs.
         before = await asyncio.to_thread(lambda: list(profile()))
         rc, output = await self.invoke("ask")
+        self.returned = True
         if trial:
             return await self.verdict(rc, output, before)
+        if rc:
+            self.reason = self.stopped(rc)
         if rc or self.cancelled or self.path.with_suffix(".removed").exists():
             return UNAVAILABLE
-        answer = await asyncio.to_thread(
-            filtered, self.provider, output, self.request["maxOutputBytes"], before,
-            self.request["prompt"])
+        try:
+            answer = await asyncio.to_thread(
+                filtered, self.provider, output, self.request["maxOutputBytes"], before,
+                self.request["prompt"])
+        except ValueError as error:
+            self.reason = FILTER.get(str(error), "server")
+            return UNAVAILABLE
         if self.hosts != destinations(self.provider):
             return UNAVAILABLE
         os.utime(self.path)
@@ -338,18 +362,23 @@ class Job:
                 result = await self.execute()
         except TimeoutError:
             if self.request.get("trial"):
-                result = self.stopped(late=True)
+                late = denied_threads() > self.denied and not self.returned
+                result = self.failed("threads" if late else "time")
             elif self.submitted:
                 result = {"state": "uncertain"}
         except asyncio.CancelledError:
             if self.submitted:
                 result = {"state": "uncertain"}
         except Exception:
+            self.reason = self.broken()
             if self.request.get("trial"):
-                result = self.stopped()
+                result = self.failed(self.reason)
         finally:
             if self.submitted and result == UNAVAILABLE:
                 result = {"state": "unanswered"}
+                # "ended" says nothing that a person could use.
+                if self.reason not in (None, "ended"):
+                    result["reason"] = self.reason
             if self.redemption:
                 self.redemption.cancel()
             self.attempt = self.details = None
