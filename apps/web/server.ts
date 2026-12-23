@@ -13,7 +13,7 @@ import { destinationCookie } from "./lib/destination.ts";
 import { EDGE_HEADER, edgeSecret, throughEdge } from "./lib/edge.ts";
 
 const FILE_ROUTE =
-  /^\/(?:plugins\/conversations\/[^/]+\/files|contacts\/[^/]+\/files|files\/c\/download)\/?$/;
+  /^\/(?:plugins\/conversations\/[^/]+\/files|contacts\/[^/]+\/files|files\/c\/download|files\/s\/download|files\/s\/preview)\/?$/;
 const rawPort = process.env.PORT ?? "3000";
 const port = /^\d{1,5}$/.test(rawPort) ? Number(rawPort) : 0;
 if (port < 1 || port > 65_535) throw new Error("PORT must be a TCP port");

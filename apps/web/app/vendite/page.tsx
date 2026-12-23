@@ -151,6 +151,13 @@ export default async function VenditePage({
                     <Icon name="arrow-right" />
                   </a>
                 </li>
+                <li>
+                  <a href="/vendite/share">
+                    <Icon name="file" />
+                    {t("shareSettings.nav")}
+                    <Icon name="arrow-right" />
+                  </a>
+                </li>
               </>
             ) : null}
             {deals ? (

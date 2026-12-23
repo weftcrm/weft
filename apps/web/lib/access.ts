@@ -6,8 +6,8 @@
 // Three kinds of visitor:
 // - anonymous: no valid session. The route gate (S12) is closed by default:
 //   an anonymous visitor reaches only the public pages (PUBLIC_PATHS: the
-//   home page, sign-in, the two password-reset pages, setup and the status
-//   page), with their forms and server actions, and may post sign-out. Any
+//   home page, sign-in, the two password-reset pages, setup, the status
+//   page and the supplier share page), with their forms and server actions, and may post sign-out. Any
 //   other page is answered with the sign-in page (303), and any other post or
 //   server action with 403.
 // - restricted: signed in, but the session needs the second factor and has
@@ -76,7 +76,8 @@ export const AUTH_BASE_PATH = "/api/auth";
  * The pages an anonymous visitor may open, with their forms and server
  * actions (S12). Exact paths: anything else is closed to them. None holds
  * company data: the home page, signing in, asking for and using a reset link,
- * creating the first owner with the install code, and the status page.
+ * creating the first owner with the install code, the status page, and the
+ * supplier share page with its preview and download.
  */
 export const PUBLIC_PATHS: readonly string[] = Object.freeze([
   "/",
@@ -85,6 +86,9 @@ export const PUBLIC_PATHS: readonly string[] = Object.freeze([
   RESET_PASSWORD_PATH,
   SETUP_PATH,
   STATUS_PATH,
+  "/files/s",
+  "/files/s/preview",
+  "/files/s/download",
 ]);
 
 type Method = string;

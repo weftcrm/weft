@@ -1095,6 +1095,8 @@ test.describe("auth acceptance gate in a real browser", () => {
         "/api/connectors/mail",
         "/contacts/11111111-1111-4111-8111-111111111111/files",
         "/files/c/download",
+        "/files/s/download",
+        "/files/s/preview",
       ]) {
         for (const method of ["GET", "HEAD", "OPTIONS", "PUT", "PATCH", "DELETE", "PROPFIND"]) {
           const direct = await send(path, { method }, undefined);
@@ -7625,6 +7627,56 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await quoteShot(page, "quote-editor-light", "light", false);
       await quoteShot(page, "quote-editor-dark", "dark", false);
       await quoteShot(page, "quote-editor-phone", "light", true);
+    });
+    await test.step("quote-letter-share", async () => {
+      await page
+        .getByLabel("Testo della lettera")
+        .fill("Gentile fornitore, in allegato il preventivo.", act);
+      await page.getByRole("button", { name: "Salva la lettera" }).click(act);
+      await expect(page.getByText("Lettera salvata.")).toBeVisible();
+      await page.getByRole("button", { name: "Approva la lettera" }).click(act);
+      await expect(page.locator("[data-quote-letter-approved]")).toBeVisible();
+      const texts = page.locator("[data-share-text]");
+      await expect(texts).toHaveCount(3);
+      await expect(texts.nth(0)).toContainText("Due sedie");
+      await expect(texts.nth(1)).toContainText("Sedia in faggio");
+      await expect(texts.nth(2)).toContainText("Nota a mano");
+      for (let index = 0; index < 3; index += 1) {
+        const form = texts.nth(index);
+        await form.getByLabel("Includi").check(act);
+        await form.getByRole("button", { name: "Salva la decisione" }).click(act);
+        // Each save returns to the same ?code=share_text address. The status
+        // from the previous save stays visible, so wait until this form shows
+        // the stored choice and no submit is still pending.
+        await expect(form.getByText("Incluso")).toBeVisible();
+        await expect(page.getByText("Decisione sul testo salvata.")).toBeVisible();
+        await expect(page.locator("button[aria-busy='true']")).toHaveCount(0);
+      }
+      await page.getByRole("button", { name: "Anteprima del documento" }).click(act);
+      await expect(page.locator("[data-quote-share-preview]")).toBeVisible();
+      await expect(page.getByText("Campi in vigore")).toBeVisible();
+      await page.getByRole("button", { name: "Genera il documento" }).click(act);
+      const issued = page.locator("[data-quote-share-url] code");
+      await expect(issued).toBeVisible();
+      const href = (await issued.textContent()) ?? "";
+      expect(href).toMatch(/^\/files\/s\?file=[0-9a-f-]{36}#[A-Za-z0-9_-]{43}$/);
+      const guest = await browser.newContext({
+        baseURL: `http://127.0.0.1:${READY_PORT}`,
+        locale: "it-IT",
+      });
+      try {
+        const supplier = await guest.newPage();
+        await supplier.goto(href, act);
+        await expect(supplier.getByText("Azienda: Bottega Esempio")).toBeVisible();
+        await expect(supplier.getByText("File: document.pdf")).toBeVisible();
+        await expect(supplier.getByRole("button", { name: "Scarica" })).toBeVisible();
+        const pending = supplier.waitForEvent("download");
+        await supplier.getByRole("button", { name: "Scarica" }).click(act);
+        const file = await pending;
+        expect(file.suggestedFilename()).toBe("document.pdf");
+      } finally {
+        await guest.close();
+      }
     });
     await test.step("quote-acceptance", async () => {
       const signed = Buffer.from("%PDF-1.7\nsigned sheet");

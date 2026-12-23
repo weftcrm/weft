@@ -105,6 +105,6 @@ export const config = {
   // Signed webhooks also verify the edge before consuming the stream.
   // The standalone consent and signature routes check the edge and their own capability.
   matcher: [
-    "/((?!api/auth/|consent$|sign$|api/connectors$|api/connectors/mail$|api/connectors/meta$|api/connectors/sms$|api/connectors/whatsapp$|api/connectors/openwa$|plugins/conversations/[^/]+/files$|contacts/[^/]+/files$|vendite/quotes/[^/]+/accept$|files/c/download$).*)",
+    "/((?!api/auth/|consent$|sign$|api/connectors$|api/connectors/mail$|api/connectors/meta$|api/connectors/sms$|api/connectors/whatsapp$|api/connectors/openwa$|plugins/conversations/[^/]+/files$|contacts/[^/]+/files$|vendite/quotes/[^/]+/accept$|files/c/download$|files/s/download$|files/s/preview$).*)",
   ],
 };
