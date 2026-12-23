@@ -323,6 +323,7 @@ describe("row-level security", () => {
       "plugin_contexts",
       "plugin_counters",
       "plugin_data",
+      "plugin_document_events",
       "plugin_documents",
       "plugin_event_contexts",
       "plugin_jobs",

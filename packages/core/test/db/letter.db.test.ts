@@ -2475,6 +2475,91 @@ describe("what was shown and what goes out", () => {
   });
 });
 
+// A reviewed link is indivisible. A rights event for either participant
+// destroys it, and later changes to the other person cannot revive it.
+// Roll back each history against the same issued files to isolate the guards.
+async function checkDocumentHistories(quote: string, people: string[], assets: string[]) {
+  const db = await admin.connect();
+  try {
+    await db.query("begin");
+    await db.query("select set_config('weft.company_id',$1,true)", [first.id]);
+    const operations = ["withdraw", "hold", "erase", "merge", "replay"] as const;
+    const evidence = new Map<string, string>();
+    for (const who of people) {
+      const id = randomUUID();
+      evidence.set(who, id);
+      await db.query(
+        "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'plugin',$2,$3,'consent','archive',true)",
+        [first.id, id, who],
+      );
+    }
+    const live = async () =>
+      (
+        await db.query(
+          "select asset_id from weft.quote_shares s where quote_id=$1 and weft.quote_share_live(s)",
+          [quote],
+        )
+      ).rows
+        .map((r) => String(r.asset_id))
+        .sort();
+    const stored = async () =>
+      (await db.query("select id from weft.private_assets where id=any($1::uuid[])", [assets])).rows
+        .map((r) => String(r.id))
+        .sort();
+    const event = async (who: string, op: (typeof operations)[number]) => {
+      switch (op) {
+        case "withdraw":
+          return db.query("select weft.withdraw_evidence($1,true)", [evidence.get(who)]);
+        case "hold":
+          return db.query("select weft.hold_subject($1)", [who]);
+        case "erase":
+          return db.query("update weft.contacts set erased_at=clock_timestamp() where id=$1", [
+            who,
+          ]);
+        case "merge":
+          return db.query("update weft.contacts set merged_into=$2 where id=$1", [
+            who,
+            first.mailAnna,
+          ]);
+        case "replay":
+          return db.query(
+            "select weft.replay_right(gen_random_uuid(),coalesce(max(ordinal),0)+1,5,$2) from weft.person_rights where company_id=$1",
+            [first.id, who],
+          );
+      }
+    };
+    for (const who of people) {
+      for (const firstEvent of operations)
+        for (const secondEvent of operations) {
+          await db.query("savepoint history");
+          const eligible = new Set(people);
+          for (const [person, op] of [
+            [who, firstEvent],
+            [people.find((p) => p !== who)!, secondEvent],
+          ] as const) {
+            await event(person, op);
+            eligible.delete(person);
+            const expected = eligible.size === people.length ? [...assets].sort() : [];
+            expect(await live(), op).toEqual(expected);
+            expect(await stored(), op).toEqual(expected);
+          }
+          await db.query("rollback to history");
+        }
+      // With the close triggers absent the read path must still check each person.
+      await db.query("savepoint access");
+      await db.query("set local session_replication_role=replica");
+      await db.query("update weft.contacts set assignee=$2 where id=$1", [who, first.giulia.id]);
+      expect(await live()).toEqual([]);
+      expect(await stored()).toHaveLength(2);
+      await db.query("rollback to access");
+    }
+    expect(await live()).toEqual([...assets].sort());
+  } finally {
+    await db.query("rollback");
+    db.release();
+  }
+}
+
 it("freezes purchase choices and issues one preview per supplier line, bound to both people", async () => {
   const { readFileSync } = await import("node:fs");
   const docs = await import("../../src/plugin-documents.ts");
@@ -2653,6 +2738,38 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     await expect(docs.confirmPluginDocument(client, quote, stale.id, false)).rejects.toThrow();
     const previewOrder = await orderPreview();
     await docs.confirmPluginDocument(client, quote, previewOrder.id, false);
+    const supplierPreview = () =>
+      docs.previewPluginDocument(client, business, quote, "en", {
+        line: lines[0]!,
+        supplier: "Joinery",
+      });
+    await expect(
+      docs.previewPluginDocument(client, business, quote, "en", {
+        line: lines[0]!,
+        supplier: "Unknown",
+      }),
+    ).rejects.toThrow();
+    await expect(
+      docs.previewPluginDocument(client, business, quote, "en", {
+        line: randomUUID(),
+        supplier: "Joinery",
+      }),
+    ).rejects.toThrow();
+    run.mockResolvedValueOnce("wall_timeout");
+    await expect(supplierPreview()).rejects.toThrow("unavailable");
+    for (const value of ["private", "<em>Oak</em>", 3, "X".repeat(65536)]) {
+      run.mockImplementationOnce(async (_pool, _jobs, work) => {
+        if ("interaction" in work) work.interaction?.result({ pages: [[value]] });
+        return "complete";
+      });
+      await expect(supplierPreview()).rejects.toThrow();
+    }
+    const expired = await supplierPreview();
+    await admin.query(
+      "update weft.plugin_documents set created_at=now()-interval '16 minutes' where id=$1",
+      [expired.id],
+    );
+    await expect(docs.confirmPluginDocument(client, quote, expired.id, true)).rejects.toThrow();
     const links = [];
     for (const line of lines) {
       const preview = await docs.previewPluginDocument(client, business, quote, "en", {
@@ -2672,6 +2789,11 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
       await expect(docs.confirmPluginDocument(client, quote, preview.id, true)).rejects.toThrow();
     }
     expect((await docs.documentList(client, quote)).links).toHaveLength(2);
+    await checkDocumentHistories(
+      quote,
+      [subject, other],
+      links.map((l) => l.asset),
+    );
     for (const { asset, token } of links)
       expect(await previewQuoteShare(business, first.id, asset, token)).not.toBeNull();
     const exported = await personRights(business, first.id, first.owner, other, "export");
@@ -2693,6 +2815,13 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     expect(
       Buffer.from((await docs.originalDocument(client, quote, previewOrder.id)).pdf, "base64"),
     ).toEqual(Buffer.from(previewOrder.pdf, "base64"));
+    const race = await supplierPreview();
+    const competed = await Promise.allSettled(
+      [true, true].map(() => docs.confirmPluginDocument(client, quote, race.id, true)),
+    );
+    expect(competed.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+    await revokeQuoteShare(business, first.id, first.owner, quote);
+    expect((await docs.documentList(client, quote)).links).toHaveLength(0);
     const fresh = await docs.previewPluginDocument(client, business, quote, "en", {
       line: lines[0]!,
       supplier: "Joinery",

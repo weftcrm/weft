@@ -6660,6 +6660,7 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.plugin_event_contexts":
       "Plugin transport and installation state, no core subject mapping",
     "weft.plugin_jobs": "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_document_events": "Staff audit of document decisions without document contents",
     "weft.plugin_documents":
       "Actor-bound previews erased on hold. Issued order copies stay under contract review.",
     "weft.plugin_sheet_owners":
@@ -12605,6 +12606,29 @@ it("signs and prints a quote whose line a flow filled with protected values of t
     const after = await preview();
     expect(after.pdf).toBeTruthy();
     expect(JSON.stringify(h.inputs.at(-1))).not.toContain(relative);
+    // Visit all four pairs of consent states, changing one person at a time.
+    // A consent renewal must not bring back a withdrawn link or note.
+    for (const [person, choice] of [
+      [contact, "no"],
+      [relative, "yes"],
+      [contact, "yes"],
+      [relative, "no"],
+    ] as const) {
+      const reviewed = await preview();
+      const issued = await docs.confirmPluginDocument(client, h.quote, reviewed.id, true);
+      if (!("url" in issued)) throw Error();
+      const asset = new URL(issued.url, "https://example.test").searchParams.get("file");
+      await consent(choice, person, true);
+      if (choice === "no")
+        expect(
+          (await admin.query("select id from weft.private_assets where id=$1", [asset])).rows,
+        ).toHaveLength(0);
+      const next = await preview();
+      expect(next.excluded).toContain("note");
+      const wire = JSON.stringify(h.inputs.at(-1));
+      for (const field of [contact, relative, "Alice private", "Bob private", "subject_note"])
+        expect(wire).not.toContain(field);
+    }
     const orderId = (
       await admin.query("select id from weft.order_revisions where quote_id=$1", [h.quote])
     ).rows[0].id;

@@ -111,9 +111,9 @@ declare tenant uuid:=weft.require_company(); ids uuid[];
 begin
   delete from weft.plugin_documents where company_id=tenant and issued_at is null and who=any(participants);
   ids:=array(select s.asset_id from weft.quote_shares s where s.company_id=tenant and
-    (who=any(s.participants) or exists(select from weft.plugin_sheets f join weft.record_subjects r
+    (who=any(s.participants) or (s.line_id is null and exists(select from weft.plugin_sheets f join weft.record_subjects r
       on r.company_id=f.company_id and r.kind='plugin' and r.record_id=f.id
-      where f.company_id=tenant and f.target->>'quote'=s.quote_id::text and r.subject_id=who)));
+      where f.company_id=tenant and f.target->>'quote'=s.quote_id::text and r.subject_id=who))));
   delete from weft.quote_share_downloads where company_id=tenant and share_id in
     (select id from weft.quote_shares where company_id=tenant and asset_id=any(ids));
   delete from weft.quote_shares where company_id=tenant and asset_id=any(ids);
@@ -133,7 +133,10 @@ create function weft.document_close() returns trigger language plpgsql security 
 declare target_id uuid;
 begin
   if weft.current_company_id() is null then return new; end if;
-  if tg_table_name='contacts' then perform weft.document_forget(new.id); return new;
+  if tg_table_name='contacts' then
+    perform weft.document_forget(new.id);
+    if new.merged_into is not null then perform weft.document_forget(new.merged_into); end if;
+    return new;
   elsif tg_table_name='plugin_sheet_owners' then perform weft.document_forget(new.subject_id); return new;
   elsif tg_table_name='plugin_sheets' then target_id:=(new.target->>'quote')::uuid;
   else target_id:=new.quote_id; end if;
@@ -179,7 +182,8 @@ begin
       join weft.tax_regime_selection t using(company_id,plugin_id)
       where p.company_id=q.company_id and p.plugin_id=ord.tax_snapshot->>'pluginId'
         and p.manifest->>'version'=ord.tax_snapshot->>'version' and t.regime_id=ord.tax_snapshot->>'regimeId') then raise exception 'unverified case' using errcode='22023'; end if;
-    if weft.selected_tax_readiness() is distinct from 'ready' or jsonb_typeof(labels) is distinct from 'array'
+    if jsonb_typeof(labels) is distinct from 'array' then raise exception 'missing identifiers' using errcode='22023'; end if;
+    if weft.selected_tax_readiness() is distinct from 'ready'
       or proof is null or (ord.document_case->>'kind' in ('person','company')) is not true
       or ord.document_case->>'date' is null
       or exists(select from jsonb_array_elements_text(labels) n where jsonb_typeof(proof->'values'->n) is distinct from 'string' or nullif(trim(proof->'values'->>n),'') is null)
@@ -232,12 +236,29 @@ begin
 end $$;
 revoke all on function weft.document_context(uuid,weft.quotes,jsonb) from public;
 
+-- Log the decision without retaining a bearer, PDF, field value or tax identifier.
+create table weft.plugin_document_events (
+  company_id uuid not null references weft.companies(id),
+  id uuid primary key default gen_random_uuid(), actor uuid not null, quote_id uuid, document_id uuid,
+  decision text not null check(decision in ('configure','verify','preview','issue','original')),
+  occurred_at timestamptz not null default clock_timestamp(), unique(company_id,id)
+);
+alter table weft.plugin_document_events enable row level security;
+alter table weft.plugin_document_events force row level security;
+create policy tenant on weft.plugin_document_events using(company_id=weft.current_company_id());
+
 create function weft.plugin_document(p_mode text,p_quote uuid,p_options jsonb,p_bytes bytea)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare viewer uuid:=weft.require_full_person(); tenant uuid:=weft.require_company();
   ord weft.order_revisions; fiscal jsonb; q weft.quotes; ctx jsonb; config jsonb; d weft.plugin_documents; opts jsonb; digest bytea;
 begin
   perform weft.lock_team(tenant);
+  -- Failed requests roll back this event with the rest of the transaction.
+  if p_mode in ('configure','verify','preview','issue','original') then
+    insert into weft.plugin_document_events(company_id,actor,quote_id,document_id,decision)
+      values(tenant,viewer,p_quote,coalesce(p_options->>'id',p_options->>'reference',
+        p_options->>'revision',p_options->>'generation')::uuid,p_mode);
+  end if;
   config:=(weft.quote_share_settings_row()).document_settings;
   if p_mode in ('configure','settings') then
     if not weft.record_web_owner(viewer) or not weft.quote_sales_on() then raise no_data_found; end if;
@@ -299,12 +320,15 @@ begin
   end if;
   if p_mode='verify' then raise no_data_found; end if;
   if p_mode='list' then
+    if not weft.quote_letter_can_write(viewer,q.id) then config:=config-'suppliers'; end if;
     return jsonb_build_object('fiscal',fiscal,'bound',weft.document_bound(q.id),'suppliers',config->'suppliers',
       'active',config ? 'plugin','lines',array(select f.target->>'line' from weft.plugin_sheets f
         where f.company_id=tenant and f.purchase_current and f.target->>'quote'=q.id::text
           and f.generation::text=config->>'generation'),
       'originals',array(select id from weft.plugin_documents
-        where company_id=tenant and quote_id=q.id and issued_at is not null order by issued_at desc),
+        where company_id=tenant and quote_id=q.id and issued_at is not null
+          and not exists(select from unnest(participants) x where weft.flow_person_ok(viewer,q.contact_id,x) is not true)
+        order by issued_at desc),
       'links',array(select jsonb_build_object('line',s.line_id,'reference',s.reference,'recipient',s.recipient)
         from weft.quote_shares s where s.company_id=tenant and s.quote_id=q.id and s.line_id is not null
         and s.issuer=viewer and weft.quote_share_live(s)));
@@ -391,7 +415,16 @@ begin
   body:=pg_get_functiondef('weft.quote_share_live(weft.quote_shares)'::regprocedure);
   execute replace(body,'if p_share.source_hash is distinct',$part$
   if p_share.line_id is not null then
-    return q.status='accepted' and p_share.participants is not null
+    return q.status='accepted' and q.contact_id=any(p_share.participants)
+      and exists(select from weft.plugin_sheets f where f.company_id=q.company_id and f.purchase_current
+        and f.generation=p_share.generation and f.target->>'quote'=q.id::text
+        and f.target->>'line'=p_share.line_id::text and f.purchase_people <@ p_share.participants
+        and (f.target->>'access' is distinct from 'owner' or exists(select from weft.user_roles u
+          join weft.roles r on r.id=u.role_id and r.company_id=u.company_id
+          where u.company_id=q.company_id and u.user_id=p_share.issuer and r.ready_key='owner')))
+      and exists(select from weft.quote_share_settings config where config.company_id=q.company_id
+        and config.document_settings->>'generation'=p_share.generation::text
+        and config.document_settings->'suppliers' ? p_share.recipient)
       and exists(select from weft.plugins p where p.company_id=q.company_id
         and p.context_revision=p_share.generation and p.state='enabled' and not p.integrity_failed)
       and not exists(select from unnest(p_share.participants) x where weft.rights_pending(x)

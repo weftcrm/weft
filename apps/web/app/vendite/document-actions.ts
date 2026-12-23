@@ -135,7 +135,11 @@ export async function documentAction(_: DocumentState, data: FormData): Promise<
       };
     if (reason === "stale document")
       return { message: it ? "Apri la revisione più recente." : "Open the latest revision." };
-    if (reason === "incomplete document" || reason === "missing sheet")
+    if (
+      reason === "incomplete document" ||
+      reason === "missing sheet" ||
+      reason === "missing identifiers"
+    )
       return { message: it ? "Dati del documento incompleti." : "Document data incomplete." };
     return { message: it ? "Documento non disponibile." : "Document unavailable." };
   }

@@ -174,7 +174,11 @@ async function orderInput(
       number: src.print.number,
       buyer: src.print.contact,
       lines,
-      totals: [...content.sums.rows.map((r) => r.label + " " + r.value), ...content.notes],
+      totals: [
+        ...content.sums.rows.map((r) => r.label + " " + r.value),
+        lang === "it" ? "Arrotondamento per eccesso a metà unità" : "Rounding to nearest, half up",
+        ...content.notes,
+      ],
     },
     settings: src.settings,
     tax: { ...src.tax, status: "ready", verified: true },
