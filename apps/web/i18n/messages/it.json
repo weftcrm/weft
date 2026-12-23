@@ -809,6 +809,7 @@
   "rights.purposeItemReason.shared": "Parti di questo elemento possono appartenere a un'altra persona. Restano nascoste finché non decidi.",
   "rights.purposeItemReason.undeclared": "Il plugin non dichiara questo tipo per la finalità. Il contenuto resta nascosto finché non decidi.",
   "rights.purposeItemReason.value": "Un valore ha una forma inattesa. Il contenuto resta nascosto finché non decidi.",
+  "rights.purposeItemReason.owner_unknown": "Non è certo a chi appartenga questo originale. Decidi se conservarlo o cancellarlo.",
   "rights.purposeItemReason.signers": "Un'altra persona ha firmato questo originale. Il suo link resta chiuso finché non decidi.",
   "rights.purposeItemReason.failed": "Questo elemento non si è potuto cancellare. Il contenuto resta nascosto finché non decidi.",
   "rights.purposeItemReason.withdrawal": "Conservato come registrazione della revoca.",

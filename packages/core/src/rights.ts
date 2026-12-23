@@ -120,6 +120,7 @@ export const purposeItemReasons = [
   "failed",
   "withdrawal",
   "residue",
+  "owner_unknown",
 ] as const;
 export type PurposeErasureReason = (typeof purposeErasureReasons)[number];
 export type PurposeItemReason = (typeof purposeItemReasons)[number];

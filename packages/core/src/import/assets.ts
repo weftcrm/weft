@@ -17,6 +17,7 @@ export interface AssetImport {
   displayName: string;
   sha256: string;
   bytes: Uint8Array;
+  ownerUncertain?: boolean;
   consent?:
     | { purpose: string; historyPlugin: string }
     | {
@@ -42,7 +43,13 @@ export async function setAssetImportLimit(
 }
 
 type Receipt =
-  { outcome: "applied" | "skipped"; targetId: string; receiptId: string } | { outcome: "conflict" };
+  | {
+      outcome: "applied" | "skipped";
+      targetId: string;
+      receiptId: string;
+      ownerUncertain?: boolean;
+    }
+  | { outcome: "conflict" };
 
 function prepareOriginal(input: AssetImport) {
   if (!(input.bytes instanceof Uint8Array)) throw new FileInputError("empty");
@@ -50,7 +57,10 @@ function prepareOriginal(input: AssetImport) {
   const bytes = Buffer.from(input.bytes);
   if (createHash("sha256").update(bytes).digest("hex") !== input.sha256)
     throw new FileInputError("malformed");
+  if (input.ownerUncertain !== undefined && typeof input.ownerUncertain !== "boolean")
+    throw new FileInputError("malformed");
   const row = {
+    ownerUncertain: input.ownerUncertain,
     authorId: validateImportUuid(input.authorId, "authorId"),
     createdAt: input.createdAt,
     subjects: input.subjects.map((id) => validateImportUuid(id, "subject")).sort(),

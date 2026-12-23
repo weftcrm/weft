@@ -133,7 +133,8 @@ const SHIPPED = [
   "0123_quote_letters",
   "0124_purpose_erasure",
   "0125_plugin_documents",
-  "0126_web_reminders",
+  "0126_original_owner",
+  "0127_web_reminders",
 ];
 
 const databases: TestDatabase[] = [];
@@ -179,6 +180,58 @@ async function schemaFingerprint(client: pg.ClientBase): Promise<unknown[]> {
 }
 
 describe("migration runner", () => {
+  it("preserves document guards and existing originals when upgrading through 0126", async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const shipped = await loadShippedMigrations();
+    const admin = await database.connect("admin");
+    const definition = async (signature: string): Promise<string> =>
+      (await admin.query("select pg_get_functiondef($1::regprocedure) body", [`weft.${signature}`]))
+        .rows[0].body;
+    const withdrawal = "withdraw_evidence(uuid,boolean)";
+    const inner = "withdraw_before_documents(uuid,boolean)";
+    const rights = "person_request(uuid,text)";
+    await migrate(migrator, shipped, 124);
+    const purpose = await definition(withdrawal);
+    await migrate(migrator, shipped, 125);
+    const wrapper = await definition(withdrawal);
+    const previous = await definition(inner);
+    const exportBody = await definition(rights);
+    await admin.query(`
+      do $$
+      declare tenant uuid:=gen_random_uuid();
+      begin
+        perform set_config('weft.company_id',tenant::text,false);
+        insert into weft.companies(id,name) values(tenant,'Example');
+        insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint)
+          values(tenant,gen_random_uuid(),'operational','application/pdf','existing.pdf','existing',sha256('existing'));
+      end $$`);
+    await migrate(migrator, shipped, 126);
+    // Undo only the two ownership edits and the export predicate. Everything
+    // else, including the complete document wrapper, must match byte for byte.
+    expect(
+      (await admin.query("select owner_uncertain,original from weft.private_assets")).rows,
+    ).toEqual([{ owner_uncertain: false, original: Buffer.from("existing") }]);
+    expect(previous).toBe(
+      purpose.replace("weft.withdraw_evidence(", "weft.withdraw_before_documents("),
+    );
+    expect(await definition(withdrawal)).toBe(wrapper);
+    expect(
+      (await definition(inner))
+        .replace(
+          "case when health and a.owner_uncertain then a.revoked_at else coalesce(a.revoked_at,clock_timestamp()) end",
+          "coalesce(a.revoked_at,clock_timestamp())",
+        )
+        .replace(" and not a.owner_uncertain", ""),
+    ).toBe(previous);
+    expect(
+      (await definition(rights)).replace(
+        "and not weft.original_waits(h.id) and not weft.original_kept(h.id) ",
+        "",
+      ),
+    ).toBe(exportBody);
+  });
+
   it("reconciles active S94 duplicates before enforcing unique enrollment", async () => {
     const database = await emptyDatabase();
     const migrator = await database.connect(MIGRATOR_ROLE);

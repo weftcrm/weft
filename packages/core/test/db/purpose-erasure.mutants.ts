@@ -31,7 +31,97 @@ const PLUGINS_TEST = {
 const m = (fn: string, from: string, to: string, equivalent?: string): Mutant =>
   equivalent ? { fn, from, to, equivalent } : { fn, from, to };
 
+const importOriginal = "weft.import_original(text,uuid,bytea,text,text,text,jsonb,bytea)";
+const queueOriginals = "weft.queue_uncertain_originals()";
+const matchesOriginal = "weft.original_matches(weft.private_assets,weft.purpose_erasures)";
+const receiptCut = "weft.receipt_cut(weft.plugin_company_records,jsonb,uuid[],jsonb,text)";
+
 export const MUTANTS: Readonly<Record<string, Mutant>> = {
+  owner_bound_plugin: m(matchesOriginal, "where st.plugin=e.plugin", "where true"),
+  owner_kept_external: m("weft.asset_visible(uuid)", "or weft.original_kept(p_asset)", ""),
+  owner_kept_export: m("weft.person_request(uuid,text)", "and not weft.original_kept(h.id)", ""),
+  owner_direct_link: m(
+    queueOriginals,
+    "and weft.original_matches(a,new)",
+    "and new.status='queued' and weft.original_matches(a,new)",
+  ),
+  owner_review_scope: m("weft.original_waits(uuid)", "and e.purpose=a.consent_purpose", ""),
+  owner_review_flag: m("weft.original_waits(uuid)", "and a.owner_uncertain", ""),
+  owner_review_reason: m("weft.original_waits(uuid)", "and e.reason is not null", ""),
+  owner_review_note: m("weft.original_waits(uuid)", "and e.note is null", ""),
+  owner_review_match: m("weft.original_waits(uuid)", "and weft.original_matches(a,e)", ""),
+  owner_direct_review: m("weft.original_waits(uuid)", "and e.status='review'", "and false"),
+  owner_direct_pending: m(queueOriginals, "where new.status in ('queued','running')", ""),
+  receipt_kind: m(receiptCut, "entry->>'erase' is distinct from 'record'", "false"),
+  receipt_state_join: m(receiptCut, "and st.id=r.state", ""),
+  receipt_state_resource: m(receiptCut, "st.resource=evidence->>'state'", "true"),
+  receipt_reference: m(
+    receiptCut,
+    "st.value->>(evidence#>>'{fields,proofRef}')=c.record_key",
+    "true",
+  ),
+  receipt_state_purpose: m(
+    receiptCut,
+    "st.value->>(evidence#>>'{fields,purpose}')=p_purpose",
+    "true",
+  ),
+  receipt_body_purpose: m(receiptCut, "ticket.body->>'purpose'=p_purpose", "true"),
+  receipt_session: m(receiptCut, "ticket.body->>'session'=r.id::text", "true"),
+  receipt_person: m(receiptCut, "ticket.body->>'subject'=r.subject::text", "true"),
+  receipt_responder: m(receiptCut, "ticket.body->>'responder'=r.responder::text", "true"),
+  receipt_state_subject: m(receiptCut, "weft.purpose_subjects(st.id)=array[r.subject]", "true"),
+  receipt_proof_subject: m(receiptCut, "r.subject=any(weft.purpose_subjects(c.id))", "true"),
+  owner_boolean: m(importOriginal, "jsonb_typeof(p_row->'ownerUncertain') <> 'boolean'", "false"),
+  owner_consent: m(importOriginal, "or jsonb_typeof(evidence) is distinct from 'object'", ""),
+  owner_adapter: m(importOriginal, "or p_adapter is distinct from 'private_assets'", ""),
+  owner_purpose: m(importOriginal, "or p_row->>'purpose' is distinct from 'consent'", ""),
+  owner_row: m(importOriginal, "coalesce((p_row->>'ownerUncertain')::boolean,false)", "false"),
+  owner_fixed: m(
+    "weft.asset_immutable()",
+    "new.owner_uncertain is distinct from old.owner_uncertain",
+    "false",
+  ),
+  owner_link: m(queueOriginals, "set link_hash=null", "set link_hash=a.link_hash"),
+  owner_subject: m(matchesOriginal, "and s.subject_id=any(weft.purpose_tree(e.subject_id))", ""),
+  owner_plugin: m(matchesOriginal, "a.history_plugin=e.plugin", "true"),
+  owner_use: m(queueOriginals, "and a.consent_purpose=new.purpose", ""),
+  owner_again: m(queueOriginals, "set outcome='pending'", "set outcome='kept'"),
+  owner_pending: m("weft.original_waits(uuid)", "in ('pending','review')", "= 'review'"),
+  owner_review: m("weft.original_waits(uuid)", "in ('pending','review')", "= 'pending'"),
+  owner_external: m("weft.asset_visible(uuid)", "if weft.original_waits(p_asset)", "if false"),
+  owner_internal: m("weft.internal_asset(uuid)", "if weft.original_waits(item)", "if false"),
+  owner_export: m("weft.person_request(uuid,text)", "not weft.original_waits(h.id) and ", ""),
+  owner_keep: m("weft.internal_asset(uuid)", "weft.original_kept(a.id)", "false"),
+  owner_withdraw: m(
+    "weft.withdraw_before_documents(uuid,boolean)",
+    "when health and a.owner_uncertain",
+    "when false",
+  ),
+  owner_bytes: m("weft.withdraw_before_documents(uuid,boolean)", "and not a.owner_uncertain", ""),
+  owner_part: m("weft.purpose_drop_file(uuid,uuid[])", "and not a.owner_uncertain", ""),
+  owner_item: m(
+    "weft.purpose_item_apply(uuid)",
+    "and id=item.record_id and owner_uncertain",
+    "and false",
+  ),
+  receipt_subject: m(receiptCut, "select r.subject", "select r.responder"),
+  receipt_company: m(receiptCut, "r.company_id=c.company_id", "true"),
+  receipt_plugin: m(receiptCut, "st.plugin=c.plugin", "true"),
+  receipt_proof: m(receiptCut, "r.proof=c.id", "true"),
+  receipt_id: m(receiptCut, "r.id::text=c.value->>'receipt'", "true"),
+  receipt_digest: m(receiptCut, "encode(r.digest,'hex')=c.value->>'sha256'", "true"),
+  receipt_format: m(receiptCut, "c.value->>'format'='application/json'", "true"),
+  receipt_owner: m(
+    receiptCut,
+    "and c.value #> path is distinct from to_jsonb(person)",
+    "and false",
+  ),
+  receipt_tree: m(receiptCut, "or not person=any(tree)", ""),
+  reader_decisions: m(
+    "weft.sheet_open_payload(uuid,uuid,weft.plugin_sheets,weft.plugins,boolean)",
+    "coalesce(result->'decisions','{}')-closed",
+    "result->'decisions'",
+  ),
   // A card that promises erasure needs a complete declaration.
   copy_ready: m(
     "weft.consent_copy_issue(jsonb,jsonb,text)",
@@ -679,17 +769,17 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "case when cardinality(x.people)>=1 then x.people",
   ),
   withdraw_sheets_call: m(
-    "weft.withdraw_evidence(uuid,boolean)",
+    "weft.withdraw_before_documents(uuid,boolean)",
     "  perform weft.purpose_withdraw_sheets(item);",
     "",
   ),
   withdraw_asset_link: m(
-    "weft.withdraw_evidence(uuid,boolean)",
+    "weft.withdraw_before_documents(uuid,boolean)",
     "      and not (cardinality(persons)>0",
     "      and not (false",
   ),
   withdraw_asset_bytes: m(
-    "weft.withdraw_evidence(uuid,boolean)",
+    "weft.withdraw_before_documents(uuid,boolean)",
     "        and s.record_id=a.id and s.subject_id=any(persons))\n    returning a.id)",
     "        and true)\n    returning a.id)",
   ),

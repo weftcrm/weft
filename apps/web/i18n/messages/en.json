@@ -809,6 +809,7 @@
   "rights.purposeItemReason.shared": "Parts of this item may belong to another person. They are hidden until you decide.",
   "rights.purposeItemReason.undeclared": "The plugin does not declare this type for the purpose. Its content is hidden until you decide.",
   "rights.purposeItemReason.value": "A value has an unexpected shape. Its content is hidden until you decide.",
+  "rights.purposeItemReason.owner_unknown": "The owner of this original is uncertain. Decide whether to keep or erase it.",
   "rights.purposeItemReason.signers": "Another person signed this original. Its link is closed until you decide.",
   "rights.purposeItemReason.failed": "This item could not be erased. Its content is hidden until you decide.",
   "rights.purposeItemReason.withdrawal": "Kept as the record of the withdrawal.",
