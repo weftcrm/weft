@@ -1060,7 +1060,11 @@ export {
   type PurposeDecision,
   type PurposeErasureItem,
   type PurposeErasureOutcome,
+  type PurposeErasureReason,
+  type PurposeItemReason,
   personRights,
+  purposeErasureReasons,
+  purposeItemReasons,
   rightsRegistry,
 } from "./rights.ts";
 export { bindSalesProvider, resolveSalesProvider, salesOptions } from "./sales-bindings.ts";

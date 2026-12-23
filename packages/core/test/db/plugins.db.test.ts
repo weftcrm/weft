@@ -8411,11 +8411,12 @@ it("records one consent answer and rejects stale links and declarations as evide
     "consent_history",
     "consent_options",
     "contact_private_assets",
-    // 0121: flow sources and printed sheets apply the 0119 history rule.
-    "flow_source",
+    // 0121: flow sources and printed sheets apply the 0119 history rule. 0122
+    // wraps both to also close a value whose owner nobody can tell.
+    "flow_source_before_purpose",
     "import_original",
     "internal_asset",
-    "sheet_open_payload",
+    "sheet_open_payload_before_purpose",
     "trace_original",
   ]);
   expect(await liveConsent(business, display, delegated, "suggestions")).toBeNull();
@@ -12188,8 +12189,10 @@ async function reviewHarness(
     expect(await answerConsent(business, tenant, issued.token, { choice })).toHaveProperty(
       "confirmation",
     );
-    // A No queues the purpose erasure; the person is asked again once the worker is done.
-    if (choice === "no") while ((await sweepPurposeErasures(jobs, tenant)) > 0);
+  };
+  // Runs the purpose erasure worker until nothing is left to do.
+  const drain = async () => {
+    while ((await sweepPurposeErasures(jobs, tenant)) > 0);
   };
   const payload = async (sheet: string) =>
     (await admin.query("select payload from weft.plugin_sheets where id=$1", [sheet])).rows[0]
@@ -12293,6 +12296,7 @@ async function reviewHarness(
     call,
     open,
     consent,
+    drain,
     payload,
     survey,
     quote,
@@ -13091,6 +13095,9 @@ it("lists only reachable people, owner records for owners, and removes one perso
     };
     const before = await confirmPair("Bob before");
     await consent("no", relative, true);
+    // The No queues the erasure of this person, plugin and purpose: a new Yes
+    // for the same purpose waits until the worker has erased the old data.
+    await h.drain();
     expect((await h.payload(before)).values).not.toHaveProperty("note");
     expect((await h.payload(before)).values).toMatchObject({
       subject_note: "Alice health",

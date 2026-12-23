@@ -100,11 +100,31 @@ export async function personRights(
   });
 }
 
+// Every reason the database can return, in the order of its check
+// constraints. The web texts and the constraints are tested against these lists.
+export const purposeErasureReasons = [
+  "merge_close",
+  "declaration_missing",
+  "declaration_incomplete",
+  "withdrawer_unknown",
+] as const;
+export const purposeItemReasons = [
+  "shared",
+  "undeclared",
+  "value",
+  "signers",
+  "failed",
+  "withdrawal",
+  "residue",
+] as const;
+export type PurposeErasureReason = (typeof purposeErasureReasons)[number];
+export type PurposeItemReason = (typeof purposeItemReasons)[number];
+
 export interface PurposeErasureItem {
   id: string;
   kind: "record" | "company" | "sheet" | "original" | "message" | "event" | "automation";
   outcome: "review" | "kept";
-  reason: "shared" | "undeclared" | "value" | "signers" | "failed" | "withdrawal" | null;
+  reason: PurposeItemReason | null;
   note: string | null;
 }
 
@@ -115,12 +135,15 @@ export interface PurposeErasureOutcome {
   plugin_name: string;
   purpose: string;
   status: "progress" | "done" | "review";
-  reason: "merge_close" | "declaration_missing" | "declaration_incomplete" | null;
+  reason: PurposeErasureReason | null;
   source: "withdrawal" | "declared_no" | "merge_close" | "owner";
   note: string | null;
   files_reminder: boolean;
   other_plugins: string[];
   items: PurposeErasureItem[];
+  // The withdrawal of a state of several people whose withdrawer nobody knows:
+  // the same value on each person's erasure, so the owner chooses among them.
+  withdrawal: string | null;
 }
 
 // The owner's outcome of each erasure of one purpose. Items list only what is

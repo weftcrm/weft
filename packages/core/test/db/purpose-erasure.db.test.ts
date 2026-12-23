@@ -2,8 +2,10 @@
 // Erasure of one purpose: each stored item of one person ends erased, kept
 // with the owner's written reason, or in review. Synthetic data only.
 import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import type pg from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { asViewer } from "../../src/contacts.ts";
 import type { OpenedImportSession, PluginContextTarget } from "../../src/index.ts";
 import {
   answerConsent,
@@ -44,7 +46,7 @@ import {
   replayRights,
   replicateRights,
 } from "../../src/restore.ts";
-import { coreStores } from "../../src/rights.ts";
+import { coreStores, purposeErasureReasons, purposeItemReasons } from "../../src/rights.ts";
 import type { WebActor } from "../../src/testing.ts";
 import {
   createTestDatabase,
@@ -287,7 +289,7 @@ async function sheet(
   plugin: string,
   subject: string,
   values: Record<string, unknown>,
-  options: { purpose?: string; subjects?: string[] } = {},
+  options: { purpose?: string; subjects?: string[]; target?: Record<string, unknown> } = {},
 ) {
   const payload = {
     template: {
@@ -317,6 +319,7 @@ async function sheet(
         JSON.stringify({
           sheet: randomUUID(),
           ...(options.purpose ? { purpose: options.purpose } : {}),
+          ...options.target,
         }),
         owner.id,
         JSON.stringify(payload),
@@ -1302,6 +1305,11 @@ it("asks the owner after a merge closes a declaration and erases only on the own
   const review = await erasure(subject, plugin);
   expect(review).toMatchObject({ status: "review", reason: "merge_close" });
   expect(await value(body)).toEqual({ weight: 75 });
+  // A review stops nothing outside its items: the person can be merged and
+  // separated again.
+  const extra = await person("Closed merge partner");
+  await mergeContacts(business, company, owner, subject, extra);
+  await unmergeContacts(business, company, owner, subject, extra);
   if (!review) throw Error("missing review");
   expect(await decidePurposeErasure(business, other, otherOwner, review.id, "erase", null)).toBe(
     false,
@@ -3060,4 +3068,961 @@ it("erases only the person's values in a sheet of several people, in copied valu
   expect((await sheetValues(pair))?.values).toEqual({ model: "Duo" });
   expect((await sheetValues(copied))?.values).toEqual({});
   expect((await sheetValues(marketing))?.values).toEqual({ leftWeight: "left-marker-3" });
+});
+
+// The same declaration with sheet parts that name no owner: only the owner
+// rows of a sheet can tell its people apart.
+const OWNERLESS: ErasureRecord[] = COMPLETE.map((record) =>
+  record.resource === SHEET
+    ? { ...record, parts: [{ path: "leftWeight" }, { path: "rightWeight" }] }
+    : record,
+);
+
+type OwnerRow = {
+  who: string;
+  purpose: string;
+  fields: string[];
+  evidence?: string | null;
+  removed?: boolean;
+};
+
+// A sheet as the flows of 0121 store it: owners in its payload and one owner
+// row for each person and purpose. With `owners: false`, a sheet saved before.
+async function ownedSheet(
+  plugin: string,
+  subject: string,
+  values: Record<string, unknown>,
+  rows: OwnerRow[],
+  options: {
+    subjects?: string[];
+    purpose?: string | null;
+    target?: Record<string, unknown>;
+    owners?: boolean;
+  } = {},
+) {
+  const id = await sheet(plugin, subject, values, {
+    ...(options.purpose === null ? {} : { purpose: options.purpose ?? "archive" }),
+    subjects: options.subjects ?? [],
+    ...(options.target ? { target: options.target } : {}),
+  });
+  if (options.owners !== false)
+    await admin.query(
+      "update weft.plugin_sheets set payload=payload||jsonb_build_object('owners',$2::jsonb) where id=$1",
+      [
+        id,
+        JSON.stringify(
+          Object.fromEntries(
+            rows.flatMap((row) =>
+              row.fields.map((field) => [field, { subject: row.who, purpose: row.purpose }]),
+            ),
+          ),
+        ),
+      ],
+    );
+  for (const row of rows)
+    await admin.query(
+      `insert into weft.plugin_sheet_owners(company_id,sheet,subject_id,purpose,fields,evidence_id,removed_at)
+       values ($1,$2,$3,$4,$5,$6,case when $7 then clock_timestamp() end)`,
+      [company, id, row.who, row.purpose, row.fields, row.evidence ?? null, row.removed ?? false],
+    );
+  return id;
+}
+
+async function stateOf(proof: Awaited<ReturnType<typeof evidence>>) {
+  return (
+    await admin.query<{ id: string }>(
+      `select r.id from weft.plugin_company_records r join weft.plugins p on p.id=r.plugin
+       where p.plugin_id=$1 and r.resource=$2 and r.record_key=$3`,
+      [proof.context.pluginId, STATE, `decision-${proof.key}`],
+    )
+  ).rows[0]!.id;
+}
+
+async function ownerRows(sheetId: string) {
+  return (
+    await admin.query<{
+      subject_id: string;
+      purpose: string;
+      removed: boolean;
+      evidence_id: string | null;
+    }>(
+      `select subject_id, purpose, removed_at is not null as removed, evidence_id
+       from weft.plugin_sheet_owners where sheet=$1 order by subject_id, purpose`,
+      [sheetId],
+    )
+  ).rows;
+}
+
+async function heldValues(record: string) {
+  return (
+    await admin.query<{ value: { value: unknown } }>(
+      "select value from weft.purpose_holds where record_id=$1 order by position",
+      [record],
+    )
+  ).rows.map((row) => row.value.value);
+}
+
+async function payloadOwners(sheetId: string) {
+  return (
+    await admin.query<{ owners: Record<string, unknown> | null }>(
+      "select payload->'owners' as owners from weft.plugin_sheets where id=$1",
+      [sheetId],
+    )
+  ).rows[0]?.owners;
+}
+
+async function sheetItems(subject: string) {
+  return (
+    await admin.query<{ record_id: string; outcome: string; reason: string | null }>(
+      `select i.record_id, i.outcome, i.reason from weft.purpose_erasure_items i
+       join weft.purpose_erasures e on e.id=i.erasure_id
+       where e.subject_id=$1 and i.kind='sheet' order by i.record_id`,
+      [subject],
+    )
+  ).rows;
+}
+
+async function withdrawUnnamed(state: string) {
+  await admin.query(
+    `update weft.plugin_company_records set value=value||'{"withdrawn":true}'::jsonb,version=version+1
+     where id=$1`,
+    [state],
+  );
+}
+
+it("erases at once only the withdrawer's sheet values bound to the proof, and nothing when nobody knows who withdrew", {
+  timeout: 120000,
+}, async () => {
+  const { card, plugin } = await install(archiveCard("com.example.atonce", { records: OWNERLESS }));
+  const first = await person("At once sample");
+  const second = await person("At once partner");
+  const proof = await evidence(card.id, first, "atonce");
+  const state = await legacyState(proof, [second]);
+  const own = await ownedSheet(
+    plugin,
+    first,
+    { leftWeight: "first-1", rightWeight: "second-1" },
+    [
+      { who: first, purpose: "archive", fields: ["leftWeight"], evidence: state },
+      { who: second, purpose: "archive", fields: ["rightWeight"], evidence: state },
+    ],
+    { subjects: [second] },
+  );
+  // The sheet's own proof is the withdrawer's.
+  await admin.query("update weft.plugin_sheets set evidence_id=$2 where id=$1", [own, state]);
+  // Files bound to the proof: the withdrawer's goes, the partner's keeps its
+  // link and bytes, a file of both loses its link.
+  const asset = async (people: string[]) => {
+    const id = randomUUID();
+    await admin.query(
+      `insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,
+         fingerprint,link_hash,expires_at,bindings)
+       values ($1,$2,'operational','application/pdf','proof.pdf',$3,sha256($3),sha256($3),
+         clock_timestamp()+interval '1 day',jsonb_build_object('proof',jsonb_build_object('state',$4::text)))`,
+      [company, id, Buffer.from(id), state],
+    );
+    await link(id, people, "asset");
+    return id;
+  };
+  const mineFile = await asset([first]);
+  const theirsFile = await asset([second]);
+  const bothFile = await asset([first, second]);
+  // One value claimed by both people, both bound to the same proof.
+  const both = await ownedSheet(
+    plugin,
+    first,
+    { leftWeight: "both-2", rightWeight: "second-2" },
+    [
+      { who: first, purpose: "archive", fields: ["leftWeight"], evidence: state },
+      { who: second, purpose: "archive", fields: ["leftWeight", "rightWeight"], evidence: state },
+    ],
+    { subjects: [second] },
+  );
+  await withdraw(proof);
+  // The plugin context names the withdrawer for this write only.
+  expect((await admin.query("select from weft.purpose_writers")).rowCount).toBe(0);
+  const files = (
+    await admin.query<{ id: string; linked: boolean }>(
+      "select id, link_hash is not null linked from weft.private_assets where id=any($1::uuid[]) order by id",
+      [[mineFile, theirsFile, bothFile]],
+    )
+  ).rows;
+  expect(files).toEqual(
+    [
+      { id: theirsFile, linked: true },
+      { id: bothFile, linked: false },
+    ].sort((a, b) => a.id.localeCompare(b.id)),
+  );
+  expect(
+    (await admin.query("select evidence_id from weft.plugin_sheets where id=$1", [own])).rows,
+  ).toEqual([{ evidence_id: null }]);
+  // Before the worker runs: only the first person's own value is gone.
+  expect(await sheetValues(own)).toEqual({
+    values: { rightWeight: "second-1" },
+    removed: ["leftWeight"],
+  });
+  expect(await payloadOwners(own)).toEqual({
+    rightWeight: { subject: second, purpose: "archive" },
+  });
+  expect((await sheetValues(both))?.values).toEqual({
+    leftWeight: "both-2",
+    rightWeight: "second-2",
+  });
+  expect(await ownerRows(own)).toEqual(
+    expect.arrayContaining([
+      { subject_id: first, purpose: "archive", removed: true, evidence_id: null },
+      { subject_id: second, purpose: "archive", removed: false, evidence_id: state },
+    ]),
+  );
+  await drain();
+  // The value of both waits for the owner; the second person's stay.
+  expect((await sheetValues(both))?.values).toEqual({ rightWeight: "second-2" });
+  expect(await heldValues(both)).toEqual(["both-2"]);
+  expect((await sheetValues(own))?.values).toEqual({ rightWeight: "second-1" });
+  expect(await erasure(first, plugin)).toMatchObject({ status: "review" });
+  expect(await sheetItems(first)).toEqual(
+    expect.arrayContaining([{ record_id: both, outcome: "review", reason: "shared" }]),
+  );
+  expect(await erasure(second, plugin)).toBeUndefined();
+
+  // Nobody named: nothing is erased, at once or later, until the owner decides.
+  const third = await person("At once unnamed");
+  const fourth = await person("At once unnamed partner");
+  const unnamed = await evidence(card.id, third, "atonce-unnamed");
+  const shared = await legacyState(unnamed, [fourth]);
+  const before = await status(fourth, plugin);
+  const pair = await ownedSheet(
+    plugin,
+    third,
+    { leftWeight: "third-3", rightWeight: "fourth-3" },
+    [
+      { who: third, purpose: "archive", fields: ["leftWeight"], evidence: shared },
+      { who: fourth, purpose: "archive", fields: ["rightWeight"], evidence: shared },
+    ],
+    { subjects: [fourth] },
+  );
+  await withdrawUnnamed(shared);
+  expect((await sheetValues(pair))?.values).toEqual({
+    leftWeight: "third-3",
+    rightWeight: "fourth-3",
+  });
+  await drain();
+  expect((await sheetValues(pair))?.values).toEqual({
+    leftWeight: "third-3",
+    rightWeight: "fourth-3",
+  });
+  for (const subject of [third, fourth])
+    expect(await erasure(subject, plugin)).toMatchObject({
+      status: "review",
+      reason: "withdrawer_unknown",
+    });
+  const ask = (subject: string) =>
+    issueConsent(business, company, owner, {
+      plugin,
+      subject,
+      purpose: "archive",
+      channel: "link",
+      role: "self",
+      review: true,
+    });
+  // While nobody knows who withdrew, a new question for that purpose waits.
+  expect(await ask(third)).toBeNull();
+  expect(
+    await decidePurposeErasure(
+      business,
+      company,
+      owner,
+      (await erasure(third, plugin))!.id,
+      "erase",
+      null,
+    ),
+  ).toBe(true);
+  // The partner's consent is the partner's again as soon as the owner names who withdrew.
+  expect(await status(fourth, plugin)).toBe(before);
+  await drain();
+  expect((await sheetValues(pair))?.values).toEqual({ rightWeight: "fourth-3" });
+  // The person erased may be asked again; the partner still waits for the owner.
+  expect(await ask(third)).toHaveProperty("token");
+  expect(await ask(fourth)).toBeNull();
+  expect(await ownerRows(pair)).toEqual(
+    expect.arrayContaining([
+      { subject_id: third, purpose: "archive", removed: true, evidence_id: null },
+      { subject_id: fourth, purpose: "archive", removed: false, evidence_id: shared },
+    ]),
+  );
+});
+
+it("holds the sheet values its owner rows cannot tell apart, whatever the declaration's owner says", {
+  timeout: 120000,
+}, async () => {
+  // The declaration names an owner field for each sheet part.
+  const { card, plugin } = await install(archiveCard("com.example.rowsdecide"));
+  const first = await person("Rows decide sample");
+  const second = await person("Rows decide partner");
+  // Claimed by both people, while the owner field names the first; the
+  // first person's other value goes.
+  const twice = await ownedSheet(
+    plugin,
+    first,
+    { leftWeight: "twice-1", rightWeight: "own-1", leftPerson: first, model: "X" },
+    [
+      { who: first, purpose: "archive", fields: ["leftWeight", "rightWeight"] },
+      { who: second, purpose: "archive", fields: ["leftWeight"] },
+    ],
+  );
+  // The second person left this value: only the open row counts.
+  const taken = await ownedSheet(plugin, first, { leftWeight: "taken-5" }, [
+    { who: second, purpose: "archive", fields: ["leftWeight"], removed: true },
+    { who: first, purpose: "archive", fields: ["leftWeight"] },
+  ]);
+  // No row for one value, while the owner field names the first.
+  const missing = await ownedSheet(
+    plugin,
+    first,
+    { leftWeight: "own-2", rightWeight: "missing-2", rightPerson: first },
+    [{ who: first, purpose: "archive", fields: ["leftWeight"] }],
+  );
+  // A value copied into another person's sheet without its owner field: the
+  // row alone says whose it is.
+  const copied = await ownedSheet(plugin, second, { leftWeight: "copied-3" }, [
+    { who: first, purpose: "archive", fields: ["leftWeight"], evidence: randomUUID() },
+  ]);
+  // A sheet of another purpose that the erasure does not read: a value without
+  // a row there still cannot be read.
+  const elsewhere = await ownedSheet(
+    plugin,
+    first,
+    { leftWeight: "marketing-4", rightWeight: "unowned-4" },
+    [{ who: first, purpose: "marketing", fields: ["leftWeight"] }],
+    { purpose: "marketing", target: { slot: "contact.detail.tab" } },
+  );
+  await withdraw(await evidence(card.id, first, "rowsdecide"));
+  await drain();
+  expect((await sheetValues(twice))?.values).toEqual({ leftPerson: first, model: "X" });
+  expect(await heldValues(twice)).toEqual(["twice-1"]);
+  expect((await sheetValues(missing))?.values).toEqual({ rightPerson: first });
+  expect(await heldValues(missing)).toEqual(["missing-2"]);
+  expect(await sheetValues(copied)).toEqual({ values: {}, removed: ["leftWeight"] });
+  expect((await sheetValues(taken))?.values).toEqual({});
+  expect(await ownerRows(copied)).toEqual([
+    { subject_id: first, purpose: "archive", removed: true, evidence_id: null },
+  ]);
+  // Keys of erased values leave the payload; a held value keeps its key.
+  expect(await payloadOwners(copied)).toEqual({});
+  expect(await payloadOwners(missing)).toEqual({});
+  expect(await payloadOwners(twice)).toEqual({
+    leftWeight: { subject: second, purpose: "archive" },
+  });
+  expect(await sheetItems(first)).toEqual(
+    expect.arrayContaining([
+      { record_id: twice, outcome: "review", reason: "shared" },
+      { record_id: missing, outcome: "review", reason: "shared" },
+      { record_id: copied, outcome: "erased", reason: null },
+      { record_id: taken, outcome: "erased", reason: null },
+    ]),
+  );
+  // Never done while a value waits.
+  expect(await erasure(first, plugin)).toMatchObject({ status: "review" });
+  expect((await sheetValues(elsewhere))?.values).toEqual({
+    leftWeight: "marketing-4",
+    rightWeight: "unowned-4",
+  });
+  const archived = await asViewer(
+    business,
+    company,
+    owner,
+    async (client) =>
+      (await client.query("select weft.sheet_archive($1,$2) sheet", [first, elsewhere])).rows[0]
+        ?.sheet,
+  );
+  expect(archived.saved.values).toEqual({ leftWeight: "marketing-4" });
+  expect(archived.saved.closed).toContain("rightWeight");
+  expect(archived.saved.output).toEqual({ summary: [], rows: [] });
+});
+
+it("never lets another flow read a sheet value its owner rows cannot tell apart", {
+  timeout: 60000,
+}, async () => {
+  const { plugin } = await install(archiveCard("com.example.flowsource"));
+  const first = await person("Flow source sample");
+  const source = await ownedSheet(
+    plugin,
+    first,
+    { leftWeight: "source-1", rightWeight: "unowned-1" },
+    [{ who: first, purpose: "archive", fields: ["leftWeight"] }],
+    { target: { slot: "contact.detail.tab", manual: true } },
+  );
+  const read = (
+    await admin.query<{ r: { values: Record<string, unknown>; owners: Record<string, unknown> } }>(
+      `select weft.flow_source(null, jsonb_populate_record(p, jsonb_build_object('manifest',
+         jsonb_set(p.manifest, '{ui}', $3::jsonb))), $2, $4::jsonb, $5) r
+       from weft.plugins p where p.id=$1`,
+      [
+        plugin,
+        first,
+        JSON.stringify([{ slot: "contact.detail.tab", content: { flow: { resource: SHEET } } }]),
+        JSON.stringify({
+          fields: ["leftWeight", "rightWeight"],
+          from: { slot: "contact.detail.tab" },
+        }),
+        source,
+      ],
+    )
+  ).rows[0]!.r;
+  expect(read.values).toEqual({ leftWeight: "source-1" });
+  expect(Object.keys(read.owners)).toEqual(["leftWeight"]);
+});
+
+it("collects a sheet of another purpose or person through an owner row of the erased purpose", {
+  timeout: 120000,
+}, async () => {
+  const { card, plugin } = await install(
+    archiveCard("com.example.crosscollect", { records: OWNERLESS }),
+  );
+  const first = await person("Cross sample");
+  const second = await person("Cross partner");
+  const cross = await ownedSheet(
+    plugin,
+    second,
+    { leftWeight: "first-1", rightWeight: "second-1" },
+    [
+      { who: first, purpose: "archive", fields: ["leftWeight"] },
+      { who: second, purpose: "archive", fields: ["rightWeight"] },
+    ],
+    { purpose: "marketing" },
+  );
+  // The first person's value of another purpose in a sheet of this purpose.
+  const away = await ownedSheet(plugin, second, { leftWeight: "away-2" }, [
+    { who: first, purpose: "marketing", fields: ["leftWeight"] },
+  ]);
+  // Queued automation of the person: of a declared type, and of a type the
+  // declaration does not name.
+  const rule = async (resource: string) =>
+    (
+      await admin.query<{ id: string }>(
+        `insert into weft.automation_rules(company_id,name,created_by,author,contact_id,installation,
+           plugin_revision,action_ref,resource,label,value,trigger_ref,next_due)
+         values ($1,'Sample rule',$2,$2,$3,$4,gen_random_uuid(),'sample.action',$5,'Sample','{}'::jsonb,
+           'every5m',clock_timestamp()+interval '1 day') returning id`,
+        [company, owner.id, first, plugin, resource],
+      )
+    ).rows[0]!.id;
+  const declared = await rule(BODY);
+  const undeclared = await rule("archive.other");
+  await withdraw(await evidence(card.id, first, "crosscollect"));
+  await drain();
+  expect((await sheetValues(cross))?.values).toEqual({ rightWeight: "second-1" });
+  expect((await sheetValues(away))?.values).toEqual({ leftWeight: "away-2" });
+  expect(
+    (await admin.query("select from weft.automation_rules where id=$1", [declared])).rowCount,
+  ).toBe(0);
+  expect(
+    (await admin.query("select paused from weft.automation_rules where id=$1", [undeclared])).rows,
+  ).toEqual([{ paused: true }]);
+  expect(await items(first, plugin)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ kind: "automation", outcome: "review", reason: "undeclared" }),
+    ]),
+  );
+  // Kept by the owner: the automation runs again.
+  const kept = (await items(first, plugin)).find(
+    (item) => item.kind === "automation" && item.outcome === "review",
+  )!;
+  expect(await decidePurposeItem(business, company, owner, kept.id, "keep", "Still needed")).toBe(
+    true,
+  );
+  expect(
+    (await admin.query("select paused from weft.automation_rules where id=$1", [undeclared])).rows,
+  ).toEqual([{ paused: false }]);
+});
+
+it("checks its own result and never says done while an owner row of the person is left", {
+  timeout: 60000,
+}, async () => {
+  const { card, plugin } = await install(
+    archiveCard("com.example.residue", { records: OWNERLESS }),
+  );
+  const first = await person("Residue sample");
+  // An owner row names a value that the sheet does not mark as protected.
+  const odd = await ownedSheet(plugin, first, { model: "Solo" }, [
+    { who: first, purpose: "archive", fields: ["model"] },
+  ]);
+  await withdraw(await evidence(card.id, first, "residue"));
+  await drain();
+  expect(await erasure(first, plugin)).toMatchObject({ status: "review" });
+  const left = (await items(first, plugin)).find((item) => item.reason === "residue");
+  expect(left).toMatchObject({ kind: "sheet", outcome: "review" });
+  expect(await sheetItems(first)).toEqual([
+    { record_id: odd, outcome: "review", reason: "residue" },
+  ]);
+  expect(
+    await decidePurposeItem(business, company, owner, left!.id, "keep", "Not health data"),
+  ).toBe(true);
+  expect(await erasure(first, plugin)).toMatchObject({ status: "done" });
+});
+
+it("lets other plugins, other purposes, the archive and the manual mode go on before the worker runs", {
+  timeout: 120000,
+}, async () => {
+  const { card, plugin } = await install(archiveCard("com.example.window"));
+  const { plugin: elsewhere } = await install(archiveCard("com.example.window.other"));
+  const first = await person("Window sample");
+  await sheet(
+    plugin,
+    first,
+    { leftWeight: 1, leftPerson: first },
+    {
+      purpose: "archive",
+      target: { slot: "contact.detail.tab" },
+    },
+  );
+  await withdraw(await evidence(card.id, first, "window"));
+  expect(await erasure(first, plugin)).toMatchObject({ status: "queued" });
+  const question = (installation: string, review: boolean) =>
+    issueConsent(business, company, owner, {
+      plugin: installation,
+      subject: first,
+      purpose: "archive",
+      channel: "link",
+      role: "self",
+      review,
+    });
+  // The same person, plugin and purpose wait for the worker.
+  expect(await question(plugin, true)).toBeNull();
+  await expect(
+    sheet(plugin, first, { leftWeight: 2 }, { purpose: "archive" }),
+  ).rejects.toMatchObject({ code: "42501" });
+  // A sheet of another purpose that holds a value of this purpose stops too.
+  const copied = await ownedSheet(
+    plugin,
+    first,
+    { leftWeight: 5 },
+    [{ who: first, purpose: "archive", fields: ["leftWeight"] }],
+    { purpose: "marketing" },
+  );
+  await expect(
+    admin.query("update weft.plugin_sheets set fingerprint='changed' where id=$1", [copied]),
+  ).rejects.toMatchObject({ code: "42501" });
+  // Another plugin, another purpose and the manual mode go on.
+  expect(await question(elsewhere, false)).toHaveProperty("token");
+  await sheet(plugin, first, { leftWeight: 3 }, { purpose: "marketing" });
+  await sheet(
+    plugin,
+    first,
+    { leftWeight: 4, leftPerson: first },
+    {
+      purpose: "archive",
+      target: { manual: true },
+    },
+  );
+  // The archive still lists the person's sheets.
+  const archive = await asViewer(
+    business,
+    company,
+    owner,
+    async (client) =>
+      (await client.query("select weft.sheet_archive($1,null) items", [first])).rows[0]?.items,
+  );
+  expect(archive.length).toBeGreaterThan(0);
+  await drain();
+  expect(await erasure(first, plugin)).toMatchObject({ status: "done" });
+  expect(await question(plugin, true)).toHaveProperty("token");
+});
+
+it("has a text in both languages for every reason the database can return", async () => {
+  const reasons = async (table: string) =>
+    (
+      await admin.query<{ definition: string }>(
+        `select pg_get_constraintdef(c.oid) as definition from pg_constraint c
+         join pg_class t on t.oid=c.conrelid join pg_namespace n on n.oid=t.relnamespace
+         where n.nspname='weft' and t.relname=$1 and c.contype='c'
+           and pg_get_constraintdef(c.oid) like '%reason%'`,
+        [table],
+      )
+    ).rows.flatMap((row) => [...row.definition.matchAll(/'([a-z_]+)'::text/g)].map((m) => m[1]));
+  expect(await reasons("purpose_erasures")).toEqual([...purposeErasureReasons]);
+  expect(await reasons("purpose_erasure_items")).toEqual([...purposeItemReasons]);
+  for (const language of ["it", "en"]) {
+    const messages = JSON.parse(
+      readFileSync(
+        new URL(`../../../../apps/web/i18n/messages/${language}.json`, import.meta.url),
+        "utf8",
+      ),
+    ) as Record<string, string>;
+    for (const reason of purposeErasureReasons)
+      expect(messages[`rights.purposeReason.${reason}`], `${language} ${reason}`).toBeTruthy();
+    for (const reason of purposeItemReasons)
+      expect(messages[`rights.purposeItemReason.${reason}`], `${language} ${reason}`).toBeTruthy();
+  }
+});
+
+it("refuses a card that stops erasing a part as a stored file, and spends the owner's acceptance", {
+  timeout: 60000,
+}, async () => {
+  const { plugin } = await install(archiveCard("com.example.weakerfile"));
+  const lessFile = COMPLETE.map((record) =>
+    record.resource === BODY
+      ? {
+          ...record,
+          parts: record.parts!.map((part) => (part.path === "scan" ? { path: "scan" } : part)),
+        }
+      : record,
+  );
+  const sql =
+    "update weft.plugins set manifest=jsonb_set(manifest,'{data,purposeErasure,records}',$2::jsonb) where id=$1";
+  await expect(admin.query(sql, [plugin, JSON.stringify(lessFile)])).rejects.toMatchObject({
+    code: "WPE01",
+  });
+  await weaken(sql, [plugin, JSON.stringify(lessFile)]);
+  // The acceptance is gone once used.
+  expect((await admin.query("select from weft.purpose_weaker_accepts")).rowCount).toBe(0);
+  // An acceptance left unused by an earlier transaction goes with the next one.
+  await admin.query(
+    `insert into weft.purpose_weaker_accepts(company_id,plugin_id,xact)
+     values ($1,'com.example.weakerfile',pg_current_xact_id())`,
+    [company],
+  );
+  expect(
+    await asViewer(
+      business,
+      company,
+      owner,
+      async (client) =>
+        (await client.query("select weft.accept_weaker_erasure('com.example.weakerfile') ok"))
+          .rows[0]?.ok,
+    ),
+  ).toBe(true);
+  expect((await admin.query("select from weft.purpose_weaker_accepts")).rowCount).toBe(1);
+  await admin.query("delete from weft.purpose_weaker_accepts where company_id=$1", [company]);
+});
+
+it("erases an orphan company record of the plugin that names the person", {
+  timeout: 60000,
+}, async () => {
+  const { card, plugin } = await install(archiveCard("com.example.orphanstate"));
+  const first = await person("Orphan company sample");
+  const orphan = (
+    await admin.query<{ id: string }>(
+      `insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value)
+       values ($1,$2,$3,'decision-lost','Sample',$4::jsonb) returning id`,
+      [
+        company,
+        plugin,
+        STATE,
+        JSON.stringify({
+          use: "archive",
+          ref: "document-lost",
+          withdrawn: false,
+          when: null,
+          note: `About ${first}`,
+        }),
+      ],
+    )
+  ).rows[0]!.id;
+  await withdraw(await evidence(card.id, first, "orphan"));
+  await drain();
+  expect(
+    (await admin.query("select value from weft.plugin_company_records where id=$1", [orphan]))
+      .rows[0]?.value,
+  ).not.toHaveProperty("note");
+});
+
+it("replays the withdrawal of a state of two people on a sheet of both for real", {
+  timeout: 180000,
+}, async () => {
+  const { card, plugin } = await install(
+    archiveCard("com.example.order.sheet", { records: OWNERLESS }),
+  );
+  const first = await person("Replay sheet sample");
+  const second = await person("Replay sheet partner");
+  const proof = await evidence(card.id, first, "replay-sheet");
+  const state = await legacyState(proof, [second]);
+  const both = await ownedSheet(
+    plugin,
+    first,
+    { leftWeight: "first-1", rightWeight: "second-1" },
+    [
+      { who: first, purpose: "archive", fields: ["leftWeight"], evidence: state },
+      { who: second, purpose: "archive", fields: ["rightWeight"], evidence: state },
+    ],
+    { subjects: [second] },
+  );
+  await admin.query("update weft.plugin_sheets set evidence_id=$2 where id=$1", [both, state]);
+  const saved = (
+    await admin.query<{ payload: unknown; evidence_id: string | null }>(
+      "select payload, evidence_id from weft.plugin_sheets where id=$1",
+      [both],
+    )
+  ).rows[0]!;
+  const restore = await oldCopy(plugin);
+  await withdraw(proof);
+  await drain();
+  expect((await sheetValues(both))?.values).toEqual({ rightWeight: "second-1" });
+  const replay = await rightsReplica();
+  // The older copy: the state, its people and the sheet as before the withdrawal.
+  await restore();
+  await admin.query("update weft.plugin_sheets set payload=$2::jsonb, evidence_id=$3 where id=$1", [
+    both,
+    JSON.stringify(saved.payload),
+    saved.evidence_id,
+  ]);
+  await admin.query(
+    "update weft.plugin_sheet_owners set removed_at=null, evidence_id=$2 where sheet=$1",
+    [both, state],
+  );
+  // The copy is older than the withdrawal: nobody was recorded as withdrawer yet.
+  await admin.query("delete from weft.consent_withdrawers where state_id=$1", [state]);
+  expect((await sheetValues(both))?.values).toEqual({
+    leftWeight: "first-1",
+    rightWeight: "second-1",
+  });
+  await replay();
+  await drain();
+  expect((await sheetValues(both))?.values).toEqual({ rightWeight: "second-1" });
+  // Operation 8 erased at once what was the withdrawer's, as the withdrawal did.
+  expect(
+    (await admin.query("select evidence_id from weft.plugin_sheets where id=$1", [both])).rows,
+  ).toEqual([{ evidence_id: null }]);
+  expect(await ownerRows(both)).toEqual(
+    expect.arrayContaining([
+      { subject_id: first, purpose: "archive", removed: true, evidence_id: null },
+      { subject_id: second, purpose: "archive", removed: false, evidence_id: state },
+    ]),
+  );
+  expect(await erasure(first, plugin)).toMatchObject({ status: "done" });
+  expect(await erasure(second, plugin)).toBeUndefined();
+});
+
+// A small generator with a fixed seed, so that a failure repeats.
+function generator(seed: number) {
+  let t = seed >>> 0;
+  const next = () => {
+    t = (t + 0x6d2b79f5) >>> 0;
+    let r = Math.imul(t ^ (t >>> 15), 1 | t);
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+  return {
+    pick: <T>(list: readonly T[]) => list[Math.floor(next() * list.length)]!,
+    chance: (p: number) => next() < p,
+  };
+}
+
+// Sheets with random people, purposes, copied values and owner rows, before
+// and after 0121, against a model written here: only the person's values go,
+// a value nobody can tell apart is held for review, and done leaves nothing.
+// WEFT_PURPOSE_SEED and WEFT_PURPOSE_RUNS repeat or lengthen a run.
+it("matches a simple model of whose each sheet value is on generated sheets", {
+  timeout: 600000,
+}, async () => {
+  const random = generator(Number(process.env.WEFT_PURPOSE_SEED ?? 20261223));
+  const runs = Number(process.env.WEFT_PURPOSE_RUNS ?? 6);
+  // The declaration names owner fields: a sheet before 0121 follows them.
+  const { card, plugin } = await install(archiveCard("com.example.model"));
+  const fields = ["leftWeight", "rightWeight"] as const;
+  const ownerField = { leftWeight: "leftPerson", rightWeight: "rightPerson" } as const;
+  type Who = "A" | "B";
+  type Claim = { who: Who; purpose: "archive" | "marketing" };
+  const canon = (value: unknown) =>
+    JSON.stringify(Object.fromEntries(Object.entries(value ?? {}).sort()));
+  const problems: string[] = [];
+  for (let run = 0; run < runs; run++) {
+    await admin.query(
+      "update weft.plugin_contexts set expires_at=clock_timestamp() where company_id=$1 and expires_at>clock_timestamp()",
+      [company],
+    );
+    const kind = (["single", "named", "unknown"] as const)[run % 3]!;
+    const people = {
+      A: await person(`Model ${run} first`),
+      B: await person(`Model ${run} second`),
+    };
+    const proof = await evidence(card.id, people.A, `model-${run}`);
+    const state = kind === "single" ? await stateOf(proof) : await legacyState(proof, [people.B]);
+    const built: {
+      id: string;
+      label: string;
+      values: Record<string, string>;
+      expected: Record<string, string>;
+      soon: Record<string, string>;
+      held: string[];
+      closes: boolean | null;
+    }[] = [];
+    const copies: string[] = [];
+    for (let n = 0; n < 10; n++) {
+      const legacy = random.chance(0.25);
+      const subject = random.pick(["A", "B"] as const);
+      const purpose = random.pick(["archive", "archive", "marketing", null] as const);
+      const linked: Who | null = random.chance(0.3) ? (subject === "A" ? "B" : "A") : null;
+      const values: Record<string, string> = {};
+      const claims: Record<string, Claim[]> = {};
+      for (const field of fields) {
+        if (random.chance(0.2)) continue;
+        values[field] =
+          copies.length > 0 && random.chance(0.3) ? random.pick(copies) : `v-${run}-${n}-${field}`;
+        copies.push(values[field]!);
+        if (random.chance(0.6))
+          values[ownerField[field]] = people[random.pick(["A", "B"] as const)];
+        if (legacy) continue;
+        const count = random.pick([0, 1, 1, 1, 2]);
+        const list: Claim[] = [];
+        while (list.length < count) {
+          const claim: Claim = {
+            who: random.pick(["A", "B"] as const),
+            purpose: random.chance(0.8) ? "archive" : "marketing",
+          };
+          if (!list.some((c) => c.who === claim.who && c.purpose === claim.purpose))
+            list.push(claim);
+        }
+        claims[field] = list;
+      }
+      // One owner row for each person and purpose, bound or not to the proof.
+      const groups = new Map<string, OwnerRow & { bound: boolean; claim: Claim }>();
+      for (const [field, list] of Object.entries(claims))
+        for (const claim of list) {
+          const key = `${claim.who}:${claim.purpose}`;
+          const bound =
+            claim.purpose === "archive" &&
+            (claim.who === "A" || kind !== "single") &&
+            random.chance(0.5);
+          const group = groups.get(key) ?? {
+            who: people[claim.who],
+            purpose: claim.purpose,
+            fields: [],
+            evidence: bound ? state : null,
+            bound,
+            claim,
+          };
+          group.fields.push(field);
+          groups.set(key, group);
+        }
+      const id = await ownedSheet(
+        plugin,
+        people[subject],
+        values,
+        [...groups.values()].map(({ who, purpose: p, fields: f, evidence: e }) => ({
+          who,
+          purpose: p,
+          fields: f,
+          evidence: e ?? null,
+        })),
+        {
+          purpose,
+          subjects: linked ? [people[linked]] : [],
+          owners: !legacy,
+        },
+      );
+      // The model.
+      const mineRow = groups.get("A:archive");
+      const collected =
+        ((purpose === "archive" || purpose === null) && (subject === "A" || linked === "A")) ||
+        mineRow !== undefined;
+      const expected = { ...values };
+      const soon = { ...values };
+      const heldFields: string[] = [];
+      for (const field of fields) {
+        if (!(field in values)) continue;
+        if (kind === "unknown") continue;
+        let whose: "mine" | "other" | "unknown";
+        if (legacy) {
+          const named = values[ownerField[field]];
+          const known = [people[subject], ...(linked ? [people[linked]] : [])];
+          whose =
+            named === people.A
+              ? "mine"
+              : named !== undefined && known.includes(named)
+                ? "other"
+                : "unknown";
+          if (!collected) whose = "other";
+        } else {
+          const list = claims[field] ?? [];
+          whose =
+            list.length === 1
+              ? list[0]!.who === "A" && list[0]!.purpose === "archive"
+                ? "mine"
+                : "other"
+              : list.length > 1 && !list.some((c) => c.who === "A")
+                ? "other"
+                : collected
+                  ? "unknown"
+                  : "other";
+          if (whose === "mine" && mineRow?.bound) delete soon[field];
+        }
+        if (whose === "mine") delete expected[field];
+        if (whose === "unknown") {
+          delete expected[field];
+          heldFields.push(field);
+        }
+      }
+      const closes =
+        mineRow === undefined || kind === "unknown"
+          ? null
+          : mineRow.fields.every((field) => !(field in expected) && !heldFields.includes(field));
+      built.push({
+        id,
+        label: `${kind} run ${run} sheet ${n} (${legacy ? "before 0121" : "owner rows"}, purpose ${purpose}, subject ${subject}, linked ${linked}, claims ${JSON.stringify(claims)}, values ${JSON.stringify(values)})`,
+        values,
+        expected,
+        soon,
+        held: heldFields.map((field) => values[field]!),
+        closes,
+      });
+    }
+    if (kind === "unknown") await withdrawUnnamed(state);
+    else await withdraw(proof);
+    for (const sheetRow of built) {
+      const now = (await sheetValues(sheetRow.id))?.values;
+      const want = kind === "unknown" ? sheetRow.values : sheetRow.soon;
+      if (canon(now) !== canon(want))
+        problems.push(
+          `${sheetRow.label}: at once ${JSON.stringify(now)}, model ${JSON.stringify(want)}`,
+        );
+    }
+    await drain();
+    for (const sheetRow of built) {
+      const now = (await sheetValues(sheetRow.id))?.values;
+      if (canon(now) !== canon(sheetRow.expected))
+        problems.push(
+          `${sheetRow.label}: after ${JSON.stringify(now)}, model ${JSON.stringify(sheetRow.expected)}`,
+        );
+      const held = await heldValues(sheetRow.id);
+      if (JSON.stringify([...held].sort()) !== JSON.stringify([...sheetRow.held].sort()))
+        problems.push(
+          `${sheetRow.label}: held ${JSON.stringify(held)}, model ${JSON.stringify(sheetRow.held)}`,
+        );
+      if (sheetRow.closes !== null) {
+        const row = (await ownerRows(sheetRow.id)).find(
+          (r) => r.subject_id === people.A && r.purpose === "archive",
+        );
+        if (row?.removed !== sheetRow.closes || (row.removed && row.evidence_id !== null))
+          problems.push(
+            `${sheetRow.label}: row ${JSON.stringify(row)}, model closes ${sheetRow.closes}`,
+          );
+      }
+    }
+    const outcome = await erasure(people.A, plugin);
+    if (kind === "unknown") {
+      for (const who of ["A", "B"] as const)
+        if ((await erasure(people[who], plugin))?.reason !== "withdrawer_unknown")
+          problems.push(`${kind} run ${run}: ${who} not waiting for the owner`);
+    } else {
+      const review = built.some((sheetRow) => sheetRow.held.length > 0);
+      if (outcome?.status !== (review ? "review" : "done"))
+        problems.push(
+          `${kind} run ${run}: status ${outcome?.status}, model ${review ? "review" : "done"}`,
+        );
+      if (await erasure(people.B, plugin)) problems.push(`${kind} run ${run}: an erasure of B`);
+      // Done never leaves an owner row of the person and purpose open.
+      if (outcome?.status === "done") {
+        const open = (
+          await admin.query(
+            `select from weft.plugin_sheet_owners o join weft.plugin_sheets s on s.id=o.sheet
+             where s.plugin=$1 and o.subject_id=$2 and o.purpose='archive' and o.removed_at is null`,
+            [plugin, people.A],
+          )
+        ).rowCount;
+        if (open !== 0) problems.push(`${kind} run ${run}: done with ${open} open owner rows`);
+      }
+    }
+  }
+  expect(problems).toEqual([]);
 });
