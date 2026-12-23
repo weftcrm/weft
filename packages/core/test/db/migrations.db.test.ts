@@ -130,6 +130,7 @@ const SHIPPED = [
   "0121_flow_structure",
   "0122_quote_signature",
   "0123_quote_letters",
+  "0124_plugin_documents",
 ];
 
 const databases: TestDatabase[] = [];

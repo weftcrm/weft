@@ -100,6 +100,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0121_flow_structure.sql",
   "packages/core/migrations/0122_quote_signature.sql",
   "packages/core/migrations/0123_quote_letters.sql",
+  "packages/core/migrations/0124_plugin_documents.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",

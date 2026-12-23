@@ -75,3 +75,13 @@ While Sales is off, stored prints stay listed and downloadable, and the print se
 Weft makes the PDF with [PDFKit](https://pdfkit.org) (MIT licence) inside the server, with no external service, browser or command, and embeds subsets of IBM Plex Sans (SIL Open Font License 1.1), shipped with Weft. [fontkit](https://github.com/foliojs/fontkit) (MIT licence), which PDFKit itself uses, tells which characters the font draws. The licence check in CI refuses a renderer, or any package under it, without a permissive licence.
 
 Use **Print this view** on a saved order revision or on a quote without a stored print while Sales is off. The browser prints the saved details. For an accepted quote, download the original signed sheet. Its bytes and fingerprint stay the same after a provider change.
+
+## Plugin documents
+
+The owner can approve an installed document plugin in **Sales**, **Supplier link settings**. Check the supplier rows for that exact version before approving it. Use short supplier codes without contact details. Saving a configuration closes existing production links. The company link lifetime and open count apply.
+
+On a quote with a confirmed line sheet, choose the supplier on the relevant line. Open **Preview**, read the excluded field list and download `document.pdf`. Confirm only after checking the PDF. A draft permits preview. Production needs an accepted quote. Send the one-time link privately. Match the reference on the PDF to the reference beside the line. Another issue for that line replaces its link. **Revoke all links** closes every production link on this quote. A new order revision also closes them.
+
+A supplier file uses only approved purchase choices. Health answers, person references and note text stay out. A change to someone's rights can close the file. An unavailable file needs a fresh review. For a technical item added after acceptance, prepare a separate quote and confirm its sheet before acceptance.
+
+Open the latest order to preview and issue its PDF. The tax pack must declare the applicable identifiers. The owner records the checked case for this revision, including buyer type, local date, regime and identifier values. A ready pack alone cannot approve a case. Open an **Original** to retrieve the stored bytes. The ordinary print and signed sheet remain separate.

@@ -2695,6 +2695,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0121_flow_structure.sql",
     "packages/core/migrations/0122_quote_signature.sql",
     "packages/core/migrations/0123_quote_letters.sql",
+    "packages/core/migrations/0124_plugin_documents.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6657,6 +6658,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.plugin_event_contexts":
       "Plugin transport and installation state, no core subject mapping",
     "weft.plugin_jobs": "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_documents":
+      "Actor-bound previews erased on hold. Issued order copies stay under contract review.",
     "weft.plugin_sheet_owners":
       "Subject and purpose of each protected sheet value. Withdrawal and erase_sheet_values remove only that person's values; the row keeps no value.",
     "weft.plugin_sheets":

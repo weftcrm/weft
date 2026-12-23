@@ -155,6 +155,13 @@ export interface ManifestJob {
 }
 
 export interface PluginManifest {
+  readonly fiscalIdentifiers?: readonly string[];
+  readonly documents?: {
+    readonly orderDocument?: string;
+    readonly supplierDocument?: string;
+    readonly purchaseFields?: readonly string[];
+    readonly supplierRows?: readonly string[];
+  };
   readonly sequenceTriggers?: readonly TemporalTrigger[];
   readonly format: 2;
   readonly id: string;
@@ -992,6 +999,27 @@ export function checkStoredManifest(
   };
 
   const versioned = (entry: { id: string; version: number }) => `${entry.id}@${entry.version}`;
+  const docs = manifest.documents;
+  if (
+    docs &&
+    ((!docs.orderDocument && !docs.supplierDocument) ||
+      (docs.supplierDocument && (!docs.supplierRows?.length || !docs.purchaseFields?.length)) ||
+      [docs.orderDocument, docs.supplierDocument].some(
+        (ref) =>
+          ref &&
+          !manifest.actions.some(
+            (a) =>
+              versioned(a) === ref &&
+              a.risk === "read" &&
+              !a.record &&
+              !a.mcp &&
+              !a.calls.length &&
+              !a.effects.length,
+          ),
+      ))
+  ) {
+    return { ok: false, issue: { code: "value", path: "manifest.documents" } };
+  }
   const duplicate =
     repeated(
       manifest.data.grants,

@@ -2474,3 +2474,249 @@ describe("what was shown and what goes out", () => {
     expect(shownPreview.catalogue).toEqual([CHAIR, "Naturale"]);
   });
 });
+
+it("freezes purchase choices and issues one preview per supplier line, bound to both people", async () => {
+  const { readFileSync } = await import("node:fs");
+  const docs = await import("../../src/plugin-documents.ts");
+  const plugin = await import("../../src/plugins.ts");
+  const runner = await import("../../src/plugin-runner/index.ts");
+  const client = { pool: business, actor: first.owner, companyId: first.id };
+  const subject = await createContact(business, first.id, first.owner, {
+    kind: "person",
+    name: "First reader",
+    siteId: first.milano,
+  });
+  const other = await createContact(business, first.id, first.owner, {
+    kind: "person",
+    name: "Second reader",
+    siteId: first.milano,
+  });
+  const quote = await chairs(first, "Two panels", subject);
+  await addQuoteLine(business, first.id, first.owner, quote, {
+    kind: "vendite.product",
+    priceId: first.priceId,
+    category: "standard",
+    body: CHAIR,
+    quantity: 1,
+  });
+  const manifest = JSON.parse(
+    readFileSync(new URL("../../../../examples/workshop/manifest.json", import.meta.url), "utf8"),
+  );
+  manifest.actions.push(
+    { id: "workshop.supplier", version: 1, risk: "read", effects: [] },
+    { id: "workshop.order", version: 1, risk: "read", effects: [] },
+  );
+  manifest.documents = {
+    supplierDocument: "workshop.supplier@1",
+    orderDocument: "workshop.order@1",
+    purchaseFields: ["finish", "medical", "note"],
+    supplierRows: ["Oak"],
+  };
+  const generation = randomUUID(),
+    installation = randomUUID();
+  const blocks = [
+    { component: "choice", name: "finish", options: ["Oak"] },
+    { component: "choice", name: "medical", protected: true, options: ["private"] },
+    { component: "note", name: "note", required: true },
+    { component: "person", name: "second" },
+  ];
+  const lines = (
+    await admin.query("select id from weft.quote_lines where quote_id=$1", [quote])
+  ).rows.map((l) => String(l.id));
+  const setup = await admin.connect();
+  try {
+    await setup.query("begin");
+    await setup.query("select set_config('weft.company_id',$1,true)", [first.id]);
+    await setup.query(
+      "insert into weft.contact_relations(company_id,first_id,second_id,type) values($1,least($2::uuid,$3::uuid),greatest($2::uuid,$3::uuid),'family')",
+      [first.id, subject, other],
+    );
+    await setup.query(
+      "insert into weft.plugins(company_id,id,plugin_id,manifest,state,context_revision) values($1,$2,$3,$4,'enabled',$5)",
+      [
+        first.id,
+        installation,
+        manifest.id,
+        {
+          ...manifest,
+          ui: [
+            { slot: "sales.quote.line", content: { flow: { resource: "workshop.sheet", blocks } } },
+          ],
+        },
+        generation,
+      ],
+    );
+    for (const line of lines) {
+      const sheet = randomUUID();
+      await setup.query(
+        `insert into weft.plugin_sheets(company_id,plugin,plugin_name,generation,id,subject_id,resource,target,version,request_id,fingerprint,actor,serial,payload)
+        select company_id,$2,$3,$4,$5,contact_id,'workshop.sheet',jsonb_build_object('slot','sales.quote.line','quote',id,'line',$6::text,'revision',revision),
+        1,gen_random_uuid(),'fixture',$7,1,$8 from weft.quotes where id=$1`,
+        [
+          quote,
+          installation,
+          manifest.id,
+          generation,
+          sheet,
+          line,
+          first.owner.id,
+          {
+            template: { blocks },
+            values: { finish: "Oak", medical: "private", note: "secret", second: other },
+            output: { summary: ["private"] },
+          },
+        ],
+      );
+      await setup.query(
+        "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) select $1,'plugin',$2,x,'plugin','restricted',true from unnest($3::uuid[]) x",
+        [first.id, sheet, [subject, other]],
+      );
+    }
+    await setup.query("set local session_replication_role=replica");
+    await setup.query(
+      `update weft.quotes set status='accepted',accepted_by=$2,accepted_at=now(),signed_upload=gen_random_uuid(),
+      signed_sha256=sha256('fixture'),signed_size=1,signed_type='application/pdf' where id=$1`,
+      [quote, first.owner.id],
+    );
+    await setup.query("commit");
+  } finally {
+    await setup.query("rollback");
+    setup.release();
+  }
+  const load = vi
+    .spyOn(plugin, "loadPrivatePlugin")
+    .mockResolvedValue({
+      answer: "verified",
+      manifest,
+      revision: generation,
+      digest: "code",
+      publisherKey: "key",
+      packageDigest: "package",
+    });
+  const run = vi.spyOn(runner, "runHostedPlugin").mockImplementation(async (_pool, _jobs, work) => {
+    if (!("interaction" in work)) throw Error();
+    expect(JSON.stringify(work.interaction?.context)).not.toMatch(/secret|private|medical|second/);
+    expect(JSON.stringify(work.interaction?.context)).not.toContain(other);
+    if (work.operation === "workshop.order@1") {
+      expect(work.interaction?.context).toMatchObject({
+        tax: { verified: true, identifiers: [{ label: "Buyer code", value: "ABC" }] },
+        order: { revision: 1 },
+      });
+      work.interaction?.result({ pages: [["Order terms"], ["Page two"]] });
+      return "complete";
+    }
+    expect(work.interaction?.context).toMatchObject({
+      sheet: { payload: { requiredText: true, choices: { finish: { value: "Oak" } } } },
+    });
+    work.interaction?.result({ pages: [["Oak"]] });
+    return "complete";
+  });
+  try {
+    await docs.saveDocumentSettings(client, {
+      plugin: manifest.id,
+      generation,
+      suppliers: ["Joinery"],
+    });
+    await expect(
+      previewQuoteShareDocument(business, first.id, first.owner, quote),
+    ).rejects.toThrow();
+    const { createOrder, reviseOrder } = await import("../../src/quotes.ts");
+    await admin.query(
+      "update weft.plugins set manifest=manifest||jsonb_build_object('fiscalIdentifiers',array['Buyer code']) where company_id=$1 and plugin_id=$2",
+      [first.id, "com.weft.tax-it"],
+    );
+    const orderId = await createOrder(business, first.id, first.owner, quote);
+    const orderPreview = () =>
+      docs.previewPluginDocument(client, business, quote, "en", { orderId });
+    await expect(orderPreview()).rejects.toThrow("unverified case");
+    const row = (
+      await admin.query(
+        "select tax_snapshot, document_case->>'date' as date from weft.order_revisions where id=$1",
+        [orderId],
+      )
+    ).rows[0];
+
+    const settings = {
+      plugin: manifest.id,
+      generation,
+      suppliers: ["Joinery"],
+      company: {
+        company: "Example",
+        address: "Main",
+        privacyEmail: "office@example.test",
+        bank: "Example bank",
+      },
+    };
+    await docs.saveDocumentSettings(client, {
+      ...settings,
+      cases: {
+        [orderId]: {
+          kind: "person",
+          date: row.date,
+          regime: row.tax_snapshot.regimeId,
+          values: { "Buyer code": "ABC" },
+        },
+      },
+    });
+    const previewOrder = await orderPreview();
+    await docs.confirmPluginDocument(client, quote, previewOrder.id, false);
+    const links = [];
+    for (const line of lines) {
+      const preview = await docs.previewPluginDocument(client, business, quote, "en", {
+        line,
+        supplier: "Joinery",
+      });
+      expect(preview.excluded).toEqual(["medical", "note", "second"]);
+      const result = await docs.confirmPluginDocument(client, quote, preview.id, true);
+      if (!("url" in result)) throw Error();
+      const link = tokenOf(result.url);
+      links.push(link);
+      const bytes = (
+        await admin.query("select original from weft.private_assets where id=$1", [link.asset])
+      ).rows[0].original;
+      expect(bytes.toString("base64")).toBe(preview.pdf);
+      expect(printed(bytes, await loadPrintFonts())).toContain(preview.reference);
+      await expect(docs.confirmPluginDocument(client, quote, preview.id, true)).rejects.toThrow();
+    }
+    expect((await docs.documentList(client, quote)).links).toHaveLength(2);
+    for (const { asset, token } of links)
+      expect(await previewQuoteShare(business, first.id, asset, token)).not.toBeNull();
+    const exported = await personRights(business, first.id, first.owner, other, "export");
+    expect(exported).toMatchObject({
+      data: {
+        documentShares: [{ recipient: "Joinery" }, { recipient: "Joinery" }],
+        purchaseChoices: [],
+      },
+    });
+    await reviseOrder(business, first.id, first.owner, quote, orderId, {
+      kind: "vendite.product",
+      priceId: first.priceId,
+      category: "standard",
+      body: CHAIR,
+      quantity: 1,
+    });
+    for (const { asset, token } of links)
+      expect(await previewQuoteShare(business, first.id, asset, token)).toBeNull();
+    expect(
+      Buffer.from((await docs.originalDocument(client, quote, previewOrder.id)).pdf, "base64"),
+    ).toEqual(Buffer.from(previewOrder.pdf, "base64"));
+    const fresh = await docs.previewPluginDocument(client, business, quote, "en", {
+      line: lines[0]!,
+      supplier: "Joinery",
+    });
+    const replacement = await docs.confirmPluginDocument(client, quote, fresh.id, true);
+    if (!("url" in replacement)) throw Error();
+    links.push(tokenOf(replacement.url));
+    await personRights(business, first.id, first.owner, other, "erase");
+    for (const { asset, token } of links) {
+      expect(await previewQuoteShare(business, first.id, asset, token)).toBeNull();
+      expect(
+        (await admin.query("select id from weft.private_assets where id=$1", [asset])).rows,
+      ).toHaveLength(0);
+    }
+  } finally {
+    load.mockRestore();
+    run.mockRestore();
+    await docs.saveDocumentSettings(client, {});
+  }
+}, 60000);
