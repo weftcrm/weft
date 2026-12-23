@@ -3,16 +3,20 @@ import "./quote.css";
 import {
   CatalogDeniedError,
   lineFlows,
+  listLetterMailTargets,
   listPriceLists,
   listPrices,
   listProducts,
   listQuotePrints,
+  listShareFreeTexts,
   listVariants,
   type QuotePrint,
   quotePrintGlyphs,
   quotePrintRow,
   readOrder,
   readPayments,
+  readQuoteLetter,
+  readQuoteShare,
   type SignatureCandidate,
   signatureEvidence,
   signatureOptions,
@@ -40,6 +44,7 @@ import {
 import { quoteDraftWhenReady } from "../available";
 import { Payments } from "../payments";
 import { QuoteLines, quoteLabel } from "../view";
+import { QuoteLetterShare } from "./letter-share";
 import { SignForm, type SignText } from "./sign";
 
 export const dynamic = "force-dynamic";
@@ -70,6 +75,18 @@ const CODES = [
   "tax_required",
   "number_taken",
   "unavailable",
+  "letter_saved",
+  "letter_changed",
+  "letter_sent",
+  "letter_uncertain",
+  "letter_thread",
+  "letter_prepare",
+  "letter_recipient",
+  "letter_refused",
+  "letter_closed",
+  "share_text",
+  "share_revoked",
+  "share_field",
 ] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -229,6 +246,10 @@ export default async function QuoteEditorPage({
       ? await signatureOptions(pool, companyId, person, quote.id)
       : null;
   const listed = await listQuotePrints(pool, companyId, person, quote.id);
+  const letter = await readQuoteLetter(pool, companyId, person, quote.id);
+  const share = await readQuoteShare(pool, companyId, person, quote.id);
+  const free = await listShareFreeTexts(pool, companyId, person, quote.id);
+  const mail = await listLetterMailTargets(pool, companyId, person, quote.id);
   // The print a call just returned leads the list, marked, wherever it was:
   // an earlier print of the same bytes may sit lower, or past the newest.
   const asked = one(query?.print);
@@ -258,7 +279,14 @@ export default async function QuoteEditorPage({
     code === "unprintable" ||
     code === "denied" ||
     code === "sales_off" ||
-    code === "unavailable";
+    code === "unavailable" ||
+    code === "letter_uncertain" ||
+    code === "letter_thread" ||
+    code === "letter_recipient" ||
+    code === "letter_refused" ||
+    code === "letter_changed" ||
+    code === "share_field" ||
+    code === "letter_prepare";
   if (requestedOrder && order?.id && order.document && order.number && order.revision) {
     const href = `/vendite/quotes/${id}`;
     const editable = writable && order.canEdit;
@@ -473,6 +501,16 @@ export default async function QuoteEditorPage({
         prints={prints}
         current={named?.id}
         printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
+      />
+      <QuoteLetterShare
+        t={t}
+        locale={locale}
+        quoteId={quote.id}
+        letter={letter}
+        share={share}
+        texts={free?.texts ?? []}
+        mail={mail}
+        writable={letter?.canWrite === true}
       />
       {quote.canEdit && writable ? (
         <>

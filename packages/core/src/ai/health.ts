@@ -15,11 +15,51 @@ export type HealthInput = {
   }[];
 };
 
+type Destination = "surplus" | "orbio" | "openai" | "mistral";
+
+/** The one consent check of every health request: the database validates the
+ * contact's health consent and the consent for this provider, as of now, and
+ * returns the installed card only when both hold for every person. */
+async function healthCard(
+  scope: VaultScope,
+  destination: Destination,
+  installation: string,
+  bindings: unknown,
+): Promise<unknown> {
+  return asViewer(scope.business, scope.companyId, scope.actor, async (client) => {
+    const result = await client.query("select weft.ai_health_card($1,$2,$3) card", [
+      installation,
+      destination,
+      JSON.stringify(bindings),
+    ]);
+    return result.rows[0]?.card;
+  });
+}
+
+/** Free text about one contact: find the evidence that contact holds, then ask
+ * the same check as a structured health request. */
+export async function healthConsent(
+  scope: VaultScope,
+  destination: "openai" | "mistral",
+  subject: string,
+): Promise<boolean> {
+  const held = await asViewer(scope.business, scope.companyId, scope.actor, async (client) => {
+    const result = await client.query("select weft.ai_health_subject($1,$2) held", [
+      destination,
+      subject,
+    ]);
+    return result.rows[0]?.held;
+  });
+  if (!held) return false;
+  const { installation, health, provider } = held;
+  return !!(await healthCard(scope, destination, installation, [{ subject, health, provider }]));
+}
+
 // Rebuild from the installed schema on every check. Only the instruction and
 // validated measurements/categories cross the network boundary.
 export async function healthPrompt(
   scope: VaultScope,
-  destination: "surplus" | "orbio" | "openai" | "mistral",
+  destination: Destination,
   input: HealthInput,
 ) {
   if (
@@ -34,14 +74,7 @@ export async function healthPrompt(
     health,
     provider,
   }));
-  const card = await asViewer(scope.business, scope.companyId, scope.actor, async (client) => {
-    const result = await client.query("select weft.ai_health_card($1,$2,$3) card", [
-      input.installation,
-      destination,
-      JSON.stringify(bindings),
-    ]);
-    return result.rows[0]?.card;
-  });
+  const card = await healthCard(scope, destination, input.installation, bindings);
   const checked = checkStoredManifest(card);
   const actions = checked.ok ? checked.manifest.data.consentEvidence?.ai?.actions : null;
   const schema = actions && Object.hasOwn(actions, input.action) ? actions[input.action] : null;

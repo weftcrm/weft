@@ -513,6 +513,7 @@ describe("auth acceptance gate on the web", () => {
       "/contacts/[id]",
       "/contacts/new",
       "/files/c",
+      "/files/s",
       "/forgot-password",
       "/knowledge",
       "/notifications",
@@ -539,6 +540,7 @@ describe("auth acceptance gate on the web", () => {
       "/vendite/products",
       "/vendite/quotes",
       "/vendite/quotes/[id]",
+      "/vendite/share",
       "/vendite/tax",
     ]);
     expect(handlers).toEqual([
@@ -559,6 +561,8 @@ describe("auth acceptance gate on the web", () => {
       "/contacts/[id]/plugin-tabs",
       "/files/c/download",
       "/files/model",
+      "/files/s/download",
+      "/files/s/preview",
       "/oauth/authorize",
       "/oauth/consent",
       "/oauth/continue/[rid]",
@@ -580,6 +584,7 @@ describe("auth acceptance gate on the web", () => {
       "/vendite/action",
       "/vendite/quotes/[id]/accept",
       "/vendite/quotes/[id]/sign",
+      "/vendite/quotes/letter",
       "/vendite/quotes/print",
     ]);
     const forms: string[] = Object.values(SECOND_FACTOR_FORMS);

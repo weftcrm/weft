@@ -332,6 +332,8 @@ export async function sendConversationReply(
     readonly whatsappUpload?: { name: string; bytes: Buffer };
     readonly whatsappTransport?: WhatsAppTransport;
     readonly approvedTemplate?: TemplateInput;
+    /** Called once the reply is recorded. A failure before this sent nothing. */
+    readonly recorded?: () => void;
   },
 ): Promise<SendMessageResult> {
   const threadId = optionalUuid(input.threadId, "threadId");
@@ -348,6 +350,7 @@ export async function sendConversationReply(
     target: { kind: "user", id: actor.id },
     input: [threadId, clientKey, body, optionalUuid(input.attachmentFileId, "attachmentFileId")],
   });
+  input.recorded?.();
   if (result.deduplicated || result.deliveryStatus !== "queued") return result;
   const status =
     (await sendWebReply(

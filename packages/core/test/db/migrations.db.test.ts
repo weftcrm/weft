@@ -129,7 +129,8 @@ const SHIPPED = [
   "0120_record_ai_destinations",
   "0121_flow_structure",
   "0122_quote_signature",
-  "0123_web_reminders",
+  "0123_quote_letters",
+  "0124_web_reminders",
 ];
 
 const databases: TestDatabase[] = [];
