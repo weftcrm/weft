@@ -215,7 +215,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   // A review holds only its own items; the owner closes each reason.
   write_stop: m(
     "weft.purpose_write_stop()",
-    "if weft.purpose_held(record) or stopped then",
+    "if weft.purpose_on_hold(record) or stopped then",
     "if false then",
   ),
   person_scope: m(
@@ -349,7 +349,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   failed_hold: m(
     "weft.purpose_item_run(uuid)",
-    "if item.kind in ('record','company') and not weft.purpose_held(item.record_id) then",
+    "if item.kind in ('record','company') and not weft.purpose_on_hold(item.record_id) then",
     "if false then",
   ),
   batch: m(
@@ -808,13 +808,13 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   // Old refusals are classified once by the migration. These change the
   // text of the migration itself, so the migration test catches them.
   classify: {
-    fn: "0122_purpose_erasure",
+    fn: "0123_purpose_erasure",
     from: "set had_proof = coalesce(weft.consent_status(r.subject, p, r.purpose)='revoked', false)",
     to: "set had_proof = false",
     suite: MIGRATION_TEST,
   },
   classify_erased: {
-    fn: "0122_purpose_erasure",
+    fn: "0123_purpose_erasure",
     from: "            and x.had_proof is null and x.plugin is not null\n            and not exists(select from weft.contacts c where c.company_id=tenant and c.id=x.subject\n              and c.erased_at is not null)",
     to: "            and x.had_proof is null and x.plugin is not null",
     suite: MIGRATION_TEST,

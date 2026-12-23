@@ -1,24 +1,33 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
 export function Ask({
   provider,
   label,
+  placeholder,
+  note,
   send,
   cancel,
   failed,
   uncertain,
   unanswered,
+  children,
 }: {
   provider: string;
   label: string;
+  placeholder: string;
+  /** Says that this is only a test and the program sees no CRM data. */
+  note: ReactNode;
   send: string;
   cancel: string;
   failed: string;
   uncertain: string;
   unanswered: string;
+  /** Further actions of the card, shown in the same row as Ask. */
+  children?: ReactNode;
 }) {
+  const id = useId();
   const active = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [answer, setAnswer] = useState("");
@@ -27,6 +36,7 @@ export function Ask({
     <form
       method="post"
       autoComplete="off"
+      className="signin__ask"
       onSubmit={async (event) => {
         event.preventDefault();
         if (active.current) return;
@@ -69,26 +79,42 @@ export function Ask({
         }
       }}
     >
-      <label>
-        {label}
-        <textarea required maxLength={65536} disabled={busy} />
-      </label>
-      <button className="button" type="submit" disabled={busy}>
-        {send}
-      </button>
-      {busy && (
-        <button
-          className="button"
-          type="button"
-          onClick={() => {
-            active.current?.abort();
-            setAnswer(uncertain);
-          }}
-        >
-          {cancel}
+      <div className="field">
+        <label className="field__label" htmlFor={id}>
+          {label}
+        </label>
+        <textarea
+          id={id}
+          className="field__input signin__question"
+          placeholder={placeholder}
+          required
+          maxLength={65536}
+          disabled={busy}
+        />
+      </div>
+      <p className="signin__hint">{note}</p>
+      <div className="signin__actions">
+        <button className="button" type="submit" disabled={busy}>
+          {send}
         </button>
-      )}
-      <p role="status" style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+        {busy && (
+          <button
+            className="button"
+            type="button"
+            onClick={() => {
+              active.current?.abort();
+              setAnswer(uncertain);
+            }}
+          >
+            {cancel}
+          </button>
+        )}
+        {children}
+      </div>
+      <p
+        role="status"
+        className={answer ? "signin__answer" : "signin__answer signin__answer--empty"}
+      >
         {answer}
       </p>
     </form>

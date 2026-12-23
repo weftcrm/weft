@@ -42,15 +42,46 @@ post({}, token="wrong", expected=403)
 company = secrets.token_hex(32)
 
 
-def local_trial(body):
+def local_trial(body, challenge="private reply"):
     return json.loads(subprocess.check_output(
         ["docker", "compose", "exec", "-T", "gateway", "python3", "-B", "-c", """
 from qualify import call
 import json, sys
 body = json.load(sys.stdin)
-proof = call(body, challenge="private reply")
+proof = call(body, challenge=sys.argv[1])
 print(json.dumps(proof))
-"""], input=json.dumps(body).encode(), cwd=repo))
+""", challenge], input=json.dumps(body).encode(), cwd=repo))
+
+
+def reason(body, current, case, **patch):
+    challenge = patch.pop("challenge", "private reply")
+    proof = local_trial(dict(question(body, current, case), **{"maxOutputBytes": 64, **patch}),
+                        challenge)
+    assert "receipt" not in proof and "private" not in json.dumps(proof), proof
+    return proof["reason"]
+
+
+def trial_reasons(provider, body, generation):
+    # One case for each reason the local trial can report. Never the answer.
+    host = "chatgpt.com" if provider == "OpenAI" else "api.x.ai"
+    assert (why := reason(body, generation, "trial-fail")) == "tool", why
+    assert (why := reason(body, generation, "trial", challenge="other reply")) == "answer", why
+    assert (why := reason(body, generation, "trial", maxOutputBytes=12)) == "answer", why
+    assert (why := reason(body, generation, "trial-leak")) == "held", why
+    assert (why := reason(body, generation, "trial-bare-exit")) == "start", why
+    assert (why := reason(body, generation, "trial-overflow")) == "output", why
+    assert (why := reason(body, generation, "trial-exit")) == "host", why
+    assert (why := reason(body, generation, "trial", generation="0"*32)) == "signin", why
+    proof = local_trial(dict(question(body, generation, "trial-nohost"), maxOutputBytes=64))
+    # The fixture always tries a few unrelated names first. Those stay refused.
+    assert proof["reason"] == "nohost" and proof["hosts"] == [], proof
+    assert "example.com" in proof["refused"], proof
+    proof = local_trial(dict(question(body, generation, "trial-exit"), maxOutputBytes=64))
+    assert proof["hosts"] == [host] and "auth.openai.com" in proof["refused"], proof
+    proof = local_trial(dict(question(body, generation, "trial-quoted"), maxOutputBytes=64))
+    assert proof["hosts"] == [host] and proof["receipt"], proof
+    if provider == "OpenAI":
+        assert (why := reason(body, generation, "trial-slow")) == "time", why
 
 
 def question(body, generation, case):
@@ -70,7 +101,7 @@ import sys, time
 sleep = time.sleep
 with (patch("builtins.input", side_effect=["canary.example.test", sys.argv[2]]),
       patch("time.sleep", side_effect=lambda n: sleep(n) if n < 60 else None)):
-    assert bool(qualify(sys.argv[1])) == (sys.argv[2] == "CONFIRM")
+    assert qualify(sys.argv[1]) == (None if sys.argv[2] == "CONFIRM" else "declined")
 """, provider, confirmation], cwd=repo, check=True, stdout=subprocess.DEVNULL)
 
 
@@ -212,6 +243,7 @@ for provider in PROGRAMS:
         assert post(dict(connect, code="synthetic"), submit)["state"] == "available"
     else:
         assert details["device"] == "ABCD-EFGH"
+        assert details["confirm"] is (provider == "Grok"), (provider, details)
         time.sleep(2.2)
     time.sleep(.4)
     state = post(status)
@@ -243,6 +275,8 @@ for provider in PROGRAMS:
         else:
             assert proof["hosts"] == ["chatgpt.com" if provider == "OpenAI" else "api.x.ai"]
             assert not post(status)["questions"]
+            trial_reasons(provider, body, state["generation"])
+            assert not post(status)["questions"]
             guide(provider, "CONFIRM")
             assert post(status)["questions"]
             disable(provider)
@@ -254,10 +288,20 @@ for provider in PROGRAMS:
             guide(provider, "CONFIRM")
             assert post(status)["questions"]
     call = local_trial if provider == "Gemini" else post
-    assert call(dict(ask, generation="0"*32)) == {"state": "unavailable"}
-    assert call(dict(ask, maxOutputBytes=12)) == {"state": "unanswered"}
-    for case in ("leak", "new", "token", "sk", "jwt", "refresh", "repeat", "overflow", "exit"):
-        assert call(dict(question(body, state["generation"], case), maxOutputBytes=64)) == {"state": "unanswered"}
+    if provider == "Gemini":
+        # A local trial reports a reason instead of a Weft state.
+        assert call(dict(ask, generation="0"*32))["reason"] == "signin"
+        assert call(dict(ask, maxOutputBytes=12))["reason"] == "answer"
+        for case, why in (("leak", "held"), ("new", "held"), ("token", "held"), ("sk", "held"),
+                          ("jwt", "held"), ("refresh", "held"), ("repeat", "held"),
+                          ("overflow", "output"), ("exit", "host")):
+            proof = call(dict(question(body, state["generation"], case), maxOutputBytes=64))
+            assert proof["reason"] == why, (case, proof)
+    else:
+        assert call(dict(ask, generation="0"*32)) == {"state": "unavailable"}
+        assert call(dict(ask, maxOutputBytes=12)) == {"state": "unanswered"}
+        for case in ("leak", "new", "token", "sk", "jwt", "refresh", "repeat", "overflow", "exit"):
+            assert call(dict(question(body, state["generation"], case), maxOutputBytes=64)) == {"state": "unanswered"}
     expected = ({"matched": True} if provider == "Gemini" else
                 dict(state="answered", generation=state["generation"], answer="private reply"))
     if provider == "Claude":

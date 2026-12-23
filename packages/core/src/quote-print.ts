@@ -276,6 +276,13 @@ export function printInputOf(source: unknown, language: PrintLanguage): PrintInp
   if (row.status === "accepted") throw new QuoteInputError("use the signed sheet");
   return documentPrintInput(row, language);
 }
+/**
+ * What the document frozen at a signature (S93) shows. The snapshot already
+ * holds the revision as it was signed, so the state of the quote does not matter.
+ */
+export function signedPrintInput(snapshot: unknown, language: PrintLanguage): PrintInput {
+  return documentPrintInput(snapshot as PrintSource, language);
+}
 function documentPrintInput(row: PrintSource, language: PrintLanguage): PrintInput {
   const document = quoteDocumentOf(row.document);
   return {

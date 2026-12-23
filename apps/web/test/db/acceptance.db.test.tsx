@@ -569,14 +569,17 @@ describe("auth acceptance gate on the web", () => {
       "/plugins/conversations/unprocessed",
       "/records/export",
       "/settings/ai/personal/ask",
+      "/settings/ai/personal/status",
       "/settings/audit",
       "/settings/plugins/private",
+      "/sign",
       "/sign-out",
       "/two-factor/enrol",
       "/two-factor/recover",
       "/two-factor/verify",
       "/vendite/action",
       "/vendite/quotes/[id]/accept",
+      "/vendite/quotes/[id]/sign",
       "/vendite/quotes/print",
     ]);
     const forms: string[] = Object.values(SECOND_FACTOR_FORMS);

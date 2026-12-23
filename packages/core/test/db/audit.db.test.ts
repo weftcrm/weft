@@ -295,6 +295,16 @@ const ACTIONS: ActionDef[] = [
     allow: { system: ["installer"] },
     undo: { kind: "none", reason: "It only follows." },
     async run(_data, call) {
+      return { follow: [{ action: "test.follow.lower@1", target: call.target }] };
+    },
+  },
+  {
+    id: "test.follow.lower",
+    version: 1,
+    target: "company",
+    allow: { system: ["installer"] },
+    undo: { kind: "none", reason: "It only follows." },
+    async run(_data, call) {
       return { follow: [{ action: "test.follow.bottom@1", target: call.target }] };
     },
   },
@@ -1706,7 +1716,7 @@ it("rolls a call back when its follow throws and keeps none of the effect", asyn
   expect(await attemptState(written[0]?.id ?? "")).toBe("reconciled");
 });
 
-it("refuses a follow nested deeper than two levels and keeps none of the effect", async () => {
+it("refuses a follow nested deeper than three levels and keeps none of the effect", async () => {
   const before = await facts();
   const error = await registry
     .perform(runtime, request({ action: "test.follow.outer@1" }))

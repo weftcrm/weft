@@ -24,6 +24,7 @@ Apply migration `0116_sms`. Give the app `WEFT_VAULT_KEY`. In **Settings**, inst
 3. Configure hourly rate limits per staff member, per phone number (with cooldown), per site and per company, plus code expiry (60–1800 s) and maximum verification attempts (1–10).
 4. Configure the seven.io delivery report (`dlr`) webhook at `/api/connectors/sms` over HTTPS. Set `WEFT_BASE_URL` to the public origin. The signing secret applies to the whole seven.io account. Rotation immediately invalidates the previous secret. Update Weft and any other consumers together. Leave **Signature Required** off for this adapter. It checks signed receipts but sends API requests with an API key only, so enabling that setting causes seven.io to reject sends.
 5. Approve fixed service templates. Templates for verification codes must include `{{code}}` and no other placeholders; fixed service notices accept no placeholders. URLs and line breaks are rejected.
+6. To let customers [sign quotes with a code](/docs/sales/quotes#signing-on-a-tablet-with-an-sms-code), approve a verification-code template with the key `quote_signature`, for example `Code to sign the quote: {{code}}.`. Apply migration `0122_quote_signature` too.
 
 ## Connection test and limits
 

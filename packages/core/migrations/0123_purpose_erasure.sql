@@ -478,11 +478,11 @@ language sql stable set search_path='' as $$
 $$;
 revoke all on function weft.purpose_subjects(uuid) from public;
 
-create function weft.purpose_held(record uuid) returns boolean
+create function weft.purpose_on_hold(record uuid) returns boolean
 language sql stable set search_path='' as $$
   select exists(select from weft.purpose_holds where company_id=weft.current_company_id() and record_id=$1)
 $$;
-revoke all on function weft.purpose_held(uuid) from public;
+revoke all on function weft.purpose_on_hold(uuid) from public;
 
 -- Parts of this record that another item holds may be anybody's: the item
 -- waits for the owner instead of cutting what is left.
@@ -944,7 +944,7 @@ begin
   else
     stopped := weft.purpose_stopped(installation, resource, persons);
   end if;
-  if weft.purpose_held(record) or stopped then
+  if weft.purpose_on_hold(record) or stopped then
     raise exception 'purpose erasure in progress' using errcode = '42501';
   end if;
   return coalesce(new, old);
@@ -1068,7 +1068,7 @@ begin
     select s.plugin, s.resource, s.target into installation, resource, target from weft.plugin_sheets s
       where s.company_id=new.company_id and s.id=new.record_id;
   end if;
-  if installation is not null and (weft.purpose_held(new.record_id)
+  if installation is not null and (weft.purpose_on_hold(new.record_id)
       or (target is null and weft.purpose_stopped(installation, resource, array[new.subject_id]))
       or (target is not null and weft.purpose_sheet_stopped(new.record_id, installation, resource,
         array[new.subject_id], target))) then
@@ -1663,7 +1663,7 @@ begin
     get stacked diagnostics code = returned_sqlstate;
     select * into item from weft.purpose_erasure_items where company_id=tenant and id=p_item;
     begin
-      if item.kind in ('record','company') and not weft.purpose_held(item.record_id) then
+      if item.kind in ('record','company') and not weft.purpose_on_hold(item.record_id) then
         if item.kind='record' then
           select value into v from weft.plugin_data where company_id=tenant and id=item.record_id;
         else

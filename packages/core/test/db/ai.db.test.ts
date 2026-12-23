@@ -11,7 +11,9 @@ import {
   type PersonalExecutor,
   personalAccount,
   personalQuestion,
+  personalSettingsQuestion,
 } from "../../src/ai/personal.ts";
+import { questionPrompt, settingsQuestionPrompt } from "../../src/ai/question.ts";
 import { routeAi } from "../../src/ai/router.ts";
 import {
   activateDirect,
@@ -253,6 +255,80 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       );
       expect(sent).toBe(1);
       await personalAccount(scope, "Gemini", "disconnect", { official: executor });
+
+      // The Settings test question sends only the typed text: no context field.
+      const settingsPrompts: string[] = [];
+      const settings = personalSettingsQuestion(scope, "Claude", {
+        official: {
+          ...executor,
+          async run(req, signal) {
+            if (req.operation !== "ask") return installation.official.run(req, signal);
+            settingsPrompts.push(req.prompt);
+            return { state: "answered", generation, answer: "settings answer" };
+          },
+        } satisfies PersonalExecutor,
+      });
+      expect(await settings({ ...ask, context: [] })).toBe("settings answer");
+      expect(Object.keys(JSON.parse(settingsPrompts[0] ?? "{}")).sort()).toEqual([
+        "instruction",
+        "question",
+      ]);
+      await expect(settings(ask)).rejects.toThrow("ai_policy");
+      expect(settingsPrompts).toHaveLength(1);
+      // The size limit holds on the Settings prompt itself: a question that fits the
+      // record prompt but not the longer Settings instruction never leaves Weft.
+      const fits = 65536 - Buffer.byteLength(questionPrompt({ question: "", context: [] }));
+      const long = "a".repeat(fits);
+      expect(Buffer.byteLength(questionPrompt({ question: long, context: [] }))).toBe(65536);
+      expect(Buffer.byteLength(settingsQuestionPrompt({ question: long }))).toBeGreaterThan(65536);
+      await expect(settings({ ...ask, question: long, context: [] })).rejects.toThrow("ai_policy");
+      expect(settingsPrompts).toHaveLength(1);
+      // Only the listed keys reach the Settings question; anything else is refused.
+      await expect(
+        settings({ ...ask, question: "Riga?", context: [], extra: "x" } as never),
+      ).rejects.toThrow("ai_policy");
+      expect(settingsPrompts).toHaveLength(1);
+
+      // A stored profile that no longer signs in reads as expired, only on status
+      // and only where the person has a stored connection.
+      const signedOut = {
+        official: { ...executor, run: async () => ({ state: "available", expired: true }) },
+      };
+      expect(await personalAccount(scope, "Claude", "status", signedOut)).toEqual({
+        state: "expired",
+      });
+      expect(await personalAccount(scope, "OpenAI", "status", signedOut)).toEqual({
+        state: "available",
+      });
+
+      // The "only confirm the code" flag (printed by Grok) passes beside the device
+      // code, as a boolean only. Core does not depend on the provider for it, so the
+      // existing Claude row is reused and no account row is added.
+      for (const [confirm, expected] of [
+        [true, { confirm: true }],
+        [false, {}],
+        ["yes", {}],
+      ] as const) {
+        let step = 0;
+        const device = {
+          official: {
+            ...executor,
+            run: async () =>
+              step++ === 0
+                ? { login: "https://example.test/login/1234567890123456" }
+                : {
+                    address: "https://claude.ai/device",
+                    device: "ABCD-EFGH",
+                    manual: false,
+                    confirm,
+                  },
+          },
+        };
+        expect(await personalAccount(scope, "Claude", "connect", device)).toEqual({
+          state: "available",
+          challenge: { address: "https://claude.ai/device", device: "ABCD-EFGH", ...expected },
+        });
+      }
 
       // Keep caller permission and the executor generation valid. Only Weft knows
       // the directory changed while status or the answer was in flight.
