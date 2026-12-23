@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadShippedMigrations, MIGRATION_LOCK, type Migration, migrate } from "../../src/admin.ts";
 import { BUSINESS_ROLE, JOBS_ROLE, MIGRATOR_ROLE, RUNTIME_ROLE } from "../../src/index.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
+import { MUTANTS } from "./purpose-erasure.mutants.ts";
 
 const SHIPPED = [
   "0001_foundation",
@@ -130,7 +131,8 @@ const SHIPPED = [
   "0121_flow_structure",
   "0122_quote_signature",
   "0123_quote_letters",
-  "0124_plugin_documents",
+  "0124_purpose_erasure",
+  "0125_plugin_documents",
 ];
 
 const databases: TestDatabase[] = [];
@@ -238,6 +240,95 @@ describe("migration runner", () => {
       from weft.mail_oppositions`);
     expect(result.rows).toEqual([{ size: 32, matches: true, cross_company: false }]);
   }, 15_000);
+
+  // Refusals recorded before 0114 have no had_proof. 0124 classifies them once,
+  // in batches, from what the evidence shows: proof kept as revoked, no proof
+  // as a plain No, an erased person left alone.
+  it("classifies old refusals once when 0124 runs on a database at 0119", {
+    timeout: 120_000,
+  }, async () => {
+    const database = await emptyDatabase();
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const admin = await database.connect("admin");
+    const shipped = (await loadShippedMigrations()).map((migration) => {
+      const mutant = MUTANTS[process.env.WEFT_PURPOSE_MUTANT ?? ""];
+      if (mutant?.fn !== migration.name) return migration;
+      if (!migration.sql.includes(mutant.from)) throw Error("mutant does not match");
+      return { ...migration, sql: migration.sql.replace(mutant.from, () => mutant.to) };
+    });
+    await migrate(migrator, shipped, 119);
+    const bulk = 12_000;
+    await admin.query(
+      `do $seed$
+      declare
+        tenant uuid := '00000000-0000-4000-8000-000000000001';
+        person uuid := gen_random_uuid();
+        site uuid := gen_random_uuid();
+        installation uuid := gen_random_uuid();
+        card jsonb := '{"id":"com.example.archive","data":{"consentEvidence":{"proof":"archive.proof",
+          "state":"archive.state","purposes":["archive"],"healthPurposes":["archive"],
+          "fields":{"purpose":"use","proofRef":"ref","revoked":"withdrawn","revokedAt":"when"}}}}';
+      begin
+        perform set_config('weft.company_id',tenant::text,true);
+        insert into weft.companies(id,name) values(tenant,'Example');
+        insert into weft_auth.users(id,name,email) values(person,'Owner','owner@example.test');
+        insert into weft.sites(company_id,id,name) values(tenant,site,'Office');
+        insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by)
+          select tenant,('00000000-0000-4000-8000-00000000010'||n)::uuid,'person','Sample '||n,site,person,person
+          from generate_series(1,4) n;
+        -- Many refusals without evidence, to measure the batches.
+        insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by)
+          select tenant,gen_random_uuid(),'person','Bulk sample',site,person,person from generate_series(1,${bulk});
+        -- Evidence as a plugin wrote it, without the checks of later releases.
+        perform set_config('session_replication_role','replica',true);
+        update weft.contacts set erased_at=clock_timestamp() where id='00000000-0000-4000-8000-000000000103';
+        insert into weft.plugins(company_id,id,plugin_id,manifest,state)
+          values(tenant,installation,'com.example.archive',card,'enabled');
+        -- 1 kept a proof of the Yes it withdrew; 2 has a state record and no proof.
+        insert into weft.plugin_company_records(company_id,id,plugin,resource,record_key,label,value) values
+          (tenant,'00000000-0000-4000-8000-000000000201',installation,'archive.state','s1','State',
+            '{"use":"archive","ref":"p1","withdrawn":true}'),
+          (tenant,'00000000-0000-4000-8000-000000000202',installation,'archive.proof','p1','Proof','{}'),
+          (tenant,'00000000-0000-4000-8000-000000000203',installation,'archive.state','s2','State',
+            '{"use":"archive","ref":"missing","withdrawn":true}');
+        insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values
+          (tenant,'plugin','00000000-0000-4000-8000-000000000201','00000000-0000-4000-8000-000000000101','plugin','State',true),
+          (tenant,'plugin','00000000-0000-4000-8000-000000000202','00000000-0000-4000-8000-000000000101','plugin','Proof',true),
+          (tenant,'plugin','00000000-0000-4000-8000-000000000203','00000000-0000-4000-8000-000000000102','plugin','State',true);
+        insert into weft.consent_refusals(company_id,plugin,purpose,subject,decided_at,version)
+          select tenant,installation,'archive',('00000000-0000-4000-8000-00000000010'||n)::uuid,clock_timestamp(),'1'
+          from generate_series(1,4) n;
+        insert into weft.consent_refusals(company_id,plugin,purpose,subject,decided_at,version)
+          select tenant,installation,'archive',c.id,clock_timestamp(),'1' from weft.contacts c
+          where c.company_id=tenant and c.name='Bulk sample';
+      end $seed$`,
+    );
+    const started = performance.now();
+    await migrate(migrator, shipped);
+    const elapsed = performance.now() - started;
+    await admin.query(
+      "select set_config('weft.company_id','00000000-0000-4000-8000-000000000001',false)",
+    );
+    const rows = await admin.query<{ subject: string; had_proof: boolean | null }>(
+      `select r.subject, r.had_proof from weft.consent_refusals r join weft.contacts c
+       on c.company_id=r.company_id and c.id=r.subject where c.name<>'Bulk sample' order by c.name`,
+    );
+    expect(rows.rows.map((row) => row.had_proof)).toEqual([true, false, null, false]);
+    const bulkRows = await admin.query<{ had_proof: boolean | null; count: string }>(
+      `select r.had_proof, count(*) from weft.consent_refusals r join weft.contacts c
+       on c.company_id=r.company_id and c.id=r.subject where c.name='Bulk sample' group by 1`,
+    );
+    expect(bulkRows.rows).toEqual([{ had_proof: false, count: String(bulk) }]);
+    // The kept proof answers revoked, and a plain No stays a No.
+    const status = await admin.query<{ status: string }>(
+      `select weft.consent_status(c.id, p, 'archive') as status from weft.contacts c, weft.plugins p
+       where c.name in ('Sample 1','Sample 2') order by c.name`,
+    );
+    expect(status.rows.map((row) => row.status)).toEqual(["revoked", "no"]);
+    // 0120 to 0124 with 12 004 refusals; the measured time is in the pull request.
+    console.info(`0120 to 0124 over ${bulk + 4} refusals: ${Math.round(elapsed)} ms`);
+    expect(elapsed).toBeLessThan(60_000);
+  });
 
   it("applies the shipped migrations in order as weft_migrator, which owns every table", async () => {
     const database = await emptyDatabase();

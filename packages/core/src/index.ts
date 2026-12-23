@@ -540,6 +540,7 @@ export {
   setPluginRead,
   setPluginWrite,
   sweepPlugins,
+  sweepPurposeErasures,
 } from "./plugins.ts";
 export {
   ASSISTANT_ROLE,
@@ -1132,7 +1133,21 @@ export {
   type SubjectRecordKind,
   writeRecordContract,
 } from "./records.ts";
-export { openRights, personRights, rightsRegistry } from "./rights.ts";
+export {
+  decidePurposeErasure,
+  decidePurposeItem,
+  openPurposeErasures,
+  openRights,
+  type PurposeDecision,
+  type PurposeErasureItem,
+  type PurposeErasureOutcome,
+  type PurposeErasureReason,
+  type PurposeItemReason,
+  personRights,
+  purposeErasureReasons,
+  purposeItemReasons,
+  rightsRegistry,
+} from "./rights.ts";
 export { bindSalesProvider, resolveSalesProvider, salesOptions } from "./sales-bindings.ts";
 export {
   addSmsOpposition,

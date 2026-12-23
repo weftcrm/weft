@@ -2,8 +2,8 @@
 
 const messages = {
   consent_erasure_unavailable: {
-    en: "Automatic erasure on refusal is not available. Remove the promise and disable eraseOnDecline.",
-    it: "La cancellazione automatica al rifiuto non è disponibile. Rimuovi la promessa e disattiva eraseOnDecline.",
+    en: "Automatic erasure on refusal needs a complete purpose erasure declaration.",
+    it: "La cancellazione automatica al rifiuto richiede una dichiarazione completa di cancellazione per finalità.",
   },
   consent_name: {
     en: "Use {givenName} once in a parent or guardian question only.",

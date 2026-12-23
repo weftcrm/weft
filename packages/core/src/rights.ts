@@ -104,6 +104,137 @@ export async function personRights(
   });
 }
 
+// Every reason the database can return, in the order of its check
+// constraints. The web texts and the constraints are tested against these lists.
+export const purposeErasureReasons = [
+  "merge_close",
+  "declaration_missing",
+  "declaration_incomplete",
+  "withdrawer_unknown",
+] as const;
+export const purposeItemReasons = [
+  "shared",
+  "undeclared",
+  "value",
+  "signers",
+  "failed",
+  "withdrawal",
+  "residue",
+] as const;
+export type PurposeErasureReason = (typeof purposeErasureReasons)[number];
+export type PurposeItemReason = (typeof purposeItemReasons)[number];
+
+export interface PurposeErasureItem {
+  id: string;
+  kind: "record" | "company" | "sheet" | "original" | "message" | "event" | "automation";
+  outcome: "review" | "kept";
+  reason: PurposeItemReason | null;
+  note: string | null;
+}
+
+export interface PurposeErasureOutcome {
+  id: string;
+  subject_id: string;
+  subject_name: string;
+  plugin_name: string;
+  purpose: string;
+  status: "progress" | "done" | "review";
+  reason: PurposeErasureReason | null;
+  source: "withdrawal" | "declared_no" | "merge_close" | "owner";
+  note: string | null;
+  files_reminder: boolean;
+  other_plugins: string[];
+  items: PurposeErasureItem[];
+  // The withdrawal of a state of several people whose withdrawer nobody knows:
+  // the same value on each person's erasure, so the owner chooses among them.
+  withdrawal: string | null;
+}
+
+// The owner's outcome of each erasure of one purpose. Items list only what is
+// in review or kept, never a protected value.
+export async function openPurposeErasures(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+): Promise<PurposeErasureOutcome[]> {
+  return asViewer(
+    pool,
+    company,
+    person,
+    async (client) =>
+      (await client.query<PurposeErasureOutcome>("select * from weft.open_purpose_erasures()"))
+        .rows,
+  ).catch((error: unknown) => {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "42501" ||
+        (error.code === "42883" && error.message.includes("weft.open_purpose_erasures(")))
+    )
+      return [];
+    throw error;
+  });
+}
+
+export type PurposeDecision = "erase" | "keep";
+
+async function decide(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  fn: "decide_purpose_item" | "decide_purpose_erasure",
+  id: string,
+  decision: PurposeDecision,
+  note: string | null,
+) {
+  return asViewer(pool, company, person, async (client) => {
+    const row = (
+      await client.query<{ done: boolean }>(`select weft.${fn}($1, $2, $3) as done`, [
+        id,
+        decision,
+        note,
+      ])
+    ).rows[0];
+    return row?.done === true;
+  }).catch((error: unknown) => {
+    if (
+      error instanceof Error &&
+      "code" in error &&
+      (error.code === "42501" ||
+        error.code === "22P02" ||
+        (error.code === "42883" && error.message.includes(`weft.${fn}(`)))
+    )
+      return false;
+    throw error;
+  });
+}
+
+// The owner closes one item in review: erase it now, or keep it with a
+// written reason.
+export function decidePurposeItem(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  id: string,
+  decision: PurposeDecision,
+  note: string | null,
+) {
+  return decide(pool, company, person, "decide_purpose_item", id, decision, note);
+}
+
+// The owner closes a review of a whole erasure: a merge close can be erased
+// now; a merge close or an incomplete declaration can be kept with a reason.
+export function decidePurposeErasure(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  id: string,
+  decision: PurposeDecision,
+  note: string | null,
+) {
+  return decide(pool, company, person, "decide_purpose_erasure", id, decision, note);
+}
+
 export async function openRights(pool: pg.Pool, company: string, person: PersonActor) {
   return asViewer(
     pool,

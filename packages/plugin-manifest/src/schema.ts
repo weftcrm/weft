@@ -83,6 +83,11 @@ const consentCopy = {
 
 const dotted = text(DOTTED_NAME.source, MAX_NAME_LENGTH, 3);
 const pluginDotted = text(DOTTED_NAME.source.replace("^", "^(?!core\\.)"), MAX_NAME_LENGTH, 3);
+// A dotted path into a record value. "[]" after a key means every element of that list.
+const erasurePath = text(
+  "^[a-zA-Z][a-zA-Z0-9_]*(?:\\[\\])?(?:\\.[a-zA-Z][a-zA-Z0-9_]*(?:\\[\\])?){0,7}$",
+  160,
+);
 const anchorKey = text("^[a-z][a-z0-9_.-]{0,63}$", 64);
 const anchorKeys = {
   type: "array",
@@ -211,6 +216,46 @@ export const MANIFEST_SCHEMA = freezeTree({
                 additionalProperties: false,
                 required: ["wide"],
                 properties: { wide: strokes, narrow: strokes },
+              },
+            },
+          },
+        },
+        purposeErasure: {
+          type: "object",
+          additionalProperties: false,
+          required: ["version", "records"],
+          properties: {
+            version: { const: 1 },
+            records: {
+              type: "array",
+              maxItems: 256,
+              items: {
+                type: "object",
+                additionalProperties: false,
+                required: ["resource", "purpose", "erase"],
+                properties: {
+                  resource: pluginDotted,
+                  purpose: text("^[a-z][a-z0-9_.-]*$", 64),
+                  erase: { enum: ["none", "record", "parts"] },
+                  owner: erasurePath,
+                  person: text("^[a-zA-Z][a-zA-Z0-9_]*$", 64),
+                  parts: {
+                    type: "array",
+                    minItems: 1,
+                    maxItems: 64,
+                    items: {
+                      type: "object",
+                      additionalProperties: false,
+                      required: ["path"],
+                      properties: {
+                        path: erasurePath,
+                        owner: erasurePath,
+                        person: text("^[a-zA-Z][a-zA-Z0-9_]*$", 64),
+                        file: { const: true },
+                      },
+                    },
+                  },
+                },
               },
             },
           },
