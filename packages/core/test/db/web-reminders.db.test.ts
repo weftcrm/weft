@@ -2270,6 +2270,17 @@ describe("WhatsApp Web reminders: second review", { timeout: 120000 }, () => {
     );
     return { t, m, asset };
   };
+  // A person answers a reminder some seconds after it, by the gateway's clock.
+  const answer = (digits: string, body: string) =>
+    receive("sales", {
+      id: `in-${randomUUID()}`,
+      from: `${digits}@c.us`,
+      chatId: `${digits}@c.us`,
+      fromMe: false,
+      isGroup: false,
+      body,
+      timestamp: Math.floor(Date.now() / 1000) + 2,
+    });
   const stamp = async (id: string) =>
     (
       await admin.query(
@@ -2293,7 +2304,7 @@ describe("WhatsApp Web reminders: second review", { timeout: 120000 }, () => {
     const { m, t } = await reminder(visit);
     expect(t.id).toBe(before.t.id);
     expect(await stamp(t.id)).toMatchObject({ web_contact: ada, web_since: m.created_at });
-    expect(await inbound("sales", "12025550901", "Ci sarò")).toBe(204);
+    expect(await answer("12025550901", "Ci sarò")).toBe(204);
     // Sent before the reminder, delivered after it: still the stranger's.
     expect(
       await receive("sales", {
@@ -2366,7 +2377,7 @@ describe("WhatsApp Web reminders: second review", { timeout: 120000 }, () => {
     const visit = await meeting(bo, "2058-01-11T10:00");
     await run("2058-01-10T09:00:00Z");
     const { m, t } = await reminder(visit);
-    expect(await inbound("sales", "12025550902", "Dopo il promemoria")).toBe(204);
+    expect(await answer("12025550902", "Dopo il promemoria")).toBe(204);
     const after = (
       await admin.query(
         "select id from weft.conversation_messages where thread_id=$1 and body='Dopo il promemoria'",
@@ -2384,7 +2395,7 @@ describe("WhatsApp Web reminders: second review", { timeout: 120000 }, () => {
     const early = randomUUID();
     const late = randomUUID();
     await event(early, new Date(new Date(m.created_at).getTime() - 3600000).toISOString());
-    await event(late, new Date().toISOString());
+    await event(late, new Date(new Date(m.created_at).getTime() + 2000).toISOString());
     const erasure = (
       await admin.query(
         `insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status)
@@ -2475,6 +2486,31 @@ describe("WhatsApp Web reminders: second review", { timeout: 120000 }, () => {
     expect(exported.review).toBe(true);
     expect(exported.data.messages.map((x) => x.body)).toEqual([m.body]);
     expect(before.m).toBeTruthy();
+  });
+
+  it("keeps the boundary at the first reminder when a second one goes into the same conversation", async () => {
+    await stranger("12025550907", "Scritto da uno sconosciuto", "sconosciuto-due.pdf");
+    const gil = await contact("Gil Twice", "+1 202 555 0907");
+    await assign(gil, piero.id);
+    const first = await meeting(gil, "2058-02-10T10:00");
+    await run("2058-02-09T09:00:00Z");
+    const one = await reminder(first);
+    expect(await answer("12025550907", "Confermo la visita")).toBe(204);
+    const second = await meeting(gil, "2058-02-20T10:00");
+    await run("2058-02-19T09:00:00Z");
+    expect(to("12025550907")).toHaveLength(2);
+    const two = await reminder(second);
+    expect(two.t.id).toBe(one.t.id);
+    expect(await stamp(one.t.id)).toMatchObject({ web_contact: gil, web_since: one.m.created_at });
+    await assign(gil, owner.id);
+    const exported = (await personRights(business, COMPANY, owner, gil, "export")) as unknown as {
+      review: boolean;
+      data: { messages: { body: string }[] };
+    };
+    expect(exported.review).toBe(true);
+    expect(exported.data.messages.map((x) => x.body).sort()).toEqual(
+      [one.m.body, "Confermo la visita", two.m.body].sort(),
+    );
   });
 
   it("keeps a reply out of the reminder's conversation when two contacts share the number", async () => {
