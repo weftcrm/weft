@@ -8,6 +8,7 @@ import {
   attachmentHeaders,
   downloadPaymentCopy,
   downloadSalesCopy,
+  downloadSignedCopy,
   fileRoot,
   openQuotePrintDownload,
   openSignedSheet,
@@ -101,14 +102,17 @@ export async function POST(request: NextRequest): Promise<Response> {
           )
         : form.get("signed") === "1"
           ? await openSignedSheet(pool, companyId, actor, form.get("quote") ?? "")
-          : await openQuotePrintDownload(
-              pool,
-              companyId,
-              actor,
-              form.get("quote") ?? "",
-              form.get("print") ?? "",
-              fileRoot(),
-            );
+          : form.get("signed") === "sms"
+            ? // Always in the language the customer signed in.
+              await downloadSignedCopy(pool, companyId, actor, form.get("quote") ?? "")
+            : await openQuotePrintDownload(
+                pool,
+                companyId,
+                actor,
+                form.get("quote") ?? "",
+                form.get("print") ?? "",
+                fileRoot(),
+              );
     if (opened === undefined) return missing();
     return new Response(opened.body, {
       status: 200,

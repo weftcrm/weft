@@ -18,6 +18,7 @@ import {
   type PrintOp,
   type PrintTemplate,
   PrintTemplateError,
+  printContent,
   printCoverage,
   printSampleOf,
   printTemplateOf,
@@ -557,5 +558,62 @@ describe("the template of a print", () => {
     expect(two.doc.info).toContain("weft print template quote version 2");
     expect(three.doc.info).toContain("weft print template quote version 3");
     expect(sha(two.bytes)).not.toBe(sha(three.bytes));
+  });
+});
+
+/** Every string a value holds, at any depth. */
+function stringsOf(value: unknown): string[] {
+  if (typeof value === "string") return value === "" ? [] : [value];
+  if (Array.isArray(value)) return value.flatMap(stringsOf);
+  if (value && typeof value === "object") return Object.values(value).flatMap(stringsOf);
+  return [];
+}
+
+/** The sample with a line discount, a price with VAT, a legal note and a second line. */
+async function richSample(): Promise<PrintInput> {
+  const sample = await loadPrintSample();
+  const [first, ...rest] = sample.lines;
+  if (!first?.money || !sample.money) throw new Error("the sample has no money");
+  return {
+    ...sample,
+    lines: [
+      { ...first, quantity: 2, money: { ...first.money, discountBps: 1250, vatIncluded: true } },
+      ...rest,
+    ],
+    money: {
+      ...sample.money,
+      legalNotes: [
+        ...sample.money.legalNotes,
+        { it: "Nota legale di prova.", en: "A test legal note." },
+      ],
+    },
+  };
+}
+
+describe("one source for the print and the signature screen", () => {
+  it("places in the PDF only words the shared content holds, in both languages", async () => {
+    const template = await loadPrintTemplate();
+    const rich = await richSample();
+    for (const language of ["it", "en"] as const) {
+      const input = { ...rich, language };
+      const content = printContent(template, input);
+      const held = stringsOf(content).map((text) => text.replace(/\s+/g, " "));
+      const layout = layoutQuote(template, input, measure);
+      const footer = Math.max(...layout.ops.map((op) => ("y" in op ? op.y : 0)));
+      const placed = layout.ops.flatMap((op) =>
+        op.op === "text" && op.y !== footer ? [op.text.trim()] : [],
+      );
+      expect(placed.length).toBeGreaterThan(20);
+      const missing = placed.filter((text) => !held.some((value) => value.includes(text)));
+      expect(missing, language).toEqual([]);
+      // The fields the screen once lacked are in the content.
+      expect(content.lines[0]).toMatchObject({ quantity: "2" });
+      expect(content.lines[0]?.discount).toMatch(/12,5|12\.5/);
+      expect(content.lines[0]?.vat).toBeTruthy();
+      expect(content.lines[0]?.unit).toBeTruthy();
+      expect(content.notes.join(" ")).toContain(
+        language === "it" ? "Nota legale di prova." : "A test legal note.",
+      );
+    }
   });
 });

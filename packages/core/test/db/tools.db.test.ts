@@ -86,8 +86,8 @@ it("matches every SQL admission class and every versioned follow path independen
 });
 
 it("enters the typed effect first in every active reviewed writer and follow", async () => {
-  const rows = await f.admin.query<{ proname: string; prosrc: string }>(
-    `select proname,prosrc from pg_proc where pronamespace='weft'::regnamespace`,
+  const rows = await f.admin.query<{ proname: string; prosrc: string; args: string[] | null }>(
+    `select proname,prosrc,proargnames as args from pg_proc where pronamespace='weft'::regnamespace`,
   );
   for (const tool of [
     ...confirmed,
@@ -95,11 +95,43 @@ it("enters the typed effect first in every active reviewed writer and follow", a
   ]) {
     const definitions = rows.rows.filter((row) => row.proname === tool.writer);
     expect(definitions, tool.name).toHaveLength(1);
-    const first = definitions[0]?.prosrc.split(";")[0]?.replace(/\s+/g, " ") ?? "";
+    // A writer the signature chain runs is a wrapper of exactly this form: it
+    // calls its body at once without a signing proof, so the body below must
+    // enter the typed effect first, as any writer does.
+    let body = definitions[0]?.prosrc ?? "";
+    let step: string | undefined;
+    let target: string | undefined;
+    if (body.includes(`weft.${tool.writer}_held(`)) {
+      const held = `weft\\.${tool.writer}_held\\(${(definitions[0]?.args ?? []).join(", ")}\\)`;
+      const action = tool.action.split("@")[0]?.replaceAll(".", "\\.");
+      const wrapper = body
+        .replace(/\s+/g, " ")
+        .match(
+          new RegExp(
+            `^ declare (\\w+) [a-z\\[\\]]+; begin if not weft\\.signing_proven\\(\\) then return ${held}; end if; ` +
+              `perform weft\\.quote_sign_step\\(([^;]*'${action}'[^;]*), (p_\\w+)\\); perform weft\\.signing_hold\\(\\); ` +
+              `\\1 := ${held}; perform weft\\.signing_release\\(\\); return \\1; end $`,
+          ),
+        );
+      expect(wrapper, tool.name).not.toBeNull();
+      step = wrapper?.[2];
+      target = wrapper?.[3];
+      const bodies = rows.rows.filter((row) => row.proname === `${tool.writer}_held`);
+      expect(bodies, tool.name).toHaveLength(1);
+      body = bodies[0]?.prosrc ?? "";
+    }
+    const first = body.split(";")[0]?.replace(/\s+/g, " ") ?? "";
     expect(first, tool.name).toMatch(
       /^ declare company (pg_catalog\.)?uuid := weft\.team_effect\(\s*p_call,/,
     );
     expect(first).toContain(`'${tool.action.split("@")[0]}'`);
+    // The step asked before the hold names the action and target of the effect.
+    if (step && target) {
+      expect(first.replace(/\(\s+/g, "("), tool.name).toContain(
+        `weft.team_effect(p_call, ${step}, `,
+      );
+      expect(first, tool.name).toMatch(new RegExp(`, '[a-z_.]+', ${target}\\b`));
+    }
     const args = tool.checkedArgs ?? followPaths.find((e) => e.child === tool.action)?.args;
     expect(args).toBeDefined();
     const fields = args

@@ -21,7 +21,7 @@
 // effect and its fact are kept together or not at all. A handler may name
 // follow-up actions. The registry runs each one in that same transaction, on
 // an attempt of its own, before the call's fact is written. A follow that
-// fails rolls the call back with it. Nested follows stop at two levels.
+// fails rolls the call back with it. Nested follows stop at three levels.
 // Follow is core-internal. A plugin action cannot return one; opening that
 // to plugins is a later decision.
 //
@@ -480,8 +480,12 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
   const describe = (ref: string): ActionInfo | undefined =>
     typeof ref === "string" ? actions.get(ref)?.info : undefined;
 
-  /** Nested follows stop here: the call, then one follow, then one follow of that. */
-  const FOLLOW_DEPTH = 2;
+  /**
+   * Nested follows stop here: the call and three levels of follows. A signed
+   * quote (S93) follows with its order, which follows with the deal and the
+   * customer, which is the deepest chain the core declares.
+   */
+  const FOLLOW_DEPTH = 3;
 
   /** Writes the call's fact and closes its attempt. The effect transaction is still open. */
   async function finishCall(
@@ -660,7 +664,11 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
     }
     const actor = copyActor(givenActor);
     const via =
-      actor.kind === "user" ? (actor.credential?.kind === "web" ? "web" : "mcp") : requestedVia;
+      actor.kind === "user"
+        ? actor.credential?.kind === "web" || actor.credential?.kind === "signing"
+          ? "web"
+          : "mcp"
+        : requestedVia;
     const target = snapshot<Target>(givenTarget, ["kind", "id"]);
     const undo =
       givenUndo === undefined

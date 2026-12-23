@@ -155,7 +155,7 @@ jobs:
   browser:
     name: Browser tests, PostgreSQL ${{ matrix.postgres }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:

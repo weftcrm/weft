@@ -4,10 +4,16 @@ import type pg from "pg";
 export type Credential =
   | { readonly kind: "web"; readonly session: string }
   | { readonly kind: "assistant"; readonly token: string }
-  | { readonly kind: "confirmed"; readonly confirmation: string; readonly session: string };
+  | { readonly kind: "confirmed"; readonly confirmation: string; readonly session: string }
+  /**
+   * The signing screen of one quote (S93). Its token proves the salesperson
+   * only while the signing request is open, and only for the signature.
+   */
+  | { readonly kind: "signing"; readonly token: string };
 
 export function hasCredential(value: Credential | undefined): boolean {
-  if (value?.kind === "assistant") return typeof value.token === "string" && value.token !== "";
+  if (value?.kind === "assistant" || value?.kind === "signing")
+    return typeof value.token === "string" && value.token !== "";
   return (
     (value?.kind === "web" ||
       (value?.kind === "confirmed" &&
@@ -31,10 +37,14 @@ export async function proveCredential(
       ? client.query<{ person: string }>("select weft.bind_assistant($1) as person", [
           credential.token,
         ])
-      : client.query<{ person: string }>("select weft.prove_confirmed_call($1,$2) as person", [
-          credential.confirmation,
-          credential.session,
-        ]));
+      : credential.kind === "signing"
+        ? client.query<{ person: string }>("select weft.prove_signing($1) as person", [
+            credential.token,
+          ])
+        : client.query<{ person: string }>("select weft.prove_confirmed_call($1,$2) as person", [
+            credential.confirmation,
+            credential.session,
+          ]));
   const person = result.rows[0]?.person;
   if (!person) throw new Error("Missing database identity");
   return person;
