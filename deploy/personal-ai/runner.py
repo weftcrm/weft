@@ -11,7 +11,7 @@ import sys
 from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
 
-from questions import CANDIDATES, LIMITED, RENEWAL, STATUS, TRIALS, TURNS, USAGE, destinations, filtered, profile, receipt, word
+from questions import CANDIDATES, RENEWAL, STATED, TRIALS, destinations, filtered, profile, receipt, word
 from protocol import ASK_SECONDS, FRAME, LIMITS, PROGRAMS, PROMPT, bridge, challenge, valid
 from store import HOME, TEMP, WORK, Store, clear, prepare
 
@@ -275,20 +275,16 @@ class Job:
         if rc < 0:
             # Killed by a signal, for example when the memory is full.
             return "threads" if denied_threads() > self.denied else "server"
-        if TURNS.search(self.errors):
-            return "turns"
-        if USAGE.search(self.errors):
-            return "usage"
-        if LIMITED.search(self.errors):
-            return "limited"
+        for reason, message in STATED.get(self.provider, {}).items():
+            # Without a permitted CONNECT the provider cannot have answered.
+            if message.search(self.errors) and (self.observed or reason == "turns"):
+                return reason
         if self.refused & RENEWAL.get(self.provider, set()):
             return "host"
-        if STATUS.search(self.errors):
-            return "provider"
         if denied_threads() > self.denied:
             return "threads"
         # The proxy is the only way out, so no permitted CONNECT means that
-        # the question never left.
+        # the question never left. One such CONNECT proves only an attempt.
         return "ended" if self.observed else "start"
 
     def broken(self):

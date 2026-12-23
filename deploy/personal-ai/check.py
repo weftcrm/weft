@@ -305,7 +305,10 @@ for provider in PROGRAMS:
         assert call(dict(ask, maxOutputBytes=12)) == {"state": "unanswered", "reason": "long"}
         # Claude has no host that renews a sign-in, so nothing explains its exit.
         for case, why in (*((case, "held") for case in ("leak", "new", "token", "sk", "jwt", "refresh", "repeat")),
-                          ("overflow", "output"), ("quota", "usage"), ("limited", "limited"),
+                          ("overflow", "output"),
+                          # The pinned Claude has no known message, so its text gives no reason.
+                          ("quota", None if provider == "Claude" else "usage"),
+                          ("limited", None if provider == "Claude" else "limited"),
                           ("empty", "unreadable"), ("garbled", "unreadable"),
                           ("killed", "server"),
                           ("exit", None if provider == "Claude" else "host")):

@@ -250,27 +250,50 @@ def check_verdict():
     assert failed == dict(reason="tool", hosts=["chatgpt.com"], refused=["auth.openai.com"], unnamed=0)
 
 
-# What the pinned programs print on stderr, by the reason that it states.
+# Every accepted message, quoted from the pinned programs. They printed them for
+# invented answers of the provider. offline.py repeats the main ones in CI.
 TURNS = b"Max turns reached\nError: max turns reached\n"
-STATED = {
-    "turns": (TURNS,),
-    "usage": ("ERROR: You\u2019ve hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro).\n".encode(),
-              b"Error: You've reached your free Grok Build usage limit for now.\n",
-              "Error: You\u2019ve hit the credit limit for your plan.\n".encode()),
-    # A 429 or a rate limit is not a quota of the plan.
-    "limited": (b"ERROR: exceeded retry limit, last status: 429 Too Many Requests. Try again later.\n",
-                b"Error: You've hit your team's API rate limit.\n",
-                b"Error: You've hit the rate limit for your plan. Try again later.\n",
-                b'Error: Internal error: {\n  "message": "x",\n  "http_status": 429\n}\n'),
-    "provider": (b"ERROR: unexpected status 403 Forbidden: x\n",
-                 b'Error: Internal error: {\n  "message": "API error (status 402 Payment Required): x",\n'
-                 b'  "http_status": 402\n}\n'),
-    # Near misses, and errors that name no cause.
-    "ended": (b"You have hit your usage limit\n", b"I say: Error: max turns reached\n",
-              b"I say: ERROR: You have hit your usage limit\n",
-              b'Error: x\n  "http_status": 4290\n', b"ERROR: unexpected status 200 OK\n",
-              b"ERROR: You have hit your head on the limit\n", b"ERROR: stream closed\n", b""),
-}
+LIMIT = "ERROR: You’ve hit your usage limit. "
+CREDITS = "https://chatgpt.com/settings/usage to purchase more credits or try again "
+RETRY = "ERROR: exceeded retry limit, last status: 429 Too Many Requests{}. Try again later. " \
+        "If this keeps happening, check your provider's rate limits.\n"
+URL = "url: https://chatgpt.com/backend-api/codex/responses"
+QUOTED = [
+    ("OpenAI", "usage", LIMIT + "Upgrade to Plus to continue using Codex (https://chatgpt.com/explore/plus), "
+                                "or try again later.\n"),
+    ("OpenAI", "usage", LIMIT + "Upgrade to Pro (https://chatgpt.com/explore/pro), visit " + CREDITS + "later.\n"),
+    ("OpenAI", "usage", LIMIT + "Upgrade to Pro (https://chatgpt.com/explore/pro), visit " + CREDITS + "at 6:50 PM.\n"),
+    ("OpenAI", "usage", LIMIT + "Visit " + CREDITS + "at Dec 27th, 2026 4:10 AM.\n"),
+    # A limit of the workspace, or one without a plan, is not the plan of the person.
+    ("OpenAI", "limited", LIMIT + "To get more access now, send a request to your admin or try again later.\n"),
+    ("OpenAI", "limited", LIMIT + "Try again later.\n"),
+    ("OpenAI", "limited", RETRY.format("")),
+    ("OpenAI", "limited", RETRY.format(", request id: 0a1b-req")),
+    ("OpenAI", "provider", 'ERROR: unexpected status 403 Forbidden: {"detail": "x"}, ' + URL + "\n"),
+    ("OpenAI", "provider", 'ERROR: unexpected status 503 Service Unavailable: {"detail": "x"}, ' + URL
+     + ", cf-ray: 9abc-MXP, request id: 0a1b-req\n"),
+    ("Grok", "turns", TURNS.decode()),
+    ("Grok", "usage", "Error: You’ve reached your free Grok Build usage limit for now. Get SuperGrok for much higher "
+                      "limits, or try again later: https://grok.com/supergrok?referrer=grok-build\n"),
+    ("Grok", "limited", "Error: Request failed (HTTP 429).\n"),
+    ("Grok", "provider", 'Error: Internal error: {\n  "message": "API error (status 403 Forbidden): invented",\n'
+                         '  "http_status": 403\n}\n'),
+]
+# Texts that only resemble a message, local notes and errors that name no cause.
+OPEN = [
+    "ERROR: You have hit your usage limit for this minute. Try again later.\n",
+    "ERROR: You’ve hit your usage limit for GPT. Switch to another model now, or try again later.\n",
+    "Error: You’ve hit the rate limit for your plan. Upgrade your account or try again later.\n",
+    "ERROR: could not read local rate limit settings\n", "Error: Too many requests\n",
+    "ERROR: unexpected status 503 Service Unavailable\n",
+    "ERROR: unexpected status 503 Service Unavailable: x, url: https://auth.openai.com/oauth/token\n",
+    "ERROR: unexpected status 200 OK: x, " + URL + "\n", "ERROR: stream closed\n",
+    'Error: Internal error: {\n  "message": "API error (status 403 Forbidden): x",\n  "http_status": 429\n}\n', "",
+]
+
+
+def stated(provider, text, **values):
+    return verdict(job(provider=provider, errors=text.encode(), **values), rc=1)["reason"]
 
 
 def check_stopped():
@@ -279,17 +302,30 @@ def check_stopped():
     assert verdict(job(refused=grok, provider="Grok", errors=TURNS), rc=1) == dict(
         reason="turns", hosts=["chatgpt.com"], refused=grok, unnamed=0)
     assert verdict(job(refused=grok, provider="Grok"), rc=1)["reason"] == "ended"
-    for reason, texts in STATED.items():
-        for errors in texts:
-            assert verdict(job(errors=errors), rc=1)["reason"] == reason, errors
-            # A refused renewal explains only what the program does not state.
-            explained = "host" if reason in ("provider", "ended") else reason
-            assert verdict(job(refused=["auth.openai.com"], errors=errors), rc=1)["reason"] == explained, errors
+    for provider, reason, text in QUOTED:
+        case = (provider, reason, text)
+        assert stated(provider, text) == stated(provider, "warning: x\n" + text) == reason, case
+        # The message decides before a refused renewal. It is about the same failure.
+        assert stated(provider, text, refused=["auth.openai.com", "auth.x.ai"]) == reason, case
+        # No permitted CONNECT, no answer of the provider.
+        assert stated(provider, text, observed=()) == ("turns" if reason == "turns" else "start"), case
+        # The whole message, at the start of a line, as the last one, from its own program.
+        line = text.removeprefix("Max turns reached\n")
+        for other in ("note: " + line, line + "Another message\n", line.rstrip()[:-12] + "\n",
+                      line.rstrip() + " for this minute\n", line.replace("rror: ", "rror: local ", 1)
+                      .replace("RROR: ", "RROR: local ", 1)):
+            assert stated(provider, other) == "ended", (case, other)
+        for stranger in {"OpenAI", "Grok", "Claude", "Gemini"} - {provider}:
+            assert stated(stranger, text) == "ended", (case, stranger)
+    for text in OPEN:
+        for provider in ("OpenAI", "Grok"):
+            assert stated(provider, text) == "ended", (provider, text)
+    assert stated("OpenAI", "", refused=["auth.openai.com"]) == "host"
     # A program that something killed is a fault of this server.
-    for values in ({}, dict(observed=()), dict(refused=["auth.openai.com"]), dict(errors=TURNS)):
+    for values in ({}, dict(observed=()), dict(refused=["auth.openai.com"]), dict(provider="Grok", errors=TURNS)):
         assert verdict(job(**values), rc=-9)["reason"] == "server", values
     # An answer decides alone. Error texts count only for a failed program.
-    assert verdict(job(errors=TURNS))["receipt"]
+    assert verdict(job(provider="Grok", errors=TURNS))["receipt"]
 
 
 def check_threads():
@@ -305,7 +341,7 @@ def check_threads():
     with patch.object(runner, "EVENTS", events):
         assert runner.denied_threads() == 3
         for denied, reason in ((3, "start"), (2, "threads")):
-            item = job(observed=(), refused=["ab.chatgpt.com"])
+            item = job(observed=(), refused=["grok.com"], provider="Grok")
             item.denied = denied
             assert verdict(item, rc=1)["reason"] == reason
         # What the program states itself comes first.
@@ -375,6 +411,8 @@ BROKEN = [  # The reason for a person, the reason of the check when it differs, 
     ("unreadable", None, dict(output=b"[]", provider="Claude")),
     ("unreadable", None, dict(output=b"{}", provider="Claude")),
     ("unreadable", None, dict(output=b'{"result":" "}', provider="Claude")),
+    # Half a character: valid JSON that no text can hold.
+    ("unreadable", None, dict(output=b'{"result":"\\ud800"}', provider="Claude")),
     # More text than all output may hold, whatever the length of the answer.
     ("output", None, dict(output=65537)),
     # Faults of this server: a home that grew too large, and a killed program.
@@ -448,6 +486,10 @@ def check_proxy_records():
     for host in ("ab.chatgpt.com", "chatgpt.com"):
         asyncio.run(connect(host))
     assert item.refused == {"ab.chatgpt.com"} and item.observed == {"chatgpt.com"}
+    # The gateway socket refused this one, so nothing may claim a connection.
+    assert verdict(item, rc=1)["reason"] == "ended"
+    assert "tried a permitted connection" in qualify.REASONS["ended"]
+    assert "opened" not in " ".join(qualify.REASONS.values())
     assert item.unnamed == 0
     # Another port, method or form, capitals and an early end are only counted.
     for line in ("CONNECT {}:80 HTTP/1.1\r\n\r\n", "GET http://{}/ HTTP/1.1\r\n\r\n",

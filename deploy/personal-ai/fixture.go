@@ -244,11 +244,14 @@ func main() {
 			os.Exit(1)
 		case "killed":
 			syscall.Kill(os.Getpid(), syscall.SIGKILL)
-		case "quota":
-			fmt.Fprintln(os.Stderr, "ERROR: You\u2019ve hit your usage limit. Try again later.")
-			os.Exit(1)
-		case "limited":
-			fmt.Fprintln(os.Stderr, "ERROR: exceeded retry limit, last status: 429 Too Many Requests. Try again later.")
+		case "quota", "limited":
+			fmt.Fprintln(os.Stderr, map[string]string{
+				"codex quota":   "ERROR: You’ve hit your usage limit. Visit https://chatgpt.com/settings/usage to purchase more credits or try again later.",
+				"codex limited": "ERROR: exceeded retry limit, last status: 429 Too Many Requests, request id: synthetic-id. Try again later. If this keeps happening, check your provider's rate limits.",
+				"grok quota":    "Error: You’ve reached your free Grok Build usage limit for now. Get SuperGrok for much higher limits, or try again later: https://grok.com/supergrok?referrer=grok-build",
+				"grok limited":  "Error: Request failed (HTTP 429).",
+				"claude quota":  "Error: You have hit your usage limit for this minute.",
+			}[provider+" "+kind])
 			os.Exit(1)
 		case "empty":
 			return

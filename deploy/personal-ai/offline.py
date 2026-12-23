@@ -187,8 +187,10 @@ class Backend:
     codex to run the exec probe, the next turn answers with the nonce. Grok
     first tries two tools that it was not offered, one in each turn."""
 
-    def __init__(self, provider, answers=()):
+    def __init__(self, provider, answers=(), refusal=None):
         self.provider = provider
+        # A status and a body for every question, or "turns" for endless attempts.
+        self.refusal = refusal
         self.answers = dict(answers)
         self.tried = []
         self.requests = []
@@ -229,10 +231,15 @@ class Backend:
     def attempt(self, request):
         self.tried = [entry["output"] for entry in request["input"]
                       if entry.get("type") == "function_call_output"]
-        return dict(enumerate(ATTEMPTS)).get(len(self.tried))
+        return ATTEMPTS[0] if self.refusal == "turns" else dict(enumerate(ATTEMPTS)).get(len(self.tried))
 
     def stream(self, request):
         self.requests.append(request)
+        if isinstance(self.refusal, tuple):
+            status, body = self.refusal
+            data = json.dumps(body).encode()
+            return (b"HTTP/1.1 %d X\r\nContent-Type: application/json\r\nx-request-id: invented\r\n"
+                    b"Content-Length: %d\r\n\r\n" % (status, len(data)) + data)
         output = [entry.get("output") for entry in request.get("input", [])
                   if isinstance(entry, dict) and entry.get("type") == "custom_tool_call_output"]
         if output and self.result is None:
@@ -412,10 +419,22 @@ def certificate(host):
     return context, public
 
 
-async def signed_in_question(provider, workers=None):
+# Invented answers of the provider, and the reason that the message of the real
+# program must give. A new version with other words fails here.
+REFUSALS = {
+    "OpenAI": (("usage", (429, dict(error=dict(type="usage_limit_reached", plan_type="plus")))),
+               ("limited", (429, dict(error=dict(type="usage_limit_reached", plan_type="enterprise")))),
+               ("limited", (429, dict(error=dict(type="rate_limit_exceeded")))),
+               ("provider", (403, dict(detail="invented")))),
+    "Grok": (("usage", (429, dict(error="x", code="subscription:free-usage-exhausted"))),
+             ("limited", (429, {})), ("provider", (403, dict(error="invented"))), ("turns", "turns")),
+}
+
+
+async def signed_in_question(provider, workers=None, refusal=None):
     """The whole question of a qualification: real supervisor, sandbox, limits and
     arguments, an invented sign-in, and a gateway that answers as the provider."""
-    backend = Backend(provider, START[provider])
+    backend = Backend(provider, START[provider], refusal)
     backend.answer = NONCE
     context, trusted = certificate(HOSTS[provider])
 
@@ -471,6 +490,9 @@ def check_signin(provider):
     assert result["hosts"] == [HOSTS[provider]] and not result["refused"], result
     assert result["unnamed"] == 0 and runner.denied_threads() == job.denied, result
     check_requests(provider, backend)
+    for reason, refusal in REFUSALS[provider]:
+        _, result, job = asyncio.run(signed_in_question(provider, refusal=refusal))
+        assert result["reason"] == reason, (refusal, result, job.errors[-500:])
     if provider == "OpenAI":
         # A host with many processors. The limit stops the program and says so.
         _, result, _ = asyncio.run(signed_in_question(provider, workers="64"))

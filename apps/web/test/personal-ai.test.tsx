@@ -826,11 +826,9 @@ describe("a question without an answer", () => {
         );
         // The reason, then the next step.
         expect(text).toMatch(/\. .+\.$/);
-        // Only a stated quota speaks of the plan, only an error status of the account.
+        // Only a stated quota speaks of the plan, only a new connection of the account.
         expect(/\b(?:plan|piano)\b/.test(text)).toBe(reason === "usage");
-        expect(/ (?:account) \{provider\}|\{provider\} account/.test(text)).toBe(
-          reason === "provider",
-        );
+        if (reason !== "host") expect(text).not.toMatch(/account/);
         // A fault of the server asks the person for nothing but patience.
         if (["threads", "start", "server"].includes(reason)) {
           expect(text).toContain(messages === en ? "manages the server" : "gestisce il server");
