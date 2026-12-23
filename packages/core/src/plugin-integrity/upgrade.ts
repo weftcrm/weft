@@ -38,6 +38,43 @@ export function supportsEngine(range: string) {
   );
 }
 
+const ERASE_RANK = { none: 0, parts: 1, record: 2 } as const;
+const sameOwner = (
+  left: { owner?: string; person?: string; file?: true },
+  right: { owner?: string; person?: string; file?: true },
+) => left.owner === right.owner && left.person === right.person && left.file === right.file;
+
+/**
+ * Compare two purpose erasure declarations. An update may add types, entries and
+ * parts, or erase more (none, then parts, then the whole record). Anything else is
+ * weaker and needs the owner's review at the update.
+ */
+export function erasureUpgrade(
+  before: PluginManifest,
+  after: PluginManifest,
+): "same" | "stricter" | "weaker" {
+  const old = before.data.purposeErasure?.records ?? [];
+  const next = after.data.purposeErasure?.records ?? [];
+  if (before.data.purposeErasure && !after.data.purposeErasure) return "weaker";
+  let changed = old.length !== next.length;
+  for (const record of old) {
+    const match = next.find((n) => n.resource === record.resource && n.purpose === record.purpose);
+    if (!match) return "weaker";
+    if (ERASE_RANK[match.erase] < ERASE_RANK[record.erase]) return "weaker";
+    if (match.erase === record.erase) {
+      if (record.erase === "record" && !sameOwner(record, match)) return "weaker";
+      if (record.erase === "parts") {
+        for (const part of record.parts ?? []) {
+          const kept = match.parts?.find((p) => p.path === part.path);
+          if (!kept || !sameOwner(part, kept)) return "weaker";
+        }
+        if ((match.parts?.length ?? 0) !== (record.parts?.length ?? 0)) changed = true;
+      }
+    } else changed = true;
+  }
+  return changed ? "stricter" : "same";
+}
+
 export function additiveUpgrade(before: PluginManifest, after: PluginManifest) {
   return (
     before.id === after.id &&

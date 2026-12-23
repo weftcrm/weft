@@ -20,7 +20,7 @@ import { taxPackDeclaresCode } from "../tax-content.ts";
 import { officialPlugin } from "./index.ts";
 import { MAX_FILES, MAX_PACKAGE_BYTES, MAX_PATH_BYTES, validSegment } from "./package.ts";
 
-import { validSteps } from "./upgrade.ts";
+import { erasureUpgrade, validSteps } from "./upgrade.ts";
 
 export const MAX_PRIVATE_PACKAGE_BYTES = 2 * 1024 * 1024;
 export const MAX_TRUST_CONFIG_BYTES = 64 * 1024;
@@ -127,6 +127,8 @@ export interface PrivatePackagePreview {
   readonly consentDigest: string;
   readonly permissions: string;
   readonly changedPermissions?: string;
+  /** The update would erase less for a purpose: the owner must review it at the update. */
+  readonly erasureWeaker?: true;
 }
 
 export type PrivateInspectionResult =
@@ -896,6 +898,9 @@ export function inspectPrivatePluginPackage(
       permissions: summarize(verified.manifest, locale),
       ...(checked?.ok
         ? { changedPermissions: summarize(verified.manifest, locale, checked.manifest) }
+        : {}),
+      ...(checked?.ok && erasureUpgrade(checked.manifest, verified.manifest) === "weaker"
+        ? { erasureWeaker: true as const }
         : {}),
     },
   };

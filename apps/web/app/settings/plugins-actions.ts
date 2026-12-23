@@ -81,6 +81,7 @@ export async function submitPluginAction(form: FormData): Promise<void> {
             person,
             String(form.get("plugin")),
             String(form.get("digest")),
+            { acceptWeakerErasure: form.get("erasure") === "yes" },
           )
         ).answer;
       } else if (action === "bind") {
@@ -134,7 +135,9 @@ export async function submitPluginAction(form: FormData): Promise<void> {
           answer = "manifest";
           issue = input.error;
         } else {
-          const result = await installPlugin(business, companyId, person, input.text);
+          const result = await installPlugin(business, companyId, person, input.text, {
+            acceptWeakerErasure: form.get("erasure") === "yes",
+          });
           answer = result.answer;
           if (result.answer === "manifest") issue = result.refusal.issues[0]?.code;
         }
