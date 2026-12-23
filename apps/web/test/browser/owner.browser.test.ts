@@ -8347,8 +8347,37 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(quote);
       await run("Configura pannelli");
+      // Read the confirmed survey: its values arrive as proposals, never as answers.
+      await dialog.getByLabel(/Misure da/).selectOption("survey");
+      const survey = dialog.getByRole("group", { name: /Foglio del rilievo/ });
+      await survey.getByLabel("Cerca").press("Enter");
+      await survey.getByRole("radio", { name: /Foglio firmato 1/ }).focus();
+      await page.keyboard.press("Space");
+      await expect(survey.getByText(/Scelto: Foglio firmato 1/)).toBeVisible();
+      await expect(dialog.getByText("Proposto: Rovere")).toBeVisible();
+      await dialog
+        .locator(".flow-proposal")
+        .filter({ hasText: "Proposto: 90 cm" })
+        .getByRole("button", { name: "Usa la proposta" })
+        .tap();
+      await expect(dialog.getByText("Valore proposto, confermato solo alla firma.")).toBeVisible();
       await dialog.getByLabel(/Finitura/).selectOption("ash");
+      await expect(dialog.getByRole("group", { name: /Persona per il lato A/ })).toHaveCount(0);
+      await dialog.getByLabel(/Disposizione/).selectOption("two");
+      for (const side of ["A", "B"]) {
+        const person = dialog.getByRole("group", {
+          name: new RegExp("Persona per il lato " + side),
+        });
+        await person.getByRole("button", { name: "Trova" }).tap();
+        await person.getByRole("radio", { name: "Anna Bianchi" }).check();
+      }
+      const sent: Record<string, unknown>[] = [];
+      await page.route(endpoint, async (route) => {
+        sent.push(route.request().postDataJSON());
+        await route.continue();
+      });
       await button("Continua").tap();
+      await expect(dialog.getByLabel(/Riferimento del pezzo/)).toHaveCount(0);
       await dialog.getByLabel(/Riferimento/).fill("B41");
       await dialog.getByLabel(/Nota per il laboratorio/).fill("Campione");
       expect(
@@ -8364,6 +8393,22 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await button("Conferma e firma").tap();
       await expect(dialog.getByText(/Foglio firmato 2/)).toBeVisible();
       await expect(dialog.getByText("B42", { exact: true })).toBeVisible();
+      await page.unroute(endpoint);
+      // The page sends only shown answers, the read version and the accepted proposal.
+      const signing = sent.find((body) => body.phase === "confirm");
+      expect(signing?.basis).toMatch(/^[a-f0-9]{64}$/);
+      expect(signing?.origins).toEqual({ width: "proposed" });
+      expect(Object.keys(signing?.values ?? {}).sort()).toEqual([
+        "code",
+        "finish",
+        "layout",
+        "note",
+        "origin",
+        "person_a",
+        "person_b",
+        "survey",
+        "width",
+      ]);
       await page.evaluate(() => {
         window.print = () => {
           const article = document.querySelector("dialog[data-print] article");

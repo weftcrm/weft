@@ -1,14 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   checkStoredManifest,
   checkValues,
   type Decisions,
+  type FieldOrigins,
+  type FieldOwners,
   type Flow,
+  type FlowBlock,
   type FlowOutput,
   type FlowState,
   type FlowValues,
+  fieldPersons,
+  fieldSteps,
+  invalidField as invalidFieldOf,
   isPluginId,
+  shownValues,
+  usesStructure,
+  visibleBlocks,
 } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
@@ -116,7 +126,7 @@ function validTarget(t: unknown): t is ObjectMap {
 function matrix(v: unknown, n: number) {
   return (
     Array.isArray(v) &&
-    v.length <= 32 &&
+    v.length <= 64 &&
     v.every(
       (row) =>
         Array.isArray(row) &&
@@ -137,9 +147,23 @@ export function validOutput(flow: Flow, v: unknown): v is FlowOutput {
   );
 }
 
+interface Source {
+  id: string;
+  number: number;
+  version: number;
+  at: string;
+  values: FlowValues;
+}
+interface Picked {
+  key: string;
+  version: number;
+  label: string;
+  value?: Record<string, unknown>;
+}
 interface Snapshot extends FlowState {
   status: string;
   replayed: boolean;
+  people?: Record<string, { name: string | null; consent: FlowState["consent"] }>;
   context: {
     actor: string;
     subject: string | null;
@@ -149,6 +173,9 @@ interface Snapshot extends FlowState {
     catalog: unknown;
     source: unknown;
     owner: boolean;
+    people: string[];
+    sheets: Record<string, Source & { digest?: string }>;
+    picks: Record<string, Picked>;
   };
 }
 function project(s: Snapshot, requestable: boolean) {
@@ -158,6 +185,50 @@ function project(s: Snapshot, requestable: boolean) {
   if (s.status !== "ok")
     return { status: s.status, ...(s.status === "consent_missing" && request) };
   return { ...publicState, ...request };
+}
+
+const PHASES = ["open", "calculate", "confirm", "internal", "print", "check", "list", "propose"];
+
+/** References the database must resolve for these shown answers. Never more. */
+function references(flow: Flow, shown: FlowValues) {
+  const persons: Record<string, string> = {};
+  const sheets: Record<string, { id: string; owner?: string }> = {};
+  const picks: Record<string, string> = {};
+  const owner = fieldPersons(flow);
+  for (const b of visibleBlocks(flow, shown)) {
+    const v = b.name === undefined ? undefined : shown[b.name];
+    if (typeof v !== "string" || !b.name) continue;
+    const person = owner.get(b.name);
+    const by = person ? shown[person] : undefined;
+    if (b.component === "person") persons[b.name] = v;
+    if (b.component === "sheet")
+      sheets[b.name] = { id: v, ...(typeof by === "string" && { owner: by }) };
+    if (b.component === "pick") picks[b.name] = v;
+  }
+  return { persons, sheets, picks };
+}
+
+/** The contact that owns each shown field: its side's person, or the document's subject. */
+function ownerOf(flow: Flow, values: FlowValues, subject: string | null) {
+  const persons = fieldPersons(flow);
+  return (name: string) => {
+    const person = persons.get(name);
+    const v = person ? values[person] : undefined;
+    return typeof v === "string" ? v : subject;
+  };
+}
+
+/** Protected fields whose owner has no live consent are closed: not shown, saved or sent. */
+function closedFields(flow: Flow, values: FlowValues, snapshot: Snapshot) {
+  const closed = new Set<string>();
+  if (!snapshot.people) return closed;
+  const owner = ownerOf(flow, values, snapshot.context.subject);
+  for (const b of flow.blocks)
+    if (b.protected && b.name) {
+      const who = owner(b.name);
+      if (!who || snapshot.people[who]?.consent !== "yes") closed.add(b.name);
+    }
+  return closed;
 }
 
 export async function pluginFlow(
@@ -171,6 +242,7 @@ export async function pluginFlow(
 ): Promise<Partial<FlowState> & { status: string; subject?: string | null; field?: string }> {
   const invalid = { status: "invalid" };
   const denied = { status: "permission_lost" };
+  const changed = { status: "version_changed" };
   if (
     !isPluginId(pluginId) ||
     !object(input) ||
@@ -185,19 +257,29 @@ export async function pluginFlow(
       "request",
       "values",
       "decisions",
+      "basis",
+      "origins",
+      "list",
+      "step",
     ])
   )
     return invalid;
   const { phase, target, generation, stamp, request } = input;
   const confirm = phase === "confirm";
   const run = confirm || phase === "calculate";
-  if (!run && phase !== "open" && phase !== "print" && phase !== "internal" && phase !== "check")
-    return invalid;
+  const listing = phase === "list";
+  const proposing = phase === "propose";
+  if (typeof phase !== "string" || !PHASES.includes(phase)) return invalid;
   if (phase !== "open" && (typeof stamp !== "string" || !/^[a-f0-9]{64}$/.test(stamp)))
     return invalid;
   if (confirm && (!uuid(request) || target.slot === "app.menu" || target.sheet)) return invalid;
+  if (
+    input.basis !== undefined &&
+    (typeof input.basis !== "string" || !/^[a-f0-9]{64}$/.test(input.basis))
+  )
+    return invalid;
   if (target.slot === "archive") {
-    if (run || phase === "print") return denied;
+    if (run || phase === "print" || listing || proposing) return denied;
     const frozen = await asViewer(
       business,
       companyId,
@@ -212,12 +294,13 @@ export async function pluginFlow(
     );
     if (!frozen?.saved || frozen.pluginId !== pluginId || frozen.generation !== generation)
       return denied;
-    if (phase !== "open" && stamp !== frozen.stamp) return { status: "version_changed" };
+    if (phase !== "open" && stamp !== frozen.stamp) return changed;
     return { ...frozen, status: "ok" };
   }
   const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, options);
   if (!pkg) return { status: "plugin_disabled" };
   if (pkg.answer !== "verified") return { status: "plugin_invalid" };
+  const packageDigest = pkg.packageDigest;
   if (pkg.revision !== generation) return { status: "plugin_updated" };
   const checked = checkStoredManifest(pkg.manifest);
   if (!checked.ok) return { status: "plugin_invalid" };
@@ -226,14 +309,43 @@ export async function pluginFlow(
   );
   const flow = view?.content?.flow;
   if (!view?.content || !flow || Boolean(pkg.digest) === Boolean(flow.binding)) return invalid;
+  const structured = usesStructure(flow);
   const requestable = Boolean(
     flow.purpose && checked.manifest.data.consentRequests?.[flow.purpose],
   );
+  // Answers come only with the phases that read them. Every name must be declared.
+  const inputs = new Map(flow.blocks.flatMap((b) => (b.name ? [[b.name, b] as const] : [])));
+  const answered = run || listing || proposing;
+  if (answered && (!object(input.values) || (run && !object(input.decisions)))) return invalid;
+  const raw = (answered ? input.values : {}) as FlowValues;
+  if (Object.keys(raw).some((k) => !inputs.has(k))) return invalid;
+  let list: { field: string; query: string; page: number } | undefined;
+  if (listing) {
+    const l = input.list;
+    if (
+      !object(l) ||
+      !keys(l, ["field", "query", "page"]) ||
+      typeof l.field !== "string" ||
+      !["person", "sheet", "pick"].includes(String(inputs.get(l.field)?.component)) ||
+      typeof l.query !== "string" ||
+      l.query.length > 64 ||
+      /\p{Cc}/u.test(l.query) ||
+      !Number.isSafeInteger(l.page) ||
+      Number(l.page) < 0 ||
+      Number(l.page) > 1000
+    )
+      return invalid;
+    list = { field: l.field, query: l.query, page: Number(l.page) };
+  } else if (input.list !== undefined) return invalid;
+  const step = input.step;
+  if (proposing !== (step !== undefined)) return invalid;
+  if (proposing && (!Number.isSafeInteger(step) || Number(step) < 0 || Number(step) > 128))
+    return invalid;
   const fingerprint = createHash("sha256").update(JSON.stringify(input)).digest("hex");
-  const query = (expected: unknown, payload?: unknown) =>
+  const query = (expected: unknown, payload: unknown, answers: unknown) =>
     asViewer(business, companyId, actor, async (client) => {
       const result = await client.query<{ snapshot: Snapshot }>(
-        "select weft.plugin_flow($1,$2,$3,$4,$5,$6,$7,$8) snapshot",
+        "select weft.plugin_flow($1,$2,$3,$4,$5,$6,$7,$8,$9) snapshot",
         [
           pluginId,
           generation,
@@ -243,52 +355,71 @@ export async function pluginFlow(
           confirm ? request : null,
           fingerprint,
           payload,
+          answers,
         ],
       );
       return result.rows[0]?.snapshot;
     });
-  const initial = await query(null);
+  // The server, not the browser, decides which answers are shown: hidden answers are
+  // dropped here and never saved or sent. Only the shown references are resolved.
+  const values = structured ? shownValues(flow, false, raw) : raw;
+  const refs = references(flow, values);
+  const listOwner = () => {
+    if (!list || inputs.get(list.field)?.component !== "sheet") return {};
+    const by = ownerOf(flow, values, null)(list.field);
+    return by ? { owner: by } : {};
+  };
+  const answers = () => ({ ...refs, ...(list && { list: { ...list, ...listOwner() } }) });
+  const initial = await query(null, undefined, answers());
   if (!initial) return denied;
   if (initial.status !== "ok") return project(initial, requestable);
   if (phase !== "open" && initial.mode !== input.mode) return { status: "consent_missing" };
   if (run && initial.mode === "revoked")
     return project({ ...initial, status: "consent_missing" }, requestable);
   if (initial.replayed) return project(initial, requestable);
-  if (phase !== "open" && stamp !== initial.stamp) return { status: "version_changed" };
+  if (phase !== "open" && stamp !== initial.stamp) return changed;
+  if (confirm && structured && input.basis !== initial.basis) return changed;
   if ((run || phase === "print") && initial.mode === "declared")
     return { status: "consent_missing" };
-  const inspect = phase === "open" && flow.inspect && !initial.saved && initial.mode === "live";
-  if (!run && !inspect) return project(initial, requestable);
-  if (run && target.slot !== "app.menu" && !initial.editable) return denied;
-  const submitted = inspect ? { values: {}, decisions: {} } : input;
-  if (!object(submitted.values) || !object(submitted.decisions)) return invalid;
-  const values = submitted.values as FlowValues;
-  const decisions = submitted.decisions as Decisions;
+  if (listing)
+    return initial.options
+      ? { ...project(initial, requestable), options: initial.options }
+      : project(initial, requestable);
+  // In a people flow the flow stays live; the subject's own answer still decides
+  // whether the full line and an inspection may reach the plugin.
+  const subjectOpen =
+    !initial.people ||
+    !flow.purpose ||
+    initial.people[String(initial.context.subject)]?.consent === "yes";
+  const inspect =
+    phase === "open" && flow.inspect && !initial.saved && initial.mode === "live" && subjectOpen;
+  if (!run && !inspect && !proposing) return project(initial, requestable);
+  if ((run || proposing) && target.slot !== "app.menu" && !initial.editable) return denied;
+  const manual = initial.mode === "manual";
+  // A closed value (its owner has no live consent) is refused, never silently kept.
+  const closed = closedFields(flow, values, initial);
+  const blocked = structured
+    ? Object.keys(values).find((k) => closed.has(k) || (manual && inputs.get(k)?.protected))
+    : undefined;
+  if (blocked) return { status: "invalid", field: blocked };
+  const decisions = Object.fromEntries(
+    Object.entries((run ? input.decisions : {}) as Decisions).filter(([k]) => k in values),
+  ) as Decisions;
+  if (run && Object.keys(input.decisions as object).some((k) => !inputs.has(k))) return invalid;
   const field =
-    !inspect && checkValues(flow, initial.mode === "manual", values, decisions, confirm);
-  if (field) return { status: "invalid", field };
-  let output: unknown;
-  if (flow.binding === "fields") {
-    // Signed, data-only packages can project an input table without executable code.
-    const rows = Object.entries(values)
-      .filter(([, v]) => typeof v !== "string" || (v.length <= 256 && !/\p{Cc}/u.test(v)))
-      .map(([k, v]) => [k, String(v)]);
-    output = { summary: rows, rows: flow.blocks.some((b) => b.component === "table") ? rows : [] };
-  } else {
-    const context = initial.context;
-    const totals = target.historical
-      ? (context.document as { money: unknown }).money
-      : context.document
-        ? quoteDocumentOf(context.document).totals
-        : null;
-    const operation = inspect ? flow.inspect : confirm ? flow.confirm : flow.calculate;
-    if (!operation) return invalid;
-    const wire = JSON.parse(
+    !inspect && checkValues(flow, manual, values, decisions, confirm && !proposing, closed);
+  if (field && !proposing) return { status: "invalid", field };
+  const context = initial.context;
+  const steps = fieldSteps(flow);
+  const owner = ownerOf(flow, values, context.subject);
+  const wire = (extra: object) =>
+    JSON.parse(
       JSON.stringify(
         {
           ...context,
           document: undefined,
-          ...(initial.mode === "manual" && object(context.line)
+          ...(flow.blocks.some((b) => b.component === "pick") && { catalog: undefined }),
+          ...((initial.mode === "manual" || !subjectOpen) && object(context.line)
             ? {
                 line: {
                   id: context.line.id,
@@ -298,15 +429,124 @@ export async function pluginFlow(
                 },
               }
             : {}),
-          totals,
-          phase,
+          sheets: Object.fromEntries(
+            Object.entries(context.sheets ?? {}).map(([k, v]) => [k, { ...v, digest: undefined }]),
+          ),
+          totals: target.historical
+            ? (context.document as { money: unknown }).money
+            : context.document
+              ? quoteDocumentOf(context.document).totals
+              : null,
           mode: initial.mode,
-          decisions,
           previous: initial.saved && { ...initial.saved, template: undefined, author: undefined },
+          ...extra,
         },
         (_, v) => (typeof v === "bigint" ? String(v) : v),
       ),
     );
+  // Proposals for one step: declared prefills read from a chosen sheet or a picked
+  // record, then the plugin's own `propose` operation. Never confirmed by themselves.
+  const shownNow = new Set(visibleBlocks(flow, values).flatMap((b) => (b.name ? [b.name] : [])));
+  const proposals = new Map<number, FlowValues | "unavailable">();
+  async function propose(at: number): Promise<FlowValues | "unavailable"> {
+    const known = proposals.get(at);
+    if (known) return known;
+    const out: FlowValues = {};
+    const targets = flow?.blocks.filter(
+      (b) =>
+        b.name &&
+        steps.get(b.name) === at &&
+        shownNow.has(b.name) &&
+        !closed.has(b.name) &&
+        !(manual && b.protected) &&
+        ["text", "note", "choice", "number"].includes(b.component),
+    ) as FlowBlock[];
+    for (const b of targets) {
+      if (!b.prefill || !b.name) continue;
+      const sheet = context.sheets?.[b.prefill.from];
+      const pick = context.picks?.[b.prefill.from];
+      const v = sheet ? sheet.values?.[b.prefill.field] : pick?.value?.[b.prefill.field];
+      if (v !== undefined && !invalidProposal(b, v)) out[b.name] = v as FlowValues[string];
+    }
+    if (flow?.propose && !flow.binding && targets.length) {
+      const earlier = Object.fromEntries(
+        Object.entries(values).filter(([k]) => (steps.get(k) ?? 0) < at),
+      );
+      let result: unknown;
+      const answer = await runHostedPlugin(
+        business,
+        jobs,
+        {
+          companyId,
+          actor,
+          pluginId,
+          packageDigest,
+          operation: flow.propose,
+          values: earlier,
+          interaction: {
+            context: wire({ phase: "propose", step: at, decisions: {} }),
+            result: (v) => {
+              result = v;
+            },
+          },
+        },
+        options,
+      );
+      if (answer !== "complete") {
+        proposals.set(at, "unavailable");
+        return "unavailable";
+      }
+      if (!object(result) || !keys(result, ["values"]) || !object(result.values)) {
+        proposals.set(at, "unavailable");
+        return "unavailable";
+      }
+      for (const [k, v] of Object.entries(result.values)) {
+        const b = targets.find((x) => x.name === k);
+        if (!b || invalidProposal(b, v)) {
+          proposals.set(at, "unavailable");
+          return "unavailable";
+        }
+        out[k] = v as FlowValues[string];
+      }
+    }
+    proposals.set(at, out);
+    return out;
+  }
+  if (proposing) {
+    const out = await propose(Number(step));
+    if (out === "unavailable") return { status: "invalid_output" };
+    return { ...project(initial, requestable), proposals: out };
+  }
+  // A value counts as proposed only when the server proposes that same value again now.
+  const origins: FieldOrigins = {};
+  if (confirm) {
+    const claimed = input.origins ?? {};
+    if (
+      !object(claimed) ||
+      Object.entries(claimed).some(([k, v]) => v !== "proposed" || !(k in values))
+    )
+      return invalid;
+    for (const k of Object.keys(values)) {
+      if (claimed[k] === "proposed") {
+        const out = await propose(steps.get(k) ?? 0);
+        if (out === "unavailable") return { status: "invalid_output" };
+        if (!isDeepStrictEqual(out[k], values[k])) return changed;
+        origins[k] = "proposed";
+      } else origins[k] = "typed";
+    }
+  } else if (input.origins !== undefined && !run) return invalid;
+  let output: unknown;
+  if (flow.binding === "fields") {
+    // Signed, data-only packages can project an input table without executable code.
+    // References (a chosen person, sheet or record) are ids, never shown as values.
+    const rows = Object.entries(values)
+      .filter(([k]) => !["sheet", "person", "pick"].includes(String(inputs.get(k)?.component)))
+      .filter(([, v]) => typeof v !== "string" || (v.length <= 256 && !/\p{Cc}/u.test(v)))
+      .map(([k, v]) => [k, String(v)]);
+    output = { summary: rows, rows: flow.blocks.some((b) => b.component === "table") ? rows : [] };
+  } else {
+    const operation = inspect ? flow.inspect : confirm ? flow.confirm : flow.calculate;
+    if (!operation) return invalid;
     const answer = await runHostedPlugin(
       business,
       jobs,
@@ -316,9 +556,9 @@ export async function pluginFlow(
         pluginId,
         packageDigest: pkg.packageDigest,
         operation,
-        values,
+        values: inspect ? {} : values,
         interaction: {
-          context: wire,
+          context: wire({ phase, decisions }),
           result: (v) => {
             output = v;
           },
@@ -341,11 +581,44 @@ export async function pluginFlow(
     messages: view.content.messages,
     blocks: flow.blocks,
   };
-  const submission = confirm ? { values, decisions, output, template } : undefined;
-  if (submission && Buffer.byteLength(JSON.stringify(submission)) > 56000) return invalid;
-  const last = await query(initial.stamp, submission);
+  const owners: FieldOwners = {};
+  if (flow.purpose)
+    for (const k of Object.keys(values)) {
+      const who = owner(k);
+      if (inputs.get(k)?.protected && who) owners[k] = { subject: who, purpose: flow.purpose };
+    }
+  const extras = structured
+    ? {
+        origins,
+        owners,
+        sources: Object.fromEntries(
+          Object.entries(context.sheets ?? {}).map(([k, v]) => [
+            k,
+            { id: v.id, number: v.number, version: v.version, at: v.at },
+          ]),
+        ),
+        picked: Object.fromEntries(
+          Object.entries(context.picks ?? {}).map(([k, v]) => [
+            k,
+            { key: v.key, version: v.version, label: v.label },
+          ]),
+        ),
+      }
+    : Object.keys(owners).length
+      ? { owners }
+      : {};
+  const submission = confirm ? { values, decisions, output, template, ...extras } : undefined;
+  if (submission && Buffer.byteLength(JSON.stringify(submission)) > 240000) return invalid;
+  const last = await query(initial.stamp, submission, {
+    ...answers(),
+    ...(structured && { basis: initial.basis }),
+  });
   if (!last) return denied;
   if (last.status !== "ok") return project(last, requestable);
   if (last.mode !== initial.mode) return { status: "consent_missing" };
   return confirm ? project(last, requestable) : { ...project(last, requestable), output };
+}
+
+function invalidProposal(b: FlowBlock, v: unknown) {
+  return v === undefined || v === "" || invalidFieldOf(b, v);
 }

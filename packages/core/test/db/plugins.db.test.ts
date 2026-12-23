@@ -2692,6 +2692,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0118_web_lines.sql",
     "packages/core/migrations/0119_consent_history_closed.sql",
     "packages/core/migrations/0120_record_ai_destinations.sql",
+    "packages/core/migrations/0121_flow_structure.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6654,6 +6655,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.plugin_event_contexts":
       "Plugin transport and installation state, no core subject mapping",
     "weft.plugin_jobs": "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_sheet_owners":
+      "Subject and purpose of each protected sheet value. Withdrawal and erase_sheet_values remove only that person's values; the row keeps no value.",
     "weft.plugin_sheets":
       "Restricted plugin subject links require export and erasure review. Signed sheets survive purge. S69a redacts protected values on health withdrawal.",
     "weft.plugin_numbers": "Plugin transport and installation state, no core subject mapping",
@@ -9936,8 +9939,9 @@ it("commits interactive sheets, decisions and audit exactly once and rolls back 
   guarded.id = "com.example.guarded";
   const proof = "shared.proof",
     state = "shared.state";
-  guarded.data.adds.companyRecordTypes = [proof, state];
+  guarded.data.adds.companyRecordTypes = [...guarded.data.adds.companyRecordTypes, proof, state];
   guarded.data.companySchemas = {
+    ...guarded.data.companySchemas,
     [proof]: { immutable: true },
     [state]: {
       visibility: "all",
@@ -10448,6 +10452,24 @@ it("commits interactive sheets, decisions and audit exactly once and rolls back 
   });
 }, 30000);
 
+/** The example package with its line flow as 0115 shipped it, for the compatibility tests. */
+function legacyLine<T extends Record<string, string>>(files: T): T {
+  const manifest = JSON.parse(String(files["manifest.json"]));
+  const flow = manifest.ui[1].content.flow;
+  const keep = ["details", "width", "finish", "pieces", "sideA", "code", "sideB", "note"];
+  flow.blocks = flow.blocks
+    .filter(
+      (b: { name?: string; label: string; component: string }) =>
+        keep.includes(b.name ?? b.label) || ["summary", "table", "preview"].includes(b.component),
+    )
+    .map((b: Record<string, unknown>) => {
+      const { when, person, prefill, ...rest } = b;
+      return rest;
+    });
+  delete flow.propose;
+  return { ...files, "manifest.json": JSON.stringify(manifest) } as T;
+}
+
 it("runs an executable flow through the host with bounded reads, immutable lines and fresh authority", async () => {
   const { workshopFiles } = await import("../../../../examples/workshop/package.ts");
   const {
@@ -10483,7 +10505,11 @@ it("runs an executable flow through the host with bounded reads, immutable lines
     }),
   );
   const options = { trust, store, checkoutRoot };
-  const files = workshopFiles(join(import.meta.dirname, "../../../../examples/workshop"));
+  // This test keeps the 0115 line flow: no conditions, people, sheet reads or proposals.
+  // A flow without the new parts must read, confirm and refuse exactly as before.
+  const files = legacyLine(
+    workshopFiles(join(import.meta.dirname, "../../../../examples/workshop")),
+  );
   const pluginId = "com.example.workshop";
   const raw = JSON.stringify(
     createPrivatePluginPackage({
@@ -11189,6 +11215,544 @@ it("runs an executable flow through the host with bounded reads, immutable lines
   } finally {
     barrier.mockRestore();
     launch.mockRestore();
+    await rm(store, { recursive: true, force: true });
+    await rm(checkoutRoot, { recursive: true, force: true });
+  }
+}, 60000);
+
+it("reads sheets, links people, hides answers, proposes values and pages a catalogue on the server", async () => {
+  const { workshopFiles } = await import("../../../../examples/workshop/package.ts");
+  const {
+    addQuoteLine,
+    createQuote,
+    selectRegime,
+    createPriceList,
+    createProduct,
+    createVariant,
+    setPrice,
+    listPrices,
+    VENDITE_ID,
+  } = await import("../../src/index.ts");
+  const gate = await import("../../src/plugin-runner/gate.ts");
+  const tenant = randomUUID(),
+    person = await newCompany(tenant, "Structure");
+  const base = [business, tenant, person] as const;
+  const site = await createSite(...base, "Workshop");
+  const contact = await createContact(...base, { kind: "person", name: "Sample", siteId: site });
+  const relative = await createContact(...base, { kind: "person", name: "Relative", siteId: site });
+  const stranger = await createContact(...base, { kind: "person", name: "Stranger", siteId: site });
+  const [first, second] = [contact, relative].sort();
+  await admin.query(
+    "insert into weft.contact_relations(company_id,first_id,second_id,type) values($1,$2,$3,'family')",
+    [tenant, first, second],
+  );
+  const store = await mkdtemp(join(tmpdir(), "workshop-store-"));
+  const checkoutRoot = await makeReadyBarrierRoot();
+  const publisher = generateKeyPairSync("ed25519"),
+    reviewer = generateKeyPairSync("ed25519");
+  const trust = parsePrivateTrustConfig(
+    encodePrivateTrustConfig({
+      reviewerActive: reviewer.publicKey,
+      publishers: { bottega: [publisher.publicKey] },
+    }),
+  );
+  const options = { trust, store, checkoutRoot };
+  const files = workshopFiles(join(import.meta.dirname, "../../../../examples/workshop"));
+  const pluginId = "com.example.workshop";
+  const raw = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: tenant,
+      files,
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
+  const pkg = inspectPrivatePluginPackage(raw, tenant, trust, "en");
+  if (!pkg.ok) throw Error(pkg.answer);
+  const inputs: { values: Record<string, unknown>; context: Record<string, unknown> }[] = [];
+  let between: (() => Promise<void>) | undefined;
+  const launch = vi.spyOn(supervisor, "startTargetSupervisor").mockResolvedValue({
+    async run(work: supervisor.SupervisedWork) {
+      const signal = AbortSignal.timeout(8000);
+      expect(await work.current(signal)).toBe(true);
+      let input: unknown;
+      await work.start((x) => {
+        input = x;
+        inputs.push(x as (typeof inputs)[number]);
+      }, signal);
+      const path = join(store, work.digest + ".mjs");
+      const result = JSON.parse(
+        execFileSync(process.execPath, [path], {
+          input: JSON.stringify({ type: "start", token: work.token, input, result: true }) + "\n",
+          encoding: "utf8",
+          timeout: 5000,
+          env: {},
+        }),
+      );
+      work.result?.(result.result);
+      await between?.();
+      return "complete";
+    },
+    async close() {},
+  });
+  const barrier = vi.spyOn(gate, "targetBarrierStatus");
+  try {
+    expect(await installPrivatePlugin(...base, raw, pkg.preview.consentDigest, options)).toEqual({
+      answer: "installed",
+    });
+    const verified = await loadPrivatePlugin(jobs, tenant, pluginId, null, options);
+    if (verified?.answer !== "verified") throw Error("unverified " + verified?.answer);
+    const generation = verified.revision;
+    const plugin = (
+      await admin.query("select id from weft.plugins where company_id=$1 and plugin_id=$2", [
+        tenant,
+        pluginId,
+      ])
+    ).rows[0].id;
+    const call = (target: object, data: object = {}) =>
+      pluginFlow(
+        business,
+        jobs,
+        tenant,
+        person,
+        pluginId,
+        { generation, target, phase: "open", ...data },
+        options,
+      );
+    const open = async (target: object) => {
+      const state = await call(target);
+      expect(state.status).toBe("ok");
+      if (!("stamp" in state)) throw Error("no stamp");
+      return { stamp: state.stamp, mode: state.mode };
+    };
+    const consent = async (choice: "yes" | "no", subject: string, review = false) => {
+      const issued = await issueConsent(...base, {
+        plugin,
+        purpose: "archive",
+        subject,
+        channel: "link",
+        review,
+        role: "self",
+      });
+      if (!issued?.token) throw Error("missing consent request");
+      expect(await answerConsent(business, tenant, issued.token, { choice })).toHaveProperty(
+        "confirmation",
+      );
+    };
+    const payload = async (sheet: string) =>
+      (await admin.query("select payload from weft.plugin_sheets where id=$1", [sheet])).rows[0]
+        .payload;
+    // Two confirmed surveys on the contact flow: the subject's and a stranger's.
+    const survey = async (who: string, finish: string) => {
+      await consent("yes", who);
+      const entry = { slot: "contact.detail.tab", contact: who };
+      const saved = await call(entry, {
+        ...(await open(entry)),
+        phase: "confirm",
+        values: { width: 42, finish, code: "S", note: "Survey private" },
+        decisions: { code: { action: "include" }, note: { action: "include" } },
+        request: randomUUID(),
+      });
+      if (!saved.saved) throw Error("missing survey " + JSON.stringify(saved));
+      return saved.saved;
+    };
+    const own = await survey(contact, "ash");
+    const foreign = await survey(stranger, "oak");
+    expect((await payload(own.id)).owners).toEqual({
+      note: { subject: contact, purpose: "archive" },
+    });
+    expect(await installOfficialPlugin(...base, "com.weft.tax-it")).toMatchObject({
+      answer: "installed",
+    });
+    barrier.mockResolvedValue("barrier_ready");
+    expect(await installOfficialPlugin(...base, VENDITE_ID)).toMatchObject({ answer: "installed" });
+    await selectRegime(...base, "it");
+    const product = await createProduct(...base, "Board");
+    const variant = await createVariant(...base, product, "Oak");
+    const priceList = await createPriceList(...base, "Prices", "EUR", true);
+    await setPrice(...base, priceList, variant, 12000n);
+    const price = (await listPrices(...base)).find((p) => p.variantId === variant);
+    if (!price) throw Error("no price");
+    const quote = await createQuote(...base, contact, "Panels");
+    const line = await addQuoteLine(...base, quote, {
+      kind: "vendite.product",
+      priceId: price.id,
+      category: "standard",
+      body: "Hidden",
+      quantity: 1,
+    });
+    const row = { slot: "sales.quote.line", quote, line, revision: 1 };
+    // One linked record of the subject: it reaches the plugin only with the subject's consent.
+    const linked = await admin.query(
+      "insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value) values($1,$2,'workshop.sample','own','Sample','\"Own\"') returning id",
+      [tenant, plugin],
+    );
+    await admin.query(
+      "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'plugin',$2,$3,'plugin','restricted',true)",
+      [tenant, linked.rows[0].id, contact],
+    );
+    const lineOpen = await open(row);
+    expect(lineOpen.mode).toBe("live");
+    const list = (field: string, values: object, query = "", page = 0) =>
+      call(row, { ...lineOpen, phase: "list", values, list: { field, query, page } });
+
+    // Sheets: only the subject's own confirmed survey is offered and readable.
+    expect(await list("survey", { origin: "survey" })).toMatchObject({
+      status: "ok",
+      options: { page: 0, more: false, items: [{ id: own.id, number: own.number }] },
+    });
+    const calculate = (values: object) =>
+      call(row, { ...lineOpen, phase: "calculate", values, decisions: {} });
+    const typed = { width: 42, finish: "oak", layout: "single", piece: "P" };
+    expect(await calculate({ ...typed, origin: "survey", survey: foreign.id })).toEqual({
+      status: "source_unavailable",
+    });
+    // Hidden answers are dropped before any lookup: never resolved, saved or sent.
+    expect(
+      await calculate({
+        ...typed,
+        origin: "typed",
+        survey: foreign.id,
+        person_a: stranger,
+        code: "hidden",
+        edge: "round",
+      }),
+    ).toMatchObject({ status: "ok" });
+    expect(Object.keys(inputs.at(-1)?.values ?? {}).sort()).toEqual(
+      ["finish", "layout", "origin", "piece", "width"].sort(),
+    );
+    expect(inputs.at(-1)?.context).not.toHaveProperty("catalog");
+    expect(inputs.at(-1)?.context.source).toHaveLength(1);
+    expect(inputs.at(-1)?.context.line).toHaveProperty("body");
+
+    // Proposals: from the read sheet and from the plugin; never confirmed by themselves.
+    const fromSurvey = { origin: "survey", survey: own.id };
+    expect(
+      await call(row, { ...lineOpen, phase: "propose", step: 0, values: fromSurvey }),
+    ).toMatchObject({ status: "ok", proposals: { width: 42, finish: "ash" } });
+    expect(inputs.at(-1)?.context).toMatchObject({ phase: "propose", step: 0 });
+    expect(inputs.at(-1)?.context?.sheets).toMatchObject({
+      survey: { id: own.id, values: { width: 42, finish: "ash" } },
+    });
+    expect(JSON.stringify(inputs.at(-1))).not.toContain("Survey private");
+    expect(
+      await call(row, {
+        ...lineOpen,
+        phase: "propose",
+        step: 1,
+        values: { ...fromSurvey, width: 42, finish: "ash", layout: "single" },
+      }),
+    ).toMatchObject({ status: "ok", proposals: { piece: "W42" } });
+    const single = { ...fromSurvey, width: 42, finish: "ash", layout: "single", piece: "W42" };
+    const confirm = (values: object, extra: object = {}) =>
+      call(row, {
+        ...lineOpen,
+        phase: "confirm",
+        values,
+        decisions: { piece: { action: "include" } },
+        request: randomUUID(),
+        ...extra,
+      });
+    const read = await calculate(single);
+    expect(read).toMatchObject({ status: "ok", sources: { survey: { id: own.id } } });
+    expect(read.sources?.survey).not.toHaveProperty("digest");
+    const basis = read.basis;
+    expect(await confirm(single)).toEqual({ status: "version_changed" });
+    expect(await confirm(single, { basis: "0".repeat(64) })).toEqual({ status: "version_changed" });
+    const { width: _width, ...noWidth } = single;
+    expect(await confirm(noWidth, { basis })).toMatchObject({ status: "invalid", field: "width" });
+    expect(
+      await confirm({ ...single, width: 43 }, { basis, origins: { width: "proposed" } }),
+    ).toEqual({ status: "version_changed" });
+    const signed = await confirm(single, {
+      basis,
+      origins: { width: "proposed", finish: "proposed", piece: "proposed" },
+    });
+    if (!signed.saved) throw Error("missing line sheet " + JSON.stringify(signed));
+    expect(await payload(signed.saved.id)).toMatchObject({
+      origins: { width: "proposed", finish: "proposed", piece: "proposed", layout: "typed" },
+      sources: { survey: { id: own.id, number: own.number, version: own.version } },
+    });
+
+    // People: only the subject or a linked contact; each one's consent closes its fields.
+    const lineNow = await open(row);
+    const people = (values: object) =>
+      call(row, { ...lineNow, phase: "calculate", values, decisions: {} });
+    const two = { origin: "typed", width: 42, finish: "oak", layout: "two", person_a: contact };
+    const listed = await call(row, {
+      ...lineNow,
+      phase: "list",
+      values: two,
+      list: { field: "person_b", query: "", page: 0 },
+    });
+    expect(listed.options?.items.map((i) => i.id).sort()).toEqual([contact, relative].sort());
+    expect(await people({ ...two, person_b: stranger, code: "A" })).toEqual({
+      status: "permission_lost",
+    });
+    const sideB = { ...two, person_b: relative, code: "A", note: "Private B" };
+    expect(await people(sideB)).toMatchObject({ status: "invalid", field: "note" });
+    const { note: _note, ...withoutNote } = sideB;
+    expect(await people(withoutNote)).toMatchObject({
+      status: "ok",
+      people: { [relative]: { consent: "none", name: "Relative" } },
+    });
+    await consent("yes", relative);
+    const granted = await open(row);
+    const ready = await call(row, { ...granted, phase: "calculate", values: sideB, decisions: {} });
+    expect(ready).toMatchObject({ status: "ok", people: { [relative]: { consent: "yes" } } });
+    // Two confirmations of the same page: one sheet, the other sees a changed version.
+    const both = await Promise.all(
+      [0, 1].map(() =>
+        call(row, {
+          ...granted,
+          phase: "confirm",
+          values: sideB,
+          decisions: { code: { action: "include" }, note: { action: "include" } },
+          request: randomUUID(),
+          basis: ready.basis,
+        }),
+      ),
+    );
+    expect(both.map((x) => x.status).sort()).toEqual(["ok", "version_changed"]);
+    const pair = both.find((x) => x.saved)?.saved;
+    if (!pair) throw Error("missing pair sheet");
+    expect(
+      (
+        await admin.query(
+          "select subject_id,purpose,fields from weft.plugin_sheet_owners where sheet=$1",
+          [pair.id],
+        )
+      ).rows,
+    ).toEqual([{ subject_id: relative, purpose: "archive", fields: ["note"] }]);
+    const audit = await admin.query(
+      "select count(*)::int n from weft.audit_facts f left join weft.audit_content c on c.fact_id=f.id where f.company_id=$1 and (f::text like '%Private B%' or coalesce(c::text,'') like '%Private B%')",
+      [tenant],
+    );
+    expect(audit.rows[0].n).toBe(0);
+    await expect(
+      asViewer(...base, (c) =>
+        c.query("update weft.plugin_sheet_owners set fields='{code}' where sheet=$1", [pair.id]),
+      ),
+    ).rejects.toThrow(/permission denied/);
+    // Straight to the database while the relative consents: a submission must name the
+    // real owner, and two submissions of one page make one sheet under the team lock.
+    const submit = (
+      c: pg.PoolClient,
+      stamp: string,
+      owners: object,
+      basis: unknown,
+      values: object = sideB,
+      chosen: object = { person_a: contact, person_b: relative },
+    ) =>
+      c
+        .query("select weft.plugin_flow($1,$2,$3,$4,$5,$6,$7,$8,$9) r", [
+          pluginId,
+          generation,
+          verified.packageDigest,
+          { ...row, mode: "live", phase: "confirm" },
+          stamp,
+          randomUUID(),
+          "a".repeat(64),
+          {
+            values,
+            decisions: { code: { action: "include" }, note: { action: "include" } },
+            output: { summary: [], rows: [] },
+            template: {},
+            owners,
+          },
+          { persons: chosen, basis },
+        ])
+        .then((r) => r.rows[0].r);
+    const early = await open(row);
+    const earlyBasis = (
+      await call(row, { ...early, phase: "calculate", values: sideB, decisions: {} })
+    ).basis;
+    const theirs = { note: { subject: relative, purpose: "archive" } };
+    expect(
+      await asViewer(...base, (c) =>
+        submit(c, early.stamp, { note: { subject: contact, purpose: "archive" } }, earlyBasis),
+      ),
+    ).toEqual({ status: "permission_lost" });
+    let release = () => {};
+    const held = new Promise<void>((done) => {
+      release = done;
+    });
+    const pause = (ms: number) => new Promise((done) => setTimeout(done, ms));
+    const leading = asViewer(...base, async (c) => {
+      const answer = await submit(c, early.stamp, theirs, earlyBasis);
+      await held;
+      return answer;
+    });
+    await pause(200);
+    const trailing = asViewer(...base, (c) => submit(c, early.stamp, theirs, earlyBasis));
+    await pause(400);
+    release();
+    expect((await Promise.all([leading, trailing])).map((x) => x.status)).toEqual([
+      "ok",
+      "version_changed",
+    ]);
+    // The relative says No: only the relative's value closes on the verified copy.
+    await consent("no", relative, true);
+    const sheetTarget = { ...row, revision: 1 };
+    const printed = await call(sheetTarget, { ...(await open(sheetTarget)), phase: "print" });
+    expect(printed.saved).toMatchObject({ closed: ["note"], values: { code: "A" } });
+    expect(printed.saved?.values).not.toHaveProperty("note");
+    expect((await payload(own.id)).values).toMatchObject({ note: "Survey private" });
+    // The database repeats every check without the runner: stale basis, wrong or
+    // missing owner, or an owner whose consent is not live now.
+    const direct = await open(row);
+    const persons = { person_a: contact, person_b: relative };
+    const current = await call(row, {
+      ...direct,
+      phase: "calculate",
+      values: withoutNote,
+      decisions: {},
+    });
+    const forge = async (
+      owners: object,
+      basis = current.basis,
+      values: object = sideB,
+      chosen: object = persons,
+    ) =>
+      asViewer(
+        ...base,
+        async (c) =>
+          (
+            await c.query("select weft.plugin_flow($1,$2,$3,$4,$5,$6,$7,$8,$9) r", [
+              pluginId,
+              generation,
+              verified.packageDigest,
+              { ...row, mode: "live", phase: "confirm" },
+              direct.stamp,
+              randomUUID(),
+              "a".repeat(64),
+              {
+                values,
+                decisions: { code: { action: "include" }, note: { action: "include" } },
+                output: { summary: [], rows: [] },
+                template: {},
+                owners,
+              },
+              { persons: chosen, basis },
+            ])
+          ).rows[0].r,
+      );
+    expect(await forge(theirs, "0".repeat(64))).toEqual({ status: "version_changed" });
+    expect(await forge(theirs)).toEqual({ status: "permission_lost" });
+    expect(await forge({})).toEqual({ status: "permission_lost" });
+    expect(await forge({ note: { subject: contact, purpose: "archive" } })).toEqual({
+      status: "permission_lost",
+    });
+    // The same call succeeds once side B belongs to the subject, whose consent is live.
+    const self = { ...sideB, person_b: contact };
+    const selfBasis = (
+      await call(row, { ...direct, phase: "calculate", values: self, decisions: {} })
+    ).basis;
+    const alone = { person_a: contact, person_b: contact };
+    expect(await forge({}, selfBasis, self, alone)).toEqual({ status: "permission_lost" });
+    expect(
+      await forge({ note: { subject: contact, purpose: "archive" } }, selfBasis, self, alone),
+    ).toMatchObject({ status: "ok", saved: { owners: { note: { subject: contact } } } });
+    // Purpose erasure for one person removes only that person's values.
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [tenant]);
+      expect(
+        (await admin.query("select weft.erase_sheet_values($1,$2,'archive') n", [relative, plugin]))
+          .rows[0].n,
+      ).toBe(2);
+    } finally {
+      await admin.query("commit");
+    }
+    expect(await payload(pair.id)).toMatchObject({ removed: ["note"], values: { code: "A" } });
+    expect((await payload(pair.id)).values).not.toHaveProperty("note");
+    expect((await payload(own.id)).values).toMatchObject({ note: "Survey private" });
+
+    // Catalogue pages: search, declared order and an explicit next page, never a cut.
+    await admin.query(
+      "insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value,company_scoped) select $1,$2,'workshop.stock','k'||lpad(n::text,2,'0'),'Stock',jsonb_build_object('name','Stock '||lpad((46-n)::text,2,'0'),'depth',n),true from generate_series(1,45) n",
+      [tenant, plugin],
+    );
+    const fresh = await open(row);
+    const page = (n: number, query = "") =>
+      call(row, {
+        ...fresh,
+        phase: "list",
+        values: { layout: "single" },
+        list: { field: "stock", query, page: n },
+      });
+    const firstPage = await page(0);
+    expect(firstPage.options).toMatchObject({ page: 0, more: true });
+    expect(firstPage.options?.items).toHaveLength(20);
+    expect(firstPage.options?.items[0]).toMatchObject({ id: "k45", label: "Stock 01" });
+    expect((await page(2)).options).toMatchObject({ page: 2, more: false });
+    expect((await page(2)).options?.items).toHaveLength(5);
+    expect((await page(0, "stock 4")).options?.items.map((i) => i.label)).toEqual([
+      "Stock 40",
+      "Stock 41",
+      "Stock 42",
+      "Stock 43",
+      "Stock 44",
+      "Stock 45",
+    ]);
+    const picked = { ...typed, origin: "typed", stock: "k10" };
+    expect(await call(row, { ...fresh, phase: "propose", step: 0, values: picked })).toMatchObject({
+      proposals: { depth: 10 },
+    });
+    const stocked = await call(row, {
+      ...fresh,
+      phase: "calculate",
+      values: picked,
+      decisions: {},
+    });
+    expect(stocked).toMatchObject({
+      status: "ok",
+      picked: { stock: { key: "k10", label: "Stock 36" } },
+    });
+    await admin.query(
+      "update weft.plugin_company_records set value=value||'{\"depth\":11}', version=version+1 where plugin=$1 and record_key='k10'",
+      [plugin],
+    );
+    const moved = await open(row);
+    expect(moved.stamp).not.toBe(fresh.stamp);
+    const after = await call(row, { ...moved, phase: "calculate", values: picked, decisions: {} });
+    expect(after.basis).not.toBe(stocked.basis);
+    expect(
+      await call(row, {
+        ...moved,
+        phase: "confirm",
+        values: picked,
+        decisions: { piece: { action: "include" } },
+        request: randomUUID(),
+        basis: stocked.basis,
+      }),
+    ).toEqual({ status: "version_changed" });
+    await admin.query(
+      "delete from weft.plugin_company_records where plugin=$1 and record_key='k10'",
+      [plugin],
+    );
+    expect(
+      await call(row, { ...(await open(row)), phase: "calculate", values: picked, decisions: {} }),
+    ).toEqual({ status: "version_changed" });
+    // Withdrawing the subject's consent closes the read survey too.
+    await consent("no", contact, true);
+    expect(
+      await call(row, { ...(await open(row)), phase: "calculate", values: single, decisions: {} }),
+    ).toEqual({ status: "source_unavailable" });
+    // The line stays open for typed values, without the subject's records or line text.
+    expect(
+      await call(row, {
+        ...(await open(row)),
+        phase: "calculate",
+        values: { ...typed, origin: "typed" },
+        decisions: {},
+      }),
+    ).toMatchObject({ status: "ok" });
+    expect(inputs.at(-1)?.context.source).toBeNull();
+    expect(inputs.at(-1)?.context.line).not.toHaveProperty("body");
+  } finally {
+    launch.mockRestore();
+    barrier.mockRestore();
     await rm(store, { recursive: true, force: true });
     await rm(checkoutRoot, { recursive: true, force: true });
   }

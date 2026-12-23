@@ -2,7 +2,17 @@
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { checkManifestJson, checkValues, type Flow } from "@weft/plugin-manifest";
+import {
+  checkManifestJson,
+  checkValues,
+  FLOW_LIMITS,
+  type Flow,
+  fieldPersons,
+  invalidField,
+  MAX_MANIFEST_BYTES,
+  shownValues,
+  visibleBlocks,
+} from "@weft/plugin-manifest";
 import { expect, it } from "vitest";
 
 const directory = new URL("../../../examples/workshop/", import.meta.url);
@@ -96,4 +106,233 @@ it("runs the executable workshop variant over the runner wire format", () => {
       ],
     },
   });
+});
+
+type Block = Flow["blocks"][number] & Record<string, unknown>;
+function line() {
+  const value = fixture() as unknown as {
+    engines: { weft: string };
+    ui: {
+      content: {
+        flow: Flow & Record<string, unknown>;
+        messages: Record<string, Record<string, string>>;
+      };
+    }[];
+  };
+  const flow = value.ui[1]?.content.flow;
+  if (!flow) throw Error("Missing line");
+  const block = (name: string) => {
+    const b = flow.blocks.find((x) => (x.name ?? x.label) === name) as Block | undefined;
+    if (!b) throw Error("Missing block " + name);
+    return b;
+  };
+  return { value, flow, block, check: () => checkManifestJson(JSON.stringify(value)) };
+}
+
+it("accepts only declared, earlier and exclusive structure and asks for the new engine", () => {
+  expect(line().check()).toMatchObject({ ok: true });
+  const refused: ((l: ReturnType<typeof line>) => void)[] = [
+    // A condition reads an earlier single choice and only its options.
+    (l) => Object.assign(l.block("origin"), { when: { field: "layout", in: ["two"] } }),
+    (l) => Object.assign(l.block("edge"), { when: { field: "width", in: ["plus"] } }),
+    (l) => Object.assign(l.block("edge"), { when: { field: "model", in: ["gold"] } }),
+    (l) => Object.assign(l.block("summary"), { when: { field: "model", in: ["plus"] } }),
+    // A proposal comes from an earlier sheet field or picked record only.
+    (l) => Object.assign(l.block("width"), { prefill: { from: "stock", field: "depth" } }),
+    (l) => Object.assign(l.block("width"), { prefill: { from: "survey", field: "code" } }),
+    (l) => Object.assign(l.block("width"), { prefill: { from: "model", field: "x" } }),
+    // A sheet reads a flow of this plugin that confirms sheets and declares those fields.
+    (l) => Object.assign(l.block("survey"), { fields: ["width", "secret"] }),
+    (l) => delete l.block("survey").from,
+    // A pick needs a catalogue; a side person must be an earlier person field.
+    (l) => delete l.flow.catalog,
+    (l) => delete l.block("stock").show,
+    (l) => Object.assign(l.block("sideA"), { person: "width" }),
+    (l) => Object.assign(l.block("sideA"), { person: "piece" }),
+    // A single piece beside A and B needs conditions that exclude each other.
+    (l) => delete l.block("sideSingle").when,
+    (l) => Object.assign(l.block("sideSingle"), { when: { field: "layout", in: ["two"] } }),
+    // A data-only flow has no plugin to propose values.
+    (l) => Object.assign(l.flow, { propose: "workshop.measure@1" }),
+    (l) => Object.assign(l.block("origin"), { script: "x" }),
+    (l) => {
+      l.value.engines.weft = ">=0.1.0 <1.0.0";
+    },
+  ];
+  for (const change of refused) {
+    const l = line();
+    change(l);
+    expect(l.check().ok, String(change)).toBe(false);
+  }
+  const old = line();
+  old.value.engines.weft = ">=0.1.0 <1.0.0";
+  expect(old.check()).toMatchObject({ ok: false, issues: [{ code: "flow_engine" }] });
+  // The same flow without the new parts still validates on the old engine range.
+  old.flow.blocks = old.flow.blocks
+    .filter((b) => !["sheet", "pick", "person"].includes(b.component))
+    .map((b) => {
+      const { when, person, prefill, ...rest } = b as Block;
+      return rest as Flow["blocks"][number];
+    })
+    .filter((b) => b.label !== "sideSingle" && b.name !== "piece");
+  delete old.flow.catalog;
+  expect(old.check()).toMatchObject({ ok: true });
+});
+
+it("shows, hides and prunes answers from declared conditions only", () => {
+  const { flow } = line();
+  const shown = (values: Record<string, unknown>) =>
+    visibleBlocks(flow, values as never).map((b) => b.name ?? b.label);
+  expect(shown({ layout: "single" })).toContain("piece");
+  expect(shown({ layout: "single" })).not.toContain("code");
+  expect(shown({ layout: "two" })).toEqual(expect.arrayContaining(["person_a", "code", "note"]));
+  expect(shown({ layout: "two" })).not.toContain("piece");
+  expect(shown({})).not.toContain("survey");
+  // Hidden answers go, also when a hidden answer would have shown another block.
+  expect(
+    shownValues(flow, false, {
+      origin: "typed",
+      survey: "00000000-0000-4000-8000-000000000000",
+      model: "basic",
+      edge: "round",
+      layout: "single",
+      person_a: "00000000-0000-4000-8000-000000000001",
+      piece: "P",
+      code: "C",
+    }),
+  ).toEqual({ origin: "typed", model: "basic", layout: "single", piece: "P" });
+  expect(fieldPersons(flow).get("note")).toBe("person_b");
+  expect(fieldPersons(flow).get("piece")).toBeNull();
+  expect(
+    invalidField({ component: "pick", label: "stock", name: "stock" } as never, "a\u0000"),
+  ).toBe(true);
+});
+
+it("fits a five step line with two sides of twelve fields in the manifest limits", async () => {
+  // The executable package declares the consent purpose that protected fields need.
+  const { workshopFiles } = await import("../../../examples/workshop/package.ts");
+  const files = workshopFiles(fileURLToPath(directory));
+  const l = {
+    value: JSON.parse(String(files["manifest.json"])) as ReturnType<typeof line>["value"],
+  };
+  const flow = l.value.ui[1]?.content.flow;
+  const messages = l.value.ui[1]?.content.messages ?? {};
+  const label = (key: string) => {
+    for (const lang of ["en", "it"]) if (messages[lang]) messages[lang][key] = key;
+    return key;
+  };
+  const blocks: Record<string, unknown>[] = [
+    { component: "step", label: label("s1") },
+    {
+      component: "choice",
+      label: label("layout"),
+      name: "layout",
+      options: ["single", "two"],
+      required: true,
+      multiple: false,
+    },
+    {
+      component: "person",
+      label: label("pa"),
+      name: "person_a",
+      when: { field: "layout", in: ["two"] },
+    },
+    {
+      component: "person",
+      label: label("pb"),
+      name: "person_b",
+      when: { field: "layout", in: ["two"] },
+    },
+    { component: "pick", label: label("stock"), name: "stock", show: "name", order: "asc" },
+  ];
+  for (const s of [2, 3, 4]) {
+    blocks.push({ component: "step", label: label("s" + s) });
+    for (let i = 0; i < 4; i++)
+      blocks.push({
+        component: "number",
+        label: label(`f${s}${i}`),
+        name: `f${s}${i}`,
+        unit: "mm",
+        min: 0,
+        max: 5000,
+        step: 1,
+        prefill: { from: "stock", field: "depth" },
+      });
+  }
+  blocks.push({ component: "step", label: label("s5") });
+  const sides: [string, string][] = [
+    ["A", "person_a"],
+    ["B", "person_b"],
+  ];
+  for (const [side, person] of sides) {
+    blocks.push({
+      component: "side",
+      label: label("side" + side),
+      side,
+      person,
+      when: { field: "layout", in: ["two"] },
+    });
+    for (let i = 0; i < 12; i++) {
+      const name = `${side.toLowerCase()}${i}`;
+      blocks.push(
+        i % 3 === 0
+          ? {
+              component: "text",
+              label: label(name),
+              name,
+              maxLength: 80,
+              review: "mandatory",
+              protected: i === 0,
+            }
+          : i % 3 === 1
+            ? {
+                component: "choice",
+                label: label(name),
+                name,
+                options: ["soft", "medium", "firm"],
+                multiple: false,
+                when: { field: "layout", in: ["two"] },
+              }
+            : {
+                component: "number",
+                label: label(name),
+                name,
+                unit: "mm",
+                min: 0,
+                max: 5000,
+                step: 1,
+              },
+      );
+    }
+    blocks.push({
+      component: "note",
+      label: label("n" + side),
+      name: "n" + side.toLowerCase(),
+      maxLength: 300,
+      review: "optional",
+      protected: true,
+    });
+  }
+  blocks.push(
+    { component: "summary", label: "summary" },
+    { component: "table", label: "table", columns: ["item", "value"] },
+    { component: "preview", label: "preview" },
+  );
+  if (!flow) throw Error("Missing line");
+  flow.blocks = blocks as unknown as Flow["blocks"];
+  for (const option of ["soft", "medium", "firm"]) label(option);
+  const json = JSON.stringify(l.value);
+  expect(checkManifestJson(json)).toMatchObject({ ok: true });
+  const started = performance.now();
+  const rounds = 50;
+  for (let i = 0; i < rounds; i++) checkManifestJson(json);
+  const each = (performance.now() - started) / rounds;
+  const bytes = Buffer.byteLength(json);
+  // Measured on the reference machine: see the plugin documentation for the figures.
+  console.info(
+    `line manifest: ${blocks.length} blocks, ${bytes} bytes, ${each.toFixed(2)} ms per check`,
+  );
+  expect(blocks.length).toBeLessThanOrEqual(FLOW_LIMITS.blocks / 2);
+  expect(bytes).toBeLessThan(MAX_MANIFEST_BYTES / 2);
+  expect(each).toBeLessThan(50);
 });
