@@ -113,3 +113,10 @@
   color: var(--text-secondary);
   font-variant-numeric: tabular-nums;
 }
+
+[data-plugin-documents] {
+  overflow-wrap: anywhere;
+}
+[data-plugin-documents] select {
+  max-width: 100%;
+}

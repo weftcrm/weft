@@ -1009,6 +1009,7 @@ export {
   originalDocument,
   previewPluginDocument,
   saveDocumentSettings,
+  verifyDocumentCase,
 } from "./plugin-documents.ts";
 export {
   formatDate as formatPrintDate,

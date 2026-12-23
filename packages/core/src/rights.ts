@@ -31,6 +31,7 @@ export const coreStores = [
   "consents",
   "smsDeliveries",
   "quoteSignatures",
+  "documentChecks",
   "documentShares",
   "purchaseChoices",
 ] as const;

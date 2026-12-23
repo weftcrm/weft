@@ -159,6 +159,7 @@ export interface PluginManifest {
   readonly documents?: {
     readonly orderDocument?: string;
     readonly supplierDocument?: string;
+    readonly technicalKinds?: readonly string[];
     readonly purchaseFields?: readonly string[];
     readonly supplierRows?: readonly string[];
   };

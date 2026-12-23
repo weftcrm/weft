@@ -2583,16 +2583,14 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     await setup.query("rollback");
     setup.release();
   }
-  const load = vi
-    .spyOn(plugin, "loadPrivatePlugin")
-    .mockResolvedValue({
-      answer: "verified",
-      manifest,
-      revision: generation,
-      digest: "code",
-      publisherKey: "key",
-      packageDigest: "package",
-    });
+  const load = vi.spyOn(plugin, "loadPrivatePlugin").mockResolvedValue({
+    answer: "verified",
+    manifest,
+    revision: generation,
+    digest: "code",
+    publisherKey: "key",
+    packageDigest: "package",
+  });
   const run = vi.spyOn(runner, "runHostedPlugin").mockImplementation(async (_pool, _jobs, work) => {
     if (!("interaction" in work)) throw Error();
     expect(JSON.stringify(work.interaction?.context)).not.toMatch(/secret|private|medical|second/);
@@ -2629,13 +2627,6 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     const orderPreview = () =>
       docs.previewPluginDocument(client, business, quote, "en", { orderId });
     await expect(orderPreview()).rejects.toThrow("unverified case");
-    const row = (
-      await admin.query(
-        "select tax_snapshot, document_case->>'date' as date from weft.order_revisions where id=$1",
-        [orderId],
-      )
-    ).rows[0];
-
     const settings = {
       plugin: manifest.id,
       generation,
@@ -2647,17 +2638,19 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
         bank: "Example bank",
       },
     };
-    await docs.saveDocumentSettings(client, {
-      ...settings,
-      cases: {
-        [orderId]: {
-          kind: "person",
-          date: row.date,
-          regime: row.tax_snapshot.regimeId,
-          values: { "Buyer code": "ABC" },
-        },
-      },
-    });
+    await docs.saveDocumentSettings(client, settings);
+    await expect(docs.verifyDocumentCase(client, quote, orderId, {})).rejects.toThrow(
+      "unverified case",
+    );
+    await expect(
+      docs.verifyDocumentCase({ ...client, actor: first.giulia }, quote, orderId, {
+        "Buyer code": "ABC",
+      }),
+    ).rejects.toThrow();
+    await docs.verifyDocumentCase(client, quote, orderId, { "Buyer code": "ABC" });
+    const stale = await orderPreview();
+    await docs.verifyDocumentCase(client, quote, orderId, { "Buyer code": "ABC" });
+    await expect(docs.confirmPluginDocument(client, quote, stale.id, false)).rejects.toThrow();
     const previewOrder = await orderPreview();
     await docs.confirmPluginDocument(client, quote, previewOrder.id, false);
     const links = [];

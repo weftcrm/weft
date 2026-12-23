@@ -1,6 +1,9 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- Commercial fields are copied once, independently of consent evidence.
-alter table weft.plugin_sheets add column purchase jsonb, add column purchase_owners jsonb;
+alter table weft.plugin_sheets add column purchase jsonb, add column purchase_owners jsonb,
+  add column purchase_people uuid[], add column purchase_current boolean not null default false;
+create unique index purchase_line on weft.plugin_sheets(company_id,(target->>'quote'),(target->>'line'))
+  where purchase_current;
 -- The current pack only authorizes issue. Labels, buyer type and date belong to the revision.
 alter table weft.order_revisions add column document_case jsonb;
 create function weft.freeze_document_case() returns trigger language plpgsql set search_path='' as $$
@@ -16,6 +19,20 @@ end $$;
 revoke all on function weft.freeze_document_case() from public;
 -- PostgreSQL runs BEFORE triggers alphabetically. The order store must have filled tax_snapshot.
 create trigger z_document_case before insert on weft.order_revisions for each row execute function weft.freeze_document_case();
+-- Each explicit case review is tied to one immutable revision and a real owner.
+create table weft.order_document_checks (
+  company_id uuid not null, id uuid primary key default gen_random_uuid(),
+  revision_id uuid not null, reviewer uuid not null, checked_at timestamptz not null default clock_timestamp(),
+  identifiers jsonb not null check(jsonb_typeof(identifiers)='object' and octet_length(identifiers::text)<=8192),
+  unique(company_id,id), unique(company_id,revision_id),
+  foreign key(company_id,revision_id) references weft.order_revisions(company_id,id)
+);
+alter table weft.order_document_checks enable row level security;
+alter table weft.order_document_checks force row level security;
+create policy tenant on weft.order_document_checks using(company_id=weft.current_company_id());
+create trigger rights_lock before insert or update or delete on weft.order_document_checks
+  for each statement execute function weft.rights_write_lock();
+
 alter table weft.quote_share_settings add column document_settings jsonb not null default '{}';
 alter table weft.quote_shares add column line_id uuid, add column recipient text,
   add column reference uuid, add column participants uuid[], add column generation uuid;
@@ -26,7 +43,7 @@ create unique index quote_shares_live on weft.quote_shares(company_id,quote_id,l
 create table weft.plugin_documents (
   company_id uuid not null, id uuid primary key default gen_random_uuid(),
   quote_id uuid not null, actor uuid not null, participants uuid[] not null,
-  options jsonb not null, context_hash bytea not null, original bytea not null,
+  options jsonb not null, evidence jsonb not null, context_hash bytea not null, original bytea not null,
   created_at timestamptz not null default clock_timestamp(), issued_at timestamptz,
   unique(company_id,id), foreign key(company_id,quote_id) references weft.quotes(company_id,id),
   check (octet_length(original) between 1 and 8388608)
@@ -42,12 +59,20 @@ declare spec jsonb; policy jsonb; b jsonb; k text; v jsonb; side text;
   choices jsonb:='{}'; excluded jsonb:='[]'; required_text boolean:=false;
 begin
   if new.target->>'slot' is distinct from 'sales.quote.line' then return new; end if;
+  -- Supersede explicitly. Never fall back to another version if a sheet disappears.
+  update weft.plugin_sheets set purchase_current=false where company_id=new.company_id
+    and purchase_current and target->>'quote'=new.target->>'quote' and target->>'line'=new.target->>'line';
+  new.purchase_current:=true;
   select view#>'{content,flow}',p.manifest->'documents' into spec,policy
     from weft.plugins p, jsonb_array_elements(p.manifest->'ui') view
     where p.company_id=new.company_id and p.id=new.plugin and p.context_revision=new.generation
       and view->>'slot'='sales.quote.line' and view#>>'{content,flow,resource}'=new.resource
       and view#>'{content,flow,blocks}'=new.payload#>'{template,blocks}';
   if policy is null then return new; end if;
+  new.purchase_people:=array(select distinct who from (
+    select new.subject_id as who union all
+    select (new.payload->'values'->>(x->>'name'))::uuid from jsonb_array_elements(spec->'blocks') x
+      where x->>'component'='person' and new.payload->'values' ? (x->>'name')) selected order by who);
   new.purchase_owners:='{}';
   for b in select value from jsonb_array_elements(spec->'blocks') loop
     if b->>'component'='step' then side:=null; end if;
@@ -147,32 +172,40 @@ begin
          where l->>'id'=opts->>'line')) then raise no_data_found; end if;
   else
     if ord.id is null or weft.order_for(q.id,ord.id) is null then raise no_data_found; end if;
-    proof:=config->'cases'->(ord.id::text);
+    select jsonb_build_object('id',c.id,'values',c.identifiers) into proof
+      from weft.order_document_checks c where c.company_id=q.company_id and c.revision_id=ord.id;
     labels:=ord.document_case->'labels';
     if not exists(select from weft.plugins p
       join weft.tax_regime_selection t using(company_id,plugin_id)
       where p.company_id=q.company_id and p.plugin_id=ord.tax_snapshot->>'pluginId'
         and p.manifest->>'version'=ord.tax_snapshot->>'version' and t.regime_id=ord.tax_snapshot->>'regimeId') then raise exception 'unverified case' using errcode='22023'; end if;
     if weft.selected_tax_readiness() is distinct from 'ready' or jsonb_typeof(labels) is distinct from 'array'
-      or proof->>'date' is distinct from ord.document_case->>'date'
-      or proof->>'regime' is distinct from ord.tax_snapshot->>'regimeId'
-      or proof->>'kind' is distinct from ord.document_case->>'kind'
+      or proof is null or (ord.document_case->>'kind' in ('person','company')) is not true
+      or ord.document_case->>'date' is null
       or exists(select from jsonb_array_elements_text(labels) n where jsonb_typeof(proof->'values'->n) is distinct from 'string' or nullif(trim(proof->'values'->>n),'') is null)
       then raise exception 'unverified case' using errcode='22023'; end if;
     result:=jsonb_build_object('print',weft.quote_print_source(q.id)||jsonb_build_object(
-      'document',ord.document,'contact',ord.document_case->>'buyer','number',ord.number,'revision',ord.revision,'date',proof->>'date'),
-      'tax',jsonb_build_object('revisionId',ord.id,'pack',ord.tax_snapshot->>'pluginId',
-      'version',ord.tax_snapshot->>'version','regime',ord.tax_snapshot->>'regimeId','kind',proof->>'kind',
+      'document',ord.document,'contact',ord.document_case->>'buyer','number',ord.number,'revision',ord.revision,'date',ord.document_case->>'date'),
+      'check',proof->'id','tax',jsonb_build_object('revisionId',ord.id,'pack',ord.tax_snapshot->>'pluginId',
+      'version',ord.tax_snapshot->>'version','regime',ord.tax_snapshot->>'regimeId','kind',ord.document_case->>'kind',
       'identifiers',coalesce((select jsonb_agg(jsonb_build_object('label',n,'value',proof->'values'->>n))
         from jsonb_array_elements_text(labels) n),'[]')),'settings',config->'company');
   end if;
-  for s in select distinct on (f.target->>'line') f.* from weft.plugin_sheets f
-    where f.company_id=q.company_id and f.target->>'quote'=q.id::text and f.target->>'slot'='sales.quote.line'
+  if exists(select from weft.plugin_sheets f where f.company_id=q.company_id and f.target->>'quote'=q.id::text
+    and (not production or f.target->>'line'=opts->>'line') and not exists(
+      select from weft.plugin_sheets a where a.company_id=f.company_id and a.purchase_current
+        and a.target->>'quote'=f.target->>'quote' and a.target->>'line'=f.target->>'line'))
+    then raise no_data_found; end if;
+  for s in select f.* from weft.plugin_sheets f
+    where f.purchase_current and f.company_id=q.company_id and f.target->>'quote'=q.id::text and f.target->>'slot'='sales.quote.line'
       and (case when production then f.target->>'line'=opts->>'line' else exists(
         select from jsonb_array_elements(ord.document->'lines') l where l->>'id'=f.target->>'line') end)
-    order by f.target->>'line',f.created_at desc,f.version desc loop
+    order by f.target->>'line' loop
     if s.generation<>card.context_revision or s.plugin<>card.id or s.purchase is null
       or s.target->>'revision' is distinct from q.revision::text or s.subject_id<>q.contact_id
+      or s.purchase_people is null or exists(select from unnest(s.purchase_people) x where not exists(
+        select from weft.record_subjects r where r.company_id=q.company_id and r.kind='plugin'
+          and r.record_id=s.id and r.subject_id=x))
       or exists(select from jsonb_object_keys(s.purchase->'choices') k where not exists(
         select from weft.record_subjects r where r.company_id=q.company_id and r.kind='plugin'
           and r.record_id=s.id and r.subject_id::text=s.purchase_owners->>k))
@@ -186,10 +219,14 @@ begin
       'lineId',s.target->>'line','sheetId',s.id,'version',s.version),'payload',s.purchase-'excluded','excluded',s.purchase->'excluded');
   end loop;
   if production and jsonb_array_length(sheets)<>1 then raise no_data_found; end if;
+  if not production and exists(select from jsonb_array_elements(ord.document->'lines') l
+    where card.manifest#>'{documents,technicalKinds}' ? (l->>'kind')
+      and not exists(select from jsonb_array_elements(sheets) row where row#>>'{binding,lineId}'=l->>'id'))
+    then raise exception 'missing sheet' using errcode='22023'; end if;
   persons:=array(select distinct x from unnest(persons) x order by x);
   if exists(select from unnest(persons) x where weft.flow_person_ok(viewer,q.contact_id,x) is not true
     or weft.rights_pending(x)) then raise no_data_found; end if;
-  return coalesce(result,'{}')||jsonb_build_object('plugin',card.plugin_id,'generation',card.context_revision,
+  return coalesce(result,'{}')||jsonb_build_object('plugin',card.plugin_id,'version',card.manifest->>'version','generation',card.context_revision,
     'revision',q.revision,'status',q.status,'orderId',ord.id,'sheets',sheets,'people',persons,
     'seconds',settings.seconds,'opens',settings.max_opens,'suppliers',config->'suppliers','options',opts);
 end $$;
@@ -198,13 +235,19 @@ revoke all on function weft.document_context(uuid,weft.quotes,jsonb) from public
 create function weft.plugin_document(p_mode text,p_quote uuid,p_options jsonb,p_bytes bytea)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
 declare viewer uuid:=weft.require_full_person(); tenant uuid:=weft.require_company();
-  q weft.quotes; ctx jsonb; config jsonb; d weft.plugin_documents; opts jsonb; digest bytea;
+  ord weft.order_revisions; fiscal jsonb; q weft.quotes; ctx jsonb; config jsonb; d weft.plugin_documents; opts jsonb; digest bytea;
 begin
   perform weft.lock_team(tenant);
   config:=(weft.quote_share_settings_row()).document_settings;
   if p_mode in ('configure','settings') then
     if not weft.record_web_owner(viewer) or not weft.quote_sales_on() then raise no_data_found; end if;
-    if p_mode='settings' then return config; end if;
+    if p_mode='settings' then return config||jsonb_build_object('available',array(
+      select jsonb_build_object('plugin',p.plugin_id,'generation',p.context_revision,
+        'version',p.manifest->>'version','rows',p.manifest#>'{documents,supplierRows}')
+        from weft.plugins p where p.company_id=tenant and p.state='enabled' and not p.integrity_failed
+        and p.manifest ? 'documents' order by p.plugin_id)); end if;
+    if jsonb_typeof(p_options) is distinct from 'object' or octet_length(p_options::text)>262144
+      or p_options-array['plugin','generation','suppliers','company']<>'{}' then raise no_data_found; end if;
     if p_options<>'{}' and (not exists(select from weft.plugins p where p.company_id=tenant
       and p.plugin_id=p_options->>'plugin' and p.context_revision::text=p_options->>'generation'
       and p.state='enabled' and p.manifest ? 'documents')
@@ -216,8 +259,10 @@ begin
       values(tenant,weft.quote_share_default_fields(),p_options)
       on conflict(company_id) do update set document_settings=excluded.document_settings,updated_at=clock_timestamp();
     delete from weft.plugin_documents where company_id=tenant and issued_at is null;
-    update weft.quote_shares set revoked_at=clock_timestamp()
-      where company_id=tenant and line_id is not null and revoked_at is null;
+    with closed as (update weft.quote_shares set revoked_at=clock_timestamp()
+      where company_id=tenant and line_id is not null and revoked_at is null returning asset_id)
+    update weft.private_assets set link_hash=null,expires_at=null
+      where company_id=tenant and id in (select asset_id from closed);
     return '{}';
   end if;
   q:=weft.quote_print_quote(viewer,p_quote);
@@ -228,9 +273,37 @@ begin
       then raise no_data_found; end if;
     return jsonb_build_object('pdf',encode(d.original,'base64'));
   end if;
+  if p_mode in ('list','verify') and weft.record_web_owner(viewer) and weft.quote_sales_on() then
+    select * into ord from weft.order_revisions where company_id=tenant and quote_id=q.id order by revision desc limit 1;
+    if ord.id is not null and jsonb_typeof(ord.document_case->'labels')='array'
+      and weft.flow_person_ok(viewer,q.contact_id,q.contact_id) then
+      fiscal:=(ord.document_case-'buyer')||jsonb_build_object('revision',ord.id,
+        'regime',ord.tax_snapshot->>'regimeId','pack',ord.tax_snapshot->>'pluginId',
+        'version',ord.tax_snapshot->>'version','checked',exists(select from weft.order_document_checks
+          where company_id=tenant and revision_id=ord.id));
+      if p_mode='verify' and p_options->>'revision'=ord.id::text then
+        if weft.selected_tax_readiness() is distinct from 'ready'
+          or jsonb_typeof(p_options->'values') is distinct from 'object'
+          or (p_options->'values') - array(select jsonb_array_elements_text(fiscal->'labels'))<>'{}'
+          or exists(select from jsonb_array_elements_text(fiscal->'labels') k
+            where jsonb_typeof(p_options->'values'->k) is distinct from 'string'
+              or length(trim(p_options->'values'->>k)) not between 1 and 200)
+          then raise exception 'unverified case' using errcode='22023'; end if;
+        insert into weft.order_document_checks(company_id,revision_id,reviewer,identifiers)
+          values(tenant,ord.id,viewer,p_options->'values')
+          on conflict(company_id,revision_id) do update set id=excluded.id,reviewer=viewer,
+            checked_at=excluded.checked_at,identifiers=excluded.identifiers;
+        return '{}';
+      end if;
+    end if;
+  end if;
+  if p_mode='verify' then raise no_data_found; end if;
   if p_mode='list' then
-    return jsonb_build_object('bound',weft.document_bound(q.id),'suppliers',config->'suppliers',
-      'active',config ? 'plugin','originals',array(select id from weft.plugin_documents
+    return jsonb_build_object('fiscal',fiscal,'bound',weft.document_bound(q.id),'suppliers',config->'suppliers',
+      'active',config ? 'plugin','lines',array(select f.target->>'line' from weft.plugin_sheets f
+        where f.company_id=tenant and f.purchase_current and f.target->>'quote'=q.id::text
+          and f.generation::text=config->>'generation'),
+      'originals',array(select id from weft.plugin_documents
         where company_id=tenant and quote_id=q.id and issued_at is not null order by issued_at desc),
       'links',array(select jsonb_build_object('line',s.line_id,'reference',s.reference,'recipient',s.recipient)
         from weft.quote_shares s where s.company_id=tenant and s.quote_id=q.id and s.line_id is not null
@@ -245,6 +318,7 @@ begin
   else
     opts:=p_options-'digest';
   end if;
+  if (opts->>'lang' in ('en','it')) is not true then raise no_data_found; end if;
   if opts->>'line' is not null then q:=weft.quote_letter_write(viewer,p_quote); end if;
   ctx:=weft.document_context(viewer,q,opts);
   digest:=sha256(convert_to(ctx::text,'UTF8'));
@@ -256,8 +330,11 @@ begin
     perform weft.disk_admits('upload');
     delete from weft.plugin_documents where company_id=tenant and issued_at is null
       and created_at<=clock_timestamp()-interval '15 minutes';
-    insert into weft.plugin_documents(company_id,actor,quote_id,participants,options,context_hash,original)
-      values(tenant,viewer,q.id,array(select jsonb_array_elements_text(ctx->'people')::uuid),opts,digest,p_bytes)
+    insert into weft.plugin_documents(company_id,actor,quote_id,participants,options,evidence,context_hash,original)
+      values(tenant,viewer,q.id,array(select jsonb_array_elements_text(ctx->'people')::uuid),opts,
+        jsonb_build_object('plugin',ctx->'plugin','version',ctx->'version','generation',ctx->'generation',
+          'check',ctx->'check','settings',ctx->'settings','tax',ctx->'tax','bindings',array(select x->'binding' from jsonb_array_elements(ctx->'sheets') x)),
+        digest,p_bytes)
       returning * into d;
     return jsonb_build_object('id',d.id);
   end if;
@@ -278,6 +355,8 @@ begin
   execute replace(body,'select count(*) into missing', 'if weft.document_bound(p_quote) then raise no_data_found; end if;
   select count(*) into missing');
   body:=pg_get_functiondef('weft.quote_share_issue(uuid,uuid,bytea,bytea,integer,jsonb,bytea)'::regprocedure);
+  body:=replace(body,'if p_bytes is null or octet_length(p_bytes) not between 1 and 8388608',
+    $part$if (not coalesce(p_fields ? 'preview', false) and (p_bytes is null or octet_length(p_bytes) not between 1 and 8388608))$part$);
   body:=replace(body,'previous weft.quote_shares;', 'previous weft.quote_shares;
   d weft.plugin_documents; ctx jsonb; line_key uuid;');
   body:=replace(body,'if q.revision is distinct from p_revision then',$part$
@@ -350,6 +429,10 @@ declare
 begin
   if position(marker in body)=0 then raise exception 'missing person rights handler'; end if;
   execute replace(body,marker,$part$
+    'documentChecks',array(select jsonb_build_object('order',o.number,'revision',o.revision,
+      'date',c.checked_at,'identifiers',c.identifiers) from weft.order_document_checks c
+      join weft.order_revisions o on o.company_id=c.company_id and o.id=c.revision_id
+      where c.company_id=tenant and o.quote_id=any(quote_ids)),
     'documentShares',array(select jsonb_build_object('reference',s.reference,'recipient',s.recipient,
       'expires',s.expires_at,'revoked',s.revoked_at is not null,'opens',s.opens_used)
       from weft.quote_shares s where s.company_id=tenant and s.participants && visible),

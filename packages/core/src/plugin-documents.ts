@@ -14,7 +14,7 @@ import { performAction } from "./core-actions.ts";
 import { newCapabilityToken } from "./files.ts";
 import { pdfBytes } from "./letter.ts";
 import { runHostedPlugin } from "./plugin-runner/index.ts";
-import { loadPrivatePlugin } from "./plugins.ts";
+import { loadPrivatePlugin, type PrivatePluginOptions } from "./plugins.ts";
 import { loadPrintTemplate, printContent } from "./print.ts";
 import { SHARE_ISSUED_REF } from "./quote-actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
@@ -36,9 +36,20 @@ interface Source {
   suppliers: string[];
 }
 export interface DocumentList {
+  fiscal: {
+    revision: string;
+    pack: string;
+    version: string;
+    date: string;
+    regime: string;
+    kind: string;
+    labels: string[];
+    checked: boolean;
+  } | null;
   bound: boolean;
   active: boolean;
   suppliers: string[] | null;
+  lines: string[];
   originals: string[];
   links: { line: string; recipient: string; reference: string }[];
 }
@@ -68,11 +79,26 @@ export function documentList(client: Client, quote: string) {
   return request<DocumentList>(client, "list", quote);
 }
 export function documentSettings(client: Client) {
-  return request<Record<string, unknown>>(client, "settings", null);
+  return request<{
+    available: { plugin: string; version: string; generation: string; rows: string[] | null }[];
+    plugin?: string;
+    generation?: string;
+    suppliers?: string[];
+    company?: OrderDocumentInput["settings"];
+  }>(client, "settings", null);
 }
 export async function saveDocumentSettings(client: Client, settings: unknown) {
   await requireSalesBarrier();
   await request(client, "configure", null, settings);
+}
+export async function verifyDocumentCase(
+  client: Client,
+  quote: string,
+  revision: string,
+  values: Record<string, string>,
+) {
+  await requireSalesBarrier();
+  await request(client, "verify", quote, { revision, values });
 }
 export function originalDocument(client: Client, quote: string, id: string) {
   return request<{ pdf: string }>(client, "original", quote, { id });
@@ -161,6 +187,7 @@ export async function previewPluginDocument(
   quote: string,
   lang: "en" | "it",
   selection: { line: string; supplier: string } | { orderId: string },
+  options: PrivatePluginOptions = {},
 ) {
   await requireSalesBarrier();
   const supplier = "line" in selection;
@@ -169,7 +196,7 @@ export async function previewPluginDocument(
   const source = await request<Source>(client, "source", quote, opts);
   if (!supplier && selection.orderId !== source.orderId) throw Error("stale document");
   const { companyId, actor, pool } = client;
-  const pkg = await loadPrivatePlugin(jobs, companyId, source.plugin, null);
+  const pkg = await loadPrivatePlugin(jobs, companyId, source.plugin, null, options);
   if (pkg?.answer !== "verified" || pkg.revision !== source.generation) throw Error("unavailable");
   const checked = checkStoredManifest(pkg.manifest);
   const policy = checked.ok ? checked.manifest.documents : undefined;
@@ -187,20 +214,25 @@ export async function previewPluginDocument(
     : await orderInput(source, quote, lang, sheets);
   documentBudget({ operation, values: {}, context });
   let output: unknown;
-  const outcome = await runHostedPlugin(pool, jobs, {
-    companyId,
-    actor,
-    pluginId: source.plugin,
-    operation,
-    packageDigest: pkg.packageDigest,
-    values: {},
-    interaction: {
-      context,
-      result: (v) => {
-        output = v;
+  const outcome = await runHostedPlugin(
+    pool,
+    jobs,
+    {
+      companyId,
+      actor,
+      pluginId: source.plugin,
+      operation,
+      packageDigest: pkg.packageDigest,
+      values: {},
+      interaction: {
+        context,
+        result: (v) => {
+          output = v;
+        },
       },
     },
-  });
+    options,
+  );
   if (outcome !== "complete") throw Error("unavailable");
   const pages = documentPages(output, supplier ? new Set(policy?.supplierRows) : undefined);
   const bytes = await pdfBytes(supplier ? reference : "", [], pages);
@@ -236,9 +268,6 @@ export async function confirmPluginDocument(
     input: {
       fields: { preview: id },
       hash,
-      bytes: Buffer.of(0),
-      revision: 0,
-      source: Buffer.alloc(32),
     },
   });
   return { url: `/files/s?file=${issued.asset}#${token}` };
