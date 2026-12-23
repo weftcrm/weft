@@ -5,7 +5,7 @@ import {
   MODEL_FORMATS,
   PLUGIN_ACTION_REF_PATTERN,
 } from "./blocks.ts";
-import type { Flow } from "./flow.ts";
+import { FLOW_CONDITIONS, type Flow } from "./flow.ts";
 import { MARK, SPACE, VISIBLE } from "./view-characters.ts";
 
 /** Slot names are assigned by the core and shared with its manifest validator. */
@@ -172,6 +172,7 @@ const valueKey = {
   pattern: "^(?!(?:constructor|prototype|__proto__)$)[a-zA-Z][a-zA-Z0-9_]*(?![\\s\\S])",
 } as const;
 const names = { type: "array", minItems: 1, maxItems: 16, uniqueItems: true, items: id } as const;
+const condition = object({ field: id, in: keys }, ["field", "in"]);
 const flowBlock = object(
   {
     component: {
@@ -205,7 +206,12 @@ const flowBlock = object(
     options: keys,
     multiple: boolean,
     columns: keys,
-    when: object({ field: id, in: keys }, ["field", "in"]),
+    when: {
+      anyOf: [
+        condition,
+        { type: "array", minItems: 1, maxItems: FLOW_CONDITIONS, items: condition },
+      ],
+    },
     person: id,
     from: object({ slot: { const: "contact.detail.tab" } }, ["slot"]),
     fields: names,

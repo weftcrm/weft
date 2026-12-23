@@ -153,6 +153,8 @@ interface Source {
   version: number;
   at: string;
   values: FlowValues;
+  /** The person and purpose of each protected value read, derived by the database. */
+  owners?: FieldOwners;
 }
 interface Picked {
   key: string;
@@ -189,32 +191,36 @@ function project(s: Snapshot, requestable: boolean) {
 
 const PHASES = ["open", "calculate", "confirm", "internal", "print", "check", "list", "propose"];
 
-/** References the database must resolve for these shown answers. Never more. */
+/**
+ * References the database must resolve for these shown answers. Never more. The
+ * database derives the owner of each sheet from the manifest and the chosen people.
+ */
 function references(flow: Flow, shown: FlowValues) {
   const persons: Record<string, string> = {};
-  const sheets: Record<string, { id: string; owner?: string }> = {};
+  const sheets: Record<string, { id: string }> = {};
   const picks: Record<string, string> = {};
-  const owner = fieldPersons(flow);
   for (const b of visibleBlocks(flow, shown)) {
     const v = b.name === undefined ? undefined : shown[b.name];
     if (typeof v !== "string" || !b.name) continue;
-    const person = owner.get(b.name);
-    const by = person ? shown[person] : undefined;
     if (b.component === "person") persons[b.name] = v;
-    if (b.component === "sheet")
-      sheets[b.name] = { id: v, ...(typeof by === "string" && { owner: by }) };
+    if (b.component === "sheet") sheets[b.name] = { id: v };
     if (b.component === "pick") picks[b.name] = v;
   }
   return { persons, sheets, picks };
 }
 
-/** The contact that owns each shown field: its side's person, or the document's subject. */
+/**
+ * The contact that owns each field: its side's person, or the document's subject
+ * outside a side with a person. A side whose person is not chosen has no owner:
+ * never fall back to the subject.
+ */
 function ownerOf(flow: Flow, values: FlowValues, subject: string | null) {
   const persons = fieldPersons(flow);
-  return (name: string) => {
+  return (name: string): string | null => {
     const person = persons.get(name);
-    const v = person ? values[person] : undefined;
-    return typeof v === "string" ? v : subject;
+    if (!person) return subject;
+    const v = values[person];
+    return typeof v === "string" ? v : null;
   };
 }
 
@@ -278,6 +284,8 @@ export async function pluginFlow(
     (typeof input.basis !== "string" || !/^[a-f0-9]{64}$/.test(input.basis))
   )
     return invalid;
+  // Origins are claimed only by a confirmation. Any other phase refuses them.
+  if (input.origins !== undefined && !confirm) return invalid;
   if (target.slot === "archive") {
     if (run || phase === "print" || listing || proposing) return denied;
     const frozen = await asViewer(
@@ -316,8 +324,11 @@ export async function pluginFlow(
   // Answers come only with the phases that read them. Every name must be declared.
   const inputs = new Map(flow.blocks.flatMap((b) => (b.name ? [[b.name, b] as const] : [])));
   const answered = run || listing || proposing;
+  // A check may name the chosen people, so each person's consent is read again.
+  const checking = phase === "check" && input.values !== undefined;
   if (answered && (!object(input.values) || (run && !object(input.decisions)))) return invalid;
-  const raw = (answered ? input.values : {}) as FlowValues;
+  if (checking && !object(input.values)) return invalid;
+  const raw = (answered || checking ? input.values : {}) as FlowValues;
   if (Object.keys(raw).some((k) => !inputs.has(k))) return invalid;
   let list: { field: string; query: string; page: number } | undefined;
   if (listing) {
@@ -363,13 +374,12 @@ export async function pluginFlow(
   // The server, not the browser, decides which answers are shown: hidden answers are
   // dropped here and never saved or sent. Only the shown references are resolved.
   const values = structured ? shownValues(flow, false, raw) : raw;
-  const refs = references(flow, values);
-  const listOwner = () => {
-    if (!list || inputs.get(list.field)?.component !== "sheet") return {};
-    const by = ownerOf(flow, values, null)(list.field);
-    return by ? { owner: by } : {};
-  };
-  const answers = () => ({ ...refs, ...(list && { list: { ...list, ...listOwner() } }) });
+  const refs = checking
+    ? { persons: references(flow, values).persons, sheets: {}, picks: {} }
+    : references(flow, values);
+  // A hidden field is never listed: its condition decides on the server too.
+  if (list && !visibleBlocks(flow, values).some((b) => b.name === list?.field)) return invalid;
+  const answers = () => ({ ...refs, ...(list && { list }) });
   const initial = await query(null, undefined, answers());
   if (!initial) return denied;
   if (initial.status !== "ok") return project(initial, requestable);
@@ -430,7 +440,10 @@ export async function pluginFlow(
               }
             : {}),
           sheets: Object.fromEntries(
-            Object.entries(context.sheets ?? {}).map(([k, v]) => [k, { ...v, digest: undefined }]),
+            Object.entries(context.sheets ?? {}).map(([k, v]) => [
+              k,
+              { ...v, digest: undefined, owners: undefined },
+            ]),
           ),
           totals: target.historical
             ? (context.document as { money: unknown }).money
@@ -448,6 +461,14 @@ export async function pluginFlow(
   // record, then the plugin's own `propose` operation. Never confirmed by themselves.
   const shownNow = new Set(visibleBlocks(flow, values).flatMap((b) => (b.name ? [b.name] : [])));
   const proposals = new Map<number, FlowValues | "unavailable">();
+  const savedSheet = initial.saved;
+  // The person and purpose of a protected value of this flow, or of the saved sheet.
+  const ownOwner = (k: string) => {
+    const who = owner(k);
+    return inputs.get(k)?.protected && flow.purpose && who
+      ? { subject: who, purpose: flow.purpose }
+      : undefined;
+  };
   async function propose(at: number): Promise<FlowValues | "unavailable"> {
     const known = proposals.get(at);
     if (known) return known;
@@ -466,12 +487,60 @@ export async function pluginFlow(
       const sheet = context.sheets?.[b.prefill.from];
       const pick = context.picks?.[b.prefill.from];
       const v = sheet ? sheet.values?.[b.prefill.field] : pick?.value?.[b.prefill.field];
+      // A protected value goes only to a protected field of the same person and purpose,
+      // checked with the people really chosen, not only with block names.
+      const from = sheet?.owners?.[b.prefill.field];
+      const to = ownOwner(b.name);
+      if (from && (!to || to.subject !== from.subject || to.purpose !== from.purpose)) continue;
       if (v !== undefined && !invalidProposal(b, v)) out[b.name] = v as FlowValues[string];
     }
     if (flow?.propose && !flow.binding && targets.length) {
+      // The plugin may read the protected values of one person only when every field
+      // it may fill in this call is protected, for that person and purpose.
+      const only = targets.map((b) => ownOwner(String(b.name)));
+      const first = only[0];
+      const mine =
+        first && only.every((o) => o?.subject === first.subject && o.purpose === first.purpose)
+          ? first
+          : undefined;
+      const allowed = (o: { subject: string; purpose: string } | undefined) =>
+        !o || (mine !== undefined && o.subject === mine.subject && o.purpose === mine.purpose);
       const earlier = Object.fromEntries(
-        Object.entries(values).filter(([k]) => (steps.get(k) ?? 0) < at),
+        Object.entries(values).filter(([k]) => (steps.get(k) ?? 0) < at && allowed(ownOwner(k))),
       );
+      const sheets = Object.fromEntries(
+        Object.entries(context.sheets ?? {}).map(([k, v]) => [
+          k,
+          {
+            ...v,
+            digest: undefined,
+            owners: undefined,
+            values: Object.fromEntries(
+              Object.entries(v.values ?? {}).filter(([f]) => allowed(v.owners?.[f])),
+            ),
+          },
+        ]),
+      );
+      const saved = savedSheet;
+      const previous = saved && {
+        ...saved,
+        template: undefined,
+        author: undefined,
+        values: Object.fromEntries(
+          Object.entries(saved.values).filter(([k]) =>
+            allowed(
+              saved.owners?.[k] ??
+                ([...(saved.template?.blocks ?? []), ...flow.blocks].some(
+                  (b) => b.name === k && b.protected,
+                ) && flow.purpose
+                  ? { subject: String(context.subject), purpose: flow.purpose }
+                  : undefined),
+            ),
+          ),
+        ),
+        decisions: {},
+        output: { summary: [], rows: [] },
+      };
       let result: unknown;
       const answer = await runHostedPlugin(
         business,
@@ -484,7 +553,7 @@ export async function pluginFlow(
           operation: flow.propose,
           values: earlier,
           interaction: {
-            context: wire({ phase: "propose", step: at, decisions: {} }),
+            context: wire({ phase: "propose", step: at, decisions: {}, previous, sheets }),
             result: (v) => {
               result = v;
             },
@@ -534,7 +603,7 @@ export async function pluginFlow(
         origins[k] = "proposed";
       } else origins[k] = "typed";
     }
-  } else if (input.origins !== undefined && !run) return invalid;
+  }
   let output: unknown;
   if (flow.binding === "fields") {
     // Signed, data-only packages can project an input table without executable code.

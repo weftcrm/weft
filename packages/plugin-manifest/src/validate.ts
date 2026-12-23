@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: MIT
 
 import {
+  conditionsOf,
+  FLOW_CONDITIONS,
   type FlowBlock,
+  fieldPersons,
   parseBlock,
   usesStructure,
   type ViewContent,
@@ -322,7 +325,6 @@ function validFlow(view: ManifestView) {
   const seen = new Set<string>();
   const keys: string[] = f.manual ? [f.manual] : [];
   let tables = 0;
-  const sides: FlowBlock[] = [];
   let preview = false;
   let summary = false;
   // Earlier single choices that a condition may read, and earlier sources a proposal may read.
@@ -330,19 +332,31 @@ function validFlow(view: ManifestView) {
   const sources = new Map<string, FlowBlock>();
   const people = new Set<string>();
   let owned = false;
+  // Sides by step, and the person each side letter keeps when it returns in a later step.
+  const steps: FlowBlock[][] = [];
+  const sidePerson = new Map<string, string | undefined>();
   for (const b of f.blocks) {
     const kind = b.component;
     const field = INPUTS.includes(kind);
     const attrs = ["component", "label"];
     if (b.when) {
-      const options = choices.get(b.when.field);
+      const conditions = conditionsOf(b.when);
       if (
         !(field || kind === "step" || kind === "side") ||
-        !options ||
-        b.when.in.some((o) => !options.includes(o))
+        conditions.length === 0 ||
+        conditions.length > FLOW_CONDITIONS ||
+        conditions.some((c) => {
+          const options = choices.get(c.field);
+          return !options || c.in.some((o) => !options.includes(o));
+        })
       )
         return false;
       attrs.push("when");
+    }
+    if (kind === "step") {
+      // The end of a step ends its side.
+      owned = false;
+      steps.push([]);
     }
     if (field) {
       if (!b.name || seen.has(b.name)) return false;
@@ -410,10 +424,14 @@ function validFlow(view: ManifestView) {
     )
       return false;
     if (kind === "side") {
-      if (!b.side || sides.some((x) => x.side === b.side)) return false;
+      const current = steps.at(-1) ?? [];
+      // A side may return in a later step, always with the same person.
+      if (!b.side || current.some((x) => x.side === b.side)) return false;
       if (b.person !== undefined && !people.has(b.person)) return false;
+      if (sidePerson.has(b.side) && sidePerson.get(b.side) !== b.person) return false;
+      sidePerson.set(b.side, b.person);
       owned = b.person !== undefined;
-      sides.push(b);
+      current.push(b);
       attrs.push("side", "person");
     }
     if (kind === "preview") {
@@ -432,7 +450,7 @@ function validFlow(view: ManifestView) {
     seen.size > 0 &&
     (!f.binding || seen.size <= 64) &&
     (!f.propose || !f.binding) &&
-    exclusiveSides(sides) &&
+    exclusiveSides(steps.flat()) &&
     (summary || tables === 1) &&
     (menu || preview) &&
     keys.every(
@@ -443,16 +461,23 @@ function validFlow(view: ManifestView) {
 
 const INPUTS: readonly string[] = ["text", "note", "choice", "number", "sheet", "person", "pick"];
 
-/** "single" may sit beside A and B only when one choice shows either, never both. */
+/**
+ * "single" may sit beside A and B only when one choice shows either, never both:
+ * every side block, in every step, has exactly one condition on the same field.
+ */
 function exclusiveSides(sides: FlowBlock[]) {
   const single = sides.find((s) => s.side === "single");
   if (!single || sides.length === 1) return true;
-  const field = single.when?.field;
+  const only = (s: FlowBlock) => {
+    const c = conditionsOf(s.when);
+    return c.length === 1 ? c[0] : undefined;
+  };
+  const field = only(single)?.field;
   return (
     field !== undefined &&
-    sides.every((s) => s.when?.field === field) &&
+    sides.every((s) => only(s)?.field === field) &&
     sides.every(
-      (s) => s === single || !s.when?.in.some((option) => single.when?.in.includes(option)),
+      (s) => s === single || !only(s)?.in.some((option) => only(single)?.in.includes(option)),
     )
   );
 }
@@ -494,6 +519,24 @@ function flowLinks(manifest: PluginManifest, view: ManifestView) {
     const other = manifest.ui.find((v) => v.slot === b.from?.slot && v !== view)?.content?.flow;
     const names = new Set(other?.blocks.flatMap((x) => (x.name ? [x.name] : [])));
     if (!other?.resource || !other.confirm || b.fields?.some((n) => !names.has(n))) return false;
+  }
+  // A protected value may be proposed only for a protected field of the same person
+  // and the same purpose. The runner checks it again with the people really chosen.
+  const persons = fieldPersons(flow);
+  for (const b of flow.blocks) {
+    const from = b.prefill && flow.blocks.find((x) => x.name === b.prefill?.from);
+    if (!from || from.component !== "sheet" || !b.name || !from.name) continue;
+    const other = manifest.ui.find((v) => v.slot === from.from?.slot && v !== view)?.content?.flow;
+    const source = other?.blocks.find((x) => x.name === b.prefill?.field);
+    if (
+      source?.protected &&
+      (!b.protected ||
+        !flow.purpose ||
+        other?.purpose !== flow.purpose ||
+        fieldPersons(other).get(source.name ?? "") !== null ||
+        persons.get(from.name) !== persons.get(b.name))
+    )
+      return false;
   }
   if (flow.inspect) {
     const inspect = action(flow.inspect);

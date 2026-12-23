@@ -8,6 +8,15 @@ export interface FlowCondition {
   field: string;
   in: string[];
 }
+/** One condition, or a list in which every condition must hold. No OR, no nesting. */
+export type FlowWhen = FlowCondition | FlowCondition[];
+/** At most this many conditions in one `when` list. */
+export const FLOW_CONDITIONS = 4;
+
+/** The conditions of a `when`, as a list. */
+export function conditionsOf(when: FlowWhen | undefined): FlowCondition[] {
+  return when === undefined ? [] : Array.isArray(when) ? when : [when];
+}
 
 /** Where a proposal comes from: a declared value of a chosen sheet or a picked catalogue record. */
 export interface FlowPrefill {
@@ -45,8 +54,8 @@ export interface FlowBlock {
   options?: string[];
   multiple?: boolean;
   columns?: string[];
-  /** Engine 0.1.1: shown only while an earlier answer matches. */
-  when?: FlowCondition;
+  /** Engine 0.1.1: shown only while each earlier answer matches. */
+  when?: FlowWhen;
   /** Engine 0.1.1, on a side: the person field whose contact owns the side's fields. */
   person?: string;
   /** Engine 0.1.1, on a sheet field: the other view of the same plugin whose sheets it reads. */
@@ -172,9 +181,9 @@ export function usesStructure(flow: Pick<Flow, "blocks" | "propose">) {
 
 /**
  * Blocks shown for these answers, in order. A hidden step hides its blocks, a hidden
- * side hides its fields until the next side, and a condition reads only an answer
- * that is itself shown. The server applies this same function before it validates,
- * saves or sends anything; the browser uses it only to show the form.
+ * side hides its fields until the next side or the next step, and a condition reads
+ * only an answer that is itself shown. The server applies this same function before
+ * it validates, saves or sends anything; the browser uses it only to show the form.
  */
 export function visibleBlocks(flow: Pick<Flow, "blocks">, values: FlowValues = {}) {
   const shown = new Set<string>();
@@ -182,13 +191,16 @@ export function visibleBlocks(flow: Pick<Flow, "blocks">, values: FlowValues = {
   let step = true;
   let side = true;
   for (const b of flow.blocks) {
-    const own =
-      !b.when ||
-      (shown.has(b.when.field) &&
-        typeof values[b.when.field] === "string" &&
-        b.when.in.includes(values[b.when.field] as string));
+    const own = conditionsOf(b.when).every(
+      (c) =>
+        shown.has(c.field) &&
+        typeof values[c.field] === "string" &&
+        c.in.includes(values[c.field] as string),
+    );
     if (b.component === "step") {
+      // The end of a step ends its side.
       step = own;
+      side = true;
     } else if (b.component === "side") {
       side = step && own;
     }
@@ -201,12 +213,17 @@ export function visibleBlocks(flow: Pick<Flow, "blocks">, values: FlowValues = {
   return out;
 }
 
-/** The person field that owns each input, or null for the document's own subject. */
+/**
+ * The person field that owns each input, or null for the document's own subject.
+ * A side with a person owns its fields until the next side or the next step. The
+ * database derives the same map (weft.flow_field_persons), tested against this one.
+ */
 export function fieldPersons(flow: Pick<Flow, "blocks">) {
   const owners = new Map<string, string | null>();
   let person: string | null = null;
   for (const b of flow.blocks) {
-    if (b.component === "side") person = b.person ?? null;
+    if (b.component === "step") person = null;
+    else if (b.component === "side") person = b.person ?? null;
     else if (b.name) owners.set(b.name, b.component === "person" ? null : person);
   }
   return owners;

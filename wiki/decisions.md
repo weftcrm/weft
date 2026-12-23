@@ -1216,3 +1216,5 @@ The executor gives questions their own deadline `ASK_SECONDS` (28 to 95, default
 **Reason:** The browser only draws. Identity, owner, subject and version come from the database at every call, so a stale page or an edited request cannot confirm values its person did not consent to.
 
 The plugin engine is `0.1.1`. A manifest that uses a new flow part must declare a range from `0.1.1` (`flow_engine`); Weft has no public release yet, so an exact pin to `0.1.0` may break.
+
+**2026-12-23, review.** The owner of every input comes from one derivation, `fieldPersons` in `@weft/plugin-ui` and `weft.flow_field_persons` in SQL, tested against each other: a side owns its fields until the next side or the next step, and a side whose person is not chosen has no owner, never the subject. The database refuses an owner the caller names that differs from its own. Viewing, printing and the archive close another person's values through one function, `weft.sheet_open_payload`. Values without a recorded proof follow the 0119 history rule: after a No they stay closed, also after an ordinary yes.

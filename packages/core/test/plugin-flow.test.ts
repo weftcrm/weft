@@ -336,3 +336,211 @@ it("fits a five step line with two sides of twelve fields in the manifest limits
   expect(bytes).toBeLessThan(MAX_MANIFEST_BYTES / 2);
   expect(each).toBeLessThan(50);
 });
+
+/** The executable line, with the structure the database review suite installs. */
+async function structured() {
+  const { workshopFiles } = await import("../../../examples/workshop/package.ts");
+  const files = workshopFiles(fileURLToPath(directory));
+  const value = JSON.parse(String(files["manifest.json"])) as ReturnType<typeof line>["value"] & {
+    ui: { content: { flow: Flow & Record<string, unknown> } }[];
+  };
+  const content = value.ui[1]?.content;
+  if (!content) throw Error("Missing line");
+  const { flow, messages } = content;
+  const blocks = flow.blocks as unknown as Block[];
+  const at = (name: string) => blocks.findIndex((b) => (b.name ?? b.label) === name);
+  const block = (name: string) => {
+    const b = blocks[at(name)];
+    if (!b) throw Error("Missing block " + name);
+    return b;
+  };
+  const label = (key: string) => {
+    for (const lang of ["en", "it"]) if (messages[lang]) messages[lang][key] = key;
+    return key;
+  };
+  const survey = block("survey") as Block & { fields: string[] };
+  survey.fields = ["width", "finish", "note"];
+  const two = { field: "layout", in: ["two"] };
+  blocks.splice(
+    at("note"),
+    1,
+    {
+      component: "sheet",
+      label: label("surveyB"),
+      name: "survey_b",
+      from: { slot: "contact.detail.tab" },
+      fields: ["note"],
+    } as never,
+    {
+      component: "note",
+      label: "note",
+      name: "note",
+      maxLength: 300,
+      review: "optional",
+      protected: true,
+      prefill: { from: "survey_b", field: "note" },
+    } as never,
+    { component: "step", label: label("notes") } as never,
+    {
+      component: "note",
+      label: label("subjectNote"),
+      name: "subject_note",
+      maxLength: 300,
+      review: "optional",
+      protected: true,
+      prefill: { from: "survey", field: "note" },
+    } as never,
+    { component: "step", label: label("extra") } as never,
+    {
+      component: "text",
+      label: label("global"),
+      name: "global",
+      maxLength: 40,
+      review: "optional",
+    } as never,
+    { component: "side", label: "sideB", side: "B", when: two, person: "person_b" } as never,
+    {
+      component: "text",
+      label: label("bMore"),
+      name: "b_more",
+      maxLength: 40,
+      review: "optional",
+    } as never,
+  );
+  return {
+    value,
+    flow,
+    blocks,
+    at,
+    block,
+    label,
+    check: () => checkManifestJson(JSON.stringify(value)),
+  };
+}
+
+it("ends each side at its step, lets a side return with its person and lists conditions", async () => {
+  const s = await structured();
+  expect(s.check()).toMatchObject({ ok: true });
+  // A step ends the side before it: the next step belongs to the subject again.
+  const persons = fieldPersons(s.flow);
+  expect(persons.get("note")).toBe("person_b");
+  expect(persons.get("subject_note")).toBeNull();
+  expect(persons.get("global")).toBeNull();
+  expect(persons.get("b_more")).toBe("person_b");
+  const shown = (values: Record<string, unknown>) =>
+    visibleBlocks(s.flow, values as never).map((b) => b.name ?? b.label);
+  expect(shown({ layout: "single" })).toEqual(expect.arrayContaining(["subject_note", "global"]));
+  expect(shown({ layout: "single" })).not.toContain("b_more");
+  expect(shown({ layout: "two" })).toEqual(expect.arrayContaining(["note", "global", "b_more"]));
+  // A person may be chosen again in a step after a side with a person.
+  s.blocks.splice(s.at("global") + 1, 0, {
+    component: "person",
+    label: s.label("personC"),
+    name: "person_c",
+  } as never);
+  expect(s.check()).toMatchObject({ ok: true });
+  s.blocks.splice(s.at("person_c"), 1);
+  // Every condition of a list must hold; a list is one to four conditions.
+  s.block("edge").when = [
+    { field: "model", in: ["plus"] },
+    { field: "origin", in: ["typed"] },
+  ];
+  expect(s.check()).toMatchObject({ ok: true });
+  expect(shown({ model: "plus", origin: "typed" })).toContain("edge");
+  expect(shown({ model: "plus", origin: "survey" })).not.toContain("edge");
+  expect(shown({ model: "basic", origin: "typed" })).not.toContain("edge");
+});
+
+it("refuses a side twice in a step, a returning side with another person and wider conditions", async () => {
+  const refused: ((s: Awaited<ReturnType<typeof structured>>) => void)[] = [
+    // The same side twice in one step.
+    (s) =>
+      s.blocks.splice(
+        s.at("subject_note") + 1,
+        0,
+        {
+          component: "side",
+          label: "sideB",
+          side: "B",
+          when: { field: "layout", in: ["two"] },
+          person: "person_b",
+        } as never,
+        {
+          component: "side",
+          label: "sideA",
+          side: "A",
+          when: { field: "layout", in: ["two"] },
+          person: "person_a",
+        } as never,
+        {
+          component: "side",
+          label: "sideA",
+          side: "A",
+          when: { field: "layout", in: ["two"] },
+          person: "person_a",
+        } as never,
+      ),
+    // A side that returns names the same person.
+    (s) => Object.assign(s.blocks[s.at("b_more") - 1] as Block, { person: "person_a" }),
+    // A list holds one to four conditions, each an earlier single choice; no nesting.
+    (s) => Object.assign(s.block("edge"), { when: [] }),
+    (s) =>
+      Object.assign(s.block("edge"), { when: Array(5).fill({ field: "model", in: ["plus"] }) }),
+    (s) =>
+      Object.assign(s.block("edge"), {
+        when: [
+          { field: "model", in: ["plus"] },
+          { field: "layout", in: ["two"] },
+        ],
+      }),
+    (s) => Object.assign(s.block("edge"), { when: [[{ field: "model", in: ["plus"] }]] }),
+    (s) => Object.assign(s.block("edge"), { when: [{ field: "model", in: ["gold"] }] }),
+  ];
+  for (const change of refused) {
+    const s = await structured();
+    change(s);
+    expect(s.check().ok, String(change)).toBe(false);
+  }
+});
+
+it("proposes a protected value only for a protected field of the same person and purpose", async () => {
+  const refused: ((s: Awaited<ReturnType<typeof structured>>) => void)[] = [
+    // Into a field that is not protected.
+    (s) => delete s.block("note").protected,
+    (s) => delete s.block("subject_note").protected,
+    // Into a field of another person: the subject's survey into side B, B's into the subject.
+    (s) => Object.assign(s.block("note"), { prefill: { from: "survey", field: "note" } }),
+    (s) => Object.assign(s.block("subject_note"), { prefill: { from: "survey_b", field: "note" } }),
+    // From a flow of another purpose.
+    (s) => {
+      const data = (s.value as unknown as { data: { consentEvidence: { purposes: string[] } } })
+        .data;
+      data.consentEvidence.purposes.push("other");
+      (s.value.ui[0]?.content.flow as Record<string, unknown>).purpose = "other";
+    },
+  ];
+  for (const change of refused) {
+    const s = await structured();
+    change(s);
+    expect(s.check().ok, String(change)).toBe(false);
+  }
+  // A source value that another person owns in its own flow is never proposed.
+  const helped = async (proposed: boolean) => {
+    const s = await structured();
+    const survey = s.value.ui[0]?.content;
+    if (!survey) throw Error("Missing survey");
+    for (const lang of ["en", "it"])
+      Object.assign(survey.messages[lang] ?? {}, { helper: "Helper", sideH: "Helper" });
+    const blocks = survey.flow.blocks as unknown as Block[];
+    blocks.splice(
+      blocks.findIndex((b) => b.name === "note"),
+      0,
+      { component: "person", label: "helper", name: "helper" } as never,
+      { component: "side", label: "sideH", side: "A", person: "helper" } as never,
+    );
+    if (!proposed) for (const b of s.blocks) if (b.prefill?.field === "note") delete b.prefill;
+    return s.check();
+  };
+  expect(await helped(false)).toMatchObject({ ok: true });
+  expect((await helped(true)).ok).toBe(false);
+});

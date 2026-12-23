@@ -35,6 +35,32 @@ create policy sheet_owners_tenant on weft.plugin_sheet_owners
 create trigger rights_lock before insert or update or delete on weft.plugin_sheet_owners
   for each statement execute function weft.rights_write_lock();
 
+-- Sheets confirmed before this migration: their protected values that are still
+-- present belong to the sheet's subject and purpose. Idempotent: a sheet that
+-- already has its row, or has no such value, is left alone.
+do $$
+declare
+  found_setting text := current_setting('weft.company_id', true);
+  company uuid;
+begin
+  alter table weft.companies no force row level security;
+  for company in select c.id from weft.companies c loop
+    perform set_config('weft.company_id', company::text, true);
+    insert into weft.plugin_sheet_owners(company_id,sheet,subject_id,purpose,evidence_id,fields)
+      select s.company_id,s.id,s.subject_id,s.target->>'purpose',s.evidence_id,f.names
+      from weft.plugin_sheets s
+      cross join lateral (select array(select b->>'name' from jsonb_array_elements(s.payload#>'{template,blocks}') b
+        where b->'protected'='true' and b ? 'name' and (s.payload->'values') ? (b->>'name')
+          and not coalesce(s.payload->'removed','[]') ? (b->>'name')) names) f
+      where s.company_id=company and s.target->>'purpose' is not null
+        and s.target->'manual' is distinct from 'true' and cardinality(f.names) between 1 and 128
+      on conflict (company_id,sheet,subject_id,purpose) do nothing;
+  end loop;
+  perform set_config('weft.company_id', coalesce(found_setting, ''), true);
+  alter table weft.companies force row level security;
+end
+$$;
+
 -- A line template with 128 blocks and 256 messages per language is stored in each sheet.
 alter table weft.plugin_sheets drop constraint plugin_sheets_payload_check;
 alter table weft.plugin_sheets add constraint plugin_sheets_payload_check
@@ -92,11 +118,48 @@ begin
 end $$;
 revoke all on function weft.erase_sheet_values(uuid,uuid,text) from public;
 
+-- The person field that owns each input, or null for the document's own subject.
+-- A side with a person owns its fields until the next side or the next step. The
+-- same derivation as fieldPersons in @weft/plugin-ui, and tested against it.
+create function weft.flow_field_persons(spec jsonb) returns jsonb
+language plpgsql immutable set search_path='' as $$
+declare b jsonb; person jsonb:='null'; result jsonb:='{}';
+begin
+  for b in select x from jsonb_array_elements(coalesce(spec->'blocks','[]')) with ordinality t(x,i) order by i loop
+    if b->>'component'='step' then person:='null';
+    elsif b->>'component'='side' then person:=coalesce(b->'person','null');
+    elsif b ? 'name' then
+      result:=result||jsonb_build_object(b->>'name',case when b->>'component'='person' then 'null'::jsonb else person end);
+    end if;
+  end loop;
+  return result;
+end $$;
+revoke all on function weft.flow_field_persons(jsonb) from public;
+
+-- The contact that owns a field: the subject, or the chosen person of its side.
+-- Null when that person is not chosen: never the subject in that person's place.
+create function weft.flow_field_owner(persons jsonb,field text,subject uuid,chosen jsonb) returns uuid
+language sql immutable set search_path='' as $$
+  select case when not persons ? field then null
+    when jsonb_typeof(persons->field)='null' then subject
+    when chosen->>(persons->>field) ~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$' then (chosen->>(persons->>field))::uuid end
+$$;
+revoke all on function weft.flow_field_owner(jsonb,text,uuid,jsonb) from public;
+
+-- The parts of engine 0.1.1, as usesStructure in @weft/plugin-ui.
+create function weft.flow_structured(spec jsonb) returns boolean
+language sql immutable set search_path='' as $$
+  select spec ? 'propose' or exists(select from jsonb_array_elements(coalesce(spec->'blocks','[]')) x
+    where x ? 'when' or x ? 'person' or x ? 'prefill' or x->>'component' in ('sheet','person','pick'))
+$$;
+revoke all on function weft.flow_structured(jsonb) from public;
+
 -- The document's subject, or a contact linked to it, that this person may work on.
+-- company_contact_allowed checks the site, the assignment and the visible notes.
 create function weft.flow_person_ok(viewer uuid,anchor uuid,who uuid) returns boolean
 language sql stable set search_path='' as $$
   select exists(select from weft.contacts c where c.company_id=weft.require_company() and c.id=who
-    and c.assignee=viewer and c.site_id=any(weft.person_sites(viewer)) and c.merged_into is null
+    and c.merged_into is null
     and c.erased_at is null and weft.company_contact_allowed(viewer,c,true,false)
     and not weft.consent_pending(who)
     and (who=anchor or exists(select from weft.contact_relations r where r.company_id=c.company_id
@@ -104,15 +167,86 @@ language sql stable set search_path='' as $$
 $$;
 revoke all on function weft.flow_person_ok(uuid,uuid,uuid) from public;
 
+-- One per-person closing for every reader of a sheet: plugin_flow and sheet_archive.
+-- Another person's values stay closed while that person is out of reach. A printed
+-- copy also leaves out the values of anyone whose consent is not live now, and of
+-- values not bound to a proof once the 0119 history rule says no. A closed value
+-- takes the computed output with it: the output may repeat it.
+create function weft.sheet_open_payload(viewer uuid,anchor uuid,sheet weft.plugin_sheets,card weft.plugins,print boolean)
+returns jsonb language plpgsql stable set search_path='' as $$
+declare closed text[];
+begin
+  if not coalesce(sheet.payload ? 'owners',false) then return sheet.payload; end if;
+  closed:=array(select n from jsonb_each(sheet.payload->'owners') o(n,ov)
+    where ((ov->>'subject')::uuid<>anchor and not weft.flow_person_ok(viewer,anchor,(ov->>'subject')::uuid))
+      or (print and (card.id is null
+        or weft.consent_status((ov->>'subject')::uuid,card,ov->>'purpose') is distinct from 'yes'
+        or (not exists(select from weft.plugin_sheet_owners w where w.company_id=sheet.company_id
+              and w.sheet=sheet.id and w.subject_id=(ov->>'subject')::uuid and w.purpose=ov->>'purpose'
+              and w.evidence_id is not null and w.removed_at is null)
+          and weft.history_status((ov->>'subject')::uuid,card.id,ov->>'purpose') is not distinct from 'no'))));
+  if cardinality(closed)=0 then return sheet.payload; end if;
+  return sheet.payload||jsonb_build_object('closed',to_jsonb(closed),
+    'values',(sheet.payload->'values')-closed,'decisions',(sheet.payload->'decisions')-closed,
+    'output','{"summary":[],"rows":[]}'::jsonb);
+end $$;
+revoke all on function weft.sheet_open_payload(uuid,uuid,weft.plugin_sheets,weft.plugins,boolean) from public;
+
+-- The internal archive applies the same per-person closing as plugin_flow.
+create or replace function weft.sheet_archive(p_contact uuid,p_sheet uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare tenant uuid:=weft.require_company(); viewer uuid:=weft.require_web_credential();
+  c weft.contacts%rowtype; entry weft.plugin_sheets%rowtype; items jsonb:='[]'; card weft.plugins%rowtype;
+begin
+  select * into c from weft.contacts where company_id=tenant and id=p_contact and assignee=viewer
+    and site_id=any(weft.person_sites(viewer)) and merged_into is null and erased_at is null;
+  if not found or weft.company_contact_allowed(viewer,c,true,false) is not true
+    or weft.consent_pending(p_contact) then return items; end if;
+  for entry in select * from weft.plugin_sheets s
+    where s.company_id=tenant and s.subject_id=p_contact and (p_sheet is null or s.id=p_sheet)
+      and (s.target->>'access' is distinct from 'owner' or weft.record_web_owner(viewer))
+      and (s.target->>'slot'='contact.detail.tab' or exists (
+        -- Match quotes_for and quote_lines_for on this exact document, even if a draft line was removed.
+        select from weft.quotes q where q.company_id=tenant and q.id=(s.target->>'quote')::uuid
+          and q.contact_id=p_contact and q.revision=(s.target->>'revision')::int
+          and weft.grant_covers(viewer,'quote','read','{title}',q.id,array[c.site_id],c.assignee)
+          and weft.grant_covers(viewer,'quote','read','{lines}',q.id,array[c.site_id],c.assignee)))
+    order by s.created_at desc loop
+    if p_sheet is null then
+      items:=items||jsonb_build_object('id',entry.id,'number',entry.serial,'title',entry.payload#>'{template,title}',
+        'pluginId',entry.plugin_name,'generation',entry.generation);
+    else
+      select * into card from weft.plugins p where p.company_id=tenant and p.id=entry.plugin;
+      return jsonb_build_object('status','ok','mode','archive','editable',false,'generation',entry.generation,
+        'pluginId',entry.plugin_name,'stamp',encode(sha256(convert_to(entry::text,'UTF8')),'hex'),
+        'lineRemoved',entry.target->>'slot'='sales.quote.line' and not exists(
+          select from weft.quote_lines l where l.quote_id=(entry.target->>'quote')::uuid
+            and l.id=(entry.target->>'line')::uuid),
+        'saved',weft.sheet_open_payload(viewer,p_contact,entry,card,false)||jsonb_build_object('version',entry.version,'id',entry.id,
+          'number',entry.serial,'actor',entry.actor,'at',entry.created_at));
+    end if;
+  end loop;
+  return items;
+end $$;
+
 -- The confirmed sheet of another flow that this person may read now, or null.
 -- Consent, assignment, site, access and redaction are read again on every call.
+-- Only the latest version of a sheet is a source, never one with a removed declared
+-- field, and only the values of its owner are read: another person's are left out.
+-- owners names the person and purpose of each protected value read.
 create function weft.flow_source(viewer uuid,card weft.plugins,owner uuid,block jsonb,item uuid)
 returns jsonb language sql stable set search_path='' as $$
   select jsonb_build_object('id',s.id,'number',s.serial,'version',s.version,'at',s.created_at,
       'digest',encode(sha256(convert_to(s.payload::text,'UTF8')),'hex'),
       'values',coalesce((select jsonb_object_agg(k,v) from jsonb_each(s.payload->'values') e(k,v)
         where k in (select jsonb_array_elements_text(block->'fields'))
-          and not coalesce(s.payload->'removed','[]') ? k),'{}'))
+          and coalesce(s.payload#>>array['owners',k,'subject'],owner::text)=owner::text),'{}'),
+      'owners',coalesce((select jsonb_object_agg(k,jsonb_build_object('subject',owner,'purpose',s.target->>'purpose'))
+        from jsonb_each(s.payload->'values') e(k,v)
+        where k in (select jsonb_array_elements_text(block->'fields'))
+          and coalesce(s.payload#>>array['owners',k,'subject'],owner::text)=owner::text
+          and exists(select from jsonb_array_elements(s.payload#>'{template,blocks}') t
+            where t->>'name'=k and t->'protected'='true')),'{}'))
     from weft.plugin_sheets s
     where s.company_id=card.company_id and s.plugin=card.id and s.subject_id=owner
       and (item is null or s.id=item)
@@ -120,8 +254,17 @@ returns jsonb language sql stable set search_path='' as $$
       and s.resource=(select v#>>'{content,flow,resource}' from jsonb_array_elements(card.manifest->'ui') v
         where v->>'slot'=block#>>'{from,slot}' and not v ? 'lineKind')
       and (s.target->>'access' is distinct from 'owner' or weft.record_web_owner(viewer))
+      and not exists(select from weft.plugin_sheets n where n.company_id=s.company_id and n.plugin=s.plugin
+        and n.resource=s.resource and n.subject_id=s.subject_id and n.target=s.target and n.version>s.version)
+      and not coalesce(s.payload->'removed','[]') ?| array(select jsonb_array_elements_text(block->'fields'))
       and (s.target->>'purpose' is null or s.target->'manual'='true'
-        or weft.consent_status(owner,card,s.target->>'purpose')='yes')
+        or (weft.consent_status(owner,card,s.target->>'purpose')='yes'
+          -- Values not bound to a proof are old data: after a No they stay closed under
+          -- the 0119 history rule, even after an ordinary yes.
+          and (s.evidence_id is not null or exists(select from weft.plugin_sheet_owners w
+              where w.company_id=s.company_id and w.sheet=s.id and w.subject_id=owner
+                and w.evidence_id is not null and w.removed_at is null)
+            or weft.history_status(owner,card.id,s.target->>'purpose') is distinct from 'no')))
     order by s.created_at desc, s.id limit 1
 $$;
 revoke all on function weft.flow_source(uuid,weft.plugins,uuid,jsonb,uuid) from public;
@@ -152,11 +295,13 @@ declare
   people_flow boolean; paged boolean; catalog_digest text;
   states jsonb:='{}'; evidences jsonb:='{}'; person_rights jsonb:='{}';
   sources jsonb:='{}'; picked jsonb:='{}'; options jsonb; basis text;
-  b jsonb; k text; v jsonb; owner uuid; side_person uuid; owners jsonb:='{}'; closed text[];
+  b jsonb; k text; v jsonb; owner uuid; owners jsonb:='{}';
   page integer; needle text; listing jsonb; all_subjects uuid[];
+  field_persons jsonb; chosen jsonb:='{}';
 begin
   if submission is not null then perform weft.lock_team(tenant); end if;
-  if answers is not null and jsonb_typeof(answers)<>'object' then return denied; end if;
+  if answers is not null and (jsonb_typeof(answers)<>'object' or exists(select from jsonb_object_keys(answers) n
+    where n not in ('persons','sheets','picks','list','basis'))) then return denied; end if;
   select * into card from weft.plugins p where p.company_id=tenant and p.plugin_id=p_plugin and p.state='enabled' for share;
   if not found then return '{"status":"plugin_disabled"}'; end if;
   if generation is distinct from card.context_revision or not exists(
@@ -167,6 +312,7 @@ begin
     where v2->>'slot'=slot_name and (v2->>'lineKind') is not distinct from (target_key->>'lineKind');
   if spec is null or (spec->>'access'='owner' and not weft.record_web_owner(viewer)) then return denied; end if;
   resource_name:=spec->>'resource';
+  field_persons:=weft.flow_field_persons(spec);
   people_flow:=exists(select from jsonb_array_elements(spec->'blocks') x where x->>'component'='person');
   paged:=exists(select from jsonb_array_elements(spec->'blocks') x where x->>'component'='pick');
   if slot_name='sales.quote.line' then
@@ -216,6 +362,7 @@ begin
           or (v#>>'{}') !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
           or not weft.flow_person_ok(viewer,subject,(v#>>'{}')::uuid) then return denied; end if;
         if not ((v#>>'{}')::uuid=any(subjects||persons)) then persons:=persons||(v#>>'{}')::uuid; end if;
+        chosen:=chosen||jsonb_build_object(k,v);
       end loop;
     end if;
     foreach who in array subjects||persons loop
@@ -319,11 +466,13 @@ begin
       for k,v in select * from jsonb_each(coalesce(answers->'sheets','{}')) loop
         select x into b from jsonb_array_elements(spec->'blocks') x where x->>'component'='sheet' and x->>'name'=k;
         if b is null or jsonb_typeof(v)<>'object'
+          or exists(select from jsonb_object_keys(v) n where n not in ('id','owner'))
           or coalesce(v->>'id','') !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-          or coalesce(v->>'owner',subject::text) !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
           then return denied; end if;
-        owner:=coalesce(v->>'owner',subject::text)::uuid;
-        if not owner=any(subjects||persons) then return denied; end if;
+        -- The owner comes from the manifest and the chosen people, never from the caller.
+        owner:=weft.flow_field_owner(field_persons,k,subject,chosen);
+        if owner is null or (v ? 'owner' and v->>'owner' is distinct from owner::text)
+          or not owner=any(subjects||persons) then return denied; end if;
         v:=weft.flow_source(viewer,card,owner,b,(v->>'id')::uuid);
         if v is null then return '{"status":"source_unavailable"}'; end if;
         sources:=sources||jsonb_build_object(k,v);
@@ -362,6 +511,10 @@ begin
   if answers ? 'list' then
     select x into b from jsonb_array_elements(spec->'blocks') x
       where x->>'name'=answers#>>'{list,field}' and x->>'component' in ('person','sheet','pick');
+    if jsonb_typeof(answers->'list')<>'object'
+      or (answers->'list' ? 'page' and (jsonb_typeof(answers#>'{list,page}')<>'number'
+        or answers#>>'{list,page}' !~ '^[0-9]{1,4}$'))
+      or (answers->'list' ? 'query' and jsonb_typeof(answers#>'{list,query}')<>'string') then return denied; end if;
     page:=coalesce((answers#>>'{list,page}')::integer,0);
     needle:=lower(coalesce(answers#>>'{list,query}',''));
     if b is null or page not between 0 and 1000 or length(needle)>64
@@ -373,10 +526,9 @@ begin
           and (needle='' or strpos(lower(ct.name),needle)>0)
         order by ct.name,ct.id offset page*20 limit 21) x;
     elsif b->>'component'='sheet' then
-      if coalesce(answers#>>'{list,owner}',subject::text) !~ '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
-        then return denied; end if;
-      owner:=coalesce(answers#>>'{list,owner}',subject::text)::uuid;
-      if not owner=any(subjects||persons) then return denied; end if;
+      owner:=weft.flow_field_owner(field_persons,b->>'name',subject,chosen);
+      if owner is null or (answers->'list' ? 'owner' and answers#>>'{list,owner}' is distinct from owner::text)
+        or not owner=any(subjects||persons) then return denied; end if;
       select jsonb_agg(jsonb_build_object('id',x.id,'label',x.serial::text,'number',x.serial,'version',x.version,'at',x.created_at)
         order by x.created_at desc,x.id) into listing from (
         select s.id,s.serial,s.version,s.created_at from weft.plugin_sheets s
@@ -412,6 +564,9 @@ begin
     (select coalesce(jsonb_object_agg(k2,jsonb_build_array(e->'key',e->'version')),'{}') from jsonb_each(picked) p2(k2,e)))::text,'UTF8')),'hex');
   if expected is not null and expected<>stamp and prior.id is null then return conflict; end if;
   if answers ? 'basis' and answers->>'basis' is distinct from basis and prior.id is null then return conflict; end if;
+  -- A flow with engine 0.1.1 parts confirms only against the basis its page read.
+  if submission is not null and prior.id is null and weft.flow_structured(spec)
+    and not coalesce(answers ? 'basis',false) then return conflict; end if;
   if submission is not null and prior.id is null then
     if historical is not null or editable is not true or request_key is null or expected is null or subject is null or not spec ? 'confirm'
       or weft.plugin_record_declared(card.manifest,resource_name,'create',array['value']) is not true then return denied; end if;
@@ -419,17 +574,16 @@ begin
       or not (submission ?& array['values','decisions','output','template'])
       or jsonb_typeof(submission->'values')<>'object' or jsonb_typeof(submission->'decisions')<>'object'
       then return denied; end if;
+    -- The people of the submission are exactly the people chosen and checked above.
+    if exists(select from jsonb_array_elements(spec->'blocks') x where x->>'component'='person'
+        and submission#>'{values}'->(x->>'name') is distinct from chosen->(x->>'name')) then return denied; end if;
     -- Every protected value belongs to the person of its side, or to the subject, and
-    -- needs that person's own consent now. Derived here from the template and values.
+    -- needs that person's own consent now. Derived here from the manifest and people.
     if spec ? 'purpose' then
-      side_person:=null;
       for b in select x from jsonb_array_elements(spec->'blocks') x loop
-        if b->>'component'='side' then
-          side_person:=case when b ? 'person' and submission->'values' ? (b->>'person')
-            then (submission->'values'->>(b->>'person'))::uuid end;
-        elsif b->'protected'='true' and b ? 'name' and submission->'values' ? (b->>'name') then
-          owner:=coalesce(side_person,subject);
-          if not owner=any(subjects||persons)
+        if b->'protected'='true' and b ? 'name' and submission->'values' ? (b->>'name') then
+          owner:=weft.flow_field_owner(field_persons,b->>'name',subject,chosen);
+          if owner is null or not owner=any(subjects||persons)
             or (people_flow and states#>>array[owner::text,'consent'] is distinct from 'yes')
             or (not people_flow and (mode<>'live' or evidence is null))
             or submission#>>array['owners',b->>'name','subject'] is distinct from owner::text
@@ -496,19 +650,7 @@ begin
           jsonb_array_elements(current_sheet.payload#>'{template,blocks}') b2
           where b2->'protected'='true' and b2 ? 'name') names) x;
     end if;
-    if people_flow and current_sheet.payload ? 'owners' then
-      -- Another person's values stay closed while that person is out of reach, and the
-      -- verified copy leaves out the values of anyone whose consent is not live now.
-      closed:=array(select n from jsonb_each(current_sheet.payload->'owners') o(n,ov)
-        where ((ov->>'subject')::uuid<>subject and not weft.flow_person_ok(viewer,subject,(ov->>'subject')::uuid))
-          or (target_key->>'phase'='print'
-            and weft.consent_status((ov->>'subject')::uuid,card,ov->>'purpose') is distinct from 'yes'));
-      if cardinality(closed)>0 then
-        current_sheet.payload:=current_sheet.payload||jsonb_build_object('closed',to_jsonb(closed),
-          'values',(current_sheet.payload->'values')-closed,'decisions',(current_sheet.payload->'decisions')-closed,
-          'output','{"summary":[],"rows":[]}'::jsonb);
-      end if;
-    end if;
+    current_sheet.payload:=weft.sheet_open_payload(viewer,subject,current_sheet,card,target_key->>'phase'='print');
     result:=result||jsonb_build_object('saved',current_sheet.payload||jsonb_build_object('version',current_sheet.version,
       'id',current_sheet.id,'number',current_sheet.serial,'actor',current_sheet.actor,'at',current_sheet.created_at));
   end if;

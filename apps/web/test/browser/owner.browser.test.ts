@@ -8344,6 +8344,47 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       expect(receipts.length === 2 && receipts[0] === receipts[1]).toBe(true);
       await page.unroute(endpoint);
       await button("Chiudi").click();
+      // The same line in English, by keyboard only, at a tablet and a desktop width.
+      const english = await browser.newPage({
+        baseURL,
+        locale: "en-US",
+        storageState: await page.context().storageState(),
+      });
+      const englishErrors = pageErrors(english);
+      for (const width of [820, 1280]) {
+        await english.setViewportSize({ width, height: 900 });
+        await english.goto(quote);
+        await english
+          .getByRole("button", { name: "Configure panels", exact: true })
+          .first()
+          .focus();
+        await english.keyboard.press("Enter");
+        const flow = english.getByRole("dialog");
+        await flow.getByLabel(/Measurements from/).selectOption("survey");
+        const chosen = flow.getByRole("group", { name: /Workshop survey sheet/ });
+        // Continuing without a chosen sheet puts the focus on its search field.
+        await flow.getByRole("button", { name: "Continue", exact: true }).focus();
+        await english.keyboard.press("Enter");
+        await expect(chosen.getByLabel("Search")).toBeFocused();
+        await english.keyboard.press("Enter");
+        await expect(chosen.getByRole("radio").first()).toBeVisible();
+        await english.keyboard.press("Tab");
+        await english.keyboard.press("Tab");
+        await expect(chosen.getByRole("radio").first()).toBeFocused();
+        await english.keyboard.press("Space");
+        await expect(chosen.getByText(/^Chosen:/)).toBeVisible();
+        expect(
+          await flow.evaluate(
+            (el) => el.scrollWidth <= el.clientWidth && el.clientWidth <= innerWidth,
+          ),
+        ).toBe(true);
+        english.once("dialog", (d) => void d.accept());
+        await flow.getByRole("button", { name: "Close", exact: true }).focus();
+        await english.keyboard.press("Enter");
+        await expect(flow).toHaveCount(0);
+      }
+      expectNoPageErrors(englishErrors);
+      await english.close();
       await page.setViewportSize({ width: 390, height: 844 });
       await page.goto(quote);
       await run("Configura pannelli");

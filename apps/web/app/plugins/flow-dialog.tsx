@@ -118,9 +118,14 @@ function Editor({
   if (state?.people)
     for (const b of flow.blocks) {
       if (!b.protected || !b.name) continue;
+      // A side whose person is not chosen has no owner: never the subject's consent.
       const person = owners.get(b.name);
       const who = person ? values[person] : undefined;
-      const consent = typeof who === "string" ? state.people[who]?.consent : state.consent;
+      const consent = !person
+        ? state.consent
+        : typeof who === "string"
+          ? state.people[who]?.consent
+          : undefined;
       if (consent !== "yes") closed.add(b.name);
     }
   const blocks = visibleBlocks(
@@ -147,7 +152,19 @@ function Editor({
   }
   function update(name: string, v: FlowValues[string], proposed = false) {
     change();
-    setValues({ ...values, [name]: v });
+    // Another person: the sheets chosen for the previous one, and their pages, go.
+    const stale = flow.blocks.flatMap((b) =>
+      b.component === "sheet" && b.name && values[name] !== v && owners.get(b.name) === name
+        ? [b.name]
+        : [],
+    );
+    const next = { ...values, [name]: v };
+    for (const k of stale) delete next[k];
+    setValues(next);
+    if (stale.length)
+      setLists((all) =>
+        Object.fromEntries(Object.entries(all).filter(([k]) => !stale.includes(k))),
+      );
     setDecisions({});
     const { [name]: _, ...rest } = origins;
     setOrigins(proposed ? { ...rest, [name]: "proposed" } : rest);
@@ -204,8 +221,12 @@ function Editor({
   function invalid(name: string) {
     setBad(name);
     setError("invalid");
+    // A list not searched yet has no options: its search field takes the focus.
     requestAnimationFrame(() =>
-      ref.current?.querySelector<HTMLElement>('[name="' + name + '"]')?.focus(),
+      (
+        ref.current?.querySelector<HTMLElement>('[name="' + CSS.escape(name) + '"]') ??
+        ref.current?.querySelector<HTMLElement>("#" + CSS.escape(title + name + "-search"))
+      )?.focus(),
     );
   }
   async function call(phase: Phase, selected = sheet, keep = false) {
@@ -234,6 +255,8 @@ function Editor({
             target: { ...target, sheet: selected || target.sheet },
             phase,
             ...(phase !== "open" && { mode: state?.mode, stamp: state?.stamp }),
+            // A check reads the consent of the people chosen now, and only that.
+            ...(phase === "check" && structured && { values: answers }),
             ...((phase === "confirm" || phase === "calculate") && {
               values: answers,
               decisions: phase === "confirm" ? decisions : {},
@@ -317,9 +340,16 @@ function Editor({
       if (check) {
         if (
           state &&
-          (next.consent !== state.consent || JSON.stringify(next.recipients ?? []) !== list)
+          (next.consent !== state.consent ||
+            JSON.stringify(next.recipients ?? []) !== list ||
+            JSON.stringify(next.people ?? null) !== JSON.stringify(state.people ?? null))
         )
-          setState({ ...state, consent: next.consent ?? null, recipients: next.recipients ?? [] });
+          setState({
+            ...state,
+            consent: next.consent ?? null,
+            recipients: next.recipients ?? [],
+            ...(next.people && { people: next.people }),
+          });
         return;
       }
       if (phase === "internal" || phase === "print") {
