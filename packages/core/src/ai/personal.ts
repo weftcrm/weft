@@ -435,6 +435,20 @@ export function personalSettingsQuestion(
   };
 }
 
+/** Why a sent question has no answer. The executor picks from this closed list
+ * and sends no text of the program. It is the cause of an ai_unanswered error. */
+export const personalReasons = [
+  "usage",
+  "host",
+  "turns",
+  "held",
+  "output",
+  "threads",
+  "start",
+  "provider",
+] as const;
+export type PersonalReason = (typeof personalReasons)[number];
+
 async function sendPersonal(
   scope: VaultScope,
   provider: Provider,
@@ -446,6 +460,7 @@ async function sendPersonal(
   let dispatchSignal: AbortSignal | undefined;
   let received = false;
   let unanswered = false;
+  let why: PersonalReason | undefined;
   try {
     const executor = installation.official;
     if (!executor || !personalProviders.includes(provider) || !personalPrograms[provider].questions)
@@ -529,6 +544,8 @@ async function sendPersonal(
               throw Error();
             received = true;
             unanswered = result.state === "unanswered";
+            if (unanswered && "reason" in result)
+              why = personalReasons.find((value) => value === result.reason);
             if (
               result.state !== "answered" ||
               !("generation" in result) ||
@@ -546,7 +563,7 @@ async function sendPersonal(
     const uncertain = dispatchSignal && (!received || dispatchSignal.aborted);
     if (uncertain) throw new Error("ai_uncertain");
     // A received reply that is withheld afterwards was still sent and answered.
-    throw new Error(unanswered || received ? "ai_unanswered" : "ai_policy");
+    throw new Error(unanswered || received ? "ai_unanswered" : "ai_policy", { cause: why });
   }
 }
 

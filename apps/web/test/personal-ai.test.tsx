@@ -3,9 +3,12 @@
 // browser-side steps (clipboard, single submit, status polling) and the routes.
 // Simulated states and fake codes only.
 import { readFileSync } from "node:fs";
+import { personalReasons } from "@weft/core";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { connectAccount } from "../app/settings/ai/personal/actions";
+import { failureText } from "../app/settings/ai/personal/ask";
+import { POST as ask } from "../app/settings/ai/personal/ask/route";
 import PersonalPage from "../app/settings/ai/personal/page";
 import {
   onCard,
@@ -22,6 +25,8 @@ import {
   whenVisible,
 } from "../app/settings/ai/personal/signin";
 import { POST as status } from "../app/settings/ai/personal/status/route";
+import en from "../i18n/messages/en.json";
+import it_ from "../i18n/messages/it.json";
 import { PENDING, watchForm } from "../ui/outside-form";
 import { resetFakeRequest } from "./fake-request";
 
@@ -30,6 +35,7 @@ const CODE = "fake-code-0123456789";
 const core = vi.hoisted(() => ({
   states: {} as Record<string, { state: string; questions?: true }>,
   calls: [] as unknown[][],
+  failure: new Error("ai_unanswered"),
 }));
 const visitor = vi.hoisted(() => ({ id: "person-a", restricted: false, signedOut: false }));
 const navigation = vi.hoisted(() => ({ redirects: [] as string[] }));
@@ -68,6 +74,9 @@ vi.mock("@weft/core", async (original) => ({
   listConnectors: async () => [{ enabled: true }],
   orbioOptions: async () => null,
   surplusOptions: async () => null,
+  personalSettingsQuestion: () => async () => {
+    throw core.failure;
+  },
   personalAccount: async (
     scope: { actor: { id: string } },
     provider: string,
@@ -754,6 +763,64 @@ describe("the status route", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+});
+
+describe("a question without an answer", () => {
+  const send = async (failure: Error) => {
+    core.failure = failure;
+    const text = JSON.stringify({ provider: "OpenAI", question: "Domanda segreta?" });
+    return ask(
+      new Request("https://weft.example.test/settings/ai/personal/ask", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(text)),
+          origin: "https://weft.example.test",
+        },
+        body: text,
+      }),
+    );
+  };
+  const texts = {
+    failed: "failed",
+    uncertain: "uncertain",
+    unanswered: "unanswered",
+    reasons: Object.fromEntries(personalReasons.map((reason) => [reason, `why ${reason}`])),
+  };
+
+  it("carries the reason of the closed list to the sentence on the card", async () => {
+    for (const reason of personalReasons) {
+      const response = await send(new Error("ai_unanswered", { cause: reason }));
+      expect(response.status).toBe(502);
+      expect(await response.text()).toBe("");
+      expect(failureText(response, texts)).toBe(`why ${reason}`);
+    }
+  });
+
+  it("falls back to the general sentence, and passes on no other text", async () => {
+    for (const cause of [undefined, "Domanda segreta?", "constructor", { reason: "usage" }]) {
+      const response = await send(new Error("ai_unanswered", { cause }));
+      expect(response.headers.has("x-weft-reason")).toBe(false);
+      expect(failureText(response, texts)).toBe("unanswered");
+    }
+    // A reason counts only for a question that was really left without an answer.
+    const lost = await send(new Error("ai_uncertain", { cause: "usage" }));
+    expect(lost.headers.has("x-weft-reason")).toBe(false);
+    expect(failureText(lost, texts)).toBe("uncertain");
+    const refused = await send(new Error("ai_policy", { cause: "usage" }));
+    expect(failureText(refused, texts)).toBe("failed");
+  });
+
+  it("says what to do in plain words, with the name of the program only", () => {
+    for (const messages of [it_, en])
+      for (const reason of personalReasons) {
+        const text = messages[`personal.reason.${reason}`];
+        expect(text.replaceAll("{provider}", "")).not.toMatch(
+          /[{}]|https?:|\.(com|ai)\b|thread|token|host|timeout|\d/i,
+        );
+        expect(text).toMatch(/\. .+\.$/);
+      }
   });
 });
 

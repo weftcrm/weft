@@ -16,6 +16,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 func must(ok bool) {
@@ -26,6 +27,24 @@ func must(ok bool) {
 func ignoreTermination() {
 	signal.Ignore(syscall.SIGTERM, syscall.SIGINT)
 	must(syscall.Kill(os.Getpid(), syscall.SIGTERM) == nil)
+}
+
+// Landlock does not cover a file that exists only in memory. Without the filter
+// the first call returns a descriptor, and the second one starts this program
+// again as "memory". The filter must refuse each of them on its own.
+func refusesMemoryPrograms() {
+	number := map[string][2]uintptr{"amd64": {319, 322}, "arm64": {279, 281}}[runtime.GOARCH]
+	name, _ := syscall.BytePtrFromString("program")
+	_, _, e := syscall.Syscall(number[0], uintptr(unsafe.Pointer(name)), 0, 0)
+	must(e == syscall.EPERM)
+	program, err := os.Open(os.Args[0])
+	must(err == nil)
+	defer program.Close()
+	empty, _ := syscall.BytePtrFromString("")
+	args, _ := syscall.SlicePtrFromStrings([]string{os.Args[0], "memory"})
+	_, _, e = syscall.Syscall6(number[1], program.Fd(), uintptr(unsafe.Pointer(empty)),
+		uintptr(unsafe.Pointer(&args[0])), uintptr(unsafe.Pointer(&args[1])), 0x1000, 0) // AT_EMPTY_PATH
+	must(e == syscall.EPERM)
 }
 
 // Leave a live descendant outside the original session and stdio pipes.
@@ -53,9 +72,11 @@ func main() {
 	if os.Args[1] == "child" {
 		return
 	}
+	must(os.Args[1] != "memory")
 	single := strings.HasSuffix(os.Args[0], "grok") || strings.HasSuffix(os.Args[0], "codex")
 	if single {
 		must(errors.Is(exec.Command(os.Args[0], "child").Run(), syscall.EPERM))
+		refusesMemoryPrograms()
 	}
 	if strings.HasSuffix(os.Args[0], "claude") {
 		must(exec.Command(os.Args[0], "child").Run() == nil)

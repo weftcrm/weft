@@ -21,6 +21,9 @@ BUSY = {"state": "busy"}
 PENDING = {"state": "pending"}
 # A stored profile that no longer signs in. Settings offers to connect again.
 EXPIRED = {"state": "available", "expired": True}
+# What the disclosure filter says about a reply that it does not release.
+HELD = {"private answer": "held", "unsafe answer": "held", "profile too large": "held",
+        "provider error": "provider"}
 BUS = Path("/bus")
 EVENTS = Path("/sys/fs/cgroup/pids.events")
 PIPE = asyncio.subprocess.PIPE
@@ -82,6 +85,8 @@ class Job:
         self.unnamed = 0
         self.denied = denied_threads()
         self.errors = b""
+        # Why a sent question has no answer, from the same closed list.
+        self.reason = None
 
     async def proxy(self, reader, writer):
         task = asyncio.current_task()
@@ -289,9 +294,7 @@ class Job:
                 filtered, self.provider, output, self.request["maxOutputBytes"], before,
                 self.request["prompt"])
         except ValueError as error:
-            return self.failed({"private answer": "held", "unsafe answer": "held",
-                                "profile too large": "held",
-                                "provider error": "provider"}.get(str(error), "answer"))
+            return self.failed(HELD.get(str(error), "answer"))
         reply = word(answer)
         if reply == "FAIL":
             return self.failed("tool")
@@ -321,11 +324,18 @@ class Job:
         rc, output = await self.invoke("ask")
         if trial:
             return await self.verdict(rc, output, before)
+        if rc:
+            self.reason = self.stopped()["reason"]
         if rc or self.cancelled or self.path.with_suffix(".removed").exists():
             return UNAVAILABLE
-        answer = await asyncio.to_thread(
-            filtered, self.provider, output, self.request["maxOutputBytes"], before,
-            self.request["prompt"])
+        try:
+            answer = await asyncio.to_thread(
+                filtered, self.provider, output, self.request["maxOutputBytes"], before,
+                self.request["prompt"])
+        except ValueError as error:
+            # Without a challenge code, only an answer beyond the limit is left.
+            self.reason = HELD.get(str(error), "output")
+            return UNAVAILABLE
         if self.hosts != destinations(self.provider):
             return UNAVAILABLE
         os.utime(self.path)
@@ -345,11 +355,14 @@ class Job:
             if self.submitted:
                 result = {"state": "uncertain"}
         except Exception:
+            self.reason = self.stopped()["reason"]
             if self.request.get("trial"):
-                result = self.stopped()
+                result = self.failed(self.reason)
         finally:
             if self.submitted and result == UNAVAILABLE:
                 result = {"state": "unanswered"}
+                if self.reason:
+                    result["reason"] = self.reason
             if self.redemption:
                 self.redemption.cancel()
             self.attempt = self.details = None

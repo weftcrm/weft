@@ -213,6 +213,7 @@ def job(observed=("chatgpt.com",), refused=(), provider="OpenAI", errors=b""):
     item = runner.Job.__new__(runner.Job)
     item.provider = provider
     item.unnamed = item.denied = 0
+    item.reason = item.attempt = item.details = None
     item.remaining, item.errors = 1, errors
     item.request = dict(trial=NONCE, maxOutputBytes=64, prompt="question")
     item.path = Path("/nonexistent") / ("0" * 64)
@@ -305,6 +306,40 @@ def check_threads():
         assert runner.denied_threads() == 0
 
 
+def check_question_reason():
+    # A question of a person gets a reason from the same list, never a text.
+    async def ended(rc, error=None, **values):
+        item = job(**values)
+        item.request = dict(operation="ask", maxOutputBytes=64, prompt="question")
+        item.submitted, item.redemption = True, None
+        item.ready = asyncio.get_running_loop().create_future()
+
+        async def refresh():
+            return dict(state="connected", generation="0" * 32)
+
+        async def invoke(_):
+            return rc, b"private"
+
+        @contextlib.asynccontextmanager
+        async def access():
+            yield
+
+        def filtered(*_):
+            raise ValueError(error)
+
+        item.refresh, item.invoke, item.profile_access = refresh, invoke, access
+        with (patch.object(runner, "filtered", filtered), patch.object(runner, "profile", lambda: []),
+              patch.object(runner, "destinations", lambda _: {"chatgpt.com"}), patch.object(runner, "clear")):
+            return await item.run()
+
+    for rc, error, values, why in ((1, None, dict(errors=USAGE[0]), "usage"),
+                                   (1, None, dict(observed=()), "start"),
+                                   (0, "private answer", {}, "held"),
+                                   (0, "oversized answer", {}, "output"),
+                                   (0, "provider error", {}, "provider")):
+        assert asyncio.run(ended(rc, error, **values)) == dict(state="unanswered", reason=why), why
+
+
 def check_timeout():
     seen = []
 
@@ -371,6 +406,6 @@ def check_proxy_records():
 
 if __name__ == "__main__":
     for check in (check_prompt, check_reasons, check_approval, check_canary, check_word, check_filter, check_sessions,
-                  check_verdict, check_stopped, check_threads, check_timeout, check_proxy_records):
+                  check_verdict, check_stopped, check_threads, check_question_reason, check_timeout, check_proxy_records):
         check()
     print("qualification reasons passed")

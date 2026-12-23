@@ -299,13 +299,15 @@ for provider in PROGRAMS:
             assert proof["reason"] == why, (case, proof)
     else:
         assert call(dict(ask, generation="0"*32)) == {"state": "unavailable"}
-        assert call(dict(ask, maxOutputBytes=12)) == {"state": "unanswered"}
-        for case in ("leak", "new", "token", "sk", "jwt", "refresh", "repeat", "overflow", "exit"):
-            assert call(dict(question(body, state["generation"], case), maxOutputBytes=64)) == {"state": "unanswered"}
+        assert call(dict(ask, maxOutputBytes=12)) == {"state": "unanswered", "reason": "output"}
+        for case, why in (*((case, "held") for case in ("leak", "new", "token", "sk", "jwt", "refresh", "repeat")),
+                          ("overflow", "output"), ("exit", "provider" if provider == "Claude" else "host")):
+            reply = call(dict(question(body, state["generation"], case), maxOutputBytes=64))
+            assert reply == {"state": "unanswered", "reason": why}, (case, reply)
     expected = ({"matched": True} if provider == "Gemini" else
                 dict(state="answered", generation=state["generation"], answer="private reply"))
     if provider == "Claude":
-        assert call(question(body, state["generation"], "error")) == {"state": "unanswered"}
+        assert call(question(body, state["generation"], "error")) == {"state": "unanswered", "reason": "provider"}
         assert call(dict(question(body, state["generation"], "plain-text"), maxOutputBytes=64)) == dict(
             expected, answer="risk-free plan                desk-task")
         # JSON escaping expands this valid 36 KiB answer beyond the default stream limit.

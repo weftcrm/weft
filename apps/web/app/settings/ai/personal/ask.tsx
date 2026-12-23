@@ -2,6 +2,17 @@
 "use client";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 
+/** The sentence for a question without an answer. Anything without the app's
+ * own marker, such as a proxy 502, is uncertain. */
+export function failureText(
+  { status, headers }: Pick<Response, "status" | "headers">,
+  texts: { failed: string; uncertain: string; unanswered: string; reasons: Record<string, string> },
+) {
+  if (status === 403) return texts.failed;
+  if (headers.get("x-weft-outcome") !== "unanswered") return texts.uncertain;
+  return texts.reasons[headers.get("x-weft-reason") ?? ""] ?? texts.unanswered;
+}
+
 export function Ask({
   provider,
   label,
@@ -12,6 +23,7 @@ export function Ask({
   failed,
   uncertain,
   unanswered,
+  reasons,
   children,
 }: {
   provider: string;
@@ -24,6 +36,8 @@ export function Ask({
   failed: string;
   uncertain: string;
   unanswered: string;
+  /** Why there is no answer and what to do, by the reason of the executor. */
+  reasons: Record<string, string>;
   /** Further actions of the card, shown in the same row as Ask. */
   children?: ReactNode;
 }) {
@@ -56,14 +70,7 @@ export function Ask({
             signal: controller.signal,
           });
           if (!response.ok) {
-            // Anything without the app's own marker, such as a proxy 502, is uncertain.
-            setAnswer(
-              response.status === 403
-                ? failed
-                : response.headers.get("x-weft-outcome") === "unanswered"
-                  ? unanswered
-                  : uncertain,
-            );
+            setAnswer(failureText(response, { failed, uncertain, unanswered, reasons }));
             return;
           }
           const text = await response.text();
