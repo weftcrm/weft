@@ -2,6 +2,7 @@
 import "./quote.css";
 import {
   CatalogDeniedError,
+  documentList,
   lineFlows,
   listLetterMailTargets,
   listPriceLists,
@@ -34,6 +35,7 @@ import { Room } from "../../../../ui/room";
 import { Submit } from "../../../../ui/submit";
 import { viewer } from "../../../contacts/read";
 import { HistorySection } from "../../../history/section";
+import { Documents } from "../../documents";
 import { PrintView } from "../../print-view";
 import {
   cancelQuoteAction,
@@ -246,6 +248,9 @@ export default async function QuoteEditorPage({
       ? await signatureOptions(pool, companyId, person, quote.id)
       : null;
   const listed = await listQuotePrints(pool, companyId, person, quote.id);
+  const documents = await documentList({ pool, companyId, actor: person }, quote.id).catch(
+    () => null,
+  );
   const letter = await readQuoteLetter(pool, companyId, person, quote.id);
   const share = await readQuoteShare(pool, companyId, person, quote.id);
   const free = await listShareFreeTexts(pool, companyId, person, quote.id);
@@ -311,6 +316,9 @@ export default async function QuoteEditorPage({
           <a href={`/contacts/${quote.contactId}`}>{quote.contactName}</a>
           <span>{t("quotes.revision.label", { n: String(order.revision) })}</span>
         </p>
+        {documents ? (
+          <Documents list={documents} it={locale === "it"} order={order.id} quote={id} />
+        ) : null}
         <Payments
           view={payments}
           item={id}
@@ -502,7 +510,17 @@ export default async function QuoteEditorPage({
         current={named?.id}
         printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
       />
+      {documents?.bound && letter?.canWrite ? (
+        <Documents
+          list={documents}
+          quote={id}
+          lines={document.lines.map((l) => l.id)}
+          accepted={quote.status === "accepted"}
+          it={locale === "it"}
+        />
+      ) : null}
       <QuoteLetterShare
+        bound={documents?.bound ?? false}
         t={t}
         locale={locale}
         quoteId={quote.id}

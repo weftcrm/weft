@@ -53,6 +53,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   owner_direct_review: m("weft.original_waits(uuid)", "and e.status='review'", "and false"),
   owner_direct_pending: m(queueOriginals, "where new.status in ('queued','running')", ""),
   receipt_kind: m(receiptCut, "entry->>'erase' is distinct from 'record'", "false"),
+  receipt_state_join: m(receiptCut, "and st.id=r.state", ""),
   receipt_state_resource: m(receiptCut, "st.resource=evidence->>'state'", "true"),
   receipt_reference: m(
     receiptCut,
@@ -92,11 +93,11 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   owner_export: m("weft.person_request(uuid,text)", "not weft.original_waits(h.id) and ", ""),
   owner_keep: m("weft.internal_asset(uuid)", "weft.original_kept(a.id)", "false"),
   owner_withdraw: m(
-    "weft.withdraw_evidence(uuid,boolean)",
+    "weft.withdraw_before_documents(uuid,boolean)",
     "when health and a.owner_uncertain",
     "when false",
   ),
-  owner_bytes: m("weft.withdraw_evidence(uuid,boolean)", "and not a.owner_uncertain", ""),
+  owner_bytes: m("weft.withdraw_before_documents(uuid,boolean)", "and not a.owner_uncertain", ""),
   owner_part: m("weft.purpose_drop_file(uuid,uuid[])", "and not a.owner_uncertain", ""),
   owner_item: m(
     "weft.purpose_item_apply(uuid)",
@@ -768,17 +769,17 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "case when cardinality(x.people)>=1 then x.people",
   ),
   withdraw_sheets_call: m(
-    "weft.withdraw_evidence(uuid,boolean)",
+    "weft.withdraw_before_documents(uuid,boolean)",
     "  perform weft.purpose_withdraw_sheets(item);",
     "",
   ),
   withdraw_asset_link: m(
-    "weft.withdraw_evidence(uuid,boolean)",
+    "weft.withdraw_before_documents(uuid,boolean)",
     "      and not (cardinality(persons)>0",
     "      and not (false",
   ),
   withdraw_asset_bytes: m(
-    "weft.withdraw_evidence(uuid,boolean)",
+    "weft.withdraw_before_documents(uuid,boolean)",
     "        and s.record_id=a.id and s.subject_id=any(persons))\n    returning a.id)",
     "        and true)\n    returning a.id)",
   ),

@@ -1004,6 +1004,16 @@ export {
   readPayments,
 } from "./payments.ts";
 export {
+  confirmPluginDocument,
+  type DocumentList,
+  documentList,
+  documentSettings,
+  originalDocument,
+  previewPluginDocument,
+  saveDocumentSettings,
+  verifyDocumentCase,
+} from "./plugin-documents.ts";
+export {
   formatDate as formatPrintDate,
   formatMoney as formatPrintMoney,
   layoutQuote,

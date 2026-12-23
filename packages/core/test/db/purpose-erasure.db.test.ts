@@ -1037,6 +1037,15 @@ it("checks each receipt owner against the proof, installation, digest and declar
   }
   await admin.query("begin");
   try {
+    // A compatible sibling state must never stand in for the receipt's own state.
+    const sibling = randomUUID();
+    await admin.query(
+      `insert into weft.plugin_company_records(company_id,id,plugin,resource,record_key,label,value)
+       select company_id,$2::uuid,plugin,resource,($2::uuid)::text,label,value
+       from weft.plugin_company_records where id=$1`,
+      [state, sibling],
+    );
+    await link(sibling, [first]);
     await admin.query(
       `update weft.plugin_company_records set value=jsonb_set(value,'{use}','"marketing"') where id=$1`,
       [state],
@@ -1078,6 +1087,79 @@ it("checks each receipt owner against the proof, installation, digest and declar
     (await admin.query("select subject from weft.consent_receipts where subject=$1", [second]))
       .rowCount,
   ).toBe(1);
+});
+
+it("closes a merged family's supplier link, preview and uncertain original together", async () => {
+  const { card, plugin } = await install(archiveCard("com.example.familydocs"));
+  const survivor = await person("Buyer");
+  const child = await person("Absorbed");
+  await mergeContacts(business, company, owner, survivor, child);
+  const proof = await evidence(card.id, survivor);
+  const id = randomUUID();
+  const quote = randomUUID();
+  const asset = randomUUID();
+  // Model pre-upgrade supplier copies naming only the absorbed contact.
+  await admin.query("set session_replication_role = replica");
+  try {
+    await admin.query(
+      `insert into weft.quotes(company_id,id,contact_id,title,number,number_year,number_seq,revision,lineage)
+       values ($1,$2,$3,'Order','Q-201',2026,201,1,$2)`,
+      [company, quote, survivor],
+    );
+  } finally {
+    await admin.query("set session_replication_role = origin");
+  }
+  await admin.query(
+    `insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint,consent_purpose,history_plugin,owner_uncertain,link_hash,expires_at)
+     values ($1,$2,'consent','application/pdf','original.pdf','scan',sha256('scan'),'archive',$3,true,sha256('link'),now()+interval '1 hour'),
+            ($1,$4,'operational','application/pdf','supplier.pdf','copy',sha256('copy'),null,null,false,sha256('supplier'),now()+interval '1 hour')`,
+    [company, id, plugin, asset],
+  );
+  await link(id, [survivor], "asset");
+  await admin.query(
+    `insert into weft.plugin_documents(company_id,quote_id,actor,participants,owner_only,options,evidence,context_hash,original)
+     values($1,$2,$3,array[$4::uuid],true,'{}','{}',sha256('preview'),'preview')`,
+    [company, quote, owner.id, child],
+  );
+  await admin.query(
+    `insert into weft.quote_shares(company_id,quote_id,asset_id,issuer,revision,seconds,max_opens,fields,source_hash,line_id,participants,expires_at)
+     values($1,$2,$3,$4,1,600,1,'{}',sha256('copy'),gen_random_uuid(),array[$5::uuid],now()+interval '10 minutes')`,
+    [company, quote, asset, owner.id, child],
+  );
+  const access = async () =>
+    (
+      await admin.query(
+        `select link_hash is not null linked,exists(select from weft.plugin_documents where quote_id=$2) preview,
+       exists(select from weft.quote_shares where asset_id=$3) shared,
+       exists(select from weft.private_assets where id=$3) copied
+     from weft.private_assets where id=$1`,
+        [id, quote, asset],
+      )
+    ).rows[0];
+  const visible = () =>
+    asViewer(
+      business,
+      company,
+      owner,
+      async (c) =>
+        (await c.query("select from weft.contact_private_assets($1) where id=$2", [survivor, id]))
+          .rowCount,
+    );
+  expect(await visible()).toBe(1);
+  expect(await access()).toEqual({ linked: true, preview: true, shared: true, copied: true });
+  await withdraw(proof);
+  const closed = { linked: false, preview: false, shared: false, copied: false };
+  expect(await access()).toEqual(closed);
+  expect(await visible()).toBe(0);
+  await drain();
+  expect(await visible()).toBe(0);
+  const item = (await items(survivor, plugin)).find((i) => i.kind === "original");
+  if (!item) throw Error("missing original review");
+  expect(
+    await decidePurposeItem(business, company, owner, item.id, "keep", "Checked manually"),
+  ).toBe(true);
+  expect(await visible()).toBe(1);
+  expect(await access()).toEqual(closed);
 });
 
 it("respects merge, objection, hold and whole-person erasure for an uncertain owner", async () => {

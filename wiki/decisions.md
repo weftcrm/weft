@@ -2,9 +2,9 @@
 
 Technical decisions that are on `main`, with the date each one landed and the reason.
 
-## Original ownership (0125_original_owner)
+## Original ownership (0126_original_owner)
 
-[Migration 0125](../packages/core/migrations/0125_original_owner.sql) separates uncertain ownership from the subject link. Open erasures close links in the same transaction. Queued work creates pending items. An unanswered whole-erasure review blocks reads even when an earlier item was kept. Keep restores assigned web access only. Automatic copies and exports exclude the original and the export requests review. A mail objection suppresses messages independently. A hold revokes access even after keep. Merge never transfers a historical declaration, and the survivor's erasure includes the absorbed contact's original. Whole-person erasure deletes the original with its sole subject unless the usual rights checks require a hold. Restoring an older copy replays the withdrawal and asks again.
+[Migration 0126](../packages/core/migrations/0126_original_owner.sql) separates uncertain ownership from the subject link. Open erasures close links in the same transaction. Queued work creates pending items. An unanswered whole-erasure review blocks reads even when an earlier item was kept. Keep restores assigned web access only. Automatic copies and exports exclude the original and the export requests review. A mail objection suppresses messages independently. A hold revokes access even after keep. Merge never transfers a historical declaration, and the survivor's erasure includes the absorbed contact's original. Whole-person erasure deletes the original with its sole subject unless the usual rights checks require a hold. Restoring an older copy replays the withdrawal and asks again.
 
 A host proof follows the verified receipt subject. The receipt's foreign keys identify the proof and state within one company. Both records must belong to the same installation. The snapshot identifies the state resource, purpose field and proof reference. The reference must match the proof key. The state has one subject and the proof must include that subject. The subject must belong to the erasure tree and agree with any explicit owner.
 

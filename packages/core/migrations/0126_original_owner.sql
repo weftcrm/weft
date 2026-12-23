@@ -115,9 +115,9 @@ begin
       $new$'receiptId',receipt)||jsonb_strip_nulls(jsonb_build_object('ownerUncertain',p_row->'ownerUncertain'));$new$),
     -- An evidence withdrawal precedes collection. Do not revoke permanently
     -- or delete these bytes before the review can see them.
-    ('withdraw_evidence', 'revoked_at=coalesce(a.revoked_at,clock_timestamp())',
+    ('withdraw_before_documents', 'revoked_at=coalesce(a.revoked_at,clock_timestamp())',
       'revoked_at=case when health and a.owner_uncertain then a.revoked_at else coalesce(a.revoked_at,clock_timestamp()) end'),
-    ('withdraw_evidence', 'delete from weft.private_assets a where a.company_id=tenant',
+    ('withdraw_before_documents', 'delete from weft.private_assets a where a.company_id=tenant',
       'delete from weft.private_assets a where a.company_id=tenant and not a.owner_uncertain'),
     ('purpose_drop_file', 'a.id=p_file and s.subject_id', 'a.id=p_file and not a.owner_uncertain and s.subject_id'),
     ('purpose_item_apply', $old$elsif item.kind='original' then$old$,

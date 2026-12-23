@@ -913,3 +913,24 @@ Each numeric field requires an inclusive `min`, an inclusive `max` and a maximum
 Weft checks the installed schema and rejects out-of-range or overprecise values before sending. Field names come from the manifest. These checks reduce errors but cannot identify every number entered in the wrong field.
 
 The trusted host calls `requestSurplus` or `requestOrbio` with the current decision revision, `health: true` and an `input`. For a direct key, call `healthDirect(scope, { revision, requestId }, input, signal)` with the active configuration revision. All three paths use the same closed input schema and require two current consents per person. The input contains the caller installation UUID, action key and one to 32 people. Each person supplies a local `subject`, two separate bindings (`health` and `provider`, each with `state`, `version`, `proof` and `proofVersion`) and `values` keyed by field name. Weft checks access and live evidence for everyone before dispatch. It builds the outbound message from the installed instruction, finite numbers with fixed units and exact category choices. Keep all identifiers, names, birth dates and contact details out of declarations and values. Never send health information through the ordinary text path. Free text can contain information about other people and is unsupported for health requests.
+
+## Sales document actions
+
+Declare read actions with empty effects and calls. The optional manifest section below references those actions. The owner reviews the complete set of allowed supplier rows for the installed generation.
+
+```json
+{
+  "documents": {
+    "orderDocument": "workshop.order@1",
+    "supplierDocument": "workshop.supplier@1",
+    "purchaseFields": ["finish"],
+    "supplierRows": ["Oak", "Ash"]
+  }
+}
+```
+
+The host sends empty values and a typed context. See `OrderDocumentInput`, `SupplierDocumentInput` and `DocumentPages` in the SDK. No host RPC is granted. Return an object with only `pages`, an array of nonempty arrays of plain strings. Each supplier row must equal a reviewed literal. Use up to 32 pages, 80 rows per page and 2,000 UTF-16 code units per row. Each JSON body must fit 62 KiB in UTF-8. Framing remains subject to the 64 KiB wire ceiling. Never return markup or links. Weft checks font coverage and appends the opaque reference to the supplier PDF.
+
+A purchase field must be an unprotected choice whose saved value occurs in its declared options. If a purpose erasure declaration covers the record or names the field, Weft excludes it even when the plugin lists it as a purchase field. The host freezes the remaining choices and sides at confirmation. A required unprotected note contributes only a presence flag. A fiscal pack declares `fiscalIdentifiers` as an array of labels, empty if none apply. An absent declaration blocks issue. Existing revisions without that evidence cannot acquire it from a later installation.
+
+Declare `technicalKinds` on `documents` for line kinds that require a sheet. A missing required sheet blocks issue. Other lines without a binding have `technical: "not_applicable"`. The owner selects the installed version, reviews its rows and enters the company details and supplier codes. In the order, **Tax review** records the case for the exact revision and signed-in owner. Sales derives the pack, buyer type, date and regime from the revision. Never place health data in settings or static rows.
