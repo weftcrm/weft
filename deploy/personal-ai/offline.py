@@ -99,7 +99,7 @@ async def check(provider):
         assert rc == 0 and b"You are not authenticated." in output
         subprocess.run([sys.executable, "-B", "-c", """
 import os
-import re
+import threading
 from isolate import threads_only
 
 threads_only()
