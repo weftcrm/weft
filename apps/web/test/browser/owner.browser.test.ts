@@ -6380,7 +6380,7 @@ async function checkPersonalAi(browser: Browser) {
         return;
       }
       if (JSON.parse(prompt).question === "Filtrata") {
-        res.end(JSON.stringify({ state: "unanswered" }));
+        res.end(JSON.stringify({ state: "unanswered", reason: "usage" }));
         return;
       }
       if (JSON.parse(prompt).question === "Scadenza") {
@@ -6512,7 +6512,10 @@ async function checkPersonalAi(browser: Browser) {
     expect(asks).toBe(3);
     await card.getByLabel("Domanda di prova").fill("Filtrata");
     await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
-    await expect(card.getByText(/Domanda inviata. Nessuna risposta utilizzabile/)).toBeVisible();
+    await expect(
+      card.getByText(/il programma di Claude ha segnalato un limite di utilizzo/),
+    ).toBeVisible();
+    await expectAccessible(page, "Personal AI reason on phone");
     expect(asks).toBe(4);
     // A bare 502 from a reverse proxy is not the app's own "unanswered" marker.
     await page.route("**/settings/ai/personal/ask", (route) => route.fulfill({ status: 502 }));

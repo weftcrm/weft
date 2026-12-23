@@ -59,7 +59,7 @@ services:
     command: [runner.py, OpenAI]
   grok:
     <<: *runner
-    # Same limit, same launcher filter. Grok fixes its own number of threads.
+    # Higher limit, same launcher filter. Grok fixes its own number of threads.
     pids_limit: 128
     command: [runner.py, Grok]
 

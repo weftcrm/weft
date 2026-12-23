@@ -18,13 +18,53 @@ CANDIDATES = {
                "antigravity-pa.googleapis.com"},
 }
 TRIALS = {"OpenAI", "Grok"}
-# A question that needs one of these hosts cannot finish: they renew the sign-in.
-# The programs also try hosts for usage events and go on without them.
+# The programs renew the sign-in at these hosts, which questions may not use. They
+# also try hosts for usage events and go on without them.
 RENEWAL = {"OpenAI": {"auth.openai.com"}, "Grok": {"auth.x.ai"}, "Gemini": {"oauth2.googleapis.com"}}
-# Fixed texts of the pinned programs on stderr. They only select a reason.
-TURNS = re.compile(rb"(?m)^Error: max turns reached\b")
-USAGE = re.compile(rb"(?m)^E(?:RROR|rror): .*(?:\b(?:hit|reached) your\b.{0,40}\blimit\b|\bstatus: 429\b)"
-                   rb"|^  \"http_status\": (?:402|429)\r?$")
+
+
+def final(*texts):
+    # The whole last message on stderr, with the line end that the programs print.
+    # A text that only resembles it gives no reason.
+    return re.compile(rb"(?m)^(?:%s)\n\Z" % "|".join(texts).encode())
+
+
+# What codex 0.179.0 and Grok 1.0.116 print last for a known answer of the
+# provider. test_qualify.py quotes every message and offline.py makes the real
+# programs print them. Any other text leaves the reason open. A provider can put
+# the same words in another error, so a reason only reports what the program said.
+LATER = (r"or try again (?:later|at (?:[A-Z][a-z]{2} \d{1,2}(?:st|nd|rd|th), \d{4} )?\d{1,2}:\d\d [AP]M)\.")
+REQUEST = r"(?:, cf-ray: [\w-]+)?(?:, request id: [\w-]+)?"
+STATED = {
+    "OpenAI": {
+        # Only the messages that name a plan or its credits. The provider sends
+        # them with the error type usage_limit_reached.
+        "usage": final(
+            r"ERROR: You’ve hit your usage limit\. (?:"
+            r"Upgrade to Plus to continue using Codex \(https://chatgpt\.com/explore/plus\), "
+            r"|Upgrade to Pro \(https://chatgpt\.com/explore/pro\), visit "
+            r"https://chatgpt\.com/settings/usage to purchase more credits "
+            r"|Visit https://chatgpt\.com/settings/usage to purchase more credits )" + LATER),
+        "limited": final(
+            r"ERROR: You’ve hit your usage limit\. (?:To get more access now, send a request to your admin "
+            + LATER + "|" + LATER.replace("or try", "Try", 1) + ")",
+            r"ERROR: exceeded retry limit, last status: 429 Too Many Requests" + REQUEST +
+            r"\. Try again later\. If this keeps happening, check your provider's rate limits\."),
+        "provider": final(
+            r"ERROR: unexpected status [45]\d\d [A-Z][A-Za-z ]*: .*, "
+            r"url: https://chatgpt\.com/backend-api/codex/responses" + REQUEST),
+    },
+    "Grok": {
+        "turns": final(r"Error: max turns reached"),
+        "usage": final(
+            r"Error: You’ve reached your free Grok Build usage limit for now\. Get SuperGrok for much higher "
+            r"limits, or try again later: https://grok\.com/supergrok\?referrer=grok-build"),
+        "limited": final(r"Error: Request failed \(HTTP 429\)\."),
+        "provider": final(
+            r"Error: Internal error: \{\n  \"message\": \"API error \(status (4\d\d) [A-Z][A-Za-z ]*\): .*\","
+            r"\n  \"http_status\": \1\n\}"),
+    },
+}
 # Where a program records each question. Grok 1.0.116 always writes the question
 # and the whole answer there and has no option to stop it.
 SESSIONS = {"Grok": ".grok/sessions/"}
@@ -63,15 +103,35 @@ def word(answer):
     return re.fullmatch(r"[\s`'\"*]*(.*?)[\s`'\"*]*\.?[\s`'\"*]*", answer, re.S)[1]
 
 
-def filtered(provider, output, maximum, before, prompt=""):
-    if provider == "Claude":
+def readable(provider, output):
+    if provider != "Claude":
+        try:
+            return output.decode().strip()
+        except UnicodeDecodeError:
+            raise ValueError("unreadable answer") from None
+    try:
         result = json.loads(output)
-        if result.get("is_error"):
-            raise ValueError("provider error")
-        answer = result["result"]
-    else:
-        answer = output.decode().strip()
-    if not answer.strip() or TOKEN.search(answer):
+        failed, answer = result.get("is_error"), result.get("result")
+    except (ValueError, AttributeError):
+        raise ValueError("unreadable answer") from None
+    if failed:
+        # The program says that it failed, not who caused it.
+        raise ValueError("program error")
+    if not isinstance(answer, str):
+        raise ValueError("unreadable answer")
+    try:
+        # JSON can hold half a character that no text can hold.
+        answer.encode()
+    except UnicodeEncodeError:
+        raise ValueError("unreadable answer") from None
+    return answer
+
+
+def filtered(provider, output, maximum, before, prompt=""):
+    answer = readable(provider, output)
+    if not answer.strip():
+        raise ValueError("unreadable answer")
+    if TOKEN.search(answer):
         raise ValueError("unsafe answer")
     data = answer.encode()
     if len(data) > maximum:

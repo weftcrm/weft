@@ -7,6 +7,7 @@ import {
   personalPrograms,
   personalProviders,
   personalQuestionsEnabled,
+  personalReasons,
   SURPLUS,
   surplusOptions,
 } from "@weft/core";
@@ -162,6 +163,9 @@ export default async function PersonalPage({
                     failed={t("personal.askFailed")}
                     uncertain={t("personal.uncertain")}
                     unanswered={t("personal.unanswered")}
+                    reasons={Object.fromEntries(
+                      personalReasons.map((reason) => [reason, named(`personal.reason.${reason}`)]),
+                    )}
                   >
                     {actions}
                   </Ask>

@@ -38,6 +38,10 @@ def threads_only():
     if os.uname().machine == "x86_64":
         deny(b"fork", errno.EPERM)
         deny(b"vfork", errno.EPERM)
+    # Landlock does not cover a program that exists only in memory. The
+    # launcher itself starts the CLI with plain execve.
+    deny(b"memfd_create", errno.EPERM)
+    deny(b"execveat", errno.EPERM)
     # struct scmp_arg_cmp: argument 0, SCMP_CMP_MASKED_EQ, CLONE_THREAD, zero.
     deny(b"clone", errno.EPERM, struct.pack("IIQQ", 0, 7, 0x10000, 0))
     checked(sec.seccomp_load(context))

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { personalProviders, personalSettingsQuestion } from "@weft/core";
+import { personalProviders, personalReasons, personalSettingsQuestion } from "@weft/core";
 import { sameOrigin } from "../../../../../lib/access";
 import { authSettings } from "../../../../../lib/auth";
 import { instanceCompanyId } from "../../../../../lib/company";
@@ -47,11 +47,17 @@ export async function POST(request: Request) {
     const reason = error instanceof Error ? error.message : "";
     // A proxy can also answer 502 or 504 when the app is unreachable. Only this
     // explicit marker means the question was sent and no usable answer came back.
-    if (reason === "ai_unanswered")
+    if (reason === "ai_unanswered") {
+      const why = personalReasons.find((value) => value === (error as Error).cause);
       return new Response(null, {
         status: 502,
-        headers: { ...headers, "x-weft-outcome": "unanswered" },
+        headers: {
+          ...headers,
+          "x-weft-outcome": "unanswered",
+          ...(why && { "x-weft-reason": why }),
+        },
       });
+    }
     return new Response(null, { status: reason === "ai_uncertain" ? 504 : 403, headers });
   }
 }
