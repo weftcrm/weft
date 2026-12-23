@@ -6,7 +6,7 @@
 // originals in its own memory. Used by owner.browser.test.ts, and checked by
 // artefact.browser.test.ts with tests that fail as soon as their page opens,
 // and with forms answered by a 303, a 307 and a 308.
-import type { Page, Route } from "@playwright/test";
+import type { APIResponse, Page, Route } from "@playwright/test";
 
 /** The key of the app as the enrolment page shows it: 32 base32 letters in groups of four. */
 export const KEY = /\b[A-Z2-7]{4}(?: [A-Z2-7]{4}){7}\b/g;
@@ -62,7 +62,22 @@ export async function maskSecrets(page: Page, masked: Masked): Promise<void> {
       return;
     }
     const document = route.request().resourceType() === "document";
-    const response = await route.fetch(document ? { maxRedirects: 0 } : {});
+    let response: APIResponse;
+    try {
+      response = await route.fetch(document ? { maxRedirects: 0 } : {});
+    } catch (error) {
+      // The separate fetch can outlive a navigation or even the test's page.
+      // Never let a cancelled route fall through to an unmasked browser fetch.
+      if (
+        page.isClosed() ||
+        page.context().isClosed() ||
+        route.request().failure()?.errorText === "net::ERR_ABORTED"
+      ) {
+        await route.abort("aborted");
+        return;
+      }
+      throw error;
+    }
     const headers = { ...response.headers() };
     // The body below is decoded; the browser must not decode it again.
     delete headers["content-encoding"];

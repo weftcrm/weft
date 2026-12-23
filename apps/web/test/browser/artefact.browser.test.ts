@@ -114,6 +114,7 @@ function fixtureTests(tests: string, sealed = false): string {
     '  appendFileSync("arrivals.txt", req.method + " " + req.url + "\\n");',
     "};",
     "const server = createServer((req, res) => {",
+    '  if (req.url === "/held") return;',
     '  if (req.url.startsWith("/redirect/") || req.url === "/target") {',
     "    arrived(req);",
     "    req.resume();",
@@ -254,6 +255,39 @@ test("posts a form answered with a ${status}", async ({ page }) => {
 
 const roots: string[] = [];
 
+// Hold the upstream socket open while the browser cancels its request.
+const PENDING = `
+async function hold(page) {
+  await maskSecrets(page, nothingMasked());
+  await page.goto(address);
+  const pending = new Promise(resolve => {
+    function received(req, res) {
+      if (req.url !== "/held") return;
+      server.off("request", received);
+      resolve(res);
+    }
+    server.on("request", received);
+  });
+  await page.evaluate(() => { void fetch("/held").catch(() => {}); });
+  return pending;
+}
+test("closes with a request pending", async ({ page }) => {
+  await hold(page);
+  await page.context().close();
+});
+test("navigates with a request pending", async ({ page }) => {
+  const response = await hold(page);
+  await page.goto(address);
+  response.destroy();
+  await expect(page.locator('[data-secret="key"]')).toHaveText("____ ____ ____ ____ ____ ____ ____ ____");
+});
+test("loses a live response", async ({ page }) => {
+  const response = await hold(page);
+  response.destroy();
+  await page.unrouteAll({ behavior: "wait" });
+});
+`;
+
 test.afterAll(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -379,6 +413,19 @@ function arrivalsOf(root: string): string[] {
 const valuesIn = (text: string) => VALUES.filter((value) => text.includes(value)).length;
 
 test.describe("the artefact of a failing browser test", () => {
+  test("the mask tolerates cancellation but reports a broken live fetch", async () => {
+    test.setTimeout(120_000);
+    const root = fixturePackage(PENDING);
+    const run = runBrowserClass(
+      root,
+      "test/secrets.public.browser.test.ts::closes with a request pending",
+    );
+    expect(run.status).toBe(1);
+    const outcomes = testsOf(join(root, ".test-results", "browser"));
+    expect(outcomes.map((outcome) => outcome.status)).toEqual(["passed", "passed", "failed"]);
+    expect(outcomes[2]?.errors.includes("route.fetch")).toBe(true);
+  });
+
   test("holds nothing of a sealed test, pass or fail, and neither the key, a recovery code, the ticket nor a cookie of a masked page that fails as soon as it opens or after sending its form", async () => {
     test.setTimeout(400_000);
     const root = fixturePackage(FAILS_AT_ONCE, SEALED);
