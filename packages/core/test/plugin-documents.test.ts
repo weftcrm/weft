@@ -29,6 +29,7 @@ it("requires declared, effect-free document actions and a supplier allowlist", (
 it("refuses malformed pages, markup, links, controls, non-policy text and excess UTF-8 bytes", () => {
   const rows = new Set(["Oak"]);
   expect(documentPages({ pages: [["Oak"]] }, rows)).toEqual([["Oak"]]);
+  expect(() => documentPages({ pages: [[3]] })).toThrow("invalid document");
   for (const value of [
     null,
     false,

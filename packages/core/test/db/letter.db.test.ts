@@ -2703,6 +2703,11 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     await expect(
       previewQuoteShareDocument(business, first.id, first.owner, quote),
     ).rejects.toThrow();
+    await expect(
+      asViewer(business, first.id, first.owner, (db) =>
+        db.query("select weft.quote_share_source($1)", [quote]),
+      ),
+    ).rejects.toMatchObject({ code: "P0002" });
     const { createOrder, reviseOrder } = await import("../../src/quotes.ts");
     await admin.query(
       "update weft.plugins set manifest=manifest||jsonb_build_object('fiscalIdentifiers',array['Buyer code']) where company_id=$1 and plugin_id=$2",
@@ -2724,6 +2729,27 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
       },
     };
     await docs.saveDocumentSettings(client, settings);
+    // Simulate older snapshots and a pack explicitly declaring no identifiers.
+    const labels = async (value: string[] | null) => {
+      const fixture = await admin.connect();
+      try {
+        await fixture.query("begin");
+        await fixture.query("set local session_replication_role=replica");
+        await fixture.query(
+          "update weft.order_revisions set document_case=jsonb_set(document_case,'{labels}',$2::jsonb) where quote_id=$1",
+          [quote, JSON.stringify(value)],
+        );
+        await fixture.query("commit");
+      } finally {
+        await fixture.query("rollback");
+        fixture.release();
+      }
+    };
+    await labels(null);
+    await expect(orderPreview()).rejects.toThrow("missing identifiers");
+    await labels([]);
+    await expect(orderPreview()).rejects.toThrow("unverified case");
+    await labels(["Buyer code"]);
     await expect(docs.verifyDocumentCase(client, quote, orderId, {})).rejects.toThrow(
       "unverified case",
     );
@@ -2764,6 +2790,11 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
       });
       await expect(supplierPreview()).rejects.toThrow();
     }
+    const altered = await supplierPreview();
+    await admin.query("update weft.plugin_documents set context_hash=sha256('other') where id=$1", [
+      altered.id,
+    ]);
+    await expect(docs.confirmPluginDocument(client, quote, altered.id, true)).rejects.toThrow();
     const expired = await supplierPreview();
     await admin.query(
       "update weft.plugin_documents set created_at=now()-interval '16 minutes' where id=$1",
