@@ -64,13 +64,13 @@ def reason(body, generation, case, **patch):
 def trial_reasons(provider, body, generation):
     # One case for each reason the local trial can report. Never the answer.
     host = "chatgpt.com" if provider == "OpenAI" else "api.x.ai"
-    assert reason(body, generation, "trial-fail") == "tool"
-    assert reason(body, generation, "trial", challenge="other reply") == "answer"
-    assert reason(body, generation, "trial", maxOutputBytes=12) == "answer"
-    assert reason(body, generation, "trial-leak") == "held"
-    assert reason(body, generation, "trial-bare-exit") == "provider"
-    assert reason(body, generation, "trial-exit") == "host"
-    assert reason(body, generation, "trial", generation="0"*32) == "signin"
+    assert (why := reason(body, generation, "trial-fail")) == "tool", why
+    assert (why := reason(body, generation, "trial", challenge="other reply")) == "answer", why
+    assert (why := reason(body, generation, "trial", maxOutputBytes=12)) == "answer", why
+    assert (why := reason(body, generation, "trial-leak")) == "held", why
+    assert (why := reason(body, generation, "trial-bare-exit")) == "provider", why
+    assert (why := reason(body, generation, "trial-exit")) == "host", why
+    assert (why := reason(body, generation, "trial", generation="0"*32)) == "signin", why
     proof = local_trial(dict(question(body, generation, "trial-nohost"), maxOutputBytes=64))
     assert proof == dict(reason="nohost", hosts=[], refused=[]), proof
     proof = local_trial(dict(question(body, generation, "trial-exit"), maxOutputBytes=64))
@@ -78,7 +78,7 @@ def trial_reasons(provider, body, generation):
     proof = local_trial(dict(question(body, generation, "trial-quoted"), maxOutputBytes=64))
     assert proof["hosts"] == [host] and proof["receipt"], proof
     if provider == "OpenAI":
-        assert reason(body, generation, "trial-slow") == "time"
+        assert (why := reason(body, generation, "trial-slow")) == "time", why
 
 
 def question(body, generation, case):
