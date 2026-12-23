@@ -126,6 +126,7 @@ const SHIPPED = [
   "0117_direct_ai",
   "0118_web_lines",
   "0119_consent_history_closed",
+  "0120_record_ai_destinations",
 ];
 
 const databases: TestDatabase[] = [];

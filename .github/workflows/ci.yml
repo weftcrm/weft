@@ -38,14 +38,14 @@ jobs:
           mkdir "$EXECUTOR_DIR/programs"
           CGO_ENABLED=1 go build -o "$EXECUTOR_DIR/programs/claude" deploy/personal-ai/fixture.go
           for name in agy grok codex; do cp "$EXECUTOR_DIR/programs/claude" "$EXECUTOR_DIR/programs/$name"; done
-          export COMPOSE_FILE="$COMPOSE_FILE:deploy/personal-ai/compose.ci.yaml" LOGIN_TOTAL=3
+          export COMPOSE_FILE="$COMPOSE_FILE:deploy/personal-ai/compose.ci.yaml" LOGIN_TOTAL=3 ASK_SECONDS=28
           docker compose up -d --no-build
           sleep 3
           python3 deploy/personal-ai/check_containers.py
           docker compose exec -T gateway python3 -B offline.py tunnel
           docker compose exec -T gateway cat registry.json > "$EXECUTOR_DIR/registry.json"
           (cd "$EXECUTOR_DIR" && sudo env EXECUTOR_DIR="$EXECUTOR_DIR" EXECUTOR_ORIGIN="$EXECUTOR_ORIGIN" \
-            COMPOSE_FILE="$COMPOSE_FILE" python3 -B "$GITHUB_WORKSPACE/deploy/personal-ai/check.py")
+            COMPOSE_FILE="$COMPOSE_FILE" ASK_SECONDS="$ASK_SECONDS" python3 -B "$GITHUB_WORKSPACE/deploy/personal-ai/check.py")
           if docker compose logs | grep -Eq 'ABCD-EFGH|synthetic|private reply'; then exit 1; fi
           docker compose down -v
       - name: Check pinned official status commands offline in empty homes

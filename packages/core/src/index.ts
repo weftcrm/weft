@@ -665,6 +665,10 @@ export {
   assistantCall,
   assistantSettings,
   disclosedPrompt,
+  type Outcome as RecordOutcome,
+  previewRecord,
+  type RecordQuestion,
+  type RecordSend,
   recordAssistant,
   searchRecordKnowledge,
 } from "./ai/assistant.ts";

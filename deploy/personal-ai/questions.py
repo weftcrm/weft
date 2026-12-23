@@ -64,11 +64,24 @@ def filtered(provider, output, maximum, before):
         windows = {window for i in range(len(data)-15) if sensitive(window := data[i:i+16])}
         if not windows:
             return answer
+        pieces = {data[i:i+8] for i in range(len(data)-7)}
         for files in (before, profile()):
             for blob in files:
-                if any(blob[i:i+16] in windows for i in range(len(blob)-15)):
+                if leaked(blob, pieces, windows):
                     raise ValueError("private answer")
     return answer
+
+
+def leaked(blob, pieces, windows):
+    # Any 16-byte window of the blob starting at p contains the 8-byte block at
+    # the next multiple of 8, between p and p+7. Probe only those blocks, then
+    # check the eight windows that can contain a matching block.
+    for q in range(0, len(blob) - 7, 8):
+        if blob[q:q+8] in pieces:
+            for p in range(max(0, q - 7), min(q, len(blob) - 16) + 1):
+                if blob[p:p+16] in windows:
+                    return True
+    return False
 
 
 def approval(provider):

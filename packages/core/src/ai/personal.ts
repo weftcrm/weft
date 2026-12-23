@@ -300,6 +300,9 @@ export async function personalAccount(
   }
 }
 
+/** Matches the executor's default ASK_SECONDS of 90, plus transport margin. */
+const askTimeoutMs = 100000;
+
 const limits = Object.freeze({
   timeoutMs: 30000,
   memoryMiB: 1024,
@@ -388,7 +391,13 @@ async function sendPersonal(
     const executor = installation.official;
     if (!executor || !personalProviders.includes(provider) || !personalPrograms[provider].questions)
       throw Error();
-    const signal = AbortSignal.any([request.signal, AbortSignal.timeout(limits.timeoutMs)]);
+    // The status check and the question each have their own deadline, so a
+    // slow status never shortens the time the provider has to answer.
+    const status = AbortSignal.any([request.signal, AbortSignal.timeout(limits.timeoutMs)]);
+    const signal = AbortSignal.any([
+      request.signal,
+      AbortSignal.timeout(limits.timeoutMs + askTimeoutMs),
+    ]);
     signal.throwIfAborted();
     const directory = await accountDirectory(scope, provider);
     if (!directory) throw Error();
@@ -408,23 +417,23 @@ async function sendPersonal(
         payment: {
           kind: "personal",
           async connectionActive() {
-            const status = await executor.run(
+            const reply = await executor.run(
               { ...target, version: 1, operation: "status" },
-              signal,
+              status,
             );
             if (
-              !status ||
-              typeof status !== "object" ||
-              !("state" in status) ||
-              status.state !== "connected" ||
-              !("questions" in status) ||
-              status.questions !== true ||
-              !("generation" in status) ||
-              typeof status.generation !== "string" ||
-              !/^[0-9a-f]{32}$/.test(status.generation)
+              !reply ||
+              typeof reply !== "object" ||
+              !("state" in reply) ||
+              reply.state !== "connected" ||
+              !("questions" in reply) ||
+              reply.questions !== true ||
+              !("generation" in reply) ||
+              typeof reply.generation !== "string" ||
+              !/^[0-9a-f]{32}$/.test(reply.generation)
             )
               return false;
-            generation = status.generation;
+            generation = reply.generation;
             return true;
           },
         },
@@ -434,8 +443,9 @@ async function sendPersonal(
             const prompt = questionPrompt(input);
             if (!generation || !(await current())) throw Error();
             signal.throwIfAborted();
+            const asked = AbortSignal.any([signal, AbortSignal.timeout(askTimeoutMs)]);
             // From here a lost response cannot establish whether the provider ran.
-            dispatchSignal = signal;
+            dispatchSignal = asked;
             const result = await executor.run(
               {
                 ...target,
@@ -446,9 +456,9 @@ async function sendPersonal(
                 prompt,
                 maxOutputBytes: input.maxOutputBytes,
               },
-              signal,
+              asked,
             );
-            signal.throwIfAborted();
+            asked.throwIfAborted();
             if (
               !result ||
               typeof result !== "object" ||
@@ -474,7 +484,8 @@ async function sendPersonal(
   } catch {
     const uncertain = dispatchSignal && (!received || dispatchSignal.aborted);
     if (uncertain) throw new Error("ai_uncertain");
-    throw new Error(unanswered ? "ai_unanswered" : "ai_policy");
+    // A received reply that is withheld afterwards was still sent and answered.
+    throw new Error(unanswered || received ? "ai_unanswered" : "ai_policy");
   }
 }
 

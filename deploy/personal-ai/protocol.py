@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 import asyncio
 import json
+import os
 import re
 from pathlib import Path
 from urllib.parse import urlsplit, parse_qsl
@@ -17,6 +18,11 @@ DESTINATIONS = {
              "code.grok.com", "cli-chat-proxy.grok.com"},
 }
 LIMITS = dict(timeoutMs=30000, memoryMiB=1024, processes=32, diskMiB=512, outputBytes=65536)
+# A question has its own deadline, apart from the 28 seconds of short operations.
+# Weft waits 100 seconds for an answer, so the maximum leaves transport margin.
+ASK_SECONDS = int(os.environ.get("ASK_SECONDS", "90"))
+if not 28 <= ASK_SECONDS <= 95:
+    raise ValueError("invalid question deadline")
 FRAME = 512 * 1024
 PROMPT = "Reply with exactly OK."
 

@@ -4,6 +4,8 @@ import {
   askRecord,
   assistantCall,
   disclosedPrompt,
+  previewRecord,
+  type RecordOutcome,
   recordAssistant,
   searchRecordKnowledge,
   staffKnowledge,
@@ -14,6 +16,8 @@ import { requestLocale } from "../../i18n/request";
 import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
 import { viewer } from "./read";
+
+type Outcome = RecordOutcome | "reconnect";
 
 export async function consult(contact: string, data: FormData) {
   const business = businessPool(),
@@ -27,6 +31,17 @@ export async function consult(contact: string, data: FormData) {
   const locale = await requestLocale();
   let fact: string | null = null;
   let sources: Awaited<ReturnType<typeof searchRecordKnowledge>> | null = null;
+  let preview: Awaited<ReturnType<typeof previewRecord>> | null = null;
+  let outcome: Outcome | null = null;
+  // Only the person's own choice of destination, by revision. Identity, route,
+  // payer and request scope come from the session and the database.
+  const question = () => ({
+    stamp,
+    revision: field("revision"),
+    question: field("question"),
+    source: field("source") || null,
+    selected: data.getAll("selected").map(String),
+  });
   try {
     switch (op) {
       case "open":
@@ -34,19 +49,28 @@ export async function consult(contact: string, data: FormData) {
       case "search":
         sources = await searchRecordKnowledge(scope, contact, stamp, field("query"));
         break;
+      case "preview":
+        try {
+          preview = await previewRecord(scope, contact, question());
+        } catch (error) {
+          if ((error as Error).message !== "ai_reconnect") throw error;
+          outcome = "reconnect";
+        }
+        break;
       case "ask":
-        await askRecord(
-          scope,
-          contact,
-          {
-            stamp,
-            revision: field("revision"),
-            question: field("question"),
-            source: field("source") || null,
-            selected: data.getAll("selected").map(String),
-          },
-          AbortSignal.timeout(120000),
-        );
+        try {
+          outcome = await askRecord(
+            scope,
+            contact,
+            { ...question(), request: field("request"), token: field("token") },
+            AbortSignal.timeout(150000),
+          );
+        } catch (error) {
+          const reason = (error as Error).message;
+          if (reason === "ai_reconnect") outcome = "reconnect";
+          else if (reason === "ai_busy") outcome = "busy";
+          else throw error;
+        }
         break;
       case "suggest":
         await assistantCall(scope, contact, stamp, { op, locale });
@@ -84,6 +108,8 @@ export async function consult(contact: string, data: FormData) {
       turns: turns.filter((t) => t !== null),
       sources,
       fact,
+      preview,
+      outcome,
       undone: op === "undo",
     };
   } catch {

@@ -1192,3 +1192,13 @@ Official interfaces checked 2026-12-22. Only the catalog returned by the selecte
 - Google Gemini Developer API v1beta [models](https://ai.google.dev/api/models), [generateContent](https://ai.google.dev/api/generate-content). Global treated as a restricted transfer.
 - xAI v1 [models](https://docs.grok.com/developers/rest-api-reference/inference/models), [US endpoint](https://docs.grok.com/developers/advanced-api-usage/regions), [chat and cost ticks](https://docs.grok.com/developers/rest-api-reference/inference/chat-completions). Ten billion ticks equal one USD.
 - Mistral v1 [regional endpoints, models and chat](https://docs.mistral.ai/inference/regional-inference).
+
+## Record assistant destinations (0120_record_ai_destinations)
+
+2026-12-23. The record assistant uses the company key and personal subscriptions through the existing `routeAi` and `askQuestion`. [`weft.record_ai_route`](../packages/core/migrations/0120_record_ai_destinations.sql) resolves the route and supplier in the database, from the current roles, the active key revision and the viewer's own live account. The browser never supplies identity, route, payer or price. A preview token (HMAC over company, person, contact, revision, request and prompt) binds the send to what the person saw. A unique `(company, person, request)` index makes each click a single send. One question per person can be in flight for three minutes. A lost response after the adapter's own authorize is `uncertain`. Weft never resends.
+
+**Reason:** One policy decides who may use what, and SQL is the only place that sees both roles and accounts in one transaction. A request id enforced by the database survives double clicks, retries and reloads, where a browser flag does not.
+
+The executor gives questions their own deadline `ASK_SECONDS` (28 to 95, default 90). Weft gives the preflight status 30 seconds and the question 100 seconds. The profile comparison uses an aligned 8-byte block index and runs off the supervisor loop. Direct key activation now settles the probe before saving, so a failed settlement leaves the previous settings in force.
+
+**Reason:** A shared 30-second budget let a slow status shorten the provider's answer time. A synchronous scan of a 16 MiB profile could hold PID 1 for seconds and delay disconnects.
