@@ -168,7 +168,9 @@ export interface PluginManifest {
     readonly consentEvidence?: {
       readonly ai?: {
         readonly health: string;
-        readonly providers: Readonly<Partial<Record<"surplus" | "orbio", string>>>;
+        readonly providers: Readonly<
+          Partial<Record<"surplus" | "orbio" | "openai" | "mistral", string>>
+        >;
         readonly actions: Readonly<
           Record<
             string,
