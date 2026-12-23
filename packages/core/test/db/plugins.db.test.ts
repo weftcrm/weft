@@ -6691,7 +6691,7 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.sms_codes":
       "Keyed HMAC verification code digests only, no plaintext code or contact PII; active codes expired on erasure",
     "weft.sms_deliveries":
-      "smsDeliveries exports linked delivery metadata without code or message body; contact_id and phone_last4 cleared on erasure while retaining aggregate spend/rate-limit records",
+      "smsDeliveries exports linked delivery metadata without code or message body; erasure removes contact, phone key, last digits and target reference while retaining individual delivery rows for spend and status",
     "weft.sms_oppositions":
       "Keyed HMAC channel suppression digest retained after erasure with no plaintext phone or contact link",
     "weft.sms_settings":
