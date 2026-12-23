@@ -278,9 +278,13 @@ Give each outcome a stable lowercase code and English and Italian labels. Select
 
 An imported original opens through a signed-in download link. Even as an owner, you must belong to each contact’s site, be assigned to **every** contact on the original and have permission to read files at each site. A new link replaces the previous one. Links last at most seven days. Opening the page removes the token from the address bar, so use the original link again after refreshing.
 
-A missing, expired, revoked or inaccessible original returns the same “Not found” response. If the original requires consent and is not a historical original, every contact must have [live consent evidence](/docs/developers/plugins#consent-evidence) bound to that original. A historical original can open when every contact has a live Yes or an open historical declaration for that purpose. A declared contact does not need bound proof.
+A missing, expired, revoked or inaccessible original returns the same “Not found” response. If the original requires consent and is not a historical original, every contact must have [live consent evidence](/docs/developers/plugins#consent-evidence) bound to that original. For a historical original, each contact must meet one of these conditions for that purpose.
 
-For a purpose that allows an internal historical declaration, the expanded consent question can show **Scarica originale** for each stored original. That download stays bound to the viewer who issued the link. A closed link, a merged subject or a pending personal-data rights request blocks the file. A later real decision takes effect without reimporting the original.
+- An open historical declaration needs no bound proof.
+- A Yes on the card about the old data must still be current and tied to its receipt. The respondent must still be entitled to answer, with no later refusal or withdrawal.
+- If the contact has no declaration, a live Yes suffices.
+
+For a purpose that allows an internal historical declaration, the expanded consent question can show **Scarica originale** for each stored original. That download stays bound to the viewer who issued the link. A closed link, a merged subject or a pending personal-data rights request blocks the file. A Yes on the card about the old data, a refusal or a withdrawal takes effect without reimporting the original. An ordinary Yes, a parent’s or guardian’s Yes on the ordinary card, a renewal or manual proof cannot reopen an original after the declaration closes. This includes closures due to refusal or withdrawal.
 
 Weft checks access before sending each 64 KiB chunk. Losing membership at any required site stops subsequent chunks. Revoking access, replacing the link or letting it expire also stops the download. Bytes already delivered cannot be recalled.
 
