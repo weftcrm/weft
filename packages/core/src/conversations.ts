@@ -33,7 +33,7 @@ import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 import { dispatchReply } from "./conversation-mail.ts";
 import { performAction } from "./core-actions.ts";
-import { sendWebReply } from "./web-lines.ts";
+import { failWebReminder, planWebReminders, sendWebReminder, sendWebReply } from "./web-lines.ts";
 import { sendWhatsApp, type TemplateInput, type WhatsAppTransport } from "./whatsapp.ts";
 
 export {
@@ -515,6 +515,7 @@ export interface ConversationSequenceRunSummary {
   readonly stoppedDuplicate?: number;
   readonly uncertainBlocked: number;
   readonly unansweredAlerted: number;
+  readonly reminders?: number;
 }
 
 export interface ConversationWaitRule {
@@ -773,6 +774,7 @@ export async function saveConversationWaitRule(
 
 type PreparedPass = ConversationSequenceRunSummary & {
   deliveries?: (ChannelSendRequest & { id: string; kind: ChannelKind; lineKey: string })[];
+  web?: { id: string; line: string }[];
 };
 
 // The simulator has no network effects. Keep locks through send and receipt,
@@ -782,7 +784,7 @@ async function deliver(
   pass: PreparedPass,
   via: "web" | "worker",
 ): Promise<ConversationSequenceRunSummary> {
-  const { deliveries = [], ...summary } = pass;
+  const { deliveries = [], web: _web, ...summary } = pass;
   for (const { id, kind, lineKey, ...request } of deliveries) {
     const identity = DEFAULT_SIMULATED_CHANNELS.find(
       (line) => line.kind === kind && line.lineKey === lineKey,
@@ -816,13 +818,35 @@ export async function runConversationSequencesNow(
   });
 }
 
-/** Worker pass (weft_jobs): runs due sequence steps and unanswered wait alerts. */
+/** Pause between two reminders of one WhatsApp Web line, inside its limits. */
+export const WEB_REMINDER_PAUSE_MS = 3000;
+
+/**
+ * Worker pass (weft_jobs): runs due sequence steps and unanswered wait alerts.
+ * Reminder planning after a settings change runs first, in short batches.
+ * WhatsApp Web reminders are queued in the pass and sent one by one after it
+ * commits, each with its own claim, with a pause between two of one line.
+ */
 export async function runConversationSequences(
   pool: pg.Pool,
   company: string,
   nowIso?: string,
+  whatsappTransport?: WhatsAppTransport,
+  { pauseMs = WEB_REMINDER_PAUSE_MS }: { pauseMs?: number } = {},
 ): Promise<ConversationSequenceRunSummary> {
-  return withCompany(pool, company, async (client) => {
+  let web: { id: string; line: string }[] = [];
+  const planning = await withCompany(
+    pool,
+    company,
+    async (client) =>
+      (
+        await client.query<{ plan: boolean }>(
+          "select to_regprocedure('weft.web_reminder_plan_batch(integer)') is not null as plan",
+        )
+      ).rows[0]?.plan === true,
+  );
+  if (planning) await planWebReminders(pool, company);
+  const summary = await withCompany(pool, company, async (client) => {
     const { rows } = await client.query<{ ready: boolean }>(
       "select to_regprocedure('weft.conversation_sequences_run_internal(timestamp with time zone)') is not null as ready",
     );
@@ -840,6 +864,21 @@ export async function runConversationSequences(
       "select weft.conversation_sequences_run_internal($1) as summary",
       [nowIso ?? null],
     );
+    web = run.rows[0]!.summary.web ?? [];
     return deliver(client, run.rows[0]!.summary, "worker");
   });
+  let reminders = 0;
+  const last = new Map<string, number>();
+  for (const { id, line } of [...web].sort((a, b) => a.line.localeCompare(b.line))) {
+    const wait = (last.get(line) ?? Number.NEGATIVE_INFINITY) + pauseMs - Date.now();
+    if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
+    // One reminder that fails, for any reason, never stops the others.
+    try {
+      if ((await sendWebReminder(pool, company, id, whatsappTransport)) === "sent") reminders++;
+    } catch {
+      await failWebReminder(pool, company, id).catch(() => undefined);
+    }
+    last.set(line, Date.now());
+  }
+  return web.length ? { ...summary, reminders } : summary;
 }

@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { ACTIVITY_TITLE_LIMIT, type Activity, type ContactActivities } from "@weft/core";
+import {
+  ACTIVITY_TITLE_LIMIT,
+  type Activity,
+  type ContactActivities,
+  type ReminderState,
+} from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
 import { errorKey } from "../../../lib/forms";
 import { ActivityList } from "../../../ui/activity-list";
@@ -24,6 +29,7 @@ export function Activities({
   locale,
   contact,
   view,
+  reminders = {},
   done,
   error,
   peoplePrefix,
@@ -34,6 +40,7 @@ export function Activities({
   locale: string;
   contact: string;
   view: ContactActivities;
+  reminders?: Readonly<Record<string, ReminderState>>;
   done: unknown;
   error: unknown;
   peoplePrefix: string;
@@ -76,11 +83,21 @@ export function Activities({
         rows={view.rows}
         t={t}
         locale={locale}
-        controls={(entry) =>
-          entry.revision !== undefined && view.editableTasks.includes(entry.id) ? (
-            <TaskEditor entry={entry} revision={entry.revision} t={t} assignees={view.assignees} />
-          ) : null
-        }
+        controls={(entry) => (
+          <>
+            {reminders[entry.id] ? (
+              <Reminder state={reminders[entry.id]!} t={t} locale={locale} />
+            ) : null}
+            {entry.revision !== undefined && view.editableTasks.includes(entry.id) ? (
+              <TaskEditor
+                entry={entry}
+                revision={entry.revision}
+                t={t}
+                assignees={view.assignees}
+              />
+            ) : null}
+          </>
+        )}
       />
       {view.next === null ? null : (
         <a href={`${base}?activityAfter=${view.next}#activities`}>{t("activities.more")}</a>
@@ -219,6 +236,65 @@ function ActivityFields({
         {...(entry === undefined ? {} : { defaultValue: entry.localTime.replace("T", " ") })}
       />
     </>
+  );
+}
+
+const REMINDER_REASONS = [
+  "too_late",
+  "no_line",
+  "choose_line",
+  "number_missing",
+  "number_invalid",
+  "number_several",
+  "number_shared",
+  "number_review",
+  "opposed",
+  "refused",
+  "limit",
+  "uncertain",
+  "blocked",
+  "access",
+  "stopped",
+  "passed",
+  "completed",
+  "cancelled",
+  "restored",
+  "error",
+] as const;
+
+/** Plain words for a reminder state and its reason. */
+export function reminderText(state: ReminderState, t: Translate) {
+  const reason = REMINDER_REASONS.find((r) => r === state.reason);
+  return (
+    t(`reminder.state.${state.state}`) +
+    (state.reason ? ` · ${t(`reminder.reason.${reason ?? "stopped"}`)}` : "")
+  );
+}
+
+/** The WhatsApp reminder of one appointment: planned, sent, uncertain or not sent, and why. */
+export function Reminder({
+  state,
+  t,
+  locale,
+}: {
+  state: ReminderState;
+  t: Translate;
+  locale: string;
+}) {
+  const at =
+    state.at && state.state === "planned"
+      ? new Intl.DateTimeFormat(locale, {
+          dateStyle: "short",
+          timeStyle: "short",
+          // The site's wall time, as the message says it.
+          ...(state.zone ? { timeZone: state.zone } : {}),
+        }).format(new Date(state.at))
+      : null;
+  return (
+    <p data-testid="reminder-state">
+      {reminderText(state, t)}
+      {at ? ` · ${at}` : ""}
+    </p>
   );
 }
 

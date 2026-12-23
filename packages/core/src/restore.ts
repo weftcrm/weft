@@ -143,5 +143,10 @@ export async function replayRights(
       if (!ready) throw new Error("Privacy review required");
       for (const apply of extensions.values()) await apply(entry);
     }
+    // A reminder due before the restore may have gone in the lost timeline.
+    const reminders = await client.query(
+      "select to_regprocedure('weft.web_reminder_restored()') is not null as ready",
+    );
+    if (reminders.rows[0]?.ready) await client.query("select weft.web_reminder_restored()");
   });
 }

@@ -19,6 +19,8 @@ import {
   saveConversationTemplate,
   saveConversationWaitRule,
   saveWebLine,
+  saveWebReminderLine,
+  saveWebReminderSite,
   sendConversationReply,
   setConversationChannelActive,
   simulateMail,
@@ -509,6 +511,36 @@ export async function saveWebLineAction(form: FormData) {
         },
         apiKey || secret ? { apiKey, secret } : undefined,
       ))
+    )
+      throw Error();
+    if (
+      form.has("remindersShown") &&
+      !(await saveWebReminderLine(scope, value("session"), form.has("reminders")))
+    )
+      throw Error();
+  } catch {
+    redirect(INBOX_PATH + "?notice=error");
+  }
+  redirect(INBOX_PATH);
+}
+/** Owner only: how one site plans its WhatsApp appointment reminders. */
+export async function saveWebReminderAction(form: FormData) {
+  const scope = await lineScope();
+  const value = (key: string) => field(form, key);
+  const hours = Number(value("hours"));
+  const locale = value("locale");
+  try {
+    if (!Number.isInteger(hours) || (locale !== "it" && locale !== "en")) throw Error();
+    if (
+      !(await saveWebReminderSite(scope, {
+        site: value("site"),
+        line: value("line") || null,
+        offset: hours * 60,
+        from: value("from"),
+        until: value("until"),
+        locale,
+        purpose: value("purpose") || null,
+      }))
     )
       throw Error();
   } catch {

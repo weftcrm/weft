@@ -21,6 +21,7 @@ import {
   readTeam,
   type WhatsAppSettings,
   webLines,
+  webReminders,
   webReviews,
   whatsappManage,
 } from "@weft/core";
@@ -31,6 +32,7 @@ import { translator } from "../../../i18n/translate";
 import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
 import { readPluginMenuView } from "../../../lib/plugins-menu";
+import { reminderText } from "../../contacts/[id]/activities";
 import { viewer } from "../../contacts/read";
 import { PluginViewBlocks } from "../action-form";
 import { Queue } from "../after-sales";
@@ -93,6 +95,7 @@ export default async function PluginMenuPage({
       lines: NonNullable<Awaited<ReturnType<typeof webLines>>>;
       team: Awaited<ReturnType<typeof readTeam>>;
       sites: Awaited<ReturnType<typeof readSites>>;
+      reminders: Awaited<ReturnType<typeof webReminders>>;
     } | null;
     waTemplates: Awaited<ReturnType<typeof listApproved>>;
     waFiles: { id: string; displayName: string }[];
@@ -183,6 +186,7 @@ export default async function PluginMenuPage({
             lines,
             team: await readTeam(pool, company, person),
             sites: await readSites(pool, company, person),
+            reminders: await webReminders({ business: pool, companyId: company, actor: person }),
           }
         : null,
       waTemplates:
@@ -244,7 +248,13 @@ export default async function PluginMenuPage({
       <section className="card">
         <div className="slot__blocks">
           {pluginId === AFTER_SALES && view.publisher === "weft" ? (
-            <Queue messages={messages} locale={locale} page={page} query={query} />
+            <Queue
+              messages={messages}
+              locale={locale}
+              page={page}
+              query={query}
+              reminder={(state) => reminderText(state, t)}
+            />
           ) : convData ? (
             <ConversationsInbox
               t={t}

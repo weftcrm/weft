@@ -1173,10 +1173,19 @@ export { MONEY_CAP, RATE_CAP, rateBpsAt, taxLine } from "./tax.ts";
 export { officialTaxProviders } from "./tax-content.ts";
 export {
   controlWebLine,
+  planWebReminders,
+  type ReminderSite,
+  type ReminderState,
   saveWebLine,
+  saveWebReminderLine,
+  saveWebReminderSite,
+  sendWebReminder,
   type WebLine,
   webLines,
   webLineWebhook,
+  webReminderStatus,
+  webReminderStatuses,
+  webReminders,
   webReviews,
 } from "./web-lines.ts";
 export {

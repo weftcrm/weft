@@ -250,3 +250,156 @@ export async function sendAppointmentReminder(
   const mid = await command(scope, "reminder", thread, { kind, id, site, at, locale });
   return mid ? sendWebReply(scope, mid, transport) : null;
 }
+
+export interface ReminderSite {
+  site: string;
+  line: string | null;
+  offset: number;
+  from: string;
+  until: string;
+  locale: "it" | "en";
+  purpose: string | null;
+}
+function reminders({ business, companyId, actor }: VaultScope, op: string, data: object = {}) {
+  return asViewer(
+    business,
+    companyId,
+    actor,
+    async (client) =>
+      (await client.query("select weft.web_reminder_settings($1,$2) as result", [op, data])).rows[0]
+        .result,
+  );
+}
+/** Owner only: which lines send reminders and how each site plans them. */
+export async function webReminders(
+  scope: VaultScope,
+): Promise<{ lines: Record<string, boolean>; sites: ReminderSite[] } | null> {
+  return reminders(scope, "read");
+}
+export async function saveWebReminderLine(scope: VaultScope, session: string, on: boolean) {
+  return reminders(scope, "line", { session, on });
+}
+export async function saveWebReminderSite(
+  scope: VaultScope,
+  settings: Omit<ReminderSite, "line" | "purpose"> & {
+    line?: string | null;
+    purpose?: string | null;
+  },
+) {
+  return reminders(scope, "site", settings);
+}
+
+export type ReminderState = {
+  state: "planned" | "sent" | "uncertain" | "not_sent";
+  reason: string | null;
+  at: string | null;
+  appointment?: string;
+  /** Time zone of the appointment's site, for the times shown. */
+  zone?: string | null;
+};
+/** The reminders of several appointments, for a person who can open each one. */
+export async function webReminderStatuses(
+  { business, companyId, actor }: VaultScope,
+  kind: "activity" | "after_sales",
+  ids: readonly string[],
+): Promise<Record<string, ReminderState>> {
+  if (ids.length === 0) return {};
+  return asViewer(
+    business,
+    companyId,
+    actor,
+    async (client) =>
+      (await client.query("select weft.web_reminder_status($1,$2::uuid[]) as result", [kind, ids]))
+        .rows[0].result ?? {},
+  );
+}
+/** The reminder of one appointment, for a person who can open it. */
+export async function webReminderStatus(
+  scope: VaultScope,
+  kind: "activity" | "after_sales",
+  id: string,
+): Promise<ReminderState | null> {
+  return (await webReminderStatuses(scope, kind, [id]))[id] ?? null;
+}
+
+/**
+ * Plans the appointments of the sites whose reminder settings or lines
+ * changed (weft_jobs), one short transaction per batch, until none is left.
+ */
+export async function planWebReminders(pool: VaultScope["business"], company: string, batch = 200) {
+  let batches = 0;
+  while (
+    await withCompany(
+      pool,
+      company,
+      async (client) =>
+        (await client.query("select weft.web_reminder_plan_batch($1) as more", [batch])).rows[0]
+          .more === true,
+    )
+  )
+    batches++;
+  return batches;
+}
+
+/** Stops one queued reminder whose send failed before the claim, with reason error. */
+export async function failWebReminder(pool: VaultScope["business"], company: string, id: string) {
+  await withCompany(pool, company, (client) =>
+    client.query("select weft.web_reminder_send('error',$1,'{}'::jsonb)", [id]),
+  );
+}
+
+/**
+ * Sends one queued reminder from the worker (weft_jobs). The claim commits
+ * before the gateway call. An uncertain result is never sent again.
+ */
+export async function sendWebReminder(
+  pool: VaultScope["business"],
+  company: string,
+  id: string,
+  transport?: WhatsAppTransport,
+) {
+  const call = (op: string, args: object = {}) =>
+    withCompany(
+      pool,
+      company,
+      async (client) =>
+        (await client.query("select weft.web_reminder_send($1,$2,$3) as result", [op, id, args]))
+          .rows[0].result,
+    );
+  const preview = await call("preview");
+  if (!preview) return null;
+  // A claim that the database refused already planned the next attempt.
+  let asked = false;
+  let answered = false;
+  let claimed = false;
+  try {
+    const raw = open(
+      vaultKeys().key,
+      Buffer.from(preview.sealed, "base64"),
+      binding(company, preview.account, preview.version),
+    );
+    if (!raw) throw Error("Line unavailable");
+    let apiKey: string;
+    try {
+      apiKey = (JSON.parse(raw.toString()) as Secret).apiKey;
+    } finally {
+      raw.fill(0);
+    }
+    const client = connect(preview.account.slice(4), preview.phone, apiKey, transport);
+    const result = await client.send(id, preview.chat, preview.body, async () => {
+      asked = true;
+      claimed = (await call("claim", { version: preview.version }))?.claimed === true;
+      answered = true;
+      return claimed;
+    });
+    if (result.status === "blocked") throw Error();
+    if (result.status !== "uncertain") await call("finish", result);
+    return result.status;
+  } catch {
+    if (claimed) return "uncertain";
+    if (!asked) await call("reject");
+    // A claim that failed unexpectedly stops this reminder alone, with a reason.
+    else if (!answered) await call("error");
+    return "failed";
+  }
+}

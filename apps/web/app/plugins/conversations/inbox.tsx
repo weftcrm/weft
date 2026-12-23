@@ -12,12 +12,14 @@ import {
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
   type MailSettingsView,
+  type ReminderSite,
   type WebLine,
   type WhatsAppSettings,
   type WhatsAppTemplate,
   type webReviews,
 } from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
+import { Input } from "../../../ui/input";
 import {
   changeEnrollmentAction,
   enrollSequenceAction,
@@ -28,6 +30,7 @@ import {
   saveTemplateAction,
   saveWaitRuleAction,
   saveWebLineAction,
+  saveWebReminderAction,
   sendReplyAction,
   simulateInboundAction,
   toggleChannelAction,
@@ -119,6 +122,7 @@ export function ConversationsInbox({
     lines: WebLine[];
     team: { id: string; name: string | null }[];
     sites: { id: string; name: string | null }[];
+    reminders?: { lines: Record<string, boolean>; sites: ReminderSite[] } | null;
   } | null;
   whatsapp?:
     | (WhatsAppSettings & {
@@ -189,124 +193,209 @@ export function ConversationsInbox({
         </details>
       ) : null}
       {web ? (
-        <details data-testid="web-lines">
-          <summary>WhatsApp Web</summary>
-          {[...web.lines, null].map((line) => (
-            <details key={line?.session ?? "new-line"}>
-              <summary>{line?.label ?? t("webLine.add")}</summary>
-              {line?.ignored ? (
-                <p role="alert">
-                  {t("webLine.clock")} {line.ignored}
-                </p>
-              ) : null}
-              {line?.conflict ? <p role="alert">{t("webLine.conflict")}</p> : null}
-              {line ? (
-                <LineControl
-                  session={line.session}
-                  labels={{
-                    status: t("webLine.status"),
-                    start: t("webLine.start"),
-                    qr: t("webLine.qr"),
-                    logout: t("webLine.logout"),
-                    expired: t("webLine.expired"),
-                  }}
-                />
-              ) : null}
-              <form className="form" action={saveWebLineAction}>
-                <label>
-                  {t("webLine.label")}
-                  <input name="label" required readOnly={!!line} defaultValue={line?.label} />
-                </label>
-                <label>
-                  {t("webLine.session")}
-                  <input name="session" required readOnly={!!line} defaultValue={line?.session} />
-                </label>
-                <label>
-                  {t("wa.phone")}
-                  <input name="phone" required readOnly={!!line} defaultValue={line?.phone} />
-                </label>
-                <label>
-                  {t("mail.site")}
-                  <select name="site" defaultValue={line?.site}>
-                    {web.sites
-                      .filter((s) => !line || s.id === line.site)
-                      .map((s) => (
-                        <option key={s.id} value={s.id}>
-                          {s.name}
-                        </option>
-                      ))}
-                  </select>
-                </label>
-                <fieldset>
-                  <legend>{t("mail.operator")}</legend>
-                  {web.team.map((p) => (
-                    <label key={p.id}>
+        <>
+          <details data-testid="web-lines">
+            <summary>WhatsApp Web</summary>
+            {[...web.lines, null].map((line) => (
+              <details key={line?.session ?? "new-line"}>
+                <summary>{line?.label ?? t("webLine.add")}</summary>
+                {line?.ignored ? (
+                  <p role="alert">
+                    {t("webLine.clock")} {line.ignored}
+                  </p>
+                ) : null}
+                {line?.conflict ? <p role="alert">{t("webLine.conflict")}</p> : null}
+                {line ? (
+                  <LineControl
+                    session={line.session}
+                    labels={{
+                      status: t("webLine.status"),
+                      start: t("webLine.start"),
+                      qr: t("webLine.qr"),
+                      logout: t("webLine.logout"),
+                      expired: t("webLine.expired"),
+                    }}
+                  />
+                ) : null}
+                <form className="form" action={saveWebLineAction}>
+                  <label>
+                    {t("webLine.label")}
+                    <input name="label" required readOnly={!!line} defaultValue={line?.label} />
+                  </label>
+                  <label>
+                    {t("webLine.session")}
+                    <input name="session" required readOnly={!!line} defaultValue={line?.session} />
+                  </label>
+                  <label>
+                    {t("wa.phone")}
+                    <input name="phone" required readOnly={!!line} defaultValue={line?.phone} />
+                  </label>
+                  <label>
+                    {t("mail.site")}
+                    <select name="site" defaultValue={line?.site}>
+                      {web.sites
+                        .filter((s) => !line || s.id === line.site)
+                        .map((s) => (
+                          <option key={s.id} value={s.id}>
+                            {s.name}
+                          </option>
+                        ))}
+                    </select>
+                  </label>
+                  <fieldset>
+                    <legend>{t("mail.operator")}</legend>
+                    {web.team.map((p) => (
+                      <label key={p.id}>
+                        <input
+                          type="checkbox"
+                          name="operator"
+                          value={p.id}
+                          defaultChecked={line?.operators.includes(p.id)}
+                        />
+                        {p.name}
+                      </label>
+                    ))}
+                  </fieldset>
+                  <label>
+                    <input type="checkbox" name="delegated" defaultChecked={line?.delegated} />
+                    {t("wa.delegate")}
+                  </label>
+                  <label>
+                    {t("mail.purpose")}
+                    <input name="purpose" defaultValue={line?.purpose ?? ""} />
+                  </label>
+
+                  <label>
+                    {t("webLine.minute")}
+                    <input
+                      type="number"
+                      min="1"
+                      name="minute"
+                      required
+                      defaultValue={line?.minute ?? 5}
+                    />
+                  </label>
+                  <label>
+                    {t("webLine.daily")}
+                    <input type="number" min="1" name="daily" defaultValue={line?.daily ?? ""} />
+                  </label>
+                  <label>
+                    <input type="checkbox" name="risk" />
+                    {t("webLine.risk")}
+                  </label>
+                  <label>
+                    {t("webLine.apiKey")}
+                    <input
+                      name="apiKey"
+                      type="password"
+                      autoComplete="new-password"
+                      required={!line}
+                    />
+                  </label>
+                  <label>
+                    {t("webLine.secret")}
+                    <input
+                      name="secret"
+                      type="password"
+                      autoComplete="new-password"
+                      required={!line}
+                    />
+                  </label>
+                  {!line ? (
+                    <label>
+                      <input type="checkbox" name="ack" required />
+                      {t("webLine.warning")}
+                    </label>
+                  ) : null}
+                  {line && web.reminders ? (
+                    <label>
+                      <input type="hidden" name="remindersShown" value="1" />
                       <input
                         type="checkbox"
-                        name="operator"
-                        value={p.id}
-                        defaultChecked={line?.operators.includes(p.id)}
+                        name="reminders"
+                        defaultChecked={web.reminders.lines[line.session] === true}
                       />
-                      {p.name}
+                      {t("webLine.reminders")}
                     </label>
-                  ))}
-                </fieldset>
-                <label>
-                  <input type="checkbox" name="delegated" defaultChecked={line?.delegated} />
-                  {t("wa.delegate")}
-                </label>
-                <label>
-                  {t("mail.purpose")}
-                  <input name="purpose" defaultValue={line?.purpose ?? ""} />
-                </label>
-
-                <label>
-                  {t("webLine.minute")}
-                  <input
-                    type="number"
-                    min="1"
-                    name="minute"
-                    required
-                    defaultValue={line?.minute ?? 5}
-                  />
-                </label>
-                <label>
-                  {t("webLine.daily")}
-                  <input type="number" min="1" name="daily" defaultValue={line?.daily ?? ""} />
-                </label>
-                <label>
-                  <input type="checkbox" name="risk" />
-                  {t("webLine.risk")}
-                </label>
-                <label>
-                  {t("webLine.apiKey")}
-                  <input
-                    name="apiKey"
-                    type="password"
-                    autoComplete="new-password"
-                    required={!line}
-                  />
-                </label>
-                <label>
-                  {t("webLine.secret")}
-                  <input
-                    name="secret"
-                    type="password"
-                    autoComplete="new-password"
-                    required={!line}
-                  />
-                </label>
-                {!line ? (
-                  <label>
-                    <input type="checkbox" name="ack" required />
-                    {t("webLine.warning")}
-                  </label>
-                ) : null}
-                <button type="submit">{t("webLine.save")}</button>
-              </form>
-            </details>
-          ))}
-        </details>
+                  ) : null}
+                  <button type="submit">{t("webLine.save")}</button>
+                </form>
+              </details>
+            ))}
+          </details>
+          {web.reminders
+            ? web.sites.map((site) => {
+                const saved = web.reminders?.sites.find((s) => s.site === site.id);
+                const own = web.lines.filter((l) => l.site === site.id);
+                return (
+                  <details key={`reminder-${site.id}`} data-testid="web-reminder-site">
+                    <summary>
+                      {t("reminder.settings")} · {site.name}
+                    </summary>
+                    <form className="form" action={saveWebReminderAction}>
+                      <input type="hidden" name="site" value={site.id} />
+                      <label>
+                        {t("reminder.line")}
+                        <select name="line" defaultValue={saved?.line ?? ""}>
+                          <option value="">{t("reminder.anyLine")}</option>
+                          {own.map((l) => (
+                            <option key={l.session} value={l.session}>
+                              {l.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        {t("reminder.hours")}
+                        <input
+                          type="number"
+                          name="hours"
+                          min="2"
+                          max="168"
+                          required
+                          defaultValue={(saved?.offset ?? 1440) / 60}
+                        />
+                      </label>
+                      <label>
+                        {t("reminder.from")}
+                        <input
+                          type="time"
+                          name="from"
+                          required
+                          defaultValue={saved?.from ?? "09:00"}
+                        />
+                      </label>
+                      <label>
+                        {t("reminder.until")}
+                        <input
+                          type="time"
+                          name="until"
+                          required
+                          defaultValue={saved?.until ?? "19:00"}
+                        />
+                      </label>
+                      <label>
+                        {t("reminder.locale")}
+                        <select name="locale" defaultValue={saved?.locale ?? "it"}>
+                          <option value="it">Italiano</option>
+                          <option value="en">English</option>
+                        </select>
+                      </label>
+                      <Input
+                        name="purpose"
+                        label={t("reminder.purpose")}
+                        hint={t("reminder.purposeHelp")}
+                        autoComplete="off"
+                        required={false}
+                        defaultValue={saved?.purpose ?? ""}
+                      />
+                      <button type="submit">{t("reminder.save")}</button>
+                    </form>
+                  </details>
+                );
+              })
+            : null}
+        </>
       ) : null}
       {whatsapp ? (
         <details>
