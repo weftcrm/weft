@@ -72,7 +72,6 @@ const CODES = [
   "number_taken",
   "unavailable",
   "letter_saved",
-  "letter_approved",
   "letter_sent",
   "letter_uncertain",
   "letter_thread",
@@ -206,6 +205,9 @@ export default async function QuoteEditorPage({
     code === "unavailable" ||
     code === "letter_uncertain" ||
     code === "letter_thread" ||
+    code === "letter_recipient" ||
+    code === "letter_refused" ||
+    code === "share_field" ||
     code === "letter_prepare";
   if (requestedOrder && order?.id && order.document && order.number && order.revision) {
     const href = `/vendite/quotes/${id}`;

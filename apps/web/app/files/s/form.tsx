@@ -15,12 +15,18 @@ interface Preview {
   expiresAt: string;
 }
 
-function expiryOf(value: string, locale: Locale): string {
+/** The page language and the reader's own zone, named beside the time. */
+export function expiryOf(value: string, locale: Locale, timeZone?: string): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
   return new Intl.DateTimeFormat(locale, {
-    dateStyle: "medium",
-    timeStyle: "short",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZoneName: "short",
+    ...(timeZone ? { timeZone } : {}),
   }).format(date);
 }
 

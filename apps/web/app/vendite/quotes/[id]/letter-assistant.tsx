@@ -128,7 +128,14 @@ export function LetterAssistant({ quote, locale }: { quote: string; locale: Loca
               ) : null,
             )}
             <form action={submit}>
-              {!view.providers.length ? (
+              {!view.enabled ? (
+                <p>
+                  {t(
+                    "L'assistente è spento per questa scheda. Scrivi la lettera a mano.",
+                    "The assistant is off for this record. Write the letter by hand.",
+                  )}
+                </p>
+              ) : !view.providers.length ? (
                 <p>
                   {t(
                     "Nessuna destinazione può ricevere un testo che può contenere dati sanitari. Scrivi la lettera a mano.",

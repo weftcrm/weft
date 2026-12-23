@@ -663,7 +663,6 @@ export {
 export {
   askRecord,
   assistantCall,
-  assistantQuestionAdapter,
   assistantSettings,
   disclosedPrompt,
   type Outcome as RecordOutcome,

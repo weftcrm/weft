@@ -288,6 +288,36 @@ begin
 end $$;
 revoke all on function weft.quote_letter_write(uuid, uuid) from public;
 
+-- A draft for the letter needs the same permission as saving it.
+create function weft.quote_letter_prepare(p_quote uuid) returns void
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform weft.quote_letter_write(weft.require_full_person(), p_quote);
+end $$;
+revoke all on function weft.quote_letter_prepare(uuid) from public;
+grant execute on function weft.quote_letter_prepare(uuid) to weft_business;
+
+-- The only threads a letter can leave from: mail that this person may answer now.
+-- The recipient is the address the mail goes to, not the one on the contact.
+create function weft.quote_letter_mail_targets(p_quote uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  person uuid := weft.require_full_person();
+  q weft.quotes := weft.quote_letter_write(person, p_quote);
+begin
+  return coalesce((
+    select jsonb_agg(jsonb_build_object(
+        'threadId', t.id, 'channel', b.address, 'recipient', t.peer_address)
+      order by t.last_message_at desc, t.id)
+      from weft.conversation_threads t
+      join weft.mailboxes b on b.company_id = t.company_id and b.channel_id = t.channel_id
+     where t.company_id = q.company_id and t.contact_id = q.contact_id
+       and t.peer_address is not null and weft.mail_allowed(person, t)
+  ), '[]'::jsonb);
+end $$;
+revoke all on function weft.quote_letter_mail_targets(uuid) from public;
+grant execute on function weft.quote_letter_mail_targets(uuid) to weft_business;
+
 create function weft.quote_letter_for(p_quote uuid) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -296,14 +326,16 @@ declare
   letter weft.quote_letters;
 begin
   -- A process that stops in sending ends as uncertain, never as a second send.
+  -- A younger row belongs to a send that may still be running: a read leaves it.
   update weft.quote_letters
      set send_state = 'uncertain', updated_at = clock_timestamp()
-   where company_id = q.company_id and quote_id = q.id and send_state = 'sending';
+   where company_id = q.company_id and quote_id = q.id and send_state = 'sending'
+     and updated_at < clock_timestamp() - interval '5 minutes';
   select * into letter from weft.quote_letters
    where company_id = q.company_id and quote_id = q.id;
   if not found then
     return jsonb_build_object('revision', q.revision, 'body', '', 'hash', '',
-      'state', 'draft', 'approved', false, 'sent', false);
+      'state', 'draft', 'approved', false, 'sent', false, 'canClose', false);
   end if;
   return jsonb_build_object(
     'revision', q.revision, 'body', letter.body, 'hash', encode(letter.body_hash, 'hex'),
@@ -312,6 +344,7 @@ begin
       and letter.approved_revision = q.revision
       and letter.approved_hash = letter.body_hash,
     'sent', letter.send_state in ('sent','uncertain'),
+    'canClose', weft.record_web_owner(person),
     'letterRevision', letter.revision);
 end $$;
 revoke all on function weft.quote_letter_for(uuid) from public;
@@ -472,6 +505,9 @@ declare
   kept text[];
 begin
   perform weft.team_effect(p_call, 'core.quote.letter_send_closed', 'quote', q.id);
+  if not weft.record_web_owner(person) then
+    raise exception 'owner required' using errcode = '42501';
+  end if;
   if p_outcome not in ('sent','approved') then
     raise exception 'letter refused' using errcode = '22023';
   end if;
@@ -814,11 +850,13 @@ create or replace function weft.asset_download(p_asset uuid, p_hash bytea)
 returns table(display_name text, media_type text, original bytea, fingerprint bytea)
 language plpgsql volatile security definer set search_path = '' as $$
 begin
+  -- A supplier file leaves only through asset_chunk, which counts the open.
+  if (weft.current_proof()).id is null then return; end if;
   if weft.asset_authorized(p_asset, p_hash) is not true then return; end if;
   return query select a.display_name, a.media_type, a.original, a.fingerprint from weft.private_assets a
     where a.company_id = weft.require_company() and a.id = p_asset and a.revoked_at is null
       and a.link_hash = p_hash and a.expires_at > clock_timestamp();
-  if found and (weft.current_proof()).id is not null then
+  if found then
     perform weft.trace_original(p_asset, true);
   end if;
 end $$;

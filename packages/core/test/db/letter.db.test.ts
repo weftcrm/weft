@@ -9,8 +9,11 @@ import { afterAll, beforeAll, describe, expect, it, type MockInstance, vi } from
 import { asViewer } from "../../src/contacts.ts";
 import { performAction } from "../../src/core-actions.ts";
 import {
+  activateDirect,
   addQuoteLine,
   approveQuoteLetter,
+  askLetterDraft,
+  assistantSettings,
   BUSINESS_ROLE,
   CONVERSATIONS_ID,
   cancelQuote,
@@ -18,6 +21,8 @@ import {
   changePlugin,
   changeShareSettings,
   closeQuoteLetterSend,
+  configureMailbox,
+  connectDirect,
   createContact,
   createCustomRole,
   createOwner,
@@ -30,6 +35,7 @@ import {
   deactivatePerson,
   decideShareText,
   defaultShareFields,
+  directSettings,
   ensureDefaultConversationChannels,
   installOfficialPlugin,
   issueAssetLink,
@@ -37,6 +43,7 @@ import {
   issueQuoteShare,
   letterAssistant,
   letterBodyHash,
+  linkMail,
   listLetterMailTargets,
   listPrices,
   listShareFreeTexts,
@@ -61,6 +68,7 @@ import {
   readRoles,
   readShareSettings,
   receiveConversationMessage,
+  removeDirect,
   reviseQuote,
   revokeQuoteShare,
   SHARE_FILE_NAME,
@@ -70,6 +78,7 @@ import {
   setPersonRoles,
   setPersonSites,
   setPrice,
+  simulateMail,
   VENDITE_ID,
   withCompany,
 } from "../../src/index.ts";
@@ -247,6 +256,66 @@ function tokenOf(url: string): { asset: string; token: string } {
   return { asset, token };
 }
 
+let mailThread = "";
+
+function mailScope() {
+  return { business, companyId: first.id, actor: first.owner };
+}
+
+/** A new approved letter on a new quote of the contact with the mail thread. */
+async function readyToSend(title: string) {
+  const quote = await chairs(first, title, first.mailAnna);
+  await saveQuoteLetter(business, first.id, first.owner, quote, `Lettera: ${title}.`);
+  await approveShown(quote);
+  const [target] = await listLetterMailTargets(business, first.id, first.owner, quote);
+  if (!target) throw new Error("the mail target is missing");
+  const input = {
+    ...(await shown(quote)),
+    threadId: target.threadId,
+    recipient: target.recipient,
+  };
+  return { quote, target, input };
+}
+
+async function sentMessages(title: string): Promise<number> {
+  const found = await admin.query(
+    "select count(*)::int as n from weft.conversation_messages where thread_id=$1 and body=$2",
+    [mailThread, `Lettera: ${title}.`],
+  );
+  return found.rows[0].n;
+}
+
+const letterState = async (quote: string) =>
+  (await readQuoteLetter(business, first.id, first.owner, quote))?.state;
+
+/** A person who is not the owner and may update every quote of the site. */
+async function colleague(name: string): Promise<PersonActor> {
+  const roleId = await createCustomRole(business, first.id, first.owner, {
+    name: `Preventivi ${name}`,
+    required: false,
+    bundles: [
+      { resource: "quote", operation: "read", fields: ["title", "lines"], scope: "all" },
+      { resource: "quote", operation: "update", fields: ["lines"], scope: "all" },
+      { resource: "contact", operation: "read", fields: ["name", "files"], scope: "all" },
+    ],
+  });
+  return member(name, roleId, first.milano);
+}
+
+/** A database fault on the reply itself, to choose where a send stops. */
+async function withFault<T>(timing: string, statement: string, run: () => Promise<T>): Promise<T> {
+  await admin.query(`create function weft.test_letter_fault() returns trigger
+    language plpgsql security definer as $$ begin ${statement}; return new; end $$`);
+  await admin.query(`create trigger zz_test_letter_fault ${timing} insert on weft.conversation_messages
+    for each row execute function weft.test_letter_fault()`);
+  try {
+    return await run();
+  } finally {
+    await admin.query("drop trigger zz_test_letter_fault on weft.conversation_messages");
+    await admin.query("drop function weft.test_letter_fault()");
+  }
+}
+
 const closing: Promise<void>[] = [];
 
 function pool(connectionString: string, max: number): pg.Pool {
@@ -265,6 +334,7 @@ beforeAll(async () => {
   admin = pool(database.adminUrl, 10);
   await admin.query("drop index weft.companies_one_company");
   barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  vi.stubEnv("WEFT_VAULT_KEY", "ab".repeat(32));
   first = await company("Bottega Esempio", "marco@example.test");
   first.giulia = await member("Giulia", await role("sales"), first.milano);
   first.rita = await member("Rita", await role("read_only"), first.milano);
@@ -288,10 +358,46 @@ beforeAll(async () => {
     origin: "email",
     label: "operational",
   });
+  // The only mail that can leave: a mailbox thread the owner answers.
+  await setPersonSites(business, first.id, first.owner, first.owner.id, [
+    first.milano,
+    first.torino,
+  ]);
+  expect(await installOfficialPlugin(business, first.id, first.owner, "com.weft.email")).toEqual({
+    answer: "installed",
+  });
+  const scope = mailScope();
+  await configureMailbox(scope, {
+    address: "letters@example.test",
+    operator: first.owner.id,
+    site: first.milano,
+    delegated: true,
+    consentPurpose: "archive",
+  });
+  expect(
+    await simulateMail(scope, {
+      kind: "message",
+      to: "letters@example.test",
+      from: "anna.conti@example.test",
+      authenticated: true,
+      messageId: "<letter-one@example.test>",
+      body: "Ordinary question about the delivery.",
+      subject: "Delivery",
+    }),
+  ).toBe(true);
+  const thread = (
+    await admin.query<{ id: string }>(
+      "select id from weft.conversation_threads where peer_address='anna.conti@example.test' and received_by is not null",
+    )
+  ).rows[0];
+  if (!thread) throw new Error("the mail thread is missing");
+  mailThread = thread.id;
+  await linkMail(scope, mailThread, first.mailAnna);
 }, 120_000);
 
 afterAll(async () => {
   barrier?.mockRestore();
+  vi.unstubAllEnvs();
   await admin?.end();
   await business?.end();
   await runtime?.end();
@@ -534,6 +640,15 @@ describe("supplier share settings", () => {
     await expect(
       run({ seconds: 1800, opens: 3, fields: { customer_name: true }, warning: false }),
     ).rejects.toBeDefined();
+    // The function refuses the limits itself, before the table constraint.
+    for (const limits of [
+      { seconds: 604801, opens: 3 },
+      { seconds: 1800, opens: 11 },
+    ]) {
+      await expect(run({ ...limits, fields: {}, warning: false })).rejects.toMatchObject({
+        cause: { code: "22023" },
+      });
+    }
   });
 });
 
@@ -760,6 +875,51 @@ describe("supplier document", () => {
     expect(await openAssetDownload(business, first.id, first.owner, asset, token)).toBeUndefined();
   });
 
+  it("closes every layer of a share on its own", async () => {
+    const quote = await chairs(first, "Strati");
+    await decideAll(quote);
+    const one = tokenOf((await issueShown(quote)).url);
+    const open = () => previewQuoteShare(business, first.id, one.asset, one.token);
+    const link = async (asset: string) =>
+      (await admin.query("select link_hash from weft.private_assets where id=$1", [asset])).rows[0]
+        ?.link_hash;
+    // Each change is made alone, with the triggers off, so no other layer closes it.
+    const alone = async (statement: string, undo: string, id: string) => {
+      const client = await admin.connect();
+      try {
+        await client.query("set session_replication_role = replica");
+        await client.query(statement, [id]);
+        expect(await open()).toBeNull();
+        await client.query(undo, [id]);
+      } finally {
+        await client.query("reset session_replication_role");
+        client.release();
+      }
+      expect(await open()).not.toBeNull();
+    };
+    await alone(
+      "update weft.quote_shares set revoked_at=clock_timestamp() where quote_id=$1",
+      "update weft.quote_shares set revoked_at=null where quote_id=$1",
+      quote,
+    );
+    await alone(
+      "update weft.quotes set status='superseded' where id=$1",
+      "update weft.quotes set status='draft' where id=$1",
+      quote,
+    );
+    // The generic download never hands out a supplier file: it counts no open.
+    const hash = capabilityTokenHash(one.token);
+    const whole = await withCompany(business, first.id, (client) =>
+      client.query("select * from weft.asset_download($1,$2)", [one.asset, hash]),
+    );
+    expect(whole.rows).toEqual([]);
+    const two = tokenOf((await issueShown(quote)).url);
+    expect(await link(one.asset)).toBeNull();
+    expect(await link(two.asset)).not.toBeNull();
+    expect(await revokeQuoteShare(business, first.id, first.owner, quote)).toBe(true);
+    expect(await link(two.asset)).toBeNull();
+  });
+
   it("refuses issue when the shown PDF hash does not match", async () => {
     const quote = await chairs(first, "Anteprima");
     await decideAll(quote);
@@ -840,30 +1000,94 @@ describe("supplier document", () => {
 
 describe("letter send and share guards", () => {
   it("sends only by mail, shows the recipient, and refuses a changed recipient", async () => {
-    const quote = await chairs(first, "Invio posta", first.mailAnna);
-    await saveQuoteLetter(business, first.id, first.owner, quote, "Lettera da inviare.");
-    await approveShown(quote);
+    const { quote, input } = await readyToSend("Invio posta");
     const mail = await listLetterMailTargets(business, first.id, first.owner, quote);
-    expect(mail.length).toBeGreaterThan(0);
-    expect(mail[0]?.recipient).toBe("anna.conti@example.test");
-    expect(mail[0]?.channel.length).toBeGreaterThan(0);
-    await admin.query(
-      "update weft.contact_channels set value=$2 where contact_id=$1 and kind='email'",
-      [first.mailAnna, "altra@example.test"],
-    );
+    // The earlier email conversation has no mailbox behind it, so it is not offered.
+    expect(mail).toEqual([
+      {
+        threadId: mailThread,
+        channel: "letters@example.test",
+        recipient: "anna.conti@example.test",
+      },
+    ]);
+    // What the page showed is no longer where the mail would go.
     await expect(
       sendQuoteLetter(business, first.id, first.owner, quote, {
-        ...(await shown(quote)),
-        threadId: mail[0]!.threadId,
-        recipient: mail[0]!.recipient,
+        ...input,
+        recipient: "altra@example.test",
       }),
     ).rejects.toMatchObject({ message: expect.stringContaining("recipient") });
-    await admin.query(
-      "update weft.contact_channels set value=$2 where contact_id=$1 and kind='email'",
-      [first.mailAnna, "anna.conti@example.test"],
+    // A thread that can no longer be answered is not offered.
+    const state = (value: string) =>
+      admin.query("update weft.conversation_threads set state=$2 where id=$1", [mailThread, value]);
+    await state("closed");
+    try {
+      expect(await listLetterMailTargets(business, first.id, first.owner, quote)).toEqual([]);
+    } finally {
+      await state("open");
+    }
+    expect(await letterState(quote)).toBe("approved");
+    expect(await sentMessages("Invio posta")).toBe(0);
+  });
+
+  it("records a sent letter once, and keeps its text", async () => {
+    const { quote, input } = await readyToSend("Invio riuscito");
+    const transport = vi.fn(async () => true);
+    const sent = await sendQuoteLetter(business, first.id, first.owner, quote, input, {
+      transport,
+    });
+    expect(sent).toMatchObject({ state: "sent", sent: true, body: "Lettera: Invio riuscito." });
+    expect(transport).toHaveBeenCalledTimes(1);
+    expect(await sentMessages("Invio riuscito")).toBe(1);
+    await expect(
+      sendQuoteLetter(business, first.id, first.owner, quote, input, { transport }),
+    ).rejects.toBeInstanceOf(QuoteInputError);
+    await expect(
+      saveQuoteLetter(business, first.id, first.owner, quote, "Riscritta."),
+    ).rejects.toBeInstanceOf(QuoteInputError);
+    expect(transport).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps an unknown outcome uncertain until the owner, and only the owner, closes it", async () => {
+    const { quote, input } = await readyToSend("Esito ignoto");
+    const sent = await sendQuoteLetter(business, first.id, first.owner, quote, input, {
+      transport: async () => false,
+    });
+    expect(sent).toMatchObject({ state: "uncertain", canClose: true });
+    await expect(
+      sendQuoteLetter(business, first.id, first.owner, quote, input),
+    ).rejects.toBeInstanceOf(QuoteInputError);
+    const luca = await colleague("Luca");
+    expect((await readQuoteLetter(business, first.id, luca, quote))?.canClose).toBe(false);
+    await expect(
+      closeQuoteLetterSend(business, first.id, luca, quote, "approved"),
+    ).rejects.toBeInstanceOf(QuoteDeniedError);
+    expect(await letterState(quote)).toBe("uncertain");
+    const closed = await closeQuoteLetterSend(business, first.id, first.owner, quote, "sent");
+    expect(closed.state).toBe("sent");
+  });
+
+  it("returns a certain refusal to approved, and it can be tried again", async () => {
+    const { quote, input } = await readyToSend("Rifiuto certo");
+    const transport = vi.fn(async () => true);
+    const send = () =>
+      sendQuoteLetter(business, first.id, first.owner, quote, input, { transport });
+    // Refused while the reply is recorded: nothing left.
+    const refused = await withFault("before", "raise exception 'no' using errcode='42501'", send);
+    expect(refused.state).toBe("approved");
+    // Recorded but never claimed for transport: it stayed queued, nothing left.
+    const queued = await withFault(
+      "after",
+      "update weft.conversation_threads set state='closed' where id=new.thread_id",
+      send,
     );
-    const letter = await readQuoteLetter(business, first.id, first.owner, quote);
-    expect(letter?.state).toBe("approved");
+    expect(queued.state).toBe("approved");
+    expect(transport).not.toHaveBeenCalled();
+    await admin.query("update weft.conversation_threads set state='open' where id=$1", [
+      mailThread,
+    ]);
+    expect((await send()).state).toBe("sent");
+    expect(transport).toHaveBeenCalledTimes(1);
   });
 
   it("refuses send of a hash the page did not show, and a second send", async () => {
@@ -951,6 +1175,15 @@ describe("letter send and share guards", () => {
         client.query("select weft.quote_letter_finish_send($1,'sent')", [quote]),
       ),
     ).rejects.toBeDefined();
+    // A send that may still be running is left alone by every reader.
+    expect((await readQuoteLetter(business, first.id, first.rita, quote))?.state).toBe("sending");
+    await expect(
+      closeQuoteLetterSend(business, first.id, first.owner, quote, "approved"),
+    ).rejects.toBeInstanceOf(QuoteInputError);
+    await admin.query(
+      "update weft.quote_letters set updated_at=clock_timestamp()-interval '6 minutes' where quote_id=$1",
+      [quote],
+    );
     const recovered = await readQuoteLetter(business, first.id, first.owner, quote);
     expect(recovered?.state).toBe("uncertain");
     const closed = await closeQuoteLetterSend(business, first.id, first.owner, quote, "approved");
@@ -960,6 +1193,120 @@ describe("letter send and share guards", () => {
       [first.id],
     );
     expect(audit.rowCount).toBe(1);
+  });
+
+  it("lets only the person who began a send finish it", async () => {
+    const { quote, input } = await readyToSend("Chiusura altrui");
+    await performAction(business, {
+      companyId: first.id,
+      actor: first.owner,
+      via: "web",
+      action: LETTER_SENT_REF,
+      target: { kind: "quote", id: quote },
+      input: { revision: input.revision, hash: Buffer.from(input.hash, "hex") },
+    });
+    const sara = await colleague("Sara");
+    const finish = (who: PersonActor) =>
+      asViewer(business, first.id, who, (client) =>
+        client.query("select weft.quote_letter_finish_send($1,'sent')", [quote]),
+      );
+    // Sara may update this quote, so only the sender rule refuses her.
+    await saveQuoteLetter(business, first.id, sara, await chairs(first, "Di Sara"), "Ok.");
+    await expect(finish(sara)).rejects.toMatchObject({ code: "22023" });
+    await finish(first.owner);
+    expect(await letterState(quote)).toBe("sent");
+  });
+
+  it("refuses an unapproved send before anything is prepared", async () => {
+    const { quote, input } = await readyToSend("Non approvata");
+    await saveQuoteLetter(business, first.id, first.owner, quote, "Lettera: Non approvata bis.");
+    await expect(
+      sendQuoteLetter(business, first.id, first.owner, quote, {
+        ...input,
+        ...(await shown(quote)),
+      }),
+    ).rejects.toMatchObject({ message: "letter refused" });
+  });
+
+  it("asks quote update before preparing a draft", async () => {
+    const quote = await chairs(first, "Bozza da lettore");
+    const input = { question: "Bozza.", revision: "none", selected: [], source: null, stamp: "" };
+    await expect(letterAssistant(business, first.id, first.rita, quote)).rejects.toBeInstanceOf(
+      QuoteDeniedError,
+    );
+    await expect(
+      previewLetterDraft(business, first.id, first.rita, quote, input),
+    ).rejects.toBeInstanceOf(QuoteDeniedError);
+    await expect(
+      askLetterDraft(
+        business,
+        first.id,
+        first.rita,
+        quote,
+        { ...input, request: randomUUID(), token: "0" },
+        AbortSignal.timeout(5000),
+      ),
+    ).rejects.toBeInstanceOf(QuoteDeniedError);
+    expect(await listLetterMailTargets(business, first.id, first.rita, quote)).toEqual([]);
+  });
+
+  it("offers a letter draft only to a destination that takes health data", async () => {
+    const scope = mailScope();
+    const roles = await readRoles(business, first.id, first.owner);
+    const owner = roles.find((item) => item.readyKey === "owner")?.id;
+    if (!owner) throw new Error("the owner role is missing");
+    const quote = await chairs(first, "Bozza sanitaria", first.mailAnna);
+    const transport = vi.fn(async (_url: string, options: RequestInit) =>
+      Response.json(
+        options.body
+          ? {
+              choices: [{ finish_reason: "stop", message: { content: "OK" } }],
+              usage: { prompt_tokens: 2, completion_tokens: 1 },
+            }
+          : { data: [{ id: "fixture" }] },
+      ),
+    );
+    vi.stubGlobal("fetch", transport);
+    await assistantSettings(scope, { revision: null, hours: 24, roles: [owner] });
+    const connect = async (health: boolean) => {
+      expect(await connectDirect(scope, null, "mistral", "synthetic-secret-0001", health)).toBe(
+        true,
+      );
+      const pending = await directSettings(scope);
+      if (!pending) throw new Error("the key is missing");
+      const config = { model: "fixture", limit: 32, roles: [owner], health };
+      expect(await activateDirect(scope, pending.revision, config)).toBe(true);
+      const active = await directSettings(scope);
+      if (!active) throw new Error("the key is not active");
+      return active.revision;
+    };
+    try {
+      const ordinary = await connect(false);
+      const without = await letterAssistant(business, first.id, first.owner, quote);
+      expect(without.enabled).toBe(true);
+      expect(without.providers).toEqual([]);
+      await removeDirect(scope, ordinary);
+      const revision = await connect(true);
+      const view = await letterAssistant(business, first.id, first.owner, quote);
+      expect(view.providers).toEqual([
+        expect.objectContaining({ revision, route: "direct", payer: "key" }),
+      ]);
+      const before = transport.mock.calls.length;
+      const preview = await previewLetterDraft(business, first.id, first.owner, quote, {
+        question: "Scrivi una lettera di accompagnamento.",
+        revision,
+        selected: [],
+        source: null,
+        stamp: view.stamp,
+      });
+      expect(preview.prompt).toContain("Scrivi una lettera di accompagnamento.");
+      expect(preview.token).toMatch(/^[0-9a-f]{64}$/);
+      expect(transport.mock.calls.length).toBe(before);
+      await removeDirect(scope, revision);
+    } finally {
+      await assistantSettings(scope, { revision: null, hours: 24, roles: [] }).catch(() => null);
+      vi.unstubAllGlobals();
+    }
   });
 
   it("closes a live share when sales is off, the issuer is gone, or the file expires", async () => {

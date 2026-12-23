@@ -76,7 +76,7 @@ export function QuoteLetterShare({
           }}
         />
         {writable && !locked ? <LetterAssistant quote={quoteId} locale={locale} /> : null}
-        {writable && letter?.state === "uncertain" ? (
+        {writable && letter?.state === "uncertain" && letter.canClose ? (
           <div className="quote-actions">
             <form action={closeQuoteLetterSendAction}>
               <input type="hidden" name="quote" value={quoteId} />

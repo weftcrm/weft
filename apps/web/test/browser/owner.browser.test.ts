@@ -7503,9 +7503,7 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await page.getByRole("button", { name: "Salva la lettera" }).click(act);
       await expect(page.getByText("Lettera salvata.")).toBeVisible();
       await page.getByRole("button", { name: "Approva la lettera" }).click(act);
-      await expect(
-        page.getByText("Lettera approvata per questa revisione e questo testo."),
-      ).toBeVisible();
+      await expect(page.locator("[data-quote-letter-approved]")).toBeVisible();
       const texts = page.locator("[data-share-text]");
       await expect(texts).toHaveCount(3);
       await expect(texts.nth(0)).toContainText("Due sedie");

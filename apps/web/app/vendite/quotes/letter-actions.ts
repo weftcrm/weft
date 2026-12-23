@@ -76,6 +76,7 @@ export async function approveQuoteLetterAction(form: FormData): Promise<void> {
   const pool = businessPool();
   const companyId = instanceCompanyId();
   const quote = uuid(text(form, "quote"));
+  // No banner for a success: the form says it only over the approved text.
   let code = "letter_approved";
   if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
   else {

@@ -127,6 +127,8 @@ const WEB_QUOTE = [
   "function weft.quote_print_download(p_quote uuid, p_print uuid): EXECUTE",
   "function weft.quote_share_settings_for(): EXECUTE",
   "function weft.quote_share_settings_change(p_call uuid, p_seconds integer, p_opens integer, p_fields jsonb, p_warning boolean): EXECUTE",
+  "function weft.quote_letter_prepare(p_quote uuid): EXECUTE",
+  "function weft.quote_letter_mail_targets(p_quote uuid): EXECUTE",
   "function weft.quote_letter_for(p_quote uuid): EXECUTE",
   "function weft.quote_letter_save(p_call uuid, p_quote uuid, p_body text): EXECUTE",
   "function weft.quote_letter_approve(p_call uuid, p_quote uuid, p_revision integer, p_hash bytea): EXECUTE",

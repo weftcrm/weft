@@ -5,6 +5,7 @@
 // one generated file without a Weft account. Visit does not consume an open.
 // Every request that starts from the beginning of the file consumes one open.
 import { createHash, randomUUID } from "node:crypto";
+import type { Transport } from "@weft/plugin-email/send";
 import PDFDocument from "pdfkit";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
@@ -17,9 +18,9 @@ import {
 } from "./ai/assistant.ts";
 import { ActionDeniedError, ActionFailedError } from "./audit.ts";
 import type { VaultScope } from "./connectors/vault.ts";
-import { asViewer, readContact } from "./contacts.ts";
+import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
-import { listConversationThreads, sendConversationReply } from "./conversations.ts";
+import { sendConversationReply } from "./conversations.ts";
 import { performAction } from "./core-actions.ts";
 import { originalMediaType } from "./file-limits.ts";
 import { capabilityTokenHash, newCapabilityToken } from "./files.ts";
@@ -171,6 +172,8 @@ export interface QuoteLetter {
   readonly state: "draft" | "approved" | "sending" | "sent" | "uncertain";
   readonly approved: boolean;
   readonly sent: boolean;
+  /** Only the owner closes an uncertain send. */
+  readonly canClose: boolean;
 }
 
 export interface ShareFreeText {
@@ -523,6 +526,7 @@ export async function readQuoteLetter(
         state: row.state,
         approved: row.approved === true,
         sent: row.sent === true,
+        canClose: row.canClose === true,
       };
     });
   } catch (error) {
@@ -592,6 +596,14 @@ async function letterContact(
   quoteId: unknown,
 ): Promise<{ quote: string; contact: string }> {
   const quote = quoteIdOf(quoteId);
+  try {
+    await ready();
+    await asViewer(pool, companyId, actor, (client) =>
+      client.query("select weft.quote_letter_prepare($1)", [quote]),
+    );
+  } catch (error) {
+    refuse(error);
+  }
   const found = await quoteOf(pool, companyId, actor, quote);
   return { quote, contact: found.contactId };
 }
@@ -652,24 +664,18 @@ export async function listLetterMailTargets(
   quoteId: unknown,
 ): Promise<LetterMailTarget[]> {
   const quote = quoteIdOf(quoteId);
-  const found = await quoteOf(pool, companyId, actor, quote);
-  const contact = await readContact(pool, companyId, actor, found.contactId);
-  const recipient = contact?.channels.find((channel) => channel.kind === "email")?.value ?? "";
-  if (recipient.length === 0) return [];
   try {
-    const threads = await listConversationThreads(pool, companyId, actor, {
-      contactId: found.contactId,
-      kind: "email",
+    return await asViewer(pool, companyId, actor, async (client) => {
+      const result = await client.query<{ targets: LetterMailTarget[] }>(
+        "select weft.quote_letter_mail_targets($1) as targets",
+        [quote],
+      );
+      return result.rows[0]?.targets ?? [];
     });
-    return threads.rows
-      .filter((row) => row.channelKind === "email")
-      .map((row) => ({
-        threadId: row.id,
-        channel: row.channelLabel || "email",
-        recipient,
-      }));
-  } catch {
-    return [];
+  } catch (error) {
+    // A reader, or Sales off, has nothing to send from. Print stays.
+    if (isDenied(error) || isSalesOff(error)) return [];
+    throw error;
   }
 }
 
@@ -679,6 +685,7 @@ export async function sendQuoteLetter(
   actor: PersonActor,
   quoteId: unknown,
   shown: LetterSendShown,
+  options: { readonly transport?: Transport } = {},
 ): Promise<QuoteLetter> {
   const quote = quoteIdOf(quoteId);
   const { revision, hash } = shownOf(shown);
@@ -689,11 +696,10 @@ export async function sendQuoteLetter(
   if (typeof shown.recipient !== "string" || shown.recipient.length === 0) {
     throw new QuoteInputError("letter send needs a conversation");
   }
-  const recipient = shown.recipient;
   const targets = await listLetterMailTargets(pool, companyId, actor, quote);
   const target = targets.find((row) => row.threadId === threadId);
   if (!target) throw new QuoteInputError("letter send needs a conversation");
-  if (target.recipient !== recipient) {
+  if (target.recipient !== shown.recipient) {
     throw new QuoteInputError("letter recipient changed");
   }
   const current = await readQuoteLetter(pool, companyId, actor, quote);
@@ -713,25 +719,34 @@ export async function sendQuoteLetter(
   } catch (error) {
     refuse(error);
   }
-  const clientKey = `letter-${randomUUID().replaceAll("-", "")}`;
+  // A reply that was never recorded, or that stayed queued or failed, did not
+  // leave: the letter is approved again. Anything else unknown is uncertain.
+  let recorded = false;
+  let outcome: "sent" | "uncertain" | "approved";
   try {
     const sent = await sendConversationReply(pool, companyId, actor, {
       threadId: target.threadId,
-      clientKey,
+      clientKey: `letter-${randomUUID().replaceAll("-", "")}`,
       body,
+      ...(options.transport ? { transport: options.transport } : {}),
+      recorded: () => {
+        recorded = true;
+      },
     });
-    const ok =
-      sent.deliveryStatus === "sent" ||
-      sent.deliveryStatus === "delivered" ||
-      sent.deliveryStatus === "read";
-    await finishLetter(pool, companyId, actor, quote, ok ? "sent" : "uncertain");
-  } catch (error) {
-    const certain = error instanceof ActionDeniedError || error instanceof RangeError;
-    try {
-      await finishLetter(pool, companyId, actor, quote, certain ? "approved" : "uncertain");
-    } catch {
-      // A concurrent read already closed sending as uncertain.
-    }
+    const status = sent.deliveryStatus;
+    outcome =
+      status === "sent" || status === "delivered" || status === "read"
+        ? "sent"
+        : status === "queued" || status === "failed"
+          ? "approved"
+          : "uncertain";
+  } catch {
+    outcome = recorded ? "uncertain" : "approved";
+  }
+  try {
+    await finishLetter(pool, companyId, actor, quote, outcome);
+  } catch {
+    // The row stays in sending and a later read ends it as uncertain.
   }
   const letter = await readQuoteLetter(pool, companyId, actor, quote);
   if (!letter) throw new QuoteDeniedError();
