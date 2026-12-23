@@ -142,5 +142,15 @@ export const OFFICIAL_RELEASE = [
     "files": {
       "manifest.json": "1664877f037bd7d1e15ad715beecc3915691a2ba25dca9315b673dab6089ebba"
     }
+  },
+  {
+    "id": "com.weft.whatsapp-web",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "whatsapp-web",
+    "digest": "b0fd77c36d4d3fe3453250833851d8a949ae9579792f24cfa1055ae3b0872ed5",
+    "files": {
+      "manifest.json": "5bf07d61d57c5e9ba0890b104739d92f561959d270bacca4d53e0a2978edda4d"
+    }
   }
 ] as const;

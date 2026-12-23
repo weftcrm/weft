@@ -53,7 +53,7 @@
 	request_body @mail {
 		max_size {$WEFT_MAIL_BYTES}
 	}
-	@metaWebhook path /api/connectors/meta /api/connectors/meta/ /api/connectors/whatsapp /api/connectors/whatsapp/
+	@metaWebhook path /api/connectors/meta /api/connectors/meta/ /api/connectors/whatsapp /api/connectors/whatsapp/ /api/connectors/openwa /api/connectors/openwa/
 	timeouts @metaWebhook {
 		read_timeout 10s
 	}

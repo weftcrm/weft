@@ -1742,6 +1742,38 @@ describe("run-tests with Playwright", () => {
     expect(existsSync(join(root, ".test-results", "browser"))).toBe(false);
   }, 120_000);
 
+  it("reports the last completed sealed step on timeout without runtime values or teardown", () => {
+    const root = playwrightPackage(
+      {},
+      {
+        "test/timeout.browser.test.ts": [
+          'import { test, expect } from "@playwright/test";',
+          "test.afterEach(async () => { expect(true).toBe(true); });",
+          'test("timeout", async () => {',
+          "  test.setTimeout(500);",
+          '  await test.step("agenda loaded", async () => {});',
+          '  await test.step(["private", "value"].join("-"), async () => new Promise(() => {}));',
+          "});",
+          'test("no labels", async () => {',
+          "  test.setTimeout(500);",
+          '  expect(true, ["private", "value"].join("-")).toBe(true);',
+          "  await new Promise(() => {});",
+          "});",
+        ].join("\n"),
+      },
+    );
+    const run = runTests(root, ["--class", "browser"], { WEFT_BROWSER_RUNS: "sealed" });
+    expect(run.status).toBe(1);
+    expect(run.output).toContain(
+      "last completed step: agenda loaded at test/timeout.browser.test.ts:5:",
+    );
+    expect(run.output).toContain(
+      "last completed step: expect toBe at test/timeout.browser.test.ts:10:",
+    );
+    expect(run.output).toMatch(/duration: \d+ ms/);
+    expect(run.output).not.toContain("private-value");
+  }, 120_000);
+
   it("with the real Playwright, prints of a failed sealed test its outcome, line, fixed steps and error codes: never its title, a cookie of a failed request or a message", () => {
     const SENTINEL = "sentinel-cookie-a-sealed-test-sent-0123456789";
     const root = playwrightPackage(

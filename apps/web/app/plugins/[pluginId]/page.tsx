@@ -20,6 +20,8 @@ import {
   readSites,
   readTeam,
   type WhatsAppSettings,
+  webLines,
+  webReviews,
   whatsappManage,
 } from "@weft/core";
 import type { Metadata } from "next";
@@ -86,6 +88,12 @@ export default async function PluginMenuPage({
   const calls =
     active && pool && company ? await readCallsToday(pool, company, person, page) : null;
   let convData: {
+    reviews: Awaited<ReturnType<typeof webReviews>>;
+    web: {
+      lines: NonNullable<Awaited<ReturnType<typeof webLines>>>;
+      team: Awaited<ReturnType<typeof readTeam>>;
+      sites: Awaited<ReturnType<typeof readSites>>;
+    } | null;
     waTemplates: Awaited<ReturnType<typeof listApproved>>;
     waFiles: { id: string; displayName: string }[];
     whatsapp:
@@ -167,9 +175,21 @@ export default async function PluginMenuPage({
       { business: pool, companyId: company, actor: person },
       "settings",
     );
+    const lines = await webLines({ business: pool, companyId: company, actor: person });
     convData = {
+      reviews: await webReviews({ business: pool, companyId: company, actor: person }),
+      web: lines
+        ? {
+            lines,
+            team: await readTeam(pool, company, person),
+            sites: await readSites(pool, company, person),
+          }
+        : null,
       waTemplates:
-        selected?.queue?.mine && selected.queue.account && !selected.queue.withinWindow
+        selected?.queue?.mine &&
+        selected.queue.account &&
+        selected.channelKind === "whatsapp_business" &&
+        !selected.queue.withinWindow
           ? await listApproved(selected.queue.account, {
               business: pool,
               companyId: company,
@@ -231,6 +251,8 @@ export default async function PluginMenuPage({
               mailbox={convData.mailbox}
               waTemplates={convData.waTemplates}
               waFiles={convData.waFiles}
+              web={convData.web}
+              reviews={convData.reviews}
               whatsapp={convData.whatsapp}
               threads={convData.threads}
               selected={convData.selected}

@@ -1,0 +1,16 @@
+{
+  "name": "@weft/plugin-whatsapp-web",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "exports": {
+    "./bridge": "./src/bridge.ts"
+  },
+  "scripts": {
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"bridge.test.ts::verifies the signed session before routing\""
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  }
+}
