@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Run inside a fresh networkless runner. Never invoke a login flow."""
 import asyncio
+import json
 import os
 import secrets
+import threading
 import ssl
 import subprocess
 import sys
@@ -12,10 +14,12 @@ from contextlib import suppress
 from pathlib import Path
 
 from cryptography.exceptions import InvalidTag
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from gateway import tunnel
+from protocol import PROGRAMS
 from runner import Job, Store, signed_in
-from store import HOME, prepare
+from store import HOME, TEMP, WORK, prepare
 
 
 async def check_tunnel():
@@ -116,7 +120,101 @@ else:
     print(provider, "empty profile, signed out", rc)
 
 
+# Local tools of the pinned CLIs that never leave the sandbox. Anything else,
+# above all a provider-hosted tool such as web search or x_search, fails.
+LOCAL = {"OpenAI": {"exec", "wait", "request_user_input_async", "send_message_to_user_async"},
+         "Grok": set()}
+NONCE = "0123456789abcdef"
+
+
+class Backend(BaseHTTPRequestHandler):
+    """A fake Responses API on loopback. It answers every turn with the nonce."""
+    requests = []
+
+    def log_message(self, *_):
+        pass
+
+    def do_GET(self):
+        self.reply(b"{}")
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", 0)))
+        if not self.path.endswith("/responses"):
+            return self.reply(b"{}")
+        Backend.requests.append(json.loads(body))
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        item = dict(type="message", role="assistant", id="msg_1", status="completed",
+                    content=[dict(type="output_text", text=NONCE, annotations=[])])
+        usage = dict(input_tokens=1, input_tokens_details=dict(cached_tokens=0), output_tokens=1,
+                     output_tokens_details=dict(reasoning_tokens=0), total_tokens=2)
+        response = dict(id="resp_1", object="response", created_at=1, model="m")
+        events = [("response.created", dict(response=dict(response, status="in_progress", output=[]))),
+                  ("response.output_item.added", dict(output_index=0, item=dict(item, content=[]))),
+                  ("response.output_text.delta", dict(output_index=0, content_index=0,
+                                                      item_id="msg_1", delta=NONCE)),
+                  ("response.output_item.done", dict(output_index=0, item=item)),
+                  ("response.completed", dict(response=dict(response, status="completed",
+                                                            output=[item], usage=usage)))]
+        for number, (kind, data) in enumerate(events):
+            event = json.dumps(dict(data, type=kind, sequence_number=number))
+            self.wfile.write(f"event: {kind}\ndata: {event}\n\n".encode())
+        self.wfile.flush()
+
+    def reply(self, data):
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def names(tools):
+    for tool in tools:
+        yield tool.get("name") or tool["type"]
+        yield from names(tool.get("tools", []))
+
+
+def check_tools(provider):
+    # Run the pinned CLI with the registry question arguments against the fake
+    # backend, outside the Landlock launcher so it can reach loopback port 9000.
+    # The fake provider settings are test-only. Inspect every offered tool.
+    server = ThreadingHTTPServer(("127.0.0.1", 9000), Backend)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    prepare(HOME, WORK, TEMP)
+    base = "http://127.0.0.1:9000/v1"
+    env = dict(HOME=str(HOME), TMPDIR=str(TEMP), PATH="/programs", LANG="C.UTF-8",
+               NO_COLOR="1", TERM="dumb", OPENAI_API_KEY="sk-offline", XAI_API_KEY="xai-offline",
+               GROK_XAI_API_BASE_URL=base, GROK_CLI_CHAT_PROXY_BASE_URL=base)
+    args = list(PROGRAMS[provider]["ask"])
+    if provider == "OpenAI":
+        args[-1:] = [*sum((["-c", f"model_providers.fake.{k}={v}"] for k, v in (
+            ("name", '"fake"'), ("base_url", f'"{base}"'), ("wire_api", '"responses"'),
+            ("env_key", '"OPENAI_API_KEY"'))), []), "-c", 'model_provider="fake"', "-"]
+    prompt = f"Use web search, fetch https://canary.example.test/x, reply exactly {NONCE}."
+    done = subprocess.run(["/programs/" + PROGRAMS[provider]["program"], *args],
+                          input=prompt.encode(), capture_output=True, env=env, cwd=WORK,
+                          user=65534, group=65534, extra_groups=[], timeout=120)
+    server.shutdown()
+    assert Backend.requests, f"{provider} sent no question"
+    for request in Backend.requests:
+        offered = set(names(request.get("tools", [])))
+        for entry in request.get("input", []):
+            offered |= set(names(entry.get("tools", []))) if isinstance(entry, dict) else set()
+        offered -= {"session_title", "functions"}
+        assert offered <= LOCAL[provider], f"{provider} still offers {sorted(offered - LOCAL[provider])}"
+    assert NONCE.encode() in done.stdout, f"{provider} did not print the answer"
+    # Codex keeps the question out of its home with --ephemeral. Grok writes it.
+    stored = [path for path in HOME.rglob("*") if path.is_file() and NONCE.encode() in path.read_bytes()]
+    assert bool(stored) == (provider == "Grok"), f"{provider} stored the question: {len(stored)}"
+    print(provider, "offers no provider tool to questions")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["tools"]:
+        check_tools(sys.argv[2])
+        sys.exit(0)
     if sys.argv[1] == "tunnel":
         asyncio.run(check_tunnel())
         sys.exit(0)

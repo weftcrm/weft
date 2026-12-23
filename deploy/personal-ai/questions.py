@@ -47,7 +47,12 @@ def sensitive(window):
     return len(set(window)) > 3 or re.search(rb"[A-Za-z0-9\x80-\xff]", window) is not None
 
 
-def filtered(provider, output, maximum, before):
+def word(answer):
+    # A challenge reply may carry quotes, emphasis or a final period. Nothing else.
+    return re.fullmatch(r"[\s`'\"*]*(.*?)[\s`'\"*]*\.?[\s`'\"*]*", answer, re.S)[1]
+
+
+def filtered(provider, output, maximum, before, prompt=""):
     if provider == "Claude":
         result = json.loads(output)
         if result.get("is_error"):
@@ -61,7 +66,13 @@ def filtered(provider, output, maximum, before):
     if len(data) > maximum:
         raise ValueError("oversized answer")
     if len(data) >= 16:
-        windows = {window for i in range(len(data)-15) if sensitive(window := data[i:i+16])}
+        # The person asking already knows the question. Grok 1.0.116 always
+        # writes it to its home, so skip windows that repeat it. Grok also
+        # writes the answer there, which still holds its longer answers.
+        asked = prompt.encode()
+        known = {asked[i:i+16] for i in range(len(asked)-15)}
+        windows = {window for i in range(len(data)-15)
+                   if sensitive(window := data[i:i+16]) and window not in known}
         if not windows:
             return answer
         pieces = {data[i:i+8] for i in range(len(data)-7)}

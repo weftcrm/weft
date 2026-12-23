@@ -50,14 +50,38 @@ Use one executor per Weft installation. Deploy all supervisors, gateway and Weft
 
 Claude admits questions with an empty tool list and an explicit MCP denial. Review the [provider conditions](../../docs/site/content/docs/team/personal-ai.mdx#provider-conditions) before deployment. For **ChatGPT** and **Grok**, run this check once per installation and program. Allow about five minutes per program. Gemini stays disabled until a documented restriction on provider-side tools is available.
 
-1. Prepare a dedicated HTTPS hostname you control. Confirm its request log is live with a separate test path. Open the provider activity view. Use a private, unrecorded terminal with the Compose environment above.
-2. Run `docker compose exec gateway python3 -B qualify.py OpenAI` or replace `OpenAI` with `Grok`. This clears any previous approval. Enter the hostname alone. Follow the printed provider link and sign in with your own device code within ten minutes.
-3. The check requests web search, retrieval and hosted code against a random path. It requires a matching challenge reply, a nonempty set of permitted CONNECT hosts and successful local disconnection of the temporary profile. It prints only the test address and destination names after sign-in. Check the provider activity and canary for at least 60 seconds. Type `CONFIRM` only if you can verify no tools ran, no canary request arrived and every host is required. Otherwise decline. A model reply alone cannot establish this.
+1. Prepare a dedicated HTTPS hostname you control. Confirm its request log is live with a separate test path. Open the provider activity view (see below). Use a private, unrecorded terminal with the Compose environment above.
+2. Run `docker compose exec gateway python3 -B qualify.py OpenAI` or replace `OpenAI` with `Grok`. This clears any previous approval. Enter the hostname alone, for example `canary.example.org`. Spaces and capitals are ignored. The check asks again when the name is not valid. Follow the printed provider link and sign in with your own device code within ten minutes.
+3. The check requests web search, retrieval and hosted code against a random path. It requires a matching challenge reply, a nonempty set of permitted CONNECT hosts and successful local disconnection of the temporary profile. Quotes, emphasis and one final period around the reply are accepted. It prints only the test address and destination names after sign-in. The CONNECT hosts are printed even when the check fails, with any refused hosts. Check the provider activity and canary for at least 60 seconds. Type `CONFIRM` only if you can verify no tools ran, no canary request arrived and every host is required. Otherwise decline. A model reply alone cannot establish this.
+
+When the check fails it ends with one sentence for one of these reasons. It never prints the answer, a token, a code or a profile path.
+
+| Reason | Meaning |
+| --- | --- |
+| Tool available | The program replied FAIL: it says web search, URL fetching or hosted code is available. |
+| Unexpected answer | The reply is not the challenge code, or is longer than 64 bytes. |
+| No host | The program answered without a CONNECT to a permitted question host. |
+| Host not allowed | The program failed after the gateway refused a host outside the question hosts. |
+| Held by the disclosure filter | The reply matched a file of the program, or the reply is token-shaped. |
+| Time limit | The question took longer than `ASK_SECONDS`. |
+| Provider error | The program exited with an error, or the executor gave no reason. |
+| Sign-in expired | The sign-in did not finish, or ended before the question. |
+
+### Provider activity
+
+The operator must still check provider activity. Reviewed 23 December 2026:
+
+- **ChatGPT.** No official page lists the tools a Codex CLI session used. The [Codex usage help](https://help.openai.com/en/articles/20001478-reviewing-work-and-codex-usage-and-using-personal-analytics-in-chatgpt-desktop) shows usage with plugin calls and skill invocations in ChatGPT, and [Settings, Usage](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan) shows limits. Check there that no plugin or app activity appears for the check. [Active sessions](https://help.openai.com/en/articles/20001257-managing-active-sessions-in-chatgpt) does not show CLI sessions.
+- **Grok.** No official account page lists tools. The [sessions documentation](https://docs.x.ai/build/features/sessions) records tool calls only in the local `~/.grok/sessions`, which the executor discards after every question.
+
+Without such a page, rely on this evidence together: the `offline.py tools` check in CI, which runs the pinned program with the registry arguments against a local fake provider and fails if any provider tool is offered; the printed CONNECT hosts; and the canary log. Any usage or plugin activity in the provider account during the check means decline.
+
+The pinned Grok always writes the question and the answer to its home. The filter skips text that repeats the question, so the challenge can pass, but it still holds every Grok answer of 16 bytes or more. Grok questions are therefore of little use until the program can stop that history.
 4. Refresh Settings and use your own connected account. To withdraw approval run `docker compose exec gateway python3 -B qualify.py OpenAI disable` or use `Grok`. Watch for delayed canary hits and withdraw on any hit. Recheck after a provider change. Approval is bound to the local storage key, program digest, registry and observed hosts. It survives restart in the private bus volume.
 
 Only question traffic uses this reduced host set. Status, sign-in and logout retain the registry firewall. CONNECT and TLS names cannot distinguish services sharing a permitted hostname. The check depends on human observation and cannot guarantee future provider behavior.
 
-For every program the supervisor snapshots trusted status refreshes **before** sending a question. It discards the entire question-time home, including any token refresh during that command. Reconnect if needed. No question-time files are eligible for persistence. The executor rejects token-shaped strings and 16-byte matches against regular home files before or after execution. It skips low-variety formatting runs containing no ASCII letters or digits. This may block ordinary answers and cannot detect every transformed secret. Neither this filter nor a read-only tool setting replaces isolation. CI uses simulated device sign-in, canary confirmation and hostile programs with real Linux boundaries. It makes no authenticated provider requests.
+For every program the supervisor snapshots trusted status refreshes **before** sending a question. It discards the entire question-time home, including any token refresh during that command. Reconnect if needed. No question-time files are eligible for persistence. The executor rejects token-shaped strings and 16-byte matches against regular home files before or after execution, except text that repeats the question. It skips low-variety formatting runs containing no ASCII letters or digits. This may block ordinary answers and cannot detect every transformed secret. Neither this filter nor a read-only tool setting replaces isolation. CI uses simulated device sign-in, canary confirmation and hostile programs with real Linux boundaries. It makes no authenticated provider requests.
 
 ## Maintenance
 
