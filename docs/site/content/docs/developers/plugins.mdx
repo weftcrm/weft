@@ -663,7 +663,7 @@ From `0128_record_permission`, `access` also takes a permission of Weft, written
 - A flow that takes its catalogue from the type, directly or through the sheet of another flow, needs the same permission to open. Its sheets, and the documents made from them, keep the requirement even if a later version drops the type. A public document link closes when the person who issued it loses the permission.
 - An unknown permission stops the installation with `unknown_permission`.
 
-A new version can always raise the level: from none to a permission, and from a permission to `owner`. Going from `owner` to a permission, or from one permission to another, gives new people access. The transition returns `access_review` with the plugin, each record type and the old and new level, and nothing changes. The owner approves exactly that list in Settings, or a caller passes it back as `acceptRecordAccess`. A level never goes away.
+A new version can always raise the level: from none to a permission, and from a permission to `owner`. One change lets new people read: from `owner` to `plugin.reserved`. The transition then returns `access_review` with the plugin and each record type, and nothing changes. The owner approves exactly that list in Settings, or a caller passes it back as `acceptRecordAccess`. Existing and new records then follow the new level together, and the history of the plugin records who opened which types. Every other change that lets new people read is refused, also with an approval: a level never goes away, and one permission never becomes another.
 
 ## Consent evidence
 

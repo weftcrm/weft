@@ -532,29 +532,83 @@ it("asks the owner before the owner's data opens to a permission, and only once"
   expect(await (await context(id, seller)).read("glue")).toEqual(DENIED);
   expect((await admin.query("select from weft.record_access_accepts")).rowCount).toBe(0);
 
-  // Another permission lets other people read: the owner decides again.
-  const moved = card(id, "1.2.0", { access: "contact.name" });
-  const second = { plugin: id, types: { [STOCK]: { from: RESERVED, to: "contact.name" } } };
-  expect(await install(moved)).toEqual({ answer: "access_review", review: second });
-  expect(await install(moved, second)).toEqual({ answer: "upgraded" });
+  // What is written from now on follows the same level.
+  expect(await (await context(id, owner)).create("varnish")).toMatchObject({ status: "saved" });
+  expect(await (await context(id, maker)).read("varnish")).toMatchObject({ status: "ok" });
+  expect(await (await context(id, seller)).read("varnish")).toEqual(DENIED);
+
+  // History says who opened which type of which plugin, once and only for the approved update.
+  const facts = await admin.query(
+    `select f.actor_name,f.outcome,c.body->'previous' as opened from weft.audit_facts f
+      join weft.plugins p on p.id=f.target_id join weft.audit_content c on c.fact_id=f.id
+      where p.plugin_id=$1 and f.action_id='core.plugin.access_opened'`,
+    [id],
+  );
+  expect(facts.rows).toEqual([
+    { actor_name: owner.id, outcome: "succeeded", opened: [id, "1.1.0", "bottega", STOCK] },
+  ]);
+});
+
+it("counts an approval only for its plugin and its transaction", async () => {
+  const id = "com.example.spent";
+  await install(card(id, "1.0.0", { access: "owner" }));
+  await (await context(id, owner)).create("glue");
+  const next = card(id, "1.1.0", { access: RESERVED });
+  const review = { plugin: id, types: { [STOCK]: { from: "owner", to: RESERVED } } };
   // An approval of an earlier transaction is spent.
   await admin.query(
     `insert into weft.record_access_accepts(company_id,plugin_id,xact,levels)
       values($1,$2,'3',$3)`,
-    [company, id, { [STOCK]: { from: "contact.name", to: RESERVED } }],
+    [company, id, review.types],
   );
-  const third = { plugin: id, types: { [STOCK]: { from: "contact.name", to: RESERVED } } };
-  const back = card(id, "1.3.0", { access: RESERVED });
-  expect(await install(back)).toEqual({ answer: "access_review", review: third });
+  expect(await install(next)).toEqual({ answer: "access_review", review });
   // Nor does the approval of another plugin with the same types count.
   await asProof(owner, async () => {
-    await admin.query("select weft.accept_record_access('com.example.other',$1)", [third.types]);
+    await admin.query("select weft.accept_record_access('com.example.other',$1)", [review.types]);
     await expect(
-      admin.query("update weft.plugins set manifest=$2 where plugin_id=$1", [id, back]),
+      admin.query("update weft.plugins set manifest=$2 where plugin_id=$1", [id, next]),
     ).rejects.toMatchObject({ code: "WPA01", message: "access_review" });
   });
-  await install(back, third);
+  // Nothing changed: the version, the level, the records and the history.
+  expect((await installed(id))?.version).toBe("1.0.0");
+  expect(await levels(id)).toEqual({ [STOCK]: "owner" });
+  expect(await (await context(id, maker)).read("glue")).toEqual(DENIED);
+  expect(
+    (
+      await admin.query(
+        `select from weft.audit_facts f join weft.plugins p on p.id=f.target_id
+          where p.plugin_id=$1 and f.action_id='core.plugin.access_opened'`,
+        [id],
+      )
+    ).rowCount,
+  ).toBe(0);
+  expect(await install(next, review)).toEqual({ answer: "upgraded" });
   expect((await admin.query("select from weft.record_access_accepts")).rowCount).toBe(0);
+});
+
+it("refuses every other change that lets new people read, also with an approval", async () => {
+  for (const [name, from, to] of [
+    ["one", "owner", "contact.name"],
+    ["two", RESERVED, "contact.name"],
+    ["three", "contact.name", RESERVED],
+  ] as const) {
+    const id = `com.example.other${name}`;
+    expect(await install(card(id, "1.0.0", { access: from }))).toEqual({ answer: "installed" });
+    await (await context(id, owner)).create("glue");
+    const next = card(id, "1.1.0", { access: to });
+    const review = { plugin: id, types: { [STOCK]: { from, to } } };
+    expect(await install(next, review)).toEqual({ answer: "migration_invalid" });
+    // The database refuses it too, with the approval in the same transaction.
+    await asProof(owner, async () => {
+      await admin.query("select weft.accept_record_access($1,$2)", [id, review.types]);
+      await expect(
+        admin.query("update weft.plugins set manifest=$2 where plugin_id=$1", [id, next]),
+      ).rejects.toMatchObject({ code: "23514", message: "record access cannot widen" });
+    });
+    expect(await levels(id)).toEqual({ [STOCK]: from });
+    // Up to the owner stays free.
+    expect(await install(card(id, "1.2.0", { access: "owner" }))).toEqual({ answer: "upgraded" });
+  }
 });
 
 it("never opens reserved data by restoring the previous version", async () => {

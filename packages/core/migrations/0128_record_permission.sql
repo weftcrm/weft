@@ -5,6 +5,11 @@ insert into weft_meta.resource_fields(resource,field) values('plugin','reserved'
 insert into weft_meta.ready_role_grants(role_key,resource,operation,fields,scope)
   values('owner','plugin','read','{reserved}','all');
 
+-- History names the plugin and the types the owner opened.
+insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,keep_days,
+  grant_resource,grant_operation,grant_fields,changes_team,assistant)
+values ('core.plugin.access_opened',1,'plugin','{}',365,'plugin','update','{lifecycle}',true,'excluded');
+
 -- What a type of an installation last required. It outlives the rows and the card
 -- that declared it, so a type that leaves and returns cannot come back open.
 create table weft.plugin_record_levels (
@@ -229,27 +234,34 @@ begin
 end $$;
 revoke all on function weft.record_access_spend(uuid,text,jsonb) from public;
 
--- Open, then a permission, then the owner. Going up needs nothing. Leaving a level for
--- none is refused. The owner's level to a permission, or one permission to another, lets
--- new people read and needs the owner's approval.
+-- Open, then a permission, then the owner. Going up needs nothing. One way down exists:
+-- the owner's level to plugin.reserved, with the owner's approval. Every other change
+-- that lets new people read is refused.
 create or replace function weft.keep_record_access() returns trigger language plpgsql set search_path='' as $$
 declare needed jsonb;
 begin
   if exists(select from jsonb_array_elements_text(new.manifest#>'{data,adds,companyRecordTypes}') t
-    where weft.record_level(new.manifest,t) is null
+    where (weft.record_level(new.manifest,t) is null
       and (weft.record_level(old.manifest,t) is not null or weft.stored_level(old.id,t) is not null
         or exists(select from weft.plugin_company_records d where d.company_id=old.company_id
-          and d.plugin=old.id and d.resource=t and d.owner_only))) then
+          and d.plugin=old.id and d.resource=t and d.owner_only)))
+      or (weft.record_level(new.manifest,t)<>'owner'
+        and weft.stored_level(old.id,t)<>weft.record_level(new.manifest,t)
+        and not (weft.stored_level(old.id,t)='owner'
+          and weft.record_level(new.manifest,t)='plugin.reserved'))) then
     raise exception 'record access cannot widen' using errcode='23514';
   end if;
-  select jsonb_object_agg(t,jsonb_build_object('from',weft.stored_level(old.id,t),
-      'to',weft.record_level(new.manifest,t))) into needed
+  select jsonb_object_agg(t,jsonb_build_object('from','owner','to','plugin.reserved')) into needed
     from jsonb_array_elements_text(new.manifest#>'{data,adds,companyRecordTypes}') t
-    where weft.record_level(new.manifest,t)<>'owner'
-      and weft.stored_level(old.id,t)<>weft.record_level(new.manifest,t);
+    where weft.record_level(new.manifest,t)='plugin.reserved'
+      and weft.stored_level(old.id,t)='owner';
   if needed is not null and not weft.record_access_spend(new.company_id,new.plugin_id,needed) then
     raise exception 'access_review' using errcode='WPA01',
       detail=jsonb_build_object('plugin',new.plugin_id,'types',needed)::text;
+  end if;
+  if needed is not null then
+    perform weft.plugin_fact(new.id,'access_opened',weft.require_open_session(),
+      weft.plugin_identity(new)||array(select k from jsonb_object_keys(needed) k order by k));
   end if;
   update weft.plugin_company_records d set owner_only=weft.owner_record(new.manifest,d.resource)
     where d.company_id=old.company_id and d.plugin=old.id

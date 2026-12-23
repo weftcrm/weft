@@ -83,16 +83,14 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "do nothing",
   ),
   // Changing the level.
-  keep_none: m(keep, "where weft.record_level(new.manifest,t) is null", "where false"),
+  keep_none: m(keep, "(weft.record_level(new.manifest,t) is null\n", "(false\n"),
   keep_stored: m(keep, "or weft.stored_level(old.id,t) is not null", ""),
-  keep_review: m(keep, "needed is not null and", "false and"),
-  keep_changed: m(
-    keep,
-    "and weft.stored_level(old.id,t)<>weft.record_level(new.manifest,t)",
-    "and weft.stored_level(old.id,t)='owner'",
-  ),
-  keep_same: m(keep, "and weft.stored_level(old.id,t)<>weft.record_level(new.manifest,t)", ""),
-  keep_tighten: m(keep, "weft.record_level(new.manifest,t)<>'owner'\n      and", ""),
+  keep_review: m(keep, "if needed is not null and not", "if false and not"),
+  keep_from: m(keep, "not (weft.stored_level(old.id,t)='owner'\n          and", "not (true and"),
+  keep_target: m(keep, "\n          and weft.record_level(new.manifest,t)='plugin.reserved')", ")"),
+  keep_same: m(keep, "\n      and weft.stored_level(old.id,t)='owner';", ";"),
+  keep_audit: m(keep, "if needed is not null then", "if false then"),
+  keep_audit_types: m(keep, "||array(select k from jsonb_object_keys(needed) k order by k)", ""),
   keep_rows: m(
     keep,
     "set owner_only=weft.owner_record(new.manifest,d.resource)",

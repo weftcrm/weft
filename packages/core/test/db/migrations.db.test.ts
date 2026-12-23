@@ -317,6 +317,14 @@ describe("migration runner", () => {
       { resource: "lab.price", owner_only: false, count: 2 },
       { resource: "lab.recipe", owner_only: true, count: 2 },
     ]);
+    // A later card opens the old records only with the owner's approval.
+    const opened = card("com.example.lab");
+    opened.data.companySchemas["lab.recipe"].access = "plugin.reserved";
+    await expect(
+      admin.query("update weft.plugins set manifest=$1 where plugin_id='com.example.lab'", [
+        opened,
+      ]),
+    ).rejects.toMatchObject({ code: "WPA01", message: "access_review" });
     // The forced row policy of the companies is back after the backfill.
     expect(
       (

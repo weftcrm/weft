@@ -66,6 +66,7 @@ const LABELS = {
   "core.plugin.read_disabled": "settings.plugins.read.disabled",
   "core.plugin.automation_changed": "automation.history",
   "core.plugin.data.created": "automation.record",
+  "core.plugin.access_opened": "history.plugin.accessOpened",
   "core.plugin.bound": "history.plugin.bound",
   "core.plugin.suspended": "history.plugin.suspended",
   "core.plugin.enabled": "history.plugin.enabled",

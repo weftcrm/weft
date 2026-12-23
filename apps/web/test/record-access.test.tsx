@@ -26,20 +26,6 @@ describe("approval of new readers", () => {
     },
   );
 
-  it("names both permissions of a change between permissions", () => {
-    const html = renderToStaticMarkup(
-      <RecordAccessApproval
-        t={translator("en")}
-        review={{
-          ...review,
-          types: { "lab.recipe": { from: "plugin.reserved", to: "future.unknown" } },
-        }}
-      />,
-    );
-    expect(html).toContain(translator("en")("settings.team.term.reserved"));
-    expect(html).toContain("future.unknown");
-  });
-
   it("reads back only a complete review", () => {
     expect(readAccessReview(JSON.stringify(review))).toEqual(review);
     for (const value of [
@@ -53,6 +39,10 @@ describe("approval of new readers", () => {
       JSON.stringify({ ...review, plugin: 1 }),
       JSON.stringify({ ...review, types: { "lab.recipe": { from: "owner" } } }),
       JSON.stringify({ ...review, types: { "lab.recipe": { from: "owner", to: "everybody" } } }),
+      JSON.stringify({
+        ...review,
+        types: { "lab.recipe": { from: "contact.name", to: "plugin.reserved" } },
+      }),
       JSON.stringify({ ...review, plugin: "x".repeat(20_000) }),
     ])
       expect(readAccessReview(value)).toBeUndefined();

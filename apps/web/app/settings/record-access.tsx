@@ -2,7 +2,7 @@
 import type { RecordAccessReview } from "@weft/core";
 import { CATALOGS, type MessageKey, type Translate } from "../../i18n/translate";
 
-const LEVEL = /^(?:owner|[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62})$/;
+const LEVEL = /^[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62}$/;
 const MAX_REVIEW = 16_384;
 
 /** Reads a review back from a form or an address. The database still compares it exactly. */
@@ -14,7 +14,7 @@ export function readAccessReview(value: unknown): RecordAccessReview | undefined
     if (
       typeof plugin !== "string" ||
       changes.length === 0 ||
-      !changes.every((change) => LEVEL.test(change.from) && LEVEL.test(change.to))
+      !changes.every((change) => change.from === "owner" && LEVEL.test(change.to))
     )
       return undefined;
     return { plugin, types };
@@ -31,26 +31,19 @@ function permission(t: Translate, level: string): string {
     : level;
 }
 
-/** What the owner approves: the plugin, each record type, who reads it now and who will. */
+/** What the owner approves: the plugin, each record type and who will read it besides the owner. */
 export function RecordAccessApproval({ t, review }: { t: Translate; review: RecordAccessReview }) {
   return (
     <div data-record-access={review.plugin}>
       <p role="status">{t("settings.plugins.access.heading", { plugin: review.plugin })}</p>
       <ul>
-        {Object.entries(review.types).map(([type, { from, to }]) => (
+        {Object.entries(review.types).map(([type, { to }]) => (
           <li key={type}>
-            {from === "owner"
-              ? t("settings.plugins.access.fromOwner", {
-                  type,
-                  plugin: review.plugin,
-                  to: permission(t, to),
-                })
-              : t("settings.plugins.access.fromPermission", {
-                  type,
-                  plugin: review.plugin,
-                  from: permission(t, from),
-                  to: permission(t, to),
-                })}
+            {t("settings.plugins.access.fromOwner", {
+              type,
+              plugin: review.plugin,
+              to: permission(t, to),
+            })}
           </li>
         ))}
       </ul>
