@@ -387,18 +387,29 @@ it("serializes AI reservations and accepts just one settlement even after shutdo
       }
       current = true;
       // The executor's explicit "unanswered" reaches the caller as such.
+      let why: string | undefined;
       const silent = personalQuestion(scope, "Claude", {
         official: {
           ...executor,
           async run(req, signal) {
             if (req.operation !== "ask") return installation.official.run(req, signal);
             sent++;
-            return { state: "unanswered" };
+            return { state: "unanswered", reason: why };
           },
         },
       });
-      await expect(silent(ask)).rejects.toThrow("ai_unanswered");
-      sent--;
+      // Only a reason of the closed list passes. Any other text is dropped.
+      for (const [reason, cause] of [
+        [undefined, undefined],
+        ["usage", "usage"],
+        ["server", "server"],
+        ["text of a program", undefined],
+        ["constructor", undefined],
+      ]) {
+        why = reason;
+        await expect(silent(ask)).rejects.toMatchObject({ message: "ai_unanswered", cause });
+        sent--;
+      }
       // The ordinary path must not silently project away a health classification.
       for (const marked of [
         { ...ask, health: true },
