@@ -91,4 +91,9 @@ export {
   type ManifestJob,
   type ManifestView,
   type PluginManifest,
+  type PurposeErasure,
+  type PurposeErasurePart,
+  type PurposeErasureRecord,
+  pluginRecordTypes,
+  purposeErasureComplete,
 } from "./validate.ts";

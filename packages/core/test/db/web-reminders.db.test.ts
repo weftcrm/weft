@@ -648,68 +648,80 @@ describe("WhatsApp Web appointment reminders (S88b)", { timeout: 90000 }, () => 
     sent = [];
     await forget();
     await line("sales", milano, 1);
-    const sara = await contact("Sara Limit", "+1 202 555 0180");
-    const teo = await contact("Teo Limit", "+1 202 555 0181");
-    const first = await meeting(sara, "2054-06-01T10:00");
-    const second = await meeting(teo, "2054-06-01T10:00");
-    await run("2054-05-31T08:00:00Z");
-    expect(sent).toHaveLength(1);
-    const waiting = sent[0]!.chatId === "12025550180@c.us" ? second : first;
-    expect(await enrollment(waiting)).toMatchObject({
-      state: "active",
-      web_reason: "limit",
-      delivery_status: "queued",
-    });
-    expect(await status(waiting)).toMatchObject({ state: "planned", reason: "limit" });
-    await run("2054-05-31T08:00:30Z");
-    expect(sent).toHaveLength(1);
-    // The daily cap of the line moves the retry to the next day.
-    await line("sales", milano, 5, 1);
-    const now = () =>
-      sql(
-        "update weft.conversation_sequence_enrollments set next_due_at=now() where activity_id=$1",
-        [waiting],
+    // The steps below run on the real clock: the window must hold at any hour.
+    await saveWebReminderSite(scope(), site({ from: "00:00", until: "23:59" }));
+    try {
+      const sara = await contact("Sara Limit", "+1 202 555 0180");
+      const teo = await contact("Teo Limit", "+1 202 555 0181");
+      const first = await meeting(sara, "2054-06-01T10:00");
+      const second = await meeting(teo, "2054-06-01T10:00");
+      await run("2054-05-31T08:00:00Z");
+      expect(sent).toHaveLength(1);
+      const waiting = sent[0]!.chatId === "12025550180@c.us" ? second : first;
+      expect(await enrollment(waiting)).toMatchObject({
+        state: "active",
+        web_reason: "limit",
+        delivery_status: "queued",
+      });
+      expect(await status(waiting)).toMatchObject({ state: "planned", reason: "limit" });
+      await run("2054-05-31T08:00:30Z");
+      expect(sent).toHaveLength(1);
+      // The daily cap of the line moves the retry to the next day.
+      await line("sales", milano, 5, 1);
+      const now = () =>
+        sql(
+          "update weft.conversation_sequence_enrollments set next_due_at=now() where activity_id=$1",
+          [waiting],
+        );
+      await now();
+      await run(new Date(Date.now() + 1000));
+      expect(sent).toHaveLength(1);
+      const tomorrow = new Date();
+      tomorrow.setUTCHours(24, 0, 0, 0);
+      expect((await due(waiting)).getTime()).toBeGreaterThanOrEqual(tomorrow.getTime());
+      await line("sales", milano);
+      // The gateway refused before accepting: certainly not sent, try again.
+      mode = "limited";
+      await now();
+      await run(new Date(Date.now() + 1000));
+      expect(await enrollment(waiting)).toMatchObject({
+        state: "active",
+        delivery_status: "queued",
+      });
+      // A refused attempt counts toward neither limit of the line.
+      const refused = (await enrollment(waiting)).web_message;
+      expect(
+        (
+          await admin.query("select web_attempt from weft.conversation_messages where id=$1", [
+            refused,
+          ])
+        ).rows[0].web_attempt,
+      ).toBeNull();
+      // A lost answer is uncertain: never sent again, shown as uncertain.
+      mode = "lost";
+      await now();
+      await run(new Date(Date.now() + 1000));
+      mode = "ok";
+      expect(sent).toHaveLength(2);
+      expect(await status(waiting)).toMatchObject({ state: "uncertain" });
+      await now().catch(() => undefined);
+      await run("2054-05-31T08:30:00Z");
+      expect(sent).toHaveLength(2);
+      expect(await enrollment(waiting)).toMatchObject({ state: "paused", web_reason: "uncertain" });
+      // A retry never goes past the appointment.
+      const late = await meeting(sara, "2054-06-02T10:00", "call");
+      await sql(
+        "update weft.conversation_sequence_enrollments set state='paused',anchor_at=now()+interval '30 seconds' where activity_id=$1",
+        [late],
       );
-    await now();
-    await run(new Date(Date.now() + 1000));
-    expect(sent).toHaveLength(1);
-    const tomorrow = new Date();
-    tomorrow.setUTCHours(24, 0, 0, 0);
-    expect((await due(waiting)).getTime()).toBeGreaterThanOrEqual(tomorrow.getTime());
-    await line("sales", milano);
-    // The gateway refused before accepting: certainly not sent, try again.
-    mode = "limited";
-    await now();
-    await run(new Date(Date.now() + 1000));
-    expect(await enrollment(waiting)).toMatchObject({ state: "active", delivery_status: "queued" });
-    // A refused attempt counts toward neither limit of the line.
-    const refused = (await enrollment(waiting)).web_message;
-    expect(
-      (
-        await admin.query("select web_attempt from weft.conversation_messages where id=$1", [
-          refused,
-        ])
-      ).rows[0].web_attempt,
-    ).toBeNull();
-    // A lost answer is uncertain: never sent again, shown as uncertain.
-    mode = "lost";
-    await now();
-    await run(new Date(Date.now() + 1000));
-    mode = "ok";
-    expect(sent).toHaveLength(2);
-    expect(await status(waiting)).toMatchObject({ state: "uncertain" });
-    await now().catch(() => undefined);
-    await run("2054-05-31T08:30:00Z");
-    expect(sent).toHaveLength(2);
-    expect(await enrollment(waiting)).toMatchObject({ state: "paused", web_reason: "uncertain" });
-    // A retry never goes past the appointment.
-    const late = await meeting(sara, "2054-06-02T10:00", "call");
-    await sql(
-      "update weft.conversation_sequence_enrollments set state='paused',anchor_at=now()+interval '30 seconds' where activity_id=$1",
-      [late],
-    );
-    await sql("select weft.web_reminder_retry($1,false)", [(await enrollment(late)).id]);
-    expect(await enrollment(late)).toMatchObject({ state: "stopped_channel", web_reason: "limit" });
+      await sql("select weft.web_reminder_retry($1,false)", [(await enrollment(late)).id]);
+      expect(await enrollment(late)).toMatchObject({
+        state: "stopped_channel",
+        web_reason: "limit",
+      });
+    } finally {
+      await saveWebReminderSite(scope(), site());
+    }
   });
 
   it("survives a crash between claim and result and two workers at once", async () => {
@@ -1556,11 +1568,11 @@ describe("WhatsApp Web reminders: review cases", { timeout: 90000 }, () => {
         "m.web_enrollment is not null",
       ],
       ["web_covers(uuid[])", "weft.web_reminder_owner(t)=any(subjects)"],
-      ["erase_subject(uuid)", "set web_contact=null,web_conflict=true"],
+      ["erase_subject_before_purpose(uuid)", "set web_contact=null,web_conflict=true"],
       ["web_send(text,uuid,jsonb)", "and web_enrollment is null for update"],
       ["person_request(uuid,text)", "'reminder',e.web_reason"],
-      ["erase_subject(uuid)", "web_appointment=null,web_enrollment=null,"],
-      ["erase_subject(uuid)", "weft.web_reminder_managed(sequence_id) is not null"],
+      ["erase_subject_before_purpose(uuid)", "web_appointment=null,web_enrollment=null,"],
+      ["erase_subject_before_purpose(uuid)", "weft.web_reminder_managed(sequence_id) is not null"],
     ];
     for (const [signature, text] of amended)
       expect(
@@ -1737,6 +1749,70 @@ describe("WhatsApp Web reminders: second review", { timeout: 120000 }, () => {
       (await admin.query("select * from weft.conversation_threads where id=$1", [mixed.t.id]))
         .rows[0],
     ).toMatchObject({ state: "open", web_contact: null, web_conflict: true });
+  });
+
+  it("lets a purpose erasure stop and reach the shared conversation of a reminder", async () => {
+    const pia = await contact("Pia Purpose", "+1 202 555 0780");
+    await assign(pia, piero.id);
+    const visit = await meeting(pia, "2056-01-12T10:00");
+    await run("2056-01-11T09:00:00Z");
+    expect(to("12025550780")).toHaveLength(1);
+    const { m, t } = await reminder(visit);
+    expect(t).toMatchObject({ contact_id: null, web_contact: pia });
+    expect(await inbound("sales", "12025550780", "Ci sarò")).toBe(204);
+    const arrival = (
+      await admin.query(
+        "select id from weft.conversation_messages where thread_id=$1 and direction='inbound'",
+        [t.id],
+      )
+    ).rows[0].id as string;
+    // An arrival still waiting on the line, from the same person.
+    const fingerprint = randomUUID();
+    await admin.query(
+      `insert into weft.wa_events(company_id,fingerprint,account,phone_id,external_id,payload)
+       select l.company_id,$2,l.account,l.phone_id,$2,case when t.wa_peer like 'u:%'
+         then jsonb_build_object('user',substr(t.wa_peer,3),'body','Ancora')
+         else jsonb_build_object('phone',substr(t.wa_peer,3),'body','Ancora') end
+       from weft.wa_lines l join weft.conversation_threads t on t.company_id=l.company_id and t.channel_id=l.channel_id
+       where t.id=$1`,
+      [t.id, fingerprint],
+    );
+    const erasure = (
+      await admin.query(
+        `insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status)
+         values($1,$2,$3,'care','marketing','owner','running') returning id`,
+        [COMPANY, pia, randomUUID()],
+      )
+    ).rows[0].id as string;
+    try {
+      await expect(
+        sql(
+          "insert into weft.conversation_messages(company_id,channel_id,thread_id,direction,body,origin) values($1,$2,$3,'inbound','Altro','whatsapp')",
+          [COMPANY, t.channel_id, t.id],
+        ),
+      ).rejects.toMatchObject({ code: "42501", message: "purpose erasure in progress" });
+      await sql("select weft.purpose_collect($1)", [erasure]);
+      const items = (
+        await admin.query(
+          `select i.kind,coalesce(m.id,ev.fingerprint::text::uuid) as ref from weft.purpose_erasure_items i
+           left join weft.conversation_messages m on i.kind='message' and m.id=i.record_id
+           left join weft.wa_events ev on i.kind='event' and ev.id=i.record_id
+           where i.erasure_id=$1`,
+          [erasure],
+        )
+      ).rows;
+      expect(items).toEqual(
+        expect.arrayContaining([
+          { kind: "message", ref: m.id },
+          { kind: "message", ref: arrival },
+          { kind: "event", ref: fingerprint },
+        ]),
+      );
+    } finally {
+      await admin.query("delete from weft.purpose_erasure_items where erasure_id=$1", [erasure]);
+      await admin.query("delete from weft.purpose_erasures where id=$1", [erasure]);
+      await admin.query("delete from weft.wa_events where fingerprint=$1", [fingerprint]);
+    }
   });
 
   it("keeps a STOP after a change of number, a merge, its undo and a change of the person in charge", async () => {

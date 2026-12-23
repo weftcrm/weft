@@ -31,6 +31,7 @@ const PRIVATE_ANSWERS = new Set([
   "private_company_mismatch",
   "private_identity_mismatch",
   "consent_required",
+  "erasure_review",
 ]);
 
 function shortFingerprint(hex: string): string {
@@ -114,6 +115,7 @@ export function PrivatePluginForm({ locale }: { locale: Locale }) {
       body.set("privatePackage", selectedFile);
       body.set("consentDigest", preview.consentDigest);
       body.set("consent", "yes");
+      if (form.get("erasure") === "yes") body.set("erasure", "yes");
       const response = await fetch("/settings/plugins/private", {
         method: "POST",
         body,
@@ -196,6 +198,15 @@ export function PrivatePluginForm({ locale }: { locale: Locale }) {
           </p>
           <p>{preview.permissions || t("settings.plugins.private.noPermissions")}</p>
           <form className="form" onSubmit={handleInstall}>
+            {preview.erasureWeaker ? (
+              <>
+                <p role="status">{t("settings.plugins.private.erasureWeaker")}</p>
+                <label>
+                  <input type="checkbox" name="erasure" value="yes" required />{" "}
+                  {t("settings.plugins.private.erasureAccept")}
+                </label>
+              </>
+            ) : null}
             <label>
               <input type="checkbox" name="consent" value="yes" required />{" "}
               {t("settings.plugins.private.consent")}

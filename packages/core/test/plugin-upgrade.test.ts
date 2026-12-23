@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { checkManifestJson } from "@weft/plugin-manifest";
+import { checkManifestJson, type PurposeErasureRecord } from "@weft/plugin-manifest";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { expect, it } from "vitest";
-import { additiveUpgrade, supportsEngine, validSteps } from "../src/plugin-integrity/upgrade.ts";
+import {
+  additiveUpgrade,
+  erasureUpgrade,
+  supportsEngine,
+  validSteps,
+} from "../src/plugin-integrity/upgrade.ts";
 
 it("matches partial, caret and bounded plugin engine versions", () => {
   for (const range of [
@@ -74,6 +79,66 @@ it("only accepts additions declared by the card and preserves stable bindings", 
     '[{"op":"addField","resource":"saluti.greeting","field":"other"}]',
   ])
     expect(validSteps(card, Buffer.from(text))).toBe(false);
+  const declared = (records: PurposeErasureRecord[]) => ({
+    ...card,
+    data: { ...card.data, purposeErasure: { version: 1 as const, records } },
+  });
+  const parts = declared([
+    {
+      resource: "saluti.greeting",
+      purpose: "archive",
+      erase: "parts",
+      parts: [{ path: "readings[].value", owner: "readings[].person" }],
+    },
+  ]);
+  // The declaration may change freely in an additive update; the owner reviews a weaker one.
+  expect(additiveUpgrade(card, parts)).toBe(true);
+  expect(erasureUpgrade(card, parts)).toBe("stricter");
+  expect(erasureUpgrade(parts, parts)).toBe("same");
+  expect(
+    erasureUpgrade(
+      parts,
+      declared([{ resource: "saluti.greeting", purpose: "archive", erase: "record" }]),
+    ),
+  ).toBe("stricter");
+  expect(
+    erasureUpgrade(
+      parts,
+      declared([
+        {
+          resource: "saluti.greeting",
+          purpose: "archive",
+          erase: "parts",
+          parts: [
+            { path: "readings[].value", owner: "readings[].person" },
+            { path: "scan", file: true },
+          ],
+        },
+      ]),
+    ),
+  ).toBe("stricter");
+  for (const weaker of [
+    card,
+    declared([]),
+    declared([{ resource: "saluti.greeting", purpose: "archive", erase: "none" }]),
+    declared([
+      {
+        resource: "saluti.greeting",
+        purpose: "archive",
+        erase: "parts",
+        parts: [{ path: "readings[].value", owner: "readings[].other" }],
+      },
+    ]),
+    declared([
+      {
+        resource: "saluti.greeting",
+        purpose: "archive",
+        erase: "parts",
+        parts: [{ path: "notes" }],
+      },
+    ]),
+  ])
+    expect(erasureUpgrade(parts, weaker)).toBe("weaker");
   expect(additiveUpgrade(card, { ...card, data: { ...card.data, grants: [] } })).toBe(false);
   expect(additiveUpgrade(card, { ...card, actions: [] })).toBe(false);
   expect(

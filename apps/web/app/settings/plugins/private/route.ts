@@ -146,7 +146,9 @@ export async function POST(request: NextRequest): Promise<Response> {
       if (typeof consentDigest !== "string" || consent !== "yes") {
         return json({ ok: false, answer: "consent_required" });
       }
-      const result = await installPrivatePlugin(business, companyId, person, text, consentDigest);
+      const result = await installPrivatePlugin(business, companyId, person, text, consentDigest, {
+        acceptWeakerErasure: form.get("erasure") === "yes",
+      });
       if (result.answer === "manifest") {
         const first = result.refusal.issues[0];
         return json({

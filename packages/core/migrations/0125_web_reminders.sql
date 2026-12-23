@@ -928,21 +928,26 @@ $s$),
       where n.company_id=tenant and n.contact_id=any(visible) and 'phone'=any(fields) and not exists(select from weft.contact_channels a
       where a.company_id=tenant and a.contact_id=n.contact_id and a.kind='phone' and regexp_replace(a.value,'[^0-9]','','g')=n.phone)),$s$),
  -- Erasure leaves neither the appointment time nor the reason of a reminder.
- ('erase_subject(uuid)',$s$  update weft.deals set title='—' where company_id=tenant and contact_id=p_subject;$s$,
+ ('erase_subject_before_purpose(uuid)',$s$  update weft.deals set title='—' where company_id=tenant and contact_id=p_subject;$s$,
  $s$  update weft.conversation_sequence_enrollments set web_reason=null,web_message=null,web_at=null,anchor_at=null,next_due_at=null,
     stop_reason=case when state in ('active','paused') then 'contact_not_visible' else stop_reason end,
     state=case when state in ('active','paused') then 'stopped_access' else state end
     where company_id=tenant and contact_id=p_subject and weft.web_reminder_managed(sequence_id) is not null;
   delete from weft.web_reminder_numbers where company_id=tenant and contact_id=p_subject;
   update weft.deals set title='—' where company_id=tenant and contact_id=p_subject;$s$),
- ('erase_subject(uuid)','web_appointment=null,','web_appointment=null,web_enrollment=null,'),
+ ('erase_subject_before_purpose(uuid)','web_appointment=null,','web_appointment=null,web_enrollment=null,'),
  -- A shared conversation that also holds another person's messages keeps
  -- them, loses its link to the erased person and goes to review.
- ('erase_subject(uuid)',$s$external_thread_id=null,state='closed',awaiting_reply=false where company_id=tenant and (contact_id=erase_subject.p_subject or id=any(covers));$s$,
- $s$external_thread_id=null,state='closed',awaiting_reply=false,web_contact=null where company_id=tenant and (contact_id=erase_subject.p_subject
+ ('erase_subject_before_purpose(uuid)',$s$external_thread_id=null,state='closed',awaiting_reply=false where company_id=tenant and (contact_id=erase_subject_before_purpose.p_subject or id=any(covers));$s$,
+ $s$external_thread_id=null,state='closed',awaiting_reply=false,web_contact=null where company_id=tenant and (contact_id=erase_subject_before_purpose.p_subject
  or (id=any(covers) and not (web_contact is not null and exists(select from weft.conversation_messages m where m.company_id=tenant
- and m.thread_id=conversation_threads.id and weft.rights_shared(erase_subject.p_subject,'conversation_message',m.id)))));
-  update weft.conversation_threads set web_contact=null,web_conflict=true where company_id=tenant and id=any(covers) and web_contact is not null;$s$)
+ and m.thread_id=conversation_threads.id and weft.rights_shared(erase_subject_before_purpose.p_subject,'conversation_message',m.id)))));
+  update weft.conversation_threads set web_contact=null,web_conflict=true where company_id=tenant and id=any(covers) and web_contact is not null;$s$),
+ -- A purpose erasure of the person stops new messages in the shared
+ -- conversations of their reminders, and takes the arrivals still waiting there.
+ ('purpose_conversation_stop()','select t.contact_id, q.purpose into person, queue_purpose',
+ 'select coalesce(t.contact_id,t.web_contact), q.purpose into person, queue_purpose'),
+ ('purpose_collect(uuid)','and t.contact_id=any(tree)','and (t.contact_id=any(tree) or (t.contact_id is null and t.web_contact=any(tree)))')
  ) changes(signature,needle,replacement) loop
  src:=pg_get_functiondef(('weft.'||r.signature)::regprocedure);
  if strpos(src,r.needle)=0 then raise exception 'Missing boundary in %',r.signature; end if;

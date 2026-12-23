@@ -52,7 +52,7 @@ import {
 } from "./index-build-worker.ts";
 import { sweepMail } from "./mail/sweep.ts";
 import { sweepNotifications } from "./notifications.ts";
-import { sweepPlugins } from "./plugins.ts";
+import { sweepPlugins, sweepPurposeErasures } from "./plugins.ts";
 
 const LIMIT = 100;
 const OWNER = /^[A-Za-z0-9_.:-]{1,80}$/;
@@ -365,6 +365,14 @@ export async function runOnce(
   await cleanupPersonalAccounts(pool, companyId);
   await sweepNotifications(pool, companyId);
   await sweepPlugins(pool, companyId);
+  // A failing erasure batch never stops the worker; its items stay pending for
+  // the next pass, and a failing item already ends in review on its own.
+  try {
+    await sweepPurposeErasures(pool, companyId);
+  } catch (error) {
+    if (transientWorkerError(error)) throw error;
+    console.error("weft worker: purpose erasure could not finish");
+  }
   if (!options.stopAfterClaim) {
     try {
       await runAutomation(pool, companyId);

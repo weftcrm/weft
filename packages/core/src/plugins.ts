@@ -50,6 +50,7 @@ const UI_SLOTS: readonly string[] = VIEW_SLOTS;
 export const PLUGIN_ANSWERS = [
   "upgraded",
   "migration_invalid",
+  "erasure_review",
   "engine_mismatch",
   "installed",
   "enabled",
@@ -148,6 +149,8 @@ async function transition(work: () => Promise<{ rows: { answer: PluginAnswer }[]
     return { answer };
   } catch (error) {
     if (code(error) === "42501") return { answer: "denied" as const };
+    // The database refuses a card that erases less without the owner's acceptance.
+    if (code(error) === "WPE01") return { answer: "erasure_review" as const };
     if (code(error) === "WEFT_CONTENT") {
       const message = error instanceof Error ? error.message : "";
       return {
@@ -167,6 +170,7 @@ export async function installPlugin(
   companyId: string,
   actor: PersonActor,
   json: string,
+  options: { readonly acceptWeakerErasure?: boolean } = {},
 ): Promise<PluginInstallResult> {
   const checked = checkManifestJson(json);
   if (!checked.ok) return { answer: "manifest", refusal: checked };
@@ -174,6 +178,8 @@ export async function installPlugin(
   const official = officialPlugin(id, publisher);
   return transition(() =>
     asViewer(business, companyId, actor, async (client) => {
+      const refused = await acceptWeakerErasure(client, id, options);
+      if (refused) return refused;
       const candidate = official && (await integrityCandidate(client, id));
       if (official && candidate?.allowed) {
         if (await officialTaxPackShipsCode(official.folder)) return answer("content_refused");
@@ -294,6 +300,8 @@ export interface PrivatePluginOptions {
   readonly store?: string;
   readonly checkoutRoot?: string;
   readonly now?: Date;
+  /** The owner reviewed an update that erases less for a purpose. */
+  readonly acceptWeakerErasure?: boolean;
 }
 
 /**
@@ -339,6 +347,8 @@ export async function installPrivatePlugin(
         current.version !== verified.manifest.version;
       if (current && !additiveUpgrade(current.verified_manifest, verified.manifest))
         return answer("migration_invalid");
+      const refused = await acceptWeakerErasure(client, verified.manifest.id, options);
+      if (refused) return refused;
       let enable = true;
       if (verified.codeBytes !== undefined && verified.codeDigest !== null) {
         if (!store) return answer(integrityUnavailable("private_artefact_store").answer);
@@ -399,6 +409,22 @@ export async function installPrivatePlugin(
   );
 }
 
+// A card that erases less for a purpose is refused by the database, on every
+// path that replaces a manifest, unless the owner accepted it in the same
+// transaction. The acceptance is recorded only for the owner.
+async function acceptWeakerErasure(
+  client: pg.PoolClient,
+  pluginId: string,
+  options: { readonly acceptWeakerErasure?: boolean },
+) {
+  if (options.acceptWeakerErasure !== true) return null;
+  const accepted = await client.query<{ accepted: boolean }>(
+    "select weft.accept_weaker_erasure($1) as accepted",
+    [pluginId],
+  );
+  return accepted.rows[0]?.accepted === true ? null : answer("denied");
+}
+
 export async function restorePlugin(
   business: pg.Pool,
   companyId: string,
@@ -449,6 +475,8 @@ export async function restorePlugin(
         ).ok
       )
         return answer("private_approval_invalid");
+      const refused = await acceptWeakerErasure(client, id, options);
+      if (refused) return refused;
       if (row.code_digest !== null) {
         const root = options.checkoutRoot ?? repositoryRoot();
         const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
@@ -950,6 +978,20 @@ export async function sweepPlugins(jobs: pg.Pool, companyId: string): Promise<nu
     if (!available.rows[0]?.permitted) return 0;
     const removed = await client.query<{ count: number }>("select weft.sweep_plugins() as count");
     return removed.rows[0]?.count ?? 0;
+  });
+}
+
+/** Work through queued purpose erasures in a small batch. A no-op until migration 0124 grants it. */
+export async function sweepPurposeErasures(jobs: pg.Pool, companyId: string): Promise<number> {
+  return withCompany(jobs, companyId, async (client) => {
+    const available = await client.query<{ permitted: boolean | null }>(
+      "select pg_catalog.has_function_privilege(pg_catalog.to_regprocedure('weft.sweep_purpose_erasures()'), 'EXECUTE') as permitted",
+    );
+    if (!available.rows[0]?.permitted) return 0;
+    const processed = await client.query<{ count: number }>(
+      "select weft.sweep_purpose_erasures() as count",
+    );
+    return processed.rows[0]?.count ?? 0;
   });
 }
 
