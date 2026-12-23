@@ -1,0 +1,74 @@
+---
+title: Run and recover a dedicated server
+description: One Linux machine, encrypted backups and an offline check of withdrawals and erasures before reopening.
+---
+
+# Run and recover a dedicated server
+
+Use one dedicated Linux machine and one company. Plan downtime for backups, updates and restore drills. The scripts use the [Compose services](/docs/self-hosting/docker-compose), without the example company. Use only the production commands below. The test installer and direct Compose commands can bypass the recovery procedure.
+
+**Know the recovery limit first.** A copy cannot know which rights changed after its backup. Before switching machines, stop the original with `seal`. If it fails while running, recover its current PostgreSQL disk first and seal that source. Losing that disk while the rights head is unsealed means the archive alone cannot be opened safely. Periodic copies reduce the gap but cannot prove there were no later withdrawals.
+
+## Prepare
+
+Ask the machine administrator for rootful Docker Engine with Compose and Buildx, local Docker volumes, Git, Bash, curl, util-linux, Python 3 and the distribution's `python3-cryptography`. Use a clean, trusted, root-owned release checkout. Use encrypted disks, including scratch and swap. Allow enough space for the images, database, files and three more copies of the archive during checks.
+
+Choose three private directories outside the checkout. Root must own them, mode 0700, with no symlinks or writable parent directories. Use separate filesystems and independent failure domains.
+
+- `WEFT_HOME` holds settings and the recovery key. Keep a second copy of **weft.env and backup.key** in an independent secret store. Losing either can make recovery impossible.
+- `WEFT_BACKUPS` is separate storage away from Docker for encrypted archives and the encrypted rights journal in `rights`.
+- `WEFT_HEADS` is a trusted, durable location for the latest rights checkpoint. Keep it independent of backup administrators and snapshots. Never replace it with an older copy. It needs reliable file locks, atomic rename and durable writes. Only one machine may own the live deployment.
+
+Only the edge needs incoming TCP ports 80 and 443. Arrange a DNS name and certificates before public use. Docker can bypass host firewall rules. Review the exposure with the administrator. The database has no published port.
+
+## Install
+
+In a root shell at the release root, set the three paths to your prepared directories. Replace the reserved examples. Use the same path variables for every command.
+
+```sh
+read -r -p 'Settings directory: ' WEFT_HOME
+read -r -p 'Backup directory: ' WEFT_BACKUPS
+read -r -p 'Checkpoint directory: ' WEFT_HEADS
+export WEFT_HOME WEFT_BACKUPS WEFT_HEADS
+export WEFT_SITE_ADDRESS=weft.example.org WEFT_EDGE_TLS=admin@example.org
+export WEFT_COMPANY_NAME='Example company'
+server=deploy/production/server.py
+"$server" init
+release=$(git rev-parse HEAD)
+git archive HEAD | docker build -f deploy/test-server/Dockerfile \
+  --build-arg WEFT_VERSION="$release" -t "weft-app:$release" -
+"$server" install
+"$server" backup
+"$server" open --allow-delivery
+```
+
+Save the generated settings and key securely immediately after `init`. Never show the settings, render Compose configuration to logs or turn on shell tracing. The default pinned database is PostgreSQL 19. For 18 select a reviewed, digest-pinned official 18 image in `WEFT_POSTGRES_IMAGE` before installation. Keep that major version for recovery. Never change it on an existing volume.
+
+Use the [first owner procedure](/docs/self-hosting/docker-compose) on a private terminal. Set the Compose project to `weft` and use the generated base file and settings. The existing one-time setup code must reach only the owner. Check HTTPS at `/stato`, then sign in and check a file. Mail is off initially. For plugins, follow the target measurement and launcher instructions in `deploy/test-server/README.md`. Only set `WEFT_PLUGIN_BROKER_UID` after measuring that machine and installing its launcher. Leave the separate Personal AI executor disconnected during recovery.
+
+## Keep it running
+
+Set up root's scheduler before taking live traffic. Supply the same three path variables, use the absolute path to the reviewed script, and alert an operator on a nonzero exit. Never schedule `open`.
+
+| When | Command | What to expect |
+| --- | --- | --- |
+| Every five minutes | `"$server" sync` | Measure disk and copy rights. A missed measurement can stop growth after 15 minutes. |
+| Daily maintenance window | `"$server" backup` | Stop consumers, lock their logins, copy PostgreSQL and referenced bytes, authenticate the encrypted archive, then resume only a previously live source. |
+| Hourly and after maintenance | `"$server" status` | Release, migration, last verified backup, last successful offline restore, free space and waiting jobs. Investigate warnings or growing queues. |
+
+Save the printed backup number including `.weft`. Keep 14 archives by default (`WEFT_KEEP`, minimum 2). The journal has its own lifecycle. A missing, changed or overdue latest backup raises a warning after integrity checks. The default age limit is 30 hours (`WEFT_MAX_AGE_HOURS`). Add space before free space falls below 10%. The existing disk budget starts at 5 GB with a 4 GB alert. Only the owner can raise the cap. It limits growth between measurements imperfectly. Allow room for logs and PostgreSQL writes. Use the memory settings in `deploy/production/compose.yaml` to adjust individual limits in `weft.env`.
+
+If a command fails, check the named setting or phase privately. A failed backup can leave services stopped. Repair the fault, run `seal` on the source, then check status before a deliberate opening. Never delete the rights head or initialize a replacement to clear a warning.
+
+## Update or go back
+
+Keep the previous checkout, image and settings. Build the new release with the same build commands, from its clean checkout. Run `"$server" update` there. It takes the backup before applying checked migrations and leaves services closed. Keep its backup number. Check `status`, then use `open --allow-delivery` and verify HTTPS. If a service check fails, the command attempts to stop consumers again. Confirm they stopped.
+
+Migrations commit separately. Running old code against a newer schema can fail or damage data. After a partial migration use the previous release and its pre-update archive on an empty isolated machine as below. Preserve the independent head. Later business writes will be missing. A restore cannot undo messages, payments or other external effects. Reconcile those before reopening.
+
+## Restore or practise
+
+1. Stop the live source with `"$server" seal`. Leave it stopped. The final copy includes the operation sequence and required purpose declarations. The independent checkpoint authenticates company, sequence length and content. Opening invalidates the seal before writers return. An old checkpoint copied together with its journal defeats this guarantee.
+2. Use an empty, isolated Docker machine with incoming and outgoing traffic blocked. Preload the same release and database images. Provide the original settings and key in a fresh private directory. Use the genuine backup and checkpoint mounts with exclusive access. Do not copy Docker volumes or run `init`.
+3. At the archived release, set the three path variables and `server` as above. Run `"$server" restore NUMBER.weft`, replacing the whole filename with the saved number. Run `"$server" status`. Only PostgreSQL should be running. No web, workers, queue processing, exports, assistant or MCP process starts. The command replays rights before writing surviving files, then checks hashes and lengths. Missing or stale evidence, a hold requiring review or a failed check means stay offline. Recover the authoritative evidence and retry on an empty target.
+4. For a drill, destroy only the disposable machine's volumes and key copies. Return exclusive storage access to the original and open it. For a real cutover, permanently fence the original, reconcile pending deliveries and review connector settings. Only then deliberately run `"$server" open --allow-delivery` in a terminal on the replacement. This rechecks the seal, replay and files. Workers can now deliver queued email, messages, webhooks and payments. Restore network access only as approved. Resume scheduled checks.

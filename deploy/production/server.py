@@ -3,6 +3,7 @@
 """One root-owned Compose project. No command ever prints subprocess output."""
 import base64
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -67,15 +68,15 @@ def initialize():
     numbers = ec.generate_private_key(ec.SECP256R1()).private_numbers()
     point = numbers.public_numbers
 
-    def vapid(*numbers):
-        return base64.urlsafe_b64encode(b"".join(n.to_bytes(32, "big") for n in numbers)).decode().rstrip("=")
+    def vapid(raw):
+        return base64.urlsafe_b64encode(raw).decode().rstrip("=")
 
     values = {name: secrets.token_hex(32) for name in KEYS}
     values.update(WEFT_SITE_ADDRESS=site, WEFT_EDGE_TLS=tls, WEFT_COMPANY_ID=str(uuid.uuid4()),
-                  WEFT_VAPID_PRIVATE_KEY=vapid(numbers.private_value),
+                  WEFT_VAPID_PRIVATE_KEY=vapid(numbers.private_value.to_bytes(32, "big")),
                   WEFT_POSTGRES_IMAGE=re.search(r"image: (postgres:\S+)", (BASE / "compose.yaml").read_text())[1])
-    values["WEFT_VAPID_PUBLIC_KEY"] = base64.urlsafe_b64encode(
-        b"\x04" + point.x.to_bytes(32, "big") + point.y.to_bytes(32, "big")).decode().rstrip("=")
+    values["WEFT_VAPID_PUBLIC_KEY"] = vapid(
+        b"\x04" + point.x.to_bytes(32, "big") + point.y.to_bytes(32, "big"))
     keyfile.write_bytes(secrets.token_bytes(32))
     settings.write_text("".join(f"{k}={v}\n" for k, v in values.items()))
 
@@ -213,6 +214,8 @@ def backup():
                     decrypt(key, name, out, check)
                     with zipfile.ZipFile(check) as archive:
                         require(archive.testzip() is None, "backup readback failed")
+    with publish(witness.path.with_suffix(".last")) as out:
+        out.write(encode([name, fingerprint(backups / name)]))
     for old in archive_names()[:-keep]:
         (backups / old).unlink()
     print("Backup complete", name[-24:])
@@ -281,8 +284,8 @@ def start():
     measure()
     phase = "starting services"
     witness.write({**state, "sealed": False, "owner": owner})
-    login(True)
     try:
+        login(True)
         dc("up", "-d", "--wait", "app", "mcp")
         dc("up", "-d", "--wait", "edge")
         dc("up", "-d", "--wait", "work", "retain")
@@ -293,9 +296,21 @@ def start():
     print("Open")
 
 
+def fingerprint(path):
+    checksum = hashlib.sha256()
+    with path.open("rb") as stream:
+        while block := stream.read(1024 * 1024):
+            checksum.update(block)
+    return checksum.hexdigest()
+
+
 def status():
-    names = archive_names()
-    last = int(names[-1][-24:-5]) // 10**9 if names else 0
+    record = witness.path.with_suffix(".last")
+    last = 0
+    if record.exists():
+        name, expected = json.loads(record.read_bytes())
+        if name in archive_names() and fingerprint(backups / name) == expected:
+            last = int(name[-24:-5]) // 10**9
     tested = witness.path.with_suffix(".tested")
     now = time.time()
     print("Release", release, "migration", sql("select max(version) from weft_meta.schema_migrations"),
@@ -311,6 +326,10 @@ def status():
         if usage.free < usage.total // 10:
             warning = True
             print("WARNING disk nearly full")
+    print("Database and objects, cap, alert (bytes)", sql(
+        "select database_bytes + files_bytes, cap_bytes, alert_bytes from weft_meta.disk_budget"))
+    state, _ = witness.read()
+    print("Rights journal", "sealed" if state["sealed"] else "live, final sync required")
     require(not warning, "operator attention required")
 
 
@@ -385,7 +404,8 @@ def main():
         if command == "status":
             return status()
         if command == "open":
-            require(sys.argv[2:] == ["--allow-delivery"], "human release requires --allow-delivery")
+            require(sys.argv[2:] == ["--allow-delivery"] and sys.stdin.isatty(),
+                    "human release requires an interactive terminal and --allow-delivery")
             return start()
         if command == "install":
             core("migrate")
@@ -401,7 +421,9 @@ def main():
             state, _ = witness.read()
             require(owner == state["owner"], "restored copy cannot certify itself")
             if command == "sync":
-                require(not state["sealed"], "source already sealed")
+                if state["sealed"]:
+                    return
+                measure()
                 return witness.certify(owner, snapshot(), sealed=False)
             was_sealed = state["sealed"]
             offline()

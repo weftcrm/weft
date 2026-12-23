@@ -8,7 +8,14 @@ services:
   db:
     image: ${WEFT_POSTGRES_IMAGE:?missing WEFT_POSTGRES_IMAGE}
     mem_limit: ${WEFT_DATABASE_MEMORY:-1536m}
-    command: ["postgres", "-c", "log_min_error_statement=panic", "-c", "log_parameter_max_length_on_error=0"]
+    command:
+      [
+        "postgres",
+        "-c",
+        "log_min_error_statement=panic",
+        "-c",
+        "log_parameter_max_length_on_error=0",
+      ]
   app:
     <<: *runtime
     mem_limit: ${WEFT_WEB_MEMORY:-1536m}
@@ -22,7 +29,13 @@ services:
   mcp:
     <<: *runtime
     healthcheck:
-      test: ["CMD", "node", "-e", "if(!require('fs').readFileSync('/proc/1/cmdline').includes('src/main.ts'))process.exit(1)"]
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "if(!require('fs').readFileSync('/proc/1/cmdline').includes('src/main.ts'))process.exit(1)",
+        ]
       interval: 5s
   edge:
     mem_limit: ${WEFT_EDGE_MEMORY:-256m}
@@ -38,7 +51,7 @@ services:
     <<: *runtime
     profiles: [maintenance]
     restart: "no"
-    logging: {driver: none}
+    logging: { driver: none }
     networks: [internal]
     environment:
       WEFT_COMPANY_ID: ${WEFT_COMPANY_ID:?missing WEFT_COMPANY_ID}

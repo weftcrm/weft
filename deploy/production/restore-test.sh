@@ -33,6 +33,18 @@ server init
 sed -i "s|^WEFT_POSTGRES_IMAGE=.*|WEFT_POSTGRES_IMAGE=postgres:$2|" "$WEFT_HOME/weft.env"
 server install
 closed
+# Exercise deliberate opening on the blank source only. No public port, DNS,
+# ACME, provider or outbound network. These edits are confined to the runner.
+dc down
+sed -i 's/tls {$WEFT_EDGE_TLS}/tls internal/' "$WEFT_HOME/Caddyfile"
+sed -i '/^  edge:$/a\    ports: !reset []' "$WEFT_HOME/compose.override.yaml"
+printf '\nnetworks:\n  public:\n    internal: true\n' >> "$WEFT_HOME/compose.override.yaml"
+dc up -d --wait db
+script -qec 'python3 -B deploy/production/server.py open --allow-delivery' /dev/null
+test "$(dc ps --services --status running | sort | xargs)" = "app db edge mcp retain work"
+server sync
+server seal
+closed
 company=$(echo 'select id from weft.companies' | sql)
 sql <<SQL
 set weft.company_id='$company';
@@ -55,17 +67,33 @@ for text in erase keep; do
 done
 server backup
 file=$(basename "$WEFT_BACKUPS"/*.weft)
-sql <<SQL
+# Exercise the exact replay functions before taking down the source. Keep
+# each mutant in a rolled-back transaction. Both still append the journal.
+replay_case() {
+  sql <<SQL
+begin;
 set weft.company_id='$company';
-select weft.replay_right(gen_random_uuid(),1,1,id) from weft.contacts where name='erase';
-select weft.replay_right(gen_random_uuid(),2,3,'11111111-1111-4111-8111-111111111111');
+select replace(pg_get_functiondef('weft.replay_right_before_purpose(uuid,bigint,integer,uuid)'::regprocedure),
+  '$1', '$2') \gexec
+do \$\$
+begin
+  perform weft.replay_right(gen_random_uuid(),1,1,id) from weft.contacts where name='erase';
+  perform weft.replay_right(gen_random_uuid(),2,3,'11111111-1111-4111-8111-111111111111');
+end \$\$;
+select exists(select from weft.contacts where erased_at is not null),
+  exists(select from weft.private_assets where consent_purpose='archive' and revoked_at is not null);
+$3;
 SQL
+}
+test "$(replay_case 'if op=1 then' 'if op=1 then return true;' rollback)" = 'f|t'
+test "$(replay_case 'perform weft.withdraw_evidence(item,op=4);' 'null;' rollback)" = 't|f'
+test "$(replay_case 'if op=1 then' 'if op=1 then' commit)" = 't|t'
 server seal
 dc down -v
 server restore "${file#"$company-"}"
 closed
 server status
-if server open || server seal || server backup; then exit 1; fi
+if server open || server open --allow-delivery </dev/null || server seal || server backup; then exit 1; fi
 closed
 test "$(echo "select count(*) from weft.contacts where erased_at is not null" | sql)" = 1
 test "$(echo "select consent_purpose from weft.private_assets where revoked_at is null" | sql)" = other

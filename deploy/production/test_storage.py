@@ -36,6 +36,14 @@ class Guards(unittest.TestCase):
             self.replica.read(True)
 
     def test_old(self):
+        # Also reject an authentic, equally long but different history.
+        other = Witness(self.root / "other", self.root, "sample", self.key)
+        other.path.parent.mkdir()
+        other.certify("source", self.empty, initial=True)
+        other.certify("source", dict(self.live, entries=[dict(operation=1, subject="other")]))
+        self.path.write_bytes((self.root / other.read()[0]["blob"]).read_bytes())
+        with self.assertRaisesRegex(Closed, "stale"):
+            self.replica.read(True)
         self.path.write_bytes(self.old.read_bytes())
         with self.assertRaisesRegex(Closed, "stale"):
             self.replica.read(True)
@@ -77,17 +85,17 @@ class Guards(unittest.TestCase):
 
     def test_failed_replay(self):
         with patch.multiple(server, create=True, witness=self.replica, home=self.root,
-                            owner="target", release="release"):
+                            owner="target", release="release", company="sample"):
             server.ready(self.replica.read()[0])
             with patch.object(server, "offline"), patch.object(server, "core"), \
                     patch.object(server, "snapshot", return_value=self.empty), \
-                    patch.object(server, "dc") as compose, patch.object(server, "login") as login:
+                    patch.object(server, "sql", return_value="1"), patch.object(server, "dc") as compose, patch.object(server, "login") as login:
                 with self.assertRaisesRegex(Closed, "incomplete"):
                     server.start()
                 compose.assert_not_called()
                 login.assert_not_called()
             self.replica.certify("source", self.live)
-            with self.assertRaisesRegex(Closed, "stale recovery"):
+            with patch.object(server, "offline", side_effect=AssertionError("unexpected offline")), self.assertRaisesRegex(Closed, "stale recovery"):
                 server.start()
 
 

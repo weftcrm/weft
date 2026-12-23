@@ -1230,3 +1230,9 @@ The executor gives questions their own deadline `ASK_SECONDS` (28 to 95, default
 The plugin engine is `0.1.1`. A manifest that uses a new flow part must declare a range from `0.1.1` (`flow_engine`); Weft has no public release yet, so an exact pin to `0.1.0` may break.
 
 **2026-12-23, review.** The owner of every input comes from one derivation, `fieldPersons` in `@weft/plugin-ui` and `weft.flow_field_persons` in SQL, tested against each other: a side owns its fields until the next side or the next step, and a side whose person is not chosen has no owner, never the subject. The database refuses an owner the caller names that differs from its own. Viewing, printing and the archive close another person's values through one function, `weft.sheet_open_payload`. Values without a recorded proof follow the 0119 history rule: after a No they stay closed, also after an ordinary yes.
+
+## Dedicated machine recovery
+
+[Operator procedure](../docs/site/content/docs/self-hosting/dedicated.mdx) and [implementation](../deploy/production/server.py). Reuse the Compose services, disk measurement, launcher and migration checks. No schema change. The independent rights head names an authenticated journal including declarations. A transactionally consistent dump alone cannot prove freshness. Each opening invalidates the seal before logins return. Only the current source can certify a new tail after stopping consumers. Without a final seal, recover the source disk first. Never restore the head alongside the archive.
+
+[Drill](../deploy/production/restore-test.sh) runs with new volumes on PostgreSQL 18 and 19. It checks files after erasure, a single withdrawn purpose and disabled logins. [Mutations](../deploy/production/mutants.py) weaken guards one by one. The database drill also changes two installed replay branches in rolled-back transactions.

@@ -19,6 +19,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -B deploy/production/test_storage.py
+      - run: python3 -B deploy/production/mutants.py
       - name: Build the release
         run: docker build -f deploy/test-server/Dockerfile --build-arg WEFT_VERSION="$GITHUB_SHA" -t "weft-app:$GITHUB_SHA" .
       - name: Restore into new volumes with no consumers
