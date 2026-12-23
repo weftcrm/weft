@@ -92,22 +92,22 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   // Parts of shared records: another person's data is never erased.
   owner_whose: m(
-    "weft.purpose_whose(jsonb,text[],uuid[],boolean)",
-    "return case when found_id::uuid = any(tree) then 'mine' else 'other' end;",
-    "return 'mine';",
+    "weft.purpose_whose(jsonb,text[],uuid[],boolean,uuid[])",
+    "return case when found_id::uuid = any(tree) then 'mine'\n",
+    "return case when true then 'mine'\n",
   ),
   shared_unknown: m(
-    "weft.purpose_whose(jsonb,text[],uuid[],boolean)",
+    "weft.purpose_whose(jsonb,text[],uuid[],boolean,uuid[])",
     "if owner is null then return case when shared then 'unknown' else 'mine' end; end if;",
     "if owner is null then return 'mine'; end if;",
   ),
   other_skip: m(
-    "weft.purpose_cut(jsonb,jsonb,uuid[],boolean,boolean,text[])",
+    "weft.purpose_cut(jsonb,jsonb,uuid[],boolean,boolean,text[],uuid[])",
     "if whose='other' then continue; end if;",
     "null;",
   ),
   whole_other: m(
-    "weft.purpose_cut(jsonb,jsonb,uuid[],boolean,boolean,text[])",
+    "weft.purpose_cut(jsonb,jsonb,uuid[],boolean,boolean,text[],uuid[])",
     `when 'other' then '{"whole":"other"}'::jsonb`,
     `when 'other' then '{"whole":"erase"}'::jsonb`,
   ),
@@ -118,13 +118,13 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   undeclared_sheet: m(
     "weft.purpose_item_apply(uuid)",
-    "undeclared := weft.purpose_entry(snap,s.resource) is null and s.target->>'purpose' is distinct from e.purpose;",
+    "undeclared := plain is null and s.target->>'purpose' is distinct from e.purpose;",
     "undeclared := false;",
   ),
   sheet_redact: m(
     "weft.purpose_item_apply(uuid)",
-    "where company_id=tenant and id=s.id;\n    -- An owner row whose values are all gone",
-    "where false;\n    -- An owner row whose values are all gone",
+    "      where company_id=tenant and id=s.id;\n    perform weft.purpose_sheet_close(s.id, tree, e.purpose);\n    perform weft.purpose_item_done(",
+    "      where false;\n    perform weft.purpose_sheet_close(s.id, tree, e.purpose);\n    perform weft.purpose_item_done(",
   ),
   // A new snapshot per erasure; a running one keeps its own.
   snapshot_refresh: m(
@@ -177,7 +177,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   // Purpose files only, erased for real; ordinary files stay with a reminder.
   file_part: m(
-    "weft.purpose_cut(jsonb,jsonb,uuid[],boolean,boolean,text[])",
+    "weft.purpose_cut(jsonb,jsonb,uuid[],boolean,boolean,text[],uuid[])",
     "files := files || to_jsonb(base #>> concrete);",
     "null;",
   ),
@@ -203,7 +203,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "null;",
   ),
   redact_parts: m(
-    "weft.purpose_redact_binding(jsonb,jsonb,uuid[],boolean)",
+    "weft.purpose_redact_binding(jsonb,jsonb,uuid[],boolean,uuid[])",
     "if cut_parts and entry->>'erase'='parts' then",
     "if false then",
   ),
@@ -215,27 +215,27 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   // A review holds only its own items; the owner closes each reason.
   write_stop: m(
     "weft.purpose_write_stop()",
-    "if weft.purpose_held(record) or weft.purpose_stopped(installation, resource, persons) then",
+    "if weft.purpose_held(record) or stopped then",
     "if false then",
   ),
   person_scope: m(
-    "weft.purpose_stopped(uuid,text,uuid[])",
+    "weft.purpose_stopped(uuid,text,uuid[],text)",
     "and weft.purpose_tree(e.subject_id) && persons",
     "and true",
   ),
   tenant_scope: m(
-    "weft.purpose_stopped(uuid,text,uuid[])",
+    "weft.purpose_stopped(uuid,text,uuid[],text)",
     "where e.company_id=weft.current_company_id() and e.plugin=installation",
     "where e.plugin=installation",
     "Row-level security on purpose_erasures already limits the rows to the current company.",
   ),
   stopped_review: m(
-    "weft.purpose_stopped(uuid,text,uuid[])",
+    "weft.purpose_stopped(uuid,text,uuid[],text)",
     "and (e.status in ('queued','running') or",
     "and (e.status in ('queued','running','review') or",
   ),
   stopped_none: m(
-    "weft.purpose_stopped(uuid,text,uuid[])",
+    "weft.purpose_stopped(uuid,text,uuid[],text)",
     "\n      and coalesce(weft.purpose_entry(d.body, p_resource)->>'erase','undeclared')<>'none')",
     ")",
   ),
@@ -244,7 +244,11 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "e.status in ('queued','running')",
     "e.status in ('queued','running','review')",
   ),
-  consent_pending: m("weft.consent_pending(uuid)", " or weft.purpose_erasure_active($1)", ""),
+  consent_pending: m(
+    "weft.purpose_erasure_blocks(uuid,uuid,text)",
+    "where e.company_id=weft.current_company_id() and e.plugin=$2 and e.purpose=$3",
+    "where e.company_id=weft.current_company_id() and false",
+  ),
   read_person_block: m(
     "weft.plugin_record_read(bytea,text,uuid,text,text,text[])",
     "if found and weft.purpose_stopped(installation, p_resource, array[p_target]) then",
@@ -440,13 +444,13 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   // transaction, on every path that writes it.
   weaker_guard: m(
     "weft.purpose_keep_erasure()",
-    "if weft.purpose_erasure_weaker(old.manifest, new.manifest) and not exists(",
-    "if false and not exists(",
+    "if weft.purpose_erasure_weaker(old.manifest, new.manifest)\n    and not",
+    "if false\n    and not",
   ),
   weaker_accept: m(
     "weft.purpose_keep_erasure()",
-    "and a.plugin_id=new.plugin_id and a.xact=pg_current_xact_id()) then",
-    "and false) then",
+    "and not weft.purpose_weaker_spend(new.company_id, new.plugin_id) then",
+    "and true then",
   ),
   weaker_rank: m(
     "weft.purpose_erasure_weaker(jsonb,jsonb)",
@@ -455,9 +459,9 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   weaker_xact: {
     ...m(
-      "weft.purpose_keep_erasure()",
-      "and a.plugin_id=new.plugin_id and a.xact=pg_current_xact_id()) then",
-      "and a.plugin_id=new.plugin_id) then",
+      "weft.purpose_weaker_spend(uuid,text)",
+      "\n    and a.plugin_id=p_plugin and a.xact=pg_current_xact_id();",
+      "\n    and a.plugin_id=p_plugin;",
     ),
     suite: PLUGINS_TEST,
   },
@@ -491,8 +495,8 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   withdrawer_record: m(
     "weft.capture_withdrawal()",
-    "            insert into weft.consent_withdrawers(company_id,state_id,subject_id)\n              values(new.company_id,new.id,person) on conflict do nothing;",
-    "            null;",
+    "          insert into weft.consent_withdrawers(company_id,state_id,subject_id)\n            values(new.company_id,new.id,person) on conflict do nothing;",
+    "          null;",
   ),
   withdrawer_review: m(
     "weft.capture_withdrawal()",
@@ -500,7 +504,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "          null;",
   ),
   withdrawer_stop: m(
-    "weft.purpose_stopped(uuid,text,uuid[])",
+    "weft.purpose_stopped(uuid,text,uuid[],text)",
     " or (e.status='review' and e.reason='withdrawer_unknown')",
     "",
   ),
@@ -521,7 +525,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   replay_withdrawers: m(
     "weft.replay_right(uuid,bigint,integer,uuid)",
-    "    if found and prior.operation=4 and cardinality(weft.purpose_subjects(prior.subject_id))>1 then",
+    "    if found and prior.operation=4 and cardinality(weft.purpose_state_people(prior.subject_id))>1 then",
     "    if false then",
   ),
   one_subject: m(
@@ -568,29 +572,222 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "    cut := weft.purpose_cut(coalesce(s.payload->'values','{}'), plain, tree, false, true, '{}');",
   ),
   sheet_owner_other: m(
-    "weft.purpose_item_apply(uuid)",
-    "    loose := loose || array(select f from unnest(protected) f where not f=any(owned));",
-    "    loose := loose || array(select f from unnest(protected) f where not f=any(mine));",
+    "weft.sheet_value_whose(uuid,uuid[],text)",
+    "then 'mine' else 'other' end\n",
+    "then 'mine' else 'mine' end\n",
   ),
   sheet_owner_claimed: m(
-    "weft.purpose_item_apply(uuid)",
-    "      group by f having count(distinct o.subject_id)>1);",
-    "      group by f having false);",
+    "weft.sheet_value_whose(uuid,uuid[],text)",
+    "      when c.n>1 and $2 is not null and not (c.subjects && $2) then 'other'",
+    "      when c.n>1 then 'other'",
   ),
   sheet_owner_purpose: m(
-    "weft.purpose_item_apply(uuid)",
-    "        and o.subject_id=any(tree) and o.purpose=e.purpose and f=any(protected) and not f=any(loose));",
-    "        and o.subject_id=any(tree) and f=any(protected) and not f=any(loose));",
+    "weft.sheet_value_whose(uuid,uuid[],text)",
+    " and c.purposes[1]=$3 then 'mine'",
+    " then 'mine'",
   ),
   sheet_owner_people: m(
     "weft.purpose_item_apply(uuid)",
-    "      ||array(select o.subject_id from weft.plugin_sheet_owners o\n        where o.company_id=tenant and o.sheet=s.id and o.removed_at is null)) x);",
-    "      ) x);",
+    "||array_remove(array[s.subject_id],null)) x);\n      shared := exists",
+    ") x);\n      shared := exists",
   ),
   sheet_owner_removed: m(
+    "weft.purpose_sheet_close(uuid,uuid[],text)",
+    "set removed_at=clock_timestamp(), evidence_id=null",
+    "set removed_at=null, evidence_id=null",
+  ),
+  // Review 3: the six mutants that survived it.
+  r3_weaker_same_file: m(
+    "weft.purpose_same_owner(jsonb,jsonb)",
+    "\n    and a->'file' is not distinct from b->'file'",
+    "",
+  ),
+  r3_writer_cleanup: m(
+    "weft.company_record(bytea,text,uuid,text,text,text,text[],jsonb,integer,uuid)",
+    "    delete from weft.purpose_writers where company_id=tenant and xact=pg_current_xact_id();",
+    "    null;",
+  ),
+  r3_orphan_company_collect: m(
+    "weft.purpose_collect(uuid)",
+    "          or (not exists(",
+    "          or (false and not exists(",
+  ),
+  r3_sheet_plain_strip: m(
     "weft.purpose_item_apply(uuid)",
-    "    update weft.plugin_sheet_owners o set removed_at=clock_timestamp(), evidence_id=null",
-    "    update weft.plugin_sheet_owners o set removed_at=null",
+    "plain := case when plain is null then null else",
+    "plain := case when true then plain else",
+  ),
+  r3_sheet_owner_evidence_null: m(
+    "weft.purpose_sheet_close(uuid,uuid[],text)",
+    "set removed_at=clock_timestamp(), evidence_id=null",
+    "set removed_at=clock_timestamp()",
+  ),
+  r3_withdrawer_owner_insert: m(
+    "weft.decide_purpose_erasure(uuid,text,text)",
+    "      insert into weft.consent_withdrawers(company_id,state_id,subject_id)\n        values(tenant,state,e.subject_id) on conflict do nothing;",
+    "      null;",
+  ),
+  // Review 3 P1: one answer to whose a sheet value is, for every path.
+  whose_none: m(
+    "weft.sheet_value_whose(uuid,uuid[],text)",
+    "      else 'unknown' end,",
+    "      else 'other' end,",
+  ),
+  whose_active: m(
+    "weft.sheet_value_whose(uuid,uuid[],text)",
+    "and o.sheet=$1 and o.removed_at is null and p.f=any(o.fields)",
+    "and o.sheet=$1 and p.f=any(o.fields)",
+  ),
+  whose_payload: m(
+    "weft.sheet_value_whose(uuid,uuid[],text)",
+    "      or coalesce((select s.payload ? 'owners' from s), false) yes)",
+    "      or false yes)",
+  ),
+  whose_legacy: m(
+    "weft.sheet_value_whose(uuid,uuid[],text)",
+    "    case when not (select yes from structured) then 'legacy'",
+    "    case when false then 'legacy'",
+  ),
+  withdraw_mine: m(
+    "weft.purpose_withdraw_sheets(uuid)",
+    "          and w.whose='mine' and w.field=any(o.fields));",
+    "          and w.field=any(o.fields));",
+  ),
+  withdraw_bound: m(
+    "weft.purpose_withdraw_sheets(uuid)",
+    "          and (o.evidence_id=state or (o.evidence_id is null and s.evidence_id=state))\n          and w.whose",
+    "          and true\n          and w.whose",
+  ),
+  withdraw_close: m(
+    "weft.purpose_withdraw_sheets(uuid)",
+    "      update weft.plugin_sheet_owners o set removed_at=clock_timestamp(), evidence_id=null",
+    "      update weft.plugin_sheet_owners o set removed_at=null",
+  ),
+  withdraw_proof: m(
+    "weft.purpose_withdraw_sheets(uuid)",
+    "    if s.evidence_id=state and s.subject_id=any(persons) then",
+    "    if false then",
+  ),
+  withdraw_keys: m(
+    "weft.purpose_withdraw_sheets(uuid)",
+    "    perform weft.purpose_sheet_owner_keys(s.id);\n    -- The sheet's",
+    "    -- The sheet's",
+  ),
+  withdrawers_one: m(
+    "weft.purpose_state_withdrawers(uuid)",
+    "case when cardinality(x.people)=1 then x.people",
+    "case when cardinality(x.people)>=1 then x.people",
+  ),
+  withdraw_sheets_call: m(
+    "weft.withdraw_evidence(uuid,boolean)",
+    "  perform weft.purpose_withdraw_sheets(item);",
+    "",
+  ),
+  withdraw_asset_link: m(
+    "weft.withdraw_evidence(uuid,boolean)",
+    "      and not (cardinality(persons)>0",
+    "      and not (false",
+  ),
+  withdraw_asset_bytes: m(
+    "weft.withdraw_evidence(uuid,boolean)",
+    "        and s.record_id=a.id and s.subject_id=any(persons))\n    returning a.id)",
+    "        and true)\n    returning a.id)",
+  ),
+  replay_withdraw: m(
+    "weft.replay_right(uuid,bigint,integer,uuid)",
+    "      perform weft.withdraw_evidence(prior.subject_id, true);",
+    "      null;",
+  ),
+  collect_owner_purpose: m(
+    "weft.purpose_collect(uuid)",
+    "            and o.subject_id=any(tree) and o.purpose=e.purpose))",
+    "            and o.subject_id=any(tree)))",
+  ),
+  residue_check: m(
+    "weft.purpose_finish(uuid)",
+    "  perform weft.purpose_residue(p_erasure);\n  review :=",
+    "  review :=",
+  ),
+  residue_active: m(
+    "weft.purpose_residue(uuid)",
+    "      and (o.removed_at is null or exists(",
+    "      and (false or exists(",
+  ),
+  residue_closed: m(
+    "weft.purpose_residue(uuid)",
+    "      and (o.removed_at is null or exists(",
+    "      and (o.removed_at is null or false and exists(",
+    "A closed row of the person and purpose leads weft.purpose_collect to its sheet, and weft.purpose_item_apply holds every value weft.sheet_value_whose calls unknown, so the item is already in review when the check runs. The check stays for a value that comes back by another path.",
+  ),
+  reader_unknown: m(
+    "weft.sheet_open_payload(uuid,uuid,weft.plugin_sheets,weft.plugins,boolean)",
+    "  if cardinality(unknown)=0 then return result; end if;",
+    "  return result;",
+  ),
+  flow_unknown: m(
+    "weft.flow_source(uuid,weft.plugins,uuid,jsonb,uuid)",
+    "'values',coalesce(x.r->'values','{}')-y.unknown",
+    "'values',coalesce(x.r->'values','{}')",
+  ),
+  sheet_stop_manual: m(
+    "weft.purpose_sheet_stopped(uuid,uuid,text,uuid[],jsonb)",
+    "  select (target->'manual' is distinct from 'true'::jsonb\n      and",
+    "  select (true\n      and",
+  ),
+  sheet_stop_purpose: m(
+    "weft.purpose_sheet_stopped(uuid,uuid,text,uuid[],jsonb)",
+    "persons, target->>'purpose'))",
+    "persons, null))",
+  ),
+  sheet_stop_owner: m(
+    "weft.purpose_sheet_stopped(uuid,uuid,text,uuid[],jsonb)",
+    "    or exists(select from weft.plugin_sheet_owners o",
+    "    or false and exists(select from weft.plugin_sheet_owners o",
+  ),
+  stopped_purpose: m(
+    "weft.purpose_stopped(uuid,text,uuid[],text)",
+    "\n      and (p_purpose is null or e.purpose=p_purpose)",
+    "",
+  ),
+  blocks_status: m(
+    "weft.purpose_erasure_blocks(uuid,uuid,text)",
+    " or (e.status='review' and e.reason='withdrawer_unknown'))",
+    ")",
+  ),
+  blocks_issue: m(
+    "weft.consent_issue(uuid,uuid,text,text,text,uuid,date,bytea,boolean)",
+    "\n    or weft.purpose_erasure_blocks(p_subject,p_plugin,p_purpose) then return null;",
+    " then return null;",
+  ),
+  owner_keys: m(
+    "weft.purpose_sheet_owner_keys(uuid)",
+    "    where s.company_id=tenant and s.id=p_sheet and jsonb_typeof(s.payload->'owners')='object'",
+    "    where false and s.id=p_sheet and jsonb_typeof(s.payload->'owners')='object'",
+  ),
+  owner_keys_held: m(
+    "weft.purpose_sheet_owner_keys(uuid)",
+    "        where coalesce(s.payload->'values','{}') ? k or exists(",
+    "        where coalesce(s.payload->'values','{}') ? k or false and exists(",
+  ),
+  weaker_spend: m(
+    "weft.purpose_weaker_spend(uuid,text)",
+    "  delete from weft.purpose_weaker_accepts a",
+    "  perform from weft.purpose_weaker_accepts a",
+  ),
+  weaker_old_rows: m(
+    "weft.accept_weaker_erasure(text)",
+    "  delete from weft.purpose_weaker_accepts where company_id=weft.require_company() and xact<>pg_current_xact_id();",
+    "",
+  ),
+  automation_pause: m(
+    "weft.purpose_item_apply(uuid)",
+    "        update weft.automation_rules set paused=true where company_id=tenant and id=item.record_id;",
+    "        null;",
+  ),
+  automation_collect: m(
+    "weft.purpose_collect(uuid)",
+    "        and coalesce(weft.purpose_entry(snap,r.resource)->>'erase','undeclared')<>'none'\n    on conflict do nothing;\nend",
+    "        and weft.purpose_entry(snap,r.resource) is not null\n    on conflict do nothing;\nend",
   ),
   retry_run: m(
     "weft.decide_purpose_item(uuid,text,text)",
@@ -635,8 +832,10 @@ export async function applyMutant(admin: pg.Client, name: string | undefined) {
   if (!mutant) throw Error(`unknown mutant ${name}`);
   // A migration text mutant changes the file, not an installed function.
   if (!mutant.fn.includes("(")) return;
+  // A function that does not exist matches nothing: the run must say so, not
+  // count the failed setup as a caught mutant.
   const found = await admin.query<{ def: string }>(
-    "select pg_get_functiondef($1::regprocedure) as def",
+    "select pg_get_functiondef(to_regprocedure($1)) as def",
     [mutant.fn],
   );
   const def = found.rows[0]?.def ?? "";
