@@ -58,6 +58,16 @@ isolate
 dc up -d --wait db
 person open --allow-delivery </dev/null
 test "$(running)" = "$all"
+# An assistant service that cannot sign in to the database is not healthy.
+health() { docker inspect -f '{{.State.Health.Status}}' "$(dc ps -q mcp)"; }
+test "$(health)" = healthy
+echo 'alter role weft_assistant nologin' | sql
+for _ in {1..90}; do
+  if test "$(health)" = unhealthy; then break; fi
+  sleep 1
+done
+test "$(health)" = unhealthy
+echo 'alter role weft_assistant login' | sql
 server sync
 server seal
 closed

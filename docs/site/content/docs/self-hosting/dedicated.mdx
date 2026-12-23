@@ -265,11 +265,18 @@ It then applies the last known state: dismissed users, roles, permissions of you
 
 These things are not in the archive:
 
-- **Queued work can run twice.** A job that waited at the time of the backup waits again, even if the source had already done it. This is a limit: you can count jobs while Weft is closed, but not cancel them. Look before you open:
+- **Queued work can run twice.** A job that waited at the time of the backup waits again, even if the source had already done it. This is a limit: you can count waiting work while Weft is closed, but not cancel it. Look before you open:
 
   ```sh
-  weft exec -T db psql -U postgres -d weft -c \
-    "select kind, state, count(*) from weft.jobs where state in ('queued','leased','failed') group by 1, 2"
+  weft exec -T db psql -U postgres -d weft -c "
+    select 'job' as what, kind, state, count(*) from weft.jobs
+      where state in ('queued','leased','failed') group by 2, 3
+    union all select 'next job', kind, 'waiting', count(*) from weft.outbox
+      where dispatched_at is null group by 2
+    union all select 'plugin job', job_key, state, count(*) from weft.plugin_jobs
+      where state = 'queued' group by 2, 3
+    union all select 'message', '', state, count(*) from weft.external_effects
+      where state in ('pending','sending','unknown') group by 3"
   ```
 
   To hold mail, remove the addresses from `WEFT_MAIL_ALLOWLIST` before you open. Compare messages, letters, webhooks and payments with the provider.
