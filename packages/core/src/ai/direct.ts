@@ -5,7 +5,7 @@ import { asViewer } from "../contacts.ts";
 import { open, seal } from "../two-factor.ts";
 import { type DirectId, directProviders, generate, modelsFor } from "./direct-http.ts";
 import { type HealthInput, healthPrompt } from "./health.ts";
-import { type AiQuestion, askQuestion, questionPrompt } from "./question.ts";
+import { type AiQuestion, askQuestion, type QuestionAdapter, questionPrompt } from "./question.ts";
 import { routeAi } from "./router.ts";
 
 export type { DirectId };
@@ -226,10 +226,14 @@ export async function activateDirect(
       },
     );
     deadline.throwIfAborted();
-    return await save(s, revision, { ...testing, active: true }, key);
-  } finally {
-    await settle(s, testing.revision, testing.revision, probe.receipt, usage);
+  } catch (error) {
+    await settle(s, testing.revision, testing.revision, probe.receipt, usage).catch(() => {});
+    throw error;
   }
+  // Settle before activating. A failed settlement leaves the previous
+  // settings in force, so the refusal shown to the owner stays true.
+  await settle(s, testing.revision, testing.revision, probe.receipt, usage);
+  return save(s, revision, { ...testing, active: true }, key);
 }
 async function settle(
   s: VaultScope,
@@ -273,8 +277,12 @@ async function run(
     await settle(s, revision, requestId, v.receipt, usage);
   }
 }
+/** One question adapter bound to one request ID. A repeated ID is refused by the claim. */
+export function directAdapter(s: VaultScope, call: Call): QuestionAdapter {
+  return (q) => run(s, call, q, q.signal);
+}
 export function questionDirect(s: VaultScope, call: Call, question: AiQuestion) {
-  return askQuestion((q) => run(s, call, q, q.signal), question);
+  return askQuestion(directAdapter(s, call), question);
 }
 export function healthDirect(s: VaultScope, call: Call, input: HealthInput, signal: AbortSignal) {
   return run(

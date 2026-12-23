@@ -16,12 +16,35 @@ Enter the site's local date and time and select **Log call**. The fixed follow-u
 ## Search and drafts
 
 1. Use **Search locally** to find reviewed company sources. Open a title to read the quotation. You can include one source in a question.
-2. Select an approved provider. Expand **Choose texts to summarise** to review and select each eligible note, message or transcript. The panel offers up to 20 recent notes and 20 recent messages, including transcripts, plus any still accessible texts quoted in the last ten answers. Incoming messages start as uncertain. You can select them only after someone labels them operational, private or restricted. Health-labelled, unknown and shared subject texts are unavailable for ordinary questions. Structured health workflows have [separate requirements](/docs/developers/plugins#structured-health-requests).
-3. Ask a question or request a draft. The provider receives your complete question, the contact type, selected texts and the chosen source, with a fixed instruction. Keep health data out of your question. Previous turns stay in Weft. The request never switches providers or sends a customer message.
-4. Review the answer as untrusted text. **What was sent** shows the prompt. A citation links to the selected revision. Without a source the panel says so. Withdrawing the source removes access to the answer.
+2. Choose who answers. The list shows only the destinations allowed for you and this record: Orbio or Surplus approved by the owner, the company key when your role may use it, and your own connected personal subscriptions. When only one is allowed, the panel names it. When several are allowed, pick one. Weft remembers your choice for you alone. A colleague never sees or uses your subscription.
+3. Expand **Choose texts to summarise** to review and select each eligible note, message or transcript. The panel offers up to 20 recent notes and 20 recent messages, including transcripts, plus any still accessible texts quoted in the last ten answers. Incoming messages start as uncertain. You can select them only after someone labels them operational, private or restricted. Health-labelled, unknown and shared subject texts are unavailable for ordinary questions, whichever destination answers. Structured health workflows have [separate requirements](/docs/developers/plugins#structured-health-requests).
+4. Type a question or request a draft and select **Review before sending**. Nothing leaves Weft yet. The preview shows **Answered by**, **Who pays** and **What will be sent**: your complete question, the contact type, selected texts and the chosen source, with a fixed instruction. Keep health data out of your question. Previous turns stay in Weft.
+5. Select **Send once**. Weft checks your permissions, the record, the texts and the destination again right before sending. If anything changed, nothing is sent and the panel asks you to review again. The request never switches destination or sends a customer message.
+6. Review the answer as untrusted text. The answer shows who answered and who paid. **What was sent** shows the prompt. A citation links to the selected revision. Without a source the panel says so. Withdrawing the source removes access to the answer.
+
+### Who pays
+
+- **Orbio** and **Surplus**: the company key approved in AI credits.
+- **Company key**: the company's own API key in Personal AI subscriptions, billed by that provider to the company.
+- **Your subscription**: your personal plan with the provider. It counts toward your own plan limits. Only you can use it, only from your own signed-in session. Automations, jobs and colleagues cannot.
+
+### Outcomes
+
+Each click on **Send once** carries one request id. A double click, a retry or a reload of the same preview never sends or bills a second time; the panel says the question was already sent. While one of your questions is in flight, a second one gets a busy notice. Two paid calls per company can run on the company key at the same time. When they are busy, try again shortly.
+
+- **Answered**: the answer appears in the conversation.
+- **Uncertain**: the connection was lost or timed out after sending. The provider may have answered and charged. Weft does not resend. Check the answer list later and your supplier usage before asking again.
+- **Sent, no usable answer**: the destination received the question but returned nothing usable. Weft does not resend.
+- **Reconnect**: your personal subscription is disconnected or expired. Open **Settings › AI › Personal subscriptions**, connect again and review the question again.
+
+Suggestions from an answer keep their confirmation, history entry and undo, whichever destination answered. The history records the destination and provider name, never the key, the token or the text of a refused request.
 
 ## Owner settings
 
-In **Settings**, open **AI credits**. [Approve Orbio or Surplus with your own key](/docs/team/ai-credits). Only owners have provider access by default. Choose additional roles under **Record assistant**. This only grants use of approved providers. Keys and configuration stay with the owner. There is no metered or subscription provider for this panel in this release.
+In **Settings**, open **AI credits**. [Approve Orbio or Surplus with your own key](/docs/team/ai-credits). Only owners have provider access by default. Choose additional roles under **Record assistant**. This only grants use of approved providers. Keys and configuration stay with the owner.
+
+To offer the company key on records, follow [Direct billing with an API key](/docs/team/personal-ai#direct-billing-with-an-api-key) step by step: save the key, choose a model, select the roles that may use it and run the fixed test. A role needs both the record assistant permission above and the key's role. Removing the key removes it from every panel at once and clears remembered choices.
+
+Personal subscriptions need no owner setting beyond the record assistant roles. Each person connects their own account under [Personal AI subscriptions](/docs/team/personal-ai). Only programs with questions enabled appear on records. Today that is Claude after the installation check, tested with simulated programs only. ChatGPT and Grok need a successful installation check first. Gemini stays connection-only. No real account sign-in and no real answer time have been tested yet.
 
 The ten most recent available entries are private to the person and contact. Answers expire after 24 hours by default. Set a lifetime of 1 to 720 hours. Saving settings clears all current conversations and proposals. The worker removes expired content during assistant cleanup. Contact erasure or merge clears that contact's conversation. The audit keeps call facts separately, without questions or replies. Cleanup removes other event metadata after the configured conversation lifetime. Access changes invalidate suggestions. Answers remain available while the contact, selected texts and cited source are accessible and provider use is allowed. A timeout may leave a billable request in flight. Weft never retries automatically.

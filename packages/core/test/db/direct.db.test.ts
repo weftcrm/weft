@@ -236,6 +236,66 @@ async function runDirectCase(scenario: (typeof scenarios)[number]) {
           output: 2,
           ticks: null,
         });
+        // Run one action just before the first query of a given direct_ai operation.
+        const before = (op: string, action: () => Promise<unknown>) => {
+          let armed = true;
+          const pool = new Proxy(business, {
+            get(target, prop) {
+              if (prop !== "connect") {
+                const value = Reflect.get(target, prop, target);
+                return typeof value === "function" ? value.bind(target) : value;
+              }
+              return async () => {
+                const client = await target.connect();
+                const query = client.query;
+                const release = client.release;
+                client.query = (async (...args: unknown[]) => {
+                  const [text, values] = args as [unknown, unknown[] | undefined];
+                  if (armed && String(text).includes("weft.direct_ai(") && values?.[0] === op) {
+                    armed = false;
+                    await action();
+                  }
+                  return (query as (...a: unknown[]) => unknown).apply(client, args);
+                }) as typeof query;
+                client.release = ((...args: Parameters<typeof release>) => {
+                  client.query = query;
+                  client.release = release;
+                  return release.apply(client, args);
+                }) as typeof release;
+                return client;
+              };
+            },
+          });
+          return { ...scope, business: pool };
+        };
+        const admin = await db.connect("admin");
+        try {
+          // A settlement that fails after a successful paid probe keeps the
+          // previous settings in force, as the refusal tells the owner.
+          const live = await directSettings(scope);
+          if (!live) throw Error("live");
+          send.mockClear();
+          const sabotaged = before("finish", () =>
+            admin.query("update weft.direct_calls set receipt=gen_random_uuid() where probe"),
+          );
+          await expect(
+            activateDirect(sabotaged, live.revision, { ...next, limit: 128 }),
+          ).rejects.toThrow("ai_policy");
+          expect(send).toHaveBeenCalledTimes(2);
+          expect(await directSettings(scope)).toEqual(live);
+          expect(await availableDirect(staff)).toMatchObject({ limit: 64 });
+          // Removing the key inside the probe's last check before transport sends nothing.
+          await admin.query("update weft.direct_calls set lease_until=null");
+          send.mockClear();
+          const removing = before("read", () => removeDirect(scope, live.revision));
+          await expect(
+            activateDirect(removing, live.revision, { ...next, limit: 256 }),
+          ).rejects.toThrow("ai_policy");
+          expect(send.mock.calls.filter(([, init]) => init.body)).toHaveLength(0);
+          expect(await directSettings(scope)).toBeNull();
+        } finally {
+          await admin.end();
+        }
         return;
       }
       if (scenario === "closes unreadable credentials and blocks dispatch after the deadline") {

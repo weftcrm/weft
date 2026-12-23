@@ -1,19 +1,32 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { VaultScope } from "../connectors/vault.ts";
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import { type VaultScope, vaultKeys } from "../connectors/vault.ts";
 import { asViewer } from "../contacts.ts";
 import { CONTACT_ACTIVITY_ADDED_REF, performAction } from "../core-actions.ts";
 import { staffKnowledge } from "../knowledge/index.ts";
+import { availableDirect, directAdapter } from "./direct.ts";
 import { orbioOptions, requestOrbio } from "./orbio.ts";
+import {
+  type PersonalInstallation,
+  personalAccount,
+  personalInstallation,
+  personalQuestion,
+} from "./personal.ts";
 import { decision, followUp, type Selection, selectedContext } from "./policy.ts";
-import { askQuestion, type QuestionAdapter, questionPrompt } from "./question.ts";
+import { type PersonalProvider, personalPrograms, personalProviders } from "./programs.ts";
+import { type AiQuestion, askQuestion, type QuestionAdapter, questionPrompt } from "./question.ts";
 import { requestSurplus, surplusOptions } from "./surplus.ts";
 
 type Settings = { revision: string | null; roles: string[]; hours: number };
 type Call = { time: string; title: string };
+export type Route = "orbio" | "surplus" | "direct" | "personal";
+/** Who pays: the company's own provider key, the person's own subscription, or metered use. */
+export type Payer = "key" | "subscription" | "consumption";
 type Answer = {
   question: string;
   answer: string;
   provider: string;
+  payer?: Payer;
   selected: string[];
   source: string | null;
 };
@@ -30,9 +43,21 @@ type View = {
   texts: Selection[];
   hours: number;
   enabled: boolean;
+  choice: string | null;
+  personal: { id: string; provider: string }[];
+  pending: { state: string; at: string } | null;
   turns: Turn[];
 };
 type Source = { revision: string; title: string; body: string };
+type Options = { personal?: PersonalInstallation };
+type Destination = {
+  label: string;
+  revision: string;
+  route: Route;
+  payer: Payer;
+  provider?: PersonalProvider;
+  ask: (send: string) => QuestionAdapter;
+};
 
 export function assistantSettings({ business, companyId, actor }: VaultScope, change?: Settings) {
   return asViewer(
@@ -67,17 +92,22 @@ async function event<T>(scope: VaultScope, contact: string, op: string, data: ob
   return value;
 }
 
-async function destinations(scope: VaultScope) {
+/** Every destination the existing policies allow this person. The browser
+ * only picks one by revision. Identity, route and price are never read from it. */
+async function destinations(scope: VaultScope, view: View, options: Options) {
+  if (!view.enabled) return [];
   const limited = { ...scope, recordAi: true };
   const orbio = (await orbioOptions(limited))?.decision;
   const surplus = await surplusOptions(limited);
-  const items: { label: string; revision: string; ask: QuestionAdapter }[] = [];
+  const items: Destination[] = [];
   if (orbio?.provider && orbio.revision) {
     const revision = orbio.revision;
     items.push({
       label: "Orbio · " + orbio.provider + " / " + orbio.id,
       revision,
-      ask: async (request) =>
+      route: "orbio",
+      payer: "key",
+      ask: () => async (request) =>
         (
           await requestOrbio(
             limited,
@@ -93,7 +123,9 @@ async function destinations(scope: VaultScope) {
     items.push({
       label: "Surplus · " + surplus.state.approval.provider + " / " + surplus.state.approval.id,
       revision,
-      ask: async (request) =>
+      route: "surplus",
+      payer: "consumption",
+      ask: () => async (request) =>
         (
           await requestSurplus(
             limited,
@@ -104,15 +136,53 @@ async function destinations(scope: VaultScope) {
         ).text,
     });
   }
+  // The direct key has its own role list. The database repeats this check.
+  const direct = await availableDirect(scope).catch(() => null);
+  if (direct?.revision) {
+    const revision = direct.revision;
+    items.push({
+      label: direct.id + " / " + direct.model,
+      revision,
+      route: "direct",
+      payer: "key",
+      // The send event ID is the paid call's ID, so a replay cannot claim twice.
+      ask: (send) => directAdapter(scope, { revision, requestId: send }),
+    });
+  }
+  // Only this person's own connection, and only on a full web session.
+  const installation = options.personal ?? personalInstallation();
+  if (installation.official && scope.actor.credential.kind === "web")
+    for (const account of view.personal) {
+      const provider = account.provider as PersonalProvider;
+      if (!personalProviders.includes(provider) || !personalPrograms[provider].questions) continue;
+      items.push({
+        label: personalPrograms[provider].label,
+        revision: account.id,
+        route: "personal",
+        payer: "subscription",
+        provider,
+        ask: () => personalQuestion(scope, provider, installation),
+      });
+    }
   return items;
 }
 
-export async function recordAssistant(scope: VaultScope, contact: string) {
+const describe = ({ label, revision, route, payer }: Destination) => ({
+  label,
+  revision,
+  route,
+  payer,
+});
+
+export async function recordAssistant(scope: VaultScope, contact: string, options: Options = {}) {
   const view = await event<View>(scope, contact, "view");
-  const providers = view.enabled
-    ? (await destinations(scope)).map(({ label, revision }) => ({ label, revision }))
-    : [];
-  return { ...view, providers };
+  const providers = (await destinations(scope, view, options)).map(describe);
+  const { personal: _, ...rest } = view;
+  return {
+    ...rest,
+    providers,
+    choice: providers.some((p) => p.revision === view.choice) ? view.choice : null,
+  };
 }
 
 export async function assistantCall(
@@ -179,18 +249,21 @@ export type RecordQuestion = {
   source: string | null;
   stamp: string;
 };
+/** What the preview showed. Sending requires the exact token the server issued. */
+export type RecordSend = RecordQuestion & { request: string; token: string };
 
-export async function askRecord(
-  scope: VaultScope,
-  contact: string,
-  input: RecordQuestion,
-  signal: AbortSignal,
-) {
+async function prepared(scope: VaultScope, contact: string, input: RecordQuestion, o: Options) {
   const { question, revision, selected, source, stamp } = input;
   const view = await event<View>(scope, contact, "view");
-  if (!view.enabled || stamp !== view.stamp || !question.trim() || question.length > 4000)
+  if (
+    !view.enabled ||
+    stamp !== view.stamp ||
+    typeof question !== "string" ||
+    !question.trim() ||
+    question.length > 4000
+  )
     throw Error("assistant_changed");
-  const destination = (await destinations(scope)).find((item) => item.revision === revision);
+  const destination = (await destinations(scope, view, o)).find((d) => d.revision === revision);
   if (!destination) throw Error("ai_policy");
   const lookup = async () =>
     source
@@ -201,11 +274,89 @@ export async function askRecord(
   const quote = await lookup();
   if (source && !quote) throw Error("assistant_changed");
   const context = selectedContext(view.texts, selected, view.kind, quote?.body);
+  return { destination, context, lookup, prompt: questionPrompt({ question, context }) };
+}
+
+function seal(scope: VaultScope, contact: string, revision: string, request: string, text: string) {
+  return createHmac("sha256", vaultKeys().authorizationKey)
+    .update(
+      JSON.stringify([
+        "record-ai-preview-v1",
+        scope.companyId,
+        scope.actor.id,
+        contact,
+        revision,
+        request,
+        text,
+      ]),
+    )
+    .digest("hex");
+}
+
+/** A personal account can expire at the provider. Ask the executor before
+ * any record text is prepared for sending, so the person knows to reconnect. */
+async function reachable(scope: VaultScope, destination: Destination, options: Options) {
+  if (destination.route !== "personal" || !destination.provider) return;
+  const state = await personalAccount(
+    scope,
+    destination.provider,
+    "status",
+    options.personal ?? personalInstallation(),
+  );
+  if (state.state !== "connected" || state.questions !== true) throw Error("ai_reconnect");
+}
+
+/** The exact text, destination and payer, before anything leaves Weft. */
+export async function previewRecord(
+  scope: VaultScope,
+  contact: string,
+  input: RecordQuestion,
+  options: Options = {},
+) {
+  const { destination, prompt } = await prepared(scope, contact, input, options);
+  await reachable(scope, destination, options);
+  const request = randomUUID();
+  return {
+    ...describe(destination),
+    prompt,
+    request,
+    token: seal(scope, contact, destination.revision, request, prompt),
+  };
+}
+
+export type Outcome = "answered" | "repeat" | "busy" | "uncertain" | "unanswered";
+
+/** Sends once per request ID. A failure after the adapter may have reached
+ * the provider is reported as uncertain or unanswered and is never retried. */
+export async function askRecord(
+  scope: VaultScope,
+  contact: string,
+  input: RecordSend,
+  signal: AbortSignal,
+  options: Options = {},
+): Promise<Outcome> {
+  const { question, revision, selected, source, stamp, request, token } = input;
+  const { destination, context, lookup, prompt } = await prepared(scope, contact, input, options);
+  const expected = Buffer.from(seal(scope, contact, revision, String(request), prompt));
+  const given = Buffer.from(String(token));
+  if (
+    !/^[0-9a-f-]{36}$/.test(String(request)) ||
+    expected.length !== given.length ||
+    !timingSafeEqual(expected, given)
+  )
+    throw Error("assistant_changed");
+  await reachable(scope, destination, options);
   const authorize = async () => {
     try {
       return (
         !signal.aborted &&
-        (await event<View>(scope, contact, "view")).stamp === stamp &&
+        (
+          await event<{ route: string }>(scope, contact, "check", {
+            stamp,
+            revision,
+            values: { source },
+          })
+        ).route === destination.route &&
         (!source || !!(await lookup())) &&
         !signal.aborted
       );
@@ -214,31 +365,78 @@ export async function askRecord(
     }
   };
   signal.throwIfAborted();
-  const send = await event<{ id: string }>(scope, contact, "send", {
+  const send = await event<{ id?: string; repeat?: true; busy?: true }>(scope, contact, "send", {
     stamp,
     revision,
+    request,
     values: { source },
   });
+  if (send.repeat) return "repeat";
+  if (send.busy) return "busy";
+  if (!send.id) throw Error("assistant_changed");
+  const sent = send.id;
+  // Only the adapter's own authorization opens transport. Before it, nothing left Weft.
+  let armed = false;
+  const adapter = destination.ask(sent);
+  const guarded: QuestionAdapter = (q: AiQuestion) =>
+    adapter({
+      ...q,
+      authorize: async () => {
+        const allowed = await q.authorize();
+        if (allowed === true) armed = true;
+        return allowed;
+      },
+    });
+  let answer: string;
   try {
-    const answer = await askQuestion(destination.ask, {
+    answer = await askQuestion(guarded, {
       question,
       context,
       maxOutputBytes: 16384,
       signal,
       authorize,
     });
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : "";
+    const outcome =
+      destination.route === "personal"
+        ? reason === "ai_uncertain"
+          ? "uncertain"
+          : reason === "ai_unanswered"
+            ? "unanswered"
+            : "failed"
+        : armed && reason !== "ai_busy"
+          ? "uncertain"
+          : "failed";
+    await event(scope, contact, "failed", { id: sent, outcome }).catch(() => undefined);
+    if (outcome === "failed") throw Error(reason === "ai_busy" ? "ai_busy" : "ai_unavailable");
+    return outcome;
+  }
+  try {
     await event(scope, contact, "answer", {
       stamp,
       revision,
-      values: { question, selected, source, answer, provider: destination.label },
+      send: sent,
+      values: {
+        question,
+        selected,
+        source,
+        answer,
+        provider: destination.label,
+        payer: destination.payer,
+      },
     });
   } catch {
-    await event(scope, contact, "failed", { id: send.id }).catch(() => undefined);
-    throw Error("ai_unavailable");
+    // The provider answered, but access or data changed. The answer is withheld.
+    await event(scope, contact, "failed", { id: sent, outcome: "unanswered" }).catch(
+      () => undefined,
+    );
+    return "unanswered";
   }
+  return "answered";
 }
 
-export function disclosedPrompt(view: View, turn: Answer, source?: string) {
+export function disclosedPrompt(view: Pick<View, "texts" | "kind">, turn: Answer, source?: string) {
   return questionPrompt({
     question: turn.question,
     context: selectedContext(view.texts, turn.selected, view.kind, source),

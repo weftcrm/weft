@@ -12,7 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from aiohttp import web
-from protocol import DESTINATIONS, FRAME, PROGRAMS, bridge, valid
+from protocol import ASK_SECONDS, DESTINATIONS, FRAME, PROGRAMS, bridge, valid
 
 
 async def client_hello(reader, host):
@@ -47,7 +47,8 @@ async def client_hello(reader, host):
 
 async def tunnel(provider, reader, writer):
     try:
-        async with asyncio.timeout(30):
+        # A provider connection can last as long as a question.
+        async with asyncio.timeout(max(30, ASK_SECONDS + 2)):
             header = await reader.readuntil(b"\r\n\r\n")
             match = re.fullmatch(rb"CONNECT ([a-z0-9.-]+):443 HTTP/1\.[01]",
                                  header.split(b"\r\n", 1)[0])
@@ -84,7 +85,7 @@ async def handle(request):
     except Exception:
         raise web.HTTPBadRequest() from None
     try:
-        async with asyncio.timeout(30):
+        async with asyncio.timeout(ASK_SECONDS + 2 if body["operation"] == "ask" else 30):
             reader, writer = await asyncio.open_unix_connection("/bus/" + body["provider"], limit=FRAME)
             try:
                 writer.write(json.dumps([body, attempt]).encode() + b"\n")

@@ -28,6 +28,8 @@ import {
   orbioSettings,
   type PersonActor,
   personRights,
+  previewRecord,
+  type RecordQuestion,
   RUNTIME_ROLE,
   readContactActivities,
   readRecordHistory,
@@ -182,14 +184,32 @@ it.each(["calls", "texts", "transport", "retention"])(
         await expect(assistantSettings(staff, settings)).rejects.toThrow();
         expect(await assistantSettings(scope, settings)).toMatchObject({ roles: [sales] });
         expect((await read()).providers).toMatchObject([{ revision }]);
+        // The interface always previews first. Sending reuses the issued request ID.
+        const sendRecord = async (
+          who: typeof scope,
+          id: string,
+          q: RecordQuestion,
+          signal = AbortSignal.timeout(10000),
+        ) => {
+          const shown = await previewRecord(who, id, q);
+          const result = await askRecord(
+            who,
+            id,
+            { ...q, request: shown.request, token: shown.token },
+            signal,
+          );
+          if (result !== "answered") throw Error("ai_" + result);
+          return result;
+        };
         const ask = async (id: string, selected: string[] = [], source: string | null = null) => {
           const view = await recordAssistant(staff, id);
-          return askRecord(
-            staff,
-            id,
-            { revision, stamp: view.stamp, question: "Summary", selected, source },
-            AbortSignal.timeout(10000),
-          );
+          return sendRecord(staff, id, {
+            revision,
+            stamp: view.stamp,
+            question: "Summary",
+            selected,
+            source,
+          });
         };
         const installMessages = async () => {
           expect(
@@ -301,7 +321,11 @@ it.each(["calls", "texts", "transport", "retention"])(
           expect((await read()).turns).toEqual([]);
           expect(await turns(contact)).toBe(2);
           await admin.query("update weft.record_ai_events set created=now()-interval '25 hours'");
-          const { id } = await direct("send", { stamp: (await read()).stamp, revision });
+          const { id } = await direct("send", {
+            stamp: (await read()).stamp,
+            revision,
+            request: randomUUID(),
+          });
           expect(await direct("failed", { id }, owner)).toEqual({ recorded: false });
           await withCompany(jobs, company, (c) => c.query("select weft.sweep_assistants()"));
           expect(await turns(contact)).toBe(0);
@@ -332,12 +356,13 @@ it.each(["calls", "texts", "transport", "retention"])(
             siteId: site,
           });
           const ownerView = await recordAssistant(scope, erased);
-          await askRecord(
-            scope,
-            erased,
-            { revision, stamp: ownerView.stamp, question: "Draft", selected: [], source: null },
-            AbortSignal.timeout(10000),
-          );
+          await sendRecord(scope, erased, {
+            revision,
+            stamp: ownerView.stamp,
+            question: "Draft",
+            selected: [],
+            source: null,
+          });
           expect(await turns(erased)).toBe(1);
           expect(await personRights(business, company, owner, erased, "erase")).toEqual({
             review: false,
@@ -377,8 +402,9 @@ it.each(["calls", "texts", "transport", "retention"])(
 
             return { text: "late answer", usage: { promptTokens: 1, completionTokens: 1 } };
           });
+          // Authorized for transport, then abandoned: uncertain, never retried.
           await expect(
-            askRecord(
+            sendRecord(
               staff,
               contact,
               {
@@ -390,7 +416,8 @@ it.each(["calls", "texts", "transport", "retention"])(
               },
               controller.signal,
             ),
-          ).rejects.toThrow("ai_unavailable");
+          ).rejects.toThrow("ai_uncertain");
+          expect(await count("uncertain")).toBe(1);
           expect(mock.mock.calls.at(-1)?.[5]).toBe(controller.signal);
           expect(await count("answer")).toBe(0);
           const deny = async (revoke: () => Promise<unknown>, quote: string | null = null) => {
@@ -432,7 +459,7 @@ it.each(["calls", "texts", "transport", "retention"])(
           usage: { promptTokens: 2, completionTokens: 1 },
         });
         const question = { revision, stamp: view.stamp, selected, source, question: "Summarise" };
-        await askRecord(staff, contact, question, AbortSignal.timeout(10000));
+        await sendRecord(staff, contact, question);
         expect((await orbioOptions(scope))?.decision?.usage).toEqual({ input: 2, output: 1 });
         const prompt = mock.mock.calls.at(-1)?.[2];
         expect(prompt).not.toContain("Other text");
@@ -448,9 +475,7 @@ it.each(["calls", "texts", "transport", "retention"])(
         expect(await activities()).toEqual([]);
         await changeKnowledge(business, company, owner, { op: "remove", expected: source });
         expect((await read()).turns).toEqual([]);
-        await expect(
-          askRecord(staff, contact, question, AbortSignal.timeout(10000)),
-        ).rejects.toThrow();
+        await expect(sendRecord(staff, contact, question)).rejects.toThrow();
         const request = { op: "request", locale: "it", time: "2030-02-01T11:00" } as const;
         const directStamp = (await read()).stamp;
         const calls = await Promise.allSettled([

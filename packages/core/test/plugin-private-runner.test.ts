@@ -130,6 +130,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0117_direct_ai.sql",
     "packages/core/migrations/0118_web_lines.sql",
     "packages/core/migrations/0119_consent_history_closed.sql",
+    "packages/core/migrations/0120_record_ai_destinations.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",

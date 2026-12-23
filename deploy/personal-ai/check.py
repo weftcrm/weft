@@ -7,6 +7,7 @@ import secrets
 import ssl
 import subprocess
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from protocol import LIMITS, PROGRAMS, PROMPT
@@ -16,6 +17,8 @@ repo = Path(__file__).resolve().parents[2]
 tls = ssl.create_default_context(cafile=str(root / "gateway/ca.crt"))
 tls.verify_flags |= ssl.VERIFY_X509_STRICT
 key = (root / "gateway/bearer").read_text().strip()
+# The question deadline of this deployment. CI shortens it to keep the run short.
+ASK = int(os.environ.get("ASK_SECONDS", "90"))
 
 
 def post(body, path="/v1", token=key, expected=200, timeout=10):
@@ -143,7 +146,7 @@ def check_processes(count, service="claude-ask"):
 
 
 def slow_request(ask, count=1, case="slow"):
-    conn = http.client.HTTPSConnection("localhost", 8443, context=tls, timeout=32)
+    conn = http.client.HTTPSConnection("localhost", 8443, context=tls, timeout=ASK + 5)
     prompt = ask["prompt"].replace("|normal", "|" + case)
     conn.request("POST", "/v1", json.dumps(dict(ask, prompt=prompt)),
                  {"Content-Type": "application/json", "Authorization": "Bearer " + key})
@@ -268,6 +271,16 @@ for provider in PROGRAMS:
     assert call(ask) == expected
     if provider == "Claude":
         assert refreshes(body) == saved + 1
+        # A status and a question on one account at the same moment each save
+        # their refresh. Without the per-account lock, one of them is lost.
+        saved, done = refreshes(body), 0
+        with ThreadPoolExecutor(2) as pool:
+            for _ in range(10):
+                replies = list(pool.map(
+                    lambda request: post(request, timeout=ASK + 5), (status, ask)))
+                assert replies[1] == expected, replies
+                done += sum(r.get("state") in ("connected", "answered") for r in replies)
+        assert refreshes(body) == saved + done, (saved, done)
     assert call(question(body, state["generation"], "a"*65000)) == expected
     assert post(status)["state"] == "connected"
     if provider == "Claude":
@@ -276,7 +289,7 @@ for provider in PROGRAMS:
         started = time.monotonic()
         conn = slow_request(ask)
         assert json.loads(conn.getresponse().read()) == {"state": "uncertain"}
-        assert 27 < time.monotonic() - started < 31
+        assert ASK - 1 < time.monotonic() - started < ASK + 3
         conn.close()
         check_processes(0)
         continue
@@ -284,9 +297,12 @@ for provider in PROGRAMS:
         conn = slow_request(claude_ask)
         assert post(ask)["state"] == "busy"
         assert post(dict(ask, person=secrets.token_hex(32))) == expected
+        started = time.monotonic()
         fast(claude_unlink, "disconnect", "available")
         assert json.loads(conn.getresponse().read()) == {"state": "uncertain"}
         check_processes(0)
+        # Disconnect reaches the running question slot at once, not at its deadline.
+        assert time.monotonic() - started < 3
         conn.close()
         assert post(claude_ask)["state"] == "unavailable"
         print("Claude cancellation and cross-program admission passed")

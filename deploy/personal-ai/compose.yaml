@@ -26,6 +26,7 @@ x-runner: &runner
     LOGIN_PER_COMPANY: ${LOGIN_PER_COMPANY:-2}
     LOGIN_TOTAL: ${LOGIN_TOTAL:-6}
     RETENTION_DAYS: ${RETENTION_DAYS:-30}
+    ASK_SECONDS: ${ASK_SECONDS:-90}
   volumes:
     - bus:/bus
     - profiles:/profiles
@@ -41,6 +42,7 @@ services:
     ports: ["${EXECUTOR_BIND:-127.0.0.1}:8443:8443"]
     environment:
       ORIGIN: ${EXECUTOR_ORIGIN:?executor HTTPS origin}
+      ASK_SECONDS: ${ASK_SECONDS:-90}
     volumes:
       - bus:/bus
       - ${EXECUTOR_DIR}/gateway:/keys:ro

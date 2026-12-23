@@ -46,8 +46,13 @@ export function Ask({
             signal: controller.signal,
           });
           if (!response.ok) {
+            // Anything without the app's own marker, such as a proxy 502, is uncertain.
             setAnswer(
-              response.status === 403 ? failed : response.status === 502 ? unanswered : uncertain,
+              response.status === 403
+                ? failed
+                : response.headers.get("x-weft-outcome") === "unanswered"
+                  ? unanswered
+                  : uncertain,
             );
             return;
           }

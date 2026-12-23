@@ -341,6 +341,7 @@ describe("row-level security", () => {
       "quote_lines",
       "quote_prints",
       "quotes",
+      "record_ai_choices",
       "record_ai_events",
       "record_ai_policy",
       "record_ai_turns",

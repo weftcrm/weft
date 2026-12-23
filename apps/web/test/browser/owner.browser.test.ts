@@ -6421,6 +6421,47 @@ async function checkPersonalAi(browser: Browser) {
     await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
     await expect(card.getByText(/Domanda inviata. Nessuna risposta utilizzabile/)).toBeVisible();
     expect(asks).toBe(4);
+    // A bare 502 from a reverse proxy is not the app's own "unanswered" marker.
+    await page.route("**/settings/ai/personal/ask", (route) => route.fulfill({ status: 502 }));
+    await card.getByLabel("La tua domanda").fill("Proxy");
+    await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
+    await expect(card.getByText(/Esito incerto/)).toBeVisible();
+    await page.unroute("**/settings/ai/personal/ask");
+    expect(asks).toBe(4);
+    // On a record, the subscription answers its holder. At 390 px and with the
+    // keyboard alone, the preview names who answers, who pays and what is sent.
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Anteprima Esempio");
+    await page.getByLabel("Sede").selectOption({ label: "Milano" });
+    await page.getByLabel("Provenienza").selectOption({ label: "Sito web" });
+    await page.getByRole("button", { name: "Aggiungi il contatto" }).press("Enter");
+    await expectAt(page, new RegExp(`${CONTACT_PAGE.source}\\?done=created$`));
+    await page.getByRole("tab", { name: "Panoramica" }).press("Enter");
+    const assistant = page.getByRole("region", { name: "Assistente scheda" });
+    await assistant.locator("summary").first().press("Enter");
+    await expect(assistant).toContainText("Risponde: Il tuo abbonamento · Claude");
+    await assistant.getByLabel("Domanda o richiesta di bozza").focus();
+    await page.keyboard.type("Riga sintetica?");
+    await page.keyboard.press("Tab");
+    const review = assistant.getByRole("button", { name: "Controlla prima di inviare" });
+    await expect(review).toBeFocused();
+    await page.keyboard.press("Enter");
+    const preview = assistant.getByRole("region", { name: "Anteprima dell'invio" });
+    await expect(preview).toContainText("Risponde: Il tuo abbonamento · Claude");
+    await expect(preview).toContainText("Chi paga: Usa il tuo abbonamento personale.");
+    await expect(preview.locator("pre")).toContainText("Riga sintetica?");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(
+      390,
+    );
+    await expectAccessible(page, "Record assistant preview on phone");
+    // Nothing left Weft before the person sends.
+    expect(asks).toBe(4);
+    await preview.getByRole("button", { name: "Invia una volta" }).press("Enter");
+    await expect(assistant.getByText("<em>Risposta privata</em>")).toBeVisible();
+    await expect(assistant).toContainText("Usa il tuo abbonamento personale.");
+    expect(asks).toBe(5);
+    await page.goto("/settings/ai/personal");
     await card.getByRole("button", { name: "Scollega" }).tap();
     await expect(card.getByRole("button", { name: "Collega", exact: true })).toBeVisible();
     for (const name of ["Gemini", "ChatGPT", "Grok"]) {
