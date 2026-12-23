@@ -31,7 +31,8 @@ truncate -s 96M "$work/disk"
 loop=$(losetup --find --show "$work/disk")
 mkdir -p "$by" "$work/mount"
 ln -s "$loop" "$by/weft-test"
-ln -s "/dev/$(lsblk -nro PKNAME "$(findmnt -no SOURCE /)" | head -1)" "$by/weft-system"
+system=$(lsblk -nrpo PKNAME,MOUNTPOINT | awk '$2 == "/" { print $1 }')
+ln -s "$system" "$by/weft-system"
 disk() { "$here/prepare-disk.sh" "$@"; }
 refused "name one disk as" disk "$loop"
 refused "name one disk as" disk
