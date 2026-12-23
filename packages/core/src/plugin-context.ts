@@ -231,6 +231,53 @@ export async function internalDeclaration(
   );
 }
 
+export interface DeclaredHistory {
+  /** Moment of the yes on the declared card, or null. */
+  readonly declaredYesAt: string | null;
+  /** True only while the declaration is still open. */
+  readonly declarationOpen: boolean;
+}
+
+function declaredHistoryValue(value: unknown): DeclaredHistory | null {
+  if (!value || typeof value !== "object") return null;
+  const row = value as { declaredYesAt?: unknown; declarationOpen?: unknown };
+  if (typeof row.declarationOpen !== "boolean") return null;
+  if (row.declaredYesAt !== null && typeof row.declaredYesAt !== "string") return null;
+  return { declaredYesAt: row.declaredYesAt, declarationOpen: row.declarationOpen };
+}
+
+/** Display value for declared history. Never proof of consent. */
+export async function declaredHistory(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  purpose: string,
+  bounds?: PluginCallBounds,
+): Promise<DeclaredHistory | null> {
+  const hash = tokenDigest(token);
+  if (
+    !hash ||
+    !validTarget(target) ||
+    target.operation !== PLUGIN_RECORDS ||
+    target.actor.credential.kind !== "web"
+  )
+    return null;
+  return asPluginViewer(
+    pool,
+    target,
+    async (client) =>
+      declaredHistoryValue(
+        (
+          await client.query<{ declared: unknown }>(
+            "select weft.consent_history($1,$2,$3,$4) declared",
+            [hash, target.pluginId, target.targetId, purpose],
+          )
+        ).rows[0]?.declared,
+      ),
+    bounds,
+  );
+}
+
 export async function liveConsent(
   pool: pg.Pool,
   target: PluginContextTarget,

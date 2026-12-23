@@ -190,6 +190,7 @@ const WEB_PLUGINS = [
   "function weft.meta_inbound(events jsonb, proof_key bytea, blocked bytea): EXECUTE",
   "function weft.calendar_web(op text, data jsonb, secret bytea): EXECUTE",
   "function weft.consent_file(p_receipt uuid): EXECUTE",
+  "function weft.consent_history(p_token bytea, p_plugin text, p_subject uuid, p_purpose text): EXECUTE",
   "function weft.consent_internal(p_token bytea, p_plugin text, p_subject uuid, p_purpose text): EXECUTE",
   "function weft.consent_live(p_token bytea, p_plugin text, p_target uuid, p_subject uuid, p_purpose text): EXECUTE",
   "function weft.consent_options(p_subject uuid): EXECUTE",

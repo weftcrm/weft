@@ -11,7 +11,7 @@ import {
   dispatchResponse,
 } from "../../src/connectors/responses.ts";
 import { vaultKeys } from "../../src/connectors/vault.ts";
-import { internalDeclaration, liveConsent } from "../../src/plugin-context.ts";
+import { declaredHistory, internalDeclaration, liveConsent } from "../../src/plugin-context.ts";
 
 vi.mock("node:dns/promises", () => ({ resolve4: vi.fn() }));
 vi.mock("node:https", () => ({ request: vi.fn() }));
@@ -2690,6 +2690,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0116_sms.sql",
     "packages/core/migrations/0117_direct_ai.sql",
     "packages/core/migrations/0118_web_lines.sql",
+    "packages/core/migrations/0119_consent_history_closed.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -7262,7 +7263,7 @@ it("rejects row locks before the team lock in guarded writers", async () => {
 });
 
 it("records one consent answer and rejects stale links and declarations as evidence", {
-  timeout: 30000,
+  timeout: 180000,
 }, async () => {
   const card = sampleConsentCard();
   const siteId = await createSite(business, company, owner, "Courses");
@@ -7865,7 +7866,160 @@ it("records one consent answer and rejects stale links and declarations as evide
   const excluded = await another("excluded");
   const dependent = await another("dependent");
   const absorbed = await another("absorbed");
-  const roster = [legacy, agreed, withdrawn, shared, dependent, absorbed].sort();
+  const closed = await another("closed");
+  const reopened = await another("reopened");
+  const manualHold = await another("manual-hold");
+  const revokedHold = await another("revoked-hold");
+  const ward = await another("ward");
+  const wardCard = await another("ward-card");
+  const grown = await another("grown");
+  const renewOnly = await another("renew-only");
+  const guarded = await another("guarded");
+  const soleWard = await another("sole-ward");
+  const siblingA = await another("sibling-a");
+  const siblingB = await another("sibling-b");
+  const mergeYes = await another("merge-yes");
+  const mergeNo = await another("merge-no");
+  const mergeYesAbsorbed = await another("merge-yes-absorbed");
+  const mergeNoSurvivor = await another("merge-no-survivor");
+  const mergeCleanA = await another("merge-clean-a");
+  const mergeCleanB = await another("merge-clean-b");
+  const pluginRevoke = await another("plugin-revoke");
+  const eraseHold = await another("erase-hold");
+  const parentShift = await another("parent-shift");
+  const soleShift = await another("sole-shift");
+  const chainYesA = await another("chain-yes-a");
+  const chainYesB = await another("chain-yes-b");
+  const chainYesC = await another("chain-yes-c");
+  const k4Survivor = await another("k4-survivor");
+  const k4Absorbed = await another("k4-absorbed");
+  const r5OpenA = await another("r5-open-a");
+  const r5NoA = await another("r5-no-a");
+  const r5OpenB = await another("r5-open-b");
+  const r5NoB = await another("r5-no-b");
+  const r5OpenC = await another("r5-open-c");
+  const r5MidC = await another("r5-mid-c");
+  const r5NoC = await another("r5-no-c");
+  const r5MergedSurvivor = await another("r5-merged-survivor");
+  const r5MergedAbsorbed = await another("r5-merged-absorbed");
+  const r5WithdrawSurvivor = await another("r5-withdraw-survivor");
+  const r5WithdrawAbsorbed = await another("r5-withdraw-absorbed");
+  const r5DeclareA = await another("r5-declare-a");
+  const r5DeclareB = await another("r5-declare-b");
+  const r5RaceA = await another("r5-race-a");
+  const r5RaceB = await another("r5-race-b");
+  const r5ImportA = await another("r5-import-a");
+  const r5ImportB = await another("r5-import-b");
+  const r6DisOpen = await another("r6-dis-open");
+  const r6DisNo = await another("r6-dis-no");
+  const r6SepOpen = await another("r6-sep-open");
+  const r6SepNo = await another("r6-sep-no");
+  const r6PurpOpen = await another("r6-purp-open");
+  const r6PurpNo = await another("r6-purp-no");
+  const r6YesDis = await another("r6-yes-dis");
+  const r6YesDisNo = await another("r6-yes-dis-no");
+  const r6YesSep = await another("r6-yes-sep");
+  const r6YesSepNo = await another("r6-yes-sep-no");
+  const r6YesPurp = await another("r6-yes-purp");
+  const r6YesPurpNo = await another("r6-yes-purp-no");
+  const r6RootSurvivor = await another("r6-root-survivor");
+  const r6RootAbsorbed = await another("r6-root-absorbed");
+  const r6Carry = await another("r6-carry");
+  const r6CarryNo = await another("r6-carry-no");
+  const r6SpreadOpen = await another("r6-spread-open");
+  const r6SpreadYes = await another("r6-spread-yes");
+  const r6PastA = await another("r6-past-a");
+  const r6PastB = await another("r6-past-b");
+  const r6LiveA = await another("r6-live-a");
+  const r6LiveB = await another("r6-live-b");
+  const r6Lock = await another("r6-lock");
+  const r6LockNo = await another("r6-lock-no");
+  const r6RevDisYes = await another("r6-rev-dis-yes");
+  const r6RevDisLive = await another("r6-rev-dis-live");
+  const r6RevPurpYes = await another("r6-rev-purp-yes");
+  const r6RevPurpLive = await another("r6-rev-purp-live");
+  const soleAlready = await another("sole-already");
+  const roster = [
+    legacy,
+    agreed,
+    withdrawn,
+    shared,
+    dependent,
+    absorbed,
+    closed,
+    reopened,
+    manualHold,
+    revokedHold,
+    ward,
+    wardCard,
+    grown,
+    renewOnly,
+    guarded,
+    soleWard,
+    siblingA,
+    siblingB,
+    mergeYes,
+    mergeNo,
+    mergeYesAbsorbed,
+    mergeNoSurvivor,
+    mergeCleanA,
+    mergeCleanB,
+    pluginRevoke,
+    eraseHold,
+    parentShift,
+    soleShift,
+    chainYesA,
+    chainYesB,
+    chainYesC,
+    k4Survivor,
+    k4Absorbed,
+    r5OpenA,
+    r5NoA,
+    r5OpenB,
+    r5NoB,
+    r5OpenC,
+    r5MidC,
+    r5NoC,
+    r5MergedSurvivor,
+    r5MergedAbsorbed,
+    r5WithdrawSurvivor,
+    r5WithdrawAbsorbed,
+    r5DeclareA,
+    r5DeclareB,
+    r5RaceA,
+    r5RaceB,
+    r5ImportA,
+    r5ImportB,
+    r6DisOpen,
+    r6DisNo,
+    r6SepOpen,
+    r6SepNo,
+    r6PurpOpen,
+    r6PurpNo,
+    r6YesDis,
+    r6YesDisNo,
+    r6YesSep,
+    r6YesSepNo,
+    r6YesPurp,
+    r6YesPurpNo,
+    r6RootSurvivor,
+    r6RootAbsorbed,
+    r6Carry,
+    r6CarryNo,
+    r6SpreadOpen,
+    r6SpreadYes,
+    r6PastA,
+    r6PastB,
+    r6LiveA,
+    r6LiveB,
+    r6Lock,
+    r6LockNo,
+    r6RevDisYes,
+    r6RevDisLive,
+    r6RevPurpYes,
+    r6RevPurpLive,
+    soleAlready,
+  ].sort();
   const seal = (subjects: string[]) => ({
     subjects,
     sha256: createHash("sha256")
@@ -8011,6 +8165,7 @@ it("records one consent answer and rejects stale links and declarations as evide
     "asset_download",
     "asset_link",
     "asset_view_chunk",
+    "consent_history",
     "consent_options",
     "contact_private_assets",
     "import_original",
@@ -8038,6 +8193,18 @@ it("records one consent answer and rejects stale links and declarations as evide
       await releasePluginContext(business, context, key);
     }
   };
+  const historyFlag = async (targetId: string) => {
+    const context = { ...display, targetId };
+    const key = await needToken(context);
+    try {
+      return await declaredHistory(business, context, key, "suggestions");
+    } finally {
+      await releasePluginContext(business, context, key);
+    }
+  };
+  const historyClosed = { declaredYesAt: null, declarationOpen: false };
+  const historyOpen = { declaredYesAt: null, declarationOpen: true };
+  expect(await historyFlag(legacy)).toEqual(historyOpen);
   expect(await status(agreed)).toBe("none");
   const firstRefusal = await another("refusal");
   await answer(await token(false, "link", firstRefusal), "no");
@@ -8096,6 +8263,124 @@ it("records one consent answer and rejects stale links and declarations as evide
   await releaseHold(excluded);
   expect(await read(pendingToken)).not.toBeNull();
   expect(await declare(dependent)).toBe(eligible.sha256);
+  expect(await declare(closed)).toBe(eligible.sha256);
+  expect(await declare(reopened)).toBe(eligible.sha256);
+  expect(await declare(manualHold)).toBe(eligible.sha256);
+  expect(await declare(revokedHold)).toBe(eligible.sha256);
+  expect(await declare(ward)).toBe(eligible.sha256);
+  expect(await declare(wardCard)).toBe(eligible.sha256);
+  expect(await declare(grown)).toBe(eligible.sha256);
+  expect(await declare(renewOnly)).toBe(eligible.sha256);
+  expect(await declare(guarded)).toBe(eligible.sha256);
+  expect(await declare(soleWard)).toBe(eligible.sha256);
+  expect(await declare(siblingA)).toBe(eligible.sha256);
+  expect(await declare(siblingB)).toBe(eligible.sha256);
+  expect(await declare(mergeYes)).toBe(eligible.sha256);
+  expect(await declare(mergeNo)).toBe(eligible.sha256);
+  expect(await declare(mergeYesAbsorbed)).toBe(eligible.sha256);
+  expect(await declare(mergeNoSurvivor)).toBe(eligible.sha256);
+  expect(await declare(mergeCleanA)).toBe(eligible.sha256);
+  expect(await declare(mergeCleanB)).toBe(eligible.sha256);
+  expect(await declare(pluginRevoke)).toBe(eligible.sha256);
+  expect(await declare(eraseHold)).toBe(eligible.sha256);
+  expect(await declare(parentShift)).toBe(eligible.sha256);
+  expect(await declare(soleShift)).toBe(eligible.sha256);
+  expect(await declare(chainYesA)).toBe(eligible.sha256);
+  expect(await declare(chainYesB)).toBe(eligible.sha256);
+  expect(await declare(chainYesC)).toBe(eligible.sha256);
+  expect(await declare(k4Survivor)).toBe(eligible.sha256);
+  expect(await declare(k4Absorbed)).toBe(eligible.sha256);
+  expect(await declare(r5OpenA)).toBe(eligible.sha256);
+  expect(await declare(r5OpenB)).toBe(eligible.sha256);
+  expect(await declare(r5OpenC)).toBe(eligible.sha256);
+  expect(await declare(r5MergedSurvivor)).toBe(eligible.sha256);
+  expect(await declare(r5MergedAbsorbed)).toBe(eligible.sha256);
+  expect(await declare(r5WithdrawSurvivor)).toBe(eligible.sha256);
+  expect(await declare(r5WithdrawAbsorbed)).toBe(eligible.sha256);
+  expect(await declare(r5ImportA)).toBe(eligible.sha256);
+  expect(await declare(r6DisOpen)).toBe(eligible.sha256);
+  expect(await declare(r6SepOpen)).toBe(eligible.sha256);
+  expect(await declare(r6PurpOpen)).toBe(eligible.sha256);
+  expect(await declare(r6YesDis)).toBe(eligible.sha256);
+  expect(await declare(r6YesSep)).toBe(eligible.sha256);
+  expect(await declare(r6YesPurp)).toBe(eligible.sha256);
+  expect(await declare(r6RootSurvivor)).toBe(eligible.sha256);
+  expect(await declare(r6Carry)).toBe(eligible.sha256);
+  expect(await declare(r6SpreadOpen)).toBe(eligible.sha256);
+  expect(await declare(r6SpreadYes)).toBe(eligible.sha256);
+  expect(await declare(r6RevDisYes)).toBe(eligible.sha256);
+  expect(await declare(r6RevPurpYes)).toBe(eligible.sha256);
+  expect(await declare(soleAlready)).toBe(eligible.sha256);
+  // M8: a no after unmerge does not block a later declaration of the other contact.
+  await mergeContacts(business, company, owner, r6PastA, r6PastB);
+  await unmergeContacts(business, company, owner, r6PastA, r6PastB);
+  await answer(await token(false, "link", r6PastB), "no");
+  expect(await declare(r6PastA)).toBe(eligible.sha256);
+  // M12: a live withdrawal in the current tree refuses a declaration.
+  await answer(await token(false, "link", r6LiveB), "yes");
+  const r6LiveState = (
+    await admin.query("select state from weft.consent_receipts where subject=$1", [r6LiveB])
+  ).rows[0]?.state;
+  await admin.query(
+    "update weft.plugin_company_records set value=value||jsonb_build_object('withdrawn',true),version=version+1 where id=$1",
+    [r6LiveState],
+  );
+  expect(await status(r6LiveB)).toBe("revoked");
+  await mergeContacts(business, company, owner, r6LiveA, r6LiveB);
+  expect(await declare(r6LiveA)).toBe(false);
+  await unmergeContacts(business, company, owner, r6LiveA, r6LiveB);
+  // M13: a merge that already waits for the team lock runs before a declaration
+  // that starts while that lock is held. The declaration then sees the no.
+  await answer(await token(false, "link", r6LockNo), "no");
+  const lockHolder = await db.connect("admin");
+  await lockHolder.query("begin");
+  try {
+    await lockHolder.query("select weft.lock_team($1)", [company]);
+    const waiting = async (needle: string) =>
+      (
+        await admin.query(
+          "select count(*)::int as n from pg_stat_activity where datname=current_database() and pid<>pg_backend_pid() and wait_event_type='Lock' and query like $1",
+          [`%${needle}%`],
+        )
+      ).rows[0].n;
+    const lockedMerge = mergeContacts(business, company, owner, r6Lock, r6LockNo);
+    await expect.poll(() => waiting("contact_merge")).toBe(1);
+    const lockedDeclare = declare(r6Lock);
+    await expect.poll(() => waiting("consent_declare")).toBe(1);
+    await lockHolder.query("commit");
+    await lockedMerge;
+    expect(await lockedDeclare).toBe(false);
+    expect(
+      (
+        await admin.query(
+          "select ended_at from weft.consent_declarations where subject=$1 and ended_at is null",
+          [r6Lock],
+        )
+      ).rowCount,
+    ).toBe(0);
+  } finally {
+    await lockHolder.query("rollback");
+    await lockHolder.end();
+  }
+  await unmergeContacts(business, company, owner, r6Lock, r6LockNo);
+  // R5: a declaration stays refused after a cautious merge, including after unmerge.
+  await answer(await token(false, "link", r5DeclareB), "no");
+  await mergeContacts(business, company, owner, r5DeclareA, r5DeclareB);
+  expect(await declare(r5DeclareA)).toBe(false);
+  await unmergeContacts(business, company, owner, r5DeclareA, r5DeclareB);
+  expect(await declare(r5DeclareA)).toBe(false);
+  await answer(await token(false, "link", r5RaceB), "no");
+  await Promise.all([mergeContacts(business, company, owner, r5RaceA, r5RaceB), declare(r5RaceA)]);
+  expect(
+    (
+      await admin.query(
+        "select ended_at from weft.consent_declarations where subject=$1 and ended_at is null",
+        [r5RaceA],
+      )
+    ).rowCount,
+  ).toBe(0);
+  await unmergeContacts(business, company, owner, r5RaceA, r5RaceB);
+  expect(await declare(r5RaceA)).toBe(false);
   const dependentContext = { ...display, targetId: dependent };
   const dependentToken = await needToken(dependentContext);
   const dependentFlag = () =>
@@ -8161,6 +8446,63 @@ it("records one consent answer and rejects stale links and declarations as evide
   const joint = await historical([shared, withdrawn]);
   const solo = await historical([shared]);
   const combined = await historical([absorbed, shared]);
+  const legacySolo = await historical([legacy]);
+  const agreedSolo = await historical([agreed]);
+  const closedSolo = await historical([closed]);
+  const reopenedSolo = await historical([reopened]);
+  const manualSolo = await historical([manualHold]);
+  const revokedSolo = await historical([revokedHold]);
+  const wardSolo = await historical([ward]);
+  const wardCardSolo = await historical([wardCard]);
+  const grownSolo = await historical([grown]);
+  const renewSolo = await historical([renewOnly]);
+  const guardedSolo = await historical([guarded]);
+  const soleSolo = await historical([soleWard]);
+  const siblingASolo = await historical([siblingA]);
+  const siblingBSolo = await historical([siblingB]);
+  const mergeYesSolo = await historical([mergeYes]);
+  const mergeAbsorbedSolo = await historical([mergeYesAbsorbed]);
+  const mergeCleanSolo = await historical([mergeCleanA]);
+  const pluginRevokeSolo = await historical([pluginRevoke]);
+  const eraseSolo = await historical([eraseHold]);
+  const parentShiftSolo = await historical([parentShift]);
+  const soleShiftSolo = await historical([soleShift]);
+  const chainYesASolo = await historical([chainYesA]);
+  const chainYesBSolo = await historical([chainYesB]);
+  const chainYesCSolo = await historical([chainYesC]);
+  const k4AbsorbedSolo = await historical([k4Absorbed]);
+  const r5OpenASolo = await historical([r5OpenA]);
+  const r5OpenBSolo = await historical([r5OpenB]);
+  const r5OpenCSolo = await historical([r5OpenC]);
+  const r5MergedAbsorbedSolo = await historical([r5MergedAbsorbed]);
+  const r5WithdrawAbsorbedSolo = await historical([r5WithdrawAbsorbed]);
+  const r6DisOpenSolo = await historical([r6DisOpen]);
+  const r6SepOpenSolo = await historical([r6SepOpen]);
+  const r6PurpOpenSolo = await historical([r6PurpOpen]);
+  const r6YesDisSolo = await historical([r6YesDis]);
+  const r6YesSepSolo = await historical([r6YesSep]);
+  const r6YesPurpSolo = await historical([r6YesPurp]);
+  const r6RootSurvivorSolo = await historical([r6RootSurvivor]);
+  const r6SpreadOpenSolo = await historical([r6SpreadOpen]);
+  const r6SpreadYesSolo = await historical([r6SpreadYes]);
+  const r6RevDisYesSolo = await historical([r6RevDisYes]);
+  const r6RevPurpYesSolo = await historical([r6RevPurpYes]);
+  const soleAlreadySolo = await historical([soleAlready]);
+  await answer(await token(false, "link", r5ImportB), "no");
+  const r5ImportRace = await Promise.allSettled([
+    historical([r5ImportA]),
+    mergeContacts(business, company, owner, r5ImportA, r5ImportB),
+  ]);
+  expect(
+    (
+      await admin.query(
+        "select ended_at from weft.consent_declarations where subject=$1 and ended_at is null",
+        [r5ImportA],
+      )
+    ).rowCount,
+  ).toBe(0);
+  await unmergeContacts(business, company, owner, r5ImportA, r5ImportB);
+  await expect(historical([r5DeclareA])).rejects.toThrow();
   await closeImportSession(business, company, owner, files, "completed");
   const view = (subject: string, id: string) =>
     openPrivateModelAsset(business, company, owner, subject, id, "obj");
@@ -8184,7 +8526,14 @@ it("records one consent answer and rejects stale links and declarations as evide
   expect(() => selectedContext(assistant.texts, [model], assistant.kind)).toThrow("stale_text");
   expect(await reads()).toBe(0);
   expect(await view(legacy, model)).toBeDefined();
-  expect((await options(legacy))?.originals).toEqual([{ id: model, name: "historical.obj" }]);
+  expect(await view(legacy, legacySolo)).toBeDefined();
+  expect((await options(legacy))?.originals).toEqual(
+    expect.arrayContaining([
+      { id: model, name: "historical.obj" },
+      { id: legacySolo, name: "historical.obj" },
+    ]),
+  );
+  expect((await options(legacy))?.originals).toHaveLength(2);
   // External consumers must still see neither an authorized original nor a proof.
   await admin.query("begin");
   try {
@@ -8210,13 +8559,20 @@ it("records one consent answer and rejects stale links and declarations as evide
   expect(await view(legacy, model)).toBeUndefined();
   await assign(shared, owner.id);
   expect(await listContactPrivateAssets(business, company, sales, legacy)).toEqual([]);
-  expect(await listContactPrivateAssets(business, company, owner, legacy)).toMatchObject([
-    { id: model },
-  ]);
-  expect(await reads()).toBe(1);
+  expect(await listContactPrivateAssets(business, company, owner, legacy)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: model }),
+      expect.objectContaining({ id: legacySolo }),
+    ]),
+  );
+  expect(await listContactPrivateAssets(business, company, owner, legacy)).toHaveLength(2);
+  expect(await reads()).toBe(2);
   const key = (await issueAssetLink(business, company, owner, model))?.split("#")[1];
   if (!key) throw Error("missing link");
+  const soloKey = (await issueAssetLink(business, company, owner, legacySolo))?.split("#")[1];
+  if (!soloKey) throw Error("missing solo link");
   const download = () => openAssetDownload(business, company, owner, model, key);
+  const soloDownload = () => openAssetDownload(business, company, owner, legacySolo, soloKey);
   const blocked = async () => {
     expect(await listContactPrivateAssets(business, company, owner, legacy)).toEqual([]);
     expect(await view(legacy, model)).toBeUndefined();
@@ -8237,7 +8593,7 @@ it("records one consent answer and rejects stale links and declarations as evide
   await admin.query("update weft.plugins set state='enabled' where id=$1", [plugin]);
   const interrupted = (await download())?.body.getReader();
   expect((await interrupted?.read())?.value?.length).toBe(65536);
-  expect(await reads()).toBe(2);
+  expect(await reads()).toBe(3);
   const grants = await admin.query(
     "update weft.role_grants set fields=array_remove(fields,'files') where company_id=$1 and resource='contact' and operation='read' and 'files'=any(fields) returning id",
     [company],
@@ -8252,9 +8608,13 @@ it("records one consent answer and rejects stale links and declarations as evide
   expect(await view(legacy, model)).toBeDefined();
   await assign(legacy, sales.id);
   await assign(shared, sales.id);
-  expect(await listContactPrivateAssets(business, company, sales, legacy)).toMatchObject([
-    { id: model },
-  ]);
+  expect(await listContactPrivateAssets(business, company, sales, legacy)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ id: model }),
+      expect.objectContaining({ id: legacySolo }),
+    ]),
+  );
+  expect(await listContactPrivateAssets(business, company, sales, legacy)).toHaveLength(2);
   expect(await openAssetDownload(business, company, sales, model, key)).toBeUndefined();
   await assign(legacy, owner.id);
   await assign(shared, owner.id);
@@ -8275,11 +8635,40 @@ it("records one consent answer and rejects stale links and declarations as evide
     await internalDeclaration(business, display, await needToken(display), "suggestions"),
   ).toBe(false);
   expect(await status(legacy)).toBe("no");
+  expect(await historyFlag(legacy)).toEqual(historyClosed);
   await expect(reader?.read()).rejects.toThrow();
   expect(await download()).toBeUndefined();
+  expect(await soloDownload()).toBeUndefined();
+  expect(await view(legacy, legacySolo)).toBeUndefined();
   expect(await view(shared, model)).toBeUndefined();
-  await answer(await token(false, "link", agreed), "yes");
+  const agreedTicket = await token(false, "link", agreed);
+  expect(
+    (
+      await admin.query("select shown_variant from weft.consent_requests where subject=$1", [
+        agreed,
+      ])
+    ).rows[0]?.shown_variant,
+  ).toBe("declared");
+  await answer(agreedTicket, "yes");
   expect(await ended(agreed)).toBe("yes");
+  expect(await view(agreed, agreedSolo)).toBeDefined();
+  const agreedYes = (
+    await admin.query<{ at: Date }>(
+      "select declared_yes_at at from weft.consent_declarations where subject=$1",
+      [agreed],
+    )
+  ).rows[0]?.at;
+  if (!agreedYes) throw Error("missing declared yes");
+  const agreedHistory = await historyFlag(agreed);
+  expect(agreedHistory?.declarationOpen).toBe(false);
+  expect(Date.parse(agreedHistory?.declaredYesAt ?? "")).toBe(agreedYes.getTime());
+  expect(
+    (
+      await admin.query("select shown_variant from weft.consent_requests where subject=$1", [
+        agreed,
+      ])
+    ).rows[0]?.shown_variant,
+  ).toBe("self");
   await answer(await token(false, "link", shared), "yes");
   expect(await ended(shared)).toBe("yes");
   expect(await status(shared)).toBe("yes");
@@ -8361,7 +8750,7 @@ it("records one consent answer and rejects stale links and declarations as evide
   await admin.query("delete from weft.plugin_company_records where id=$1", [external]);
   expect((await options(withdrawn))?.status).toBe("none");
   // Subject exports carry exact self evidence, never another person's receipt or a bearer.
-  const rights = async (id: string, operation: "export" | "erase") =>
+  const rights = async (id: string, operation: "export" | "erase" | "resolve") =>
     asViewer(
       business,
       company,
@@ -8373,9 +8762,31 @@ it("records one consent answer and rejects stale links and declarations as evide
   const parentExport = await rights(subject, "export");
   expect(parentExport.review).toBe(true);
   expect(parentExport.consents.receipts).toHaveLength(2);
-  expect(await rights(legacy, "export")).toMatchObject({
+  const refused = await rights(legacy, "export");
+  expect(refused).toMatchObject({
     consents: { refusals: [{ version: "1" }], declarations: [{ endedBy: "no" }] },
   });
+  expect(
+    refused.originals.some(
+      (row: { name: string; bytes: string }) =>
+        row.name === "historical.obj" && Buffer.from(row.bytes, "base64").equals(bytes),
+    ),
+  ).toBe(true);
+  await answer(await token(false, "link", closed), "no");
+  expect(await ended(closed)).toBe("no");
+  expect(await view(closed, closedSolo)).toBeUndefined();
+  expect(await historyFlag(closed)).toEqual(historyClosed);
+  const closedExport = await rights(closed, "export");
+  expect(
+    closedExport.originals.some(
+      (row: { name: string; bytes: string }) =>
+        row.name === "historical.obj" && Buffer.from(row.bytes, "base64").equals(bytes),
+    ),
+  ).toBe(true);
+  expect(await rights(closed, "erase")).toMatchObject({ review: false });
+  expect(
+    (await admin.query("select from weft.private_assets where id=$1", [closedSolo])).rowCount,
+  ).toBe(0);
   const [yesFile] = await receipts(agreed);
   const reviewKey = await token(true, "link", agreed);
   const own = await rights(agreed, "export");
@@ -8408,10 +8819,1010 @@ it("records one consent answer and rejects stale links and declarations as evide
       ])
     ).rows,
   ).toEqual([{ reason: "—", ended_by: "yes" }]);
-  await outside(legacy, true);
+  await answer(await token(true, "link", legacy), "yes");
   expect((await options(legacy))?.status).toBe("yes");
+  expect(await status(legacy)).toBe("yes");
+  expect(await ended(legacy)).toBe("no");
+  expect(await historyFlag(legacy)).toEqual(historyClosed);
+  expect(await view(legacy, legacySolo)).toBeUndefined();
+  expect(await view(legacy, model)).toBeUndefined();
+  expect(await soloDownload()).toBeUndefined();
+  expect(await download()).toBeUndefined();
+  expect(await issueAssetLink(business, company, owner, legacySolo)).toBeUndefined();
+  expect(await listContactPrivateAssets(business, company, owner, legacy)).toEqual([]);
+  await admin.query(
+    "update weft.plugins set manifest=jsonb_set(manifest,'{data,grants}',$1::jsonb) where id=$2",
+    [
+      JSON.stringify([
+        { resource: "courses.state", op: "update", fields: ["value"] },
+        { resource: "courses.proof", op: "read", fields: ["version"] },
+      ]),
+      plugin,
+    ],
+  );
+  const laterFiles = await openImportSession(business, company, owner, {
+    source: "later-models",
+    adapterKind: "private_assets",
+    batchKey: "batch",
+  });
+  await expect(
+    importAsset(business, company, owner, laterFiles, {
+      sourceTable: "models",
+      sourceKey: randomUUID(),
+      authorId: owner.id,
+      createdAt: "2026-12-20T10:00:00Z",
+      subjects: [legacy],
+      purpose: "consent",
+      displayName: "historical.obj",
+      sha256: createHash("sha256").update(bytes).digest("hex"),
+      bytes,
+      consent: { purpose: "suggestions", historyPlugin: plugin },
+    }),
+  ).rejects.toThrow();
+  const [live] = await receipts(legacy);
+  if (!live) throw Error("missing live proof");
+  const versions = (
+    await admin.query(
+      `select s.version as "stateVersion", p.version as "proofVersion"
+       from weft.plugin_company_records s
+       join weft.plugin_company_records p on p.company_id=s.company_id and p.id=$2
+       where s.company_id=$1 and s.id=$3`,
+      [company, live.proof, live.state],
+    )
+  ).rows[0];
+  if (!versions) throw Error("missing live versions");
+  const freshBytes = Buffer.from("v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+  const fresh = await importAsset(business, company, owner, laterFiles, {
+    sourceTable: "models",
+    sourceKey: randomUUID(),
+    authorId: owner.id,
+    createdAt: "2026-12-20T10:00:00Z",
+    subjects: [legacy],
+    purpose: "consent",
+    displayName: "fresh.obj",
+    sha256: createHash("sha256").update(freshBytes).digest("hex"),
+    bytes: freshBytes,
+    consent: {
+      purpose: "suggestions",
+      proof: live.proof,
+      proofVersion: versions.proofVersion,
+      state: live.state,
+      version: versions.stateVersion,
+    },
+  });
+  if (fresh.outcome !== "applied" || !fresh.targetId) throw Error("missing fresh original");
+  await closeImportSession(business, company, owner, laterFiles, "completed");
+  expect(await view(legacy, fresh.targetId)).toBeDefined();
+  expect(await view(legacy, legacySolo)).toBeUndefined();
   await answer(await token(true, "link", legacy), "no");
   expect(await status(legacy)).toBe("revoked");
+  expect(await historyFlag(legacy)).toEqual(historyClosed);
+  expect(await view(legacy, legacySolo)).toBeUndefined();
+  expect(await soloDownload()).toBeUndefined();
+  expect(await download()).toBeUndefined();
+  expect(await view(legacy, fresh.targetId)).toBeUndefined();
+
+  // A: declared yes, withdrawal, ordinary yes. Old originals stay closed.
+  await answer(await token(false, "link", reopened), "yes");
+  expect(await view(reopened, reopenedSolo)).toBeDefined();
+  const reopenedYes = (await historyFlag(reopened))?.declaredYesAt;
+  expect(reopenedYes).toEqual(expect.any(String));
+  await answer(await token(true, "link", reopened), "no");
+  expect(await status(reopened)).toBe("revoked");
+  expect(await historyFlag(reopened)).toEqual(historyClosed);
+  expect(await view(reopened, reopenedSolo)).toBeUndefined();
+  await answer(await token(true, "link", reopened), "yes");
+  expect(await status(reopened)).toBe("yes");
+  expect(await historyFlag(reopened)).toEqual(historyClosed);
+  expect(await view(reopened, reopenedSolo)).toBeUndefined();
+  expect((await historyFlag(reopened))?.declaredYesAt).not.toBe(reopenedYes);
+
+  // B: manual proof while declared closes old originals.
+  expect(await status(manualHold)).toBe("declared");
+  expect(await historyFlag(manualHold)).toEqual(historyOpen);
+  await outside(manualHold, true);
+  expect(await status(manualHold)).toBe("yes");
+  expect(await ended(manualHold)).toBe("yes");
+  expect(
+    (
+      await admin.query("select declared_yes_at from weft.consent_declarations where subject=$1", [
+        manualHold,
+      ])
+    ).rows[0]?.declared_yes_at,
+  ).toBeNull();
+  expect(await historyFlag(manualHold)).toEqual(historyClosed);
+  expect(await view(manualHold, manualSolo)).toBeUndefined();
+
+  // M2: revoked close, then an ordinary yes, stays closed.
+  const revokedProof = await outside(revokedHold, true);
+  expect(await status(revokedHold)).toBe("yes");
+  await admin.query(
+    "update weft.plugin_company_records set value=value||jsonb_build_object('withdrawn',true),version=version+1 where id=$1",
+    [revokedProof],
+  );
+  expect(await status(revokedHold)).toBe("revoked");
+  expect(await view(revokedHold, revokedSolo)).toBeUndefined();
+  await answer(await token(true, "link", revokedHold), "yes");
+  expect(await status(revokedHold)).toBe("yes");
+  expect(await historyFlag(revokedHold)).toEqual(historyClosed);
+  expect(await view(revokedHold, revokedSolo)).toBeUndefined();
+
+  // M3: a yes with no declaration is not declared history.
+  const plainYes = await createContact(business, company, owner, {
+    kind: "person",
+    siteId,
+    name: "Plain",
+  });
+  await outside(plainYes, true);
+  expect(await status(plainYes)).toBe("yes");
+  expect(await historyFlag(plainYes)).toEqual(historyClosed);
+
+  // M5 and M7: a viewer who is not the assignee, and a plugin chain, are denied.
+  // Site scope lets sales open a records context; consent_history still requires
+  // the assignee through company_contact_allowed.
+  await admin.query(
+    `update weft.role_grants g set scope='site'
+      from weft.roles r where r.id=g.role_id and r.company_id=$1 and r.ready_key='sales'
+        and g.resource='contact' and g.operation='read'`,
+    [company],
+  );
+  try {
+    const salesHistory = await needToken({ ...display, actor: sales, targetId: manualHold });
+    expect(
+      await declaredHistory(
+        business,
+        { ...display, actor: sales, targetId: manualHold },
+        salesHistory,
+        "suggestions",
+      ),
+    ).toBeNull();
+    await releasePluginContext(
+      business,
+      { ...display, actor: sales, targetId: manualHold },
+      salesHistory,
+    );
+  } finally {
+    await admin.query(
+      `update weft.role_grants g set scope='own'
+        from weft.roles r where r.id=g.role_id and r.company_id=$1 and r.ready_key='sales'
+          and g.resource='contact' and g.operation='read'`,
+      [company],
+    );
+  }
+  const liveDelegated = await needToken(display, {
+    pluginId: caller.pluginId,
+    token: await needToken(caller),
+  });
+  expect(await declaredHistory(business, display, liveDelegated, "suggestions")).toBeNull();
+  await releasePluginContext(business, display, liveDelegated);
+
+  // B and point 3: parent ordinary yes closes; declared parent text opens.
+  await admin.query(
+    "insert into weft.contact_relations(company_id,first_id,second_id,type) values($1,least($2::uuid,$3::uuid),greatest($2,$3),'family')",
+    [company, ward, subject],
+  );
+  await admin.query(
+    "insert into weft.contact_relations(company_id,first_id,second_id,type) values($1,least($2::uuid,$3::uuid),greatest($2,$3),'family')",
+    [company, wardCard, subject],
+  );
+  const wardTicket = (
+    await issueConsent(business, company, owner, {
+      ...target,
+      subject: ward,
+      role: "parent",
+      birth: new Date().getFullYear() - 10 + "-02-01",
+      channel: "link",
+      responder: subject,
+      review: false,
+    })
+  )?.token;
+  if (!wardTicket) throw Error("missing parent ticket");
+  expect(
+    (await admin.query("select shown_variant from weft.consent_requests where subject=$1", [ward]))
+      .rows[0]?.shown_variant,
+  ).toBe("parent");
+  expect((await read(wardTicket))?.text.question).toContain(copy.parent.question);
+  await answer(wardTicket, "yes");
+  expect(await status(ward)).toBe("yes");
+  expect(await historyFlag(ward)).toEqual(historyClosed);
+  expect(await view(ward, wardSolo)).toBeUndefined();
+
+  const declaredParent = {
+    ...copy.parent,
+    question: "Abbiamo già i dati di {givenName}. Confermi?",
+  };
+  await changeCard("declared-parent", { declaredParent });
+  const wardCardTicket = (
+    await issueConsent(business, company, owner, {
+      ...target,
+      subject: wardCard,
+      role: "parent",
+      birth: new Date().getFullYear() - 10 + "-02-01",
+      channel: "link",
+      responder: subject,
+      review: false,
+    })
+  )?.token;
+  if (!wardCardTicket) throw Error("missing declared parent ticket");
+  expect(
+    (
+      await admin.query("select shown_variant from weft.consent_requests where subject=$1", [
+        wardCard,
+      ])
+    ).rows[0]?.shown_variant,
+  ).toBe("declared");
+  expect((await read(wardCardTicket))?.text.question).toContain("Abbiamo già i dati");
+  await answer(wardCardTicket, "yes");
+  expect(await view(wardCard, wardCardSolo)).toBeDefined();
+  expect((await historyFlag(wardCard))?.declaredYesAt).toEqual(expect.any(String));
+  await changeCard("1", {});
+
+  const familyDeclaredParent = {
+    ...copy.parent,
+    question: "Abbiamo già i dati di {givenName}. Confermi?",
+  };
+  const declaredSoleParent = {
+    ...copy.soleParent,
+    question: "Abbiamo già i dati di {givenName}. Confermi?",
+  };
+  const declaredGuardian = {
+    ...copy.guardian,
+    question: "Abbiamo già i dati di {givenName}. Confermi?",
+  };
+  const familyTicket = async (
+    id: string,
+    role: "parent" | "soleParent" | "guardian",
+    responder: string,
+    review = false,
+  ) =>
+    (
+      await issueConsent(business, company, owner, {
+        ...target,
+        subject: id,
+        role,
+        birth: new Date().getFullYear() - 10 + "-02-01",
+        channel: "link",
+        responder,
+        review,
+      })
+    )?.token;
+  const linkChildFamily = async (childId: string, responder: string) =>
+    admin.query(
+      "insert into weft.contact_relations(company_id,first_id,second_id,type) values($1,least($2::uuid,$3::uuid),greatest($2,$3),'family')",
+      [company, childId, responder],
+    );
+
+  // A parent ticket issued before declaredParent was added is refused by card_hash.
+  await linkChildFamily(grown, subject);
+  const earlyParent = await familyTicket(grown, "parent", subject);
+  if (!earlyParent) throw Error("missing early parent ticket");
+  await changeCard("declared-family", {
+    declaredParent: familyDeclaredParent,
+    declaredSoleParent,
+    declaredGuardian,
+  });
+  expect(await answer(earlyParent, "yes")).toBeNull();
+
+  // F1: majority closes the parent declared yes before any new answer.
+  // A renew yes covers new data only. The adult reopens old data only on the declared card.
+  const grownTicket = await familyTicket(grown, "parent", subject);
+  if (!grownTicket) throw Error("missing grown ticket");
+  expect(
+    (await admin.query("select shown_variant from weft.consent_requests where subject=$1", [grown]))
+      .rows[0]?.shown_variant,
+  ).toBe("declared");
+  await answer(grownTicket, "yes");
+  expect(await view(grown, grownSolo)).toBeDefined();
+  await admin.query("update weft.consent_receipts set majority=current_date where subject=$1", [
+    grown,
+  ]);
+  expect(await status(grown)).toBe("renew");
+  expect(await historyFlag(grown)).toEqual(historyClosed);
+  expect(await view(grown, grownSolo)).toBeUndefined();
+  expect(
+    (
+      await admin.query("select declared_yes_at from weft.consent_declarations where subject=$1", [
+        grown,
+      ])
+    ).rows[0]?.declared_yes_at,
+  ).not.toBeNull();
+  await linkChildFamily(renewOnly, subject);
+  const renewParent = await familyTicket(renewOnly, "parent", subject);
+  if (!renewParent) throw Error("missing renew parent ticket");
+  await answer(renewParent, "yes");
+  expect(await view(renewOnly, renewSolo)).toBeDefined();
+  await admin.query("update weft.consent_receipts set majority=current_date where subject=$1", [
+    renewOnly,
+  ]);
+  await changeCard("renew-card", {
+    declared: undefined,
+    declaredParent: familyDeclaredParent,
+    declaredSoleParent,
+    declaredGuardian,
+  });
+  const renewTicket = await token(false, "link", renewOnly);
+  expect(
+    (
+      await admin.query("select shown_variant from weft.consent_requests where subject=$1", [
+        renewOnly,
+      ])
+    ).rows[0]?.shown_variant,
+  ).toBe("renew");
+  await answer(renewTicket, "yes");
+  expect(await status(renewOnly)).toBe("yes");
+  expect(await historyFlag(renewOnly)).toEqual(historyClosed);
+  expect(await view(renewOnly, renewSolo)).toBeUndefined();
+  await changeCard("declared-family", {
+    declaredParent: familyDeclaredParent,
+    declaredSoleParent,
+    declaredGuardian,
+  });
+  const grownDeclared = await token(false, "link", grown);
+  expect((await read(grownDeclared))?.text.explanation).toContain("Abbiamo già le tue preferenze");
+  await answer(grownDeclared, "yes");
+  expect(await status(grown)).toBe("yes");
+  expect(await view(grown, grownSolo)).toBeDefined();
+  expect((await historyFlag(grown))?.declaredYesAt).toEqual(expect.any(String));
+
+  // F1: a changed guardian closes the old declared yes until the new guardian answers the declared card.
+  const nextGuardian = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Next Guardian",
+    siteId,
+  });
+  await linkChildFamily(guarded, subject);
+  const guardianTicket = await familyTicket(guarded, "guardian", subject);
+  if (!guardianTicket) throw Error("missing guardian ticket");
+  expect((await read(guardianTicket))?.text.question).toContain("Abbiamo già i dati");
+  await answer(guardianTicket, "yes");
+  expect(await view(guarded, guardedSolo)).toBeDefined();
+  await admin.query(
+    "delete from weft.contact_relations where company_id=$1 and first_id=least($2::uuid,$3::uuid) and second_id=greatest($2,$3)",
+    [company, guarded, subject],
+  );
+  expect(await status(guarded)).toBe("yes");
+  expect(await historyFlag(guarded)).toEqual(historyClosed);
+  expect(await view(guarded, guardedSolo)).toBeUndefined();
+  await linkChildFamily(guarded, nextGuardian);
+  const nextTicket = await familyTicket(guarded, "guardian", nextGuardian, true);
+  if (!nextTicket) throw Error("missing next guardian ticket");
+  expect(
+    (
+      await admin.query("select shown_variant from weft.consent_requests where subject=$1", [
+        guarded,
+      ])
+    ).rows[0]?.shown_variant,
+  ).toBe("declared");
+  const nextGuardianTicket = (
+    await admin.query("select id from weft.consent_requests where subject=$1", [guarded])
+  ).rows[0]?.id;
+  await answer(nextTicket, "yes");
+  expect(await view(guarded, guardedSolo)).toBeDefined();
+  expect(await receipts(guarded)).toHaveLength(2);
+  expect((await receipts(guarded)).find((row) => row.id === nextGuardianTicket)?.responder).toBe(
+    nextGuardian,
+  );
+  expect(
+    (
+      await admin.query(
+        "select declared_yes_receipt, declared_yes_respondent from weft.consent_declarations where subject=$1",
+        [guarded],
+      )
+    ).rows[0],
+  ).toEqual({
+    declared_yes_receipt: nextGuardianTicket,
+    declared_yes_respondent: nextGuardian,
+  });
+
+  // R1: a new parent review yes writes its own receipt and binds only that receipt.
+  const nextParent = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Next Parent",
+    siteId,
+  });
+  await linkChildFamily(parentShift, subject);
+  const parentShiftTicket = await familyTicket(parentShift, "parent", subject);
+  if (!parentShiftTicket) throw Error("missing parent shift ticket");
+  await answer(parentShiftTicket, "yes");
+  expect(await view(parentShift, parentShiftSolo)).toBeDefined();
+  await admin.query(
+    "delete from weft.contact_relations where company_id=$1 and first_id=least($2::uuid,$3::uuid) and second_id=greatest($2,$3)",
+    [company, parentShift, subject],
+  );
+  expect(await view(parentShift, parentShiftSolo)).toBeUndefined();
+  await linkChildFamily(parentShift, nextParent);
+  const nextParentTicket = await familyTicket(parentShift, "parent", nextParent, true);
+  if (!nextParentTicket) throw Error("missing next parent ticket");
+  expect(
+    (
+      await admin.query("select shown_variant from weft.consent_requests where subject=$1", [
+        parentShift,
+      ])
+    ).rows[0]?.shown_variant,
+  ).toBe("declared");
+  const nextParentId = (
+    await admin.query("select id from weft.consent_requests where subject=$1", [parentShift])
+  ).rows[0]?.id;
+  await answer(nextParentTicket, "yes");
+  expect(await view(parentShift, parentShiftSolo)).toBeDefined();
+  expect((await receipts(parentShift)).find((row) => row.id === nextParentId)?.responder).toBe(
+    nextParent,
+  );
+  expect(
+    (
+      await admin.query(
+        "select declared_yes_receipt, declared_yes_respondent from weft.consent_declarations where subject=$1",
+        [parentShift],
+      )
+    ).rows[0],
+  ).toEqual({
+    declared_yes_receipt: nextParentId,
+    declared_yes_respondent: nextParent,
+  });
+
+  // declaredSoleParent opens only that child.
+  await linkChildFamily(soleWard, subject);
+  const soleTicket = await familyTicket(soleWard, "soleParent", subject);
+  if (!soleTicket) throw Error("missing sole parent ticket");
+  expect(
+    (
+      await admin.query("select shown_variant from weft.consent_requests where subject=$1", [
+        soleWard,
+      ])
+    ).rows[0]?.shown_variant,
+  ).toBe("declared");
+  await answer(soleTicket, "yes");
+  expect(await view(soleWard, soleSolo)).toBeDefined();
+  // An only parent who becomes two parents closes the old data for good.
+  const secondParent = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Second Parent",
+    siteId,
+  });
+  await linkChildFamily(soleWard, secondParent);
+  expect(await historyFlag(soleWard)).toEqual(historyClosed);
+  expect(await view(soleWard, soleSolo)).toBeUndefined();
+  await admin.query(
+    "delete from weft.contact_relations where company_id=$1 and first_id=least($2::uuid,$3::uuid) and second_id=greatest($2,$3)",
+    [company, soleWard, secondParent],
+  );
+  expect(await view(soleWard, soleSolo)).toBeUndefined();
+
+  // R1: a new sole parent review yes writes its own receipt.
+  const nextSole = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Next Sole",
+    siteId,
+  });
+  await linkChildFamily(soleShift, subject);
+  const soleShiftTicket = await familyTicket(soleShift, "soleParent", subject);
+  if (!soleShiftTicket) throw Error("missing sole shift ticket");
+  await answer(soleShiftTicket, "yes");
+  expect(await view(soleShift, soleShiftSolo)).toBeDefined();
+  await admin.query(
+    "delete from weft.contact_relations where company_id=$1 and first_id=least($2::uuid,$3::uuid) and second_id=greatest($2,$3)",
+    [company, soleShift, subject],
+  );
+  expect(await view(soleShift, soleShiftSolo)).toBeUndefined();
+  await linkChildFamily(soleShift, nextSole);
+  const nextSoleTicket = await familyTicket(soleShift, "soleParent", nextSole, true);
+  if (!nextSoleTicket) throw Error("missing next sole ticket");
+  expect(
+    (
+      await admin.query("select shown_variant from weft.consent_requests where subject=$1", [
+        soleShift,
+      ])
+    ).rows[0]?.shown_variant,
+  ).toBe("declared");
+  const nextSoleId = (
+    await admin.query("select id from weft.consent_requests where subject=$1", [soleShift])
+  ).rows[0]?.id;
+  await answer(nextSoleTicket, "yes");
+  expect(await view(soleShift, soleShiftSolo)).toBeDefined();
+  expect((await receipts(soleShift)).find((row) => row.id === nextSoleId)?.responder).toBe(
+    nextSole,
+  );
+  expect(
+    (
+      await admin.query(
+        "select declared_yes_receipt, declared_yes_respondent from weft.consent_declarations where subject=$1",
+        [soleShift],
+      )
+    ).rows[0],
+  ).toEqual({
+    declared_yes_receipt: nextSoleId,
+    declared_yes_respondent: nextSole,
+  });
+
+  // Two children with the same parent stay separate.
+  await linkChildFamily(siblingA, subject);
+  await linkChildFamily(siblingB, subject);
+  const siblingTicket = await familyTicket(siblingA, "parent", subject);
+  if (!siblingTicket) throw Error("missing sibling ticket");
+  await answer(siblingTicket, "yes");
+  expect(await view(siblingA, siblingASolo)).toBeDefined();
+  expect(await historyFlag(siblingB)).toEqual(historyOpen);
+  expect(await view(siblingB, siblingBSolo)).toBeDefined();
+  const siblingNo = await familyTicket(siblingB, "parent", subject);
+  if (!siblingNo) throw Error("missing sibling no ticket");
+  await answer(siblingNo, "no");
+  expect(await view(siblingB, siblingBSolo)).toBeUndefined();
+  expect(await view(siblingA, siblingASolo)).toBeDefined();
+
+  // N3: a plugin revoke after a declared yes clears it. A later ordinary yes stays closed.
+  await answer(await token(false, "link", pluginRevoke), "yes");
+  expect(await view(pluginRevoke, pluginRevokeSolo)).toBeDefined();
+  const revokeState = (
+    await admin.query("select state from weft.consent_receipts where subject=$1", [pluginRevoke])
+  ).rows[0]?.state;
+  await admin.query(
+    "update weft.plugin_company_records set value=value||jsonb_build_object('withdrawn',true),version=version+1 where id=$1",
+    [revokeState],
+  );
+  expect(await status(pluginRevoke)).toBe("revoked");
+  expect(
+    (
+      await admin.query("select declared_yes_at from weft.consent_declarations where subject=$1", [
+        pluginRevoke,
+      ])
+    ).rows[0]?.declared_yes_at,
+  ).toBeNull();
+  await answer(await token(true, "link", pluginRevoke), "yes");
+  expect(await status(pluginRevoke)).toBe("yes");
+  expect(await historyFlag(pluginRevoke)).toEqual(historyClosed);
+  expect(await view(pluginRevoke, pluginRevokeSolo)).toBeUndefined();
+
+  // F3: export includes the declared yes and variant. Erasure removes both.
+  await answer(await token(false, "link", eraseHold), "yes");
+  expect(await view(eraseHold, eraseSolo)).toBeDefined();
+  const erasedExport = await rights(eraseHold, "export");
+  expect(erasedExport.consents.declarations).toEqual([
+    expect.objectContaining({
+      declaredYesAt: expect.anything(),
+      declaredVariant: "declared",
+    }),
+  ]);
+  const erased = await rights(eraseHold, "erase");
+  if (erased?.review) await rights(eraseHold, "resolve");
+  expect(
+    (await admin.query("select erased_at from weft.contacts where id=$1", [eraseHold])).rows[0]
+      ?.erased_at,
+  ).not.toBeNull();
+  expect(
+    (
+      await admin.query(
+        "select declared_yes_at, declared_yes_variant from weft.consent_declarations where subject=$1",
+        [eraseHold],
+      )
+    ).rows[0],
+  ).toEqual({ declared_yes_at: null, declared_yes_variant: null });
+
+  // F2: a no on either contact clears both declared yes values, in both directions.
+  // Unmerge does not restore them. Two clean contacts keep the declared yes.
+  await answer(await token(false, "link", mergeYes), "yes");
+  await answer(await token(false, "link", mergeNo), "no");
+  expect(await view(mergeYes, mergeYesSolo)).toBeDefined();
+  await mergeContacts(business, company, owner, mergeYes, mergeNo);
+  expect(await historyFlag(mergeYes)).toEqual(historyClosed);
+  expect(await view(mergeYes, mergeYesSolo)).toBeUndefined();
+  await unmergeContacts(business, company, owner, mergeYes, mergeNo);
+  expect(await historyFlag(mergeYes)).toEqual(historyClosed);
+  expect(await view(mergeYes, mergeYesSolo)).toBeUndefined();
+
+  await answer(await token(false, "link", mergeYesAbsorbed), "yes");
+  await answer(await token(false, "link", mergeNoSurvivor), "no");
+  expect(await view(mergeYesAbsorbed, mergeAbsorbedSolo)).toBeDefined();
+  await mergeContacts(business, company, owner, mergeNoSurvivor, mergeYesAbsorbed);
+  await unmergeContacts(business, company, owner, mergeNoSurvivor, mergeYesAbsorbed);
+  expect(await historyFlag(mergeYesAbsorbed)).toEqual(historyClosed);
+  expect(await view(mergeYesAbsorbed, mergeAbsorbedSolo)).toBeUndefined();
+
+  await answer(await token(false, "link", mergeCleanA), "yes");
+  await answer(await token(false, "link", mergeCleanB), "yes");
+  await mergeContacts(business, company, owner, mergeCleanA, mergeCleanB);
+  await unmergeContacts(business, company, owner, mergeCleanA, mergeCleanB);
+  expect(await view(mergeCleanA, mergeCleanSolo)).toBeDefined();
+  expect((await historyFlag(mergeCleanA))?.declaredYesAt).toEqual(expect.any(String));
+
+  // R2: a no anywhere in a merge chain clears the declared yes. Unmerge does not restore it.
+  const chainPerson = async (name: string) =>
+    createContact(business, company, owner, { kind: "person", name, siteId });
+  const chainNoA = await chainPerson("Chain no A");
+  const chainMidA = await chainPerson("Chain mid A");
+  await answer(await token(false, "link", chainYesA), "yes");
+  await answer(await token(false, "link", chainNoA), "no");
+  expect(await view(chainYesA, chainYesASolo)).toBeDefined();
+  await mergeContacts(business, company, owner, chainMidA, chainNoA);
+  await unmergeContacts(business, company, owner, chainMidA, chainNoA);
+  expect(await view(chainYesA, chainYesASolo)).toBeDefined();
+  await mergeContacts(business, company, owner, chainMidA, chainNoA);
+  await mergeContacts(business, company, owner, chainYesA, chainMidA);
+  expect(await historyFlag(chainYesA)).toEqual(historyClosed);
+  expect(await view(chainYesA, chainYesASolo)).toBeUndefined();
+  await unmergeContacts(business, company, owner, chainYesA, chainMidA);
+  await unmergeContacts(business, company, owner, chainMidA, chainNoA);
+  expect(await historyFlag(chainYesA)).toEqual(historyClosed);
+  expect(await view(chainYesA, chainYesASolo)).toBeUndefined();
+
+  const chainCleanB = await chainPerson("Chain clean B");
+  const chainNoB = await chainPerson("Chain no B");
+  await answer(await token(false, "link", chainYesB), "yes");
+  await answer(await token(false, "link", chainNoB), "no");
+  await mergeContacts(business, company, owner, chainNoB, chainCleanB);
+  await unmergeContacts(business, company, owner, chainNoB, chainCleanB);
+  await mergeContacts(business, company, owner, chainNoB, chainCleanB);
+  await mergeContacts(business, company, owner, chainYesB, chainNoB);
+  expect(await view(chainYesB, chainYesBSolo)).toBeUndefined();
+  await unmergeContacts(business, company, owner, chainYesB, chainNoB);
+  await unmergeContacts(business, company, owner, chainNoB, chainCleanB);
+  expect(await historyFlag(chainYesB)).toEqual(historyClosed);
+  expect(await view(chainYesB, chainYesBSolo)).toBeUndefined();
+
+  const chainMidC = await chainPerson("Chain mid C");
+  const chainNoC = await chainPerson("Chain no C");
+  await answer(await token(false, "link", chainYesC), "yes");
+  await answer(await token(false, "link", chainNoC), "no");
+  await mergeContacts(business, company, owner, chainMidC, chainYesC);
+  await unmergeContacts(business, company, owner, chainMidC, chainYesC);
+  expect(await view(chainYesC, chainYesCSolo)).toBeDefined();
+  await mergeContacts(business, company, owner, chainMidC, chainYesC);
+  await mergeContacts(business, company, owner, chainNoC, chainMidC);
+  expect(await view(chainYesC, chainYesCSolo)).toBeUndefined();
+  await unmergeContacts(business, company, owner, chainNoC, chainMidC);
+  await unmergeContacts(business, company, owner, chainMidC, chainYesC);
+  expect(await historyFlag(chainYesC)).toEqual(historyClosed);
+  expect(await view(chainYesC, chainYesCSolo)).toBeUndefined();
+
+  // K4: a no on the survivor while merged clears the absorbed yes on unmerge.
+  await answer(await token(false, "link", k4Survivor), "yes");
+  await answer(await token(false, "link", k4Absorbed), "yes");
+  await mergeContacts(business, company, owner, k4Survivor, k4Absorbed);
+  await answer(await token(true, "link", k4Survivor), "no");
+  await unmergeContacts(business, company, owner, k4Survivor, k4Absorbed);
+  expect(await historyFlag(k4Absorbed)).toEqual(historyClosed);
+  expect(await view(k4Absorbed, k4AbsorbedSolo)).toBeUndefined();
+
+  // R5: a cautious merge closes an open declaration. Unmerge does not reopen it.
+  const closedDeclaration = async (id: string, original: string) => {
+    expect(await historyFlag(id)).toEqual(historyClosed);
+    expect(await view(id, original)).toBeUndefined();
+    expect(await status(id)).not.toBe("declared");
+    await token(false, "link", id);
+    expect(
+      (await admin.query("select shown_variant from weft.consent_requests where subject=$1", [id]))
+        .rows[0]?.shown_variant,
+    ).not.toBe("declared");
+    await issue(false, "cancel", id);
+  };
+  await answer(await token(false, "link", r5NoA), "no");
+  expect(await historyFlag(r5OpenA)).toEqual(historyOpen);
+  expect(await view(r5OpenA, r5OpenASolo)).toBeDefined();
+  const r5StaleDeclared = await token(false, "link", r5OpenA);
+  expect((await read(r5StaleDeclared))?.text).toEqual(copy.declared);
+  await mergeContacts(business, company, owner, r5OpenA, r5NoA);
+  expect(await answer(r5StaleDeclared, "yes")).toBeNull();
+  await closedDeclaration(r5OpenA, r5OpenASolo);
+  expect(
+    (
+      await admin.query("select ended_by from weft.consent_declarations where subject=$1", [
+        r5OpenA,
+      ])
+    ).rows[0]?.ended_by,
+  ).toBe("merged");
+  await unmergeContacts(business, company, owner, r5OpenA, r5NoA);
+  await closedDeclaration(r5OpenA, r5OpenASolo);
+
+  await answer(await token(false, "link", r5NoB), "no");
+  expect(await view(r5OpenB, r5OpenBSolo)).toBeDefined();
+  await mergeContacts(business, company, owner, r5NoB, r5OpenB);
+  expect(
+    (
+      await admin.query(
+        "select ended_at, ended_by from weft.consent_declarations where subject=$1",
+        [r5OpenB],
+      )
+    ).rows[0],
+  ).toEqual({ ended_at: expect.anything(), ended_by: "merged" });
+  await unmergeContacts(business, company, owner, r5NoB, r5OpenB);
+  await closedDeclaration(r5OpenB, r5OpenBSolo);
+  expect(
+    (
+      await admin.query("select ended_by from weft.consent_declarations where subject=$1", [
+        r5OpenB,
+      ])
+    ).rows[0]?.ended_by,
+  ).toBe("merged");
+
+  await answer(await token(false, "link", r5NoC), "no");
+  await mergeContacts(business, company, owner, r5MidC, r5NoC);
+  await mergeContacts(business, company, owner, r5OpenC, r5MidC);
+  await closedDeclaration(r5OpenC, r5OpenCSolo);
+  await unmergeContacts(business, company, owner, r5OpenC, r5MidC);
+  await unmergeContacts(business, company, owner, r5MidC, r5NoC);
+  await closedDeclaration(r5OpenC, r5OpenCSolo);
+
+  // A no while two contacts are merged closes the other open declaration.
+  await mergeContacts(business, company, owner, r5MergedSurvivor, r5MergedAbsorbed);
+  expect(await historyFlag(r5MergedSurvivor)).toEqual(historyOpen);
+  await answer(await token(false, "link", r5MergedSurvivor), "no");
+  expect(
+    (
+      await admin.query(
+        "select ended_at, ended_by from weft.consent_declarations where subject=$1",
+        [r5MergedAbsorbed],
+      )
+    ).rows[0],
+  ).toEqual({ ended_at: expect.anything(), ended_by: "merged" });
+  await unmergeContacts(business, company, owner, r5MergedSurvivor, r5MergedAbsorbed);
+  await closedDeclaration(r5MergedAbsorbed, r5MergedAbsorbedSolo);
+  expect(
+    (
+      await admin.query("select ended_by from weft.consent_declarations where subject=$1", [
+        r5MergedAbsorbed,
+      ])
+    ).rows[0]?.ended_by,
+  ).toBe("merged");
+
+  // A plugin withdrawal while merged closes the other open declaration.
+  await mergeContacts(business, company, owner, r5WithdrawSurvivor, r5WithdrawAbsorbed);
+  await answer(await token(false, "link", r5WithdrawSurvivor), "yes");
+  const withdrawState = (
+    await admin.query("select state from weft.consent_receipts where subject=$1", [
+      r5WithdrawSurvivor,
+    ])
+  ).rows[0]?.state;
+  await admin.query(
+    "update weft.plugin_company_records set value=value||jsonb_build_object('withdrawn',true),version=version+1 where id=$1",
+    [withdrawState],
+  );
+  expect(await status(r5WithdrawSurvivor)).toBe("revoked");
+  expect(
+    (
+      await admin.query(
+        "select ended_at, ended_by from weft.consent_declarations where subject=$1",
+        [r5WithdrawAbsorbed],
+      )
+    ).rows[0],
+  ).toEqual({ ended_at: expect.anything(), ended_by: "merged" });
+  await unmergeContacts(business, company, owner, r5WithdrawSurvivor, r5WithdrawAbsorbed);
+  await closedDeclaration(r5WithdrawAbsorbed, r5WithdrawAbsorbedSolo);
+
+  const r5Imported = r5ImportRace[0];
+  if (r5Imported.status === "fulfilled") {
+    expect(await view(r5ImportA, r5Imported.value)).toBeUndefined();
+  }
+  expect(await historyFlag(r5ImportA)).toEqual(historyClosed);
+  expect(await historyFlag(r5RaceA)).toEqual(historyClosed);
+
+  // R6: a disabled plugin, or a purpose gone from the manifest, still closes.
+  const declarationEnd = async (id: string) =>
+    (
+      await admin.query(
+        "select ended_at, ended_by from weft.consent_declarations where subject=$1",
+        [id],
+      )
+    ).rows[0];
+  const declaredYes = async (id: string) =>
+    (
+      await admin.query("select declared_yes_at from weft.consent_declarations where subject=$1", [
+        id,
+      ])
+    ).rows[0]?.declared_yes_at;
+  await answer(await token(false, "link", r6DisNo), "no");
+  expect(await changePlugin(business, company, owner, "disable", card.id)).toEqual({
+    answer: "disabled",
+  });
+  await mergeContacts(business, company, owner, r6DisOpen, r6DisNo);
+  expect(await declarationEnd(r6DisOpen)).toEqual({
+    ended_at: expect.anything(),
+    ended_by: "merged",
+  });
+  expect(await changePlugin(business, company, owner, "enable", card.id)).toEqual({
+    answer: "enabled",
+  });
+  await closedDeclaration(r6DisOpen, r6DisOpenSolo);
+  await unmergeContacts(business, company, owner, r6DisOpen, r6DisNo);
+
+  await answer(await token(false, "link", r6SepNo), "no");
+  expect(await changePlugin(business, company, owner, "disable", card.id)).toEqual({
+    answer: "disabled",
+  });
+  await mergeContacts(business, company, owner, r6SepOpen, r6SepNo);
+  await unmergeContacts(business, company, owner, r6SepOpen, r6SepNo);
+  expect(await declarationEnd(r6SepOpen)).toEqual({
+    ended_at: expect.anything(),
+    ended_by: "merged",
+  });
+  expect(await changePlugin(business, company, owner, "enable", card.id)).toEqual({
+    answer: "enabled",
+  });
+  await closedDeclaration(r6SepOpen, r6SepOpenSolo);
+
+  await answer(await token(false, "link", r6PurpNo), "no");
+  const savedPurpose = (
+    await admin.query(
+      "select manifest#>'{data,consentRequests,suggestions}' as purpose from weft.plugins where id=$1",
+      [plugin],
+    )
+  ).rows[0].purpose;
+  await admin.query(
+    "update weft.plugins set manifest=manifest #- '{data,consentRequests,suggestions}' where id=$1",
+    [plugin],
+  );
+  await mergeContacts(business, company, owner, r6PurpOpen, r6PurpNo);
+  expect(await declarationEnd(r6PurpOpen)).toEqual({
+    ended_at: expect.anything(),
+    ended_by: "merged",
+  });
+  await admin.query(
+    "update weft.plugins set manifest=jsonb_set(manifest,'{data,consentRequests,suggestions}',$1::jsonb) where id=$2",
+    [savedPurpose, plugin],
+  );
+  await closedDeclaration(r6PurpOpen, r6PurpOpenSolo);
+  await unmergeContacts(business, company, owner, r6PurpOpen, r6PurpNo);
+
+  await answer(await token(false, "link", r6YesDis), "yes");
+  expect((await historyFlag(r6YesDis))?.declaredYesAt).toEqual(expect.any(String));
+  await answer(await token(false, "link", r6YesDisNo), "no");
+  expect(await changePlugin(business, company, owner, "disable", card.id)).toEqual({
+    answer: "disabled",
+  });
+  await mergeContacts(business, company, owner, r6YesDis, r6YesDisNo);
+  expect(await declaredYes(r6YesDis)).toBeNull();
+  expect(await changePlugin(business, company, owner, "enable", card.id)).toEqual({
+    answer: "enabled",
+  });
+  expect(await historyFlag(r6YesDis)).toEqual(historyClosed);
+  expect(await view(r6YesDis, r6YesDisSolo)).toBeUndefined();
+  await unmergeContacts(business, company, owner, r6YesDis, r6YesDisNo);
+
+  await answer(await token(false, "link", r6YesSep), "yes");
+  await answer(await token(false, "link", r6YesSepNo), "no");
+  expect(await changePlugin(business, company, owner, "disable", card.id)).toEqual({
+    answer: "disabled",
+  });
+  await mergeContacts(business, company, owner, r6YesSep, r6YesSepNo);
+  await unmergeContacts(business, company, owner, r6YesSep, r6YesSepNo);
+  expect(await declaredYes(r6YesSep)).toBeNull();
+  expect(await changePlugin(business, company, owner, "enable", card.id)).toEqual({
+    answer: "enabled",
+  });
+  expect(await historyFlag(r6YesSep)).toEqual(historyClosed);
+  expect(await view(r6YesSep, r6YesSepSolo)).toBeUndefined();
+
+  await answer(await token(false, "link", r6YesPurp), "yes");
+  await answer(await token(false, "link", r6YesPurpNo), "no");
+  const savedYesPurpose = (
+    await admin.query(
+      "select manifest#>'{data,consentRequests,suggestions}' as purpose from weft.plugins where id=$1",
+      [plugin],
+    )
+  ).rows[0].purpose;
+  await admin.query(
+    "update weft.plugins set manifest=manifest #- '{data,consentRequests,suggestions}' where id=$1",
+    [plugin],
+  );
+  await mergeContacts(business, company, owner, r6YesPurp, r6YesPurpNo);
+  expect(await declaredYes(r6YesPurp)).toBeNull();
+  await admin.query(
+    "update weft.plugins set manifest=jsonb_set(manifest,'{data,consentRequests,suggestions}',$1::jsonb) where id=$2",
+    [savedYesPurpose, plugin],
+  );
+  expect(await historyFlag(r6YesPurp)).toEqual(historyClosed);
+  expect(await view(r6YesPurp, r6YesPurpSolo)).toBeUndefined();
+  await unmergeContacts(business, company, owner, r6YesPurp, r6YesPurpNo);
+
+  // P1: a withdrawal on the absorbed contact closes the survivor.
+  await answer(await token(false, "link", r6RootAbsorbed), "yes");
+  await mergeContacts(business, company, owner, r6RootSurvivor, r6RootAbsorbed);
+  const r6RootState = (
+    await admin.query("select state from weft.consent_receipts where subject=$1", [r6RootAbsorbed])
+  ).rows[0]?.state;
+  await admin.query(
+    "update weft.plugin_company_records set value=value||jsonb_build_object('withdrawn',true),version=version+1 where id=$1",
+    [r6RootState],
+  );
+  expect(await declarationEnd(r6RootSurvivor)).toEqual({
+    ended_at: expect.anything(),
+    ended_by: "merged",
+  });
+  await closedDeclaration(r6RootSurvivor, r6RootSurvivorSolo);
+  await unmergeContacts(business, company, owner, r6RootSurvivor, r6RootAbsorbed);
+
+  // M6 and M7: ended_by merged stays cautious on a later merge.
+  await answer(await token(false, "link", r6CarryNo), "no");
+  await mergeContacts(business, company, owner, r6Carry, r6CarryNo);
+  await unmergeContacts(business, company, owner, r6Carry, r6CarryNo);
+  expect((await declarationEnd(r6Carry))?.ended_by).toBe("merged");
+  await mergeContacts(business, company, owner, r6SpreadOpen, r6Carry);
+  expect(await declarationEnd(r6SpreadOpen)).toEqual({
+    ended_at: expect.anything(),
+    ended_by: "merged",
+  });
+  await closedDeclaration(r6SpreadOpen, r6SpreadOpenSolo);
+  await unmergeContacts(business, company, owner, r6SpreadOpen, r6Carry);
+  await answer(await token(false, "link", r6SpreadYes), "yes");
+  expect((await historyFlag(r6SpreadYes))?.declaredYesAt).toEqual(expect.any(String));
+  await mergeContacts(business, company, owner, r6SpreadYes, r6Carry);
+  expect(await declaredYes(r6SpreadYes)).toBeNull();
+  expect(await historyFlag(r6SpreadYes)).toEqual(historyClosed);
+  expect(await view(r6SpreadYes, r6SpreadYesSolo)).toBeUndefined();
+  await unmergeContacts(business, company, owner, r6SpreadYes, r6Carry);
+
+  // A live withdrawal, with no refusal, still clears a stored declared yes
+  // while the plugin is disabled or the purpose is gone from the manifest.
+  await answer(await token(false, "link", r6RevDisYes), "yes");
+  expect((await historyFlag(r6RevDisYes))?.declaredYesAt).toEqual(expect.any(String));
+  await answer(await token(false, "link", r6RevDisLive), "yes");
+  const r6RevDisState = (
+    await admin.query("select state from weft.consent_receipts where subject=$1", [r6RevDisLive])
+  ).rows[0]?.state;
+  await admin.query(
+    "update weft.plugin_company_records set value=value||jsonb_build_object('withdrawn',true),version=version+1 where id=$1",
+    [r6RevDisState],
+  );
+  expect(await status(r6RevDisLive)).toBe("revoked");
+  expect(await changePlugin(business, company, owner, "disable", card.id)).toEqual({
+    answer: "disabled",
+  });
+  await mergeContacts(business, company, owner, r6RevDisYes, r6RevDisLive);
+  expect(await declaredYes(r6RevDisYes)).toBeNull();
+  expect(await changePlugin(business, company, owner, "enable", card.id)).toEqual({
+    answer: "enabled",
+  });
+  expect(await historyFlag(r6RevDisYes)).toEqual(historyClosed);
+  expect(await view(r6RevDisYes, r6RevDisYesSolo)).toBeUndefined();
+  await unmergeContacts(business, company, owner, r6RevDisYes, r6RevDisLive);
+
+  await answer(await token(false, "link", r6RevPurpYes), "yes");
+  await answer(await token(false, "link", r6RevPurpLive), "yes");
+  const r6RevPurpState = (
+    await admin.query("select state from weft.consent_receipts where subject=$1", [r6RevPurpLive])
+  ).rows[0]?.state;
+  await admin.query(
+    "update weft.plugin_company_records set value=value||jsonb_build_object('withdrawn',true),version=version+1 where id=$1",
+    [r6RevPurpState],
+  );
+  expect(await status(r6RevPurpLive)).toBe("revoked");
+  const savedRevPurpose = (
+    await admin.query(
+      "select manifest#>'{data,consentRequests,suggestions}' as purpose from weft.plugins where id=$1",
+      [plugin],
+    )
+  ).rows[0].purpose;
+  await admin.query(
+    "update weft.plugins set manifest=manifest #- '{data,consentRequests,suggestions}' where id=$1",
+    [plugin],
+  );
+  await mergeContacts(business, company, owner, r6RevPurpYes, r6RevPurpLive);
+  expect(await declaredYes(r6RevPurpYes)).toBeNull();
+  await admin.query(
+    "update weft.plugins set manifest=jsonb_set(manifest,'{data,consentRequests,suggestions}',$1::jsonb) where id=$2",
+    [savedRevPurpose, plugin],
+  );
+  expect(await historyFlag(r6RevPurpYes)).toEqual(historyClosed);
+  expect(await view(r6RevPurpYes, r6RevPurpYesSolo)).toBeUndefined();
+  await unmergeContacts(business, company, owner, r6RevPurpYes, r6RevPurpLive);
+
+  // J6: an only-parent yes is not current when the child already has a second family link.
+  const soleAlreadyParent = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Sole Already Parent",
+    siteId,
+  });
+  const soleAlreadyOther = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Sole Already Other",
+    siteId,
+  });
+  await linkChildFamily(soleAlready, soleAlreadyParent);
+  await linkChildFamily(soleAlready, soleAlreadyOther);
+  const soleAlreadyTicket = await familyTicket(soleAlready, "soleParent", soleAlreadyParent);
+  if (!soleAlreadyTicket) throw Error("missing sole already ticket");
+  await answer(soleAlreadyTicket, "yes");
+  expect(await historyFlag(soleAlready)).toEqual(historyClosed);
+  expect(await view(soleAlready, soleAlreadySolo)).toBeUndefined();
+  await changeCard("1", {});
 
   const survivor = await createContact(business, company, owner, {
     kind: "person",

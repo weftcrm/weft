@@ -482,6 +482,7 @@ it("limits an assistant harness to the action-bound read list", async () => {
   await harness.run(async (client) => {
     await expect(client.listRecords()).resolves.toEqual([{ name: "Contact" }]);
     await expect(client.hasInternalDeclaration("archive")).rejects.toMatchObject({ code: "grant" });
+    await expect(client.hasDeclaredHistory("archive")).rejects.toMatchObject({ code: "grant" });
     await expect(client.readRecord("core.contact", "example", ["name"])).rejects.toMatchObject({
       code: "grant",
     });
@@ -675,6 +676,7 @@ describe("paged reads, versioned writes, and call budget", () => {
       "records.list",
       "records.read",
       "consent.declared",
+      "consent.history",
       "consent.status",
     ]);
     for (const internalDeclaration of [true, false]) {
@@ -683,7 +685,12 @@ describe("paged reads, versioned writes, and call budget", () => {
       };
       const host = createTestHarness({
         manifest: { ...manifest, data: { ...manifest.data, consentRequests } },
-        handle: (request) => (request.method === "consent.status" ? "renew" : true),
+        handle: (request) =>
+          request.method === "consent.status"
+            ? "renew"
+            : request.method === "consent.history"
+              ? { declaredYesAt: null, declarationOpen: true }
+              : true,
       });
       await host.run(async (client) => {
         expect(await client.consentStatus("archive")).toBe("renew");
@@ -696,6 +703,13 @@ describe("paged reads, versioned writes, and call budget", () => {
         if (internalDeclaration) expect(await client.hasInternalDeclaration("archive")).toBe(true);
         else await expect(client.hasInternalDeclaration("archive")).rejects.toThrow();
         await expect(client.hasInternalDeclaration("other")).rejects.toThrow();
+        if (internalDeclaration)
+          expect(await client.hasDeclaredHistory("archive")).toEqual({
+            declaredYesAt: null,
+            declarationOpen: true,
+          });
+        else await expect(client.hasDeclaredHistory("archive")).rejects.toThrow();
+        await expect(client.hasDeclaredHistory("other")).rejects.toThrow();
       });
     }
     for (const revoked of ["use", "missing"]) {

@@ -99,6 +99,11 @@ function client() {
           rows: [{ declared: args?.[3] === state.person ? "renew" : "declared" }],
           command: "SELECT",
         };
+      if (sql.includes("consent_history"))
+        return {
+          rows: [{ declared: { declaredYesAt: null, declarationOpen: true } }],
+          command: "SELECT",
+        };
       if (sql.includes("prove_session") || sql.includes("bind_assistant")) {
         return { rows: [{ person: state.person }], command: "SELECT" };
       }
@@ -350,6 +355,27 @@ it("dispatches paged list, read, versioned write, conflict, manifest-gated rever
     ),
   ).toBe("complete");
   expect(state.replies).toMatchObject([denied]);
+  // consent.history stays behind the internalDeclaration gate.
+  state.replies = [];
+  state.manifest.data = {
+    adds: { companyRecordTypes: [] },
+    consentRequests: { archive: { internalDeclaration: false } },
+  };
+  state.calls = [
+    { id: "history-closed", method: "consent.history", params: { purpose: "archive" } },
+  ];
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toMatchObject([denied]);
+  state.replies = [];
+  state.manifest.data = {
+    adds: { companyRecordTypes: [] },
+    consentRequests: { archive: { internalDeclaration: true } },
+  };
+  state.calls = [{ id: "history-open", method: "consent.history", params: { purpose: "archive" } }];
+  expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.replies).toMatchObject([
+    { ok: true, result: { declaredYesAt: null, declarationOpen: true } },
+  ]);
   state.replies = [];
   delete state.manifest.data;
   state.calls = [
