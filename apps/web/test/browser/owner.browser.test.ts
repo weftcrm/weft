@@ -6262,6 +6262,8 @@ async function checkPersonalAi(browser: Browser) {
   const root = await mkdtemp(join(tmpdir(), "personal-ai-"));
   let busy = true;
   let pending = "";
+  let device = "";
+  let polls = 0;
   let asks = 0;
   let closed = false;
   const fixture = createFixture(async (req, res) => {
@@ -6287,6 +6289,29 @@ async function checkPersonalAi(browser: Browser) {
       if (busy) {
         busy = false;
         res.end(JSON.stringify({ state: "busy" }));
+        return;
+      }
+      if (provider === "Grok") {
+        res.setHeader("content-type", "application/json");
+        if (req.url === "/") {
+          device = directory;
+          res.end(
+            JSON.stringify({ login: "http://" + req.headers.host + "/login/" + "c".repeat(32) }),
+          );
+          return;
+        }
+        if (req.url !== "/login/" + "c".repeat(32) || code !== "") {
+          res.writeHead(400).end();
+          return;
+        }
+        res.end(
+          JSON.stringify({
+            address: "https://accounts.x.ai/device",
+            manual: false,
+            device: "ABCD-EFGH",
+            confirm: true,
+          }),
+        );
         return;
       }
       if (provider === "Claude") {
@@ -6316,6 +6341,17 @@ async function checkPersonalAi(browser: Browser) {
       await mkdir(profile, { recursive: true, mode: 0o700 });
       await writeFile(file, randomUUID().replaceAll("-", ""));
     }
+    // The device flow finishes after two status reads, as if confirmed elsewhere.
+    if (operation === "status" && device === directory && ++polls >= 2) {
+      device = "";
+      await mkdir(profile, { recursive: true, mode: 0o700 });
+      await writeFile(file, randomUUID().replaceAll("-", ""));
+    }
+    if (operation === "status" && device === directory) {
+      res.end(JSON.stringify({ state: "pending" }));
+      return;
+    }
+    if (operation === "disconnect" && device === directory) device = "";
     if (operation === "status" && pending === directory) {
       res.end(JSON.stringify({ state: "pending" }));
       return;
@@ -6371,28 +6407,76 @@ async function checkPersonalAi(browser: Browser) {
       WEFT_AI_EXECUTOR_KEY: key,
     });
     const page = await context.newPage();
+    // A stand-in clipboard counts reads and records writes in sessionStorage, so the
+    // counts survive navigations. No real clipboard.
+    await page.addInitScript(() => {
+      const count = (name: string, value: string) =>
+        sessionStorage.setItem(name, (sessionStorage.getItem(name) ?? "") + value);
+      Object.defineProperty(navigator, "clipboard", {
+        configurable: true,
+        value: {
+          readText: async () => {
+            count("reads", "r");
+            return "synthetic";
+          },
+          writeText: async (text: string) => {
+            count("writes", text);
+          },
+        },
+      });
+    });
+    const addresses: string[] = [];
+    const statusBodies: string[] = [];
+    // Server action posts, to count how many times one press really submits.
+    let actionPosts = 0;
+    page.on("request", (request) => {
+      if (!request.url().startsWith(origin)) return;
+      addresses.push(request.url());
+      if (request.method() === "POST" && request.headers()["next-action"]) actionPosts++;
+      if (new URL(request.url()).pathname === "/settings/ai/personal/status")
+        statusBodies.push(request.postData() ?? "");
+    });
+    const clipboard = (name: string) =>
+      page.evaluate((key) => sessionStorage.getItem(key) ?? "", name);
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto("/settings");
     await page.getByRole("link", { name: "Abbonamenti AI personali" }).press("Enter");
     const card = page.getByRole("region", { name: "Claude", exact: true });
-    await card.getByRole("button", { name: "Collega", exact: true }).press("Enter");
-    await expect(page.getByText(/Troppi accessi in corso/)).toBeVisible();
-    await card.getByRole("button", { name: "Collega", exact: true }).click();
+    await card.getByRole("button", { name: "Collega Claude" }).press("Enter");
+    await expect(card.getByText(/Troppi accessi in corso/)).toBeVisible();
+    await card.getByRole("button", { name: "Collega Claude" }).click();
     await expect(card.getByRole("button", { name: "Annulla accesso" })).toBeVisible();
     await page.reload();
-    await expect(card.getByText(/Accesso in corso/)).toBeVisible();
+    await expect(card.getByText(/Completa l’accesso dal fornitore/)).toBeVisible();
     await card.getByRole("button", { name: "Annulla accesso" }).click();
-    await card.getByRole("button", { name: "Collega", exact: true }).click();
-    await expect(card.getByRole("link", { name: "Apri la pagina di accesso" })).toHaveAttribute(
+    await expect(card.getByRole("button", { name: "Collega Claude" })).toBeVisible();
+    // The cancel stopped the polling: no further status read for Claude.
+    const claudeReads = () => statusBodies.filter((body) => body.includes("Claude")).length;
+    const readsAfterCancel = claudeReads();
+    await page.waitForTimeout(3500);
+    expect(claudeReads()).toBe(readsAfterCancel);
+    await card.getByRole("button", { name: "Collega Claude" }).click();
+    await expect(card.getByRole("link", { name: /^Apri Claude/ })).toHaveAttribute(
       "href",
       "https://claude.ai/oauth/authorize",
     );
-    await card.getByLabel("Codice ricevuto dal fornitore").fill("synthetic");
-    await card.getByRole("button", { name: "Verifica accesso" }).click();
-    await card.getByRole("button", { name: "Prova connessione" }).click();
-    await expect(page.getByText("Il fornitore ha risposto correttamente.")).toBeVisible();
+    await expect(card.getByLabel("Codice di Claude")).toBeVisible();
+    // The clipboard is read only by the click, once, and the valid code submits itself.
+    expect(await clipboard("reads")).toBe("");
+    // A double click reads the clipboard once and submits the code once.
+    const beforePaste = actionPosts;
+    await card.getByRole("button", { name: "Incolla e verifica" }).dblclick();
+    await expect(card.getByText("Collegato.")).toBeVisible();
+    expect(actionPosts - beforePaste).toBe(1);
+    // The button outside its hidden form is held while the test runs, so a double
+    // click sends one test.
+    const beforeProbe = actionPosts;
+    await card.getByRole("button", { name: "Prova connessione" }).dblclick();
+    await expect(card.getByText("Il fornitore ha risposto correttamente.")).toBeVisible();
+    expect(actionPosts - beforeProbe).toBe(1);
+    expect(await clipboard("reads")).toBe("r");
     await page.setViewportSize({ width: 390, height: 844 });
-    await card.getByLabel("La tua domanda").fill("Riga sintetica?");
+    await card.getByLabel("Domanda di prova").fill("Riga sintetica?");
     await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
     await expect(card.getByText("<em>Risposta privata</em>")).toBeVisible();
     expect(page.url()).not.toContain("sintetica");
@@ -6403,24 +6487,24 @@ async function checkPersonalAi(browser: Browser) {
     });
     expect(marked.status()).toBe(403);
     expect(asks).toBe(1);
-    await card.getByLabel("La tua domanda").fill("Attendi");
+    await card.getByLabel("Domanda di prova").fill("Attendi");
     await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
     await expect.poll(() => asks).toBe(2);
     await card.getByRole("button", { name: "Annulla domanda" }).tap();
     await expect.poll(() => closed).toBe(true);
     await expect(card.getByText(/Esito incerto/)).toBeVisible();
-    await card.getByLabel("La tua domanda").fill("Scadenza");
+    await card.getByLabel("Domanda di prova").fill("Scadenza");
     await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
     await expect.poll(() => asks).toBe(3);
     await expect(card.getByText(/Esito incerto/)).toBeVisible();
     expect(asks).toBe(3);
-    await card.getByLabel("La tua domanda").fill("Filtrata");
+    await card.getByLabel("Domanda di prova").fill("Filtrata");
     await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
     await expect(card.getByText(/Domanda inviata. Nessuna risposta utilizzabile/)).toBeVisible();
     expect(asks).toBe(4);
     // A bare 502 from a reverse proxy is not the app's own "unanswered" marker.
     await page.route("**/settings/ai/personal/ask", (route) => route.fulfill({ status: 502 }));
-    await card.getByLabel("La tua domanda").fill("Proxy");
+    await card.getByLabel("Domanda di prova").fill("Proxy");
     await card.getByRole("button", { name: "Chiedi", exact: true }).tap();
     await expect(card.getByText(/Esito incerto/)).toBeVisible();
     await page.unroute("**/settings/ai/personal/ask");
@@ -6460,15 +6544,50 @@ async function checkPersonalAi(browser: Browser) {
     expect(asks).toBe(5);
     await page.goto("/settings/ai/personal");
     await card.getByRole("button", { name: "Scollega" }).tap();
-    await expect(card.getByRole("button", { name: "Collega", exact: true })).toBeVisible();
-    for (const name of ["Gemini", "ChatGPT", "Grok"]) {
+    await expect(card.getByRole("button", { name: "Collega Claude" })).toBeVisible();
+    for (const name of ["Gemini", "ChatGPT"]) {
       const linked = page.getByRole("region", { name, exact: true });
-      await linked.getByRole("button", { name: "Collega", exact: true }).tap();
+      await linked.getByRole("button", { name: `Collega ${name}` }).tap();
       await expect(linked.getByText("Collegato, domande non ancora attive")).toBeVisible();
       await expect(linked.getByRole("button", { name: "Prova connessione" })).toHaveCount(0);
       await linked.getByRole("button", { name: "Scollega" }).tap();
-      await expect(linked.getByRole("button", { name: "Collega", exact: true })).toBeVisible();
+      await expect(linked.getByRole("button", { name: `Collega ${name}` })).toBeVisible();
     }
+    // Grok prints that the person only confirms the code. One button copies it and
+    // opens the checked address; Weft then waits on the status, never with the code.
+    await context.route("https://accounts.x.ai/**", (route) =>
+      route.fulfill({ status: 200, contentType: "text/plain", body: "fixture" }),
+    );
+    const grok = page.getByRole("region", { name: "Grok", exact: true });
+    await grok.getByRole("button", { name: "Collega Grok" }).tap();
+    await expect(grok.getByText("ABCD-EFGH")).toBeVisible();
+    const open = grok.getByRole("link", { name: /^Apri Grok e conferma il codice/ });
+    await expect(open).toHaveAttribute("href", "https://accounts.x.ai/device");
+    await expectAccessible(page, "Personal AI device code on phone");
+    const popup = page.waitForEvent("popup");
+    await open.tap();
+    await (await popup).close();
+    expect(await clipboard("writes")).toBe("ABCD-EFGH");
+    await expect(grok.getByText("Collegato, domande non ancora attive")).toBeVisible({
+      timeout: 15000,
+    });
+    expect(polls).toBeGreaterThanOrEqual(2);
+    // Claude's pending card polled after the reload too. Every body names only a provider.
+    expect(statusBodies.filter((body) => body === '{"provider":"Grok"}').length).toBeGreaterThan(1);
+    expect(statusBodies.filter((body) => !/^\{"provider":"(Claude|Grok)"\}$/.test(body))).toEqual(
+      [],
+    );
+    expect(addresses.filter((url) => /synthetic|ABCD-EFGH/.test(url))).toEqual([]);
+    expect(
+      (
+        await context.request.post("/settings/ai/personal/status", {
+          headers: { origin },
+          data: { provider: "Grok", code: "ABCD-EFGH" },
+        })
+      ).status(),
+    ).toBe(403);
+    await grok.getByRole("button", { name: "Scollega" }).tap();
+    await expect(grok.getByRole("button", { name: "Collega Grok" })).toBeVisible();
     expect(await readdir(root)).toEqual([]);
   } finally {
     await context.close();

@@ -703,9 +703,9 @@ export const pluginWrites = [
 ];
 export const exclusions = [
   exclude(
-    "Only the signed-in person can ask a question through their own subscription in Settings.",
+    "Only the signed-in person can connect, check, test and ask through their own subscription in Settings.",
     "",
-    "settings/ai/personal/ask",
+    "settings/ai/personal/ask settings/ai/personal/status changeAccount connectAccount",
   ),
   exclude(
     "Only a person can answer a consent request. Historical declarations require the owner and never count as proof.",

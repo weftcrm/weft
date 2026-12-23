@@ -73,7 +73,10 @@ def challenge(provider, output):
             continue
         code = re.search(r"(?m)(?:^|[ \t:])[ \t]*([A-Z0-9]{3,6}-[A-Z0-9]{3,6}|[A-Z0-9]{6,12})[ \t]*\r?$", clean)
         if code:
-            return dict(address=link, device=code[1], manual=False)
+            # Grok prints this wording when its server sent a complete address.
+            # The person then only confirms the code shown on the provider page.
+            confirm = provider == "Grok" and "Confirm this code in your browser:" in clean
+            return dict(address=link, device=code[1], manual=False, confirm=confirm)
 
 
 async def bridge(client, remote):

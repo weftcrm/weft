@@ -569,6 +569,7 @@ describe("auth acceptance gate on the web", () => {
       "/plugins/conversations/unprocessed",
       "/records/export",
       "/settings/ai/personal/ask",
+      "/settings/ai/personal/status",
       "/settings/audit",
       "/settings/plugins/private",
       "/sign-out",

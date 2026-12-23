@@ -36,6 +36,17 @@ export function questionPrompt({ question, context }: Pick<AiQuestion, "question
   });
 }
 
+/** The Settings test question only. It carries no context field: nothing from
+ * the CRM reaches the program there, and the instruction says so. The record
+ * assistant keeps questionPrompt. */
+export const SETTINGS_INSTRUCTION =
+  "This is a test question from the Weft settings page. Here you have no access to the CRM: no contacts, records, files or other company data, and no tools. Answer in plain text. If the question needs CRM data, answer in one sentence that you have no access to CRM data here and that the assistant on a record can use it.";
+
+export function settingsQuestionPrompt({ question }: Pick<AiQuestion, "question">) {
+  if (typeof question !== "string") throw new Error("ai_policy");
+  return JSON.stringify({ instruction: SETTINGS_INSTRUCTION, question });
+}
+
 export async function askQuestion(adapter: QuestionAdapter, request: AiQuestion): Promise<string> {
   const { signal } = request;
   signal.throwIfAborted();
