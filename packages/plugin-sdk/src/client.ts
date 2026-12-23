@@ -72,6 +72,15 @@ export interface PluginClient {
   }): Promise<unknown>;
   /** Only the current contact in an internal web display. Never evidence. */
   hasInternalDeclaration(purpose: string): Promise<boolean>;
+  /**
+   * Display value for the current contact. declaredYesAt is the moment of the
+   * yes on the declared card, or null. declarationOpen is true only while that
+   * declaration is still open. Never proof of consent.
+   */
+  hasDeclaredHistory(purpose: string): Promise<{
+    declaredYesAt: string | null;
+    declarationOpen: boolean;
+  }>;
   /** A refusal after proof is revoked. A first refusal or one after declaration alone is no. */
   consentStatus(
     purpose: string,
@@ -202,6 +211,18 @@ export function createPluginClient(
     },
     async hasInternalDeclaration(purpose) {
       return (await send("consent.declared", { purpose })) === true;
+    },
+    async hasDeclaredHistory(purpose) {
+      const result = await send("consent.history", { purpose });
+      if (
+        result &&
+        typeof result === "object" &&
+        typeof (result as { declarationOpen?: unknown }).declarationOpen === "boolean" &&
+        ((result as { declaredYesAt?: unknown }).declaredYesAt === null ||
+          typeof (result as { declaredYesAt?: unknown }).declaredYesAt === "string")
+      )
+        return result as { declaredYesAt: string | null; declarationOpen: boolean };
+      throw new PluginRpcError("protocol", "Invalid declared history.");
     },
     connectorStatus(effect) {
       return send("connectors.status", { effect });

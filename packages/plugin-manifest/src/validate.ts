@@ -40,6 +40,9 @@ export interface ConsentRequest {
   readonly soleParent: ConsentCopy;
   readonly renew?: ConsentCopy;
   readonly declared?: ConsentCopy;
+  readonly declaredParent?: ConsentCopy;
+  readonly declaredSoleParent?: ConsentCopy;
+  readonly declaredGuardian?: ConsentCopy;
   readonly guardian?: ConsentCopy;
   readonly internalDeclaration?: boolean;
   readonly eraseOnDecline?: boolean;
@@ -641,6 +644,9 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
     for (const variant of [
       "self",
       "declared",
+      "declaredParent",
+      "declaredSoleParent",
+      "declaredGuardian",
       "renew",
       "parent",
       "soleParent",
@@ -656,7 +662,14 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
           return { code: "consent_erasure_unavailable", path: `${path}.${variant}.${field}` };
         if (
           /[{}]/.test(content) &&
-          (!["parent", "soleParent", "guardian"].includes(variant) ||
+          (![
+            "parent",
+            "soleParent",
+            "guardian",
+            "declaredParent",
+            "declaredSoleParent",
+            "declaredGuardian",
+          ].includes(variant) ||
             field !== "question" ||
             !/^[^{}]*[{]givenName[}][^{}]*$/.test(content))
         )
