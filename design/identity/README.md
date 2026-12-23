@@ -2,13 +2,13 @@
 
 These are the draft screens of Weft's visual identity, for review before any code changes. The design rules are in [`DESIGN.md`](../../DESIGN.md).
 
-| Path                     | What                                                                                                      |
-| ------------------------ | --------------------------------------------------------------------------------------------------------- |
-| `weft-identity.figcraft` | FigCraft source. Pages: Desktop, Theme editor, Phone, Components, Tokens, Logo                            |
-| `screens/`               | Every screen at 2x, light (`-light`) and dark (`-dark`)                                                   |
+| Path                     | What                                                                                                         |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------ |
+| `weft-identity.figcraft` | FigCraft source. Pages: Desktop, Theme editor, Phone, Components, Tokens, Logo                               |
+| `screens/`               | Every screen at 2x, light (`-light`) and dark (`-dark`)                                                      |
 | `logo/`                  | The `> weft` logo for light and dark, the `>` symbol and the favicon (SVG with outlined text, and large PNG) |
-| `weft-tokens.css`        | The tokens as CSS variables                                                                               |
-| `source/`                | The Python scripts that generate everything above                                                         |
+| `weft-tokens.css`        | The tokens as CSS variables                                                                                  |
+| `source/`                | The Python scripts that generate everything above                                                            |
 
 The interface copy in the screens is Italian, the first language of the product. All names and companies in them are invented.
 

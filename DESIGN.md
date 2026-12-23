@@ -455,6 +455,6 @@ Nothing in `apps/web` changes with this draft. When the Appearance slice replace
 | ---------------------------------------- | -------------------------------------------------------------------------------- |
 | `design/identity/weft-identity.figcraft` | Source design file: pages Desktop, Theme editor, Phone, Components, Tokens, Logo |
 | `design/identity/screens/`               | Every screen at 2x, light and dark                                               |
-| `design/identity/logo/`                  | Logo, symbol and favicon (SVG and PNG)                                        |
+| `design/identity/logo/`                  | Logo, symbol and favicon (SVG and PNG)                                           |
 | `design/identity/weft-tokens.css`        | The tokens as CSS variables (generated)                                          |
 | `design/identity/source/`                | The scripts that generate all of the above (`make.py` runs them in order)        |
