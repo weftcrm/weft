@@ -12,7 +12,7 @@ from contextlib import asynccontextmanager, contextmanager, suppress
 from pathlib import Path
 
 from questions import CANDIDATES, TRIALS, destinations, filtered, profile, receipt, word
-from protocol import ASK_SECONDS, FRAME, LIMITS, PROGRAMS, PROMPT, bridge, challenge, valid
+from protocol import ASK_SECONDS, DESTINATIONS, FRAME, LIMITS, PROGRAMS, PROMPT, bridge, challenge, valid
 from store import HOME, TEMP, WORK, Store, clear, prepare
 
 AVAILABLE = {"state": "available"}
@@ -242,7 +242,10 @@ class Job:
         if self.cancelled or self.path.with_suffix(".removed").exists():
             return self.failed("signin")
         if rc:
-            return self.failed("host" if self.refused else "provider")
+            # A refused provider host, such as a sign-in host for a token
+            # refresh, explains the failure. Other refused names do not.
+            needed = self.refused & DESTINATIONS[self.provider]
+            return self.failed("host" if needed else "provider")
         try:
             answer = await asyncio.to_thread(
                 filtered, self.provider, output, self.request["maxOutputBytes"], before,

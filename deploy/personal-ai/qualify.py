@@ -15,7 +15,7 @@ REASONS = {
     "tool": "The program reported that a provider tool is still available, so it can search, fetch or run hosted code.",
     "answer": "The program replied with something other than the challenge code.",
     "nohost": "The program sent the question through no permitted provider host.",
-    "host": "The program needed a host outside the permitted question hosts.",
+    "host": "The program needed a provider host that questions may not use.",
     "held": "The disclosure filter held the reply because it matched a file of the program.",
     "time": "The question reached its time limit before the program replied.",
     "provider": "The program or the provider returned an error.",

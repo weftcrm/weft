@@ -56,16 +56,16 @@ Claude admits questions with an empty tool list and an explicit MCP denial. Revi
 
 When the check fails it ends with one sentence for one of these reasons. It never prints the answer, a token, a code or a profile path.
 
-| Reason                        | Meaning                                                                                 |
-| ----------------------------- | --------------------------------------------------------------------------------------- |
-| Tool available                | The program replied FAIL: it says web search, URL fetching or hosted code is available. |
-| Unexpected answer             | The reply is not the challenge code, or is longer than 64 bytes.                        |
-| No host                       | The program answered without a CONNECT to a permitted question host.                    |
-| Host not allowed              | The program failed after the gateway refused a host outside the question hosts.         |
-| Held by the disclosure filter | The reply matched a file of the program, or the reply is token-shaped.                  |
-| Time limit                    | The question took longer than `ASK_SECONDS`.                                            |
-| Provider error                | The program exited with an error, or the executor gave no reason.                       |
-| Sign-in expired               | The sign-in did not finish, or ended before the question.                               |
+| Reason                        | Meaning                                                                                                                             |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Tool available                | The program replied FAIL: it says web search, URL fetching or hosted code is available.                                             |
+| Unexpected answer             | The reply is not the challenge code, or is longer than 64 bytes.                                                                    |
+| No host                       | The program answered without a CONNECT to a permitted question host.                                                                |
+| Host not allowed              | The program failed after the gateway refused one of its own provider hosts, for example a sign-in host, that questions may not use. |
+| Held by the disclosure filter | The reply matched a file of the program, or the reply is token-shaped.                                                              |
+| Time limit                    | The question took longer than `ASK_SECONDS`.                                                                                        |
+| Provider error                | The program exited with an error, or the executor gave no reason.                                                                   |
+| Sign-in expired               | The sign-in did not finish, or ended before the question.                                                                           |
 
 ### Provider activity
 

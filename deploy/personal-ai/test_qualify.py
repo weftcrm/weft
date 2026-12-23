@@ -158,6 +158,7 @@ def check_verdict():
     assert verdict(job(observed=()))["reason"] == "nohost"
     assert verdict(job(), rc=1)["reason"] == "provider"
     assert verdict(job(refused=["auth.openai.com"]), rc=1)["reason"] == "host"
+    assert verdict(job(refused=["example.com"]), rc=1)["reason"] == "provider"
     for error, reason in (("private answer", "held"), ("unsafe answer", "held"),
                           ("profile too large", "held"), ("provider error", "provider"),
                           ("oversized answer", "answer")):
