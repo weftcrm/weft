@@ -383,8 +383,18 @@ function browserCiProblems({ workflow, packages }: Repository): string[] {
 
     // Chromium is installed in this job, before the suite runs.
     const install = at((step) => /playwright install .*chromium/.test(step.run ?? ""));
-    if (install < 0 || install > test) {
-      problems.push("step: Chromium must be installed in this job before the suite runs");
+    if (install < 0 || install > test || steps[install]?.if !== undefined) {
+      problems.push("step: Chromium must be installed before the suite even on a cache hit");
+    }
+    const cache = at((step) => step.id === "chromium");
+    if (
+      cache < 0 ||
+      cache > install ||
+      !steps[cache]?.uses?.startsWith("actions/cache@") ||
+      steps[cache]?.with?.key !== expression("steps.playwright.outputs.key") ||
+      steps[cache]?.with?.["restore-keys"] !== undefined
+    ) {
+      problems.push("step: restore only the exact Playwright cache before installing Chromium");
     }
 
     const guard = guardProblem(steps, test, 'job "browser"');
@@ -974,6 +984,16 @@ describe("CI workflow", () => {
       },
       "step working-directory": (r) => {
         suiteStep(r)["working-directory"] = "apps/web";
+      },
+      "install only on a cache miss": (r) => {
+        const install = browserJob(r).steps?.find((step) =>
+          step.run?.includes("playwright install"),
+        );
+        if (install) install.if = expression("steps.chromium.outputs.cache-hit != 'true'");
+      },
+      "restore another browser version": (r) => {
+        const cache = browserJob(r).steps?.find((step) => step.id === "chromium");
+        if (cache?.with) cache.with["restore-keys"] = "sealed-chromium-";
       },
       "no Chromium install": (r) => {
         const job = browserJob(r);
