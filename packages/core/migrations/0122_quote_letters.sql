@@ -601,7 +601,9 @@ begin
           case when p_choice = 'correct' then p_corrected else null end)
   on conflict (company_id, quote_id, revision, text_hash) do update
     set choice = excluded.choice, corrected = excluded.corrected;
-  kept := array[encode(p_hash, 'hex'), p_choice, coalesce(p_corrected, '')];
+  -- The log keeps no copy of the corrected text: erasing the decision removes it.
+  kept := array[encode(p_hash, 'hex'), p_choice,
+    encode(sha256(convert_to(coalesce(p_corrected, ''), 'UTF8')), 'hex')];
   update weft.team_effects e set previous = kept where e.id = p_call;
   return weft.quote_share_free_texts(p_quote) || jsonb_build_object('previous', to_jsonb(kept));
 end $$;
@@ -1052,15 +1054,17 @@ create trigger quote_share_close_stale
   after update of status on weft.quotes
   for each row execute function weft.quote_share_close_stale();
 
--- Rights export and erasure follow the live function bodies.
+-- Rights export and erasure follow the live function bodies. A quote still holds
+-- an erasure for review. The hold, which every erasure and replay passes through,
+-- removes the letter, the text decisions, the links and the generated files.
 do $rights$
 declare
   projection text := pg_get_functiondef('weft.person_request(uuid,text)'::regprocedure);
-  eraser text := pg_get_functiondef('weft.erase_subject(uuid)'::regprocedure);
+  holder text := pg_get_functiondef('weft.hold_subject(uuid)'::regprocedure);
   marker text := $part$'quotes',array(select jsonb_build_object('number',q.number,'title',q.title,'status',q.status,'revision',q.revision,$part$;
+  needle text := 'update weft.private_assets a set';
 begin
-  if strpos(projection, marker) = 0
-     or strpos(eraser, 'with removed as (') = 0 then
+  if strpos(projection, marker) = 0 or strpos(holder, needle) = 0 then
     raise exception 'missing person rights handler';
   end if;
   execute replace(projection, marker, marker || $part$
@@ -1072,21 +1076,21 @@ begin
       'texts',array(select jsonb_build_object('revision',t.revision,'original',t.original,
         'choice',t.choice,'corrected',t.corrected)
         from weft.quote_share_texts t where t.quote_id=q.id),$part$);
-  -- Keep the Web-line CTE attached to the private-asset delete that consumes it.
-  -- The same private-asset prefix also appears later for record-subject assets.
-  execute replace(
-    pg_get_functiondef('weft.rights_modules(uuid)'::regprocedure),
-    $part$union all select 'quotes' from weft.quotes where contact_id=$1$part$,
-    $part$union all select 'quotes' from weft.quotes where contact_id=$1 and status <> 'cancelled'$part$);
-  execute replace(eraser,
-    'with removed as (',
-    $part$delete from weft.quote_share_downloads where company_id=tenant and share_id in (
-      select id from weft.quote_shares where quote_id in (select id from weft.quotes where contact_id=p_subject));
+  execute replace(holder, needle, $part$delete from weft.quote_share_downloads where company_id=tenant and share_id in (
+      select s.id from weft.quote_shares s join weft.quotes q on q.company_id=s.company_id and q.id=s.quote_id
+       where s.company_id=tenant and q.contact_id=p_subject);
+  with gone as (
+    delete from weft.quote_shares where company_id=tenant and quote_id in (
+      select id from weft.quotes where company_id=tenant and contact_id=p_subject)
+    returning asset_id
+  ), unbound as (
+    delete from weft.record_subjects where company_id=tenant and kind='asset'
+      and record_id in (select asset_id from gone)
+  )
+  delete from weft.private_assets where company_id=tenant and id in (select asset_id from gone);
   delete from weft.quote_share_texts where company_id=tenant and quote_id in (
-      select id from weft.quotes where contact_id=p_subject);
-  delete from weft.quote_shares where company_id=tenant and quote_id in (
-      select id from weft.quotes where contact_id=p_subject);
+      select id from weft.quotes where company_id=tenant and contact_id=p_subject);
   delete from weft.quote_letters where company_id=tenant and quote_id in (
-      select id from weft.quotes where contact_id=p_subject);
-  with removed as ($part$);
+      select id from weft.quotes where company_id=tenant and contact_id=p_subject);
+  $part$ || needle);
 end $rights$;

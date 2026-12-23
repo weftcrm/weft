@@ -48,6 +48,7 @@ import {
   listPrices,
   listShareFreeTexts,
   loadPrintFonts,
+  MIGRATOR_ROLE,
   mergeContacts,
   openAssetDownload,
   openShareDownload,
@@ -84,6 +85,8 @@ import {
 } from "../../src/index.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { LETTER_SENT_REF, SHARE_SETTINGS_CHANGED_REF } from "../../src/quote-actions.ts";
+import { type RightsReplica, replayRights, replicateRights } from "../../src/restore.ts";
+import { coreStores } from "../../src/rights.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
 
 const passwordHash = async () => "hash-of-a-fixture-password";
@@ -313,6 +316,85 @@ async function withFault<T>(timing: string, statement: string, run: () => Promis
   } finally {
     await admin.query("drop trigger zz_test_letter_fault on weft.conversation_messages");
     await admin.query("drop function weft.test_letter_fault()");
+  }
+}
+
+const HOLDERS = ["weft.private_assets", "weft.quote_letters", "weft.quote_share_texts"];
+const NO_SHARE_ROWS = { letters: 0, texts: 0, shares: 0, downloads: 0, assets: 0, bound: 0 };
+
+async function shareRows(quote: string, asset: string) {
+  return (
+    await admin.query(
+      `select (select count(*) from weft.quote_letters where quote_id=$1)::int letters,
+              (select count(*) from weft.quote_share_texts where quote_id=$1)::int texts,
+              (select count(*) from weft.quote_shares where quote_id=$1)::int shares,
+              (select count(*) from weft.quote_share_downloads d
+                 where not exists(select from weft.quote_shares s where s.id=d.share_id))::int downloads,
+              (select count(*) from weft.private_assets where id=$2)::int assets,
+              (select count(*) from weft.record_subjects where record_id=$2)::int bound`,
+      [quote, asset],
+    )
+  ).rows[0];
+}
+
+/** Every table that still holds one of the traces in any column, bytes as hex. */
+async function tablesHolding(traces: readonly string[]): Promise<string[]> {
+  const tables = await admin.query<{ name: string }>(
+    `select format('%I.%I', schemaname, tablename) as name from pg_tables
+      where schemaname not in ('pg_catalog','information_schema') order by 1`,
+  );
+  const holding: string[] = [];
+  for (const { name } of tables.rows) {
+    const found = await admin.query(
+      `select 1 from ${name} t, unnest($1::text[]) trace where strpos(t::text, trace) > 0 limit 1`,
+      [traces],
+    );
+    if (found.rowCount) holding.push(name);
+  }
+  return holding;
+}
+
+const SHARE_TABLES = [
+  ["private_assets", "id=$2"],
+  ["record_subjects", "record_id=$2"],
+  ["quote_letters", "quote_id=$1"],
+  ["quote_share_texts", "quote_id=$1"],
+  ["quote_shares", "quote_id=$1"],
+  ["quote_share_downloads", "share_id in (select id from weft.quote_shares where quote_id=$1)"],
+] as const;
+
+async function snapshotShare(quote: string, asset: string): Promise<[string, string][]> {
+  const kept: [string, string][] = [];
+  for (const [table, where] of SHARE_TABLES) {
+    const found = await admin.query<{ rows: string }>(
+      `select coalesce(jsonb_agg(to_jsonb(t)), '[]')::text as rows from weft.${table} t
+        where ${where} and $1::uuid is not null and $2::uuid is not null`,
+      [quote, asset],
+    );
+    kept.push([table, found.rows[0]?.rows ?? "[]"]);
+  }
+  return kept;
+}
+
+/** Puts the copied rows back and forgets the journal entries of this person. */
+async function restoreShare(kept: [string, string][], subject: string): Promise<void> {
+  const client = await admin.connect();
+  try {
+    await client.query("set session_replication_role = replica");
+    for (const [table, rows] of kept) {
+      await client.query(
+        `insert into weft.${table} select * from jsonb_populate_recordset(null::weft.${table}, $1)`,
+        [rows],
+      );
+    }
+    await client.query(
+      `delete from weft.person_rights where company_id=$1 and ordinal >=
+         (select min(ordinal) from weft.person_rights where company_id=$1 and subject_id=$2)`,
+      [first.id, subject],
+    );
+  } finally {
+    await client.query("reset session_replication_role");
+    client.release();
   }
 }
 
@@ -932,7 +1014,7 @@ describe("supplier document", () => {
     ).rejects.toBeInstanceOf(QuoteInputError);
   });
 
-  it("exports letter, share and text facts, then erases them after cancel", async () => {
+  it("exports letter, share and text facts", async () => {
     const subject = await createContact(business, first.id, first.owner, {
       kind: "person",
       name: "Luca Verdi",
@@ -978,23 +1060,74 @@ describe("supplier document", () => {
         }),
       ]),
     );
+  });
+
+  it("erases letter, decisions, link and file while the quote stays under review", async () => {
+    const letterMark = "MARKLETTER7f3a";
+    const textMark = "MARKTEXT9c1e";
+    const subject = await createContact(business, first.id, first.owner, {
+      kind: "person",
+      name: "Marco Esempio",
+      siteId: first.milano,
+    });
+    const quote = await chairs(first, "Da cancellare", subject);
+    await saveQuoteLetter(business, first.id, first.owner, quote, `Lettera ${letterMark}.`);
+    await approveShown(quote);
+    const listed = await listShareFreeTexts(business, first.id, first.owner, quote);
+    for (const item of listed?.texts ?? []) {
+      await decideShareText(business, first.id, first.owner, quote, {
+        hash: item.hash,
+        choice: "correct",
+        corrected: `${textMark} ${item.original}`,
+      });
+    }
+    const issued = await issueShown(quote);
+    const { asset, token } = tokenOf(issued.url);
+    const opened = await openShareDownload(business, first.id, asset, token, randomUUID());
+    if (!opened) throw new Error("the share cannot be downloaded");
+    const file = await bytesOf(opened.body);
+    const traces = [
+      letterMark,
+      textMark,
+      Buffer.from(letterMark).toString("hex"),
+      Buffer.from(textMark).toString("hex"),
+      capabilityTokenHash(token).toString("hex"),
+      file.subarray(0, 512).toString("hex"),
+    ];
+    // The journal is copied out before the request, as a backup would be.
+    const backup = await snapshotShare(quote, asset);
+    expect(await tablesHolding(traces)).toEqual(HOLDERS);
+
     expect(await personRights(business, first.id, first.owner, subject, "erase")).toMatchObject({
       review: true,
     });
+    expect(await tablesHolding(traces)).toEqual([]);
+    expect(await shareRows(quote, asset)).toEqual(NO_SHARE_ROWS);
+    expect(await previewQuoteShare(business, first.id, asset, token)).toBeNull();
+    // The quote keeps its texts, so the request is not done, cancelled or not.
     await cancelQuote(business, first.id, first.owner, quote);
-    expect(await personRights(business, first.id, first.owner, subject, "resolve")).toEqual({
-      review: false,
+    expect(await personRights(business, first.id, first.owner, subject, "resolve")).toMatchObject({
+      review: true,
     });
-    const left = (
-      await admin.query(
-        `select (select count(*) from weft.quote_letters where quote_id=$1)::int letters,
-                (select count(*) from weft.quote_shares where quote_id=$1)::int shares,
-                (select count(*) from weft.quote_share_texts where quote_id=$1)::int texts,
-                (select count(*) from weft.private_assets where id=$2)::int assets`,
-        [quote, issued.asset],
-      )
-    ).rows[0];
-    expect(left).toEqual({ letters: 0, shares: 0, texts: 0, assets: 0 });
+
+    // An older backup: the rows are back and the journal does not know the request.
+    const migrator = database.pool(MIGRATOR_ROLE);
+    let journal: Awaited<ReturnType<RightsReplica["verifiedSnapshot"]>> = null;
+    const replica: RightsReplica = {
+      async replicate(_, entries) {
+        journal = { entries, head: entries.length };
+      },
+      async verifiedSnapshot() {
+        return journal;
+      },
+    };
+    await replicateRights(migrator, first.id, replica);
+    await restoreShare(backup, subject);
+    expect(await tablesHolding(traces)).toEqual(HOLDERS);
+    await replayRights(migrator, first.id, replica, coreStores, new Map());
+    expect(await tablesHolding(traces)).toEqual([]);
+    expect(await shareRows(quote, asset)).toEqual(NO_SHARE_ROWS);
+    expect(await previewQuoteShare(business, first.id, asset, token)).toBeNull();
   });
 });
 
