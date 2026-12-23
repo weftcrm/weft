@@ -11,6 +11,16 @@ alter table weft.purpose_erasure_items drop constraint purpose_erasure_items_rea
 create trigger immutable_original_owner before update of owner_uncertain on weft.private_assets
   for each row execute function weft.asset_immutable();
 
+create function weft.original_matches(a weft.private_assets, e weft.purpose_erasures)
+returns boolean language sql stable set search_path='' as $$
+  select (a.history_plugin=e.plugin or exists(select from jsonb_each(a.bindings) b
+          join weft.plugin_company_records st on st.company_id=a.company_id and st.id::text=b.value->>'state'
+          where st.plugin=e.plugin))
+        and exists(select from weft.record_subjects s where s.company_id=a.company_id and s.kind='asset'
+          and s.record_id=a.id and s.subject_id=any(weft.purpose_tree(e.subject_id)))
+$$;
+revoke all on function weft.original_matches(weft.private_assets,weft.purpose_erasures) from public;
+
 -- Close links in the withdrawal transaction, including during restore. A keep
 -- answers only one withdrawal. Reopen its item before the next sweep starts.
 create function weft.queue_uncertain_originals() returns trigger
@@ -19,49 +29,65 @@ begin
   with closed as (
     update weft.private_assets a set link_hash=null, expires_at=null, history_viewer=null
       where a.company_id=new.company_id and a.owner_uncertain and a.consent_purpose=new.purpose
-        and (a.history_plugin=new.plugin or exists(select from jsonb_each(a.bindings) b
-          join weft.plugin_company_records st on st.company_id=a.company_id and st.id::text=b.value->>'state'
-          where st.plugin=new.plugin))
-        and exists(select from weft.record_subjects s where s.company_id=a.company_id and s.kind='asset'
-          and s.record_id=a.id and s.subject_id=any(weft.purpose_tree(new.subject_id)))
+        and weft.original_matches(a,new)
       returning a.id)
   insert into weft.purpose_erasure_items(company_id,erasure_id,kind,record_id,outcome)
-    select new.company_id,new.id,'original',id,'pending' from closed
+    select new.company_id,new.id,'original',id,'pending' from closed where new.status in ('queued','running')
     on conflict (company_id,erasure_id,kind,record_id) do update
       set outcome='pending',reason=null,note=null,decided_by=null,decided_at=null,updated_at=clock_timestamp();
   return new;
 end $$;
 revoke all on function weft.queue_uncertain_originals() from public;
-create trigger queue_uncertain_originals after insert or update of status on weft.purpose_erasures
-  for each row when (new.status='queued') execute function weft.queue_uncertain_originals();
+create trigger queue_uncertain_originals after insert or update on weft.purpose_erasures
+  for each row when (new.status<>'done') execute function weft.queue_uncertain_originals();
 
 create function weft.original_waits(item uuid) returns boolean language sql stable set search_path='' as $$
   select exists(select from weft.purpose_erasure_items i where i.company_id=weft.require_company()
     and i.kind='original' and i.record_id=$1 and i.outcome in ('pending','review'))
+  -- Whole-erasure reviews can open without a sweep or an item. A written
+  -- decision settles that question independently of individual item reviews.
+  or exists(select from weft.private_assets a join weft.purpose_erasures e
+    on e.company_id=a.company_id and e.purpose=a.consent_purpose
+    where a.company_id=weft.require_company() and a.id=$1 and a.owner_uncertain
+      and e.status='review' and e.reason is not null and e.note is null and weft.original_matches(a,e))
 $$;
 revoke all on function weft.original_waits(uuid) from public;
 
+-- A keep grants manual access only, even after fresh consent.
+create function weft.original_kept(item uuid) returns boolean language sql stable set search_path='' as $$
+  select exists(select from weft.purpose_erasure_items i where i.company_id=weft.require_company()
+    and i.kind='original' and i.record_id=$1 and i.outcome='kept')
+$$;
+revoke all on function weft.original_kept(uuid) from public;
+
 -- A host proof belongs to the receipt subject, even when a representative
 -- answered. A copied receipt must never authenticate another proof.
-create function weft.receipt_cut(c weft.plugin_company_records, entry jsonb, tree uuid[])
+create function weft.receipt_cut(c weft.plugin_company_records, entry jsonb, tree uuid[], evidence jsonb, p_purpose text)
 returns jsonb language plpgsql stable set search_path='' as $$
 declare person uuid; path text[];
 begin
   if entry->>'erase' is distinct from 'record' or not (c.value ? 'receipt') then return null; end if;
   select r.subject into person from weft.consent_receipts r
     join weft.plugin_company_records st on st.company_id=r.company_id and st.id=r.state
+    cross join lateral (select convert_from(r.body,'UTF8')::jsonb body) ticket
     where r.company_id=c.company_id and st.plugin=c.plugin and r.proof=c.id
       and r.id::text=c.value->>'receipt' and encode(r.digest,'hex')=c.value->>'sha256'
-      and c.value->>'format'='application/json';
-  path := case when entry ? 'owner' then string_to_array(entry->>'owner','.')
-    when entry ? 'person' then array[entry->>'person'] end;
-  if person is null or (path is not null and c.value #> path is not null
+      and c.value->>'format'='application/json'
+      and st.resource=evidence->>'state'
+      and st.value->>(evidence#>>'{fields,proofRef}')=c.record_key
+      and st.value->>(evidence#>>'{fields,purpose}')=p_purpose
+      and ticket.body->>'purpose'=p_purpose and ticket.body->>'session'=r.id::text
+      and ticket.body->>'subject'=r.subject::text and ticket.body->>'responder'=r.responder::text
+      and weft.purpose_subjects(st.id)=array[r.subject]
+      and r.subject=any(weft.purpose_subjects(c.id));
+  path := string_to_array(entry->>'owner','.');
+  if person is null or not person=any(tree) or (path is not null and c.value #> path is not null
       and c.value #> path is distinct from to_jsonb(person)) then
     return '{"whole":"hold","review":"shared"}';
   end if;
-  return case when person=any(tree) then '{"whole":"erase"}'::jsonb else '{"whole":"other"}'::jsonb end;
+  return '{"whole":"erase"}';
 end $$;
-revoke all on function weft.receipt_cut(weft.plugin_company_records,jsonb,uuid[]) from public;
+revoke all on function weft.receipt_cut(weft.plugin_company_records,jsonb,uuid[],jsonb,text) from public;
 
 -- Patch the installed definitions so the existing credential, team lock,
 -- signing and access checks stay in place. The receipt already hashes p_row.
@@ -102,21 +128,20 @@ begin
     end if;$new$),
     ('purpose_item_apply', $old$perform weft.purpose_apply_value(p_item, 'company'$old$,
       $new$if c.resource=snap#>>'{evidence,proof}' then
-      cut := coalesce(weft.receipt_cut(c,weft.purpose_entry(snap,c.resource),tree),cut);
+      cut := coalesce(weft.receipt_cut(c,weft.purpose_entry(snap,c.resource),tree,snap->'evidence',e.purpose),cut);
     end if;
     perform weft.purpose_apply_value(p_item, 'company'$new$),
     ('asset_visible', 'if exists(select from weft.conversation_attachments',
-      'if weft.original_waits(p_asset) then return false; end if;
+      'if weft.original_waits(p_asset) or weft.original_kept(p_asset) then return false; end if;
  if exists(select from weft.conversation_attachments'),
-    ('person_request', 'and h.revoked_at is null', 'and not weft.original_waits(h.id) and h.revoked_at is null'),
+    ('person_request', 'and h.revoked_at is null', 'and not weft.original_waits(h.id) and not weft.original_kept(h.id) and h.revoked_at is null'),
     -- Keep restores assigned web access only. It never restores consent,
     -- a bearer, an ended subject link or an independently revoked original.
     ('internal_asset', 'if weft.asset_visible(item)', $new$if weft.original_waits(item) then return false; end if;
   if weft.asset_visible(item)$new$),
     ('internal_asset', $old$and h.status in ('yes','declared')$old$,
       $new$and (h.status in ('yes','declared') or (a.owner_uncertain and not weft.consent_pending(c.id)
-        and exists(select from weft.purpose_erasure_items i where i.company_id=a.company_id
-          and i.kind='original' and i.record_id=a.id and i.outcome='kept')))$new$),
+        and weft.original_kept(a.id)))$new$),
     ('internal_asset', 'and a.history_plugin is not null', 'and (a.history_plugin is not null or a.owner_uncertain)')
   ) v(name,needle,replacement) loop
     select pg_get_functiondef(p.oid) into strict definition from pg_proc p

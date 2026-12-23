@@ -434,7 +434,7 @@ Each fresh runner measures two isolated installations. The base is the merge bas
 
 ## Original ownership (0125_original_owner)
 
-The [purpose suite](../packages/core/test/db/purpose-erasure.db.test.ts) exercises both consent forms, import conflicts, link closure before the sweep, exports and traces, keep, repeated withdrawal, merge, objection, hold, full erasure and restore. It checks adult and representative receipts, forgeries and the decisions hidden by the sheet archive. Run the [mutants](../packages/core/test/db/purpose-erasure.mutants.ts) with `scripts/purpose-mutants.sh`.
+The [purpose suite](../packages/core/test/db/purpose-erasure.db.test.ts) exercises both consent forms, import conflicts, link closure before the sweep, exports and traces, keep, repeated withdrawal, merge, objection, hold, full erasure and restore. It checks adult and representative receipts, cross-purpose references, forged body fields, post-keep exports, direct reviews and the decisions hidden by the sheet archive. Run the [mutants](../packages/core/test/db/purpose-erasure.mutants.ts) with `scripts/purpose-mutants.sh`.
 
 ## Purpose erasure (0124_purpose_erasure)
 
