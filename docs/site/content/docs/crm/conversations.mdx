@@ -135,9 +135,30 @@ Merging a confirmed contact into another contact archives the linked conversatio
 
 Export and erasure follow the contact links, including archived messages. The original decision identifies the contact for both active and archived coverage without changing queue access. The export includes readable coverage messages and attachments and flags omissions for review. Erasure closes coverage, clears identifiers, removes the person’s messages and attachments, and cancels queued replies. Material identified as belonging to another person stays separate. A correction leaves the old history under the original contact and flags that person’s export for review. Check those messages for another person’s data before sharing the export. On every channel, the export also flags review if you cannot see a conversation in the contact’s merge history. It omits the hidden messages. A phone number alone never attributes an unlinked queue conversation to a contact.
 
-The line shows a count of messages dated more than five minutes ahead. Do not merge the contacts automatically. No bulk, promotional or first-contact sends. The internal appointment reminder accepts an appointment reference, expected time, site and language. It rechecks active proof, the appointment and the recipient before dispatch. The sequence scheduler is separate.
+The line shows a count of messages dated more than five minutes ahead. Do not merge the contacts automatically. No bulk, promotional or first-contact sends. The only exception is the automatic appointment reminder below, one message per appointment and time. The internal appointment reminder that an operator sends from a conversation accepts an appointment reference, expected time, site and language. It rechecks active proof, the appointment and the recipient before dispatch.
 
 The default five messages per rolling minute allows one reply every twelve seconds on average. This limits bursts from multiple operators. The daily UTC allowance starts at the first verified ready state with 20, then 40, 80, 160, 320, 640 and 1000 from day seven. Reconnecting the same number keeps its budget. Pair a different number on a fresh line with a new session to restart at 20. Weft enforces these limits per line. A higher daily override requires accepting the risk and is audited. Gateway pacing, if enabled, can impose a lower ceiling. A limited or uncertain send never retries automatically. Check the phone before deciding how to follow up.
+
+### Appointment reminders
+
+Weft can send one WhatsApp reminder for each future meeting, call or scheduled after-sales visit. Only the owner turns this on. Operators and site managers see the reminder state on the appointments they can already open.
+
+1. Open **Conversations**, then **WhatsApp Web**, and open a paired line of the site.
+2. Select **Send appointment reminders from this line** and save. Reminders are off by default for every line.
+3. Open **Appointment reminders** for the site. Set the hours before the appointment, the sending hours, the language and, if needed, the purpose to check. The defaults are 24 hours before, 09:00 to 19:00 in the site time zone, and Italian.
+4. If the site has more than one line with reminders on, choose the line. Weft never uses a line of another site.
+
+Turning a line on plans every future appointment of its site. The reminder goes at the planned moment inside the sending hours. If that moment falls outside them, it goes at the latest moment before. If the moment already passed, for example because the visit was booked or moved the evening before, it goes at the next moment inside the sending hours, at least two hours before the appointment. Otherwise Weft sends nothing and shows that it was booked too late.
+
+The text is fixed: company, site, date and time, and a line to reply STOP. It never contains the reason, products, notes or health details. A person who never wrote first reads who is writing. The appointment's person in charge must be an operator of the line.
+
+The reminder is the only message that may reach a person who never wrote, and it needs no earlier message or consent record. Replies keep the first-contact and 24-hour rules. Weft sends nothing and shows why when the number is missing, has no country code, is one of several, belongs to another contact, or waits for an identity review.
+
+STOP and a manual objection always win, across linked numbers, lines and both WhatsApp channels. A recorded refusal or withdrawal wins for exactly one purpose: the purpose named for the site, otherwise the purpose of the line. The site purpose replaces the line purpose. A No to advertising therefore does not stop a service reminder when the site names the service purpose. Missing or unanswered consent never stops a reminder.
+
+Weft checks everything again just before sending, and keeps the daily and per-minute limits of the line. A message the line certainly did not send is tried again inside the sending hours, only before the appointment. An uncertain one is never sent twice. A moved appointment gets one reminder for the new time only. A cancelled or completed one gets none. The answer reaches the shared queue of the line like any other message, and STOP works from the first reply.
+
+The appointment shows **planned**, **sent**, **uncertain** or **not sent**, with the reason in plain words. The audit log records each outcome without the text. Export lists the reminder state with the person's sequences, and erasure removes queued reminders like any queued reply.
 
 ### Minimize storage
 

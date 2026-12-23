@@ -33,7 +33,7 @@ import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 import { dispatchReply } from "./conversation-mail.ts";
 import { performAction } from "./core-actions.ts";
-import { sendWebReply } from "./web-lines.ts";
+import { sendWebReminder, sendWebReply } from "./web-lines.ts";
 import { sendWhatsApp, type TemplateInput, type WhatsAppTransport } from "./whatsapp.ts";
 
 export {
@@ -512,6 +512,7 @@ export interface ConversationSequenceRunSummary {
   readonly stoppedDuplicate?: number;
   readonly uncertainBlocked: number;
   readonly unansweredAlerted: number;
+  readonly reminders?: number;
 }
 
 export interface ConversationWaitRule {
@@ -770,6 +771,7 @@ export async function saveConversationWaitRule(
 
 type PreparedPass = ConversationSequenceRunSummary & {
   deliveries?: (ChannelSendRequest & { id: string; kind: ChannelKind; lineKey: string })[];
+  web?: { id: string }[];
 };
 
 // The simulator has no network effects. Keep locks through send and receipt,
@@ -779,7 +781,7 @@ async function deliver(
   pass: PreparedPass,
   via: "web" | "worker",
 ): Promise<ConversationSequenceRunSummary> {
-  const { deliveries = [], ...summary } = pass;
+  const { deliveries = [], web: _web, ...summary } = pass;
   for (const { id, kind, lineKey, ...request } of deliveries) {
     const identity = DEFAULT_SIMULATED_CHANNELS.find(
       (line) => line.kind === kind && line.lineKey === lineKey,
@@ -813,13 +815,19 @@ export async function runConversationSequencesNow(
   });
 }
 
-/** Worker pass (weft_jobs): runs due sequence steps and unanswered wait alerts. */
+/**
+ * Worker pass (weft_jobs): runs due sequence steps and unanswered wait alerts.
+ * WhatsApp Web reminders are queued in that transaction and sent one by one
+ * after it commits, each with its own claim.
+ */
 export async function runConversationSequences(
   pool: pg.Pool,
   company: string,
   nowIso?: string,
+  whatsappTransport?: WhatsAppTransport,
 ): Promise<ConversationSequenceRunSummary> {
-  return withCompany(pool, company, async (client) => {
+  let web: { id: string }[] = [];
+  const summary = await withCompany(pool, company, async (client) => {
     const { rows } = await client.query<{ ready: boolean }>(
       "select to_regprocedure('weft.conversation_sequences_run_internal(timestamp with time zone)') is not null as ready",
     );
@@ -837,6 +845,12 @@ export async function runConversationSequences(
       "select weft.conversation_sequences_run_internal($1) as summary",
       [nowIso ?? null],
     );
+    web = run.rows[0]!.summary.web ?? [];
     return deliver(client, run.rows[0]!.summary, "worker");
   });
+  let reminders = 0;
+  for (const { id } of web) {
+    if ((await sendWebReminder(pool, company, id, whatsappTransport)) === "sent") reminders++;
+  }
+  return web.length ? { ...summary, reminders } : summary;
 }

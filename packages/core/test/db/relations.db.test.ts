@@ -442,6 +442,8 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       "function weft.web_receive(acct text, ver uuid, delivery text, event jsonb, media bytea): EXECUTE",
       "function weft.web_line(op text, data jsonb, cipher bytea): EXECUTE",
       "function weft.web_send(op text, ref uuid, args jsonb): EXECUTE",
+      "function weft.web_reminder_settings(op text, data jsonb): EXECUTE",
+      "function weft.web_reminder_status(p_kind text, p_id uuid): EXECUTE",
       "function weft.wa_ingest(acct text, ver uuid, batch jsonb): EXECUTE",
       "function weft.wa_credentials(acct text): EXECUTE",
       "function weft.wa_attach(mid uuid, bytes bytea, filename text, mime text): EXECUTE",

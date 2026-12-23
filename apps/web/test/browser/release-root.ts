@@ -98,6 +98,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0119_consent_history_closed.sql",
   "packages/core/migrations/0120_record_ai_destinations.sql",
   "packages/core/migrations/0121_flow_structure.sql",
+  "packages/core/migrations/0122_web_reminders.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",

@@ -2,7 +2,9 @@
 
 ## WhatsApp Web
 
-[0118](../packages/core/migrations/0118_web_lines.sql) extends shared conversation queues with independent Web sessions. Refresh the Linux barrier report. [Setup and cleanup](../docs/site/content/docs/crm/conversations.mdx#whatsapp-web) cover the isolated gateway and manual phone checks. The browser fixture simulates the transport. No MCP actions or scheduled sends are added.
+[0118](../packages/core/migrations/0118_web_lines.sql) extends shared conversation queues with independent Web sessions. Refresh the Linux barrier report. [Setup and cleanup](../docs/site/content/docs/crm/conversations.mdx#whatsapp-web) cover the isolated gateway and manual phone checks. The browser fixture simulates the transport. No MCP actions are added.
+
+Apply [0122](../packages/core/migrations/0122_web_reminders.sql) with old processes stopped, then refresh the Linux barrier report. The owner can turn on [appointment reminders](../docs/site/content/docs/crm/conversations.mdx#appointment-reminders) per line: one fixed message for each future meeting, call or scheduled after-sales visit, through the existing scheduler. The migration number is provisional while other branches also use 0122. The official WhatsApp Business plugin does not send these reminders.
 
 As of 2026-12-16, the public install pages name the upgrade span through S47. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
 

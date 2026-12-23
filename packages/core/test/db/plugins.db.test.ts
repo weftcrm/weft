@@ -6544,6 +6544,7 @@ it("inventories personal stores and the reason for each exclusion", async () => 
       "Unlinked malformed envelopes have no verified contact identity. Sealed for recovery and expire like unlinked mail",
     "weft.conversation_queues": "Company sites and staff delegation only",
     "weft.wa_lines": "Company provider account and line configuration only",
+    "weft.web_reminder_sites": "Company site, line, window and wording settings only",
     "weft.wa_keys": "Sealed company credentials only",
     "weft.wa_numbers": "Tenant-scoped suppression digests only, resolved for linked messages",
     "weft.wa_oppositions":

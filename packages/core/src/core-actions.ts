@@ -2400,6 +2400,7 @@ const CORE = createActionRegistry([
       ["sequence.enrolled", "Appointment and completion events enroll contacts automatically."],
       ["sequence.recalculated", "Sequence due timestamps are recalculated by the core lifecycle."],
       ["sequence.stopped", "Sequence enrollments are stopped by the core lifecycle."],
+      ["reminder.outcome", "Appointment reminder outcomes are recorded by the reminder worker."],
     ] as const
   ).map(
     ([event, reason]): ActionDef<readonly unknown[]> => ({

@@ -12,12 +12,14 @@ import {
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
   type MailSettingsView,
+  type ReminderSite,
   type WebLine,
   type WhatsAppSettings,
   type WhatsAppTemplate,
   type webReviews,
 } from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
+import { Input } from "../../../ui/input";
 import {
   changeEnrollmentAction,
   enrollSequenceAction,
@@ -28,6 +30,7 @@ import {
   saveTemplateAction,
   saveWaitRuleAction,
   saveWebLineAction,
+  saveWebReminderAction,
   sendReplyAction,
   simulateInboundAction,
   toggleChannelAction,
@@ -119,6 +122,7 @@ export function ConversationsInbox({
     lines: WebLine[];
     team: { id: string; name: string | null }[];
     sites: { id: string; name: string | null }[];
+    reminders?: { lines: Record<string, boolean>; sites: ReminderSite[] } | null;
   } | null;
   whatsapp?:
     | (WhatsAppSettings & {
@@ -302,10 +306,93 @@ export function ConversationsInbox({
                     {t("webLine.warning")}
                   </label>
                 ) : null}
+                {line && web.reminders ? (
+                  <label>
+                    <input type="hidden" name="remindersShown" value="1" />
+                    <input
+                      type="checkbox"
+                      name="reminders"
+                      defaultChecked={web.reminders.lines[line.session] === true}
+                    />
+                    {t("webLine.reminders")}
+                  </label>
+                ) : null}
                 <button type="submit">{t("webLine.save")}</button>
               </form>
             </details>
           ))}
+          {web.reminders
+            ? web.sites.map((site) => {
+                const saved = web.reminders?.sites.find((s) => s.site === site.id);
+                const own = web.lines.filter((l) => l.site === site.id);
+                return (
+                  <details key={`reminder-${site.id}`} data-testid="web-reminder-site">
+                    <summary>
+                      {t("reminder.settings")} · {site.name}
+                    </summary>
+                    <form className="form" action={saveWebReminderAction}>
+                      <input type="hidden" name="site" value={site.id} />
+                      <label>
+                        {t("reminder.line")}
+                        <select name="line" defaultValue={saved?.line ?? ""}>
+                          <option value="">{t("reminder.anyLine")}</option>
+                          {own.map((l) => (
+                            <option key={l.session} value={l.session}>
+                              {l.label}
+                            </option>
+                          ))}
+                        </select>
+                      </label>
+                      <label>
+                        {t("reminder.hours")}
+                        <input
+                          type="number"
+                          name="hours"
+                          min="2"
+                          max="168"
+                          required
+                          defaultValue={(saved?.offset ?? 1440) / 60}
+                        />
+                      </label>
+                      <label>
+                        {t("reminder.from")}
+                        <input
+                          type="time"
+                          name="from"
+                          required
+                          defaultValue={saved?.from ?? "09:00"}
+                        />
+                      </label>
+                      <label>
+                        {t("reminder.until")}
+                        <input
+                          type="time"
+                          name="until"
+                          required
+                          defaultValue={saved?.until ?? "19:00"}
+                        />
+                      </label>
+                      <label>
+                        {t("reminder.locale")}
+                        <select name="locale" defaultValue={saved?.locale ?? "it"}>
+                          <option value="it">Italiano</option>
+                          <option value="en">English</option>
+                        </select>
+                      </label>
+                      <Input
+                        name="purpose"
+                        label={t("reminder.purpose")}
+                        hint={t("reminder.purposeHelp")}
+                        autoComplete="off"
+                        required={false}
+                        defaultValue={saved?.purpose ?? ""}
+                      />
+                      <button type="submit">{t("webLine.save")}</button>
+                    </form>
+                  </details>
+                );
+              })
+            : null}
         </details>
       ) : null}
       {whatsapp ? (

@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { AFTER_SALES, changeAfterSales, readAfterSales } from "@weft/core";
+import {
+  AFTER_SALES,
+  changeAfterSales,
+  type ReminderState,
+  readAfterSales,
+  webReminderStatus,
+} from "@weft/core";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { instanceCompanyId } from "../../lib/company";
@@ -47,10 +53,13 @@ export async function Queue({
   locale,
   page,
   query,
+  reminder,
 }: {
   messages: Readonly<Record<string, string>>;
   locale: string;
   page: number;
+  /** Plain words for the WhatsApp reminder of a scheduled visit. */
+  reminder?: (state: ReminderState) => string;
   query: { failed?: string; closed?: string; q?: string; pick?: string; focus?: string };
 }) {
   const closed = query.closed === "1";
@@ -62,13 +71,25 @@ export async function Queue({
     /^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(query.focus)
       ? query.focus
       : undefined;
-  const queue = await readAfterSales(...(await context()), {
+  const [pool, company, actor] = await context();
+  const queue = await readAfterSales(pool, company, actor, {
     closed,
     page,
     search,
     choicePage,
     ...(focus ? { focus } : {}),
   });
+  const reminders = new Map<string, ReminderState>();
+  if (reminder)
+    for (const row of queue.cases)
+      if (row.appointment) {
+        const state = await webReminderStatus(
+          { business: pool, companyId: company, actor },
+          "after_sales",
+          row.id,
+        ).catch(() => null);
+        if (state) reminders.set(row.id, state);
+      }
   const base = `/plugins/${AFTER_SALES}`;
   function link(number: number, pick: number) {
     return `${base}?${new URLSearchParams({ closed: closed ? "1" : "0", page: String(number), pick: String(pick), q: search })}`;
@@ -141,6 +162,9 @@ export async function Queue({
               <strong>{m[row.state]}</strong> {row.person}{" "}
               {row.appointment ? format(row.appointment, row.zone) : null} {row.zone}
             </p>
+            {reminder && reminders.has(row.id) ? (
+              <p data-testid="reminder-state">{reminder(reminders.get(row.id)!)}</p>
+            ) : null}
             <p>
               <bdi>{row.detail}</bdi>
             </p>
