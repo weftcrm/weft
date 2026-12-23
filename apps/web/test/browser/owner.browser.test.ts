@@ -3321,9 +3321,6 @@ test.describe("contacts in a real browser", () => {
       }
     } finally {
       await stub.stop();
-      for (const p of elenaContext.pages()) {
-        await p.unrouteAll({ behavior: "ignoreErrors" });
-      }
       await elenaContext.close();
       await marco.close();
     }
@@ -8102,7 +8099,6 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await typeQuietly(admin.getByLabel("Codice dell'app"), totpCode(secret, step));
       await admin.getByRole("button", { name: "Attiva l'accesso in due passaggi" }).click();
       await expect(admin.getByRole("heading", { name: "I tuoi codici di riserva" })).toBeVisible();
-      await admin.unrouteAll({ behavior: "wait" });
       await admin.context().clearCookies();
       await signInAs(admin, ownerEmail, PASSWORD);
       await expectAt(admin, /\/two-factor$/);
@@ -8112,6 +8108,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       );
       await admin.getByRole("button", { name: "Continua" }).click();
       await expectAt(admin, /\/$/);
+      await admin.unrouteAll({ behavior: "wait" });
     });
     await test.step("2. Marco assigns the salespeople and prepares the catalog", async () => {
       await createSalesTeam(admin, credentials, domain);
@@ -8690,8 +8687,8 @@ test("connects an assistant across sign-in and exchanges the code without browse
     await typeQuietly(page.locator("input[name=code]"), totpCode(seed, enrolledAt));
     await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
     await expect.poll(() => masked.codePages).toBe(1);
-    await page.unrouteAll({ behavior: "wait" });
     await page.goto("/settings");
+    await page.unrouteAll({ behavior: "wait" });
     await page.setViewportSize({ width: 390, height: 844 });
     await page.getByText("Create role", { exact: true }).first().click();
     await page.getByLabel("Role name", { exact: true }).fill("Dispatch");
@@ -9019,9 +9016,9 @@ test("shows publisher and permissions for a signed private package and refuses a
     await typeQuietly(page.locator("input[name=code]"), totpCode(seed, totpStep(Date.now()) - 1));
     await page.getByRole("button", { name: "Turn on two-step sign-in" }).click();
     await expect.poll(() => masked.codePages).toBe(1);
+    await page.goto("/settings");
     await page.unrouteAll({ behavior: "wait" });
 
-    await page.goto("/settings");
     const plugins = page.locator("section[aria-labelledby=settings-plugins]");
     const privateInput = plugins.getByLabel("Private package file");
 

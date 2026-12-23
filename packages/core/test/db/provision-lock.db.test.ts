@@ -3,8 +3,13 @@
 // databases must still provision them one after the other.
 import { randomBytes } from "node:crypto";
 import pg from "pg";
-import { afterAll, beforeAll, expect, it } from "vitest";
-import { provisionDatabase, provisionRoles, type RoleNames } from "../../src/admin.ts";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
+import {
+  provisionDatabase,
+  provisionRoles,
+  type RoleNames,
+  withAdvisoryLock,
+} from "../../src/admin.ts";
 
 const PREFIX = `weft_l${randomBytes(4).toString("hex")}`;
 const names: RoleNames = {
@@ -29,7 +34,8 @@ function adminUrl(database?: string): string {
 }
 
 beforeAll(async () => {
-  admin = new pg.Client({ connectionString: adminUrl() });
+  // Both provisioning calls take their shared lock in the maintenance database.
+  admin = new pg.Client({ connectionString: adminUrl("postgres") });
   await admin.connect();
   for (const database of databases.slice(0, 2)) {
     await admin.query(`create database ${admin.escapeIdentifier(database)}`);
@@ -54,13 +60,38 @@ afterAll(async () => {
 });
 
 it("provisions roles from two databases at the same time", async () => {
-  const rounds = 40;
-  for (let round = 0; round < rounds; round++) {
-    await expect(
-      Promise.all([provisionRoles(first, names), provisionRoles(second, names)]),
-    ).resolves.toEqual([undefined, undefined]);
+  // Hold the lock until both calls queue. Tag the new maintenance connections
+  // so another suite waiting for the same lock cannot satisfy the assertion.
+  vi.stubEnv("PGAPPNAME", PREFIX);
+  let pending: Promise<PromiseSettledResult<void>[]> | undefined;
+  try {
+    await withAdvisoryLock(admin, "weft.provision", async () => {
+      pending = Promise.allSettled([provisionRoles(first, names), provisionRoles(second, names)]);
+      await expect
+        .poll(
+          async () => {
+            const { rows } = await admin.query<{ waiting: number }>(
+              `select count(*)::int as waiting from pg_catalog.pg_stat_activity
+                where application_name = $1 and wait_event = 'advisory'
+                  and pg_catalog.pg_backend_pid() = any(pg_catalog.pg_blocking_pids(pid))`,
+              [PREFIX],
+            );
+            return rows[0]?.waiting;
+          },
+          { timeout: 10_000, interval: 20 },
+        )
+        .toBe(2);
+    });
+  } finally {
+    vi.unstubAllEnvs();
+    if (pending) {
+      expect(await pending).toEqual([
+        { status: "fulfilled", value: undefined },
+        { status: "fulfilled", value: undefined },
+      ]);
+    }
   }
-});
+}, 15_000);
 
 it("provisions two databases at the same time", async () => {
   await Promise.all([
