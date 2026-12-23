@@ -259,7 +259,8 @@ begin
       values(tenant,viewer,p_quote,coalesce(p_options->>'id',p_options->>'reference',
         p_options->>'revision',p_options->>'generation')::uuid,p_mode);
   end if;
-  config:=(weft.quote_share_settings_row()).document_settings;
+  -- The standard defaults are a synthetic row until the first settings save.
+  config:=coalesce((weft.quote_share_settings_row()).document_settings,'{}'::jsonb);
   if p_mode in ('configure','settings') then
     if not weft.record_web_owner(viewer) or not weft.quote_sales_on() then raise no_data_found; end if;
     if p_mode='settings' then return config||jsonb_build_object('available',array(

@@ -12491,6 +12491,15 @@ it("signs and prints a quote whose line a flow filled with protected values of t
     if (!saved.saved) throw Error("missing sheet " + JSON.stringify(saved));
     const docs = await import("../../src/plugin-documents.ts");
     const client = { pool: business, companyId: h.tenant, actor: h.person };
+    expect(await docs.documentSettings(client)).toMatchObject({
+      available: [
+        expect.objectContaining({
+          plugin: h.pluginId,
+          generation: h.generation,
+          rows: ["single", "two"],
+        }),
+      ],
+    });
     const settings = { plugin: h.pluginId, generation: h.generation, suppliers: ["Joinery"] };
     await docs.saveDocumentSettings(client, settings);
     const preview = () =>
