@@ -138,8 +138,8 @@ export function LetterAssistant({ quote, locale }: { quote: string; locale: Loca
               ) : !view.providers.length ? (
                 <p>
                   {t(
-                    "Nessuna destinazione può ricevere un testo che può contenere dati sanitari. Scrivi la lettera a mano.",
-                    "No destination can take text that may contain health data. Write the letter by hand.",
+                    "Nessuna destinazione può ricevere un testo che può contenere dati sanitari. Servono il consenso sanitario del contatto, il suo consenso per il fornitore e una chiave aziendale UE abilitata. Scrivi la lettera a mano.",
+                    "No destination can take text that may contain health data. It needs the contact's health consent, their consent for the provider and an EU company key with health on. Write the letter by hand.",
                   )}
                 </p>
               ) : (

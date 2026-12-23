@@ -35,6 +35,15 @@ create table weft.quote_letters (
   send_state text not null default 'draft'
     check (send_state in ('draft','approved','sending','sent','uncertain')),
   send_by uuid,
+  -- One attempt: the message that leaves must match all of these.
+  send_call uuid,
+  send_thread uuid,
+  send_recipient text,
+  send_status text,
+  send_revision integer,
+  send_hash bytea check (send_hash is null or octet_length(send_hash) = 32),
+  -- The quote changed while a send was open. The approval ends when it settles.
+  quote_changed boolean not null default false,
   sent_at timestamptz,
   updated_at timestamptz not null default clock_timestamp(),
   primary key (company_id, id),
@@ -62,6 +71,8 @@ create table weft.quote_shares (
   max_opens integer not null check (max_opens between 1 and 10),
   opens_used integer not null default 0 check (opens_used >= 0),
   fields jsonb not null,
+  -- Fingerprint of the data printed in the file. The link opens only while it holds.
+  source_hash bytea not null check (octet_length(source_hash) = 32),
   expires_at timestamptz,
   revoked_at timestamptz,
   created_at timestamptz not null default clock_timestamp(),
@@ -297,6 +308,16 @@ end $$;
 revoke all on function weft.quote_letter_prepare(uuid) from public;
 grant execute on function weft.quote_letter_prepare(uuid) to weft_business;
 
+create function weft.quote_letter_can_write(p_person uuid, p_quote uuid) returns boolean
+language plpgsql stable security definer set search_path = '' as $$
+begin
+  perform weft.quote_letter_write(p_person, p_quote);
+  return true;
+exception when no_data_found or insufficient_privilege or object_not_in_prerequisite_state then
+  return false;
+end $$;
+revoke all on function weft.quote_letter_can_write(uuid, uuid) from public;
+
 -- The only threads a letter can leave from: mail that this person may answer now.
 -- The recipient is the address the mail goes to, not the one on the contact.
 create function weft.quote_letter_mail_targets(p_quote uuid) returns jsonb
@@ -335,7 +356,8 @@ begin
    where company_id = q.company_id and quote_id = q.id;
   if not found then
     return jsonb_build_object('revision', q.revision, 'body', '', 'hash', '',
-      'state', 'draft', 'approved', false, 'sent', false, 'canClose', false);
+      'state', 'draft', 'approved', false, 'sent', false, 'canClose', false,
+      'canWrite', weft.quote_letter_can_write(person, q.id), 'attempt', null);
   end if;
   return jsonb_build_object(
     'revision', q.revision, 'body', letter.body, 'hash', encode(letter.body_hash, 'hex'),
@@ -345,6 +367,9 @@ begin
       and letter.approved_hash = letter.body_hash,
     'sent', letter.send_state in ('sent','uncertain'),
     'canClose', weft.record_web_owner(person),
+    'canWrite', weft.quote_letter_can_write(person, q.id),
+    'attempt', case when letter.send_state = 'uncertain' and weft.record_web_owner(person)
+      then letter.send_call end,
     'letterRevision', letter.revision);
 end $$;
 revoke all on function weft.quote_letter_for(uuid) from public;
@@ -379,6 +404,7 @@ begin
         approved_hash = case when l.send_state in ('sent','uncertain') then l.approved_hash else null end,
         approved_revision = case when l.send_state in ('sent','uncertain') then l.approved_revision else null end,
         send_state = case when l.send_state in ('sent','uncertain','sending') then l.send_state else 'draft' end,
+        quote_changed = false,
         updated_at = clock_timestamp()
     where l.send_state not in ('sent','uncertain','sending');
   if not found and exists (
@@ -420,7 +446,7 @@ begin
   q := weft.quote_letter_write(person, p_quote);
   update weft.quote_letters
      set approved_at = clock_timestamp(), approved_hash = body_hash,
-         approved_revision = q.revision, send_state = 'approved',
+         approved_revision = q.revision, send_state = 'approved', quote_changed = false,
          updated_at = clock_timestamp()
    where company_id = q.company_id and quote_id = q.id;
   kept := array[q.revision::text, encode(letter.body_hash, 'hex')];
@@ -431,7 +457,7 @@ revoke all on function weft.quote_letter_approve(uuid, uuid, integer, bytea) fro
 grant execute on function weft.quote_letter_approve(uuid, uuid, integer, bytea) to weft_business;
 
 create function weft.quote_letter_begin_send(
-  p_call uuid, p_quote uuid, p_revision integer, p_hash bytea
+  p_call uuid, p_quote uuid, p_revision integer, p_hash bytea, p_thread uuid, p_recipient text
 ) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -451,9 +477,16 @@ begin
      or letter.body_hash is distinct from p_hash then
     raise exception 'letter refused' using errcode = '22023';
   end if;
-  q := weft.quote_letter_write(person, p_quote);
+  if not exists (
+    select from jsonb_array_elements(weft.quote_letter_mail_targets(q.id)) m
+     where (m->>'threadId')::uuid = p_thread and m->>'recipient' = p_recipient
+  ) then
+    raise exception 'letter send refused: recipient' using errcode = '22023';
+  end if;
   update weft.quote_letters
-     set send_state = 'sending', send_by = person, updated_at = clock_timestamp()
+     set send_state = 'sending', send_by = person, send_call = p_call,
+         send_thread = p_thread, send_recipient = p_recipient, send_status = q.status,
+         send_revision = q.revision, send_hash = p_hash, updated_at = clock_timestamp()
    where company_id = q.company_id and quote_id = q.id and send_state = 'approved';
   if not found then
     raise exception 'letter refused' using errcode = '22023';
@@ -461,42 +494,120 @@ begin
   kept := array[q.revision::text, encode(letter.body_hash, 'hex')];
   update weft.team_effects e set previous = kept where e.id = p_call;
   return jsonb_build_object(
-    'previous', to_jsonb(kept), 'body', letter.body, 'contact', q.contact_id,
-    'revision', q.revision);
+    'previous', to_jsonb(kept), 'body', letter.body, 'call', p_call);
 end $$;
-revoke all on function weft.quote_letter_begin_send(uuid, uuid, integer, bytea) from public;
-grant execute on function weft.quote_letter_begin_send(uuid, uuid, integer, bytea) to weft_business;
+revoke all on function weft.quote_letter_begin_send(uuid, uuid, integer, bytea, uuid, text) from public;
+grant execute on function weft.quote_letter_begin_send(uuid, uuid, integer, bytea, uuid, text) to weft_business;
 
-create function weft.quote_letter_finish_send(p_quote uuid, p_outcome text) returns jsonb
+-- A letter reply is recorded only for the attempt that is still open, to the
+-- recipient shown, on an unchanged quote. The check shares the transaction of the
+-- insert, which commits before any transport is called. Its key names the attempt.
+create function weft.quote_letter_attempt() returns trigger
+language plpgsql security definer set search_path = '' as $$
+declare
+  person uuid := weft.require_full_person();
+  letter weft.quote_letters;
+  q weft.quotes;
+  t weft.conversation_threads;
+begin
+  select * into letter from weft.quote_letters l
+   where l.company_id = new.company_id
+     and 'quote-letter:' || l.send_call::text = new.client_key
+   for update;
+  if not found or letter.send_state <> 'sending' or letter.send_by is distinct from person then
+    raise exception 'letter send refused: attempt' using errcode = '22023';
+  end if;
+  select * into q from weft.quotes
+   where company_id = letter.company_id and id = letter.quote_id for share;
+  if q.status is distinct from letter.send_status
+     or q.revision is distinct from letter.send_revision
+     or letter.quote_changed
+     or letter.approved_hash is distinct from letter.send_hash
+     or letter.body_hash is distinct from letter.send_hash
+     or sha256(convert_to(new.body, 'UTF8')) is distinct from letter.send_hash then
+    raise exception 'letter send refused: quote' using errcode = '22023';
+  end if;
+  select * into t from weft.conversation_threads
+   where company_id = new.company_id and id = new.thread_id;
+  if new.thread_id is distinct from letter.send_thread
+     or t.peer_address is distinct from letter.send_recipient then
+    raise exception 'letter send refused: recipient' using errcode = '22023';
+  end if;
+  if t.contact_id is distinct from q.contact_id or weft.mail_allowed(person, t) is not true then
+    raise exception 'letter send refused: mail' using errcode = '22023';
+  end if;
+  perform weft.quote_letter_write(person, q.id);
+  return new;
+end $$;
+revoke all on function weft.quote_letter_attempt() from public;
+-- Before mail_prepare by name, so the stored body and state are still as sent.
+create trigger letter_attempt before insert on weft.conversation_messages
+  for each row when (new.direction = 'outbound' and new.client_key like 'quote-letter:%')
+  execute function weft.quote_letter_attempt();
+
+-- Nothing left: the letter is approved again, or a draft when the approval no
+-- longer covers the quote.
+create function weft.quote_letter_release(p_company uuid, p_quote uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+declare
+  letter weft.quote_letters;
+  q weft.quotes;
+  holds boolean;
+begin
+  select * into letter from weft.quote_letters
+   where company_id = p_company and quote_id = p_quote;
+  select * into q from weft.quotes where company_id = p_company and id = p_quote;
+  holds := not letter.quote_changed and q.status in ('draft','accepted')
+    and letter.approved_revision is not distinct from q.revision
+    and letter.approved_hash is not distinct from letter.body_hash;
+  update weft.quote_letters
+     set send_state = case when holds then 'approved' else 'draft' end,
+         approved_at = case when holds then approved_at end,
+         approved_hash = case when holds then approved_hash end,
+         approved_revision = case when holds then approved_revision end,
+         send_by = null, send_call = null, send_thread = null, send_recipient = null,
+         send_status = null, send_revision = null, send_hash = null,
+         quote_changed = false, updated_at = clock_timestamp()
+   where company_id = p_company and quote_id = p_quote;
+end $$;
+revoke all on function weft.quote_letter_release(uuid, uuid) from public;
+
+-- Only the attempt that is still open reports its outcome. An older one changes nothing.
+create function weft.quote_letter_finish_send(p_quote uuid, p_call uuid, p_outcome text)
+returns void
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   person uuid := weft.require_full_person();
-  q weft.quotes := weft.quote_letter_write(person, p_quote);
+  company uuid := weft.require_company();
   letter weft.quote_letters;
 begin
   if p_outcome not in ('sent','uncertain','approved') then
     raise exception 'letter refused' using errcode = '22023';
   end if;
+  perform weft.lock_team(company);
   select * into letter from weft.quote_letters
-   where company_id = q.company_id and quote_id = q.id for update;
-  if not found or letter.send_state <> 'sending' or letter.send_by is distinct from person then
+   where company_id = company and quote_id = p_quote for update;
+  if not found or letter.send_state <> 'sending' or letter.send_call is distinct from p_call
+     or letter.send_by is distinct from person then
     raise exception 'letter refused' using errcode = '22023';
+  end if;
+  if p_outcome = 'approved' then
+    perform weft.quote_letter_release(company, p_quote);
+    return;
   end if;
   update weft.quote_letters
      set send_state = p_outcome,
-         send_by = case when p_outcome = 'approved' then null else send_by end,
+         send_recipient = case when p_outcome = 'uncertain' then send_recipient end,
          sent_at = case when p_outcome = 'sent' then clock_timestamp() else sent_at end,
          updated_at = clock_timestamp()
-   where company_id = q.company_id and quote_id = q.id and send_state = 'sending';
-  if not found then
-    raise exception 'letter refused' using errcode = '22023';
-  end if;
-  return weft.quote_letter_for(p_quote);
+   where company_id = company and quote_id = p_quote;
 end $$;
-revoke all on function weft.quote_letter_finish_send(uuid, text) from public;
-grant execute on function weft.quote_letter_finish_send(uuid, text) to weft_business;
+revoke all on function weft.quote_letter_finish_send(uuid, uuid, text) from public;
+grant execute on function weft.quote_letter_finish_send(uuid, uuid, text) to weft_business;
 
-create function weft.quote_letter_close_send(p_call uuid, p_quote uuid, p_outcome text) returns jsonb
+create function weft.quote_letter_close_send(
+  p_call uuid, p_quote uuid, p_attempt uuid, p_outcome text
+) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
   person uuid := weft.require_full_person();
@@ -513,22 +624,23 @@ begin
   end if;
   select * into letter from weft.quote_letters
    where company_id = q.company_id and quote_id = q.id for update;
-  if not found or letter.send_state <> 'uncertain' then
+  if not found or letter.send_state <> 'uncertain' or letter.send_call is distinct from p_attempt then
     raise exception 'letter refused' using errcode = '22023';
   end if;
-  update weft.quote_letters
-     set send_state = p_outcome,
-         send_by = case when p_outcome = 'approved' then null else send_by end,
-         sent_at = case when p_outcome = 'sent' then clock_timestamp() else sent_at end,
-         approved_at = case when p_outcome = 'approved' then clock_timestamp() else approved_at end,
-         updated_at = clock_timestamp()
-   where company_id = q.company_id and quote_id = q.id and send_state = 'uncertain';
+  if p_outcome = 'approved' then
+    perform weft.quote_letter_release(q.company_id, q.id);
+  else
+    update weft.quote_letters
+       set send_state = 'sent', send_recipient = null, sent_at = clock_timestamp(),
+           updated_at = clock_timestamp()
+     where company_id = q.company_id and quote_id = q.id;
+  end if;
   kept := array[letter.send_state, p_outcome];
   update weft.team_effects e set previous = kept where e.id = p_call;
   return weft.quote_letter_for(p_quote) || jsonb_build_object('previous', to_jsonb(kept));
 end $$;
-revoke all on function weft.quote_letter_close_send(uuid, uuid, text) from public;
-grant execute on function weft.quote_letter_close_send(uuid, uuid, text) to weft_business;
+revoke all on function weft.quote_letter_close_send(uuid, uuid, uuid, text) from public;
+grant execute on function weft.quote_letter_close_send(uuid, uuid, uuid, text) to weft_business;
 
 create function weft.quote_share_text_hash(p_original text, p_revision integer) returns bytea
 language sql immutable set search_path = '' as $$
@@ -626,46 +738,23 @@ begin
 end $$;
 revoke all on function weft.quote_share_applied_text(uuid, integer, text) from public;
 
-create function weft.quote_share_source(p_quote uuid) returns jsonb
+-- Everything printed in the supplier file, for one field list. Issue and open
+-- compare its fingerprint, so no change of this data can go unnoticed.
+create function weft.quote_share_document(q weft.quotes, fields jsonb) returns jsonb
 language plpgsql stable security definer set search_path = '' as $$
 declare
-  person uuid := weft.require_full_person();
-  q weft.quotes := weft.quote_letter_write(person, p_quote);
-  settings weft.quote_share_settings := weft.quote_share_settings_row();
-  fields jsonb := settings.fields;
   contact weft.contacts;
   lines jsonb := '[]'::jsonb;
   line record;
   title text;
   phone text;
-  missing integer;
-  seen text[];
 begin
-  select count(*) into missing from (
-    select q.title as original
-    union all
-    select body from weft.quote_lines where company_id = q.company_id and quote_id = q.id
-  ) t
-  where not exists (
-    select from weft.quote_share_texts d
-     where d.company_id = q.company_id and d.quote_id = q.id and d.revision = q.revision
-       and d.text_hash = weft.quote_share_text_hash(t.original, q.revision)
-  );
-  if missing > 0 then
-    raise exception 'share text refused' using errcode = '22023';
-  end if;
   select * into contact from weft.contacts
    where company_id = q.company_id and id = q.contact_id;
-  seen := weft.visible_fields(person, 'contact', contact.id, array[contact.site_id], contact.assignee);
-  if coalesce((fields->>'customer_name')::boolean, false) and not ('name' = any(seen))
-     or coalesce((fields->>'delivery_address')::boolean, false) and not ('address' = any(seen))
-     or coalesce((fields->>'delivery_phone')::boolean, false) and not ('phone' = any(seen)) then
-    raise exception 'share field refused' using errcode = '22023';
-  end if;
   title := weft.quote_share_applied_text(q.id, q.revision, q.title);
   select c.value into phone from weft.contact_channels c
    where c.company_id = q.company_id and c.contact_id = q.contact_id and c.kind = 'phone'
-   order by c.created_at limit 1;
+   order by c.created_at, c.id limit 1;
   for line in
     select l.position, l.body, l.quantity, l.price_id,
            p.name as product, v.name as variant
@@ -698,6 +787,41 @@ begin
     'revision', q.revision,
     'fileName', 'document.pdf'
   );
+end $$;
+revoke all on function weft.quote_share_document(weft.quotes, jsonb) from public;
+
+create function weft.quote_share_fingerprint(q weft.quotes, fields jsonb) returns bytea
+language sql stable security definer set search_path = '' as $$
+  select sha256(convert_to(weft.quote_share_document(q, fields)::text, 'UTF8'))
+$$;
+revoke all on function weft.quote_share_fingerprint(weft.quotes, jsonb) from public;
+
+create function weft.quote_share_source(p_quote uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  person uuid := weft.require_full_person();
+  q weft.quotes := weft.quote_letter_write(person, p_quote);
+  settings weft.quote_share_settings := weft.quote_share_settings_row();
+  missing integer;
+begin
+  select count(*) into missing from (
+    select q.title as original
+    union all
+    select body from weft.quote_lines where company_id = q.company_id and quote_id = q.id
+  ) t
+  where not exists (
+    select from weft.quote_share_texts d
+     where d.company_id = q.company_id and d.quote_id = q.id and d.revision = q.revision
+       and d.text_hash = weft.quote_share_text_hash(t.original, q.revision)
+  );
+  if missing > 0 then
+    raise exception 'share text refused' using errcode = '22023';
+  end if;
+  if weft.quote_share_fields_visible(person, q.contact_id, settings.fields) is not true then
+    raise exception 'share field refused' using errcode = '22023';
+  end if;
+  return weft.quote_share_document(q, settings.fields) || jsonb_build_object(
+    'source', encode(weft.quote_share_fingerprint(q, settings.fields), 'hex'));
 end $$;
 revoke all on function weft.quote_share_source(uuid) from public;
 grant execute on function weft.quote_share_source(uuid) to weft_business;
@@ -766,6 +890,9 @@ begin
      where c.company_id = q.company_id and c.id = q.contact_id
        and c.merged_into is null and c.erased_at is null
   ) then return false; end if;
+  if p_share.source_hash is distinct from weft.quote_share_fingerprint(q, p_share.fields) then
+    return false;
+  end if;
   return true;
 end $$;
 revoke all on function weft.quote_share_live(weft.quote_shares) from public;
@@ -891,7 +1018,7 @@ begin
       insert into weft.quote_share_downloads(company_id, share_id, download_id)
         values (share.company_id, share.id, p_download)
         on conflict (company_id, share_id, download_id) do nothing;
-    elsif p_download is null or not exists (
+    elsif p_offset <= 0 or p_offset % 65536 <> 0 or p_download is null or not exists (
       select from weft.quote_share_downloads d
        where d.company_id = share.company_id and d.share_id = share.id
          and d.download_id = p_download
@@ -913,7 +1040,8 @@ revoke all on function weft.asset_chunk(uuid, bytea, integer, uuid) from public;
 grant execute on function weft.asset_chunk(uuid, bytea, integer, uuid) to weft_business;
 
 create function weft.quote_share_issue(
-  p_call uuid, p_quote uuid, p_bytes bytea, p_hash bytea, p_revision integer
+  p_call uuid, p_quote uuid, p_bytes bytea, p_hash bytea, p_revision integer,
+  p_fields jsonb, p_source bytea
 ) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
 declare
@@ -928,20 +1056,24 @@ begin
   q := weft.quote_letter_write(person, p_quote);
   perform weft.team_effect(p_call, 'core.quote.share_issued', 'quote', q.id);
   if p_bytes is null or octet_length(p_bytes) not between 1 and 8388608
-     or p_hash is null or octet_length(p_hash) <> 32
-     or q.revision is distinct from p_revision then
+     or p_hash is null or octet_length(p_hash) <> 32 then
     raise exception 'share refused' using errcode = '22023';
   end if;
-  -- Recheck immediately before the file is stored and the link is issued.
+  perform weft.lock_team(q.company_id);
+  -- Recheck under the lock, before the file is stored and the link is issued.
   q := weft.quote_letter_write(person, p_quote);
   if q.revision is distinct from p_revision then
-    raise exception 'share refused' using errcode = '22023';
+    raise exception 'share changed' using errcode = '22023';
   end if;
   settings := weft.quote_share_settings_row();
+  -- The file was built from these fields and this data.
+  if settings.fields is distinct from p_fields
+     or p_source is distinct from weft.quote_share_fingerprint(q, p_fields) then
+    raise exception 'share changed' using errcode = '22023';
+  end if;
   if weft.quote_share_fields_visible(person, q.contact_id, settings.fields) is not true then
     raise exception 'share field refused' using errcode = '22023';
   end if;
-  perform weft.lock_team(q.company_id);
   select * into previous from weft.quote_shares
    where company_id = q.company_id and quote_id = q.id and revoked_at is null
    for update;
@@ -961,9 +1093,9 @@ begin
       'subjects', jsonb_build_array(q.contact_id)),
     true);
   insert into weft.quote_shares
-    (company_id, id, quote_id, asset_id, issuer, revision, seconds, max_opens, fields)
+    (company_id, id, quote_id, asset_id, issuer, revision, seconds, max_opens, fields, source_hash)
   values (q.company_id, share, q.id, asset, person, q.revision,
-          settings.seconds, settings.max_opens, settings.fields);
+          settings.seconds, settings.max_opens, p_fields, p_source);
   update weft.private_assets
      set link_hash = p_hash,
          expires_at = clock_timestamp() + make_interval(secs => settings.seconds)
@@ -981,8 +1113,8 @@ begin
   return jsonb_build_object(
     'previous', to_jsonb(kept), 'asset', asset, 'share', share, 'seconds', settings.seconds);
 end $$;
-revoke all on function weft.quote_share_issue(uuid, uuid, bytea, bytea, integer) from public;
-grant execute on function weft.quote_share_issue(uuid, uuid, bytea, bytea, integer) to weft_business;
+revoke all on function weft.quote_share_issue(uuid, uuid, bytea, bytea, integer, jsonb, bytea) from public;
+grant execute on function weft.quote_share_issue(uuid, uuid, bytea, bytea, integer, jsonb, bytea) to weft_business;
 
 create function weft.quote_share_revoke(p_call uuid, p_quote uuid) returns jsonb
 language plpgsql volatile security definer set search_path = '' as $$
@@ -1053,6 +1185,98 @@ revoke all on function weft.quote_share_close_stale() from public;
 create trigger quote_share_close_stale
   after update of status on weft.quotes
   for each row execute function weft.quote_share_close_stale();
+
+-- A changed line or title ends the approval and closes the link, by every route.
+-- A send that is open keeps its state: the attempt decides, and then the approval ends.
+create function weft.quote_outdated(p_company uuid, p_quote uuid) returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  update weft.quote_letters
+     set send_state = case when send_state = 'approved' then 'draft' else send_state end,
+         approved_at = case when send_state = 'approved' then null else approved_at end,
+         approved_hash = case when send_state = 'approved' then null else approved_hash end,
+         approved_revision = case when send_state = 'approved' then null else approved_revision end,
+         quote_changed = send_state in ('sending','uncertain'),
+         updated_at = clock_timestamp()
+   where company_id = p_company and quote_id = p_quote
+     and send_state in ('approved','sending','uncertain');
+  with closed as (
+    update weft.quote_shares set revoked_at = clock_timestamp()
+     where company_id = p_company and quote_id = p_quote and revoked_at is null
+    returning asset_id
+  )
+  update weft.private_assets set link_hash = null, expires_at = null
+   where company_id = p_company and id in (select asset_id from closed);
+end $$;
+revoke all on function weft.quote_outdated(uuid, uuid) from public;
+
+create function weft.quote_lines_outdate() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if tg_op <> 'INSERT' then perform weft.quote_outdated(old.company_id, old.quote_id); end if;
+  if tg_op <> 'DELETE' then perform weft.quote_outdated(new.company_id, new.quote_id); end if;
+  return null;
+end $$;
+revoke all on function weft.quote_lines_outdate() from public;
+create trigger quote_lines_outdate after insert or delete on weft.quote_lines
+  for each row execute function weft.quote_lines_outdate();
+create trigger quote_lines_outdate_change after update on weft.quote_lines
+  for each row when (old.* is distinct from new.*) execute function weft.quote_lines_outdate();
+
+create function weft.quote_title_outdate() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  perform weft.quote_outdated(new.company_id, new.id);
+  return null;
+end $$;
+revoke all on function weft.quote_title_outdate() from public;
+create trigger quote_title_outdate after update of title on weft.quotes
+  for each row when (old.title is distinct from new.title)
+  execute function weft.quote_title_outdate();
+
+-- The evidence a contact holds for health data and for one AI provider. It only
+-- finds it: weft.ai_health_card decides, as for any other health request.
+create function weft.ai_health_subject(destination text, subject uuid) returns jsonb
+language plpgsql stable security definer set search_path = '' as $$
+declare
+  tenant uuid := weft.require_company();
+  viewer uuid := weft.require_web_credential();
+  found jsonb;
+begin
+  if not exists (
+    select from weft.contacts c where c.company_id = tenant and c.id = subject
+      and c.merged_into is null and weft.company_contact_allowed(viewer, c, true, false)
+  ) then return null; end if;
+  with held as (
+    select p.id as installation, k.kind, jsonb_build_object(
+        'state', s.id, 'version', s.version, 'proof', d.id, 'proofVersion', d.version) as evidence
+      from weft.plugins p
+      cross join lateral (select p.manifest#>'{data,consentEvidence}' as e) spec
+      cross join lateral (values
+        ('health', spec.e#>>'{ai,health}'),
+        ('provider', spec.e#>>array['ai','providers',destination])) k(kind, purpose)
+      join weft.plugin_company_records s on s.company_id = p.company_id and s.plugin = p.id
+        and s.resource = spec.e->>'state' and s.value->>(spec.e#>>'{fields,purpose}') = k.purpose
+      join weft.record_subjects l on l.company_id = s.company_id and l.record_id = s.id
+        and l.kind = 'plugin' and l.subject_id = subject
+      join weft.plugin_company_records d on d.company_id = s.company_id and d.plugin = s.plugin
+        and d.resource = spec.e->>'proof' and d.record_key = s.value->>(spec.e#>>'{fields,proofRef}')
+     where p.company_id = tenant and p.state = 'enabled'
+       and weft.valid_evidence(subject, k.purpose, jsonb_build_object(
+         'state', s.id, 'version', s.version, 'proof', d.id, 'proofVersion', d.version))
+  )
+  select jsonb_build_object('installation', h.installation, 'health', h.evidence,
+      'provider', a.evidence)
+    into found
+    from held h join held a on a.installation = h.installation and a.kind = 'provider'
+     and a.evidence->>'proof' <> h.evidence->>'proof'
+   where h.kind = 'health'
+   order by h.installation, h.evidence->>'state', a.evidence->>'state'
+   limit 1;
+  return found;
+end $$;
+revoke all on function weft.ai_health_subject(text, uuid) from public;
+grant execute on function weft.ai_health_subject(text, uuid) to weft_business;
 
 -- Rights export and erasure follow the live function bodies. A quote still holds
 -- an erasure for review. The hold, which every erasure and replay passes through,

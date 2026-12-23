@@ -25,7 +25,7 @@ export type LetterFormLabels = {
 };
 
 function normalized(body: string): string {
-  return body.replace(/\r\n?/g, "\n");
+  return body.replace(/\r\n?/g, "\n").trim();
 }
 
 async function hashOf(body: string): Promise<string> {
@@ -74,7 +74,8 @@ export function LetterForm({
         </button>
       </form>
     ) : null;
-  if (locked) {
+  // A reader, like a letter already sent, gets the text and at most print.
+  if (locked || !writable) {
     return (
       <>
         <p className="room__text" data-quote-letter-body="">
@@ -107,13 +108,12 @@ export function LetterForm({
             rows={8}
             maxLength={8000}
             required
-            disabled={!writable}
             value={body}
             onChange={(event) => setBody(event.target.value)}
           />
           <p className="field__hint">{labels.bodyHint}</p>
         </div>
-        {writable ? <Submit label={labels.save} /> : null}
+        <Submit label={labels.save} />
       </form>
       {shownApproved ? (
         <p className="form__notice" role="status" data-quote-letter-approved="">
@@ -125,12 +125,7 @@ export function LetterForm({
           {labels.dirty}
         </p>
       ) : null}
-      {writable &&
-      letter &&
-      letter.body.length > 0 &&
-      !shownApproved &&
-      !dirty &&
-      hash.length === 64 ? (
+      {letter && letter.body.length > 0 && !shownApproved && !dirty && hash.length === 64 ? (
         <form action={approveQuoteLetterAction} className="quote-actions">
           <input type="hidden" name="quote" value={quoteId} />
           <input type="hidden" name="revision" value={String(letter.revision)} />
@@ -139,7 +134,7 @@ export function LetterForm({
         </form>
       ) : null}
       {print}
-      {writable && shownApproved && letter?.state === "approved" ? (
+      {shownApproved && letter?.state === "approved" ? (
         mail.length === 0 ? (
           <p className="field__hint" data-quote-letter-print-only="">
             {labels.noMail}

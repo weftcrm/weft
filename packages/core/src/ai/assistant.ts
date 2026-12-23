@@ -4,7 +4,13 @@ import { type VaultScope, vaultKeys } from "../connectors/vault.ts";
 import { asViewer } from "../contacts.ts";
 import { CONTACT_ACTIVITY_ADDED_REF, performAction } from "../core-actions.ts";
 import { staffKnowledge } from "../knowledge/index.ts";
-import { availableDirect, directAdapter, directHealthQuestionAdapter } from "./direct.ts";
+import {
+  availableDirect,
+  directAdapter,
+  directHealthQuestionAdapter,
+  healthProvider,
+} from "./direct.ts";
+import { healthConsent } from "./health.ts";
 import { orbioOptions, requestOrbio } from "./orbio.ts";
 import {
   type PersonalInstallation,
@@ -94,7 +100,7 @@ async function event<T>(scope: VaultScope, contact: string, op: string, data: ob
 
 /** Every destination the existing policies allow this person. The browser
  * only picks one by revision. Identity, route and price are never read from it. */
-async function destinations(scope: VaultScope, view: View, options: Options) {
+async function destinations(scope: VaultScope, view: View, contact: string, options: Options) {
   if (!view.enabled) return [];
   const limited = { ...scope, recordAi: true };
   const health = options.health === true;
@@ -139,7 +145,13 @@ async function destinations(scope: VaultScope, view: View, options: Options) {
   }
   // The direct key has its own role list. The database repeats this check.
   const direct = await availableDirect(scope).catch(() => null);
-  if (direct?.revision && (!health || direct.health === true)) {
+  // A health request is offered only where it would be accepted.
+  const takes =
+    !health ||
+    (!!direct?.health &&
+      healthProvider(direct.id) &&
+      (await healthConsent(scope, direct.id, contact).catch(() => false)));
+  if (direct?.revision && takes) {
     const revision = direct.revision;
     items.push({
       label: direct.id + " / " + direct.model,
@@ -149,7 +161,7 @@ async function destinations(scope: VaultScope, view: View, options: Options) {
       // The send event ID is the paid call's ID, so a replay cannot claim twice.
       ask: (send) =>
         health
-          ? directHealthQuestionAdapter(scope, { revision, requestId: send })
+          ? directHealthQuestionAdapter(scope, { revision, requestId: send }, contact)
           : directAdapter(scope, { revision, requestId: send }),
     });
   }
@@ -181,7 +193,7 @@ const describe = ({ label, revision, route, payer }: Destination) => ({
 
 export async function recordAssistant(scope: VaultScope, contact: string, options: Options = {}) {
   const view = await event<View>(scope, contact, "view");
-  const providers = (await destinations(scope, view, options)).map(describe);
+  const providers = (await destinations(scope, view, contact, options)).map(describe);
   const { personal: _, ...rest } = view;
   return {
     ...rest,
@@ -268,7 +280,9 @@ async function prepared(scope: VaultScope, contact: string, input: RecordQuestio
     question.length > 4000
   )
     throw Error("assistant_changed");
-  const destination = (await destinations(scope, view, o)).find((d) => d.revision === revision);
+  const destination = (await destinations(scope, view, contact, o)).find(
+    (d) => d.revision === revision,
+  );
   if (!destination) throw Error("ai_policy");
   const lookup = async () =>
     source

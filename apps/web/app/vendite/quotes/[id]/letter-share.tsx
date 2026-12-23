@@ -80,11 +80,13 @@ export function QuoteLetterShare({
           <div className="quote-actions">
             <form action={closeQuoteLetterSendAction}>
               <input type="hidden" name="quote" value={quoteId} />
+              <input type="hidden" name="attempt" value={letter.attempt ?? ""} />
               <input type="hidden" name="outcome" value="sent" />
               <Submit label={t("quotes.letter.closeSent")} />
             </form>
             <form action={closeQuoteLetterSendAction}>
               <input type="hidden" name="quote" value={quoteId} />
+              <input type="hidden" name="attempt" value={letter.attempt ?? ""} />
               <input type="hidden" name="outcome" value="approved" />
               <Submit label={t("quotes.letter.closeNotSent")} />
             </form>
@@ -161,6 +163,15 @@ export function QuoteLetterShare({
             confirmLabel={t("quotes.share.issue")}
             once={t("quotes.share.once")}
             problem={t("quotes.share.problem")}
+            problems={{
+              share_field: t("quotes.notice.share_field"),
+              share_undecided: t("quotes.notice.share_undecided"),
+              share_changed: t("quotes.notice.share_changed"),
+              share_unprintable: t("quotes.notice.share_unprintable"),
+              sales_off: t("quotes.notice.share_sales_off"),
+              denied: t("quotes.notice.share_denied"),
+            }}
+            catalogueLabel={t("quotes.share.catalogue")}
             fieldsLabel={t("quotes.share.fields")}
             fieldName={fieldName}
           />

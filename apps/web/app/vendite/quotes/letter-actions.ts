@@ -37,6 +37,11 @@ function refused(error: unknown): string {
   if (error instanceof QuoteSalesOffError) return "sales_off";
   if (error instanceof QuoteDeniedError) return "denied";
   if (error instanceof QuoteInputError) {
+    if (error.message === "letter send refused: quote") return "letter_changed";
+    if (error.message === "letter send refused: mail") return "letter_thread";
+    if (error.message === "share text refused") return "share_undecided";
+    if (error.message === "share changed") return "share_changed";
+    if (error.message === "share unprintable") return "share_unprintable";
     if (error.message.includes("conversation")) return "letter_thread";
     if (error.message.includes("recipient")) return "letter_recipient";
     if (error.message.includes("share field refused")) return "share_field";
@@ -128,7 +133,7 @@ export async function closeQuoteLetterSendAction(form: FormData): Promise<void> 
   if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
   else {
     try {
-      await closeQuoteLetterSend(pool, companyId, person, quote, outcome);
+      await closeQuoteLetterSend(pool, companyId, person, quote, text(form, "attempt"), outcome);
     } catch (error) {
       code = refused(error);
     }
@@ -164,6 +169,7 @@ export interface SharePreviewState {
   readonly hash?: string;
   readonly fields?: Record<string, boolean>;
   readonly lines?: readonly string[];
+  readonly catalogue?: readonly string[];
   readonly pdf?: string;
   readonly problem?: string;
   readonly attempt: number;
@@ -187,6 +193,7 @@ export async function previewQuoteShareAction(
       hash: preview.hash,
       fields: preview.fields,
       lines: preview.lines,
+      catalogue: preview.catalogue,
       pdf: preview.pdf,
       attempt: previous.attempt + 1,
     };

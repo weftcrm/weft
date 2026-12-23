@@ -422,6 +422,7 @@ Each fresh runner measures two isolated installations. The base is the merge bas
 ## Quote cover letter and supplier link (0122_quote_letters)
 
 - On PostgreSQL 18 and 19, [database tests](../packages/core/test/db/letter.db.test.ts) send through a mailbox thread made with `simulateMail` on a `.test` address, so a test transport decides the outcome. They close each layer of a live link on its own with `session_replication_role = replica`, so a second guard cannot hide a removed one.
+- The same suite installs a consent card to prove that a letter draft reaches the provider only with both consents, counting the HTTP calls, and spies on `sendConversationReply` to change the quote, the recipient or the attempt between the start of a send and the recording of the reply.
 - [Unit tests](../packages/core/test/letter.test.ts) cover the closed field list, and [the expiry test](../apps/web/test/share-expiry.test.ts) the language and zone of the public page.
 - Include `0122_quote_letters.sql` in the same five lists as the other migrations of the runner fingerprint.
 

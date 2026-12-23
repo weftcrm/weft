@@ -546,7 +546,12 @@ const LETTER_APPROVED_ACTION: ActionDef<{ revision: number; hash: Buffer }> = {
   },
 };
 
-const LETTER_SENT_ACTION: ActionDef<{ revision: number; hash: Buffer }> = {
+const LETTER_SENT_ACTION: ActionDef<{
+  revision: number;
+  hash: Buffer;
+  thread: string;
+  recipient: string;
+}> = {
   id: LETTER_SENT,
   version: 1,
   target: "quote",
@@ -560,7 +565,7 @@ const LETTER_SENT_ACTION: ActionDef<{ revision: number; hash: Buffer }> = {
   },
   content: KEEP,
   statements: {
-    begin_send: "select weft.quote_letter_begin_send($1, $2, $3, $4) as started",
+    begin_send: "select weft.quote_letter_begin_send($1, $2, $3, $4, $5, $6) as started",
   },
   async run(data, call) {
     await requireSalesBarrier();
@@ -569,13 +574,15 @@ const LETTER_SENT_ACTION: ActionDef<{ revision: number; hash: Buffer }> = {
       call.target.id,
       call.input.revision,
       call.input.hash,
+      call.input.thread,
+      call.input.recipient,
     ]);
     const started = result.rows[0]?.started;
     return { output: withoutPrevious(started), content: { previous: previousOf(started) } };
   },
 };
 
-const LETTER_SEND_CLOSED_ACTION: ActionDef<{ outcome: string }> = {
+const LETTER_SEND_CLOSED_ACTION: ActionDef<{ attempt: string; outcome: string }> = {
   id: LETTER_SEND_CLOSED,
   version: 1,
   target: "quote",
@@ -589,13 +596,14 @@ const LETTER_SEND_CLOSED_ACTION: ActionDef<{ outcome: string }> = {
   },
   content: KEEP,
   statements: {
-    close_send: "select weft.quote_letter_close_send($1, $2, $3) as letter",
+    close_send: "select weft.quote_letter_close_send($1, $2, $3, $4) as letter",
   },
   async run(data, call) {
     await requireSalesBarrier();
     const result = await data.run<{ letter: unknown }>("close_send", [
       call.callId,
       call.target.id,
+      call.input.attempt,
       call.input.outcome,
     ]);
     const letter = result.rows[0]?.letter;
@@ -603,7 +611,13 @@ const LETTER_SEND_CLOSED_ACTION: ActionDef<{ outcome: string }> = {
   },
 };
 
-const SHARE_ISSUED_ACTION: ActionDef<{ bytes: Buffer; hash: Buffer; revision: number }> = {
+const SHARE_ISSUED_ACTION: ActionDef<{
+  bytes: Buffer;
+  hash: Buffer;
+  revision: number;
+  fields: Record<string, boolean>;
+  source: Buffer;
+}> = {
   id: SHARE_ISSUED,
   version: 1,
   target: "quote",
@@ -617,7 +631,7 @@ const SHARE_ISSUED_ACTION: ActionDef<{ bytes: Buffer; hash: Buffer; revision: nu
   },
   content: KEEP,
   statements: {
-    issue_share: "select weft.quote_share_issue($1, $2, $3, $4, $5) as issued",
+    issue_share: "select weft.quote_share_issue($1, $2, $3, $4, $5, $6, $7) as issued",
   },
   async run(data, call) {
     await requireSalesBarrier();
@@ -627,6 +641,8 @@ const SHARE_ISSUED_ACTION: ActionDef<{ bytes: Buffer; hash: Buffer; revision: nu
       call.input.bytes,
       call.input.hash,
       call.input.revision,
+      call.input.fields,
+      call.input.source,
     ]);
     const issued = result.rows[0]?.issued;
     return { output: withoutPrevious(issued), content: { previous: previousOf(issued) } };

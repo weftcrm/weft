@@ -36,6 +36,8 @@ export function ShareIssueForm({
   confirmLabel,
   once,
   problem,
+  problems,
+  catalogueLabel,
   fieldsLabel,
   fieldName,
 }: {
@@ -46,6 +48,9 @@ export function ShareIssueForm({
   confirmLabel: string;
   once: string;
   problem: string;
+  /** The message of each known refusal; any other one gets `problem`. */
+  problems: Record<string, string>;
+  catalogueLabel: string;
   fieldsLabel: string;
   fieldName: Record<string, string>;
 }) {
@@ -79,11 +84,12 @@ export function ShareIssueForm({
   }, [state.url, live, quoteId]);
   const url = state.url ?? (live ? held : undefined);
   const ready = previewReady(preview);
+  const refused = state.problem ?? preview.problem;
   return (
     <div className="form">
-      {preview.problem || state.problem ? (
-        <p className="form__error" role="status">
-          {problem}
+      {refused ? (
+        <p className="form__error" role="status" data-quote-share-problem={refused}>
+          {problems[refused] ?? problem}
         </p>
       ) : null}
       {url ? (
@@ -101,6 +107,11 @@ export function ShareIssueForm({
                 <li key={key}>{fieldName[key] ?? key}</li>
               ))}
           </ul>
+          {preview.catalogue?.length ? (
+            <p className="field__hint" data-quote-share-catalogue="">
+              {catalogueLabel} {preview.catalogue.join(", ")}
+            </p>
+          ) : null}
           {(preview.lines ?? []).map((line) => (
             <p key={line} className="room__text">
               {line}

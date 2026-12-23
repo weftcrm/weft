@@ -72,6 +72,7 @@ const CODES = [
   "number_taken",
   "unavailable",
   "letter_saved",
+  "letter_changed",
   "letter_sent",
   "letter_uncertain",
   "letter_thread",
@@ -207,6 +208,7 @@ export default async function QuoteEditorPage({
     code === "letter_thread" ||
     code === "letter_recipient" ||
     code === "letter_refused" ||
+    code === "letter_changed" ||
     code === "share_field" ||
     code === "letter_prepare";
   if (requestedOrder && order?.id && order.document && order.number && order.revision) {
@@ -394,7 +396,7 @@ export default async function QuoteEditorPage({
         share={share}
         texts={free?.texts ?? []}
         mail={mail}
-        writable={writable && (quote.status === "draft" || quote.status === "accepted")}
+        writable={letter?.canWrite === true}
       />
       {quote.canEdit && writable ? (
         <>

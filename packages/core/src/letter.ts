@@ -174,6 +174,10 @@ export interface QuoteLetter {
   readonly sent: boolean;
   /** Only the owner closes an uncertain send. */
   readonly canClose: boolean;
+  /** This person may write the letter and the link of this quote now. */
+  readonly canWrite: boolean;
+  /** The uncertain attempt the owner may close. */
+  readonly attempt: string | null;
 }
 
 export interface ShareFreeText {
@@ -204,6 +208,8 @@ export interface ShareDocumentPreview {
   readonly revision: number;
   readonly fields: ShareFields;
   readonly lines: readonly string[];
+  /** Product and variant names from the catalogue that the file includes. */
+  readonly catalogue: readonly string[];
   readonly hash: string;
   readonly pdf: string;
   readonly fileName: string;
@@ -278,7 +284,8 @@ function quoteIdOf(value: unknown): string {
 
 function letterBody(value: unknown): string {
   if (typeof value !== "string") throw new QuoteInputError("letter refused");
-  const body = value.replace(/\r\n?/g, "\n");
+  // Trimmed here once, so the text sent is byte for byte the text approved.
+  const body = value.replace(/\r\n?/g, "\n").trim();
   if (body.length < 1 || body.length > LETTER_MAX) throw new QuoteInputError("letter refused");
   return body;
 }
@@ -296,8 +303,15 @@ function refuse(error: unknown): never {
   if (isSalesOff(error)) throw new QuoteSalesOffError();
   if (isDenied(error)) throw new QuoteDeniedError();
   if (sqlCode(error) === "22023") {
-    if (sqlMessage(error).includes("share field refused")) {
-      throw new QuoteInputError("share field refused");
+    for (const known of [
+      "share field refused",
+      "share text refused",
+      "share changed",
+      "letter send refused: recipient",
+      "letter send refused: quote",
+      "letter send refused: mail",
+    ]) {
+      if (sqlMessage(error).includes(known)) throw new QuoteInputError(known);
     }
     throw new QuoteInputError("the letter or share was refused");
   }
@@ -321,7 +335,7 @@ async function pdfBytes(title: string, lines: readonly string[]): Promise<Buffer
   const fonts = await loadPrintFonts();
   const coverage = printCoverage(fonts);
   for (const text of [title, ...lines]) {
-    if (coverage(text).length > 0) throw new QuoteInputError("the letter or share was refused");
+    if (coverage(text).length > 0) throw new QuoteInputError("share unprintable");
   }
   const date = new Date(0);
   const doc = new PDFDocument({
@@ -421,7 +435,9 @@ async function shareDocument(source: Record<string, unknown>): Promise<{
   hash: string;
   revision: number;
   lines: string[];
+  catalogue: string[];
   fields: ShareFields;
+  source: Buffer;
 }> {
   const company = typeof source.company === "string" ? source.company : "Weft";
   const lines = shareLines(source);
@@ -434,7 +450,20 @@ async function shareDocument(source: Record<string, unknown>): Promise<{
     revision,
     lines,
     fields: parseShareFields(source.fields),
+    catalogue: catalogueNames(source),
+    source: Buffer.from(String(source.source), "hex"),
   };
+}
+
+function catalogueNames(source: Record<string, unknown>): string[] {
+  const names = new Set<string>();
+  for (const row of Array.isArray(source.lines) ? source.lines : []) {
+    const line = (row ?? {}) as Record<string, unknown>;
+    for (const name of [line.product, line.variant]) {
+      if (typeof name === "string" && name) names.add(name);
+    }
+  }
+  return [...names];
 }
 
 /** Owner share settings. Null without the Sales settings grant. */
@@ -527,6 +556,8 @@ export async function readQuoteLetter(
         approved: row.approved === true,
         sent: row.sent === true,
         canClose: row.canClose === true,
+        canWrite: row.canWrite === true,
+        attempt: row.attempt ?? null,
       };
     });
   } catch (error) {
@@ -650,10 +681,15 @@ async function finishLetter(
   companyId: string,
   actor: PersonActor,
   quote: string,
+  attempt: string,
   outcome: "sent" | "uncertain" | "approved",
 ): Promise<void> {
   await asViewer(pool, companyId, actor, async (client) => {
-    await client.query("select weft.quote_letter_finish_send($1, $2)", [quote, outcome]);
+    await client.query("select weft.quote_letter_finish_send($1, $2, $3)", [
+      quote,
+      attempt,
+      outcome,
+    ]);
   });
 }
 
@@ -705,28 +741,32 @@ export async function sendQuoteLetter(
   const current = await readQuoteLetter(pool, companyId, actor, quote);
   if (!current?.approved) throw new QuoteInputError("letter refused");
   let body = current.body;
+  let attempt = "";
   try {
     await ready();
-    const started = await performAction<{ body?: string }>(pool, {
+    const started = await performAction<{ body?: string; call?: string }>(pool, {
       companyId,
       actor,
       via: "web",
       action: LETTER_SENT_REF,
       target: { kind: "quote", id: quote },
-      input: { revision, hash },
+      input: { revision, hash, thread: threadId, recipient: shown.recipient },
     });
     if (typeof started?.body === "string") body = started.body;
+    attempt = started?.call ?? "";
   } catch (error) {
     refuse(error);
   }
   // A reply that was never recorded, or that stayed queued or failed, did not
   // leave: the letter is approved again. Anything else unknown is uncertain.
   let recorded = false;
+  let refusal: unknown;
   let outcome: "sent" | "uncertain" | "approved";
   try {
     const sent = await sendConversationReply(pool, companyId, actor, {
       threadId: target.threadId,
-      clientKey: `letter-${randomUUID().replaceAll("-", "")}`,
+      // Names the attempt: the database records it only while the attempt is open.
+      clientKey: `quote-letter:${attempt}`,
       body,
       ...(options.transport ? { transport: options.transport } : {}),
       recorded: () => {
@@ -740,14 +780,18 @@ export async function sendQuoteLetter(
         : status === "queued" || status === "failed"
           ? "approved"
           : "uncertain";
-  } catch {
+  } catch (error) {
     outcome = recorded ? "uncertain" : "approved";
+    if (!recorded) refusal = error;
   }
   try {
-    await finishLetter(pool, companyId, actor, quote, outcome);
+    await finishLetter(pool, companyId, actor, quote, attempt, outcome);
   } catch {
-    // The row stays in sending and a later read ends it as uncertain.
+    // Another attempt owns the letter now, or a later read ends this one as uncertain.
   }
+  // Say why nothing left, when the database named the reason. An attempt that is
+  // over changed nothing: the letter returned below is the one that counts.
+  if (/^letter send refused: (recipient|quote|mail)$/.test(sqlMessage(refusal))) refuse(refusal);
   const letter = await readQuoteLetter(pool, companyId, actor, quote);
   if (!letter) throw new QuoteDeniedError();
   return letter;
@@ -758,10 +802,14 @@ export async function closeQuoteLetterSend(
   companyId: string,
   actor: PersonActor,
   quoteId: unknown,
+  attempt: unknown,
   outcome: unknown,
 ): Promise<QuoteLetter> {
   const quote = quoteIdOf(quoteId);
   if (outcome !== "sent" && outcome !== "approved") throw new QuoteInputError("letter refused");
+  if (typeof attempt !== "string" || !UUID.test(attempt)) {
+    throw new QuoteInputError("letter refused");
+  }
   try {
     await ready();
     await performAction(pool, {
@@ -770,7 +818,7 @@ export async function closeQuoteLetterSend(
       via: "web",
       action: LETTER_SEND_CLOSED_REF,
       target: { kind: "quote", id: quote },
-      input: { outcome },
+      input: { attempt, outcome },
     });
   } catch (error) {
     refuse(error);
@@ -917,6 +965,7 @@ export async function previewQuoteShareDocument(
     revision: made.revision,
     fields: made.fields,
     lines: made.lines,
+    catalogue: made.catalogue,
     hash: made.hash,
     pdf: made.bytes.toString("base64"),
     fileName: SHARE_FILE_NAME,
@@ -935,7 +984,7 @@ export async function issueQuoteShare(
   const source = await shareSource(pool, companyId, actor, quote);
   const made = await shareDocument(source);
   if (made.revision !== revision || made.hash !== shown.hash) {
-    throw new QuoteInputError("share refused");
+    throw new QuoteInputError("share changed");
   }
   const { token, hash: tokenHash } = newCapabilityToken();
   let asset = "";
@@ -948,7 +997,13 @@ export async function issueQuoteShare(
       via: "web",
       action: SHARE_ISSUED_REF,
       target: { kind: "quote", id: quote },
-      input: { bytes: made.bytes, hash: tokenHash, revision },
+      input: {
+        bytes: made.bytes,
+        hash: tokenHash,
+        revision,
+        fields: made.fields,
+        source: made.source,
+      },
     });
     asset = typeof issued?.asset === "string" ? issued.asset : "";
     seconds = typeof issued?.seconds === "number" ? issued.seconds : seconds;
@@ -1054,12 +1109,14 @@ export async function openShareDownload(
     );
   const row = await read(null);
   if (!row || originalMediaType(row.chunk) !== row.media_type) return undefined;
+  // The first call counted the open and returned the first bytes: keep them and
+  // continue after them. The database refuses a second read from the start.
   let offset = 0;
   const body = new ReadableStream<Uint8Array>(
     {
       async pull(controller) {
         try {
-          const part = await read(offset);
+          const part = offset === 0 ? row : await read(offset);
           if (!part || part.chunk.length !== Math.min(CHUNK, row.byte_size - offset)) {
             throw new Error("share download refused");
           }

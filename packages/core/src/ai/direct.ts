@@ -4,7 +4,7 @@ import { type VaultScope, vaultKeys } from "../connectors/vault.ts";
 import { asViewer } from "../contacts.ts";
 import { open, seal } from "../two-factor.ts";
 import { type DirectId, directProviders, generate, modelsFor } from "./direct-http.ts";
-import { type HealthInput, healthPrompt } from "./health.ts";
+import { type HealthInput, healthConsent, healthPrompt } from "./health.ts";
 import { type AiQuestion, askQuestion, type QuestionAdapter, questionPrompt } from "./question.ts";
 import { routeAi } from "./router.ts";
 
@@ -282,18 +282,34 @@ export function directAdapter(s: VaultScope, call: Call): QuestionAdapter {
   return (q) => run(s, call, q, q.signal);
 }
 
-/** Same question path, classified as possible health data. Needs an EU key with health on. */
-export function directHealthQuestionAdapter(s: VaultScope, call: Call): QuestionAdapter {
+/** The providers a health request may use, as in healthDirect. */
+export const healthProvider = (id: string): id is "openai" | "mistral" =>
+  id === "openai" || id === "mistral";
+
+/** Same question path, classified as possible health data about one contact.
+ * Needs an EU key with health on and that contact's two consents. */
+export function directHealthQuestionAdapter(
+  s: VaultScope,
+  call: Call,
+  subject: string,
+): QuestionAdapter {
   return async (q) => {
     const deadline = AbortSignal.any([q.signal, AbortSignal.timeout(300000)]);
     const v = await credential(s, call.revision, "claim", call.requestId);
     let usage: Usage | null = null;
     try {
-      if (!v.health) throw Error("ai_policy");
+      if (!v.health || !healthProvider(v.id)) throw Error("ai_policy");
+      const provider = v.id;
+      const consented = () => healthConsent(s, provider, subject);
+      if (!(await consented())) throw Error("ai_policy");
       const current = async () => !!(await db(s, "use", call.revision));
       const prompt = questionPrompt(q);
+      // Asked again right before the HTTP call, and before the answer is kept.
       const authorize = async () =>
-        (await q.authorize()) === true && questionPrompt(q) === prompt && (await current());
+        (await consented()) &&
+        (await q.authorize()) === true &&
+        questionPrompt(q) === prompt &&
+        (await current());
       const { text } = await dispatch(v, prompt, deadline, true, authorize, (u) => {
         usage = u;
       });
