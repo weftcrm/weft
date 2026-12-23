@@ -55,7 +55,7 @@ create trigger rights_lock before insert or update or delete on weft.plugin_docu
   for each statement execute function weft.rights_write_lock();
 
 create function weft.document_freeze() returns trigger language plpgsql set search_path='' as $$
-declare spec jsonb; policy jsonb; b jsonb; k text; v jsonb; side text;
+declare spec jsonb; policy jsonb; erasures jsonb; b jsonb; k text; v jsonb; side text;
   choices jsonb:='{}'; excluded jsonb:='[]'; required_text boolean:=false;
 begin
   if new.target->>'slot' is distinct from 'sales.quote.line' then return new; end if;
@@ -63,7 +63,8 @@ begin
   update weft.plugin_sheets set purchase_current=false where company_id=new.company_id
     and purchase_current and target->>'quote'=new.target->>'quote' and target->>'line'=new.target->>'line';
   new.purchase_current:=true;
-  select view#>'{content,flow}',p.manifest->'documents' into spec,policy
+  select view#>'{content,flow}',p.manifest->'documents',p.manifest#>'{data,purposeErasure,records}'
+    into spec,policy,erasures
     from weft.plugins p, jsonb_array_elements(p.manifest->'ui') view
     where p.company_id=new.company_id and p.id=new.plugin and p.context_revision=new.generation
       and view->>'slot'='sales.quote.line' and view#>>'{content,flow,resource}'=new.resource
@@ -80,6 +81,13 @@ begin
     k:=b->>'name';
     if k is null then continue; end if;
     v:=new.payload->'values'->k;
+    -- A purpose declaration may also claim an otherwise ordinary field.
+    if exists(select from jsonb_array_elements(erasures) e where e->>'resource'=new.resource
+      and (e->>'erase'='record' or exists(select from jsonb_array_elements(e->'parts') part
+        where rtrim(split_part(part->>'path','.',1),'[]')=k))) then
+      excluded:=excluded||to_jsonb(k);
+      continue;
+    end if;
     if b->'protected' is distinct from 'true' and b->>'component'='choice'
       and policy->'purchaseFields' ? k and v is not null
       and ((jsonb_typeof(v)='string' and b->'options' ? (v#>>'{}'))
@@ -445,16 +453,29 @@ end $migration$;
 -- A person can withdraw even when no protected answer survived confirmation.
 alter function weft.withdraw_evidence(uuid,boolean) rename to withdraw_before_documents;
 create function weft.withdraw_evidence(item uuid,health boolean) returns void language plpgsql set search_path='' as $$
-declare who uuid;
+declare who uuid; people uuid[];
 begin
   perform weft.lock_team(weft.require_company());
-  for who in select subject_id from weft.record_subjects where company_id=weft.require_company()
-    and kind='plugin' and record_id=item loop
+  people:=weft.purpose_state_withdrawers(item);
+  if cardinality(people)=0 then people:=weft.purpose_state_people(item); end if;
+  foreach who in array people loop
     perform weft.document_forget(who);
   end loop;
   perform weft.withdraw_before_documents(item,health);
 end $$;
 revoke all on function weft.withdraw_evidence(uuid,boolean) from public;
+
+-- A purpose request or restore can start without an evidence row. Delete
+-- the shared copy immediately, before the purpose worker examines the sheet.
+create function weft.document_purpose_close() returns trigger
+language plpgsql security definer set search_path='' as $$
+begin
+  if weft.current_company_id()=new.company_id then perform weft.document_forget(new.subject_id); end if;
+  return new;
+end $$;
+revoke all on function weft.document_purpose_close() from public;
+create trigger document_purpose after insert or update of source on weft.purpose_erasures
+  for each row execute function weft.document_purpose_close();
 
 do $rights$
 declare

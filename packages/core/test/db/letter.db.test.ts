@@ -2483,7 +2483,7 @@ async function checkDocumentHistories(quote: string, people: string[], assets: s
   try {
     await db.query("begin");
     await db.query("select set_config('weft.company_id',$1,true)", [first.id]);
-    const operations = ["withdraw", "hold", "erase", "merge", "replay"] as const;
+    const operations = ["withdraw", "hold", "erase", "merge", "replay", "purpose"] as const;
     const evidence = new Map<string, string>();
     for (const who of people) {
       const id = randomUUID();
@@ -2508,6 +2508,11 @@ async function checkDocumentHistories(quote: string, people: string[], assets: s
         .sort();
     const event = async (who: string, op: (typeof operations)[number]) => {
       switch (op) {
+        case "purpose":
+          return db.query(
+            "select weft.enqueue_purpose_erasure($1,plugin,'archive','owner',null,null) from weft.plugin_sheets where target->>'quote'=$2::text limit 1",
+            [who, quote],
+          );
         case "withdraw":
           return db.query("select weft.withdraw_evidence($1,true)", [evidence.get(who)]);
         case "hold":
@@ -2641,14 +2646,26 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
   manifest.documents = {
     supplierDocument: "workshop.supplier@1",
     orderDocument: "workshop.order@1",
-    purchaseFields: ["finish", "medical", "note"],
+    purchaseFields: ["finish", "medical", "note", "survey_value"],
     supplierRows: ["Oak"],
+  };
+  manifest.data.purposeErasure = {
+    version: 1,
+    records: [
+      {
+        resource: "workshop.sheet",
+        purpose: "archive",
+        erase: "parts",
+        parts: [{ path: "survey_value" }],
+      },
+    ],
   };
   const generation = randomUUID(),
     installation = randomUUID();
   const blocks = [
     { component: "choice", name: "finish", options: ["Oak"] },
     { component: "choice", name: "medical", protected: true, options: ["private"] },
+    { component: "choice", name: "survey_value", options: ["private"] },
     { component: "note", name: "note", required: true },
     { component: "person", name: "second" },
   ];
@@ -2694,7 +2711,13 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
           first.owner.id,
           {
             template: { blocks },
-            values: { finish: "Oak", medical: "private", note: "secret", second: other },
+            values: {
+              finish: "Oak",
+              medical: "private",
+              survey_value: "private",
+              note: "secret",
+              second: other,
+            },
             output: { summary: ["private"] },
           },
         ],
@@ -2854,7 +2877,7 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
         line,
         supplier: "Joinery",
       });
-      expect(preview.excluded).toEqual(["medical", "note", "second"]);
+      expect(preview.excluded).toEqual(["medical", "survey_value", "note", "second"]);
       const result = await docs.confirmPluginDocument(client, quote, preview.id, true);
       if (!("url" in result)) throw Error();
       const link = tokenOf(result.url);
