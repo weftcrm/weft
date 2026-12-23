@@ -2024,6 +2024,17 @@ const CORE = createActionRegistry([
   teamImport("site", ["name"]),
   teamImport("person", ["name", "email"]),
   INSTALLED,
+  {
+    id: "core.sms.test",
+    version: 1,
+    target: "user",
+    allow: { system: [], grant: { resource: "user", operation: "read", fields: ["name"] } },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "A test SMS cannot be recalled." },
+    async run() {
+      throw new Error("Use the SMS connection test entry point");
+    },
+  },
   ...[
     "queue.assign",
     "queue.claim",

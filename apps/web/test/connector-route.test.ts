@@ -4,10 +4,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { GET as overflow } from "../app/api/connectors/mail/route";
 import { POST } from "../app/api/connectors/route";
 
+import { POST as sms } from "../app/api/connectors/sms/route";
+
+const receipt = vi.hoisted(() => vi.fn());
 const receive = vi.hoisted(() => vi.fn());
 vi.mock("@weft/core", async (original) => ({
   ...(await original<typeof import("@weft/core")>()),
   receiveInbound: receive,
+  smsWebhook: receipt,
 }));
 vi.mock("../lib/database", () => ({ businessPool: () => ({}) }));
 vi.mock("../lib/company", () => ({ instanceCompanyId: () => "fixture" }));
@@ -16,6 +20,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
   receive.mockReset();
+  receipt.mockReset();
 });
 
 it("checks the webhook edge before reading and logs no request data on failure", async () => {
@@ -55,4 +60,19 @@ it("returns retry guidance on saturation and counts only marked edge refusals", 
       .status,
   ).toBe(413);
   expect(receive).toHaveBeenCalledTimes(2);
+});
+
+it("checks SMS receipts against the configured public URL behind a proxy", async () => {
+  const edge = randomBytes(32).toString("hex");
+  vi.stubEnv("WEFT_EDGE_SECRET", edge);
+  vi.stubEnv("WEFT_BASE_URL", "https://example.test");
+  const request = new Request("http://proxy.example.test/api/connectors/sms", {
+    method: "POST",
+    headers: { "x-weft-edge-secret": edge },
+  });
+  receipt.mockResolvedValueOnce(new Response(null, { status: 200 }));
+  expect((await sms(request)).status).toBe(200);
+  expect(receipt).toHaveBeenCalledWith({}, "fixture", request, {
+    webhookUrl: "https://example.test/api/connectors/sms",
+  });
 });

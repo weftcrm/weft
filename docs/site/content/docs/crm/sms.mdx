@@ -1,0 +1,46 @@
+---
+title: SMS service delivery
+description: Send timed verification codes and owner-approved fixed service SMS over an EU provider with spend caps, rate limits and signed delivery webhooks.
+---
+
+## Overview
+
+The optional official **SMS** plugin (`com.weft.sms`) delivers transactional service messages and timed verification codes (for example remote quote signing). It is separate from staff sign-in two-step authentication: login purposes are refused. Promotional SMS are not supported.
+
+## Provider choice and EU processing
+
+Weft defines a generic `SmsProvider` contract (`plugins/sms/src/send.ts`) and ships one initial adapter: **seven.io** (`seven communications GmbH & Co. KG`, Kiel, Germany).
+
+- **API documentation** (checked 22 December 2026): [seven.io SMS endpoint](https://docs.seven.io/en/rest-api/endpoints/sms) (`POST https://gateway.seven.io/api/sms`, JSON responses with message ID and exact price).
+- **Signed webhooks** (checked 22 December 2026): [seven.io Webhooks](https://docs.seven.io/en/rest-api/webhooks) and [request signing](https://docs.seven.io/en/rest-api/signing) (`X-Signature` HMAC-SHA256 over timestamp, 32-character nonce, HTTP method, target URL and MD5 of raw body, 30-second replay window).
+- **EU processing** (checked 22 December 2026): [seven.io Data Protection](https://www.seven.io/en/company/gdpr/) states servers are located exclusively in Germany under EU GDPR. The [imprint](https://www.seven.io/en/company/imprint/) lists the company in Kiel.
+
+## Setup
+
+Apply migration `0116_sms`. Give the app `WEFT_VAULT_KEY`. In **Settings**, install and enable **SMS**. Only an owner can configure credentials, allowed countries, rate limits, daily spend caps or approved templates.
+
+1. Open **Settings → SMS** and enter the provider API key and webhook signing secret. Both are sealed in the vault and never echoed back.
+2. Set the allowed destination countries (ISO 3166-1 alpha-2 codes, e.g. `IT,SM`) and a positive daily spend cap in EUR. Sending fails closed until both are configured.
+3. Configure hourly rate limits per staff member, per phone number (with cooldown), per site and per company, plus code expiry (60–1800 s) and maximum verification attempts (1–10).
+4. Configure the seven.io delivery report (`dlr`) webhook at `/api/connectors/sms` over HTTPS. Set `WEFT_BASE_URL` to the public origin. The signing secret applies to the whole seven.io account. Rotation immediately invalidates the previous secret. Update Weft and any other consumers together. Leave **Signature Required** off for this adapter. It checks signed receipts but sends API requests with an API key only, so enabling that setting causes seven.io to reject sends.
+5. Approve fixed service templates. Templates for verification codes must include `{{code}}` and no other placeholders; fixed service notices accept no placeholders. URLs and line breaks are rejected.
+
+## Connection test and limits
+
+A recently signed-in owner (within 15 minutes) can type a test number. Check the normalized number and estimated cost before sending. The fixed connection test includes no code, contact or quote reference. The audit entry masks all but the last four digits. Each company can reserve at most three tests a day, including failures and uncertain outcomes.
+
+Other sends read a single phone number from the contact on the server. Use international format. Ambiguous trunk prefixes such as `(0)` and the shared `+1` numbering plan are unsupported. Staff cannot issue or verify codes. The customer-only functions are private until a signing flow can authorize a customer request.
+
+Defaults are 30 seconds between sends to a number, 10 messages per staff member per day and 6 per number per day. Owners can change these limits and the percentage of the daily budget reserved for customer codes (default 50%). The day starts at midnight in the company time zone. The cap reserves one estimated message per request. Keep templates short and allow for multi-part pricing.
+
+## Security guarantees
+
+- **No plaintext codes stored or logged**: codes are generated in server memory, handed only to the provider transport, and stored only as keyed HMAC-SHA256 digests bound to company, purpose, target reference and normalized E.164 recipient.
+- **Single active code, bounded attempts, expiry**: issuing a new code for the same purpose and target supersedes the previous active code. Verification checks expiry, attempt budget, recipient and target atomically in PostgreSQL and consumes the code on first match.
+- **Uncertain outcomes never auto-retry**: a network error, timeout or 5xx response marks the delivery `uncertain` and keeps its reserved cost counted toward the daily spend cap. A signed webhook can later resolve `uncertain` to `delivered` or `failed`.
+- **Duplicate and out-of-order webhooks**: verified nonces are deduplicated and delivery states advance monotonically; terminal states (`delivered`, `failed`) never regress.
+- **Channel oppositions**: phone oppositions are stored as keyed HMAC digests and block all service notices and unrequested codes. Only a verification code explicitly requested by the customer bypasses a channel opposition.
+
+## Personal data
+
+Person rights export includes linked delivery metadata under `smsDeliveries` without codes or message bodies. Erasure expires active codes, clears the contact link, phone digest and last four digits, and replaces the target reference. Individual delivery rows remain, including the effect key, country, cost and status. Use opaque effect keys. The retention pass clears phone digests after the hourly and daily windows close. Opposition digests remain to prevent future sends.

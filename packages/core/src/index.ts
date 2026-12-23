@@ -1048,6 +1048,25 @@ export {
 } from "./records.ts";
 export { openRights, personRights, rightsRegistry } from "./rights.ts";
 export { bindSalesProvider, resolveSalesProvider, salesOptions } from "./sales-bindings.ts";
+export {
+  addSmsOpposition,
+  disconnectSms,
+  pinnedSmsTransport,
+  type SendSmsNoticeInput,
+  type SendSmsResult,
+  SMS_ID,
+  type SmsSettingsInput,
+  type SmsTransport,
+  type SmsView,
+  saveSmsSettings,
+  saveSmsTemplate,
+  sendSmsConnectionTest,
+  sendSmsServiceNotice,
+  smsCodeDigest,
+  smsPhoneKey,
+  smsView,
+  smsWebhook,
+} from "./sms.ts";
 export { MONEY_CAP, RATE_CAP, rateBpsAt, taxLine } from "./tax.ts";
 export { officialTaxProviders } from "./tax-content.ts";
 export {
