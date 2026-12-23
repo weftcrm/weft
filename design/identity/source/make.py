@@ -13,7 +13,8 @@ Usage: python3 make.py <fonts-dir> [--any-fonts]
 4. figcraft-cli runs it into build/export/, emptied first (never through a
    symlink: if build/ or build/export is a link, the run stops), confined to <fonts-dir> (read) and build/ (read and write),
    and writes build/weft-identity.figcraft and build/export/;
-5. publish.py copies the results into ../screens, ../logo and ../weft-identity.figcraft.
+5. publish.py copies the results into ../screens and ../weft-identity.figcraft;
+6. logo.py writes ../logo and the icon of the web app.
 
 The font files must match FONT_SHA256 (the versions the committed files were
 made with); --any-fonts skips that check. FIGCRAFT_CLI names the CLI if it is
@@ -196,6 +197,7 @@ def main():
     run(cli, "run", SCRIPT, "--out", inside_design(FIGCRAFT),
         "--automation-read-root", fonts, "--automation-write-root", BUILD)
     run(py, "publish.py")
+    run(py, "logo.py")
 
 
 if __name__ == "__main__":

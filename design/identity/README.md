@@ -6,7 +6,7 @@ These are the draft screens of Weft's visual identity, for review before any cod
 | ------------------------ | --------------------------------------------------------------------------------------------------------- |
 | `weft-identity.figcraft` | FigCraft source. Pages: Desktop, Theme editor, Phone, Components, Tokens, Logo                            |
 | `screens/`               | Every screen at 2x, light (`-light`) and dark (`-dark`)                                                   |
-| `logo/`                  | The `> weft` logo for light and dark, the `>` symbol and the favicon (SVG with outlined text, and 2x PNG) |
+| `logo/`                  | The `> weft` logo for light and dark, the `>` symbol and the favicon (SVG with outlined text, and large PNG) |
 | `weft-tokens.css`        | The tokens as CSS variables                                                                               |
 | `source/`                | The Python scripts that generate everything above                                                         |
 
@@ -45,14 +45,14 @@ Everything raster is exported at 2x; the SVGs are at 1x.
 | `30`, `31` (phone)             | PNG    | 780 × 1688 (390 × 844 at 2x)   |
 | `40-components-*`              | PNG    | 2800 × 2974                    |
 | `41-tokens`                    | PNG    | 2800 × 12020                   |
-| `logo/weft-logo-*`             | SVG    | 219 × 77                       |
-| `logo/weft-logo-*`             | PNG    | 438 × 154                      |
-| `logo/weft-symbol`             | SVG    | 64 × 67                        |
-| `logo/weft-symbol`             | PNG    | 128 × 134                      |
+| `logo/weft-logo-*`             | SVG    | 280 × 112                      |
+| `logo/weft-logo-*`             | PNG    | 2240 × 896                     |
+| `logo/weft-symbol`             | SVG    | 64 × 64                        |
+| `logo/weft-symbol`             | PNG    | 1024 × 1024                    |
 | `logo/weft-favicon`            | SVG    | 64 × 64                        |
-| `logo/weft-favicon`            | PNG    | 128 × 128                      |
+| `logo/weft-favicon`            | PNG    | 1024 × 1024                    |
 
-The PNGs are saved with a 256-colour palette and no dithering. The screens are flat colours and text, so this looks the same as the full export at about half the weight.
+The PNGs of the screens are saved with a 256-colour palette and no dithering. The screens are flat colours and text, so this looks the same as the full export at about half the weight.
 
 ## Fonts
 
@@ -121,7 +121,8 @@ python3 make.py <fonts-dir>
 2. `css.py`, which writes `../weft-tokens.css`;
 3. `generate.py`, which writes the FigCraft script to `../build/weft.json`; the script must have no text under 11 px;
 4. `figcraft-cli run`, into an emptied `../build/export/`, with read access only to `<fonts-dir>` and `../build/`, and write access only to `../build/`;
-5. `publish.py`, which copies the results into `../screens/`, `../logo/` and `../weft-identity.figcraft`. It publishes only the expected files (screens named `NN-name@2x.png` and the four logo files in SVG and PNG) and stops, before writing anything, if the export folder holds anything else or lacks a logo file.
+5. `publish.py`, which copies the results into `../screens/` and `../weft-identity.figcraft`. It publishes only the expected files (screens named `NN-name@2x.png` and the four logo files in SVG and PNG) and stops, before writing anything, if the export folder holds anything else or lacks a logo file;
+6. `logo.py`, which writes the files of `../logo/` and the icon of the web app, `apps/web/app/icon.svg`. It needs only Pillow and can run alone.
 
 If `figcraft-cli` is not on your `PATH`, set `FIGCRAFT_CLI` to its full path. `--any-fonts` skips the font check, for trying other versions.
 

@@ -245,10 +245,12 @@ Errors are never only red: they always carry an icon and text.
 
 The logo is `> weft`: lower case, JetBrains Mono Bold, with the `>` in the action colour. The rest of the word is `text/primary`. The files are in `design/identity/logo/`:
 
-- `weft-logo-light.svg`: for light backgrounds;
-- `weft-logo-dark.svg`: for dark backgrounds;
-- `weft-symbol.svg`: the `>` alone;
-- `weft-favicon.svg`: a white `>` on an indigo tile.
+- `weft-logo-light.svg`: on white;
+- `weft-logo-dark.svg`: on dark navy, `#11131F`;
+- `weft-symbol.svg`: the `>` alone, on white;
+- `weft-favicon.svg`: a white `>` on indigo. It is also the icon of the web app.
+
+Every file has square corners and a solid background from edge to edge. Each one also comes as a large PNG: 2240 px wide for the logo, 1024 px for the symbol and the favicon.
 
 In the SVGs the text is converted to outlines, so they render the same without the font.
 
@@ -453,6 +455,6 @@ Nothing in `apps/web` changes with this draft. When the Appearance slice replace
 | ---------------------------------------- | -------------------------------------------------------------------------------- |
 | `design/identity/weft-identity.figcraft` | Source design file: pages Desktop, Theme editor, Phone, Components, Tokens, Logo |
 | `design/identity/screens/`               | Every screen at 2x, light and dark                                               |
-| `design/identity/logo/`                  | Logo, symbol and favicon (SVG and 2x PNG)                                        |
+| `design/identity/logo/`                  | Logo, symbol and favicon (SVG and PNG)                                        |
 | `design/identity/weft-tokens.css`        | The tokens as CSS variables (generated)                                          |
 | `design/identity/source/`                | The scripts that generate all of the above (`make.py` runs them in order)        |
