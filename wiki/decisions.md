@@ -1167,7 +1167,7 @@ The host requires agreement between extension, MIME type and file signature or p
 
 ## The host confirms plugin sheets
 
-The [flow host](../packages/core/src/plugin-runner/flow.ts) gives the runner read-only quote data and rejects catalog or source reads above 500 records or 2 MiB each. Only a signed-in web user can confirm a sheet. The [tool catalogue](../packages/core/src/tools/catalogue.ts) excludes the flow endpoint from delegation.
+**2026-12-23.** The [flow host](../packages/core/src/plugin-runner/flow.ts) gives the runner read-only quote data and rejects catalog or source reads above 500 records or 2 MiB each. Only a signed-in web user can confirm a sheet. The [tool catalogue](../packages/core/src/tools/catalogue.ts) excludes the flow endpoint from delegation.
 
 [Migration 0115](../packages/core/migrations/0115_plugin_flows.sql) commits the number, author, values, review decisions, subject links and audit together. Authorized readers can reprint the frozen sheet without executing the plugin, even after purge. The archive still checks permissions and applies erasure restrictions.
 
