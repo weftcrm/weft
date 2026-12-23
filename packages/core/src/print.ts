@@ -292,6 +292,163 @@ export function wrapLines(
   return out;
 }
 
+/** One line of the document, every figure formatted as printed. */
+export interface PrintContentLine {
+  readonly text: string;
+  readonly quantity: string;
+  /** Null for a line saved before prices. */
+  readonly unit: string | null;
+  /** Whether the unit price includes VAT, in words. */
+  readonly mode: string | null;
+  readonly discount: string | null;
+  readonly vat: string | null;
+  readonly total: string | null;
+}
+
+/**
+ * Everything a quote document says, formatted for its language: the print
+ * lays it out on A4 and the signature screen (S93) shows it, so both read
+ * one source and the customer sees every amount, rate, note and term the
+ * signed copy holds.
+ */
+export interface PrintContent {
+  readonly language: PrintLanguage;
+  readonly heading: string;
+  readonly number: string;
+  readonly revision: string;
+  readonly date: string;
+  readonly company: string;
+  readonly details: string;
+  readonly to: string;
+  readonly contact: string;
+  readonly title: string;
+  readonly columns: {
+    readonly item: string;
+    readonly quantity: string;
+    readonly unit: string;
+    readonly discount: string;
+    readonly vat: string;
+    readonly total: string;
+  };
+  readonly lines: readonly PrintContentLine[];
+  /** Null without prices. */
+  readonly sums: {
+    readonly heading: string;
+    readonly rows: readonly {
+      readonly label: string;
+      readonly value: string;
+      readonly bold: boolean;
+      readonly gap: boolean;
+    }[];
+  } | null;
+  /** The discount rule, the tax regime and its legal notes. */
+  readonly notes: readonly string[];
+  readonly termsHeading: string;
+  /** Empty prints nothing. */
+  readonly terms: string;
+}
+
+export function printContent(template: PrintTemplate, input: PrintInput): PrintContent {
+  const words = template.labels[input.language];
+  const language = input.language;
+  const money = input.money;
+  const amount = (minor: bigint) => formatMoney(minor, money?.currency ?? "EUR", language);
+  const percent = (bps: number) => formatPercent(bps, language);
+  let sums: PrintContent["sums"] = null;
+  const notes: string[] = [];
+  if (money) {
+    // With a final discount after tax, the net and the tax above are already
+    // discounted: the gross is the total before that discount.
+    const discounted = money.payableMinor !== money.grossMinor;
+    const rows: { label: string; value: string; bold: boolean; gap: boolean }[] = [];
+    for (const rate of money.rates) {
+      rows.push({
+        label: `${words.taxable} ${percent(rate.rateBps)}`,
+        value: amount(rate.netMinor),
+        bold: false,
+        gap: false,
+      });
+      rows.push({
+        label: `${words.vat} ${percent(rate.rateBps)}`,
+        value: amount(rate.vatMinor),
+        bold: false,
+        gap: false,
+      });
+    }
+    rows.push({ label: words.total_net, value: amount(money.netMinor), bold: false, gap: true });
+    rows.push({ label: words.total_vat, value: amount(money.vatMinor), bold: false, gap: false });
+    rows.push({
+      label: discounted ? words.total_before_discount : words.total_gross,
+      value: amount(money.grossMinor),
+      bold: !discounted,
+      gap: false,
+    });
+    if (discounted) {
+      rows.push({
+        label: fill(words.document_discount, { percent: percent(money.discountBps) }),
+        value: amount(money.payableMinor - money.grossMinor),
+        bold: false,
+        gap: false,
+      });
+      rows.push({
+        label: words.payable,
+        value: amount(money.payableMinor),
+        bold: true,
+        gap: false,
+      });
+    }
+    sums = { heading: words.rate_heading, rows };
+    // How the discount and the tax were computed, as the snapshot froze
+    // them: the document discount rule is printed even at 0%.
+    if (money.rule === "none") notes.push(words.rule_none);
+    else {
+      notes.push(
+        fill(money.rule === "before_tax" ? words.rule_before_tax : words.rule_after_tax, {
+          percent: percent(money.discountBps),
+        }),
+      );
+    }
+    notes.push(fill(words.regime, { regime: money.regime, version: money.version }));
+    for (const note of money.legalNotes) notes.push(note[language]);
+  }
+  return {
+    language,
+    heading: words.title,
+    number: `${words.number} ${input.number}`,
+    revision: fill(words.revision, { n: String(input.revision) }),
+    date: `${words.date} ${formatDate(input.date, language)}`,
+    company: input.company.name,
+    details: boxText(input.company.details),
+    to: words.to,
+    contact: input.contact,
+    title: input.title,
+    columns: {
+      item: words.item,
+      quantity: words.quantity,
+      unit: words.unit_price,
+      discount: words.discount,
+      vat: words.vat_rate,
+      total: words.line_total,
+    },
+    lines: input.lines.map((line) => {
+      const m = line.money;
+      return {
+        text: line.text,
+        quantity: String(line.quantity),
+        unit: m ? amount(m.unitMinor) : null,
+        mode: m ? (m.vatIncluded ? words.vat_included : words.vat_excluded) : null,
+        discount: m && m.discountBps > 0 ? percent(m.discountBps) : null,
+        vat: m ? percent(m.rateBps) : null,
+        total: m ? amount(m.vatIncluded ? m.grossMinor : m.netMinor) : null,
+      };
+    }),
+    sums,
+    notes,
+    termsHeading: words.terms,
+    terms: boxText(input.terms),
+  };
+}
+
 /**
  * Places every piece of the quote on A4 pages. Each placed text is one line
  * that fits its width: the layout wraps the texts itself and starts a page
@@ -304,7 +461,8 @@ export function layoutQuote(
   measure: PrintMeasure,
 ): PrintLayout {
   const words = template.labels[input.language];
-  const language = input.language;
+  // Every word placed below comes from the content, as the signature screen shows it.
+  const content = printContent(template, input);
   const size = template.fontSize;
   const colour = template.colour;
   const margin = template.marginMm * POINTS_PER_MM;
@@ -319,10 +477,6 @@ export function layoutQuote(
   const ops: PrintOp[] = [];
   let page = 1;
   let y = top;
-  const money = input.money;
-  const currency = money?.currency ?? "EUR";
-  const amount = (minor: bigint) => formatMoney(minor, currency, language);
-  const percent = (bps: number) => formatPercent(bps, language);
 
   /** One line at (x, at): set smaller when it is wider than `w`. */
   const text = (
@@ -393,53 +547,58 @@ export function layoutQuote(
       rightY += lineHeight(points);
     }
   };
-  sideLine(words.title, "bold", size.title);
+  sideLine(content.heading, "bold", size.title);
   rightY += 2;
-  sideLine(`${words.number} ${input.number}`, "bold", size.body);
-  sideLine(fill(words.revision, { n: String(input.revision) }), "regular", size.body);
-  sideLine(`${words.date} ${formatDate(input.date, language)}`, "regular", size.body);
-  block(input.company.name, left, half, "bold", size.heading, colour.text);
-  const details = boxText(input.company.details);
-  if (details !== "") block(details, left, half, "regular", size.small, colour.muted);
+  sideLine(content.number, "bold", size.body);
+  sideLine(content.revision, "regular", size.body);
+  sideLine(content.date, "regular", size.body);
+  block(content.company, left, half, "bold", size.heading, colour.text);
+  if (content.details !== "")
+    block(content.details, left, half, "regular", size.small, colour.muted);
   y = (page === 1 ? Math.max(y, rightY) : y) + 14;
 
   // The customer and the subject.
   room(lineHeight(size.small) + lineHeight(size.body));
-  text(words.to, left, y, width, "regular", size.small, colour.muted);
+  text(content.to, left, y, width, "regular", size.small, colour.muted);
   y += lineHeight(size.small);
-  block(input.contact, left, width, "bold", size.body, colour.text);
-  block(input.title, left, width, "regular", size.body, colour.text);
+  block(content.contact, left, width, "bold", size.body, colour.text);
+  block(content.title, left, width, "regular", size.body, colour.text);
   y += 12;
 
   // The lines. Each column of figures is as wide as its widest figure, up to
   // the room the descriptions need; a figure still too wide is set smaller.
-  const priced = input.lines.flatMap((line) => (line.money ? [line.money] : []));
+  const heads = content.columns;
+  const all = (pick: (line: PrintContentLine) => string | null) =>
+    content.lines.flatMap((line) => {
+      const value = pick(line);
+      return value === null ? [] : [value];
+    });
   const column = (header: string, values: readonly string[], least: number) =>
     Math.max(least, widest([header], "bold", size.small), widest(values, "regular", size.body)) + 4;
   const columns = {
     quantity: column(
-      words.quantity,
-      input.lines.map((line) => String(line.quantity)),
+      heads.quantity,
+      all((line) => line.quantity),
       30,
     ),
     unit: column(
-      words.unit_price,
-      priced.map((m) => amount(m.unitMinor)),
+      heads.unit,
+      all((line) => line.unit),
       Math.max(78, widest([words.vat_included, words.vat_excluded], "regular", size.small)),
     ),
     discount: column(
-      words.discount,
-      priced.filter((m) => m.discountBps > 0).map((m) => percent(m.discountBps)),
+      heads.discount,
+      all((line) => line.discount),
       44,
     ),
     vat: column(
-      words.vat_rate,
-      priced.map((m) => percent(m.rateBps)),
+      heads.vat,
+      all((line) => line.vat),
       36,
     ),
     total: column(
-      words.line_total,
-      priced.map((m) => amount(m.vatIncluded ? m.grossMinor : m.netMinor)),
+      heads.total,
+      all((line) => line.total),
       78,
     ),
   };
@@ -459,12 +618,12 @@ export function layoutQuote(
   const header = () => {
     const head = (label: string, x: number, w: number, align: "left" | "right") =>
       text(label, x, y, w, "bold", size.small, colour.muted, align);
-    head(words.item, left, itemWidth, "left");
-    head(words.quantity, xQuantity, columns.quantity, "right");
-    head(words.unit_price, xUnit, columns.unit, "right");
-    head(words.discount, xDiscount, columns.discount, "right");
-    head(words.vat_rate, xVat, columns.vat, "right");
-    head(words.line_total, xTotal, columns.total, "right");
+    head(heads.item, left, itemWidth, "left");
+    head(heads.quantity, xQuantity, columns.quantity, "right");
+    head(heads.unit, xUnit, columns.unit, "right");
+    head(heads.discount, xDiscount, columns.discount, "right");
+    head(heads.vat, xVat, columns.vat, "right");
+    head(heads.total, xTotal, columns.total, "right");
     y += lineHeight(size.small) + 2;
     rule(y);
     y += 4;
@@ -475,17 +634,17 @@ export function layoutQuote(
   room(lineHeight(size.small) + 6 + lineHeight(size.body) * 2);
   header();
   onNewPage = header;
-  for (const line of input.lines) {
+  for (const line of content.lines) {
     const rows = wrapLines(line.text, "regular", size.body, itemWidth, measure);
+    const priced = line.unit !== null;
     // The figures of a priced line take two lines: the price and its mode.
-    room(lineHeight(size.body) + (line.money ? lineHeight(size.small) : 0));
+    room(lineHeight(size.body) + (priced ? lineHeight(size.small) : 0));
     const start = y;
-    cell(String(line.quantity), xQuantity, columns.quantity);
-    if (line.money) {
-      const m = line.money;
-      cell(amount(m.unitMinor), xUnit, columns.unit);
+    cell(line.quantity, xQuantity, columns.quantity);
+    if (line.unit !== null) {
+      cell(line.unit, xUnit, columns.unit);
       text(
-        m.vatIncluded ? words.vat_included : words.vat_excluded,
+        line.mode ?? "",
         xUnit,
         y + lineHeight(size.body),
         columns.unit,
@@ -494,9 +653,9 @@ export function layoutQuote(
         colour.muted,
         "right",
       );
-      if (m.discountBps > 0) cell(percent(m.discountBps), xDiscount, columns.discount);
-      cell(percent(m.rateBps), xVat, columns.vat);
-      cell(amount(m.vatIncluded ? m.grossMinor : m.netMinor), xTotal, columns.total);
+      if (line.discount !== null) cell(line.discount, xDiscount, columns.discount);
+      cell(line.vat ?? "", xVat, columns.vat);
+      cell(line.total ?? "", xTotal, columns.total);
     }
     const startPage = page;
     for (const [index, row] of rows.entries()) {
@@ -504,7 +663,7 @@ export function layoutQuote(
       if (row !== "") text(row, left, y, itemWidth, "regular", size.body, colour.text);
       y += lineHeight(size.body);
     }
-    if (line.money && page === startPage) {
+    if (priced && page === startPage) {
       y = Math.max(y, start + lineHeight(size.body) + lineHeight(size.small));
     }
     y += 4;
@@ -514,51 +673,21 @@ export function layoutQuote(
   rule(y);
   y += 10;
 
-  if (money) {
+  if (content.sums) {
     // Tax by rate, then the totals, on the right. The amounts take the
     // width of the widest of them.
-    const discounted = money.payableMinor !== money.grossMinor;
-    const rows: { label: string; value: string; font: PrintFont; gap?: number }[] = [];
-    for (const rate of money.rates) {
-      rows.push({
-        label: `${words.taxable} ${percent(rate.rateBps)}`,
-        value: amount(rate.netMinor),
-        font: "regular",
-      });
-      rows.push({
-        label: `${words.vat} ${percent(rate.rateBps)}`,
-        value: amount(rate.vatMinor),
-        font: "regular",
-      });
-    }
-    rows.push({ label: words.total_net, value: amount(money.netMinor), font: "regular", gap: 6 });
-    rows.push({ label: words.total_vat, value: amount(money.vatMinor), font: "regular" });
-    // With a final discount after tax, the net and the tax above are already
-    // discounted: the gross is the total before that discount.
-    rows.push({
-      label: discounted ? words.total_before_discount : words.total_gross,
-      value: amount(money.grossMinor),
-      font: discounted ? "regular" : "bold",
-    });
-    if (discounted) {
-      rows.push({
-        label: fill(words.document_discount, { percent: percent(money.discountBps) }),
-        value: amount(money.payableMinor - money.grossMinor),
-        font: "regular",
-      });
-      rows.push({ label: words.payable, value: amount(money.payableMinor), font: "bold" });
-    }
+    const rows = content.sums.rows;
     const valueWidth = Math.min(
       width * 0.45,
       Math.max(
         90,
         widest(
-          rows.filter((r) => r.font === "regular").map((r) => r.value),
+          rows.filter((r) => !r.bold).map((r) => r.value),
           "regular",
           size.body,
         ),
         widest(
-          rows.filter((r) => r.font === "bold").map((r) => r.value),
+          rows.filter((r) => r.bold).map((r) => r.value),
           "bold",
           size.body,
         ),
@@ -579,7 +708,7 @@ export function layoutQuote(
     const xLabel = xValue - 8 - labelWidth;
     room(lineHeight(size.small) + lineHeight(size.body) * 2);
     text(
-      words.rate_heading,
+      content.sums.heading,
       xLabel,
       y,
       labelWidth + 8 + valueWidth,
@@ -590,28 +719,15 @@ export function layoutQuote(
     );
     y += lineHeight(size.small);
     for (const row of rows) {
-      y += row.gap ?? 0;
+      y += row.gap ? 6 : 0;
       room(lineHeight(size.body));
-      text(row.label, xLabel, y, labelWidth, row.font, size.body, colour.text, "right");
-      text(row.value, xValue, y, valueWidth, row.font, size.body, colour.text, "right");
+      const font: PrintFont = row.bold ? "bold" : "regular";
+      text(row.label, xLabel, y, labelWidth, font, size.body, colour.text, "right");
+      text(row.value, xValue, y, valueWidth, font, size.body, colour.text, "right");
       y += lineHeight(size.body);
     }
     y += 10;
-
-    // How the discount and the tax were computed, as the snapshot froze
-    // them: the document discount rule is printed even at 0%.
-    const notes: string[] = [];
-    if (money.rule === "none") notes.push(words.rule_none);
-    else {
-      notes.push(
-        fill(money.rule === "before_tax" ? words.rule_before_tax : words.rule_after_tax, {
-          percent: percent(money.discountBps),
-        }),
-      );
-    }
-    notes.push(fill(words.regime, { regime: money.regime, version: money.version }));
-    for (const note of money.legalNotes) notes.push(note[language]);
-    for (const note of notes) {
+    for (const note of content.notes) {
       block(note, left, width, "regular", size.small, colour.muted);
       y += 2;
     }
@@ -619,12 +735,12 @@ export function layoutQuote(
   }
 
   // The terms of sale: only what the company wrote, nothing when the box is empty.
-  const terms = boxText(input.terms);
+  const terms = content.terms;
   if (terms !== "") {
     room(6 + lineHeight(size.heading) + 2 + lineHeight(size.body));
     rule(y);
     y += 6;
-    text(words.terms, left, y, width, "bold", size.heading, colour.text);
+    text(content.termsHeading, left, y, width, "bold", size.heading, colour.text);
     y += lineHeight(size.heading) + 2;
     block(terms, left, width, "regular", size.body, colour.text);
   }

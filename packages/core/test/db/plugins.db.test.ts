@@ -2693,6 +2693,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0119_consent_history_closed.sql",
     "packages/core/migrations/0120_record_ai_destinations.sql",
     "packages/core/migrations/0121_flow_structure.sql",
+    "packages/core/migrations/0122_quote_signature.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6678,6 +6679,10 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.quote_line_kinds": "Field definitions and catalog configuration",
     "weft.quote_lines": "Quote export and contract review",
     "weft.quote_prints": "Staging and print metadata without original bytes",
+    "weft.quote_signatures":
+      "quoteSignatures exports the evidence of each signature; it holds the signer's erasure for a privacy review as a contractual document",
+    "weft.quote_signing_requests":
+      "Open signing screens close on erasure and unsigned requests of the signer are deleted; a signed request stays with its evidence",
     "weft.quotes": "quotes",
     "weft.record_ai_choices": "Staff destination preference as an opaque reference",
     "weft.record_ai_events":
@@ -12407,6 +12412,147 @@ it("keeps each protected value with its person in proposals, owners, later steps
     expect(JSON.stringify(archived)).not.toContain("Bob private");
     expect(archived.saved?.values).toMatchObject({ subject_note: "Alice private" });
   } finally {
+    await h.cleanup();
+  }
+}, 60000);
+
+it("signs and prints a quote whose line a flow filled with protected values of two people", async () => {
+  const {
+    confirmSignature,
+    downloadSignedCopy,
+    loadPrintFonts,
+    openSignature,
+    readPrintedText,
+    saveSmsSettings,
+    saveSmsTemplate,
+    sendSignatureCode,
+    signatureDocument,
+    signatureEvidence,
+    SMS_ID,
+    startQuoteSignature,
+  } = await import("../../src/index.ts");
+  const h = await reviewHarness();
+  const { call, open, consent, row, contact, relative, base } = h;
+  vi.stubEnv("WEFT_VAULT_KEY", randomBytes(32).toString("hex"));
+  try {
+    await consent("yes", contact);
+    await consent("yes", relative);
+    const alice = await h.survey(contact, "Alice private");
+    const bob = await h.survey(relative, "Bob private");
+    const lineOpen = await open(row);
+    const all = {
+      origin: "survey",
+      survey: alice.id,
+      survey_b: bob.id,
+      width: 42,
+      finish: "ash",
+      layout: "two",
+      person_a: contact,
+      person_b: relative,
+      code: "A",
+      note: "Bob private",
+      subject_note: "Alice private",
+      global: "G",
+      b_more: "More",
+    };
+    const ready = await call(row, { ...lineOpen, phase: "calculate", values: all, decisions: {} });
+    expect(ready.status).toBe("ok");
+    const saved = await call(row, {
+      ...lineOpen,
+      phase: "confirm",
+      values: all,
+      decisions: Object.fromEntries(
+        ["code", "note", "subject_note", "global", "b_more"].map((n) => [n, { action: "include" }]),
+      ),
+      request: randomUUID(),
+      basis: ready.basis,
+      origins: { note: "proposed", subject_note: "proposed" },
+    });
+    if (!saved.saved) throw Error("missing sheet " + JSON.stringify(saved));
+    // A simulated SMS provider and an approved code template, as for any signature.
+    expect((await installOfficialPlugin(...base, SMS_ID)).answer).toBe("installed");
+    const scope = { business, companyId: h.tenant, actor: h.person };
+    expect(
+      await saveSmsSettings(scope, {
+        provider: "seven",
+        apiKey: "simulated-api-key-123456",
+        webhookSecret: "simulated-webhook-secret-123456",
+        allowedCountries: ["IT"],
+        dailySpendCapCents: 10_000,
+        estimatedCostCents: 10,
+        maxPerActorHour: 200,
+        maxPerPhoneHour: 20,
+        maxPerPhoneDay: 50,
+        maxPerActorDay: 500,
+        maxPerSiteHour: 200,
+        maxPerCompanyHour: 200,
+        phoneCooldownSeconds: 0,
+        codeTtlSeconds: 300,
+        maxCodeAttempts: 3,
+      }),
+    ).toBe(true);
+    expect(
+      await saveSmsTemplate(scope, {
+        key: "quote_signature",
+        kind: "verification_code",
+        body: "Codice per firmare il preventivo: {{code}}.",
+      }),
+    ).toBe(true);
+    const phone = (
+      await admin.query(
+        "insert into weft.contact_channels(company_id, contact_id, kind, value) values ($1,$2,'phone','+39 347 555 0199') returning id",
+        [h.tenant, contact],
+      )
+    ).rows[0].id as string;
+    const texts: string[] = [];
+    const transport = async (req: { body: string }) => {
+      texts.push((JSON.parse(req.body) as { text: string }).text);
+      return {
+        status: 200,
+        body: JSON.stringify({
+          success: "100",
+          total_price: 0.08,
+          messages: [{ id: `sim-flow-${texts.length}`, parts: 1, price: 0.08, success: true }],
+        }),
+      };
+    };
+    const { token } = await startQuoteSignature(...base, {
+      quote: h.quote,
+      signer: contact,
+      phone,
+      locale: "it",
+      adultConfirmed: true,
+    });
+    // The screen shows the line, never a protected value of the flow.
+    const view = await openSignature(business, h.tenant, token);
+    if (view?.state !== "open") throw Error("not open " + JSON.stringify(view));
+    const shown = await signatureDocument(view.document, "it");
+    expect(shown.lines.map((line) => line.text)).toEqual(["Line body"]);
+    expect(JSON.stringify(view)).not.toMatch(/Alice private|Bob private/);
+    expect(await sendSignatureCode(business, h.tenant, token, transport)).toEqual({
+      ok: true,
+      uncertain: false,
+    });
+    const code = texts.at(-1)?.match(/\b([0-9]{6})\b/)?.[1];
+    if (!code) throw Error("no code");
+    expect(await confirmSignature(business, h.tenant, token, code)).toMatchObject({ ok: true });
+    // The signed copy holds the same content as the screen, and still no protected value.
+    const evidence = await signatureEvidence(...base, h.quote);
+    expect(await signatureDocument(evidence?.document, "it")).toEqual(shown);
+    const copy = await downloadSignedCopy(...base, h.quote);
+    if (!copy) throw Error("no signed copy");
+    const text = readPrintedText(copy.body, await loadPrintFonts())
+      .runs.map((run) => run.text)
+      .join(" ");
+    expect(text).toContain("Line body");
+    expect(text).not.toMatch(/Alice private|Bob private/);
+    // The flow sheet of the line is unchanged by the signature.
+    expect((await call({ ...row, sheet: saved.saved.id })).saved?.values).toMatchObject({
+      note: "Bob private",
+      subject_note: "Alice private",
+    });
+  } finally {
+    vi.unstubAllEnvs();
     await h.cleanup();
   }
 }, 60000);

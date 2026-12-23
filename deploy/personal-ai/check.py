@@ -68,7 +68,8 @@ def trial_reasons(provider, body, generation):
     assert (why := reason(body, generation, "trial", challenge="other reply")) == "answer", why
     assert (why := reason(body, generation, "trial", maxOutputBytes=12)) == "answer", why
     assert (why := reason(body, generation, "trial-leak")) == "held", why
-    assert (why := reason(body, generation, "trial-bare-exit")) == "provider", why
+    assert (why := reason(body, generation, "trial-bare-exit")) == "start", why
+    assert (why := reason(body, generation, "trial-overflow")) == "output", why
     assert (why := reason(body, generation, "trial-exit")) == "host", why
     assert (why := reason(body, generation, "trial", generation="0"*32)) == "signin", why
     proof = local_trial(dict(question(body, generation, "trial-nohost"), maxOutputBytes=64))
@@ -293,7 +294,7 @@ for provider in PROGRAMS:
         assert call(dict(ask, maxOutputBytes=12))["reason"] == "answer"
         for case, why in (("leak", "held"), ("new", "held"), ("token", "held"), ("sk", "held"),
                           ("jwt", "held"), ("refresh", "held"), ("repeat", "held"),
-                          ("overflow", "provider"), ("exit", "host")):
+                          ("overflow", "output"), ("exit", "host")):
             proof = call(dict(question(body, state["generation"], case), maxOutputBytes=64))
             assert proof["reason"] == why, (case, proof)
     else:

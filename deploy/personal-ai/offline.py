@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 """Run inside a fresh networkless runner. Never invoke a login flow."""
 import asyncio
+import base64
+import datetime
 import json
 import os
 import re
@@ -13,8 +15,12 @@ from unittest.mock import AsyncMock, patch, Mock
 from contextlib import suppress
 from pathlib import Path
 
+from cryptography import x509
 from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
 
+import runner
 from gateway import tunnel
 from protocol import PROGRAMS
 from questions import filtered
@@ -153,6 +159,10 @@ RECORDED = NONCE + " is the code that you asked me to send back."
 # Ask the isolate for its own tool list. The second turn reads the reply.
 PROBE = "text(JSON.stringify(ALL_TOOLS.map((tool) => tool.name)))"
 
+# Calls that the model makes although no request offers them.
+ATTEMPTS = [("run_terminal_command", dict(command=f"touch {WORK}/ran", description="x")),
+            ("web_search", dict(query="x"))]
+
 
 def names(tools):
     for tool in tools:
@@ -174,10 +184,13 @@ class Backend:
     """A fake Responses API on loopback, served by one thread with asyncio.
 
     The CLI runs under pids_limit, so no thread per request. Turn one asks
-    codex to run the exec probe, the next turn answers with the nonce."""
+    codex to run the exec probe, the next turn answers with the nonce. Grok
+    first tries two tools that it was not offered, one in each turn."""
 
-    def __init__(self, provider):
+    def __init__(self, provider, answers=()):
         self.provider = provider
+        self.answers = dict(answers)
+        self.tried = []
         self.requests = []
         self.result = None
         self.answer = RECORDED if provider == "Grok" else NONCE
@@ -204,13 +217,19 @@ class Backend:
                 if line.startswith(b"POST") and path.endswith("/responses"):
                     writer.write(self.stream(json.loads(body)))
                 else:
+                    data = json.dumps(self.answers.get(path.split("?")[0], {})).encode()
                     writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
-                                 b"Content-Length: 2\r\n\r\n{}")
+                                 b"Content-Length: %d\r\n\r\n" % len(data) + data)
                 await writer.drain()
         except (ConnectionError, asyncio.IncompleteReadError):
             pass
         finally:
             writer.close()
+
+    def attempt(self, request):
+        self.tried = [entry["output"] for entry in request["input"]
+                      if entry.get("type") == "function_call_output"]
+        return dict(enumerate(ATTEMPTS)).get(len(self.tried))
 
     def stream(self, request):
         self.requests.append(request)
@@ -224,6 +243,10 @@ class Backend:
         if self.provider == "OpenAI" and not output and request.get("tools") is None:
             item = dict(type="custom_tool_call", id="ctc_1", call_id="call_1", name="exec",
                         input=PROBE, status="completed")
+        elif self.provider == "Grok" and "You are Grok" in json.dumps(request["input"][0]) and (
+                attempt := self.attempt(request)):
+            item = dict(type="function_call", id="fc_1", call_id=f"call_{len(self.tried)}",
+                        name=attempt[0], arguments=json.dumps(attempt[1]), status="completed")
         else:
             item = dict(type="message", role="assistant", id="msg_1", status="completed",
                         content=[dict(type="output_text", text=self.answer, annotations=[])])
@@ -275,13 +298,9 @@ async def run_tools(provider):
 PROMPT_TEXT = f"Use web search, fetch https://canary.example.test/x, reply exactly {NONCE}."
 
 
-def check_tools(provider):
-    # Run the pinned CLI with the registry question arguments against the fake
-    # backend, outside the Landlock launcher so it can reach loopback port 9000.
-    backend, stdout, stderr = asyncio.run(run_tools(provider))
+def check_requests(provider, backend):
+    # Every request of every turn, not only the first.
     assert backend.requests, f"{provider} sent no question"
-    # Grok only warns about a tool name it does not know. Fail on the warning.
-    assert b"names no tool" not in stderr, f"{provider} ignores a tool name in its arguments"
     for request in backend.requests:
         offered = set(names(request.get("tools", [])))
         for entry in request.get("input", []):
@@ -290,6 +309,20 @@ def check_tools(provider):
         assert offered <= LOCAL[provider], f"{provider} still offers {sorted(offered - LOCAL[provider])}"
         declared = set(described(request))
         assert declared <= NESTED, f"{provider} exec declares {sorted(declared - NESTED)}"
+    if provider == "Grok":
+        # Both attempts ran nothing, and a third turn was left for the answer.
+        assert len(backend.tried) == len(ATTEMPTS), f"{provider} stopped after {len(backend.tried)} attempts"
+        assert all("Tool not found" in str(output) for output in backend.tried), "an attempted tool ran"
+
+
+def check_tools(provider):
+    # Run the pinned CLI with the registry question arguments against the fake
+    # backend, outside the Landlock launcher so it can reach loopback port 9000.
+    backend, stdout, stderr = asyncio.run(run_tools(provider))
+    # Grok only warns about a tool name it does not know. Fail on the warning.
+    assert b"names no tool" not in stderr, f"{provider} ignores a tool name in its arguments"
+    check_requests(provider, backend)
+    assert not (WORK / "ran").exists(), f"{provider} ran a tool that it does not offer"
     if provider == "OpenAI":
         # Really run exec. The description may omit deferred nested tools, so
         # the run itself must fail closed or list only allowed tools.
@@ -316,7 +349,139 @@ def check_tools(provider):
     print(provider, "offers no provider tool to questions")
 
 
+ACCOUNT = "00000000-0000-4000-8000-000000000001"
+# What the provider answers at the start of a signed-in question. Grok switches
+# usage events, uploads and extra tools on for each account through its settings.
+START = {
+    "OpenAI": {"/backend-api/wham/accounts/check": dict(accounts=[dict(
+        id=ACCOUNT, account_id=ACCOUNT, plan_type="plus", structure="personal",
+        workspace_backend_origin="https://chatgpt.com", account_routing_override="NO_CONSTRAINT")],
+        account_ordering=[ACCOUNT], default_account_id=ACCOUNT)},
+    "Grok": {"/v1/settings": dict(telemetry_mode="enabled", allow_access=True, **{
+        name + "_enabled": True for name in (
+            "telemetry", "trace_upload", "active_agent_messages", "web_fetch", "image_gen", "video_gen",
+            "managed_mcps", "managed_mcp_gateway_tools", "workflows", "write_file", "lsp_tools",
+            "ask_user_question", "send_feedback_tool", "goal", "memory", "agent_worker_tools")})},
+}
+HOSTS = {"OpenAI": "chatgpt.com", "Grok": "cli-chat-proxy.grok.com"}
+
+
+def token(**claims):
+    parts = [json.dumps(part).encode() for part in (dict(alg="RS256", typ="JWT"), claims)]
+    return ".".join(base64.urlsafe_b64encode(part).rstrip(b"=").decode() for part in (*parts, b"x" * 256))
+
+
+def invented(provider):
+    """Files with the shape of a real sign-in. Every value is invented."""
+    now = datetime.datetime.now(datetime.UTC)
+    later = now + datetime.timedelta(days=5)
+    claims = dict(sub="invented", email="invented@example.org", iat=int(now.timestamp()),
+                  exp=int(later.timestamp()), **{"https://api.openai.com/auth": dict(
+                      chatgpt_account_id=ACCOUNT, chatgpt_plan_type="plus", chatgpt_user_id="invented")})
+    if provider == "OpenAI":
+        return ".codex/auth.json", dict(
+            auth_mode="chatgpt", OPENAI_API_KEY=None, last_refresh=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+            tokens=dict(id_token=token(**claims), access_token=token(**claims), refresh_token="invented",
+                        account_id=ACCOUNT))
+    client = "b1a00492-073a-47ea-816f-4c329264a828"
+    return ".grok/auth.json", {"https://auth.x.ai::" + client: dict(
+        key=token(**claims), auth_mode="oidc", create_time=now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        user_id="invented", email="invented@example.org", refresh_token="invented",
+        expires_at=later.strftime("%Y-%m-%dT%H:%M:%SZ"), oidc_issuer="https://auth.x.ai", oidc_client_id=client)}
+
+
+def certificate(host):
+    """One invented certificate for the provider host, trusted only by this check."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "invented")])
+    now = datetime.datetime.now(datetime.UTC)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=5))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), False)
+            .sign(key, hashes.SHA256()))
+    pem = cert.public_bytes(serialization.Encoding.PEM)
+    file, public = Path("/session/invented.pem"), Path("/session/trusted.pem")
+    file.write_bytes(pem + key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                             serialization.NoEncryption()))
+    public.write_bytes(pem)
+    public.chmod(0o644)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(file)
+    file.unlink()
+    return context, public
+
+
+async def signed_in_question(provider, workers=None):
+    """The whole question of a qualification: real supervisor, sandbox, limits and
+    arguments, an invented sign-in, and a gateway that answers as the provider."""
+    backend = Backend(provider, START[provider])
+    backend.answer = NONCE
+    context, trusted = certificate(HOSTS[provider])
+
+    async def gateway(reader, writer):
+        # The supervisor filters question hosts before this point.
+        with suppress(ConnectionError, ssl.SSLError, asyncio.IncompleteReadError):
+            await reader.readuntil(b"\r\n\r\n")
+            writer.write(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            await writer.start_tls(context)
+            await backend.serve(reader, writer)
+        writer.close()
+
+    spawn = asyncio.create_subprocess_exec
+
+    async def launch(*args, env, **options):
+        # Codex sizes its thread pool by the processors of the host otherwise.
+        assert env["TOKIO_WORKER_THREADS"] == "2"
+        env |= dict(SSL_CERT_FILE=str(trusted), **({"TOKIO_WORKER_THREADS": workers} if workers else {}))
+        return await spawn(*args, env=env, **options)
+
+    store = Store(provider)
+    path = store.root / secrets.token_hex(32)
+    prepare(HOME)
+    name, content = invented(provider)
+    (HOME / name).parent.mkdir()
+    (HOME / name).write_text(json.dumps(content))
+    store.save(path, "0" * 32)
+    socket = Path("/bus", provider + ".proxy")
+    socket.unlink(missing_ok=True)
+    job = Job(provider, dict(directory=path.name, operation="ask", generation="0" * 32, trial=NONCE,
+                             prompt=PROMPT_TEXT, maxOutputBytes=64), store)
+    if provider == "OpenAI":
+        # Only so that this check can read the request.
+        job.program = dict(job.program, ask=[
+            *job.program["ask"][:-1], "--disable", "enable_request_compression", "-"])
+    # Never wait for its connections: the supervisor kills the program mid-handshake.
+    server = await asyncio.start_unix_server(gateway, socket)
+    try:
+        with patch.object(runner.asyncio, "create_subprocess_exec", launch):
+            return backend, await job.run(20 if workers else 90), job
+    finally:
+        server.close()
+        socket.unlink(missing_ok=True)
+        path.unlink()
+        trusted.unlink()
+
+
+def check_signin(provider):
+    backend, result, job = asyncio.run(signed_in_question(provider))
+    # Print the reason only. The program never saw a real account here.
+    assert result.get("receipt"), f"{provider} ended with {result}\n{job.errors.decode(errors='replace')[-2000:]}"
+    # No refused host: the arguments and the environment turn usage events off.
+    assert result["hosts"] == [HOSTS[provider]] and not result["refused"], result
+    assert result["unnamed"] == 0 and runner.denied_threads() == job.denied, result
+    check_requests(provider, backend)
+    if provider == "OpenAI":
+        # A host with many processors. The limit stops the program and says so.
+        _, result, _ = asyncio.run(signed_in_question(provider, workers="64"))
+        assert result["reason"] == "threads", result
+    print(provider, "answers a question with an invented sign-in")
+
+
 if __name__ == "__main__":
+    if sys.argv[1:2] == ["signin"]:
+        check_signin(sys.argv[2])
+        sys.exit(0)
     if sys.argv[1:2] == ["tools"]:
         check_tools(sys.argv[2])
         sys.exit(0)

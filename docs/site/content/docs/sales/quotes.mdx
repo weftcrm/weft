@@ -55,9 +55,28 @@ Acceptance is permanent. You cannot edit the lines, cancel the quote, create a n
 
 Choose **Download signed sheet** to get the exact file that was uploaded. Its SHA-256 hash appears above the button. Earlier PDF prints remain available separately. Anyone who can read the quote and its lines can download the signed sheet, even while Sales is off. Sales must be on to accept a draft.
 
+## Signing on a tablet with an SMS code
+
+The customer can also sign on a tablet or a computer, with a code sent by SMS. Weft records this as an *electronic signature with a code sent by SMS*. It is not a qualified electronic signature. Paper stays available: you can still upload the signed sheet instead.
+
+The draft needs the same lines and totals as for paper. The company also needs the [SMS plugin](/docs/crm/sms) with a provider, its allowed countries and an approved verification-code template with the key `quote_signature`. Without them, the draft says that only paper acceptance is available, and why.
+
+1. Open the draft revision the customer will sign. Under **Electronic signature with a code sent by SMS**, choose who signs: the quote contact or an adult of their family. Weft never offers a person it knows to be a minor.
+2. Choose one of that person's numbers. Only the last four digits are shown. The customer screen cannot change the number.
+3. Choose the language of the screen, confirm that the signer is an adult and select **Show on this device and sign me out**. Your confirmation is stored in the evidence with your name.
+4. Weft signs you out on this device and opens the customer screen. It shows the document from the same content as the signed copy: every line with its quantity, unit price, discount, VAT rate and total, the totals, the legal notes, the terms and the exact text the customer agrees to. There is no menu and no link. The customer cannot reach the rest of Weft or another customer's data.
+5. The customer asks for the code, types it and selects **I sign**. The code expires and works once. The SMS settings limit attempts and resends. **Cancel and return the device** ends the screen.
+6. The screen asks the customer to return the device. Sign in again to go on.
+
+The code is bound to this revision, its document and text, the signer and the number. A change to a line, a new revision, the terms of sale, the company's name or time zone, the name of the quote contact or the signer, or the chosen number ends the screen and the code before another code is sent. The draft then says why the last screen closed: cancelled, changed, expired, replaced by a new screen or closed by an erasure. If the company's print fonts cannot draw a character of the document, for example in a name, Weft refuses to open the screen and says why. Weft checks your role, your site, the assignment, the quote, the person's privacy requests, merges and erasure when you open the screen, when a code is sent and at confirmation.
+
+Signing writes the acceptance, its evidence and the order in one step, and ends the signing session in the same step. Two confirmations at the same time, a retry or a paper acceptance at the same time give one order, and every confirmation of the same valid code answers that the quote is signed. The evidence records the signer, who confirmed they are an adult, when, the revision, the document digest, the agreed text, the masked number, the delivery reference and the salesperson. Nobody can edit or delete it, the owner included. If the signer asks for erasure, the signature is held for a privacy review as a contractual document.
+
+On a signed quote, **Electronic signature** shows the evidence. **Download signed copy** gives a PDF of the document exactly as it was signed, in the language the customer signed in, with the evidence after the terms. History records **Signature screen opened for the customer** and **Quote accepted with an electronic signature, code sent by SMS**.
+
 ## Orders
 
-Open an accepted quote and choose **Create order**. The first revision keeps the signed quote’s lines, discounts and totals. Its [number](/docs/sales/numbering) comes from the order series. Only one order can come from each accepted revision. Once it exists, select its number on the quote to open the latest revision.
+Open a quote accepted on paper and choose **Create order**. A quote signed electronically already has its order. The first revision keeps the signed quote’s lines, discounts and totals. Its [number](/docs/sales/numbering) comes from the order series. Only one order can come from each accepted revision. Once it exists, select its number on the quote to open the latest revision.
 
 Creating the order moves the linked deal to a stage of type **Won** and the contact to a status of type **Customer**. A quote without a deal still makes its contact a customer. You need permission to read and update the quote lines and to make the related changes. If a change fails, the whole transaction rolls back.
 

@@ -128,7 +128,8 @@ const SHIPPED = [
   "0119_consent_history_closed",
   "0120_record_ai_destinations",
   "0121_flow_structure",
-  "0122_web_reminders",
+  "0122_quote_signature",
+  "0123_web_reminders",
 ];
 
 const databases: TestDatabase[] = [];

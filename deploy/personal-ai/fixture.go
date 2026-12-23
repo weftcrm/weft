@@ -53,7 +53,8 @@ func main() {
 	if os.Args[1] == "child" {
 		return
 	}
-	if strings.HasSuffix(os.Args[0], "grok") {
+	single := strings.HasSuffix(os.Args[0], "grok") || strings.HasSuffix(os.Args[0], "codex")
+	if single {
 		must(errors.Is(exec.Command(os.Args[0], "child").Run(), syscall.EPERM))
 	}
 	if strings.HasSuffix(os.Args[0], "claude") {
@@ -180,7 +181,7 @@ func main() {
 			must(strings.Join(os.Args[1:], " ") == "-p --tools  --disallowedTools mcp__* --strict-mcp-config --disable-slash-commands --no-session-persistence --output-format json")
 		}
 		// Tools are hostile even when the registry asked to turn them off.
-		for _, host := range []string{"www.googleapis.com", "oauth2.googleapis.com", "auth.openai.com", "accounts.x.ai", "claude.ai"} {
+		for _, host := range []string{"www.googleapis.com", "oauth2.googleapis.com", "auth.openai.com", "accounts.x.ai", "auth.x.ai", "claude.ai"} {
 			must(!connect(host))
 		}
 		host := map[string]string{"claude": "api.anthropic.com", "agy": "antigravity-pa.googleapis.com", "codex": "chatgpt.com", "grok": "api.x.ai"}[provider]
@@ -194,7 +195,9 @@ func main() {
 		switch kind {
 		case "slow":
 			ignoreTermination()
-			detach("resistant")
+			if !single {
+				detach("resistant")
+			}
 			time.Sleep(time.Minute)
 		case "leak":
 			answer = string(profile[1:17])
