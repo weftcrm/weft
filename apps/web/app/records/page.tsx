@@ -120,6 +120,38 @@ function PurposeDecision({
   );
 }
 
+// A withdrawal of a state of several people whose withdrawer nobody knows:
+// the owner sees the names and chooses one. Nothing is chosen in advance.
+function WithdrawerChoice({
+  action,
+  people,
+  t,
+}: {
+  action: (form: FormData) => Promise<void>;
+  people: readonly { id: string; name: string }[];
+  t: Translate;
+}) {
+  return (
+    <form action={action} className="form">
+      <input type="hidden" name="decision" value="erase" />
+      <fieldset>
+        <legend>{t("rights.purposeWithdrawerChoose")}</legend>
+        {people.map((person) => (
+          <label key={person.id}>
+            <input type="radio" name="erasure" required value={person.id} />
+            {person.name}
+          </label>
+        ))}
+      </fieldset>
+      <label>
+        <input type="checkbox" name="confirm" required value="yes" />
+        {t("rights.purposeEraseConfirm")}
+      </label>
+      <Submit>{t("rights.purposeErase")}</Submit>
+    </form>
+  );
+}
+
 function Command({
   operation,
   target,
@@ -377,6 +409,16 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
               {erasure.files_reminder ? <p>{t("rights.purposeFiles")}</p> : null}
               {erasure.other_plugins.length > 0 ? (
                 <p>{t("rights.purposeOthers", { plugins: erasure.other_plugins.join(", ") })}</p>
+              ) : null}
+              {erasure.withdrawal !== null &&
+              erasures.find((other) => other.withdrawal === erasure.withdrawal) === erasure ? (
+                <WithdrawerChoice
+                  action={decidePurposeErasureAction}
+                  people={erasures
+                    .filter((other) => other.withdrawal === erasure.withdrawal)
+                    .map((other) => ({ id: other.id, name: other.subject_name }))}
+                  t={t}
+                />
               ) : null}
               {erasure.status === "review" && erasure.reason && !erasure.note ? (
                 <PurposeDecision
