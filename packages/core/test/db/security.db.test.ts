@@ -380,6 +380,7 @@ describe("row-level security", () => {
       "wa_lines",
       "wa_numbers",
       "wa_oppositions",
+      "web_reminder_numbers",
       "web_reminder_sites",
     ]);
     for (const row of tables.rows)

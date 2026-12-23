@@ -6546,6 +6546,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.conversation_queues": "Company sites and staff delegation only",
     "weft.wa_lines": "Company provider account and line configuration only",
     "weft.web_reminder_sites": "Company site, line, window and wording settings only",
+    "weft.web_reminder_numbers":
+      "Earlier phone numbers of a contact kept so STOP still holds: exported with the channels, erased with the contact",
     "weft.wa_keys": "Sealed company credentials only",
     "weft.wa_numbers": "Tenant-scoped suppression digests only, resolved for linked messages",
     "weft.wa_oppositions":

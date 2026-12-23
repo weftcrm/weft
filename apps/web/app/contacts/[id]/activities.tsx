@@ -243,7 +243,6 @@ const REMINDER_REASONS = [
   "too_late",
   "no_line",
   "choose_line",
-  "operator",
   "number_missing",
   "number_invalid",
   "number_several",
@@ -260,6 +259,7 @@ const REMINDER_REASONS = [
   "completed",
   "cancelled",
   "restored",
+  "error",
 ] as const;
 
 /** Plain words for a reminder state and its reason. */

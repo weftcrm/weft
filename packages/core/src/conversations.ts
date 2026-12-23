@@ -33,7 +33,7 @@ import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 import { dispatchReply } from "./conversation-mail.ts";
 import { performAction } from "./core-actions.ts";
-import { planWebReminders, sendWebReminder, sendWebReply } from "./web-lines.ts";
+import { failWebReminder, planWebReminders, sendWebReminder, sendWebReply } from "./web-lines.ts";
 import { sendWhatsApp, type TemplateInput, type WhatsAppTransport } from "./whatsapp.ts";
 
 export {
@@ -869,7 +869,12 @@ export async function runConversationSequences(
   for (const { id, line } of [...web].sort((a, b) => a.line.localeCompare(b.line))) {
     const wait = (last.get(line) ?? Number.NEGATIVE_INFINITY) + pauseMs - Date.now();
     if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-    if ((await sendWebReminder(pool, company, id, whatsappTransport)) === "sent") reminders++;
+    // One reminder that fails, for any reason, never stops the others.
+    try {
+      if ((await sendWebReminder(pool, company, id, whatsappTransport)) === "sent") reminders++;
+    } catch {
+      await failWebReminder(pool, company, id).catch(() => undefined);
+    }
     last.set(line, Date.now());
   }
   return web.length ? { ...summary, reminders } : summary;

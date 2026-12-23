@@ -341,6 +341,13 @@ export async function planWebReminders(pool: VaultScope["business"], company: st
   return batches;
 }
 
+/** Stops one queued reminder whose send failed before the claim, with reason error. */
+export async function failWebReminder(pool: VaultScope["business"], company: string, id: string) {
+  await withCompany(pool, company, (client) =>
+    client.query("select weft.web_reminder_send('error',$1,'{}'::jsonb)", [id]),
+  );
+}
+
 /**
  * Sends one queued reminder from the worker (weft_jobs). The claim commits
  * before the gateway call. An uncertain result is never sent again.
@@ -363,6 +370,7 @@ export async function sendWebReminder(
   if (!preview) return null;
   // A claim that the database refused already planned the next attempt.
   let asked = false;
+  let answered = false;
   let claimed = false;
   try {
     const raw = open(
@@ -381,6 +389,7 @@ export async function sendWebReminder(
     const result = await client.send(id, preview.chat, preview.body, async () => {
       asked = true;
       claimed = (await call("claim", { version: preview.version }))?.claimed === true;
+      answered = true;
       return claimed;
     });
     if (result.status === "blocked") throw Error();
@@ -389,6 +398,8 @@ export async function sendWebReminder(
   } catch {
     if (claimed) return "uncertain";
     if (!asked) await call("reject");
+    // A claim that failed unexpectedly stops this reminder alone, with a reason.
+    else if (!answered) await call("error");
     return "failed";
   }
 }

@@ -451,7 +451,7 @@ describe("WhatsApp Web appointment reminders (S88b)", { timeout: 90000 }, () => 
     await saveWebReminderSite(scope(), site());
   });
 
-  it("sends nothing to a missing, invalid, several, shared or reviewed number and says why", async () => {
+  it("sends nothing to a missing, invalid, several or shared number and says why", async () => {
     sent = [];
     const dino = await contact("Dino Missing", undefined);
     const missing = await meeting(dino, "2054-05-22T10:00");
@@ -467,20 +467,29 @@ describe("WhatsApp Web appointment reminders (S88b)", { timeout: 90000 }, () => 
     const gina = await contact("Gina Shared", "+1 202 555 0140");
     await contact("Gino Shared", "+1 202 555 0140");
     const shared = await meeting(gina, "2054-05-22T10:00");
-    // An arrival from the number on the line that nobody linked yet.
-    const ivo = await contact("Ivo Review", "+1 202 555 0150");
+    // An arrival from the number on the line that nobody linked yet takes the
+    // reminder and becomes the person's: one open conversation for the number.
+    const ivo = await contact("Ivo Arrival", "+1 202 555 0150");
     expect(await inbound("sales", "12025550150", "Ciao")).toBe(204);
     await sql(
       "update weft.conversation_threads set contact_id=null where peer_phone='12025550150'",
     );
-    const review = await meeting(ivo, "2054-05-22T10:00");
+    const arrival = await meeting(ivo, "2054-05-22T10:00");
     await run("2054-05-21T08:00:00Z");
     expect(await status(missing)).toMatchObject({ state: "not_sent", reason: "number_missing" });
     expect(await status(invalid)).toMatchObject({ state: "not_sent", reason: "number_invalid" });
     expect(await status(several)).toMatchObject({ state: "not_sent", reason: "number_several" });
     expect(await status(shared)).toMatchObject({ state: "not_sent", reason: "number_shared" });
-    expect(await status(review)).toMatchObject({ state: "not_sent", reason: "number_review" });
-    expect(sent).toEqual([]);
+    expect(await status(arrival)).toMatchObject({ state: "sent" });
+    expect(sent.map((s) => s.chatId)).toEqual(["12025550150@c.us"]);
+    expect(
+      (
+        await admin.query(
+          "select contact_id,web_contact from weft.conversation_threads where peer_phone='12025550150' and state='open'",
+        )
+      ).rows,
+    ).toEqual([{ contact_id: null, web_contact: ivo }]);
+    await forget();
   });
 
   it("lets a manual objection, a refusal and a withdrawal win, checking exactly one purpose", async () => {
@@ -1178,8 +1187,8 @@ describe("WhatsApp Web reminders: review cases", { timeout: 90000 }, () => {
     const ivy = await contact("Ivy Sales", "+1 202 555 0260");
     await assign(ivy, piero.id);
     const first = await meeting(ivy, "2055-01-22T10:00");
-    // Wrote while the owner was in charge, then handed to Piero: the old
-    // conversation stays with the owner's queue rights, the reminder goes shared.
+    // Wrote while the owner was in charge, then handed to Piero: the reminder
+    // goes into that same linked conversation, written by the line itself.
     const lin = await contact("Lin Handed", "+1 202 555 0264");
     expect(await inbound("sales", "12025550264", "Ciao")).toBe(204);
     await assign(lin, piero.id);
@@ -1201,13 +1210,14 @@ describe("WhatsApp Web reminders: review cases", { timeout: 90000 }, () => {
     expect(to("12025550260")).toHaveLength(1);
     expect(to("12025550261")).toHaveLength(1);
     expect(to("12025550264")).toHaveLength(1);
-    expect(
-      (
-        await admin.query("select contact_id from weft.conversation_threads where id=$1", [
-          (await enrollment(handed)).message_thread,
-        ])
-      ).rows[0].contact_id,
-    ).toBeNull();
+    const handedThread = (
+      await admin.query(
+        "select t.contact_id,m.author_id from weft.conversation_threads t join weft.conversation_messages m on m.thread_id=t.id where m.id=$1",
+        [(await enrollment(handed)).web_message],
+      )
+    ).rows[0];
+    expect(handedThread).toEqual({ contact_id: lin, author_id: null });
+    expect((await threads("12025550264")).filter((t) => t.state === "open")).toHaveLength(1);
     const e = await enrollment(first);
     const thread = (
       await admin.query("select * from weft.conversation_threads where id=$1", [e.message_thread])
@@ -1260,26 +1270,33 @@ describe("WhatsApp Web reminders: review cases", { timeout: 90000 }, () => {
     const visit = await meeting(gus, "2055-01-24T10:00");
     const enrolled = (await enrollment(visit)).id;
     const channel = await salesChannel();
-    const thread = async (claimed: string | null) =>
+    const thread = async (claimed: string | null, person: string | null = gus) =>
       (
         await sql(
-          "insert into weft.conversation_threads(company_id,channel_id,received_by,claimed_by,wa_peer,peer_phone,peer_name,awaiting_reply) values($1,$2,$3,$4,'p:12025550270','12025550270','12025550270',false) returning id",
-          [COMPANY, channel, owner.id, claimed],
+          "insert into weft.conversation_threads(company_id,channel_id,received_by,claimed_by,wa_peer,peer_phone,peer_name,awaiting_reply,web_contact) values($1,$2,$3,$4,'p:12025550270','12025550270','12025550270',false,$5) returning id",
+          [COMPANY, channel, owner.id, claimed, person],
         )
       ).rows[0].id as string;
-    const write = (into: string, author: string, reminder: string | null) =>
+    const write = (into: string, author: string | null, reminder: string | null) =>
       sql(
         "insert into weft.conversation_messages(company_id,channel_id,thread_id,direction,author_id,client_key,delivery_status,body,origin,label,web_enrollment) values($1,$2,$3,'outbound',$4,$5,'sent','x','whatsapp','uncertain',$6)",
         [COMPANY, channel, into, author, `test:${randomUUID()}`, reminder],
       );
     const shared = await thread(null);
     const held = await thread(giulia.id);
+    // Nobody's and another person's conversation: the line writes into neither.
+    const unowned = await thread(null, null);
+    const other = await thread(null, await contact("Ola Other", undefined));
     await expect(write(shared, owner.id, null)).rejects.toThrow();
     await expect(write(shared, reader.id, enrolled)).rejects.toThrow();
     await expect(write(held, owner.id, enrolled)).rejects.toThrow();
+    await expect(write(unowned, null, enrolled)).rejects.toThrow();
+    await expect(write(other, null, enrolled)).rejects.toThrow();
+    await expect(write(shared, null, null)).rejects.toThrow();
     await write(shared, owner.id, enrolled);
+    await write(held, null, enrolled);
     await sql("update weft.conversation_threads set state='archived' where id=any($1)", [
-      [shared, held],
+      [shared, held, unowned, other],
     ]);
   });
 
@@ -1516,6 +1533,10 @@ describe("WhatsApp Web reminders: review cases", { timeout: 90000 }, () => {
         "conversation_sequences_prepare(timestamp with time zone,uuid)",
         "weft.web_reminder_step(enr.id, run_at)",
       ],
+      [
+        "conversation_sequences_prepare(timestamp with time zone,uuid)",
+        "weft.web_reminder_stop(enr.id, 'error')",
+      ],
       ["conversation_sequences_prepare(timestamp with time zone,uuid)", "'web', web_deliveries"],
       [
         "conversation_recalculate_anchor(uuid,uuid,timestamp with time zone,text)",
@@ -1525,10 +1546,17 @@ describe("WhatsApp Web reminders: review cases", { timeout: 90000 }, () => {
         "conversation_sequence_enrollment_change(uuid,uuid,text,uuid,timestamp with time zone)",
         "'cannot_resume'",
       ],
+      ["wa_prepare()", "new.web_enrollment is not null and weft.web_reminder_owner(t)="],
       [
-        "wa_prepare()",
-        "new.web_enrollment is not null and coalesce(weft.queue_holder(t,q),new.author_id)",
+        "conversation_thread_visible(uuid,weft.conversation_threads)",
+        "thread_row.web_contact is not null",
       ],
+      [
+        "conversation_thread_visible(uuid,weft.conversation_threads)",
+        "m.web_enrollment is not null",
+      ],
+      ["web_covers(uuid[])", "weft.web_reminder_owner(t)=any(subjects)"],
+      ["erase_subject(uuid)", "set web_contact=null,web_conflict=true"],
       ["web_send(text,uuid,jsonb)", "and web_enrollment is null for update"],
       ["person_request(uuid,text)", "'reminder',e.web_reason"],
       ["erase_subject(uuid)", "web_appointment=null,web_enrollment=null,"],
@@ -1587,5 +1615,562 @@ describe("WhatsApp Web reminders: review cases", { timeout: 90000 }, () => {
     await run("2055-03-31T09:00:00Z");
     expect(to("12025550340")).toEqual([]);
     expect(to("12025550341")).toHaveLength(1);
+  });
+});
+
+describe("WhatsApp Web reminders: second review", { timeout: 120000 }, () => {
+  const to = (digits: string) => sent.filter((s) => s.chatId === `${digits}@c.us`);
+  const queue = (at: string) =>
+    inCompany((c) => c.query("select weft.conversation_sequences_run_internal($1)", [at]));
+  const open = async (digits: string) =>
+    (
+      await admin.query(
+        "select * from weft.conversation_threads where company_id=$1 and peer_phone=$2 and state='open'",
+        [COMPANY, digits],
+      )
+    ).rows;
+  const message = async (id: string) =>
+    (await admin.query("select * from weft.conversation_messages where id=$1", [id])).rows[0];
+  const assign = (who: string, person: string) =>
+    sql("update weft.contacts set assignee=$2 where id=$1", [who, person]);
+  const operators = (ids: string[]) =>
+    sql(
+      "update weft.conversation_queues q set operators=$2::uuid[] from weft.wa_lines l where l.company_id=$1 and l.account='web:sales' and q.company_id=l.company_id and q.channel_id=l.channel_id",
+      [COMPANY, ids],
+    );
+  // A new number written the way the contact form writes it: the old row goes.
+  const renumber = async (who: string, phone: string) => {
+    await sql("delete from weft.contact_channels where contact_id=$1 and kind='phone'", [who]);
+    await sql(
+      "insert into weft.contact_channels(company_id,contact_id,kind,value) values($1,$2,'phone',$3)",
+      [COMPANY, who, phone],
+    );
+  };
+  const restore = async () => {
+    const journal = (
+      await admin.query(
+        "select id,ordinal::integer,operation,subject_id as subject from weft.person_rights where company_id=$1 order by ordinal",
+        [COMPANY],
+      )
+    ).rows;
+    await replayRights(
+      database.pool(MIGRATOR_ROLE),
+      COMPANY,
+      {
+        replicate: async () => undefined,
+        verifiedSnapshot: async () => ({ entries: journal, head: journal.length }),
+      },
+      [...coreStores],
+      new Map(),
+    );
+  };
+  const reminder = async (visit: string) => {
+    const e = await enrollment(visit);
+    const m = await message(e.web_message);
+    const t = (
+      await admin.query("select * from weft.conversation_threads where id=$1", [m.thread_id])
+    ).rows[0];
+    return { e, m, t };
+  };
+
+  beforeAll(async () => {
+    await line("sales", milano, 60);
+    await saveWebReminderSite(scope(), site());
+    await plan();
+  });
+  beforeEach(async () => {
+    sent = [];
+    await admin.query(
+      "update weft.conversation_messages set web_attempt=web_attempt-interval '2 days' where web_attempt is not null",
+    );
+  });
+
+  it("exports and erases a reminder of the shared queue and sends a mixed conversation to review", async () => {
+    const zed = await contact("Zed Shared", "+1 202 555 0700");
+    const amos = await contact("Amos Mixed", "+1 202 555 0701");
+    await assign(zed, piero.id);
+    await assign(amos, piero.id);
+    const first = await meeting(zed, "2056-01-10T10:00");
+    const second = await meeting(amos, "2056-01-10T10:00");
+    await run("2056-01-09T09:00:00Z");
+    expect(to("12025550700")).toHaveLength(1);
+    expect(to("12025550701")).toHaveLength(1);
+    const { m, t } = await reminder(first);
+    expect(t).toMatchObject({ contact_id: null, web_contact: zed, state: "open" });
+    await assign(zed, owner.id);
+    await assign(amos, owner.id);
+    const exported = (await personRights(business, COMPANY, owner, zed, "export")) as unknown as {
+      data: { messages: { body: string }[] };
+    };
+    expect(exported.data.messages.map((x) => x.body)).toContainEqual(
+      expect.stringContaining("10/01/2056 10:00"),
+    );
+    expect(await personRights(business, COMPANY, owner, zed, "erase")).toMatchObject({
+      review: false,
+    });
+    expect(await message(m.id)).toMatchObject({ body: "—", web_enrollment: null });
+    expect(
+      (await admin.query("select phone from weft.web_reminder_numbers where contact_id=$1", [zed]))
+        .rows,
+    ).toEqual([]);
+    expect(
+      (await admin.query("select * from weft.conversation_threads where id=$1", [t.id])).rows[0],
+    ).toMatchObject({ state: "closed", peer_phone: null, wa_peer: null, web_contact: null });
+    // The answer of another person in the same conversation stays and goes to review.
+    const mixed = await reminder(second);
+    expect(await inbound("sales", "12025550701", "Sono la sorella")).toBe(204);
+    const bea = await contact("Bea Other", undefined);
+    const theirs = (
+      await admin.query(
+        "select id from weft.conversation_messages where thread_id=$1 and direction='inbound'",
+        [mixed.t.id],
+      )
+    ).rows[0].id as string;
+    // The arrival was bound to the number's contact; a review gave it to Bea.
+    await sql("update weft.record_subjects set subject_id=$2 where record_id=$1", [theirs, bea]);
+    expect(await personRights(business, COMPANY, owner, amos, "erase")).toMatchObject({
+      review: false,
+    });
+    expect(await message(mixed.m.id)).toMatchObject({ body: "—" });
+    expect(await message(theirs)).toMatchObject({ body: "Sono la sorella" });
+    expect(
+      (await admin.query("select * from weft.conversation_threads where id=$1", [mixed.t.id]))
+        .rows[0],
+    ).toMatchObject({ state: "open", web_contact: null, web_conflict: true });
+  });
+
+  it("keeps a STOP after a change of number, a merge, its undo and a change of the person in charge", async () => {
+    // Wrote from the shared queue, then STOP, then a new number and a new person in charge.
+    const ana = await contact("Ana Stop", "+1 202 555 0710");
+    await assign(ana, piero.id);
+    expect(await inbound("sales", "12025550710", "Ciao")).toBe(204);
+    expect(await inbound("sales", "12025550710", "STOP")).toBe(204);
+    await renumber(ana, "+1 202 555 0711");
+    await assign(ana, owner.id);
+    // The earlier number is exported with the channels.
+    const exported = (await personRights(business, COMPANY, owner, ana, "export")) as unknown as {
+      data: { channels: { kind: string; value: string; earlier?: boolean }[] };
+    };
+    expect(exported.data.channels).toContainEqual({
+      kind: "phone",
+      value: "12025550710",
+      earlier: true,
+    });
+    // STOP, merged into a contact without a number, undone, then a new number.
+    const ben = await contact("Ben Stop", "+1 202 555 0712");
+    expect(await inbound("sales", "12025550712", "STOP")).toBe(204);
+    const cal = await contact("Cal Kept", undefined);
+    await mergeContacts(business, COMPANY, owner, cal, ben);
+    await unmergeContacts(business, COMPANY, owner, cal, ben);
+    await renumber(ben, "+1 202 555 0713");
+    // STOP, merged, and the survivor gets a new number while merged.
+    const dee = await contact("Dee Stop", "+1 202 555 0714");
+    expect(await inbound("sales", "12025550714", "STOP")).toBe(204);
+    const eli = await contact("Eli Kept", undefined);
+    await mergeContacts(business, COMPANY, owner, eli, dee);
+    await renumber(eli, "+1 202 555 0715");
+    await assign(eli, piero.id);
+    const visits = [
+      await meeting(ana, "2056-01-12T10:00"),
+      await meeting(ben, "2056-01-12T10:00"),
+      await meeting(eli, "2056-01-12T10:00"),
+    ];
+    await run("2056-01-11T09:00:00Z");
+    for (const visit of visits)
+      expect(await status(visit)).toMatchObject({ state: "not_sent", reason: "opposed" });
+    expect(sent).toEqual([]);
+  });
+
+  it("never lets a claimed conversation or one failing reminder stop the others", async () => {
+    // A conversation of the shared queue claimed by an operator who may see the contact.
+    const fay = await contact("Fay Claimed", "+1 202 555 0720");
+    await assign(fay, piero.id);
+    expect(await inbound("sales", "12025550720", "Ciao")).toBe(204);
+    await sql(
+      "update weft.conversation_threads set claimed_by=$1 where peer_phone='12025550720' and state='open'",
+      [giulia.id],
+    );
+    const gil = await contact("Gil Plain", "+1 202 555 0721");
+    // One fails while it is prepared, one at the claim, one after the gateway took it.
+    const hal = await contact("Hal Prepare", "+1 202 555 0722");
+    const ida = await contact("Ida Claim", "+1 202 555 0723");
+    const jon = await contact("Jon Finish", "+1 202 555 0724");
+    await admin.query(`create function public.s88b_fail() returns trigger language plpgsql as $$
+      begin
+        if exists(select from weft.conversation_threads t where t.id=new.thread_id and (
+          (tg_op='INSERT' and t.peer_phone='12025550722') or
+          (tg_op='UPDATE' and t.peer_phone='12025550723' and new.delivery_status='uncertain') or
+          (tg_op='UPDATE' and t.peer_phone='12025550724' and new.delivery_status='sent'))) then
+          raise exception 'unexpected';
+        end if;
+        return new;
+      end $$`);
+    await admin.query(
+      "create trigger s88b_fail before insert or update on weft.conversation_messages for each row when (new.web_enrollment is not null) execute function public.s88b_fail()",
+    );
+    const visits = [fay, gil, hal, ida, jon].map(() => "");
+    try {
+      for (const [n, who] of [fay, gil, hal, ida, jon].entries())
+        visits[n] = await meeting(who, "2056-01-14T10:00");
+      await run("2056-01-13T09:00:00Z");
+    } finally {
+      await admin.query("drop trigger s88b_fail on weft.conversation_messages");
+      await admin.query("drop function public.s88b_fail()");
+    }
+    expect(to("12025550720")).toHaveLength(1);
+    expect(to("12025550721")).toHaveLength(1);
+    expect(to("12025550722")).toEqual([]);
+    expect(to("12025550723")).toEqual([]);
+    expect(to("12025550724")).toHaveLength(1);
+    const claimed = await reminder(visits[0]!);
+    expect(claimed.m.author_id).toBe(giulia.id);
+    expect(claimed.t.claimed_by).toBe(giulia.id);
+    expect(await status(visits[2]!)).toMatchObject({ state: "not_sent", reason: "error" });
+    expect(await status(visits[3]!)).toMatchObject({ state: "not_sent", reason: "error" });
+    // Taken by the gateway but not recorded: uncertain, never sent twice.
+    expect(await status(visits[4]!)).toMatchObject({ state: "uncertain" });
+    await run("2056-01-13T09:10:00Z");
+    expect(to("12025550722")).toEqual([]);
+    expect(to("12025550723")).toEqual([]);
+    expect(to("12025550724")).toHaveLength(1);
+  });
+
+  it("keeps one conversation when the person in charge changes and back, and shows a reply to managers only", async () => {
+    // Linked to the owner, handed to Piero, then back.
+    const kim = await contact("Kim Handed", "+1 202 555 0730");
+    await assign(kim, owner.id);
+    expect(await inbound("sales", "12025550730", "Ciao")).toBe(204);
+    const [linked] = await open("12025550730");
+    expect(linked).toMatchObject({ contact_id: kim });
+    await assign(kim, piero.id);
+    const first = await meeting(kim, "2056-01-16T10:00");
+    await run("2056-01-15T09:00:00Z");
+    expect(to("12025550730")).toHaveLength(1);
+    const handed = await reminder(first);
+    expect(handed.m.author_id).toBeNull();
+    expect(handed.t).toMatchObject({ id: linked.id, contact_id: kim });
+    expect(await inbound("sales", "12025550730", "Grazie")).toBe(204);
+    expect(await open("12025550730")).toHaveLength(1);
+    expect(await readConversationThread(business, COMPANY, giulia, linked.id)).not.toBeNull();
+    expect(await readConversationThread(business, COMPANY, piero, linked.id)).toBeNull();
+    expect(await readConversationThread(business, COMPANY, reader, linked.id)).toBeNull();
+    await assign(kim, owner.id);
+    const second = await meeting(kim, "2056-01-17T10:00");
+    await run("2056-01-16T09:00:00Z");
+    expect(to("12025550730")).toHaveLength(2);
+    const back = await reminder(second);
+    expect(back.m.author_id).toBe(owner.id);
+    expect(back.t.id).toBe(linked.id);
+    // A linked conversation next to an older arrival nobody linked: the linked one takes it.
+    const max = await contact("Max Twice", "+1 202 555 0732");
+    await assign(max, piero.id);
+    expect(await inbound("sales", "12025550732", "Ciao")).toBe(204);
+    await assign(max, owner.id);
+    expect(await inbound("sales", "12025550732", "Ancora")).toBe(204);
+    const twice = await open("12025550732");
+    expect(twice.map((x) => x.contact_id).sort()).toEqual([max, null].sort());
+    const fifth = await meeting(max, "2056-01-17T10:00");
+    // The other way: opened in the shared queue, then an operator takes charge.
+    const lou = await contact("Lou Taken", "+1 202 555 0731");
+    await assign(lou, piero.id);
+    const third = await meeting(lou, "2056-01-17T10:00");
+    await run("2056-01-16T09:05:00Z");
+    const shared = await reminder(third);
+    expect(shared.t).toMatchObject({ contact_id: null, web_contact: lou });
+    await assign(lou, owner.id);
+    const fourth = await meeting(lou, "2056-01-18T10:00");
+    await run("2056-01-17T09:00:00Z");
+    expect(to("12025550731")).toHaveLength(2);
+    expect((await reminder(fourth)).t.id).toBe(shared.t.id);
+    expect(await open("12025550731")).toHaveLength(1);
+    const linkedTwice = await reminder(fifth);
+    expect(linkedTwice.t).toMatchObject({ contact_id: max });
+    expect(linkedTwice.m.author_id).toBe(owner.id);
+    expect(await open("12025550732")).toHaveLength(2);
+  });
+
+  it("never puts the reply of another contact into a reminder's conversation", async () => {
+    const xia = await contact("Xia Old", "+1 202 555 0733");
+    await assign(xia, piero.id);
+    const visit = await meeting(xia, "2056-01-28T10:00");
+    await run("2056-01-27T09:00:00Z");
+    const { t } = await reminder(visit);
+    expect(t).toMatchObject({ contact_id: null, web_contact: xia });
+    // The number now belongs to another contact, held by an operator.
+    await renumber(xia, "+1 202 555 0734");
+    const yan = await contact("Yan New", "+1 202 555 0733");
+    await assign(yan, owner.id);
+    expect(await inbound("sales", "12025550733", "Ciao")).toBe(204);
+    expect(
+      (
+        await admin.query(
+          "select id from weft.conversation_messages where thread_id=$1 and direction='inbound'",
+          [t.id],
+        )
+      ).rows,
+    ).toEqual([]);
+    expect((await open("12025550733")).map((x) => x.contact_id)).toContain(yan);
+  });
+
+  it("never sends after a restore a reminder that was already queued", async () => {
+    const mia = await contact("Mia Queued", "+1 202 555 0740");
+    const visit = await meeting(mia, "2056-01-20T10:00");
+    await queue("2056-01-19T09:00:00Z");
+    const queued = (await enrollment(visit)).web_message as string;
+    expect(await message(queued)).toMatchObject({ delivery_status: "queued" });
+    await restore();
+    expect(await status(visit)).toMatchObject({ state: "not_sent", reason: "restored" });
+    expect(await sendWebReminder(jobs, COMPANY, queued, transport)).toBeNull();
+    await run("2056-01-19T09:05:00Z");
+    expect(to("12025550740")).toEqual([]);
+  });
+
+  // A generated history: random assignments, claims, replies, STOP, new
+  // numbers, merges and their undo, restores and moved appointments, checked
+  // against a small model of who may get a reminder and on which number.
+  it("sends to the right number and never twice across a generated history", async () => {
+    const seed = Number(process.env.WEFT_REMINDER_SEED ?? 20561223);
+    let state = seed >>> 0;
+    const random = () => {
+      state = (state + 0x6d2b79f5) >>> 0;
+      let t = state;
+      t = Math.imul(t ^ (t >>> 15), t | 1);
+      t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+    const pick = <T>(items: T[]) => items[Math.floor(random() * items.length)]!;
+    let serial = 0;
+    const fresh = () => {
+      serial++;
+      return `1202559${String(serial).padStart(4, "0")}`;
+    };
+    const plus = (digits: string) =>
+      `+1 ${digits.slice(1, 4)} ${digits.slice(4, 7)} ${digits.slice(7)}`;
+    type Person = { id: string; numbers: Set<string>; history: Set<string>; root: string };
+    const people: Person[] = [];
+    for (const name of ["Gen Ada", "Gen Bo", "Gen Cy", "Gen Di", "Gen Ed"]) {
+      const digits = fresh();
+      people.push({
+        id: await contact(name, plus(digits)),
+        numbers: new Set([digits]),
+        history: new Set([digits]),
+        root: "",
+      });
+    }
+    for (const p of people) p.root = p.id;
+    const byId = (id: string) => people.find((p) => p.id === id)!;
+    const roots = () => people.filter((p) => p.root === p.id);
+    const merges: { survivor: Person; absorbed: Person }[] = [];
+    const busy = (p: Person) => merges.some((m) => m.survivor === p || m.absorbed === p);
+    const stopped = new Set<string>();
+    // Merged or undone: the model only checks that nothing wrong goes out.
+    const loose = new Set<string>();
+    const trace: string[] = [];
+    const operations: Record<string, () => Promise<void>> = {
+      assign: async () => {
+        const p = pick(roots());
+        const who = pick([owner.id, piero.id, luca.id]);
+        trace.push(
+          `assign ${p.id.slice(0, 4)} ${who === owner.id ? "owner" : who === piero.id ? "piero" : "luca"}`,
+        );
+        await assign(p.id, who);
+      },
+      claim: async () => {
+        const p = pick(roots());
+        trace.push(`claim ${p.id.slice(0, 4)}`);
+        await sql(
+          "update weft.conversation_threads set claimed_by=$1 where peer_phone=any($2) and contact_id is null and state='open'",
+          [giulia.id, [...p.numbers]],
+        );
+      },
+      reply: async () => {
+        const p = pick(roots().filter((x) => x.numbers.size));
+        const digits = pick([...p.numbers]);
+        trace.push(`reply ${digits}`);
+        expect(await inbound("sales", digits, "Ciao")).toBe(204);
+      },
+      stop: async () => {
+        const p = pick(roots().filter((x) => x.numbers.size));
+        const digits = pick([...p.numbers]);
+        trace.push(`stop ${digits}`);
+        expect(await inbound("sales", digits, "STOP")).toBe(204);
+        stopped.add(digits);
+      },
+      renumber: async () => {
+        const free = roots().filter((x) => !busy(x));
+        if (!free.length) return;
+        const p = pick(free);
+        const digits = fresh();
+        trace.push(`renumber ${p.id.slice(0, 4)} ${digits}`);
+        await renumber(p.id, plus(digits));
+        p.numbers = new Set([digits]);
+        p.history.add(digits);
+      },
+      merge: async () => {
+        const free = roots().filter((x) => !busy(x));
+        if (free.length < 2) return;
+        const survivor = pick(free);
+        const absorbed = pick(free.filter((x) => x !== survivor));
+        trace.push(`merge ${survivor.id.slice(0, 4)} ${absorbed.id.slice(0, 4)}`);
+        await mergeContacts(business, COMPANY, owner, survivor.id, absorbed.id);
+        merges.push({ survivor, absorbed });
+        absorbed.root = survivor.id;
+        // The numbers move to the survivor; each contact keeps its own history.
+        for (const n of absorbed.numbers) survivor.numbers.add(n);
+        loose.add(survivor.id).add(absorbed.id);
+      },
+      undo: async () => {
+        const last = merges.pop();
+        if (!last) return;
+        trace.push(`undo ${last.survivor.id.slice(0, 4)} ${last.absorbed.id.slice(0, 4)}`);
+        await unmergeContacts(business, COMPANY, owner, last.survivor.id, last.absorbed.id);
+        last.absorbed.root = last.absorbed.id;
+        for (const n of last.absorbed.numbers) last.survivor.numbers.delete(n);
+      },
+    };
+    const names = Object.keys(operations);
+    const day = (n: number) => new Date(Date.UTC(2057, 2, 1 + n)).toISOString().slice(0, 10);
+    const local = (date: string, hour: number) =>
+      `${date.slice(8, 10)}/${date.slice(5, 7)}/${date.slice(0, 4)} ${hour}:00`;
+    for (let round = 0; round < 10; round++) {
+      sent = [];
+      await admin.query(
+        "update weft.conversation_messages set web_attempt=web_attempt-interval '2 days' where web_attempt is not null",
+      );
+      for (let n = 0; n < 4; n++) {
+        const name = pick(names);
+        await operations[name]!();
+      }
+      const send = day(round * 2);
+      const at = day(round * 2 + 1);
+      const visits = new Map<Person, { visit: string; hour: number }>();
+      for (const p of roots())
+        visits.set(p, { visit: await meeting(p.id, `${at}T10:00`), hour: 10 });
+      // An appointment moved after planning, and sometimes a restore before the send.
+      const moved = pick(roots());
+      await sql(
+        "update weft.activities set scheduled_at=scheduled_at+interval '1 hour' where id=$1",
+        [visits.get(moved)!.visit],
+      );
+      visits.get(moved)!.hour = 11;
+      const restored = random() < 0.2;
+      trace.push(`round ${round} move ${moved.id.slice(0, 4)}${restored ? " restore" : ""}`);
+      const before = new Map<string, number>();
+      for (const p of people) for (const n of p.history) before.set(n, (await open(n)).length);
+      if (restored) {
+        await queue(`${send}T12:00:00Z`);
+        await restore();
+      }
+      await run(`${send}T12:05:00Z`);
+      const context = `seed ${seed}: ${trace.join("; ")}`;
+      const chats = sent.map((x) => x.chatId);
+      expect(new Set(chats).size, context).toBe(chats.length);
+      for (const p of roots()) {
+        const tree = people.filter((x) => x.root === p.id);
+        const opposed = tree.some((x) => [...x.history].some((n) => stopped.has(n)));
+        const may = !restored && !opposed && p.numbers.size === 1;
+        const got = sent.filter((x) => [...p.numbers].some((n) => x.chatId === `${n}@c.us`));
+        if (!may)
+          expect(got, `${context}; ${p.id.slice(0, 4)} ${[...p.numbers]} ${opposed}`).toEqual([]);
+        else if (!loose.has(p.id)) {
+          const why = got.length ? "" : JSON.stringify(await status(visits.get(p)!.visit));
+          expect(
+            got.map((x) => x.chatId),
+            `${context}; ${why}`,
+          ).toEqual([`${[...p.numbers][0]}@c.us`]);
+          expect(got[0]!.text, context).toContain(local(at, visits.get(p)!.hour));
+          const { m } = await reminder(visits.get(p)!.visit);
+          expect([owner.id, giulia.id, null], context).toContain(m.author_id);
+        }
+      }
+      // Every send went to a current number of a person the model allows.
+      for (const chat of chats)
+        expect(
+          roots().some((p) => p.numbers.size === 1 && chat === `${[...p.numbers][0]}@c.us`),
+          context,
+        ).toBe(true);
+      // A reminder never opens a second conversation for a line and a number.
+      for (const [n, count] of before)
+        expect((await open(n)).length, `${context}; ${n}`).toBeLessThanOrEqual(Math.max(1, count));
+    }
+  });
+
+  it("picks the first operator who may see the contact, or lets the line write", async () => {
+    const nia = await contact("Nia Elsewhere", "+1 202 555 0750");
+    const ole = await contact("Ole Elsewhere", "+1 202 555 0751");
+    await assign(nia, luca.id);
+    await assign(ole, luca.id);
+    // An arrival held by an operator who may not see the contact.
+    const pat = await contact("Pat Held", "+1 202 555 0752");
+    await assign(pat, luca.id);
+    const first = await meeting(nia, "2056-01-22T10:00");
+    const second = await meeting(ole, "2056-01-23T10:00");
+    const third = await meeting(pat, "2056-01-22T10:00");
+    try {
+      await operators([piero.id, giulia.id]);
+      expect(await inbound("sales", "12025550752", "Ciao")).toBe(204);
+      await sql(
+        "update weft.conversation_threads set claimed_by=$1 where peer_phone='12025550752' and state='open'",
+        [piero.id],
+      );
+      await run("2056-01-21T09:00:00Z");
+      // Operator of the line, but not allowed to see the person: neither conversation shows.
+      for (const visit of [first, third]) {
+        const { t } = await reminder(visit);
+        expect(await readConversationThread(business, COMPANY, piero, t.id)).toBeNull();
+        expect(await readConversationThread(business, COMPANY, giulia, t.id)).not.toBeNull();
+      }
+      await operators([piero.id]);
+      await run("2056-01-22T09:00:00Z");
+    } finally {
+      await line("sales", milano, 60);
+    }
+    expect(to("12025550750")).toHaveLength(1);
+    expect(to("12025550751")).toHaveLength(1);
+    expect((await reminder(first)).m.author_id).toBe(giulia.id);
+    expect((await reminder(second)).m.author_id).toBeNull();
+    expect(to("12025550752")).toHaveLength(1);
+    expect((await reminder(third)).m.author_id).toBeNull();
+  });
+
+  it("goes on when the worker fails on one reminder outside the send", async () => {
+    const kip = await contact("Kip Down", "+1 202 555 0760");
+    const lea = await contact("Lea Up", "+1 202 555 0761");
+    const visits = [await meeting(kip, "2056-01-26T10:00"), await meeting(lea, "2056-01-26T10:00")];
+    // The first check before a send fails unexpectedly, outside the send itself:
+    // the worker's own guard must stop that reminder alone.
+    let broken = 1;
+    const faulty = new Proxy(jobs, {
+      get(target, key) {
+        if (key === "connect")
+          return async () => {
+            const client = await target.connect();
+            const query = client.query;
+            const release = client.release;
+            client.query = ((text: unknown, values?: unknown[]) =>
+              typeof text === "string" &&
+              text.includes("web_reminder_send") &&
+              values?.[0] === "preview" &&
+              broken-- > 0
+                ? Promise.reject(Error("unexpected"))
+                : Reflect.apply(query, client, [text, values])) as typeof client.query;
+            client.release = ((error?: Error | boolean) => {
+              client.query = query;
+              client.release = release;
+              return release.call(client, error);
+            }) as typeof client.release;
+            return client;
+          };
+        const value = Reflect.get(target, key, target);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    await runConversationSequences(faulty, COMPANY, "2056-01-25T12:05:00Z", transport, {
+      pauseMs: 0,
+    });
+    expect(sent).toHaveLength(1);
+    const states = await Promise.all(visits.map((v) => status(v)));
+    expect(states.map((x) => x?.state).sort()).toEqual(["not_sent", "sent"]);
+    expect(states.find((x) => x?.state === "not_sent")).toMatchObject({ reason: "error" });
   });
 });

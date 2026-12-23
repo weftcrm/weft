@@ -40,11 +40,16 @@ create unique index web_reminder_sequence on weft.conversation_sequences(company
 -- web_reason holds the plain reason code for the appointment view. web_at is
 -- the appointment time of the last planned message, web_message that message.
 alter table weft.conversation_sequence_enrollments
- add column web_reason text check(web_reason in ('too_late','no_line','choose_line','operator',
+ add column web_reason text check(web_reason in ('too_late','no_line','choose_line',
  'number_missing','number_invalid','number_several','number_shared','number_review',
- 'opposed','refused','limit','uncertain','blocked','restored')),
+ 'opposed','refused','limit','uncertain','blocked','restored','error')),
  add column web_message uuid, add column web_at timestamptz;
 alter table weft.conversation_messages add column web_enrollment uuid;
+-- The contact a reminder wrote to from the shared queue. contact_id stays null,
+-- so the conversation stays in the queue; web_reminder_owner says whose it is.
+alter table weft.conversation_threads add column web_contact uuid,
+ add foreign key(company_id,web_contact) references weft.contacts(company_id,id);
+create index web_reminder_threads on weft.conversation_threads(company_id,web_contact) where web_contact is not null;
 create index web_reminder_messages on weft.conversation_messages(company_id,web_enrollment) where web_enrollment is not null;
 
 insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,keep_days)
@@ -182,29 +187,67 @@ revoke all on function weft.web_reminder_text(uuid,timestamptz,text,boolean) fro
 
 -- Who the appointment belongs to now, and when it is. Null when it is no
 -- longer a live future appointment of the reminder's site.
-create function weft.web_reminder_appointment(e weft.conversation_sequence_enrollments,out person uuid,out live timestamptz)
+create function weft.web_reminder_appointment(e weft.conversation_sequence_enrollments,out person uuid,out live timestamptz,out anchor uuid)
 language plpgsql stable set search_path='' as $$
 declare tenant uuid:=weft.require_company(); site uuid:=weft.web_reminder_managed(e.sequence_id);
 begin
  if e.activity_id is not null then
- select k.id,a.scheduled_at into person,live from weft.activities a join weft.contacts k on k.company_id=a.company_id
+ select k.id,a.scheduled_at,a.contact_id into person,live,anchor from weft.activities a join weft.contacts k on k.company_id=a.company_id
  and k.id=weft.conversation_contact(a.contact_id)
  where a.company_id=tenant and a.id=e.activity_id and a.kind in ('meeting','call') and not a.completed
  and a.outcome_code is null and a.receipt_id is null and weft.activity_live(a) and k.site_id=site;
  elsif e.after_sales_id is not null then
- select weft.conversation_contact(a.contact_id),a.appointment into person,live from weft.after_sales a
+ select weft.conversation_contact(a.contact_id),a.appointment,a.contact_id into person,live,anchor from weft.after_sales a
  where a.company_id=tenant and a.id=e.after_sales_id and a.state='scheduled' and a.site_id=site;
  end if;
 end $$;
 revoke all on function weft.web_reminder_appointment(weft.conversation_sequence_enrollments) from public;
 
--- Every identifier the person has had: the numbers of each contact of the
--- merge tree, and every conversation of the tree or of those numbers,
--- including a number that was later replaced.
+-- Whose a conversation is: its linked contact, else the contact a reminder
+-- wrote to from the shared queue. Both follow a merge and its undo. A message
+-- belongs to its bound subject, else to the owner of its conversation.
+create function weft.web_reminder_owner(t weft.conversation_threads) returns uuid language sql stable set search_path='' as $$
+ select coalesce(weft.web_thread_contact(t),weft.conversation_contact(t.web_contact))
+$$;
+revoke all on function weft.web_reminder_owner(weft.conversation_threads) from public;
+
+-- Every number a contact has had, kept when the number changes, so a STOP of
+-- an old number still holds. A merge moves no row: the merge tree finds the
+-- numbers of each contact. Export lists them, erasure removes them.
+create table weft.web_reminder_numbers(
+ company_id uuid not null,
+ contact_id uuid not null,
+ phone text not null check(phone ~ '^[0-9]{8,15}$'),
+ id uuid not null default gen_random_uuid(),
+ primary key(company_id,contact_id,phone),
+ unique(company_id,id),
+ foreign key(company_id,contact_id) references weft.contacts(company_id,id) on delete cascade
+);
+alter table weft.web_reminder_numbers enable row level security;
+alter table weft.web_reminder_numbers force row level security;
+create policy tenant on weft.web_reminder_numbers using(company_id=weft.current_company_id());
+insert into weft.web_reminder_numbers(company_id,contact_id,phone) select distinct a.company_id,a.contact_id,regexp_replace(a.value,'[^0-9]','','g')
+ from weft.contact_channels a where a.kind='phone' and regexp_replace(a.value,'[^0-9]','','g') ~ '^[0-9]{8,15}$';
+
+create function weft.web_reminder_number() returns trigger language plpgsql security definer set search_path='' as $$
+begin
+ if new.kind='phone' and regexp_replace(new.value,'[^0-9]','','g') ~ '^[0-9]{8,15}$' then
+ insert into weft.web_reminder_numbers(company_id,contact_id,phone) values(new.company_id,new.contact_id,regexp_replace(new.value,'[^0-9]','','g'))
+ on conflict do nothing;
+ end if;
+ return new;
+end $$;
+revoke all on function weft.web_reminder_number() from public;
+create trigger web_reminder_number after insert or update of kind,value on weft.contact_channels
+ for each row execute function weft.web_reminder_number();
+
+-- Every identifier the person has had: every number each contact of the
+-- merge tree has had, and every conversation of the tree or of those numbers.
 create function weft.web_reminder_ids(p_person uuid) returns setof text language sql stable set search_path='' as $$
  with tree as (select weft.consent_merge_tree(p_person) as id),
  phones as (select distinct regexp_replace(a.value,'[^0-9]','','g') as phone from weft.contact_channels a
- where a.company_id=weft.require_company() and a.kind='phone' and a.contact_id in (select id from tree)),
+ where a.company_id=weft.require_company() and a.kind='phone' and a.contact_id in (select id from tree)
+ union select n.phone from weft.web_reminder_numbers n where n.company_id=weft.require_company() and n.contact_id in (select id from tree)),
  threads as (select t.wa_peer,t.peer_phone from weft.conversation_threads t where t.company_id=weft.require_company()
  and (t.contact_id in (select id from tree) or t.peer_phone in (select phone from phones)))
  select 'p:'||phone from phones where phone<>''
@@ -225,9 +268,10 @@ create function weft.web_reminder_refused(p_person uuid,p_purpose text) returns 
 $$;
 revoke all on function weft.web_reminder_refused(uuid,text) from public;
 
--- The author of a reminder: the person in charge when an operator of the line
--- may write to the contact, otherwise the first operator of the line who can
--- see the contact's name and phone. Chosen again before each send.
+-- The author of a reminder in a new or unheld shared conversation: the person
+-- in charge when an operator of the line may write to the contact, otherwise
+-- the first operator of the line who can see the contact's name and phone,
+-- otherwise none: the line writes it. Chosen again before each send.
 create function weft.web_reminder_author(c weft.contacts,q weft.conversation_queues) returns uuid language sql stable set search_path='' as $$
  select case when weft.queue_operator(c.assignee,q) and weft.queue_contact(c.assignee,c) then c.assignee else
  (select o.who from unnest(q.operators) with ordinality o(who,n)
@@ -245,10 +289,10 @@ returns jsonb language plpgsql set search_path='' as $$
 declare tenant uuid:=weft.require_company(); site uuid:=weft.web_reminder_managed(e.sequence_id);
  s weft.web_reminder_sites; l weft.wa_lines; q weft.conversation_queues; c weft.contacts; t weft.conversation_threads;
  person uuid; live timestamptz; numbers text[]; phone text; lines integer; purpose text; first boolean;
- author uuid; linked boolean;
+ author uuid; linked boolean; anchor uuid; holder uuid;
 begin
  perform weft.lock_team(tenant);
- select x.person,x.live into person,live from weft.web_reminder_appointment(e) x;
+ select x.person,x.live,x.anchor into person,live,anchor from weft.web_reminder_appointment(e) x;
  -- The appointment is still live, at the planned time, and still the enrolled person's.
  if live is null or live is distinct from e.anchor_at or live<=clock_timestamp()
  or person is distinct from weft.conversation_contact(e.contact_id) then return jsonb_build_object('reason','changed'); end if;
@@ -260,11 +304,8 @@ begin
  select * into l from weft.web_reminder_lines(site) x where lines=1 or x.channel_id=s.channel_id;
  if not found then return jsonb_build_object('reason','choose_line'); end if;
  select * into q from weft.conversation_queues where company_id=tenant and channel_id=l.channel_id;
- author:=weft.web_reminder_author(c,q);
- if author is null then return jsonb_build_object('reason','operator'); end if;
- -- The person in charge holds the conversation. Any other author writes from
- -- the shared queue of the line, where the answer arrives as it does today.
- linked:=author is not distinct from c.assignee;
+ -- A valid person in charge holds a new conversation; otherwise it opens in the shared queue.
+ linked:=weft.queue_operator(c.assignee,q) and weft.queue_contact(c.assignee,c);
  -- Only an international number written with its country code is a verified target.
  select array_agg(distinct regexp_replace(a.value,'[^0-9]','','g')) filter (where btrim(a.value) ~ '^[+][1-9]'
  and length(regexp_replace(a.value,'[^0-9]','','g')) between 8 and 15),count(*) into numbers,lines
@@ -281,22 +322,38 @@ begin
  -- Exactly one purpose: the site's reminder purpose replaces the line's.
  purpose:=coalesce(s.purpose,q.purpose);
  if weft.web_reminder_refused(person,purpose) then return jsonb_build_object('reason','refused'); end if;
- -- A pending review anywhere, another decision on the line, an unlinked
- -- arrival the person in charge should hold or the number of another contact
- -- keeps the number under review.
+ -- A pending review anywhere, another decision on the line or a conversation
+ -- of another contact keeps the number under review. An arrival of nobody
+ -- takes the reminder and becomes the person's.
  if exists(select from weft.conversation_threads r where r.company_id=tenant and r.state='open' and r.peer_phone=phone and r.web_conflict)
  or exists(select from weft.conversation_threads r where r.company_id=tenant and r.channel_id=l.channel_id and r.state='open'
- and r.peer_phone=phone and ((r.contact_id is null and (linked or r.web_reviewed or r.web_cover is not null))
- or (r.contact_id is not null and weft.conversation_contact(r.contact_id) is distinct from person)))
+ and r.peer_phone=phone and ((r.contact_id is null and (r.web_reviewed or r.web_cover is not null))
+ or weft.web_reminder_owner(r)<>person))
  then return jsonb_build_object('reason','number_review'); end if;
- -- Past the review, the person in charge holds every linked conversation of
- -- the number and the shared queue every unlinked one.
+ -- One open conversation per line and number: the person's linked one, else
+ -- the shared one. The link and the person in charge never change here.
  select * into t from weft.conversation_threads r where r.company_id=tenant and r.channel_id=l.channel_id and r.state='open'
- and r.peer_phone=phone and (r.contact_id is null)<>linked order by r.last_message_at desc,r.id limit 1 for update;
- if not found then
+ and r.peer_phone=phone order by r.contact_id is null,r.last_message_at desc,r.id limit 1 for update;
+ if found then
+ holder:=weft.queue_holder(t,q);
+ if t.contact_id is not null then
+ -- A linked conversation nobody may answer gets the line's own reminder.
+ author:=holder;
+ elsif holder is not null then
+ author:=case when array['name','phone']<@weft.visible_fields(holder,'contact',c.id,array[c.site_id],c.assignee) then holder end;
+ else
+ author:=weft.web_reminder_author(c,q);
+ end if;
+ if t.contact_id is null and t.web_contact is null then
  if not p_create then return jsonb_build_object('reason','changed'); end if;
- insert into weft.conversation_threads(company_id,channel_id,received_by,contact_id,claimed_by,wa_peer,peer_phone,peer_name,awaiting_reply)
- values(tenant,l.channel_id,author,case when linked then person end,case when linked then author end,'p:'||phone,phone,phone,false)
+ update weft.conversation_threads set web_contact=anchor where company_id=tenant and id=t.id returning * into t;
+ end if;
+ else
+ if not p_create then return jsonb_build_object('reason','changed'); end if;
+ author:=weft.web_reminder_author(c,q);
+ insert into weft.conversation_threads(company_id,channel_id,received_by,contact_id,claimed_by,wa_peer,peer_phone,peer_name,awaiting_reply,web_contact)
+ values(tenant,l.channel_id,coalesce(author,e.author_id),case when linked then person end,case when linked then author end,
+ 'p:'||phone,phone,phone,false,case when not linked then anchor end)
  returning * into t;
  end if;
  first:=not exists(select from weft.conversation_messages m where m.company_id=tenant and m.thread_id=t.id
@@ -390,13 +447,13 @@ begin
  return null;
  end if;
  -- A conversation belongs to one line, so the same conversation means the same line.
- if m.id is not null and (m.thread_id<>(target->>'thread')::uuid or m.body<>target->>'body' or m.author_id<>(target->>'author')::uuid
+ if m.id is not null and (m.thread_id<>(target->>'thread')::uuid or m.body<>target->>'body' or m.author_id is distinct from (target->>'author')::uuid
  or m.delivery_status<>'queued') then
  update weft.conversation_messages set delivery_status='failed',web_failure='blocked' where company_id=tenant and id=m.id and delivery_status='queued';
  m:=null;
  end if;
  if m.id is null then
- key:='reminder:'||e.id||':'||extract(epoch from e.anchor_at)::bigint||':'||left(md5((target->>'thread')||(target->>'author')||(target->>'body')),12);
+ key:='reminder:'||e.id||':'||extract(epoch from e.anchor_at)::bigint||':'||left(md5((target->>'thread')||coalesce(target->>'author','line')||(target->>'body')),12);
  insert into weft.conversation_messages(company_id,channel_id,thread_id,direction,author_id,client_key,delivery_status,
  body,origin,label,web_appointment,web_enrollment)
  values(tenant,(target->>'channel')::uuid,(target->>'thread')::uuid,'outbound',(target->>'author')::uuid,key,'sent',target->>'body','whatsapp','uncertain',
@@ -411,7 +468,7 @@ begin
  end if;
  end if;
  -- The lease brings an unclaimed message back if the worker stops before the claim.
- update weft.conversation_sequence_enrollments set author_id=(target->>'author')::uuid,web_message=m.id,web_at=e.anchor_at,
+ update weft.conversation_sequence_enrollments set author_id=coalesce((target->>'author')::uuid,author_id),web_message=m.id,web_at=e.anchor_at,
  next_due_at=p_now+interval '5 minutes',revision=gen_random_uuid(),updated_at=p_now where company_id=tenant and id=e.id;
  return jsonb_build_object('id',m.id,'line',target->>'channel');
 end $$;
@@ -450,13 +507,19 @@ begin
  return null;
  end if;
  if m.delivery_status<>'queued' or e.state<>'active' then return null; end if;
+ -- The worker failed before the claim: the message certainly did not go.
+ if op='error' then
+ update weft.conversation_messages set delivery_status='failed',web_failure='blocked' where company_id=tenant and id=ref;
+ perform weft.web_reminder_stop(e.id,'error');
+ return null;
+ end if;
  if op='reject' then
  perform weft.web_reminder_retry(e.id,false);
  return null;
  end if;
  target:=weft.web_reminder_target(e,false);
  if target ? 'reason' or (target->>'thread')::uuid<>m.thread_id or target->>'body'<>m.body
- or m.author_id<>(target->>'author')::uuid then
+ or m.author_id is distinct from (target->>'author')::uuid then
  update weft.conversation_messages set delivery_status='failed',web_failure='blocked' where company_id=tenant and id=ref;
  if target->>'reason' is distinct from 'changed' and target ? 'reason' then perform weft.web_reminder_stop(e.id,target->>'reason');
  else update weft.conversation_sequence_enrollments set web_message=null,next_due_at=clock_timestamp(),revision=gen_random_uuid()
@@ -530,7 +593,7 @@ begin
  end if;
  moved:=e.anchor_at is distinct from anchor or (e.web_at is not null and e.web_at is distinct from anchor);
  if (moved and (e.state in ('completed','paused','stopped_channel') or (e.state='stopped_activity' and e.stop_reason='appointment_passed')))
- or (p_replan and e.state='stopped_channel' and e.web_reason in ('no_line','choose_line','operator')) then
+ or (p_replan and e.state='stopped_channel' and e.web_reason in ('no_line','choose_line')) then
  -- A new time is a new reminder. The previous result stays in the conversation.
  update weft.conversation_sequence_enrollments set state='active',anchor_at=anchor,current_step=1,uncertain_step=null,last_error=null,
  stop_reason=null,web_reason=null,web_message=null,contact_id=person,next_due_at=anchor,step_snapshot=seq.steps,
@@ -723,8 +786,9 @@ end $$;
 revoke all on function weft.web_reminder_status(text,uuid[]) from public;
 grant execute on function weft.web_reminder_status(text,uuid[]) to weft_business;
 
--- After a restore, a reminder whose moment came before the restore may have
--- gone in the lost timeline: it is never sent again and shows why. Later
+-- After a restore, a reminder whose moment came before the restore, or one
+-- already queued, may have gone in the lost timeline: it is never sent again
+-- and shows why. A reminder waiting after a certain failure and later
 -- reminders go normally. Run by replayRights with the processes stopped.
 create function weft.web_reminder_restored() returns integer language plpgsql set search_path='' as $$
 declare tenant uuid:=weft.require_company(); item record; n integer:=0;
@@ -732,7 +796,8 @@ begin
  perform weft.lock_team(tenant);
  for item in select x.id,x.web_message from weft.conversation_sequence_enrollments x
  join weft.conversation_sequences s on s.company_id=x.company_id and s.id=x.sequence_id
- where x.company_id=tenant and s.web_site is not null and x.state='active' and x.next_due_at<clock_timestamp()
+ where x.company_id=tenant and s.web_site is not null and x.state='active'
+ and (x.next_due_at<clock_timestamp() or (x.web_message is not null and x.web_reason is distinct from 'limit'))
  order by x.id for update of x loop
  update weft.conversation_messages set delivery_status='failed',web_failure='blocked'
  where company_id=tenant and id=item.web_message and delivery_status='queued';
@@ -772,7 +837,13 @@ begin
  ('conversation_sequences_prepare(timestamp with time zone,uuid)','    -- Check for any inbound reply since enrollment or last sent step.',
  $s$    if weft.web_reminder_managed(enr.sequence_id) is not null then
       if p_viewer is null then
-        web_item := weft.web_reminder_step(enr.id, run_at);
+        -- One reminder that fails, for any reason, stops alone and the pass goes on.
+        begin
+          web_item := weft.web_reminder_step(enr.id, run_at);
+        exception when others then
+          web_item := null;
+          perform weft.web_reminder_stop(enr.id, 'error');
+        end;
         if web_item is not null then web_deliveries := web_deliveries || jsonb_build_array(web_item); end if;
       end if;
       continue;
@@ -799,23 +870,76 @@ begin
     end if;
     if enr.uncertain_step is not null then
       return jsonb_build_object('changed', false, 'reason', 'uncertain_step'$s$),
- -- A reminder needs no delegated replies. The person in charge writes from the
- -- conversation they hold; any other operator only from the shared queue, where
- -- the visibility check admits operators of the line only.
- ('wa_prepare()','q.delegated and weft.queue_holder(t,q)=new.author_id',
- '((q.delegated and weft.queue_holder(t,q)=new.author_id) or (new.web_enrollment is not null and coalesce(weft.queue_holder(t,q),new.author_id)=new.author_id))'),
+ -- A reminder needs no delegated replies and goes only into a conversation of
+ -- its person. The holder writes it; with no holder, an operator of the line
+ -- who can see the conversation, or the line itself with no author.
+ ('wa_prepare()',$s$q.delegated and weft.queue_holder(t,q)=new.author_id
+ and t.state='open' and weft.conversation_thread_visible(new.author_id,t))$s$,
+ $s$t.state='open' and ((q.delegated and weft.queue_holder(t,q)=new.author_id and weft.conversation_thread_visible(new.author_id,t))
+ or (new.web_enrollment is not null and weft.web_reminder_owner(t)=(select weft.conversation_contact(e.contact_id)
+ from weft.conversation_sequence_enrollments e where e.company_id=new.company_id and e.id=new.web_enrollment)
+ and (new.author_id is null or (coalesce(weft.queue_holder(t,q),new.author_id)=new.author_id
+ and weft.conversation_thread_visible(new.author_id,t))))))$s$),
+ -- A shared conversation a reminder wrote to is seen only by those who may see
+ -- its person. A reminder the line wrote into a linked conversation nobody
+ -- holds is seen by the managers who may see the contact; nobody may answer it.
+ ('conversation_thread_visible(uuid,weft.conversation_threads)',
+ ' if thread_row.contact_id is not null then return coalesce(holder=viewer,false); end if;',
+ $s$ if holder is null and thread_row.contact_id is not null and exists(select from weft.conversation_messages m
+ where m.company_id=thread_row.company_id and m.thread_id=thread_row.id and m.web_enrollment is not null) then
+ return weft.conversation_manager(viewer) and weft.mail_operator(viewer,q.site_id) and exists(
+ select from weft.contacts c where c.company_id=thread_row.company_id and c.id=weft.web_reminder_owner(thread_row)
+ and c.site_id=any(weft.person_sites(viewer))
+ and array['name','phone']<@weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee));
+ end if;
+ if thread_row.contact_id is not null then return coalesce(holder=viewer,false); end if;
+ if thread_row.web_contact is not null and not exists(select from weft.contacts c
+ where c.company_id=thread_row.company_id and c.id=weft.web_reminder_owner(thread_row) and c.site_id=any(weft.person_sites(viewer))
+ and array['name','phone']<@weft.visible_fields(viewer,'contact',c.id,array[c.site_id],c.assignee)) then return false; end if;$s$),
+ -- A reply to a reminder goes to the conversation the reminder wrote in and
+ -- follows its rules: one open conversation for the line and the number.
+ ('wa_deliver(weft.wa_events)',$s$ if tid is null then
+ recipient:=person;
+$s$,$s$ if tid is null and item.account like 'web:%' and matches=1 then
+ select t.id,weft.queue_holder(t,q) into tid,recipient from weft.conversation_threads t
+ where t.company_id=tenant and t.channel_id=q.channel_id and t.wa_peer=peer and t.peer_phone=phone and t.state='open'
+ and t.web_cover is null and not t.web_conflict and weft.web_reminder_owner(t)=(select c.id from weft.queue_matches(phone) c)
+ and exists(select from weft.conversation_messages m where m.company_id=tenant and m.thread_id=t.id and m.web_enrollment is not null)
+ order by t.last_message_at desc limit 1;
+ end if;
+ if tid is null then
+ recipient:=person;
+$s$),
+ -- Erasure, export and review take the shared conversations of the person.
+ ('web_covers(uuid[])','and d.contact_id=any(subjects))',
+ $s$and d.contact_id=any(subjects)) || array(select t.id from weft.conversation_threads t where t.company_id=weft.require_company()
+ and t.contact_id is null and (t.web_contact=any(subjects) or weft.web_reminder_owner(t)=any(subjects)))$s$),
  -- Reminder messages never go through the reply paths.
  ('web_send(text,uuid,jsonb)','and author_id=viewer and direction=''outbound'' for update;',
  'and author_id=viewer and direction=''outbound'' and web_enrollment is null for update;'),
  ('person_request(uuid,text)','''channel'',e.channel_kind)','''channel'',e.channel_kind,''reminder'',e.web_reason)'),
+ -- The numbers kept for STOP are exported with the person's channels.
+ ('person_request(uuid,text)','where company_id=tenant and contact_id=any(visible) and kind=any(fields) and not id=any(excluded)),',
+ $s$where company_id=tenant and contact_id=any(visible) and kind=any(fields) and not id=any(excluded))
+      ||array(select jsonb_build_object('kind','phone','value',n.phone,'earlier',true) from weft.web_reminder_numbers n
+      where n.company_id=tenant and n.contact_id=any(visible) and 'phone'=any(fields) and not exists(select from weft.contact_channels a
+      where a.company_id=tenant and a.contact_id=n.contact_id and a.kind='phone' and regexp_replace(a.value,'[^0-9]','','g')=n.phone)),$s$),
  -- Erasure leaves neither the appointment time nor the reason of a reminder.
  ('erase_subject(uuid)',$s$  update weft.deals set title='—' where company_id=tenant and contact_id=p_subject;$s$,
  $s$  update weft.conversation_sequence_enrollments set web_reason=null,web_message=null,web_at=null,anchor_at=null,next_due_at=null,
     stop_reason=case when state in ('active','paused') then 'contact_not_visible' else stop_reason end,
     state=case when state in ('active','paused') then 'stopped_access' else state end
     where company_id=tenant and contact_id=p_subject and weft.web_reminder_managed(sequence_id) is not null;
+  delete from weft.web_reminder_numbers where company_id=tenant and contact_id=p_subject;
   update weft.deals set title='—' where company_id=tenant and contact_id=p_subject;$s$),
- ('erase_subject(uuid)','web_appointment=null,','web_appointment=null,web_enrollment=null,')
+ ('erase_subject(uuid)','web_appointment=null,','web_appointment=null,web_enrollment=null,'),
+ -- A shared conversation that also holds another person's messages keeps
+ -- them, loses its link to the erased person and goes to review.
+ ('erase_subject(uuid)',$s$external_thread_id=null,state='closed',awaiting_reply=false where company_id=tenant and (contact_id=erase_subject.p_subject or id=any(covers));$s$,
+ $s$external_thread_id=null,state='closed',awaiting_reply=false,web_contact=null where company_id=tenant and (contact_id=erase_subject.p_subject
+ or (id=any(covers) and not (web_contact is not null and exists(select from weft.conversation_messages m where m.company_id=tenant
+ and m.thread_id=conversation_threads.id and weft.rights_shared(erase_subject.p_subject,'conversation_message',m.id)))));
+  update weft.conversation_threads set web_contact=null,web_conflict=true where company_id=tenant and id=any(covers) and web_contact is not null;$s$)
  ) changes(signature,needle,replacement) loop
  src:=pg_get_functiondef(('weft.'||r.signature)::regprocedure);
  if strpos(src,r.needle)=0 then raise exception 'Missing boundary in %',r.signature; end if;
