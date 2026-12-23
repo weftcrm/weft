@@ -39,14 +39,15 @@ services:
   mcp:
     <<: *runtime
     healthcheck:
-      test:
-        [
+      test: [
           "CMD",
           "node",
           "-e",
-          "if(!require('fs').readFileSync('/proc/1/cmdline').includes('src/main.ts'))process.exit(1)",
+          # It must listen and sign in to the database. A rejection exits with 1.
+          "const {Client}=require('/srv/weft/packages/core/node_modules/pg');require('net').connect(3000).on('error',()=>process.exit(1)).on('connect',async()=>{const c=new Client(process.env.WEFT_ASSISTANT_DATABASE_URL);await c.connect();await c.end();process.exit(0)})",
         ]
       interval: 5s
+      retries: 6
   edge:
     cap_drop: [ALL]
     cap_add: [NET_BIND_SERVICE]

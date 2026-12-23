@@ -43,6 +43,7 @@ MUTANTS = {STORAGE: [
     ("open_changes_the_owner", 'owner == state["owner"]', "True"),
     ("open_needs_a_person", '["--allow-delivery"] and sys.stdin.isatty()', '["--allow-delivery"]'),
     ("open_needs_the_same_rights", "rights(snapshot()) == rights(journal)", "True"),
+    ("install_keeps_history", "require(not witness.path.exists() and not witness.journals(),", "require(True,"),
     ("stale_approval", "ready.read_bytes() == approval(state)", "True"),
     ("logins_stop", "    login(False)\n    for", "    for"),
     ("source_never_replays", "    if show_notices():\n        require(", "    if show_notices():\n        print("),

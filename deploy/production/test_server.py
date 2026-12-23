@@ -228,6 +228,10 @@ class Machine(unittest.TestCase):
         self.refused("incomplete", "open", "--allow-delivery", tty=True)
         self.assertFalse(self.running)
 
+    def test_install_keeps_history(self):
+        self.refused("existing rights history", "install", WEFT_COMPANY_NAME="Example")
+        self.assertEqual(self.calls, [])
+
     def test_stale_approval(self):
         self.weft("seal")
         self.witness.certify("source", self.snapshot())

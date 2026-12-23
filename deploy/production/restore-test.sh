@@ -62,6 +62,16 @@ test "$(running)" = "$all"
 test "$(dc ps -q | xargs docker inspect -f '{{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}} {{if .HostConfig.PidsLimit}}limited{{end}}' | sort -u)" = \
   '[ALL] [no-new-privileges:true] limited'
 test "$(dc ps -q | xargs docker inspect -f '{{if not .HostConfig.ReadonlyRootfs}}{{index .Config.Labels "com.docker.compose.service"}}{{end}}' | xargs)" = db
+# An assistant service that cannot sign in to the database is not healthy.
+health() { docker inspect -f '{{.State.Health.Status}}' "$(dc ps -q mcp)"; }
+test "$(health)" = healthy
+echo 'alter role weft_assistant nologin' | sql
+for _ in {1..90}; do
+  if test "$(health)" = unhealthy; then break; fi
+  sleep 1
+done
+test "$(health)" = unhealthy
+echo 'alter role weft_assistant login' | sql
 server sync
 server seal
 closed
