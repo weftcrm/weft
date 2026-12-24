@@ -516,6 +516,26 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
         );
       }
     }
+    if (action.interactive) {
+      const { purpose, receipt } = action.interactive;
+      sentences.push(
+        lang === "it"
+          ? `Risponde a una persona che attende, dalla scheda di un contatto, con ${reference}.`
+          : `Answers a person who waits, from one contact, with ${reference}.`,
+      );
+      if (purpose)
+        sentences.push(
+          lang === "it"
+            ? `Funziona solo con il consenso attivo per ${declared(purpose)}.`
+            : `Works only with live consent for ${declared(purpose)}.`,
+        );
+      if (receipt)
+        sentences.push(
+          lang === "it"
+            ? `Conserva ogni risposta nei record ${declared(receipt)} del contatto.`
+            : `Keeps each answer in the contact's ${declared(receipt)} records.`,
+        );
+    }
     for (const effect of action.effects) {
       const sentence = SIDE_EFFECT[effect]?.[lang];
       if (sentence) sentences.push(sentence);

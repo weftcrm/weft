@@ -32,6 +32,21 @@ export interface PluginFlowInput {
     owner: boolean;
   };
 }
+/** The start frame of an interactive operation: a person waits for the result on one contact. */
+export interface PluginInteractiveInput<Values = Readonly<Record<string, unknown>>> {
+  /** `<id>@<version>` of the declared action. */
+  operation: string;
+  /** The contact. `records.*` calls reach this plugin's records of this contact only. */
+  recordId: string;
+  /** Already checked against the declared `inputSchema`. */
+  values: Values;
+}
+/** The reply to `records.write` in an interactive operation. The host saves after the job. */
+export interface StagedRecordWrite {
+  status: "staged";
+  recordKey: string;
+  version: number;
+}
 interface PluginFlowRow {
   record_key: string;
   version: number;

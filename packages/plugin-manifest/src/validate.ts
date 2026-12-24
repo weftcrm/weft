@@ -11,6 +11,7 @@ import {
   type ViewSlot,
 } from "@weft/plugin-ui";
 import { formatManifestIssue, type ManifestIssue } from "./errors.ts";
+import { type InteractiveCard, validInteractiveValue } from "./interactive.ts";
 import { type McpCard, registerMcpName, validMcpCard, validResponseSchema } from "./mcp-schema.ts";
 import {
   type CapabilityName,
@@ -94,6 +95,7 @@ export interface ManifestAction {
   };
   readonly effects: readonly EffectName[];
   readonly mcp?: McpCard;
+  readonly interactive?: InteractiveCard;
   readonly calls: readonly string[];
 }
 
@@ -542,7 +544,8 @@ function flowLinks(manifest: PluginManifest, view: ManifestView) {
   if (!flow) return true;
   const action = (ref: string) =>
     manifest.actions.find(
-      (a) => a.id + "@" + a.version === ref && !a.record && !a.mcp && !a.calls.length,
+      (a) =>
+        a.id + "@" + a.version === ref && !a.record && !a.mcp && !a.interactive && !a.calls.length,
     );
   if (flow.extension && !flow.inspect) return false;
   if (flow.propose) {
@@ -744,6 +747,78 @@ export function purposeErasureComplete(manifest: PluginManifest, purpose: string
   return true;
 }
 
+/**
+ * The purposes a record type is declared for, by its erasure entry or by the flow that
+ * writes it. An empty set means that the manifest ties the type to no purpose.
+ */
+export function pluginRecordPurposes(manifest: PluginManifest, resource: string): Set<string> {
+  const purposes = new Set<string>();
+  for (const record of manifest.data.purposeErasure?.records ?? [])
+    if (record.resource === resource && record.erase !== "none") purposes.add(record.purpose);
+  for (const view of manifest.ui) {
+    const flow = view.content?.flow;
+    if (flow?.purpose && (flow.resource === resource || flow.source === resource))
+      purposes.add(flow.purpose);
+  }
+  return purposes;
+}
+
+/** An interactive operation uses only this plugin's records, and its receipt is its own. */
+function checkInteractive(
+  manifest: PluginManifest,
+  action: ManifestAction,
+  path: string,
+): ManifestIssue | undefined {
+  const card = action.interactive;
+  if (!card) return undefined;
+  const writes = action.effects.includes("records.write");
+  if (
+    action.record ||
+    action.mcp ||
+    action.calls.length ||
+    action.effects.some((effect) => effect !== "records.read" && effect !== "records.write") ||
+    action.risk !== (writes ? "internal_write" : "read")
+  )
+    return { code: "risk", path };
+  for (const side of ["inputSchema", "outputSchema"] as const)
+    if (!validInteractiveValue(card[side])) return { code: "value", path: `${path}.${side}` };
+  const { data } = manifest;
+  // The host opens a contact only for a plugin that may read its own records there.
+  if (
+    !data.grants.some(
+      ({ op, resource }) => op === "read" && data.adds.recordTypes.includes(resource),
+    )
+  )
+    return { code: "reference", path };
+  if (card.purpose !== undefined && !Object.hasOwn(data.consentRequests ?? {}, card.purpose))
+    return { code: "reference", path: `${path}.purpose` };
+  // A call that may write always leaves a receipt, so a repeated call cannot write twice.
+  if (writes !== (card.receipt !== undefined)) return { code: "value", path: `${path}.receipt` };
+  const receipt = card.receipt;
+  if (receipt === undefined) return undefined;
+  const granted = (op: string, fields: readonly string[]) =>
+    data.grants.some(
+      (grant) =>
+        grant.resource === receipt &&
+        grant.op === op &&
+        "fields" in grant &&
+        fields.every((field) => grant.fields.includes(field)),
+    );
+  const erasure = data.purposeErasure?.records.find(
+    (record) => record.resource === receipt && record.purpose === card.purpose,
+  );
+  if (
+    !data.adds.recordTypes.includes(receipt) ||
+    data.search.includes(receipt) ||
+    manifest.ui.some((view) => view.content?.flow?.resource === receipt) ||
+    !granted("read", ["value"]) ||
+    !granted("create", ["record_key", "label", "value"]) ||
+    // A stored answer belongs to the purpose of its operation and leaves with it.
+    (card.purpose !== undefined && data.purposeErasure && erasure?.erase !== "record")
+  )
+    return { code: "reference", path: `${path}.receipt` };
+}
+
 function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   for (const [index, trigger] of (manifest.sequenceTriggers ?? []).entries()) {
     const filter = trigger.triggerFilter;
@@ -758,8 +833,11 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
     }
   }
   const lineKinds = new Set(manifest.data.adds.lineKinds.map((entry) => entry.key));
+  // A view button runs without a contact, so it never names an interactive operation.
   const declaredActions = new Set(
-    manifest.actions.map((action) => `${action.id}@${action.version}`),
+    manifest.actions
+      .filter((action) => !action.interactive)
+      .map((action) => `${action.id}@${action.version}`),
   );
   for (const [index, view] of manifest.ui.entries()) {
     const issue = checkViewContent(view, `manifest.ui[${index}]`);
@@ -1013,6 +1091,12 @@ function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
 
   const exposed = new Set<string>();
   for (const [index, action] of manifest.actions.entries()) {
+    const interactive = checkInteractive(
+      manifest,
+      action,
+      `manifest.actions[${index}].interactive`,
+    );
+    if (interactive) return interactive;
     if (action.record) {
       const { op, mcp } = action.record;
       if (
@@ -1129,6 +1213,7 @@ export function checkStoredManifest(
               a.risk === "read" &&
               !a.record &&
               !a.mcp &&
+              !a.interactive &&
               !a.calls.length &&
               !a.effects.length,
           ),

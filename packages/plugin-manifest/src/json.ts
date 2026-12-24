@@ -1,9 +1,13 @@
 // SPDX-License-Identifier: MIT
 
+import { INTERACTIVE_DEPTH } from "./interactive.ts";
 import { type CheckResult, checkManifest, refused } from "./validate.ts";
 
 export const MAX_MANIFEST_BYTES = 64 * 1024;
 export const MAX_MANIFEST_DEPTH = 8;
+// The root object schema opens at depth 5. Each nested object adds its properties and itself.
+// The deepest rule may hold one list, its enum.
+const MAX_INTERACTIVE_JSON_DEPTH = 6 + 2 * INTERACTIVE_DEPTH;
 
 /** Check a single JSON card, preserving depth and duplicate-key refusals before JSON.parse. */
 export function checkManifestJson(text: string): CheckResult {
@@ -35,23 +39,28 @@ export function parseBoundedJson(
             : stack[0]?.key === "actions" && stack[1] === null && stack[2]?.key === "mcp"
               ? 10
               : manifest &&
-                  stack[0]?.key === "data" &&
-                  stack[1]?.key === "consentEvidence" &&
-                  stack[2]?.key === "ai" &&
-                  stack[3]?.key === "actions" &&
-                  stack[5]?.key === "fields" &&
-                  stack[7]?.key === "values"
-                ? 9
-                : // A flow condition lists its options inside the block:
-                  // ui[].content.flow.blocks[].when.in, or ui[].content.flow.blocks[].when[].in
-                  manifest &&
-                    stack[0]?.key === "ui" &&
-                    stack[2]?.key === "content" &&
-                    stack[3]?.key === "flow" &&
-                    stack[4]?.key === "blocks" &&
-                    stack[6]?.key === "when"
-                  ? 10
-                  : MAX_MANIFEST_DEPTH;
+                  stack[0]?.key === "actions" &&
+                  stack[1] === null &&
+                  stack[2]?.key === "interactive"
+                ? MAX_INTERACTIVE_JSON_DEPTH
+                : manifest &&
+                    stack[0]?.key === "data" &&
+                    stack[1]?.key === "consentEvidence" &&
+                    stack[2]?.key === "ai" &&
+                    stack[3]?.key === "actions" &&
+                    stack[5]?.key === "fields" &&
+                    stack[7]?.key === "values"
+                  ? 9
+                  : // A flow condition lists its options inside the block:
+                    // ui[].content.flow.blocks[].when.in, or ui[].content.flow.blocks[].when[].in
+                    manifest &&
+                      stack[0]?.key === "ui" &&
+                      stack[2]?.key === "content" &&
+                      stack[3]?.key === "flow" &&
+                      stack[4]?.key === "blocks" &&
+                      stack[6]?.key === "when"
+                    ? 10
+                    : MAX_MANIFEST_DEPTH;
         if (stack.length >= limit) return refused({ code: "depth", path });
         stack.push(token === "{" ? { keys: new Set() } : null);
       } else if (token === "}" || token === "]") {

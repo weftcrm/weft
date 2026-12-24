@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import { VIEW_CONTENT_SCHEMA, VIEW_SLOT_SCHEMA } from "@weft/plugin-ui";
+import { interactiveDefs, interactiveSchema } from "./interactive.ts";
 import { mcpCardSchema, responseSchema } from "./mcp-schema.ts";
 import {
   ACTION_REF_PATTERN,
@@ -465,6 +466,7 @@ export const MANIFEST_SCHEMA = freezeTree({
             },
           },
           mcp: mcpCardSchema,
+          interactive: interactiveSchema,
           calls: {
             type: "array",
             maxItems: 64,
@@ -616,7 +618,7 @@ export const MANIFEST_SCHEMA = freezeTree({
       },
     },
   },
-  $defs: { fieldList },
+  $defs: { fieldList, ...interactiveDefs },
 } as const);
 
 export function freezeTree<T>(value: T): T {
