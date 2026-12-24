@@ -6,12 +6,7 @@ import { asViewer, hasContact, isRefusal } from "./contacts.ts";
 import { mayIssuePluginContext, PluginContextContendedError } from "./plugin-context.ts";
 import { INTEGRITY_UNAVAILABLE } from "./plugin-integrity/index.ts";
 import { UUID } from "./plugin-runner/protocol.ts";
-import {
-  installationSettings,
-  loadPrivatePlugin,
-  type PluginScreen,
-  type PrivatePluginOptions,
-} from "./plugins.ts";
+import { loadPrivatePlugin, type PluginScreen, type PrivatePluginOptions } from "./plugins.ts";
 
 export interface LivePluginScreen {
   readonly status: "ok";
@@ -162,44 +157,6 @@ function linesOf(manifest: PluginManifest) {
   return lines;
 }
 
-/** The live package with the settings that may show a screen, also in a published installation. */
-async function loadScreens(
-  jobs: pg.Pool,
-  companyId: string,
-  pluginId: string,
-  options: PrivatePluginOptions,
-  screen?: string,
-) {
-  const { trust, store } = await installationSettings(options);
-  return loadPrivatePlugin(jobs, companyId, pluginId, null, {
-    ...options,
-    trust,
-    ...(store !== undefined && { store }),
-    ...(screen !== undefined && { screen }),
-  });
-}
-
-/**
- * The names of the screens, for the contact tab of a plugin whose code a published installation
- * does not run there. The rest of the tab stays closed.
- */
-export async function listPluginScreens(
-  jobs: pg.Pool,
-  companyId: string,
-  pluginId: string,
-  options: PrivatePluginOptions = {},
-) {
-  const pkg = await loadScreens(jobs, companyId, pluginId, options);
-  if (pkg?.answer !== "verified" || !pkg.manifest.screens) return null;
-  const view = pkg.manifest.ui.find(({ slot }) => slot === "contact.detail.tab");
-  return view?.content
-    ? {
-        title: view.content.title,
-        screens: pkg.manifest.screens.map(({ id, title }) => ({ id, title })),
-      }
-    : null;
-}
-
 /** The files of one screen of a live package. It asks nothing about a person or a contact. */
 export async function readPluginScreen(
   jobs: pg.Pool,
@@ -209,7 +166,7 @@ export async function readPluginScreen(
 ): Promise<ScreenAnswer> {
   const { pluginId, screen: id, packageDigest } = request;
   if (!isPluginId(pluginId) || !id) return { status: "missing" };
-  const pkg = await loadScreens(jobs, companyId, pluginId, options, id);
+  const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, { ...options, screen: id });
   if (!pkg) return { status: "plugin_disabled" };
   if (pkg.answer !== "verified")
     return { status: pkg.answer === INTEGRITY_UNAVAILABLE ? "unavailable" : "plugin_invalid" };

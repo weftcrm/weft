@@ -28,13 +28,11 @@ import {
   officialPluginPath,
 } from "./plugin-integrity/index.ts";
 import {
-  configuredPrivateTrustConfig,
-  interactiveSettings,
-  interactiveTrustConfig,
   type PrivateReviewMode,
   type PrivateTrustConfig,
+  pluginSettings,
+  pluginTrustConfig,
   screenText,
-  trustServes,
   verifyPrivatePluginPackage,
   verifyStoredManifestBinding,
   verifyStoredPrivateApproval,
@@ -339,11 +337,11 @@ export interface PrivatePluginOptions {
   readonly acceptWeakerErasure?: boolean;
 }
 
-/** What installing, enabling or restoring a private package, or showing a screen, may use. */
-export async function installationSettings(options: PrivatePluginOptions) {
+/** What a private package may use here: the options of the caller, then the settings. */
+async function installationSettings(options: PrivatePluginOptions) {
   return {
-    trust: options.trust !== undefined ? options.trust : await interactiveTrustConfig(),
-    store: options.store ?? interactiveSettings().store,
+    trust: options.trust !== undefined ? options.trust : await pluginTrustConfig(),
+    store: options.store ?? pluginSettings().store,
   };
 }
 
@@ -554,7 +552,7 @@ export async function restorePlugin(
       if (!supportsEngine(row.manifest.engines.weft)) return answer("engine_mismatch");
       const { trust, store } = await installationSettings(options);
       if (
-        !trustServes(trust, row.manifest, row.code_digest) ||
+        !trust ||
         !verifyStoredPrivateApproval(
           row.approval,
           {
@@ -689,8 +687,7 @@ export async function changePlugin(
               if (barrier !== "barrier_ready") return answer("denied");
             }
             const { trust, store } = await installationSettings(options);
-            if (!trustServes(trust, priv.verified_manifest, priv.code_digest))
-              return answer(integrityUnavailable("private_trust").answer);
+            if (!trust) return answer(integrityUnavailable("private_trust").answer);
             const checkedApproval = verifyStoredPrivateApproval(
               priv.approval,
               {
@@ -804,13 +801,16 @@ export async function loadPrivatePlugin(
   if (publisher !== null && officialPlugin(id, publisher)) return undefined;
   if (!host) return undefined;
   const live = await withCompany(host, companyId, async (client) => {
-    const result = await client.query<LivePrivatePackageRow>(
-      "select * from weft.plugin_private_live($1, $2)",
+    const result = await client.query<LivePrivatePackageRow & { under_review: boolean }>(
+      `select *, coalesce(obj_description(to_regnamespace('weft_meta'),'pg_namespace'),'open')<>'open'
+         as under_review from weft.plugin_private_live($1, $2)`,
       [id, publisher],
     );
     return result.rows[0];
   });
   if (!live) return undefined;
+  // No code of a plugin runs in a restored copy before an owner closes its review.
+  if (live.under_review && live.code_digest !== null) return { answer: "restore_review" } as const;
 
   const livePublisher = live.manifest.publisher;
   const quarantine = () =>
@@ -839,7 +839,7 @@ export async function loadPrivatePlugin(
     return { answer: INTEGRITY_REFUSAL } as const;
   }
 
-  const trust = options.trust !== undefined ? options.trust : await configuredPrivateTrustConfig();
+  const { trust, store } = await installationSettings(options);
   if (!trust) return integrityUnavailable("private_trust");
 
   const checkedApproval = verifyStoredPrivateApproval(
@@ -867,7 +867,6 @@ export async function loadPrivatePlugin(
     if (barrier !== "barrier_ready") {
       return { answer: barrier } as const;
     }
-    const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
     if (!store) return integrityUnavailable("private_artefact_store");
     try {
       await verifyStoredArtefact(store, live.code_digest, checkoutRoot);
@@ -887,7 +886,6 @@ export async function loadPrivatePlugin(
     : undefined;
   let screen: PluginScreen | undefined;
   if (declared) {
-    const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
     if (!store) return integrityUnavailable("private_artefact_store");
     try {
       screen = await readScreen(store, declared, live.digests, checkoutRoot);

@@ -490,7 +490,6 @@ export {
   createPrivatePluginPackage,
   encodePrivateTrustConfig,
   inspectPrivatePluginPackage,
-  interactiveTrustConfig,
   MAX_APPROVAL_WINDOW_MS,
   MAX_PRIVATE_PACKAGE_BYTES,
   MAX_TRUST_CONFIG_BYTES,
@@ -503,6 +502,8 @@ export {
   type PrivateVerificationCode,
   type PrivateVerificationResult,
   parsePrivateTrustConfig,
+  pluginSettings,
+  pluginTrustConfig,
   readPrivateTrustConfig,
   type SignedPrivateApproval,
   signPrivateApproval,
@@ -522,7 +523,6 @@ export {
 } from "./plugin-runner/interactive.ts";
 export {
   type LivePluginScreen,
-  listPluginScreens,
   openPluginScreen,
   type PluginScreenRequest,
   pluginsWithUnreadableScreens,

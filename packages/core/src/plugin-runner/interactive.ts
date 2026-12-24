@@ -22,7 +22,7 @@ import {
   releasePluginContext,
 } from "../plugin-context.ts";
 import { integrityUnavailable } from "../plugin-integrity/index.ts";
-import { interactiveSettings, interactiveTrustConfig } from "../plugin-integrity/private.ts";
+import { pluginSettings, pluginTrustConfig } from "../plugin-integrity/private.ts";
 import { isOtherContact } from "../plugin-screen.ts";
 import { loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
 import { repositoryRoot } from "../repository-root.ts";
@@ -180,7 +180,7 @@ async function interactive(
   // Before anything about the plugin: without this right there is one answer for every request.
   if (!(await hasContact(business, companyId, actor, contactId))) return refused("permission_lost");
   if (!isPluginId(pluginId) || typeof operation !== "string") return refused("invalid");
-  const settings = interactiveSettings();
+  const settings = pluginSettings();
   const store = options.store ?? settings.store;
   if (!store) {
     integrityUnavailable("private_artefact_store", undefined, "WEFT_INTERACTIVE_PLUGIN_STORE");
@@ -189,10 +189,11 @@ async function interactive(
   const trusted: PrivatePluginOptions = {
     ...options,
     store,
-    trust: options.trust !== undefined ? options.trust : await interactiveTrustConfig(),
+    trust: options.trust !== undefined ? options.trust : await pluginTrustConfig(),
   };
   const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
   if (!pkg) return refused("plugin_disabled");
+  if (pkg.answer === "restore_review") return refused("permission_lost");
   if (pkg.answer !== "verified" || !pkg.digest) return refused("plugin_invalid");
   const { screen } = request;
   // A page drawn from another package may not speak for this one.
@@ -263,6 +264,7 @@ async function interactive(
       return refused("permission_lost");
     const live = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
     if (!live) return refused("plugin_disabled");
+    if (live.answer === "restore_review") return refused("permission_lost");
     if (live.answer !== "verified") return refused("plugin_invalid");
     if (live.revision !== pkg.revision) return refused("plugin_updated");
     return (await withContext(business, target, settled)) ?? refused("permission_lost");

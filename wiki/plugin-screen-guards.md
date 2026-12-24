@@ -97,7 +97,7 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `rights-unchanged`    | The shared rule refuses nobody who had a right before.                | PostgreSQL 19 |
 | `one-answer`          | Every refusal is the same answer.                                     | PostgreSQL 19 |
 | `owner-reason`        | The owner sees that the files of a screen cannot be read.             | PostgreSQL 19 |
-| `published-tab`       | A published installation shows only the links of the tab.             | PostgreSQL 19 |
+| `published-tab`       | A tab whose job cannot run shows only the links of its screens.       | PostgreSQL 19 |
 | `served-package`      | The document and the check belong to the package that was asked for.  | PostgreSQL 19 |
 | `contact-opening`     | Without the contact, the opening and the check say one thing.         | PostgreSQL 19 |
 | `contact-call`        | Without the contact, a call says one thing.                           | PostgreSQL 19 |

@@ -211,9 +211,15 @@ An interactive operation is for a plugin screen where a person answers a questio
 
 ### In a published installation
 
-The Docker installation opens the runner to this kind of operation alone. There, a private package with code is installed only if it declares `interactive` on an action, and only that action runs. Contact tabs, menu views, record actions, plugin records, flows, documents, contact events and assistant tools of a package with code stay closed, and no job or event starts for them. A separate change will first close five known gaps in the checks of these older entries, and then open them.
+*From migration `0139_older_plugin_entries`.* The Docker installation with the [plugin launcher](/docs/self-hosting/docker-compose#optional-plugin-launcher) runs a signed private package on every entry: interactive operations, contact tabs, menu views, record actions, plugin records, flows, documents and contact events. Each entry asks for the same three things first: the signed barrier report of this server belongs to the installed release, the stored bundle has the digest that was reviewed, and the plugin is on. Without one of them the entry answers that the plugin is not available, and no job starts.
 
-The web app gets its store and trust file under the names `WEFT_INTERACTIVE_PLUGIN_STORE` and `WEFT_INTERACTIVE_PLUGIN_KEYS`, which nothing else reads. An installation that sets `WEFT_PLUGIN_ARTEFACT_STORE` and `WEFT_PRIVATE_PLUGIN_KEYS` itself, for development or for a test, runs code on every entry as before. Packages without code are not affected.
+Two entries stay closed there. Assistants run no private code, because MCP gets no trust file. The action that lists products with the code of the official Sales plugin does not run either, because it reads other settings.
+
+The web app gets its store and trust file under the names `WEFT_INTERACTIVE_PLUGIN_STORE` and `WEFT_INTERACTIVE_PLUGIN_KEYS`. The names are from the time when only interactive operations read them. An installation that sets `WEFT_PLUGIN_ARTEFACT_STORE` and `WEFT_PRIVATE_PLUGIN_KEYS` itself, for development or for a test, works as before.
+
+People and events share the one runner of the server. A person who waits goes first. When the queue is full, or the wait is over, a tab is left out or shows only the links of its screens, an action, a flow or a document answers that it is not available, and an event is written in the log as failed. Weft does not send that event again.
+
+While a restored copy is under review, no entry runs a package with code.
 
 ### Call it from a page
 
@@ -316,6 +322,7 @@ These rules apply to the older entries on every installation. A card needs no ch
 - A write of a record, an undo, a number, an anchor or the confirmation of a flow is saved only while the web session is open. If the session ends first, nothing is saved.
 - `POST /plugins/<pluginId>/actions` and `/flow` accept only the content type `application/json`, and answer 415 to any other. The forms of Weft already send it.
 - The receipt of a write with an `idempotencyKey` now has a random salt, and is deleted when the contact is erased. A write from before the update is still recognised. The old receipts do not say whose they are, so the first erasure of any contact deletes all of them. A repeat of such an old write then answers `record_exists` or `version_conflict` in place of `replayed`, and never writes twice.
+- In a published installation, a package with code whose card has contact tabs, actions, flows or events starts to run them after the update. Turn the plugin off first if you do not want this.
 
 ## Plugin screens
 
@@ -342,7 +349,7 @@ Only a signed private package can carry a screen. Declare it next to `ui`:
 - Sign both files in the package. There is one script and one style sheet. Bundle everything into them: images and fonts as `data:` addresses.
 - The files are UTF-8 text. The script cannot contain `</script` or `<!--`, and the style cannot contain `</style`.
 - The package limits apply, so heavy images do not fit. There is no other way to load them yet.
-- The [Docker installation](/docs/self-hosting/docker-compose) installs a package with screens when the package has code with an interactive operation, as for every private package there. The contact tab then shows the links of the screens and nothing else, because the rest of the tab stays closed there.
+- The [Docker installation](/docs/self-hosting/docker-compose) installs a package with screens when the package has code with an interactive operation, as for every private package there. When the code of the contact tab cannot run at that moment, the tab shows only the links of its screens.
 
 [`examples/workshop`](https://github.com/weftcrm/weft/tree/main/examples/workshop) has a complete screen.
 

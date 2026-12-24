@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// What a published installation opens to a private package with code: the interactive operation,
-// and nothing else. The settings come from the file that the installer applies to the web app
-// and to MCP. Every entry then runs once more with the settings of an installation that already
-// runs code everywhere: the same call has to start a job or to return a record there, so a
-// refusal in the published installation is the gate and not a mistake of this test.
-//
-// The people and the company are fictional; addresses use example.test.
+// What a private package with code runs in a published installation: every entry of the web app,
+// and nothing when the barrier, the bundle, the plugin, the runner or a review does not allow it.
+// The settings come from the file that the installer applies to the web app and to MCP. The same
+// entries also run with the settings of an installation of its own, so an answer here is of the
+// installation and not a mistake of this test.
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -50,6 +48,7 @@ import {
   type ApprovedRead,
   verifyPrivate,
 } from "../../../../packages/core/src/plugin-runner/assistant-write.ts";
+import { RunnerError } from "../../../../packages/core/src/plugin-runner/errors.ts";
 import * as gate from "../../../../packages/core/src/plugin-runner/gate.ts";
 import * as supervisor from "../../../../packages/core/src/plugin-runner/supervisor.ts";
 import { POST as authPost } from "../../app/api/auth/[...all]/route";
@@ -114,7 +113,8 @@ const DEPLOYMENTS = {
 type Settings = { app: Record<string, string>; mcp: Record<string, string> };
 const deployed = new Map<string, Settings>();
 let published: Settings;
-/** The operation of every job that started. */
+const OWN = "its own launcher";
+/** The operation of every job that started, its launcher and who waits for it in the queue. */
 let started: string[] = [];
 
 /** The variables that one file gives to one service, with the paths of this test. */
@@ -390,7 +390,8 @@ beforeAll(async () => {
       await work.start((input) => {
         operation = String((input as { operation?: unknown }).operation ?? "event or contact");
       }, signal);
-      started.push(`${operation} at ${config.socketPath ?? "its own launcher"}`);
+      const place = config.queue ? `, for a ${config.queue.kind}` : "";
+      started.push(`${operation} at ${config.socketPath ?? OWN}${place}`);
       work.result?.({ note: "done" });
       return "complete";
     },
@@ -427,18 +428,6 @@ const generation = async (plugin: string) =>
     )
   ).rows[0]?.g as string;
 
-/** Rows that a job, a queued event or a write of a plugin would leave. */
-const traces = async () =>
-  (
-    await admin.query(
-      `select (select count(*)::int from weft.plugin_data) records,
-              (select count(*)::int from weft.plugin_sheets) sheets,
-              (select count(*)::int from weft.plugin_contexts) contexts,
-              (select count(*)::int from weft.plugin_event_contexts) events,
-              (select count(*)::int from weft.plugin_jobs) jobs`,
-    )
-  ).rows[0];
-
 /** Every entry of the application that a plugin with code had before the interactive one. */
 const entries: Record<string, () => Promise<unknown>> = {
   "contact tab": async () => {
@@ -447,7 +436,7 @@ const entries: Record<string, () => Promise<unknown>> = {
       params({ id: contact }),
     );
     const tabs = (await response.json()) as { pluginId: string; content: { blocks: object[] } }[];
-    // A tab with no block has only the link of a screen, which runs no code.
+    // A tab with no block has only the links of its screens, which run no job.
     return [PANELS, SHEETS].flatMap((id) =>
       tabs
         .filter((tab) => tab.pluginId === id)
@@ -605,7 +594,7 @@ const entries: Record<string, () => Promise<unknown>> = {
     return runHostedPlugin(business, jobs, {
       companyId: company,
       fact: fact.rows[0]?.id as string,
-    });
+    }).catch((error: { code?: string }) => error.code);
   },
   "Sales action": () => venditeAction(business, jobs, company, owner, "sales.products.list@1"),
 };
@@ -695,33 +684,89 @@ it("reads the settings that each published installation gives to the web app and
   }
 });
 
+const LAUNCHER = "/var/lib/weft-plugin-launcher/channel/launcher.sock";
+/** What each entry answers when the code of the plugin runs. */
+const OPEN = {
+  "contact tab": [PANELS, SHEETS],
+  menu: [`/plugins/${PANELS}`, `/plugins/${SHEETS}`],
+  "record action": [200, "accepted"],
+  "action from a contact": [200, "accepted"],
+  "action from the menu": [200, "accepted"],
+  "plugin record, written": [200, "saved"],
+  "plugin record, read": [200, "ok"],
+  "model of a file": 200,
+  "flow of a contact": "invalid_output",
+  "flow of a quote line": [SHEETS],
+  document: "invalid document",
+  "new contact, as an event": 1,
+  "event of a contact": "complete",
+  // The double asks for no list, so only the started job tells this answer from a refusal.
+  "Sales action": "invalid",
+};
+/** What each entry answers when Weft does not trust the code, or may not run it. */
+const SHUT = {
+  "contact tab": [],
+  menu: [],
+  "record action": [409, "plugin_disabled"],
+  "action from a contact": [409, "plugin_disabled"],
+  "action from the menu": [409, "plugin_disabled"],
+  "plugin record, written": [403, "denied"],
+  "plugin record, read": [403, "denied"],
+  "model of a file": 404,
+  "flow of a contact": "plugin_invalid",
+  "flow of a quote line": [],
+  document: "unavailable",
+  // The contact is saved, and its event starts nothing.
+  "new contact, as an event": 1,
+  "event of a contact": "failed",
+  "Sales action": "invalid",
+};
+/** The jobs that each entry starts, at this launcher. Only the published one has a queue. */
+const jobsAt = (launcher: string) => {
+  const job = (operation: string, kind = "person") => [
+    `${operation}@1 at ${launcher}${launcher === OWN ? "" : `, for a ${kind}`}`,
+  ];
+  return {
+    "contact tab": job("core.contact.read"),
+    menu: [],
+    "record action": [],
+    "action from a contact": job("panels.run"),
+    "action from the menu": job("panels.run"),
+    "plugin record, written": [],
+    "plugin record, read": [],
+    "model of a file": [],
+    "flow of a contact": job("workshop.measure"),
+    "flow of a quote line": [],
+    document: job("workshop.supplier"),
+    "new contact, as an event": job("core.contact.created", "background"),
+    "event of a contact": job("core.contact.created", "background"),
+  };
+};
+/** Goes through every entry. `before` runs in front of each one. */
+async function enterAll(before: () => Promise<unknown> = async () => {}) {
+  // An earlier pass has written the same records.
+  await admin.query("delete from weft.plugin_data");
+  const answers: Record<string, unknown> = {};
+  const jobsOf: Record<string, string[]> = {};
+  for (const [name, enter] of Object.entries(entries)) {
+    await before();
+    started = [];
+    later.length = 0;
+    answers[name] = await enter();
+    jobsOf[name] = started;
+  }
+  return { answers, jobsOf };
+}
+
 it.each(Object.keys(DEPLOYMENTS))(
-  "opens only the interactive operation to a package with code in a published installation: %s",
+  "opens every entry of the web app to a package with code in a published installation: %s",
   async (name) => {
     const published = deployed.get(name) as Settings;
     use(published.app);
-    const before = await traces();
-    const answers: Record<string, unknown> = {};
-    for (const [name, enter] of Object.entries(entries)) answers[name] = await enter();
-    expect(answers).toEqual({
-      "contact tab": [`links of ${PANELS}`, `links of ${SHEETS}`],
-      menu: [],
-      "record action": [409, "plugin_disabled"],
-      "action from a contact": [409, "plugin_disabled"],
-      "action from the menu": [409, "plugin_disabled"],
-      "plugin record, written": [403, "denied"],
-      "plugin record, read": [403, "denied"],
-      "model of a file": 404,
-      "flow of a contact": "plugin_invalid",
-      "flow of a quote line": [],
-      document: "unavailable",
-      // The action does not even read the event of the new contact.
-      "new contact, as an event": 0,
-      "event of a contact": "unavailable",
-      "Sales action": "invalid",
-    });
-    expect(started).toEqual([]);
-    expect(await traces()).toEqual(before);
+    const { answers, jobsOf } = await enterAll();
+    expect(answers).toEqual(OPEN);
+    // The code of the official Sales plugin is another road, which stays closed.
+    expect(jobsOf).toEqual({ ...jobsAt(LAUNCHER), "Sales action": [] });
 
     // Not even the review that the launcher asks for: MCP leaves the store as it is.
     await Promise.all((await reviews()).map((path) => rm(path)));
@@ -730,14 +775,149 @@ it.each(Object.keys(DEPLOYMENTS))(
     expect(await reviews()).toEqual([]);
 
     use(published.app);
+    started = [];
     const response = await price();
     expect(await response.json()).toEqual({ status: "ok", output: { note: "done" } });
-    expect(started).toEqual([
-      "panels.price@1 at /var/lib/weft-plugin-launcher/channel/launcher.sock",
-    ]);
+    expect(started).toEqual([`panels.price@1 at ${LAUNCHER}, for a person`]);
     expect(await shown()).toBe(true);
     use({});
     expect(await screen()).toEqual(NO_SCREEN);
+  },
+);
+
+/** The state of both plugins, so each entry meets the wrong bundle first. */
+const pluginStates = async () =>
+  (
+    await admin.query(
+      `select id,state,integrity_failed,context_revision,event_enabled_order,event_enabled_xact::text
+         from weft.plugins where plugin_id=any($1)`,
+      [[PANELS, SHEETS]],
+    )
+  ).rows;
+const restore = async (rows: Awaited<ReturnType<typeof pluginStates>>) => {
+  await admin.query("set session_replication_role=replica");
+  try {
+    for (const row of rows)
+      await admin.query(
+        `update weft.plugins set state=$2,integrity_failed=$3,context_revision=$4,
+           event_enabled_order=$5,event_enabled_xact=$6::xid8 where id=$1`,
+        [
+          row.id,
+          row.state,
+          row.integrity_failed,
+          row.context_revision,
+          row.event_enabled_order,
+          row.event_enabled_xact,
+        ],
+      );
+  } finally {
+    await admin.query("reset session_replication_role");
+  }
+};
+
+/** Each reason to run no code: how it begins and ends, and the answers that differ from SHUT. */
+const REASONS: Record<string, { answers?: object; begin: () => Promise<() => Promise<unknown>> }> =
+  {
+    ...Object.fromEntries(
+      (["barrier_report_missing", "barrier_report_stale"] as const).map((status) => [
+        status,
+        {
+          answers: {
+            // These two name the reason, which the owner can repair.
+            "Sales action": status,
+            document: "Sales is off, so quotes are read only",
+          },
+          begin: async () => {
+            vi.mocked(gate.targetBarrierStatus).mockResolvedValue(status);
+            return async () =>
+              vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_ready");
+          },
+        },
+      ]),
+    ),
+    "plugin off": {
+      // A plugin that is off is no recipient, so the event has nothing to deliver.
+      answers: { "event of a contact": "complete", "flow of a contact": "plugin_disabled" },
+      begin: async () => {
+        for (const id of [PANELS, SHEETS])
+          await changePlugin(business, company, owner, "disable", id);
+        return async () => {
+          for (const id of [PANELS, SHEETS])
+            expect(await changePlugin(business, company, owner, "enable", id)).toEqual({
+              answer: "enabled",
+            });
+        };
+      },
+    },
+    "runner busy": {
+      // Only the code waits: what needs no job goes on.
+      answers: {
+        ...OPEN,
+        "action from a contact": [503, "unavailable"],
+        "action from the menu": [503, "unavailable"],
+        "contact tab": [`links of ${PANELS}`, SHEETS],
+        "flow of a contact": "unavailable",
+        document: "runner_busy",
+        "event of a contact": "runner_busy",
+      },
+      begin: async () => {
+        const start = vi.mocked(supervisor.startTargetSupervisor);
+        const usual = start.getMockImplementation();
+        start.mockRejectedValue(new RunnerError("runner_busy"));
+        return async () => usual && start.mockImplementation(usual);
+      },
+    },
+    "wrong bundle": {
+      begin: async () => {
+        const rows = await pluginStates();
+        const { rows: codes } = await admin.query<{ code_digest: string }>(
+          "select distinct code_digest from weft.private_plugin_packages where code_digest is not null",
+        );
+        const store = join(directory, "store");
+        const names = (await readdir(store)).filter(
+          (name) => codes.some((c) => name.startsWith(c.code_digest)) && !name.endsWith(".json"),
+        );
+        expect(names.length).toBeGreaterThan(0);
+        const bytes = await Promise.all(names.map((name) => readFile(join(store, name))));
+        const write = async (index: number, value: Buffer | string) => {
+          await rm(join(store, names[index] as string), { force: true });
+          await writeFile(join(store, names[index] as string), value, { mode: 0o444 });
+        };
+        for (const index of names.keys()) await write(index, "export const other = 1;\n");
+        return async () => {
+          for (const [index, value] of bytes.entries()) await write(index, value);
+          await restore(rows);
+        };
+      },
+    },
+    "review of a restored copy": {
+      begin: async () => {
+        await admin.query("comment on schema weft_meta is 'review'");
+        return () => admin.query("comment on schema weft_meta is null");
+      },
+    },
+  };
+
+it.each(Object.keys(REASONS))(
+  "starts no job of a package with code on any entry of a published installation: %s",
+  async (name) => {
+    use(published.app);
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const reason = REASONS[name] as (typeof REASONS)[string];
+    const rows = await pluginStates();
+    const end = await reason.begin();
+    try {
+      const { answers, jobsOf } = await enterAll(async () => {
+        if (name === "wrong bundle") await restore(rows);
+      });
+      expect(answers).toEqual({ ...SHUT, ...reason.answers });
+      expect(Object.values(jobsOf).flat()).toEqual([]);
+    } finally {
+      await end();
+      log.mockRestore();
+    }
+    // The reason was the only one.
+    expect((await price()).status).toBe(200);
   },
 );
 
@@ -914,51 +1094,16 @@ it("says in the log why an interactive operation is unavailable, for every setti
 
 it("changes nothing where an installation already runs code on every entry", async () => {
   use(own());
-  const answers: Record<string, unknown> = {};
-  const jobsOf: Record<string, string[]> = {};
-  for (const [name, enter] of Object.entries(entries)) {
-    started = [];
-    answers[name] = await enter();
-    jobsOf[name] = started;
-  }
-  expect(answers).toEqual({
-    "contact tab": [PANELS, SHEETS],
-    menu: [`/plugins/${PANELS}`, `/plugins/${SHEETS}`],
-    "record action": [200, "accepted"],
-    "action from a contact": [200, "accepted"],
-    "action from the menu": [200, "accepted"],
-    "plugin record, written": [200, "saved"],
-    "plugin record, read": [200, "ok"],
-    "model of a file": 200,
-    "flow of a contact": "invalid_output",
-    "flow of a quote line": [SHEETS],
-    document: "invalid document",
-    "new contact, as an event": 1,
-    "event of a contact": "complete",
-    // The double asks for no list, so only the started job tells this answer from a refusal.
-    "Sales action": "invalid",
-  });
-  const job = (operation: string) => [`${operation}@1 at its own launcher`];
+  const { answers, jobsOf } = await enterAll();
+  expect(answers).toEqual(OPEN);
   expect(jobsOf).toEqual({
-    "contact tab": job("core.contact.read"),
-    menu: [],
-    "record action": [],
-    "action from a contact": job("panels.run"),
-    "action from the menu": job("panels.run"),
-    "plugin record, written": [],
-    "plugin record, read": [],
-    "model of a file": [],
-    "flow of a contact": job("workshop.measure"),
-    "flow of a quote line": [],
-    document: job("workshop.supplier"),
-    "new contact, as an event": job("core.contact.created"),
-    "event of a contact": job("core.contact.created"),
-    "Sales action": job("sales.products.list"),
+    ...jobsAt(OWN),
+    "Sales action": [`sales.products.list@1 at ${OWN}`],
   });
   expect(await assistant()).toBe("verified");
   started = [];
   expect((await price()).status).toBe(200);
-  expect(started).toEqual(["panels.price@1 at its own launcher"]);
+  expect(started).toEqual([`panels.price@1 at ${OWN}, for a person`]);
 
   // The interactive operation has no second way in: the older action entry does not run it.
   started = [];
@@ -981,27 +1126,25 @@ it("changes nothing where an installation already runs code on every entry", asy
   expect(await declared("panels.run@1")).toBe("complete");
 });
 
-it("installs in a published installation only a package with code that has an interactive operation", async () => {
+it("installs any signed private package in a published installation", async () => {
   use(published.app);
-  const plain = {
-    ...saluti,
-    id: "com.example.plain",
-    publisher: "bottega",
-  };
-  for (const code of ["export {};\n", null])
-    expect(await install(plain, code)).toEqual({ answer: "private_trust_unavailable" });
-  // What another configuration installed stays closed: it cannot be enabled again here.
-  use(own());
-  expect(await install(plain)).toEqual({ answer: "installed" });
-  await changePlugin(business, company, owner, "disable", plain.id);
-  use(published.app);
-  expect(await changePlugin(business, company, owner, "enable", plain.id)).toEqual({
-    answer: "integrity_unavailable",
-  });
-  expect(await changePlugin(business, company, owner, "disable", PANELS)).toMatchObject({
-    answer: "disabled",
-  });
-  expect(await changePlugin(business, company, owner, "enable", PANELS)).toMatchObject({
-    answer: "enabled",
+  for (const [id, code] of [
+    ["com.example.plain", "export {};\n"],
+    ["com.example.words", null],
+  ] as const) {
+    expect(await install({ ...saluti, id, publisher: "bottega" }, code)).toEqual({
+      answer: "installed",
+    });
+    for (const [change, answer] of [
+      ["disable", "disabled"],
+      ["enable", "enabled"],
+      ["disable", "disabled"],
+    ] as const)
+      expect(await changePlugin(business, company, owner, change, id)).toEqual({ answer });
+  }
+  // Without the keys nothing private is installed.
+  use({ ...published.app, WEFT_INTERACTIVE_PLUGIN_KEYS: "" });
+  expect(await install({ ...saluti, id: "com.example.late", publisher: "bottega" })).toEqual({
+    answer: "private_trust_unavailable",
   });
 });

@@ -37,9 +37,11 @@ import {
   officialCodePlugins,
   officialPlugin,
 } from "../plugin-integrity/index.ts";
+import { pluginSettings } from "../plugin-integrity/private.ts";
 import { sweepOfficialPluginStages } from "../plugin-integrity/stages.ts";
 import { loadOfficialPlugin, loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
 import { repositoryRoot } from "../repository-root.ts";
+import { MCP_LAUNCHER_SOCKET } from "./launcher-protocol.ts";
 import type { QueueTicket } from "./launcher-queue.ts";
 import { DIGEST } from "./linux.ts";
 import { object, RunnerError, request, TOKEN, UUID } from "./protocol.ts";
@@ -218,17 +220,27 @@ type PrivateAction = {
   interaction?: { context: unknown; result: (value: unknown) => void };
 };
 
+type HostedWork =
+  | { target: PluginContextTarget; token: string }
+  | { companyId: string; fact: string }
+  | PrivateAction;
+
+/** A person waits for a tab, an action, a flow or a document. Nobody waits for an event. */
+function hostedTicket(work: HostedWork): QueueTicket {
+  if ("fact" in work) return queueTicket("background", work.companyId);
+  const { companyId, actor, pluginId } = "target" in work ? work.target : work;
+  return queueTicket("person", companyId, actor.id, pluginId);
+}
+
 /** Contact, action and event hosts share the target gate. No development fallback. */
 export async function runHostedPlugin(
   business: pg.Pool,
   jobs: pg.Pool,
-  work:
-    | { target: PluginContextTarget; token: string }
-    | { companyId: string; fact: string }
-    | PrivateAction,
+  work: HostedWork,
   options: PrivatePluginOptions = {},
 ) {
-  const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+  const settings = pluginSettings();
+  const store = options.store ?? settings.store;
   if (!store) return "unavailable";
   if (
     "fact" in work &&
@@ -241,6 +253,9 @@ export async function runHostedPlugin(
       privateOptions: options,
       artefactStore: store,
       artefacts: {},
+      // The published store belongs to the persistent launcher, which has its own socket.
+      ...(options.store === undefined &&
+        settings.published && { socketPath: MCP_LAUNCHER_SOCKET, queue: hostedTicket(work) }),
     },
     { business, jobs },
   );
