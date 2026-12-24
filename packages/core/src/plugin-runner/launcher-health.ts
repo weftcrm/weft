@@ -34,9 +34,13 @@ export class LauncherHealth {
     this.#log("closed: the cleanup of a run was not proved. The next request repeats it");
   }
 
+  get open(): boolean {
+    return this.#closedAt === undefined;
+  }
+
   /** For a run under a turn that is already open: it never waits for a cleanup. */
   requireOpen(): void {
-    if (this.#closedAt !== undefined) throw new RunnerError("runner_unavailable");
+    if (!this.open) throw new RunnerError("runner_unavailable");
   }
 
   /** For a request that may lead to a cleanup. Refuses while the last one is too recent. */

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import type { Readable, Writable } from "node:stream";
 import { RunnerError } from "./errors.ts";
 
 export const MAX_PACKET_BYTES = 64 * 1024;
@@ -62,4 +63,42 @@ export async function* launcherPackets(source: AsyncIterable<Buffer>) {
     }
   }
   if (headerUsed !== 0) throw new RunnerError("protocol");
+}
+
+/**
+ * Hands the core's bytes to the broker. The first line is the start frame, and the broker releases
+ * the plugin only when it has all of it. So each piece of that line is handed over in the same step
+ * that looks whether the launcher is open, and `refuse` runs instead when it is not: then the
+ * plugin never starts. After that line the job is an ordinary one, and runs to its end.
+ * Returns what stops the relay.
+ */
+export function relayStart(
+  core: Readable,
+  broker: Writable,
+  open: () => boolean,
+  refuse: () => void,
+): () => void {
+  let started = false;
+  const more = () => core.resume();
+  const end = () => broker.end();
+  const data = (chunk: Buffer) => {
+    if (!started && !open()) {
+      stop();
+      refuse();
+      return;
+    }
+    started ||= chunk.includes(10);
+    if (broker.write(chunk)) return;
+    core.pause();
+    broker.once("drain", more);
+  };
+  function stop() {
+    core.off("data", data);
+    core.off("end", end);
+    broker.off("drain", more);
+  }
+  core.on("data", data);
+  core.once("end", end);
+  core.resume();
+  return stop;
 }

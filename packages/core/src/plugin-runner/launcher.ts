@@ -25,7 +25,12 @@ import {
   requireLease,
 } from "./launcher-protocol.ts";
 import { LauncherQueue, type Turn } from "./launcher-queue.ts";
-import { brokerPacket, launcherPacket, MAX_PACKET_BYTES } from "./launcher-transport.ts";
+import {
+  brokerPacket,
+  launcherPacket,
+  MAX_PACKET_BYTES,
+  relayStart,
+} from "./launcher-transport.ts";
 import {
   cleanContainer,
   cleanLeftovers,
@@ -165,6 +170,11 @@ async function relayBroker(out: Readable, socket: Socket, signal: AbortSignal) {
   return bytes;
 }
 
+/** Another job may close the launcher while this one waits for its start. */
+function requireStart(): void {
+  if (!health.open) throw new RunnerError("not_started");
+}
+
 async function run(
   socket: Socket,
   digest: string,
@@ -185,8 +195,7 @@ async function run(
     signal.throwIfAborted();
     await createContainer(name, containerOptions(name, runtime.image, path, limits, instance));
     signal.throwIfAborted();
-    // Another job of the same lease may have closed the launcher in the meantime.
-    health.requireOpen();
+    requireStart();
     const plugin = spawn(DOCKER, [...DOCKER_HOST, "start", "-ai", name], {
       env: ENV,
       stdio: ["pipe", "pipe", "ignore"],
@@ -196,7 +205,7 @@ async function run(
     plugin.stdin.on("error", () => undefined);
     await verifyContainer(name, limits);
     signal.throwIfAborted();
-    health.requireOpen();
+    requireStart();
     const brokerScope = `/sys/fs/cgroup/system.slice/${name}-broker.scope`;
 
     const broker = spawn(
@@ -260,15 +269,24 @@ async function run(
     plugin.stdout.pipe(input);
     output.pipe(plugin.stdin, { end: false });
     const relayed = relayBroker(fromBroker, socket, signal).catch(() => 0);
-    socket.pipe(toBroker);
+    let refused = false;
+    const stopRelay = relayStart(
+      socket,
+      toBroker,
+      () => health.open,
+      () => {
+        refused = true;
+        abort();
+      },
+    );
     try {
       const { code, stoppedBy } = await exit;
       const brokerOutput = await relayed;
-      if (code !== 0 && !signal.aborted) {
+      if (code !== 0 && !signal.aborted && !refused) {
         console.error("weft launcher: broker exited", code, stoppedBy, brokerOutput, startupError);
       }
-      outcome = code === 0 ? "closed" : "broker_failed";
-      if (plugin.stdout.readableEnded && code === 0 && !signal.aborted) {
+      outcome = refused ? "not_started" : code === 0 ? "closed" : "broker_failed";
+      if (!refused && plugin.stdout.readableEnded && code === 0 && !signal.aborted) {
         const status = await docker(["wait", name]);
         const oom = await docker(["inspect", "--format", "{{.State.OOMKilled}}", name]);
         // A clean exit lets the supervisor use the broker's framed outcome.
@@ -286,7 +304,7 @@ async function run(
       }
     } finally {
       signal.removeEventListener("abort", abort);
-      socket.unpipe(toBroker);
+      stopRelay();
       try {
         await killGroup(brokerScope);
         await waitForEmptyGroup(brokerScope);
@@ -391,7 +409,8 @@ async function serve(socket: Socket) {
     current.turn.busy(true);
     try {
       const outcome = await done;
-      frame(socket, "closed", { outcome: deadline.aborted ? "launcher_timeout" : outcome });
+      const late = deadline.aborted && outcome !== "not_started";
+      frame(socket, "closed", { outcome: late ? "launcher_timeout" : outcome });
     } finally {
       current.active.delete(request.installation);
       current.turn.busy(current.active.size > 0);

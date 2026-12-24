@@ -138,8 +138,8 @@ export async function runInteractiveOperation(
   // `busy` promises that the plugin did not start, whatever was too slow after it did.
   const busy = (): InteractiveAnswer => ({ status: started ? "failed" : "busy" });
   try {
-    const answer = await interactive(business, jobs, companyId, actor, request, options, () => {
-      started = true;
+    const answer = await interactive(business, jobs, companyId, actor, request, options, (sent) => {
+      started = sent;
     });
     return answer.status === "busy" ? busy() : answer;
   } catch (error) {
@@ -158,7 +158,7 @@ async function interactive(
   actor: PersonActor,
   request: InteractiveRequest,
   options: PrivatePluginOptions,
-  started: () => void,
+  started: (sent: boolean) => void,
 ): Promise<InteractiveAnswer> {
   const { pluginId, contactId, operation, signal } = request;
   const refused = (status: InteractiveRefusal) => ({ status }) as const;
@@ -255,7 +255,7 @@ async function interactive(
     reads: card.reads ?? [],
     ...(card.purpose !== undefined && { purpose: card.purpose }),
     signal,
-    started,
+    started: () => started(true),
     result(value) {
       produced = { value };
     },
@@ -285,6 +285,8 @@ async function interactive(
     await runner.close();
   }
   signal.throwIfAborted();
+  // Certain, also when the start was on its way: the launcher kept it from the plugin.
+  if (outcome === "not_started") started(false);
   if (outcome === null || outcome === "context_denied") return lost();
   if (outcome === "plugin_changed") return refused("plugin_updated");
   // The server was full or too slow, and nothing of the plugin ran.

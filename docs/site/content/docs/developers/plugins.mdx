@@ -278,7 +278,7 @@ The host runs one plugin job at a time. Calls that arrive together wait in a sho
 | Longest wait of a person | 8 seconds |
 | Longest wait of a background job | 15 seconds |
 
-People go first. After three people in a row, a waiting background job takes the next turn. Every other job waits as background work: other plugin screens, contact events and assistant tools. The jobs of assistants also count for their plugin. An assistant tool never waits longer than the time its caller has left for the job: a busy server, or one that was too slow to start the plugin, answers `plugin_busy`, which can be tried again, and not `plugin_unavailable`. Keep an operation well under one second: everybody behind it waits.
+People go first. After three people in a row, a waiting background job takes the next turn. Every other job waits as background work: other plugin screens, contact events and assistant tools. The jobs of assistants also count for their plugin. An assistant tool never waits longer than the time its caller has left for the job: a busy server, or one that was too slow to start the plugin, answers `plugin_busy`, which can be tried again, and not `plugin_unavailable`. The launcher closes when it cannot prove that it cleaned up a job. A job that still waits for its start then ends without running your code, and the same call can be sent again. A job whose code already started runs to its end as usual. Keep an operation well under one second: everybody behind it waits.
 
 ### Compatibility
 

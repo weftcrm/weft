@@ -2452,6 +2452,22 @@ it("lets a call that never started be sent again, and saves it once", async () =
   expect(await receipts(id)).toHaveLength(1);
 });
 
+it("answers busy when the launcher kept a start that was sent, and saves the key once", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  // The host sent the start, and the launcher closed before it reached the plugin.
+  stage.plugin = async () => {
+    throw new RunnerError("not_started");
+  };
+  expect(await call(id, { key })).toEqual({ status: "busy" });
+  expect(await rows(id)).toEqual([]);
+  stage.plugin = saving;
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
 it("answers failed for a plugin that started and broke, and saves nothing twice", async () => {
   const id = await contact();
   const key = randomUUID();

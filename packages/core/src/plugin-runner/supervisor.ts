@@ -114,12 +114,14 @@ function armDeadline(socket: Socket, milliseconds: number) {
 }
 
 /**
- * What an outcome says about the plugin. The broker releases the code of a plugin only when it
- * gets the start frame, so without that frame nothing of the plugin ran, whatever went wrong.
- * Then a server that was too slow is `not_started`, and the same work can be asked again.
+ * What an outcome says about the plugin, for the lease and for each run. The broker releases the
+ * code of a plugin only when it gets the start frame, so without that frame nothing of the plugin
+ * ran, whatever went wrong. Then any time limit is `not_started`, and the same work can be asked
+ * again. `started` is true as well when it is not certain.
  */
 export function settledOutcome(outcome: string, started: boolean): string {
-  if (started) return outcome === "runtime_timeout" ? "runtime_failed" : outcome;
+  if (started)
+    return outcome === "runtime_timeout" || outcome === "not_started" ? "runtime_failed" : outcome;
   if (["runtime_timeout", "launcher_timeout", "wall_timeout"].includes(outcome))
     return "not_started";
   return outcome === "runtime_failed" ? "runner_unavailable" : outcome;
@@ -154,9 +156,7 @@ export async function openSupervisor(
     if (packet?.source !== "launcher") throw new RunnerError("barrier_unavailable");
     const initial = object(JSON.parse(packet.body.toString("utf8")));
     if (initial.type === "closed" && typeof initial.outcome === "string") {
-      throw new RunnerError(
-        initial.outcome === "runtime_timeout" ? "not_started" : initial.outcome,
-      );
+      throw new RunnerError(initial.outcome);
     }
     if (
       initial.type !== "lease" ||
@@ -168,7 +168,9 @@ export async function openSupervisor(
     token = initial.token;
   } catch (error) {
     control.destroy();
-    throw error instanceof RunnerError ? error : new RunnerError("barrier_unavailable");
+    throw new RunnerError(
+      error instanceof RunnerError ? settledOutcome(error.code, false) : "barrier_unavailable",
+    );
   } finally {
     cancelHandshake();
     lifetime?.removeEventListener("abort", abortControl);
@@ -180,8 +182,8 @@ export async function openSupervisor(
 
   async function supervise(work: SupervisedWork, stop: AbortSignal): Promise<string> {
     let started = false;
-    const outcome = await attempt(work, stop, () => {
-      started = true;
+    const outcome = await attempt(work, stop, (sent) => {
+      started = sent;
     });
     return settledOutcome(outcome, started);
   }
@@ -189,7 +191,7 @@ export async function openSupervisor(
   async function attempt(
     work: SupervisedWork,
     stop: AbortSignal,
-    starting: () => void,
+    starting: (sent: boolean) => void,
   ): Promise<string> {
     const deadline = AbortSignal.timeout(config.deadlines?.workMs ?? WORK_TIMEOUT_MS);
     const signal = AbortSignal.any([stop, deadline, ...(work.signal ? [work.signal] : [])]);
@@ -240,6 +242,8 @@ export async function openSupervisor(
             unhealthy = true;
             return message.outcome;
           }
+          // The launcher closed first and kept the start frame from the broker.
+          if (message.outcome === "not_started") starting(false);
           if (forced) return forced;
           broker.finish();
           if (message.outcome === "closed" || message.outcome === "broker_failed") return outcome;
@@ -253,7 +257,7 @@ export async function openSupervisor(
               await work.start((input) => {
                 end.throwIfAborted();
                 if (ready) throw new RunnerError("protocol");
-                starting();
+                starting(true);
                 channel.write(
                   encode(
                     {

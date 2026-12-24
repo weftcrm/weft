@@ -4,9 +4,11 @@ import type * as Files from "node:fs/promises";
 import { mkdtemp, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import type * as Timers from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LauncherHealth, RETRY_CLEANUP_MS } from "../src/plugin-runner/launcher-health.ts";
+import { relayStart } from "../src/plugin-runner/launcher-transport.ts";
 import {
   cleanContainer,
   cleanLeftovers,
@@ -24,6 +26,9 @@ const host = vi.hoisted(() => ({
   slow: false,
   keeps: false,
   commands: [] as string[],
+  /** The time limit of each command, and what happens while it runs. */
+  limits: [] as number[],
+  runs: () => {},
   containers: new Map<string, string>(),
   scopes: [] as string[],
   /** Ends a creation that Docker still works on, as its client sees it. */
@@ -48,6 +53,8 @@ vi.mock("node:child_process", async (original) => {
     execFile(_file: string, all: string[], options: { timeout: number }, done: Done) {
       const args = all.slice(2);
       host.commands.push(args.join(" "));
+      host.limits.push(options.timeout);
+      host.runs();
       if (args[0] === "create") {
         host.created = () => {
           host.containers.set(mine, label(own));
@@ -107,6 +114,8 @@ beforeEach(() => {
     slow: false,
     keeps: false,
     commands: [],
+    limits: [],
+    runs: () => {},
     scopes: [],
     created: undefined,
   });
@@ -242,20 +251,99 @@ it("proves nothing before a creation that was too slow has ended", async () => {
   expect(host.containers.has(mine)).toBe(false);
 });
 
-it("ends a cleanup that takes too long, and stays closed", async () => {
+it("gives a whole cleanup one time, and each command only what is left of it", async () => {
   const names = Array.from(
-    { length: 3 },
+    { length: 6 },
     (_, n) => `weft-plugin-00000000-0000-4000-8000-0000000000b${n}`,
   );
-  host.containers = new Map(names.map((name) => [name, label(own)]));
-  const start = Date.now();
-  let steps = 0;
-  // Each look at the clock is four seconds later than the one before.
-  vi.spyOn(Date, "now").mockImplementation(() => start + 4_000 * steps++);
+  // One run: two commands remove its container, and two list what is left.
+  const cases = [
+    { takes: 2_400, runs: 1, proved: true, limits: [5_000, 5_000, 5_000, 2_800] },
+    // The last command ends well, but one second after the end. No run has a folder to remove.
+    { takes: 2_750, runs: 1, folders: false, proved: false, limits: [5_000, 5_000, 4_500, 1_750] },
+    // Nothing more starts after the end.
+    { takes: 4_000, runs: 6, proved: false, limits: [5_000, 5_000, 2_000] },
+  ];
+  let now = Date.now();
+  vi.spyOn(Date, "now").mockImplementation(() => now);
   try {
-    await expect(cleanLeftovers(own, new Map())).rejects.toMatchObject({ code: "cleanup_failed" });
+    for (const { takes, runs, proved, limits, folders } of cases) {
+      const left = names.slice(0, runs);
+      host.containers = new Map(left.map((name) => [name, label(own)]));
+      host.limits = [];
+      host.runs = () => {
+        now += takes;
+      };
+      const cleaned = cleanLeftovers(
+        own,
+        folders === false ? new Map() : new Map(left.map((name) => [name, "/nowhere/weft"])),
+      );
+      if (proved) await cleaned;
+      else await expect(cleaned).rejects.toMatchObject({ code: "cleanup_failed" });
+      expect(host.limits, String(takes)).toEqual(limits);
+    }
   } finally {
     vi.mocked(Date.now).mockRestore();
   }
-  expect(host.containers.size).toBe(1);
+});
+
+/** A job that waits for its start in front of a broker, while the launcher is open. */
+function waiting() {
+  const health = new LauncherHealth(
+    async () => {},
+    () => {},
+  );
+  const core = new PassThrough();
+  const broker = new PassThrough();
+  const refuse = vi.fn();
+  relayStart(core, broker, () => health.open, refuse);
+  const given = () => String(broker.read() ?? "");
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
+  return { health, core, given, refuse, turn };
+}
+
+it("keeps the start from a plugin when the launcher closed while the job waited", async () => {
+  for (const before of ["", '{"type":"sta']) {
+    const { health, core, given, refuse, turn } = waiting();
+    if (before) core.write(before);
+    await turn();
+    // Another job closes the launcher, and only then the rest of the start arrives.
+    health.close(mine, "/run/weft-plugin-x");
+    core.write('rt"}\n{"id":"1"}\n');
+    core.write("more\n");
+    await turn();
+    expect(given()).toBe(before);
+    expect(refuse).toHaveBeenCalledTimes(1);
+  }
+});
+
+it("lets a job whose start was given run to its end after the launcher closed", async () => {
+  const { health, core, given, refuse, turn } = waiting();
+  core.write('{"type":"start"}\n');
+  await turn();
+  health.close(mine, "/run/weft-plugin-x");
+  core.write('{"id":"1"}\n');
+  await turn();
+  expect(given()).toBe('{"type":"start"}\n{"id":"1"}\n');
+  expect(refuse).not.toHaveBeenCalled();
+});
+
+it("relays more than the broker can hold, whole and in order, and then its end", async () => {
+  const { core, turn } = waiting();
+  core.destroy();
+  const source = new PassThrough();
+  const broker = new PassThrough({ highWaterMark: 16 });
+  relayStart(
+    source,
+    broker,
+    () => true,
+    () => {},
+  );
+  const text = Array.from({ length: 500 }, (_, n) => `line ${n}\n`).join("");
+  for (let at = 0; at < text.length; at += 100) source.write(text.slice(at, at + 100));
+  source.end();
+  await turn();
+  let read = "";
+  for await (const chunk of broker) read += chunk;
+  expect(read).toBe(text);
 });

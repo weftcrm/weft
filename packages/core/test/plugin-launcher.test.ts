@@ -200,7 +200,7 @@ it("times out a silent launcher handshake", async () => {
   const fake = await fakeLauncher([() => {}]);
   try {
     await expect(openSupervisor(config, fake.connect, 100)).rejects.toMatchObject({
-      code: "launcher_timeout",
+      code: "not_started",
     });
   } finally {
     await fake.close();
@@ -353,6 +353,37 @@ it("says not_started when Docker is too slow to give a lease", async () => {
     await expect(openSupervisor(config, fake.connect, 5_000)).rejects.toMatchObject({
       code: "not_started",
     });
+  } finally {
+    await fake.close();
+  }
+});
+
+it("believes the launcher, and only it, that a start which was sent never arrived", async () => {
+  const answer = (last: Buffer) => (socket: Socket) => {
+    // The supervisor answers `ready` with the start frame.
+    socket.once("data", () => socket.end(last));
+    socket.write(brokerPacket(wire({ type: "ready" })));
+  };
+  const fake = await fakeLauncher([
+    leased,
+    answer(launcherPacket({ type: "closed", outcome: "not_started" })),
+    answer(
+      Buffer.concat([
+        brokerPacket(wire({ type: "end", outcome: "not_started" })),
+        launcherPacket({ type: "closed", outcome: "closed" }),
+      ]),
+    ),
+  ]);
+  try {
+    const supervisor = await openSupervisor(config, fake.connect, 5_000);
+    try {
+      const start = vi.fn(work.start);
+      await expect(supervisor.run({ ...work, start })).resolves.toBe("not_started");
+      await expect(supervisor.run({ ...work, start })).resolves.toBe("runtime_failed");
+      expect(start).toHaveBeenCalledTimes(2);
+    } finally {
+      await supervisor.close();
+    }
   } finally {
     await fake.close();
   }
