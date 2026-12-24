@@ -15,7 +15,7 @@ A price is an amount in euro on one variant. Weft stores it as integer cents. `1
 
 The page has one table for each list. Type in **Search for a product** to find a product, a variant or the plugin article that uses the price. Accents and capital letters make no difference. **On sale**, **Withdrawn** and **All** show how many prices there are of each kind. A withdrawn price has a line through the amount. On a phone each price is a card.
 
-**Set price** adds the first price of a variant. **Add price list** and **Tax preview** open in the same place.
+**Set price** adds the first price of a variant in a list. When the variant already has one there, also a withdrawn one, Weft saves nothing and says so: change it in the table. **Add price list** and **Tax preview** open in the same place.
 
 ## Change, withdraw and put back
 
@@ -23,7 +23,7 @@ The page has one table for each list. Type in **Search for a product** to find a
 2. Select **Withdraw** to take the price off sale. A withdrawn price takes no new line.
 3. Select **Put back on sale** to use it again with the same amount.
 
-If someone else changed the price while your page was open, Weft saves nothing, shows the present amount and says so. Look at it, then change it again if you still want to.
+If someone else changed the price while your page was open, Weft saves nothing, shows the present price and says so. This is true for all four buttons, also when two people press at the same moment. Look at the price, then change it again if you still want to. Saving an amount never puts a withdrawn price back on sale.
 
 Quotes that already hold a price keep the line and the saved amount: a draft can still be revised and accepted, and accepted quotes and orders do not change.
 
@@ -34,7 +34,7 @@ Some plugins sell their own articles, such as a shelf of one model and one width
 1. Add a variant for the article in **Products**, and set its price.
 2. Select **Link**, choose the plugin article and its values, and confirm with **Link**.
 
-**Used by** then shows the article in the words of the plugin. Such a price is used only by the lines of that plugin, and no longer by ordinary lines. A price is linked once. To give the article another price row, withdraw the old one first: a list has one price on sale for each article. If the plugin is off, the page says so and the price stays.
+**Used by** then shows the article in the words of the plugin. Such a price is used only by the lines of that plugin, and no longer by ordinary lines. A price is linked once. To give the article another price row, withdraw the old one first: an article has one price on sale in the whole company, not one for each list. If you sell the same article in two lists, only one of them can have its price. If the plugin is off, the page says so and the price stays.
 
 **Link** appears only when an enabled plugin has such articles.
 

@@ -766,6 +766,7 @@ export {
   readTaxLine,
   readTaxLines,
   readTaxReadiness,
+  type SeenPrice,
   selectRegime,
   setPrice,
   type TaxLineView,

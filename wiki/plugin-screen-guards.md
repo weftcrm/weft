@@ -10,7 +10,7 @@ node scripts/screen-mutants.mjs second-policy guard-webrtc
 
 Where two guards stop the same thing, the row removes both, because one alone changes nothing that a test can see: `guard-webrtc` and `guard-history` also remove the check in front of the publisher's script, `guard-links` and `guard-new-names` also remove the check at the end of the guard, `guard-checks-itself` weakens both checks of the guard, and `only-weft-page` also removes `frame-ancestors`.
 
-**Measured on 2026-12-24:** all 44 rows were caught, in the engine or on the server in the last column.
+**Measured on 2026-12-24:** all 47 rows were caught, in the engine or on the server in the last column.
 
 | Row                   | What it protects                                                      | Measured in   |
 | --------------------- | --------------------------------------------------------------------- | ------------- |
@@ -50,8 +50,11 @@ Where two guards stop the same thing, the row removes both, because one alone ch
 | `unsigned-screens`    | A card without a signed package cannot have screens.                  | PostgreSQL 19 |
 | `absent-file`         | A declared file is in the package.                                    | PostgreSQL 19 |
 | `text-of-a-file`      | A file can be shown unchanged.                                        | PostgreSQL 19 |
-| `price-amount`        | A price that somebody else changed is not overwritten.                | PostgreSQL 19 |
-| `price-state`         | An old page does not put a withdrawn price back on sale.              | PostgreSQL 19 |
+| `price-amount`        | A new amount is saved only on the price that the person saw.          | PostgreSQL 19 |
+| `price-restore`       | A price goes back on sale only as the person saw it.                  | PostgreSQL 19 |
+| `price-withdraw`      | A price is withdrawn only as the person saw it.                       | PostgreSQL 19 |
+| `price-link`          | A price is linked only as the person saw it.                          | PostgreSQL 19 |
+| `price-state`         | A new amount does not put a withdrawn price back on sale.             | PostgreSQL 19 |
 | `price-controls`      | The page offers a withdrawal only to who may withdraw.                | PostgreSQL 19 |
 | `price-once`          | A price with an article is not offered for another one.               | PostgreSQL 19 |
 | `card-operation`      | A screen names only interactive operations.                           | manifest      |

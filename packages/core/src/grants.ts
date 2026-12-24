@@ -20,6 +20,7 @@ const WEB_CATALOG = [
   "function weft.catalog_price_list_create(p_call uuid, p_id uuid, p_name text, p_currency text, p_vat_included boolean): EXECUTE",
   "function weft.catalog_price_set(p_call uuid, p_list uuid, p_variant uuid, p_amount bigint): EXECUTE",
   "function weft.price_link(p_call uuid, p_price uuid, p_kind text, p_item jsonb): EXECUTE",
+  "function weft.price_seen(p_price uuid, p_list uuid, p_variant uuid, p_amount bigint, p_withdrawn boolean, p_kind text): EXECUTE",
   "function weft.price_withdraw(p_call uuid, p_price uuid): EXECUTE",
   "function weft.catalog_regime_select(p_call uuid, p_regime text): EXECUTE",
   "function weft.catalog_regime_check(p_call uuid, p_plugin text): EXECUTE",

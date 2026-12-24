@@ -34,6 +34,7 @@ const CODES = [
   "invalid",
   "denied",
   "price_taken",
+  "price_exists",
   "plugin_off",
   "unavailable",
 ] as const;
@@ -134,7 +135,9 @@ export default async function PriceListsPage({
           variant: variant.name,
           withdrawn: price.withdrawn,
           amount: formatMinor(price.amountMinor, locale),
-          amountMinor: price.amountMinor.toString(),
+          list: list.id,
+          variantId: variant.id,
+          seen: { amountMinor: price.amountMinor, withdrawn: price.withdrawn, line: price.line },
           ...articleOf(price),
           ...taxOf(price),
         })),

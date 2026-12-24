@@ -31,6 +31,7 @@ import {
   setPrice,
   VENDITE_ID,
   withCompany,
+  withdrawPrice,
 } from "../../src/index.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
@@ -116,6 +117,43 @@ it("cancels the reviewed draft once and reconciles the root before returning", a
   expect(
     (await f.admin.query("select status from weft.quotes where id=$1", [quote])).rows[0].status,
   ).toBe("cancelled");
+});
+it("sets no price that changed after the person saw it, and puts none back on sale", async () => {
+  const ctx = [f.business, f.company, f.web] as const;
+  const product = await createProduct(...ctx, "Stool");
+  const list = await createPriceList(...ctx, "Assistant", "EUR", true);
+  const now = async (variant: string) => {
+    const found = (await listPrices(...ctx)).find((p) => p.variantId === variant);
+    if (!found) throw new Error("Missing price");
+    return found;
+  };
+  const sets = (variant: string) =>
+    approved({
+      action: "core.catalog.price_set",
+      target: variant,
+      input: { listId: list, variantId: variant, amountMinor: "20000" },
+    });
+  const variant = await createVariant(...ctx, product, "Red");
+  await setPrice(...ctx, list, variant, 10_000n);
+  const stale = await sets(variant);
+  await setPrice(...ctx, list, variant, 15_000n, await now(variant));
+  await execute(stale);
+  expect((await view(stale)).state).toBe("changed");
+  expect(await now(variant)).toMatchObject({ amountMinor: 15_000n, withdrawn: false });
+
+  // There was no price when the person approved the first one.
+  const fresh = await createVariant(...ctx, product, "Green");
+  const first = await sets(fresh);
+  await setPrice(...ctx, list, fresh, 15_000n);
+  await execute(first);
+  expect((await view(first)).state).toBe("changed");
+  expect(await now(fresh)).toMatchObject({ amountMinor: 15_000n });
+
+  const seen = await now(variant);
+  await withdrawPrice(...ctx, seen.id, seen);
+  const back = await sets(variant);
+  await expect(execute(back)).rejects.toThrow();
+  expect(await now(variant)).toMatchObject({ amountMinor: 15_000n, withdrawn: true });
 });
 it("binds the absorbed contact and refuses a different secondary argument", async () => {
   const target = await contact("Kept"),

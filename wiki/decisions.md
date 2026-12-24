@@ -1361,7 +1361,11 @@ Known limits: the lines have no page yet. The link between a price and an articl
 
 ## The page of the price lists (0136_catalog_line_kinds)
 
-The page of the price lists sends the amount that it showed together with the new one. When the price is different by then, it saves nothing and shows the present amount. **Reason:** two people work on the same list before a new season, and the second save would undo the first without a word. The comparison comes just before the save and not in its transaction, so two saves in the same instant still follow each other: the audit keeps both.
+The page of the price lists sends the price that it showed, its amount, its state and its article, together with each change: a new amount, a withdrawal, a return to sale and a link. `weft.price_seen` compares it inside the transaction that saves, under the lock of the company that every change of the catalogue takes. When the price is different by then, nothing is written and the page shows the present one. **Reason:** two people work on the same list before a new season, and the second save would undo the first without a word. A comparison before the transaction decides nothing, because two saves in the same instant would both pass it.
+
+A new amount never puts a withdrawn price back on sale: that is a change of its own, and it needs the permission to delete in the catalogue. The form **Set price** sends no price that the person saw, so it adds the first price of a variant in a list and changes none. The assistant has its own comparison: the confirmation keeps the price that the person approved, and the change is refused when that price is another one under the same lock.
+
+One article has one price on sale in the whole company, not one for each list. **Reason:** a line of a plugin names the article and not the list, so a second price would leave the choice to chance.
 
 The page takes the names of the articles from the database ([0136](../packages/core/migrations/0136_catalog_line_kinds.sql)), which gives only the fields that name an article, and only to a person who may read the prices. **Reason:** reading the card itself needs the rights of the owner over plugins, and a person who may read a price must be able to read what it is for. The table loads whole and searches in the browser: 200 prices are one page of about 320 KB before compression, and the search then needs no request.
 

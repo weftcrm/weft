@@ -13,3 +13,19 @@ begin
 end $$;
 revoke all on function weft.catalog_line_kinds() from public;
 grant execute on function weft.catalog_line_kinds() to weft_business;
+
+-- Somebody else may change a price between the look of a person and their press. The transaction that
+-- saves asks here first, under the lock that every change of the catalogue takes: the price is still
+-- the one that the person saw, or there is still none when p_amount is null.
+create function weft.price_seen(p_price uuid,p_list uuid,p_variant uuid,p_amount bigint,p_withdrawn boolean,p_kind text)
+returns void language plpgsql volatile security definer set search_path='' as $$
+begin
+  perform weft.require_web_credential();
+  perform weft.lock_team(weft.require_company());
+  perform from weft.prices p where (p.id=p_price or p.price_list_id=p_list and p.variant_id=p_variant)
+    and (p_amount is null or p.amount_minor=p_amount and (p.withdrawn_at is not null)=p_withdrawn
+      and p.line_kind is not distinct from p_kind);
+  if found=(p_amount is null) then perform weft.line_refuse('{"problem":"price_changed"}'); end if;
+end $$;
+revoke all on function weft.price_seen(uuid,uuid,uuid,bigint,boolean,text) from public;
+grant execute on function weft.price_seen(uuid,uuid,uuid,bigint,boolean,text) to weft_business;

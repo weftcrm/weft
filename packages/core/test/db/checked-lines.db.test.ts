@@ -13,6 +13,7 @@ import {
   acceptQuote,
   addQuoteLine,
   BUSINESS_ROLE,
+  type CatalogPrice,
   type CheckedLineInput,
   cancelQuote,
   changePlugin,
@@ -236,9 +237,15 @@ async function priced(
   await setPrice(business, company, owner, on, variant, amount);
   const found = (await listPrices(business, company, owner)).find((p) => p.variantId === variant);
   if (!found) throw Error("missing price");
-  if (item) await linkPrice(business, company, owner, found.id, KIND, item);
+  if (item) await linkPrice(business, company, owner, found.id, KIND, item, found);
   prices.set(name, { id: found.id, variant });
   return found.id;
+}
+/** A price as a person sees it now. */
+async function seen(id: string): Promise<CatalogPrice> {
+  const found = (await listPrices(business, company, owner)).find((p) => p.id === id);
+  if (!found) throw Error("missing price");
+  return found;
 }
 const price = (name: string) => {
   const found = prices.get(name);
@@ -888,7 +895,7 @@ it("saves only a line equal in every part to the summary made before the save", 
   const [checked, plainLine] = await amounts(reduced);
   expect(checked, "with a quote discount").toEqual(plainLine);
   // The same amount on a list without VAT is another total: it needs a new summary.
-  await withdrawPrice(business, company, owner, id);
+  await withdrawPrice(business, company, owner, id, await seen(id));
   const listId = await createPriceList(business, company, owner, "Netto", "EUR", false);
   const priceId = await priced("oak 75 net", 20_000n, { model: "oak", width: 75 }, listId);
   const net = {
@@ -1197,7 +1204,15 @@ it("reads the card once for a quote, and never for ordinary lines", async () => 
 it("copies a line into a revision and checks it with the rules of that day", async () => {
   const quote = await draft();
   await add(quote, shelf("oak", 80, whole("oil")));
-  await setPrice(business, company, owner, list, price("oak 80").variant, 25_000n);
+  await setPrice(
+    business,
+    company,
+    owner,
+    list,
+    price("oak 80").variant,
+    25_000n,
+    await seen(price("oak 80").id),
+  );
   const second = await revise(quote, "new price");
   expect(await stored(second), "copy").toMatchObject([
     { unit: 20_000, data: shelf("oak", 80, whole("oil")) },
@@ -1215,7 +1230,15 @@ it("copies a line into a revision and checks it with the rules of that day", asy
     "combination 1 Whole",
   );
   expect(await outcome(accept(third)), "accept").toBe("combination 1 Whole");
-  await setPrice(business, company, owner, list, price("oak 80").variant, 20_000n);
+  await setPrice(
+    business,
+    company,
+    owner,
+    list,
+    price("oak 80").variant,
+    20_000n,
+    await seen(price("oak 80").id),
+  );
 });
 
 it("withdraws a price without touching the quotes that hold it", async () => {
@@ -1226,10 +1249,11 @@ it("withdraws a price without touching the quotes that hold it", async () => {
   await add(held, data);
   await add(sold, data);
   await accept(sold);
-  expect(await outcome(withdrawPrice(business, company, seller, id)), "seller").toBe(
-    "CatalogDeniedError",
-  );
-  await withdrawPrice(business, company, owner, id);
+  expect(
+    await outcome(withdrawPrice(business, company, seller, id, await seen(id))),
+    "seller",
+  ).toBe("CatalogDeniedError");
+  await withdrawPrice(business, company, owner, id, await seen(id));
   expect((await listPrices(business, company, seller)).find((p) => p.id === id)).toMatchObject({
     withdrawn: true,
     line: { kind: KIND, item: { model: "oak", width: 90 } },
@@ -1246,7 +1270,7 @@ it("withdraws a price without touching the quotes that hold it", async () => {
   // A withdrawn price of any other product takes no new line either.
   const ordinary = await draft("Ordinaria");
   await plain(ordinary);
-  await withdrawPrice(business, company, owner, common);
+  await withdrawPrice(business, company, owner, common, await seen(common));
   expect(await outcome(accept(await revise(ordinary, "ordinary copy"))), "ordinary").toBe("saved");
   const quote = await draft();
   expect(await outcome(plain(quote)), "other product").toBe("price_withdrawn 1");
@@ -1268,20 +1292,38 @@ it("withdraws a price without touching the quotes that hold it", async () => {
     }),
   ]);
   const sets = async (name: string, amount: bigint) =>
-    outcome(setPrice(business, company, await actor(clerk), list, price(name).variant, amount));
+    outcome(
+      setPrice(
+        business,
+        company,
+        await actor(clerk),
+        list,
+        price(name).variant,
+        amount,
+        await seen(price(name).id),
+      ),
+    );
   expect(await sets("pine 100", 10_000n), "clerk sets").toBe("saved");
   expect(await sets("Consegna", 3_000n), "clerk back").toBe("CatalogDeniedError");
-  await setPrice(business, company, owner, list, price("Consegna").variant, 3_000n);
+  await setPrice(
+    business,
+    company,
+    owner,
+    list,
+    price("Consegna").variant,
+    3_000n,
+    await seen(price("Consegna").id),
+  );
   expect(await outcome(plain(quote)), "back").toBe("saved");
-  await setPrice(business, company, owner, list, variant, 21_000n);
+  await setPrice(business, company, owner, list, variant, 21_000n, await seen(id));
   expect(await outcome(add(quote, data)), "back on sale").toBe("saved");
   expect(await stored(quote)).toMatchObject([{ unit: 3_000 }, { unit: 21_000 }]);
 });
 
 it("links a price to one article once", async () => {
   const id = await priced("oak 70", 100n);
-  const link = (priceId: string, item: Record<string, string | number>, person = owner) =>
-    outcome(linkPrice(business, company, person, priceId, KIND, item));
+  const link = async (priceId: string, item: Record<string, string | number>, person = owner) =>
+    outcome(linkPrice(business, company, person, priceId, KIND, item, await seen(priceId)));
   expect(await link(id, { model: "oak", width: 70 }, seller), "seller").toBe("CatalogDeniedError");
   for (const item of [
     { model: "oak" },
@@ -1294,12 +1336,87 @@ it("links a price to one article once", async () => {
   expect(await link(id, { model: "oak", width: 70 })).toBe("saved");
   expect(await link(id, { model: "oak", width: 71 }), "again").toBe("CatalogInputError");
   // The withdrawn price of an article that has another one stays withdrawn.
-  await withdrawPrice(business, company, owner, id);
+  await withdrawPrice(business, company, owner, id, await seen(id));
   await priced("oak 70 bis", 200n, { model: "oak", width: 70 });
   expect(
-    await outcome(setPrice(business, company, owner, list, price("oak 70").variant, 100n)),
+    await outcome(
+      setPrice(business, company, owner, list, price("oak 70").variant, 100n, await seen(id)),
+    ),
     "two on sale",
   ).toBe("price_taken");
+});
+
+it("changes a price only while it is the one that the person saw", async () => {
+  let made = 0;
+  /** A change that waits for another one, which has already begun and is saved first. */
+  const race = async (
+    first: string,
+    change: (id: string, variant: string, seen: CatalogPrice) => Promise<unknown>,
+    start = "",
+  ) => {
+    const name = `race ${++made}`;
+    const id = await priced(name, 10_000n);
+    if (start) await admin.query(start, [id]);
+    const before = await seen(id);
+    const other = await db.connect("admin");
+    try {
+      await other.query("begin");
+      await other.query("select weft.lock_team($1)", [company]);
+      await other.query(first, [id]);
+      const answer = outcome(change(id, price(name).variant, before));
+      await expect
+        .poll(async () => {
+          const { rows } = await admin.query(
+            "select count(*)::int n from pg_locks where locktype='advisory' and not granted and database=(select oid from pg_database where datname=current_database())",
+          );
+          return rows[0].n;
+        })
+        .toBe(1);
+      await other.query("commit");
+      return [await answer, await seen(id)] as const;
+    } finally {
+      await other.end();
+    }
+  };
+  const dearer = "update weft.prices set amount_minor=12000 where id=$1";
+  const gone = "update weft.prices set withdrawn_at=now() where id=$1";
+  const back = "update weft.prices set withdrawn_at=null,amount_minor=12000 where id=$1";
+  const tied = `update weft.prices set line_kind='${KIND}',line_item='{"model":"oak","width":61}' where id=$1`;
+  const set = (amount: bigint) => (_: string, variant: string, before: CatalogPrice) =>
+    setPrice(business, company, owner, list, variant, amount, before);
+  const withdraw = (id: string, _: string, before: CatalogPrice) =>
+    withdrawPrice(business, company, owner, id, before);
+  const link = (id: string, _: string, before: CatalogPrice) =>
+    linkPrice(business, company, owner, id, KIND, { model: "oak", width: 62 }, before);
+
+  for (const [what, first, change, now, start] of [
+    ["amount after amount", dearer, set(9_000n), { amountMinor: 12_000n }],
+    ["amount after withdrawal", gone, set(9_000n), { amountMinor: 10_000n, withdrawn: true }],
+    ["amount after link", tied, set(9_000n), { amountMinor: 10_000n }],
+    ["withdrawal after amount", dearer, withdraw, { amountMinor: 12_000n, withdrawn: false }],
+    ["link after amount", dearer, link, { amountMinor: 12_000n, line: null }],
+    ["link after withdrawal", gone, link, { withdrawn: true, line: null }],
+    ["return after return", back, set(10_000n), { amountMinor: 12_000n, withdrawn: false }, gone],
+  ] as const) {
+    const [answer, after] = await race(first, change, start);
+    expect(answer, what).toBe("price_changed");
+    expect(after, what).toMatchObject(now);
+  }
+
+  // Two first prices of one variant: the second is no longer the first.
+  const variant = await createVariant(business, company, owner, product, "race of two");
+  const two = [7_000n, 8_000n].map((amount) =>
+    outcome(setPrice(business, company, owner, list, variant, amount)),
+  );
+  expect((await Promise.all(two)).sort(), "first prices").toEqual(["price_changed", "saved"]);
+  // Nobody asks without a session of their own.
+  const nobody = withCompany(business, company, (client) =>
+    client.query("select weft.price_seen(null,$1,$2,null,null,null)", [list, variant]),
+  ).then(
+    () => "answered",
+    (error: { code?: string }) => error.code,
+  );
+  expect(await nobody, "no person").toBe("42501");
 });
 
 it("follows a signed update and refuses to add or drop the check of a kind", async () => {

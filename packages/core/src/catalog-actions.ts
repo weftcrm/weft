@@ -3,7 +3,7 @@
 // the record history: removing a row, and correcting a recorded check, are
 // later slices. Choosing the regime again is how a selection is replaced.
 
-import type { ActionDef } from "./actions.ts";
+import type { ActionCall, ActionData, ActionDef } from "./actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
 
 export const PRODUCT_CREATED = "core.catalog.product_created";
@@ -105,7 +105,42 @@ const PRICE_LIST_CREATED_ACTION: ActionDef<{
   },
 };
 
-const PRICE_SET_ACTION: ActionDef<{ listId: string; variantId: string; amountMinor: string }> = {
+/** The price that the person saw, or null when they saw none. */
+export type SeenInput = {
+  amountMinor: string;
+  withdrawn: boolean;
+  kind: string | null;
+} | null;
+const PRICE_SEEN = "select weft.price_seen($1, $2, $3, $4, $5, $6)";
+
+/**
+ * Refuses the change when the price is not the one that the person saw. It runs in the transaction
+ * of the change and keeps the lock until its end. The database compares a confirmed request of an
+ * assistant with the price on the confirmation by itself.
+ */
+async function requireSeen(
+  data: ActionData,
+  call: ActionCall<{ listId?: string; variantId?: string; seen?: SeenInput }>,
+): Promise<void> {
+  const { listId = null, variantId = null, seen } = call.input;
+  if (call.actor.kind === "user" && call.actor.credential.kind === "confirmed") return;
+  if (seen === undefined) throw new Error("a change of a price says which price was seen");
+  await data.run("price_seen", [
+    listId === null ? call.target.id : null,
+    listId,
+    variantId,
+    seen?.amountMinor ?? null,
+    seen?.withdrawn ?? null,
+    seen?.kind ?? null,
+  ]);
+}
+
+const PRICE_SET_ACTION: ActionDef<{
+  listId: string;
+  variantId: string;
+  amountMinor: string;
+  seen?: SeenInput;
+}> = {
   id: PRICE_SET,
   version: 1,
   target: "catalog",
@@ -113,10 +148,12 @@ const PRICE_SET_ACTION: ActionDef<{ listId: string; variantId: string; amountMin
   undo: { kind: "none", reason: REMOVE_LATER },
   content: KEEP,
   statements: {
+    price_seen: PRICE_SEEN,
     set_price: "select weft.catalog_price_set($1, $2, $3, $4) as previous",
   },
   async run(data, call) {
     await requireSalesBarrier();
+    await requireSeen(data, call);
     const written = await data.run<{ previous: string[] | null }>("set_price", [
       call.callId,
       call.input.listId,
@@ -135,13 +172,17 @@ const OWNED_PRICE = {
   content: KEEP,
 } as const;
 
-const PRICE_LINKED_ACTION: ActionDef<{ kind: string; item: string }> = {
+const PRICE_LINKED_ACTION: ActionDef<{ kind: string; item: string; seen: SeenInput }> = {
   ...OWNED_PRICE,
   id: PRICE_LINKED,
   undo: { kind: "none", reason: "Lines already name this price. Withdraw it and add another." },
-  statements: { link_price: "select weft.price_link($1, $2, $3, $4::jsonb) as previous" },
+  statements: {
+    price_seen: PRICE_SEEN,
+    link_price: "select weft.price_link($1, $2, $3, $4::jsonb) as previous",
+  },
   async run(data, call) {
     await requireSalesBarrier();
+    await requireSeen(data, call);
     const written = await data.run<{ previous: string[] | null }>("link_price", [
       call.callId,
       call.target.id,
@@ -152,13 +193,17 @@ const PRICE_LINKED_ACTION: ActionDef<{ kind: string; item: string }> = {
   },
 };
 
-const PRICE_WITHDRAWN_ACTION: ActionDef<Record<string, never>> = {
+const PRICE_WITHDRAWN_ACTION: ActionDef<{ seen: SeenInput }> = {
   ...OWNED_PRICE,
   id: PRICE_WITHDRAWN,
   undo: { kind: "none", reason: "Set the amount again to put the price back on sale." },
-  statements: { withdraw_price: "select weft.price_withdraw($1, $2) as previous" },
+  statements: {
+    price_seen: PRICE_SEEN,
+    withdraw_price: "select weft.price_withdraw($1, $2) as previous",
+  },
   async run(data, call) {
     await requireSalesBarrier();
+    await requireSeen(data, call);
     const written = await data.run<{ previous: string[] | null }>("withdraw_price", [
       call.callId,
       call.target.id,

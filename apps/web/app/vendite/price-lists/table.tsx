@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 
-import type { LineItem, PricedKind } from "@weft/core";
+import type { LineItem, PricedKind, SeenPrice } from "@weft/core";
 import {
   type FormEvent,
   Fragment,
@@ -26,7 +26,10 @@ export interface PriceRow {
   readonly linked: boolean;
   readonly withdrawn: boolean;
   readonly amount: string;
-  readonly amountMinor: string;
+  readonly list: string;
+  readonly variantId: string;
+  /** The price on this page. A change is saved only while it is still this one. */
+  readonly seen: SeenPrice;
   readonly tax?: string;
 }
 export interface PriceTableList {
@@ -142,6 +145,7 @@ export function PriceTable({
   function rowOf(row: PriceRow) {
     const form = open?.id === row.id ? open.form : undefined;
     const amountForm = `${id}${row.id}`;
+    const at = { id: row.id, list: row.list, variant: row.variantId, seen: row.seen };
     return [
       <tr
         key={row.id}
@@ -163,7 +167,7 @@ export function PriceTable({
               onSubmit={(event) => {
                 event.preventDefault();
                 const amount = String(new FormData(event.currentTarget).get("amount"));
-                send({ do: "amount", id: row.id, amount, seen: row.amountMinor });
+                send({ do: "amount", ...at, amount });
               }}
             >
               <input
@@ -215,7 +219,7 @@ export function PriceTable({
                   button(
                     t("catalog.table.restore"),
                     row,
-                    () => send({ do: "restore", id: row.id }),
+                    () => send({ do: "restore", ...at }),
                     "button",
                   )
                 ) : null
@@ -236,7 +240,7 @@ export function PriceTable({
                     : null}
                   {withdraw
                     ? button(t("catalog.table.withdraw"), row, () =>
-                        send({ do: "withdraw", id: row.id }),
+                        send({ do: "withdraw", ...at }),
                       )
                     : null}
                 </>
@@ -253,7 +257,7 @@ export function PriceTable({
               kinds={kinds}
               busy={busy}
               cancel={cancel(row)}
-              link={(kind, item) => send({ do: "link", id: row.id, kind, item })}
+              link={(kind, item) => send({ do: "link", ...at, kind, item })}
             />
           </td>
         </tr>

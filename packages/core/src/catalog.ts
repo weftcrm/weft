@@ -13,6 +13,7 @@ import {
   PRODUCT_CREATED_REF,
   REGIME_CHECKED_REF,
   REGIME_SELECTED_REF,
+  type SeenInput,
   VARIANT_CREATED_REF,
 } from "./catalog-actions.ts";
 import { asViewer } from "./contacts.ts";
@@ -54,6 +55,21 @@ function amountOf(value: unknown): string {
     throw new CatalogInputError("an amount is a non-negative minor-unit integer within the limit");
   }
   return value.toString();
+}
+
+/**
+ * What a person saw of a price before they changed it. The change is refused with the problem
+ * "price_changed" when the price is another one by the time of the save.
+ */
+export type SeenPrice = Pick<CatalogPrice, "amountMinor" | "withdrawn" | "line">;
+
+function seenOf(seen: SeenPrice | null): SeenInput {
+  if (seen === null) return null;
+  const { amountMinor, withdrawn, line } = seen;
+  const kind = line?.kind ?? null;
+  if (typeof withdrawn !== "boolean" || (kind !== null && typeof kind !== "string"))
+    throw new CatalogInputError("a price is seen with its amount and its state");
+  return { amountMinor: amountOf(amountMinor), withdrawn, kind };
 }
 
 function refusal(error: unknown): never {
@@ -161,6 +177,10 @@ export async function createPriceList(
   return id;
 }
 
+/**
+ * Sets the amount of a variant in a list. `seen` is the price that the person saw. Without it this is
+ * the first price of the variant there. A price seen as withdrawn goes back on sale.
+ */
 export async function setPrice(
   pool: pg.Pool,
   companyId: string,
@@ -168,6 +188,7 @@ export async function setPrice(
   listId: unknown,
   variantId: unknown,
   amountMinor: unknown,
+  seen: SeenPrice | null = null,
 ): Promise<void> {
   if (
     typeof listId !== "string" ||
@@ -181,6 +202,7 @@ export async function setPrice(
     listId,
     variantId,
     amountMinor: amountOf(amountMinor),
+    seen: seenOf(seen),
   });
 }
 
@@ -192,21 +214,25 @@ export async function linkPrice(
   priceId: string,
   kind: string,
   item: LineItem,
+  seen: SeenPrice,
 ): Promise<void> {
   await change(pool, companyId, actor, PRICE_LINKED_REF, priceId, {
     kind,
     item: JSON.stringify(item),
+    seen: seenOf(seen),
   });
 }
 
-/** Takes a price off sale. Quotes that hold it keep it; setPrice puts it back on sale. */
+/** Takes a price off sale. Quotes that hold it keep it; setPrice puts it back on sale
+ * for a person who saw it withdrawn. */
 export async function withdrawPrice(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
   priceId: string,
+  seen: SeenPrice,
 ): Promise<void> {
-  await change(pool, companyId, actor, PRICE_WITHDRAWN_REF, priceId, {});
+  await change(pool, companyId, actor, PRICE_WITHDRAWN_REF, priceId, { seen: seenOf(seen) });
 }
 
 /** The owner selects exactly one enabled regime. Nothing is chosen automatically. */

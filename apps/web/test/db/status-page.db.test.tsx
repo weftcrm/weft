@@ -247,7 +247,7 @@ describe("status page", () => {
       );
       expect(late).toContain(`${unfinished}.catalog_line_kinds(`);
       // Ten names, then how many more.
-      expect(late).toMatch(/function weft\.plugin_record_series\([^<]*\) \+4<\/dd>/);
+      expect(late).toMatch(/function weft\.plugin_record_series\([^<]*\) \+5<\/dd>/);
       expect(late).not.toContain("Grant missing");
       resetFakeRequest({ cookie: "it" });
       expect(await render()).toContain("<dt>Aggiornamenti non finiti: mancano</dt>");

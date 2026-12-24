@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BUSINESS_ROLE,
+  type CatalogPrice,
   createContact,
   createCustomRole,
   createOwner,
@@ -41,10 +42,14 @@ import {
 import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
 import type pg from "pg";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { workshopFiles } from "../../../../examples/workshop/package";
 import * as gate from "../../../../packages/core/src/plugin-runner/gate";
-import { changePriceAction, type PriceChange } from "../../app/vendite/price-lists/actions";
+import {
+  changePriceAction,
+  type PriceChange,
+  setPriceAction,
+} from "../../app/vendite/price-lists/actions";
 import PriceListsPage from "../../app/vendite/price-lists/page";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
 import { fakeRequest, resetFakeRequest } from "../fake-request";
@@ -175,7 +180,15 @@ beforeAll(async () => {
   oak = await createVariant(business, company, owner, product, "Oak 80");
   await setPrice(business, company, owner, list, oak, 12_200n);
   const [price] = await listPrices(business, company, owner);
-  await linkPrice(business, company, owner, price?.id as string, KIND, { model: "oak", width: 80 });
+  await linkPrice(
+    business,
+    company,
+    owner,
+    (price as CatalogPrice).id,
+    KIND,
+    { model: "oak", width: 80 },
+    price as CatalogPrice,
+  );
 }, 120_000);
 
 afterAll(async () => {
@@ -186,8 +199,6 @@ afterAll(async () => {
   if (folder) await rm(folder, { recursive: true, force: true });
 });
 
-beforeEach(() => setPrice(business, company, owner, list, oak, 12_200n));
-
 /** A new price of the list, and what the page of the price lists knows about it. */
 async function newPrice(name: string, amount: bigint) {
   const [product] = await listProducts(business, company, owner);
@@ -196,7 +207,9 @@ async function newPrice(name: string, amount: bigint) {
   const now = async () =>
     (await listPrices(business, company, owner)).find(({ variantId }) => variantId === variant);
   const { id = "" } = (await now()) ?? {};
-  return { id, now };
+  /** What the page sends with a change of this price. */
+  const at = async () => ({ id, list, variant, seen: (await now()) as CatalogPrice });
+  return { id, now, at };
 }
 async function change(asked: PriceChange, person = owner) {
   as(person);
@@ -234,43 +247,77 @@ it("shows each price with its article, and the controls only to a person who may
 });
 
 it("changes a price from the amount on the page, withdraws it and puts it back", async () => {
-  const { id, now } = await newPrice("Oak 100", 10_000n);
-  const amount = (value: string, seen: string): PriceChange => ({
+  const { now, at } = await newPrice("Oak 100", 10_000n);
+  const first = await at();
+  const amount = async (value: string, page = first): Promise<PriceChange> => ({
     do: "amount",
-    id,
+    ...page,
     amount: value,
-    seen,
   });
-  expect(await change(amount("120,50", "10000"))).toEqual({ code: "price_set", done: true });
+  expect(await change(await amount("120,50"))).toEqual({ code: "price_set", done: true });
   // A second page still shows the first amount.
-  expect(await change(amount("99", "10000"))).toEqual({ code: "price_changed", done: false });
+  const changed = { code: "price_changed", done: false };
+  expect(await change(await amount("99"))).toEqual(changed);
+  expect(await change({ do: "withdraw", ...first })).toEqual(changed);
+  const second = await at();
   for (const value of ["", "-1", "1.234", "twelve"])
-    expect(await change(amount(value, "12050")), value).toEqual({ code: "invalid", done: false });
-  expect(await now()).toMatchObject({ amountMinor: 12_050n, withdrawn: false });
-
-  for (const asked of [
-    amount("1", "12050"),
-    { do: "withdraw", id } as const,
-    { do: "link", id, kind: KIND, item: { model: "oak", width: 100 } } as const,
-  ])
-    expect(await change(asked, reader), asked.do).toEqual({ code: "denied", done: false });
-  expect(await change({ do: "delete", id } as never)).toEqual({ code: "invalid", done: false });
-  expect(await change({ do: "withdraw", id: randomUUID() })).toEqual({
-    code: "denied",
+    expect(await change(await amount(value, second)), value).toEqual({
+      code: "invalid",
+      done: false,
+    });
+  expect(await change({ do: "withdraw", ...first, seen: { amountMinor: "x" } } as never)).toEqual({
+    code: "invalid",
     done: false,
   });
+  expect(await now()).toMatchObject({ amountMinor: 12_050n, withdrawn: false });
 
-  expect(await change({ do: "withdraw", id }, seller)).toEqual({ code: "denied", done: false });
-  expect(await change({ do: "withdraw", id })).toEqual({ code: "price_withdrawn", done: true });
-  // An amount saved on an old page does not put the price back on sale.
-  expect(await change(amount("1", "12050"))).toEqual({ code: "price_changed", done: false });
-  expect(await now()).toMatchObject({ amountMinor: 12_050n, withdrawn: true });
+  const denied = { code: "denied", done: false };
+  const link = { kind: KIND, item: { model: "oak", width: 100 } } as const;
+  expect(await change(await amount("1", second), reader)).toEqual(denied);
+  expect(await change({ do: "withdraw", ...second }, reader)).toEqual(denied);
+  expect(await change({ do: "link", ...second, ...link }, reader)).toEqual(denied);
+  expect(await change({ do: "delete", ...second } as never)).toEqual({
+    code: "invalid",
+    done: false,
+  });
+  expect(await change({ do: "withdraw", ...second, id: randomUUID() })).toEqual(changed);
+
+  expect(await change({ do: "withdraw", ...second }, seller)).toEqual(denied);
+  expect(await change({ do: "withdraw", ...second })).toEqual({
+    code: "price_withdrawn",
+    done: true,
+  });
+  // An amount never puts the price back on sale: not from an old page, nor from the present one.
+  const third = await at();
+  for (const page of [second, third])
+    expect(await change(await amount("1", page))).toEqual(changed);
+  expect(await change({ do: "link", ...second, ...link })).toEqual(changed);
+  expect(await now()).toMatchObject({ amountMinor: 12_050n, withdrawn: true, line: null });
   const page = await priceLists(owner);
   expect(page).toContain("Put back on sale: Shelf, Oak 100");
   expect(page).not.toContain("Change: Shelf, Oak 100");
-  expect(await change({ do: "restore", id }, seller)).toEqual({ code: "denied", done: false });
-  expect(await change({ do: "restore", id })).toEqual({ code: "price_restored", done: true });
+  expect(await change({ do: "restore", ...third }, seller)).toEqual(denied);
+  expect(await change({ do: "restore", ...third })).toEqual({ code: "price_restored", done: true });
+  expect(await change({ do: "restore", ...third })).toEqual(changed);
   expect(await now()).toMatchObject({ amountMinor: 12_050n, withdrawn: false });
+});
+
+it("adds only the first price of a variant in a list with the form", async () => {
+  const { now, at } = await newPrice("Oak 110", 10_000n);
+  const form = async (amount: string) => {
+    as(owner);
+    const data = new FormData();
+    const { variant } = await at();
+    for (const [name, value] of Object.entries({ list, variant, amount })) data.set(name, value);
+    await expect(setPriceAction(data)).rejects.toMatchObject({
+      digest: expect.stringContaining("/vendite/price-lists?code=price_exists"),
+    });
+  };
+  await form("50");
+  expect(await change({ do: "withdraw", ...(await at()) })).toMatchObject({ done: true });
+  await form("50");
+  expect(await now()).toMatchObject({ amountMinor: 10_000n, withdrawn: true });
+  expect(await priceLists(owner, { code: "price_exists" })).toContain("already has a price");
 });
 
 it("links a price to an article once, and the article can be sold from then on", async () => {
@@ -284,13 +331,9 @@ it("links a price to an article once, and the article can be sold from then on",
       language: "en",
     });
   await expect(sold()).rejects.toMatchObject({ problem: "price_missing" });
-  const { id, now } = await newPrice("Pine 70", 8_000n);
-  const link = (item: LineItem, price = id): PriceChange => ({
-    do: "link",
-    id: price,
-    kind: KIND,
-    item,
-  });
+  const { now, at } = await newPrice("Pine 70", 8_000n);
+  const page = await at();
+  const link = (item: LineItem): PriceChange => ({ do: "link", ...page, kind: KIND, item });
   for (const item of [
     {},
     { model: "pine" },
@@ -311,7 +354,7 @@ it("links a price to an article once, and the article can be sold from then on",
   });
   expect(await now()).toMatchObject({ line: { kind: KIND, item: { model: "pine", width: 70 } } });
   expect(await change(link({ model: "pine", width: 71 }))).toEqual({
-    code: "invalid",
+    code: "price_changed",
     done: false,
   });
   expect(await sold()).toMatchObject({ text: "Shelf Pine 70 cm", amountMinor: "8000" });
