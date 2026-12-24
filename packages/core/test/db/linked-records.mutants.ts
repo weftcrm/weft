@@ -35,8 +35,9 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "is not null then 'linked'",
   ),
   many: mutant(TYPES, "too many", enter, "jsonb_array_length(action->'linked')>8", "false"),
-  policy: mutant(SHARED, "shared read", linked, "and c.call_linked", "and false"),
-  policy_ended: mutant(LINKS, "ended link", linked, "and c.call_linked", "and false"),
+  // A read by key holds without the policy too, so the series shows it.
+  policy: mutant(SHARED, "shared series", linked, "and c.call_linked", "and false"),
+  policy_ended: mutant(LINKS, "ended series", linked, "and c.call_linked", "and false"),
   merged: mutant(
     LINKS,
     "merged",

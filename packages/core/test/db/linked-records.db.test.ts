@@ -561,7 +561,9 @@ it("counts a link that ended, and joins the contacts that were merged", async ()
     expect(await read(STEP, "old_01"), "ended link").toEqual(NEVER);
     expect(await read(STEP, "old_02")).toEqual(NEVER);
     expect(await read(STEP, "old_03"), "merged").toMatchObject({ status: "ok" });
-    expect(await series(STEP, "old_")).toMatchObject({ items: [{ value: "one person" }] });
+    expect(await series(STEP, "old_"), "ended series").toMatchObject({
+      items: [{ value: "one person" }],
+    });
   });
 });
 
