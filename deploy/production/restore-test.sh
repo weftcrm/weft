@@ -217,7 +217,8 @@ insert into weft.wa_oppositions(company_id,identity_key,manual,stopped,changed)
  values ('$company',weft.wa_key('$company','p:390000000001'),false,true,1),
  ('$company',weft.wa_key('$company','p:390000000002'),false,true,1);
 SQL
-# What every restored copy must show, whatever the archive held.
+# What every restored copy must show, whatever the archive held. The people named
+# here may be admitted again. Everybody else was dismissed for good.
 number=${file#"$company-"}
 decided() {
   closed
@@ -225,7 +226,7 @@ decided() {
   test "$(echo "select consent_purpose from weft.private_assets where revoked_at is null" | sql)" = other
   test "$(echo "select count(*) from weft_auth.users where deactivated_at is null" | sql)" = 0
   test "$(echo "select count(*) from weft_auth.sessions" | sql)" = 0
-  test "$(echo "select name from weft_auth.users where deactivated_at='infinity' order by name" | sql | xargs)" = 'Colleague Operator Second'
+  test "$(echo "select name from weft_auth.users where deactivated_at='infinity' order by name" | sql | xargs)" = "$1"
   test "$(echo "select obj_description('weft_meta'::regnamespace)" | sql)" = review
   # STOP reaches every number of that person, and nobody else.
   test "$(echo "select string_agg(right(n,1),'' order by n) from unnest(array['390000000001','390000000002',
@@ -298,7 +299,7 @@ refused 'run isolate.sh on' restore "$number" --drill
 isolation on "weft-app:$WEFT_RELEASE"
 test "$(isolation check)" = on
 shows 'Drill passed' restore "$number" --drill
-(export DOCKER_HOST=unix://$target && decided)
+(export DOCKER_HOST=unix://$target && decided 'Colleague Operator Second')
 shows "drill of $number" status
 fails 'recovery drill, it never opens' person open --review </dev/null
 fails 'recovery drill, it never opens' person open --allow-delivery </dev/null
@@ -323,7 +324,7 @@ refused 'requires an interactive terminal' restore "$number" --accept-gap
 end=${last:0:17}59Z
 if test "$end" = "$last"; then end=$(date -u -d "$last + 1 second" +%FT%TZ); fi
 printf '%s\n' "${last:0:16}Z" "$last/$end" | person restore "$number" --accept-gap
-decided
+decided 'Colleague Operator Second'
 shows "without the decisions of $last/$end from archive $number" status
 offline
 # Step 1: only the web, behind the secret, for an owner with a new sign-in.
@@ -399,7 +400,8 @@ rm /usr/local/bin/docker
 grep -q 'Next: empty unfinished, then the same restore' "$root/half"
 hostname | person empty unfinished
 server restore "$number"
-decided
+# The owner dismissed at the review does not come back with the old archive.
+decided 'Colleague Operator'
 shows "restore of $number" status
 refused 'wrong options for open' open
 refused 'interactive terminal' open --allow-delivery

@@ -54,11 +54,19 @@ truncate -s 96M "$work/file"
 loop=$(losetup --find --show "$work/file")
 ln -s "$loop" "$by/weft-loop"
 refused "or not a disk. Name a whole one" disk "$by/weft-loop"
+lsblk
 system=$(readlink -f "/dev/block/$(mountpoint -d /)")
 ln -s "$system" "$by/weft-part"
-refused "Name a whole one" disk "$by/weft-part" <<<"$by/weft-part"
-ln -s "/dev/$(basename "$(dirname "$(readlink -f "/sys/class/block/$(basename "$system")")")")" "$by/weft-system"
-refused "is mounted" disk "$by/weft-system" <<<"$by/weft-system"
+refused "prepare-disk: " disk "$by/weft-part" <<<"$by/weft-part"
+# Every whole disk that carries something mounted, however this runner is built.
+used=0
+for each in $(lsblk -dnrpo NAME,TYPE | awk '$2 == "disk" { print $1 }'); do
+  if test -z "$(lsblk -nrpo MOUNTPOINTS "$each" | tr -d '[:space:]')"; then continue; fi
+  ln -sfn "$each" "$by/weft-system"
+  refused "is mounted" disk "$by/weft-system" <<<"$by/weft-system"
+  used=$((used + 1))
+done
+test "$used" -gt 0
 # Data without any signature: at the start, at the end, and only in the middle.
 for at in 0 767 400; do
   printf 'a sample archive' | dd of="$real" bs=1M seek="$at" conv=notrunc,fsync status=none
