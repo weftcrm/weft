@@ -30,7 +30,6 @@ const STATUS: Readonly<Record<InteractiveRefusal, number>> = {
   plugin_updated: 409,
   conflict: 409,
   key_reused: 409,
-  result_unavailable: 409,
   // The person has left: nobody reads this one.
   cancelled: 499,
   failed: 502,
@@ -39,9 +38,20 @@ const STATUS: Readonly<Record<InteractiveRefusal, number>> = {
   unavailable: 503,
 };
 
-function reply(answer: InteractiveAnswer): Response {
+/**
+ * Whether the body says that it is JSON. A form of another page cannot send this type without a
+ * question from the browser first, so it is a second guard beside the origin.
+ */
+function isJson(request: Request): boolean {
+  const type = request.headers.get("content-type") ?? "";
+  return type.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
+}
+
+function reply(answer: InteractiveAnswer, status?: number): Response {
   return Response.json(answer, {
-    status: answer.status === "ok" ? 200 : STATUS[answer.status],
+    status:
+      status ??
+      (answer.status === "ok" || answer.status === "already_saved" ? 200 : STATUS[answer.status]),
     headers: {
       "Cache-Control": "private, no-store",
       ...(answer.status === "busy" && { "Retry-After": "2" }),
@@ -56,6 +66,7 @@ export async function POST(
   try {
     if (!sameOrigin(request.headers, authSettings().baseURL))
       return reply({ status: "permission_lost" });
+    if (!isJson(request)) return reply({ status: "invalid" }, 415);
     const person = await requirePerson(request.headers);
     const pool = businessPool();
     const host = pluginHostPool();

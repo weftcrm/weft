@@ -11,14 +11,12 @@ import {
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import {
-  commitPluginRecords,
+  checkInteractive,
   issuePluginContext,
-  liveConsent,
   PluginContextContendedError,
   type PluginContextTarget,
   type PluginRecordWrite,
   pluginRecordJson,
-  readPluginRecord,
   releasePluginContext,
 } from "../plugin-context.ts";
 import { loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
@@ -39,11 +37,9 @@ export interface InteractiveRequest {
 }
 
 export type InteractiveAnswer =
-  | {
-      readonly status: "ok";
-      readonly output: Readonly<Record<string, unknown>>;
-      readonly repeated: boolean;
-    }
+  | { readonly status: "ok"; readonly output: Readonly<Record<string, unknown>> }
+  /** This key was saved before. Weft keeps no answer: ask a read operation for the present state. */
+  | { readonly status: "already_saved" }
   | { readonly status: InteractiveRefusal };
 export type InteractiveRefusal =
   | "invalid"
@@ -59,17 +55,10 @@ export type InteractiveRefusal =
   | "invalid_output"
   | "conflict"
   | "key_reused"
-  /** Saved before, but the stored answer cannot be read with this version of the plugin. */
-  | "result_unavailable"
   | "cancelled";
 
 const READ_MS = 500;
 const COMMIT_MS = 2_000;
-const RECEIPT_LABEL = "Operation receipt";
-/** Below the 16 KiB of one record value, with room for its own fields. */
-const RECEIPT_PART_BYTES = 15_000;
-/** The largest output needs five parts. */
-const RECEIPT_PARTS = 5;
 
 /** JSON text without the strings PostgreSQL refuses, or undefined. */
 function jsonWithin(value: unknown, limit: number): string | undefined {
@@ -78,83 +67,6 @@ function jsonWithin(value: unknown, limit: number): string | undefined {
     return Buffer.byteLength(text) <= limit ? text : undefined;
   } catch {
     return undefined;
-  }
-}
-
-function utf8Parts(text: string): string[] {
-  const parts: string[] = [];
-  let part = "";
-  let bytes = 0;
-  for (const character of text) {
-    const size = Buffer.byteLength(character);
-    if (bytes + size > RECEIPT_PART_BYTES) {
-      parts.push(part);
-      part = "";
-      bytes = 0;
-    }
-    part += character;
-    bytes += size;
-  }
-  return [...parts, part];
-}
-
-export function receiptWrites(
-  resource: string,
-  key: string,
-  hash: string,
-  output: string,
-): PluginRecordWrite[] {
-  const parts = utf8Parts(output);
-  return parts.map((part, index) => ({
-    op: "create",
-    resource,
-    recordKey: `${key}-${index}`,
-    fields: {
-      label: RECEIPT_LABEL,
-      value: index === 0 ? { hash, parts: parts.length, output: part } : { output: part },
-    },
-  }));
-}
-
-type Receipt = { hash: string; output: unknown } | { damaged: true } | undefined;
-
-async function readReceipt(
-  pool: pg.Pool,
-  target: PluginContextTarget,
-  token: string,
-  resource: string,
-  key: string,
-  signal: AbortSignal,
-): Promise<Receipt | "denied" | "timeout"> {
-  const read = (index: number) =>
-    readPluginRecord(pool, target, token, resource, `${key}-${index}`, ["value"], {
-      signal,
-      statementTimeoutMs: READ_MS,
-    });
-  const first = await read(0);
-  if (first.status === "missing") return undefined;
-  if (first.status === "timeout") return "timeout";
-  if (first.status !== "ok") return "denied";
-  const { hash, parts, output } = (first.record.value ?? {}) as Record<string, unknown>;
-  if (
-    typeof hash !== "string" ||
-    typeof parts !== "number" ||
-    typeof output !== "string" ||
-    !(parts >= 1 && parts <= RECEIPT_PARTS)
-  )
-    return { damaged: true };
-  let text = output;
-  for (let index = 1; index < parts; index++) {
-    const next = await read(index);
-    if (next.status === "timeout") return "timeout";
-    const part = next.status === "ok" && (next.record.value as { output?: unknown } | null)?.output;
-    if (typeof part !== "string") return { damaged: true };
-    text += part;
-  }
-  try {
-    return { hash, output: JSON.parse(text) };
-  } catch {
-    return { damaged: true };
   }
 }
 
@@ -233,14 +145,10 @@ async function interactive(
   const input = readInteractiveValue(request.input, card.inputSchema);
   const inputText = input && jsonWithin(input, MAX_INTERACTIVE_INPUT_BYTES);
   if (!input || inputText === undefined) return refused("invalid");
-  const receipt = card.receipt;
+  const writes = action.risk === "internal_write";
   const key = typeof request.key === "string" ? request.key.toLowerCase() : undefined;
   // A read has nothing to repeat, and a write without a key could happen twice.
-  if (receipt === undefined ? request.key !== undefined : !key || !UUID.test(key))
-    return refused("invalid");
-  const hash = createHash("sha256")
-    .update(JSON.stringify([operation, contactId.toLowerCase(), actor.id.toLowerCase(), inputText]))
-    .digest("hex");
+  if (writes ? !key || !UUID.test(key) : request.key !== undefined) return refused("invalid");
   const target: PluginContextTarget = {
     companyId,
     actor,
@@ -248,34 +156,28 @@ async function interactive(
     publisher: manifest.publisher,
     operation: "core.plugin.records@1",
     targetId: contactId,
+    interactive: operation,
+  };
+  const check = {
+    digest: pkg.digest,
+    publisher: manifest.publisher,
+    version: manifest.version,
+    manifest: pkg.manifest,
+    ...(key !== undefined && {
+      once: { key, input: createHash("sha256").update(inputText).digest("hex") },
+    }),
   };
 
-  /** The answer of an earlier call with this key, or undefined when there is none. */
-  const earlier = async (token: string): Promise<InteractiveAnswer | undefined> => {
-    if (card.purpose !== undefined) {
-      const consent = await liveConsent(business, target, token, card.purpose, {
-        signal,
-        statementTimeoutMs: READ_MS,
-      });
-      if (consent !== "yes") return refused("consent_missing");
-    }
-    if (receipt === undefined || !key) return undefined;
-    const found = await readReceipt(business, target, token, receipt, key, signal);
-    if (found === undefined) return undefined;
-    if (found === "denied") return refused("permission_lost");
-    if (found === "timeout") return refused("busy");
-    if ("damaged" in found) return refused("result_unavailable");
-    if (found.hash !== hash) return refused("key_reused");
-    const output = readInteractiveValue(found.output, card.outputSchema);
-    return output ? { status: "ok", output, repeated: true } : refused("result_unavailable");
+  /** Why the call cannot go on, or that it was saved before. Undefined when it may run. */
+  const settled = async (token: string): Promise<InteractiveAnswer | undefined> => {
+    const status = await checkInteractive(business, target, token, check, undefined, {
+      signal,
+      statementTimeoutMs: READ_MS,
+    });
+    if (status === "ready") return undefined;
+    if (status === "denied") return refused("permission_lost");
+    return status === "timeout" ? refused("busy") : { status };
   };
-
-  // Refuse before the queue what cannot be allowed after it.
-  const before = await withContext(business, target, async (token) => ({
-    answer: await earlier(token),
-  }));
-  if (before === null) return refused("permission_lost");
-  if (before.answer) return before.answer;
 
   /** Say why a call lost its right to go on, from what is true now. */
   const lost = async (): Promise<InteractiveAnswer> => {
@@ -283,8 +185,15 @@ async function interactive(
     if (!live) return refused("plugin_disabled");
     if (live.answer !== "verified") return refused("plugin_invalid");
     if (live.revision !== pkg.revision) return refused("plugin_updated");
-    return (await withContext(business, target, earlier)) ?? refused("permission_lost");
+    return (await withContext(business, target, settled)) ?? refused("permission_lost");
   };
+
+  // Refuse before the queue what cannot be allowed after it.
+  const before = await withContext(business, target, async (token) => ({
+    answer: await settled(token),
+  }));
+  if (before === null || before.answer?.status === "permission_lost") return lost();
+  if (before.answer) return before.answer;
 
   let produced: { value: unknown } | undefined;
   const staged: PluginRecordWrite[] = [];
@@ -293,9 +202,9 @@ async function interactive(
     input,
     manifest,
     stored: pkg.manifest,
-    writes: receipt !== undefined,
+    writes,
+    reads: card.reads ?? [],
     ...(card.purpose !== undefined && { purpose: card.purpose }),
-    ...(receipt !== undefined && { receipt }),
     signal,
     result(value) {
       produced = { value };
@@ -332,37 +241,15 @@ async function interactive(
   if (!output || outputText === undefined) return refused("invalid_output");
 
   const saved = await withContext(business, target, (token) =>
-    commitPluginRecords(
-      business,
-      target,
-      token,
-      receipt !== undefined && key ? receiptWrites(receipt, key, hash, outputText) : [],
-      staged,
-      {
-        digest: pkg.digest as string,
-        publisher: manifest.publisher,
-        version: manifest.version,
-        manifest: pkg.manifest,
-        ...(card.purpose !== undefined && { purpose: card.purpose }),
-      },
-      { signal, statementTimeoutMs: COMMIT_MS },
-    ),
+    checkInteractive(business, target, token, check, writes ? staged : undefined, {
+      signal,
+      statementTimeoutMs: COMMIT_MS,
+    }),
   );
-  switch (saved) {
-    case "saved":
-      return { status: "ok", output, repeated: false };
-    case "repeated":
-      // The same call, sent twice at once: the first one saved, and its answer is the answer.
-      return (await withContext(business, target, earlier)) ?? lost();
-    case null:
-    case "denied":
-      return lost();
-    case "timeout":
-      return refused("busy");
-    case "conflict":
-    case "consent_missing":
-      return refused(saved);
-    case "invalid":
-      return refused("invalid_output");
-  }
+  if (saved === "ready") return { status: "ok", output };
+  if (saved === null || saved === "denied") return lost();
+  if (saved === "timeout") return refused("busy");
+  if (saved === "invalid") return refused("invalid_output");
+  // `already_saved` too: the same call was sent twice at once, and the other one saved.
+  return { status: saved };
 }

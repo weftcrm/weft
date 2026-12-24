@@ -763,7 +763,7 @@ export function pluginRecordPurposes(manifest: PluginManifest, resource: string)
   return purposes;
 }
 
-/** An interactive operation uses only this plugin's records, and its receipt is its own. */
+/** An interactive operation uses only this plugin's records of the contact, and its catalogues. */
 function checkInteractive(
   manifest: PluginManifest,
   action: ManifestAction,
@@ -792,31 +792,17 @@ function checkInteractive(
     return { code: "reference", path };
   if (card.purpose !== undefined && !Object.hasOwn(data.consentRequests ?? {}, card.purpose))
     return { code: "reference", path: `${path}.purpose` };
-  // A call that may write always leaves a receipt, so a repeated call cannot write twice.
-  if (writes !== (card.receipt !== undefined)) return { code: "value", path: `${path}.receipt` };
-  const receipt = card.receipt;
-  if (receipt === undefined) return undefined;
-  const granted = (op: string, fields: readonly string[]) =>
-    data.grants.some(
-      (grant) =>
-        grant.resource === receipt &&
-        grant.op === op &&
-        "fields" in grant &&
-        fields.every((field) => grant.fields.includes(field)),
-    );
-  const erasure = data.purposeErasure?.records.find(
-    (record) => record.resource === receipt && record.purpose === card.purpose,
-  );
-  if (
-    !data.adds.recordTypes.includes(receipt) ||
-    data.search.includes(receipt) ||
-    manifest.ui.some((view) => view.content?.flow?.resource === receipt) ||
-    !granted("read", ["value"]) ||
-    !granted("create", ["record_key", "label", "value"]) ||
-    // A stored answer belongs to the purpose of its operation and leaves with it.
-    (card.purpose !== undefined && data.purposeErasure && erasure?.erase !== "record")
-  )
-    return { code: "reference", path: `${path}.receipt` };
+  for (const [index, resource] of (card.reads ?? []).entries()) {
+    const schema = data.companySchemas?.[resource];
+    if (
+      // A type of linked records has no company scope, and any other type has no schema here.
+      schema?.scope !== "company" ||
+      // A type with a level is for some people only. A later version that adds one is refused here.
+      Object.hasOwn(schema, "access") ||
+      !data.grants.some((grant) => grant.resource === resource && grant.op === "read")
+    )
+      return { code: "reference", path: `${path}.reads[${index}]` };
+  }
 }
 
 function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {

@@ -517,7 +517,7 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
       }
     }
     if (action.interactive) {
-      const { purpose, receipt } = action.interactive;
+      const { purpose, reads } = action.interactive;
       sentences.push(
         lang === "it"
           ? `Risponde a una persona che attende, dalla scheda di un contatto, con ${reference}.`
@@ -529,11 +529,11 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
             ? `Funziona solo con il consenso attivo per ${declared(purpose)}.`
             : `Works only with live consent for ${declared(purpose)}.`,
         );
-      if (receipt)
+      if (reads)
         sentences.push(
           lang === "it"
-            ? `Conserva ogni risposta nei record ${declared(receipt)} del contatto.`
-            : `Keeps each answer in the contact's ${declared(receipt)} records.`,
+            ? `Con ${reference} legge anche i record aziendali ${reads.map(declared).join(", ")}.`
+            : `With ${reference} it also reads the company records ${reads.map(declared).join(", ")}.`,
         );
     }
     for (const effect of action.effects) {

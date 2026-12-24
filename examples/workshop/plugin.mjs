@@ -5,7 +5,7 @@ import { createInterface } from "node:readline";
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 for await (const line of lines) {
   const { token, input } = JSON.parse(line);
-  // A person waits for this one. It may read and write this plugin's records of one contact.
+  // A person waits for this one. It reads and writes only this plugin's records of that contact.
   if (input.operation === "workshop.estimate@1") {
     const ask = async (id, method, params) => {
       process.stdout.write(JSON.stringify({ id, method, token, params }) + "\n");
@@ -22,7 +22,7 @@ for await (const line of lines) {
     });
     if (!last.ok && last.error.code !== "missing") throw Error("Estimate not read");
     const value = { width, pieces, millimetres };
-    // The host keeps this write and saves it with the answer, or saves neither.
+    // The host keeps this write and saves it before it answers the page.
     const saved = await ask(
       "write",
       "records.write",

@@ -106,11 +106,17 @@ export const interactiveSchema = {
       maxLength: 64,
       pattern: "^[a-z][a-z0-9_.-]{0,63}(?![\\s\\S])",
     },
-    receipt: {
-      type: "string",
-      minLength: 3,
-      maxLength: 120,
-      pattern: "^(?!core\\.)[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+(?![\\s\\S])",
+    reads: {
+      type: "array",
+      minItems: 1,
+      maxItems: 4,
+      uniqueItems: true,
+      items: {
+        type: "string",
+        minLength: 3,
+        maxLength: 120,
+        pattern: "^(?!core\\.)[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+(?![\\s\\S])",
+      },
     },
   },
 } as const;
@@ -140,8 +146,11 @@ export interface InteractiveCard {
   readonly outputSchema: InteractiveObject;
   /** The operation runs, and answers, only while the contact's consent for it is live. */
   readonly purpose?: string;
-  /** Contact record type that keeps the key and the answer of each call that may write. */
-  readonly receipt?: string;
+  /**
+   * Company record types that the operation reads: catalogues of this plugin that belong to the
+   * company as a whole and have no access level. It never writes them.
+   */
+  readonly reads?: readonly string[];
 }
 
 /** Every rule states its own bounds, and only the bounds of its type. */

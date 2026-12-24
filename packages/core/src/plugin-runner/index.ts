@@ -83,13 +83,14 @@ export interface InteractiveWork {
   readonly stored: unknown;
   readonly writes: boolean;
   readonly purpose?: string;
-  readonly receipt?: string;
+  /** Company catalogues that the operation may read, and nothing else of the company. */
+  readonly reads: readonly string[];
   readonly signal: AbortSignal;
   result(value: unknown): void;
   /** Writes the plugin asked for. Nothing here reaches the database during the job. */
   readonly staged: PluginRecordWrite[];
 }
-/** With the receipt of the call, these fit in the budget of one context. */
+/** These fit in the budget of one context, with room to spare. */
 export const MAX_INTERACTIVE_WRITES = 8;
 
 /** The queue counts equal labels. They tell the launcher nothing about who or what. */
@@ -111,18 +112,24 @@ export function queueTicket(
 }
 
 /**
- * An interactive operation keeps to this plugin's records of one contact. It has no connector,
- * number, link or revert, sees no company catalogue and never reaches a receipt.
+ * An interactive operation keeps to this plugin's records of one contact, and to the catalogues it
+ * names. It has no connector, number, link or revert. The database holds the same rule for the
+ * records; here a refused call also stays out of the staged writes.
  */
-function interactiveRefusal(work: InteractiveWork, call: RpcRequest): string | undefined {
+export function interactiveRefusal(
+  work: InteractiveWork,
+  contact: string,
+  call: RpcRequest,
+): string | undefined {
   const { data } = work.manifest;
-  if (
-    call.method === "consent.status" ||
-    call.method === "consent.declared" ||
-    call.method === "consent.history"
-  )
-    // A saved answer would keep what may only be displayed.
-    return work.writes ? "denied" : undefined;
+  if (call.method === "consent.status")
+    // A saved record would keep what may only be displayed.
+    return work.writes ||
+      work.purpose === undefined ||
+      call.params.purpose !== work.purpose ||
+      (call.params.subject !== undefined && call.params.subject !== contact)
+      ? "denied"
+      : undefined;
   if (
     call.method !== "records.list" &&
     call.method !== "records.read" &&
@@ -130,22 +137,18 @@ function interactiveRefusal(work: InteractiveWork, call: RpcRequest): string | u
   )
     return "denied";
   const { resource, op, policy, idempotencyKey } = call.params;
-  if (
-    typeof resource !== "string" ||
-    resource === work.receipt ||
-    data.companySchemas?.[resource]?.scope === "company"
-  )
-    return "denied";
+  if (typeof resource !== "string") return "denied";
   const purposes = pluginRecordPurposes(work.manifest, resource);
   if (purposes.size > 0 && !(work.purpose !== undefined && purposes.has(work.purpose)))
     return "denied";
-  if (call.method !== "records.write") return undefined;
+  const own = data.adds.recordTypes.includes(resource);
+  if (call.method !== "records.write")
+    return own || work.reads.includes(resource) ? undefined : "denied";
   const subjects = (policy as RecordPolicy | undefined)?.subjects;
   if (
     !work.writes ||
+    !own ||
     (op !== "create" && op !== "update") ||
-    resource === data.consentEvidence?.proof ||
-    resource === data.consentEvidence?.state ||
     // A record of this contact alone: no other person joins it here.
     (subjects !== undefined && subjects.length !== 1)
   )
@@ -328,7 +331,10 @@ async function startPluginRunner(
     if (verified && verified.answer !== "verified") return verified.answer;
     if (verified !== undefined && verified.digest !== work.digest) return INTEGRITY_REFUSAL;
     const outcome = await supervisor.run(work);
-    if (outcome === "invalid_artefact" && verified !== undefined)
+    if (
+      (outcome === "invalid_artefact" || outcome === "unapproved_artefact") &&
+      verified !== undefined
+    )
       return integrityUnavailable("runner_artefact").answer;
     return outcome;
   }
@@ -338,7 +344,10 @@ async function startPluginRunner(
     bearerHash: Buffer,
     card: EngineeringArtefact,
     signal: AbortSignal,
-    fn: "plugin_runner_person" | "plugin_runner_records_person" = "plugin_runner_person",
+    fn:
+      | "plugin_runner_person"
+      | "plugin_runner_records_person"
+      | "interactive_runner_person" = "plugin_runner_person",
   ) {
     try {
       return await asViewer(pools.business, target.companyId, target.actor, async (client) => {
@@ -455,16 +464,18 @@ async function startPluginRunner(
         !TOKEN.test(token) ||
         !UUID.test(target.companyId) ||
         !UUID.test(target.targetId) ||
+        target.interactive !== work?.operation ||
         (target.publisher !== undefined && target.publisher !== card.publisher)
       )
         return "context_denied";
       const bearerHash = hash(token);
+      const runnerPerson = work ? "interactive_runner_person" : "plugin_runner_records_person";
       const installed = await personCard(
         target,
         bearerHash,
         card,
         AbortSignal.timeout(1_000),
-        "plugin_runner_records_person",
+        runnerPerson,
       );
       if (!installed || !sameCard(card, installed)) return "context_denied";
       // The context stays bound to this revision, so one comparison is enough.
@@ -472,13 +483,7 @@ async function startPluginRunner(
       let displayOnly = false;
       let liveManifest = installed.manifest;
       const current = async (signal: AbortSignal): Promise<boolean> => {
-        const live = await personCard(
-          target,
-          bearerHash,
-          card,
-          signal,
-          "plugin_runner_records_person",
-        );
+        const live = await personCard(target, bearerHash, card, signal, runnerPerson);
         if (
           live === undefined ||
           live.installation !== installed.installation ||
@@ -514,7 +519,7 @@ async function startPluginRunner(
           const call = request(raw, token);
           if (!(await current(signal))) throw new RunnerError("context_denied");
           const bounds = { signal, statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS };
-          const refusal = work && interactiveRefusal(work, call);
+          const refusal = work && interactiveRefusal(work, target.targetId, call);
           if (refusal) return denied(call, refusal);
           if (
             call.method === "consent.declared" ||

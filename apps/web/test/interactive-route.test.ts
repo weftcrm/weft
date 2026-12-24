@@ -31,6 +31,7 @@ const body = {
 const post = (value: unknown, init: RequestInit = {}) => {
   const request = new Request("https://example.test/plugins/com.example.panels/interactive", {
     method: "POST",
+    headers: { "content-type": "application/json" },
     body: typeof value === "string" ? value : JSON.stringify(value),
     ...init,
   });
@@ -39,7 +40,7 @@ const post = (value: unknown, init: RequestInit = {}) => {
 };
 
 beforeEach(() => {
-  mocks.run.mockReset().mockResolvedValue({ status: "ok", output: { total: 1 }, repeated: false });
+  mocks.run.mockReset().mockResolvedValue({ status: "ok", output: { total: 1 } });
   mocks.origin.mockReset().mockReturnValue(true);
   mocks.person.mockReset().mockResolvedValue(person);
 });
@@ -49,7 +50,7 @@ it("passes one call of the signed-in person to the host and stores no answer in 
   const response = await answer;
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("private, no-store");
-  expect(await response.json()).toEqual({ status: "ok", output: { total: 1 }, repeated: false });
+  expect(await response.json()).toEqual({ status: "ok", output: { total: 1 } });
   expect(mocks.run).toHaveBeenCalledExactlyOnceWith("business", "jobs", "company", person, {
     ...body,
     pluginId: "com.example.panels",
@@ -67,6 +68,34 @@ it("refuses another origin and a missing session before it reads the body", asyn
   expect((await anonymous.answer).status).toBe(403);
   expect(anonymous.request.bodyUsed).toBe(false);
   expect(mocks.run).not.toHaveBeenCalled();
+});
+
+it("accepts only a body that says it is JSON, before it asks who the person is", async () => {
+  for (const type of [
+    "text/plain",
+    "text/plain; charset=application/json",
+    "application/x-www-form-urlencoded",
+    "multipart/form-data; boundary=x",
+    "application/json-seq",
+    "",
+  ]) {
+    const { request, answer } = post(body, { headers: { "content-type": type } });
+    const response = await answer;
+    expect([type, response.status]).toEqual([type, 415]);
+    expect(await response.json()).toEqual({ status: "invalid" });
+    expect(request.bodyUsed).toBe(false);
+  }
+  expect(mocks.person).not.toHaveBeenCalled();
+  expect(mocks.run).not.toHaveBeenCalled();
+  for (const type of ["application/json; charset=utf-8", "Application/JSON"])
+    expect((await post(body, { headers: { "content-type": type } }).answer).status).toBe(200);
+});
+
+it("answers a repeated call without an output", async () => {
+  mocks.run.mockResolvedValueOnce({ status: "already_saved" });
+  const response = await post(body).answer;
+  expect(response.status).toBe(200);
+  expect(await response.json()).toEqual({ status: "already_saved" });
 });
 
 it("refuses a body that is too large, open or malformed", async () => {
@@ -98,7 +127,6 @@ it("gives every refusal a status, and says when to try again", async () => {
     plugin_updated: 409,
     conflict: 409,
     key_reused: 409,
-    result_unavailable: 409,
     cancelled: 499,
     failed: 502,
     invalid_output: 502,

@@ -69,12 +69,8 @@ describe("interactive operations", () => {
     expect(read.ok && read.summary.en).toContain(
       'Answers a person who waits, from one contact, with "panels.estimate@1".',
     );
-    const saved = checkManifest(card({ receipt: "panels.answer" }, write));
-    expect(saved.ok && saved.summary.en).toContain(
-      'Keeps each answer in the contact\'s "panels.answer" records.',
-    );
-    expect(saved.ok && saved.summary.it).toContain('nei record "panels.answer" del contatto.');
-    expect(validate(card({ receipt: "panels.answer" }, write))).toBe(true);
+    expect(code(card({}, write))).toBe("ok");
+    expect(code(card({ receipt: "panels.answer" }, write))).toBe("unknown_property");
   });
 
   it("needs a contact record type that the plugin may read", () => {
@@ -108,48 +104,76 @@ describe("interactive operations", () => {
     expect(code(card({}, {}, { ui: [button] }))).toBe("reference");
   });
 
-  it("asks a write operation, and only a write operation, for a receipt of its own", () => {
-    expect(code(card({}, write))).toBe("value");
-    expect(code(card({ receipt: "panels.answer" }))).toBe("value");
-    expect(code(card({ receipt: "panels.other" }, write))).toBe("reference");
-    expect(code(card({ receipt: "panels.estimate" }, write))).toBe("reference");
-    expect(code(card({ receipt: "panels.answer" }, write, {}, { search: ["panels.answer"] }))).toBe(
-      "reference",
-    );
-    // Kept for the company, the answers would be open to people who cannot see the contact.
-    const catalogue = {
-      adds: { recordTypes: ["panels.estimate"], companyRecordTypes: ["panels.answer"] },
-      grants: [
-        { resource: "panels.estimate", op: "read", fields: ["value"] },
-        { resource: "panels.answer", op: "read", fields: ["value"] },
-        { resource: "panels.answer", op: "create", fields: ["record_key", "label", "value"] },
-      ],
-    };
-    expect(checkManifest(card({ receipt: "panels.answer" }, write, {}, catalogue))).toMatchObject({
-      issues: [{ code: "reference", path: "manifest.actions[0].interactive.receipt" }],
+  describe("reads", () => {
+    const names = ["stock", "finishes", "edges", "colours", "extras"].map((n) => `panels.${n}`);
+    const catalogues = (patch: Any = {}) => ({
+      adds: { recordTypes: ["panels.answer"], companyRecordTypes: names },
+      companySchemas: Object.fromEntries(names.map((name) => [name, { scope: "company" }])),
+      grants: ["panels.answer", ...names].map((resource) => ({
+        resource,
+        op: "read",
+        fields: ["value"],
+      })),
+      ...patch,
     });
-    for (const missing of ["read", "create"])
+    const reading = (reads: unknown, patch?: Any, action: Any = {}) =>
+      card({ reads }, action, {}, catalogues(patch));
+
+    it("names up to four company catalogues and tells them to the owner", () => {
+      const checked = checkManifest(reading(names.slice(0, 2)));
+      expect(checked.ok && checked.summary.en).toContain(
+        'With "panels.estimate@1" it also reads the company records "panels.stock", "panels.finishes".',
+      );
+      expect(checked.ok && checked.summary.it).toContain(
+        'Con "panels.estimate@1" legge anche i record aziendali "panels.stock", "panels.finishes".',
+      );
+      expect(code(reading(names.slice(0, 4), {}, write))).toBe("ok");
+      expect(validate(reading(names.slice(0, 4)))).toBe(true);
+      for (const reads of [[], names, ["panels.stock", "panels.stock"], "panels.stock", [1]]) {
+        expect(code(reading(reads)), JSON.stringify(reads)).not.toBe("ok");
+        expect(validate(reading(reads)), JSON.stringify(reads)).toBe(false);
+      }
+    });
+
+    it("refuses a type of the contact, an unknown one and one it may not read", () => {
+      for (const name of ["panels.answer", "panels.other", "core.contact"])
+        expect(code(reading([name])), name).not.toBe("ok");
+      // Company records that are linked to contacts, with a schema and without one.
+      for (const companySchemas of [{}, { "panels.stock": { immutable: true } }]) {
+        expect(code(card({}, {}, {}, catalogues({ companySchemas })))).toBe("ok");
+        expect(checkManifest(reading(["panels.stock"], { companySchemas }))).toMatchObject({
+          issues: [{ code: "reference", path: "manifest.actions[0].interactive.reads[0]" }],
+        });
+      }
       expect(
-        code(
-          card(
-            { receipt: "panels.answer" },
-            write,
-            {},
-            {
-              grants: [
-                { resource: "panels.estimate", op: "read", fields: ["value"] },
-                { resource: "panels.answer", op: "read", fields: ["value"] },
-                {
-                  resource: "panels.answer",
-                  op: "create",
-                  fields: ["record_key", "label", "value"],
-                },
-              ].filter(({ op, resource }) => op !== missing || resource === "panels.estimate"),
-            },
-          ),
+        checkManifest(
+          reading(["panels.finishes", "panels.stock"], {
+            grants: ["panels.answer", "panels.finishes"].map((resource) => ({
+              resource,
+              op: "read",
+              fields: ["value"],
+            })),
+          }),
         ),
-        missing,
-      ).toBe("reference");
+      ).toMatchObject({
+        issues: [{ code: "reference", path: "manifest.actions[0].interactive.reads[1]" }],
+      });
+    });
+
+    it("refuses a catalogue with an access level, whichever it is", () => {
+      const leveled = (access: string) => ({
+        companySchemas: {
+          ...catalogues().companySchemas,
+          "panels.stock": { scope: "company", access },
+        },
+      });
+      // The same card without `reads` is fine, so the level alone refuses it.
+      expect(code(card({}, {}, {}, catalogues(leveled("owner"))))).toBe("ok");
+      expect(checkManifest(reading(["panels.stock"], leveled("owner")))).toMatchObject({
+        issues: [{ code: "reference", path: "manifest.actions[0].interactive.reads[0]" }],
+      });
+      expect(code(reading(["panels.stock"], leveled("plugin.reserved")))).not.toBe("ok");
+    });
   });
 
   it("names only a purpose that the plugin asks consent for", () => {

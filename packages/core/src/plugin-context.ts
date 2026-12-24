@@ -13,6 +13,9 @@ import { withCompany } from "./context.ts";
 const CONTACT_READ = "core.contact.read@1";
 const CONTACT_CREATED = "core.contact.created@1";
 const PLUGIN_RECORDS = "core.plugin.records@1";
+/** The two sets of database functions take the same arguments. */
+const recordFunction = (target: PluginContextTarget, name: "list" | "read" | "write") =>
+  `weft.${target.interactive === undefined ? "plugin" : "interactive"}_record_${name}`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN = /^[0-9a-f]{64}$/;
 const RECORD_KEY = /^[a-z0-9][a-z0-9_-]{0,62}$/;
@@ -30,6 +33,11 @@ export interface PluginContextTarget {
   readonly operation: typeof CONTACT_READ | typeof CONTACT_CREATED | typeof PLUGIN_RECORDS;
   /** Contact ID for contact/record scopes, S04 fact ID for a contact-created event. */
   readonly targetId: string;
+  /**
+   * `<id>@<version>` of the interactive operation this context serves. The database then keeps it
+   * to the plugin's records of this contact, and every other plugin function refuses it.
+   */
+  readonly interactive?: string;
 }
 
 export interface PluginContextParent {
@@ -140,12 +148,21 @@ export async function issuePluginContext(
   parent?: PluginContextParent,
 ): Promise<string | null> {
   if (!validTarget(target)) return null;
+  if (target.interactive !== undefined && (parent || target.operation !== PLUGIN_RECORDS))
+    return null;
   const parentHash = tokenDigest(parent?.token);
   if (parent !== undefined && (!parentHash || !isPlugin(parent?.pluginId))) return null;
   const token = randomBytes(32).toString("hex");
   const hash = tokenDigest(token);
   const issue = () =>
     asPluginViewer(pool, target, async (client) => {
+      if (target.interactive !== undefined) {
+        const result = await client.query<{ issued: boolean }>(
+          "select weft.interactive_issue($1, $2, $3, $4, $5) as issued",
+          [hash, target.pluginId, target.targetId, target.publisher ?? null, target.interactive],
+        );
+        return result.rows[0]?.issued === true;
+      }
       const result = await client.query<{ issued: boolean }>(
         "select weft.plugin_context_issue($1, $2, $3, $4, $5, $6, $7) as issued",
         [
@@ -301,7 +318,7 @@ export async function liveConsent(
     async (client) =>
       (
         await client.query<{ declared: string | null }>(
-          "select weft.consent_live($1,$2,$3,$4,$5) declared",
+          `select weft.${target.interactive === undefined ? "consent_live" : "interactive_consent"}($1,$2,$3,$4,$5) declared`,
           [hash, target.pluginId, target.targetId, subject, purpose],
         )
       ).rows[0]?.declared ?? null,
@@ -491,7 +508,7 @@ export async function listPluginRecords(
             items?: readonly PluginRecordRow[];
             next_cursor?: string | null;
           };
-        }>("select weft.plugin_record_list($1, $2, $3, $4, $5, $6, $7) as answer", [
+        }>(`select ${recordFunction(target, "list")}($1, $2, $3, $4, $5, $6, $7) as answer`, [
           hash,
           target.pluginId,
           target.targetId,
@@ -548,7 +565,7 @@ export async function readPluginRecord(
       async (client) => {
         const result = await client.query<{
           answer: { status: string; record?: PluginRecordRow };
-        }>("select weft.plugin_record_read($1, $2, $3, $4, $5, $6) as answer", [
+        }>(`select ${recordFunction(target, "read")}($1, $2, $3, $4, $5, $6) as answer`, [
           hash,
           target.pluginId,
           target.targetId,
@@ -654,7 +671,7 @@ async function queryRecordWrite(
   options: PluginRecordWrite,
 ): Promise<RawRecordWrite | null> {
   const result = await client.query<{ answer: RawRecordWrite }>(
-    "select weft.plugin_record_write($1, $2, $3, $4, $5, $6, $7, $8, $9) as answer",
+    `select ${recordFunction(target, "write")}($1, $2, $3, $4, $5, $6, $7, $8, $9) as answer`,
     [
       hash,
       target.pluginId,
@@ -731,18 +748,20 @@ export async function writePluginRecord(
   }
 }
 
-/** What must still hold, in the same transaction, for the answer of a call to count. */
-export interface PluginCommitCheck {
+/** What must still hold for the answer of an interactive call to leave. */
+export interface InteractiveCheck {
   readonly digest: string;
   readonly publisher: string;
   readonly version: string;
   readonly manifest: unknown;
-  readonly purpose?: string;
+  /** The key of an operation that writes, with the SHA-256 of its input in hex. */
+  readonly once?: { readonly key: string; readonly input: string };
 }
-export type PluginCommitStatus =
-  | "saved"
-  /** The receipt is already there: this call was answered before. */
-  | "repeated"
+export type InteractiveCheckStatus =
+  | "ready"
+  /** This call was saved before. */
+  | "already_saved"
+  | "key_reused"
   | "conflict"
   | "invalid"
   | "denied"
@@ -750,41 +769,58 @@ export type PluginCommitStatus =
   | "timeout";
 
 class CommitRefusedError extends Error {
-  readonly status: PluginCommitStatus;
-  constructor(status: PluginCommitStatus) {
+  readonly status: InteractiveCheckStatus;
+  constructor(status: InteractiveCheckStatus) {
     super("plugin commit refused");
     this.status = status;
   }
 }
 
 /**
- * Write the receipt and every record of one call, or nothing. The last checks run after the
- * writes, which hold the company lock: a consent or a plugin that ended first is seen here,
- * and one that ends later comes after this call. With no writes it only checks.
+ * Check one interactive call and, with `writes`, save its key and all its records or nothing.
+ *
+ * The check holds the lock on the person's session until the transaction ends. A call that saves
+ * also holds the locks on the company and the plugin, so whatever ends before it is seen here, and
+ * whatever ends later comes after it.
  */
-export async function commitPluginRecords(
+export async function checkInteractive(
   pool: pg.Pool,
   target: PluginContextTarget,
   token: string,
-  receipt: readonly PluginRecordWrite[],
-  writes: readonly PluginRecordWrite[],
-  check: PluginCommitCheck,
+  check: InteractiveCheck,
+  writes?: readonly PluginRecordWrite[],
   bounds?: PluginCallBounds,
-): Promise<PluginCommitStatus> {
+): Promise<InteractiveCheckStatus> {
   const hash = tokenDigest(token);
-  if (!hash || !validTarget(target) || target.operation !== PLUGIN_RECORDS) return "denied";
-  if (![...receipt, ...writes].every(validPluginRecordWrite)) return "invalid";
+  if (!hash || !validTarget(target) || target.interactive === undefined) return "denied";
+  if (writes && !writes.every(validPluginRecordWrite)) return "invalid";
   try {
-    const done = await asPluginViewer(
+    const answer = await asPluginViewer(
       pool,
       target,
       async (client) => {
-        for (const [index, write] of [...receipt, ...writes].entries()) {
+        const found = await client.query<{ status: InteractiveCheckStatus; manifest: unknown }>(
+          "select status, manifest from weft.interactive_check($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+          [
+            hash,
+            target.pluginId,
+            target.targetId,
+            check.digest,
+            check.publisher,
+            check.version,
+            check.once?.key ?? null,
+            check.once?.input ?? null,
+            writes !== undefined,
+          ],
+        );
+        const live = found.rows[0];
+        if (!live || !isDeepStrictEqual(live.manifest, check.manifest))
+          throw new CommitRefusedError("denied");
+        if (live.status !== "ready") return live.status;
+        for (const write of writes ?? []) {
           bounds?.signal?.throwIfAborted();
           const status = (await queryRecordWrite(client, hash, target, write))?.status;
           if (status === "saved") continue;
-          if (index < receipt.length && status === "record_exists")
-            throw new CommitRefusedError("repeated");
           throw new CommitRefusedError(
             status === "invalid"
               ? "invalid"
@@ -793,24 +829,11 @@ export async function commitPluginRecords(
                 : "denied",
           );
         }
-        const live = await client.query<{ manifest: unknown }>(
-          "select manifest from weft.plugin_runner_records_person($1, $2, $3, $4, $5, $6)",
-          [hash, target.pluginId, target.targetId, check.digest, check.publisher, check.version],
-        );
-        if (!live.rows[0] || !isDeepStrictEqual(live.rows[0].manifest, check.manifest))
-          throw new CommitRefusedError("denied");
-        if (check.purpose !== undefined) {
-          const consent = await client.query<{ state: string | null }>(
-            "select weft.consent_live($1,$2,$3,$3,$4) state",
-            [hash, target.pluginId, target.targetId, check.purpose],
-          );
-          if (consent.rows[0]?.state !== "yes") throw new CommitRefusedError("consent_missing");
-        }
-        return true;
+        return live.status;
       },
       bounds,
     );
-    return done ? "saved" : "denied";
+    return answer ?? "denied";
   } catch (error) {
     if (error instanceof CommitRefusedError) return error.status;
     if (error instanceof PluginStatementTimeoutError) return "timeout";

@@ -1,18 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { checkStoredManifest } from "@weft/plugin-manifest";
 import type pg from "pg";
 import { afterEach, expect, it, vi } from "vitest";
 import * as context from "../src/plugin-context.ts";
 import { RunnerError } from "../src/plugin-runner/errors.ts";
-import { queueTicket, runHostedPlugin } from "../src/plugin-runner/index.ts";
-import { receiptWrites } from "../src/plugin-runner/interactive.ts";
+import {
+  type InteractiveWork,
+  interactiveRefusal,
+  queueTicket,
+  runHostedPlugin,
+} from "../src/plugin-runner/index.ts";
 import {
   LAUNCHER_SOCKET,
   MCP_ARTEFACT_STORE,
   MCP_LAUNCHER_SOCKET,
 } from "../src/plugin-runner/launcher-protocol.ts";
+import { queueWait, toolError } from "../src/plugin-runner/mcp-tools.ts";
 import * as supervisor from "../src/plugin-runner/supervisor.ts";
-import { sampleConsentCard } from "../src/testing.ts";
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -35,57 +38,6 @@ it("labels a queue ticket without a name, and apart for each company", () => {
   const same = queueTicket("person", "company-a", "x", "x");
   expect(same.caller).not.toBe(same.plugin);
   expect(queueTicket("background", "company-a")).toEqual({ kind: "background" });
-});
-
-it("accepts a purpose only when its saved answers leave with it", () => {
-  const { data, ...card } = sampleConsentCard();
-  const receipt = "courses.answer";
-  const closed = { type: "object", additionalProperties: false, properties: {} };
-  const manifest = (erase: "record" | "none") => ({
-    ...card,
-    actions: [
-      {
-        id: "courses.suggest",
-        version: 1,
-        risk: "internal_write",
-        effects: ["records.write"],
-        interactive: { inputSchema: closed, outputSchema: closed, purpose: "suggestions", receipt },
-      },
-    ],
-    data: {
-      ...data,
-      adds: { ...data.adds, recordTypes: [receipt] },
-      purposeErasure: {
-        version: 1,
-        records: ["courses.proof", "courses.state", receipt].map((resource) => ({
-          resource,
-          purpose: "suggestions",
-          erase: resource === receipt ? erase : "record",
-        })),
-      },
-      grants: [
-        ...data.grants,
-        { resource: receipt, op: "read", fields: ["value"] },
-        { resource: receipt, op: "create", fields: ["record_key", "label", "value"] },
-      ],
-    },
-  });
-  expect(checkStoredManifest(manifest("record"))).toMatchObject({ ok: true });
-  expect(checkStoredManifest(manifest("none"))).toMatchObject({
-    issue: { code: "reference", path: "manifest.actions[0].interactive.receipt" },
-  });
-});
-
-it("cuts a receipt between characters and keeps the whole answer", () => {
-  const output = JSON.stringify({ text: "è€𝄞a".repeat(6_000) });
-  const writes = receiptWrites("panels.answer", "key", "hash", output);
-  expect(writes.map(({ recordKey }) => recordKey)).toEqual(writes.map((_, n) => `key-${n}`));
-  const values = writes.map(({ fields }) => fields.value as Record<string, unknown>);
-  expect(values[0]).toMatchObject({ hash: "hash", parts: writes.length });
-  expect(values.map((value) => value.output).join("")).toBe(output);
-  for (const value of values)
-    expect(Buffer.byteLength(JSON.stringify(value))).toBeLessThanOrEqual(16_384);
-  expect(receiptWrites("panels.answer", "key", "hash", "{}")).toHaveLength(1);
 });
 
 it("reaches the persistent launcher only from the published store", () => {
@@ -112,4 +64,39 @@ it("gives an event one background turn for each plugin, and a busy runner stops 
       queueTicket("background", "company", undefined, plugin),
     ),
   );
+});
+
+it("leaves an assistant call time for its job, and never waits past its end", () => {
+  expect(queueWait(20_000, 0)).toBe(16_000);
+  expect(queueWait(20_000.9, 10_000.2)).toBe(6_000);
+  // Too late to run: only a free runner takes it.
+  for (const expires of [4_000, 1_000, -5]) expect(queueWait(expires, 0)).toBe(1);
+});
+
+it("tells an assistant that the server is busy, apart from a plugin that is unavailable", () => {
+  for (const code of ["runner_busy", "busy"])
+    expect(toolError(new RunnerError(code))).toBe("plugin_busy");
+  expect(toolError(new RunnerError("plugin_result_withdrawn"))).toBe("plugin_result_withdrawn");
+  for (const error of [new RunnerError("launcher_unavailable"), new Error("runner_busy"), null])
+    expect(toolError(error)).toBe("plugin_unavailable");
+});
+
+it("asks the database for a consent only in a read, for its own contact and purpose", () => {
+  const work = { writes: false, purpose: "suggestions", reads: [], manifest: { data: {} } };
+  const ask = (params: object, patch: object = {}, method = "consent.status") =>
+    interactiveRefusal({ ...work, ...patch } as unknown as InteractiveWork, "contact", {
+      id: "1",
+      token: "t",
+      method,
+      params,
+    } as Parameters<typeof interactiveRefusal>[2]);
+  const own = { purpose: "suggestions" };
+  expect(ask(own)).toBeUndefined();
+  expect(ask({ ...own, subject: "contact" })).toBeUndefined();
+  expect(ask({ ...own, subject: "other" })).toBe("denied");
+  expect(ask({ purpose: "archive" })).toBe("denied");
+  expect(ask(own, { writes: true })).toBe("denied");
+  expect(ask({}, { purpose: undefined })).toBe("denied");
+  for (const method of ["consent.declared", "consent.history", "actions.call", "numbers.read"])
+    expect(ask(own, {}, method), method).toBe("denied");
 });

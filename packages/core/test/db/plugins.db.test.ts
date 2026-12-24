@@ -2702,6 +2702,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0125_plugin_documents.sql",
     "packages/core/migrations/0126_original_owner.sql",
     "packages/core/migrations/0127_web_reminders.sql",
+    "packages/core/migrations/0128_interactive_operations.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6843,6 +6844,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.inbound_keys": "Plugin transport and installation state, no core subject mapping",
     "weft.index_builds": "Job scheduling and operational references",
     "weft.install_codes": "Staff accounts and authorization only",
+    "weft.interactive_receipts":
+      "Operation keys with a salted digest, no personal value. Contact erasure removes them.",
     "weft.jobs": "Job scheduling and operational references",
     "weft.notes": "notes",
     "weft.notification_emails": "Notification delivery references and staff preferences",
@@ -8437,6 +8440,8 @@ it("records one consent answer and rejects stale links and declarations as evide
     // wraps both to also close a value whose owner nobody can tell.
     "flow_source_before_purpose",
     "import_original",
+    // 0128: the state of one purpose, for the contact of an interactive call.
+    "interactive_consent",
     "internal_asset",
     "sheet_open_payload_before_purpose",
     "trace_original",

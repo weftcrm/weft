@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawn } from "node:child_process";
-import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -25,6 +25,8 @@ import {
   issueInstallCode,
   issuePluginContext,
   JOBS_ROLE,
+  listPluginRecords,
+  mergeContacts,
   type PluginContextTarget,
   parsePrivateTrustConfig,
   RUNTIME_ROLE,
@@ -33,9 +35,18 @@ import {
   runInteractiveOperation,
   setPersonRoles,
   setPersonSites,
+  sweepPlugins,
+  sweepPurposeErasures,
   withCompany,
 } from "../../src/index.ts";
-import { commitPluginRecords, type PluginRecordWrite } from "../../src/plugin-context.ts";
+import {
+  checkInteractive,
+  type InteractiveCheck,
+  liveConsent,
+  type PluginRecordWrite,
+  readPluginRecord,
+  writePluginRecord,
+} from "../../src/plugin-context.ts";
 import { RunnerError } from "../../src/plugin-runner/errors.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { MAX_INTERACTIVE_WRITES } from "../../src/plugin-runner/index.ts";
@@ -132,7 +143,8 @@ const closed = (properties: object, required: string[] = []) => ({
 });
 function manifest(version: string) {
   const card = sampleConsentCard();
-  const contactTypes = ["panels.estimate", "panels.answer", "panels.health", "panels.healthanswer"];
+  const contactTypes = ["panels.estimate", "panels.health"];
+  const catalogues = ["panels.stock", "panels.private", "panels.reserved"];
   const grant = (resource: string, op: string, fields: string[]) => ({ resource, op, fields });
   const action = (id: string, writes: boolean, interactive: object) => ({
     id,
@@ -153,9 +165,10 @@ function manifest(version: string) {
     version,
     publisher: "bottega",
     actions: [
-      action("panels.price", false, {}),
-      action("panels.save", true, { receipt: "panels.answer" }),
-      action("panels.fit", true, { receipt: "panels.healthanswer", purpose: "suggestions" }),
+      action("panels.price", false, { reads: ["panels.stock"] }),
+      action("panels.save", true, { reads: ["panels.stock"] }),
+      action("panels.fit", true, { purpose: "suggestions" }),
+      action("panels.look", false, { purpose: "suggestions" }),
       // Another action may undo records. An interactive operation still may not.
       {
         id: "panels.revert",
@@ -169,22 +182,29 @@ function manifest(version: string) {
       ...card.data,
       adds: {
         recordTypes: contactTypes,
-        companyRecordTypes: [...card.data.adds.companyRecordTypes, "panels.stock", "panels.shared"],
+        companyRecordTypes: [...card.data.adds.companyRecordTypes, ...catalogues, "panels.shared"],
       },
-      companySchemas: { ...card.data.companySchemas, "panels.stock": { scope: "company" } },
+      companySchemas: {
+        ...card.data.companySchemas,
+        "panels.stock": { scope: "company" },
+        "panels.private": { scope: "company" },
+        "panels.reserved": { scope: "company", access: "owner" },
+      },
+      // Only a purpose about health erases its records when the consent ends.
+      consentEvidence: { ...card.data.consentEvidence, healthPurposes: ["suggestions"] },
       purposeErasure: {
         version: 1,
         records: [
-          ...["courses.proof", "courses.state", "panels.health", "panels.healthanswer"].map(
-            (resource) => ({ resource, purpose: "suggestions", erase: "record" }),
-          ),
-          ...["panels.estimate", "panels.answer", "panels.stock", "panels.shared"].map(
-            (resource) => ({
-              resource,
-              purpose: "suggestions",
-              erase: "none",
-            }),
-          ),
+          ...["courses.proof", "courses.state", "panels.health"].map((resource) => ({
+            resource,
+            purpose: "suggestions",
+            erase: "record",
+          })),
+          ...["panels.estimate", "panels.shared", ...catalogues].map((resource) => ({
+            resource,
+            purpose: "suggestions",
+            erase: "none",
+          })),
         ],
       },
       grants: [
@@ -193,7 +213,7 @@ function manifest(version: string) {
           grant(type, "create", ["record_key", "label", "value"]),
           grant(type, "update", ["label", "value"]),
         ]),
-        grant("panels.stock", "read", ["record_key", "label", "value"]),
+        ...catalogues.map((type) => grant(type, "read", ["record_key", "label", "value"])),
         ...["courses.proof", "courses.state", "panels.shared"].flatMap((type) => [
           grant(type, "read", ["record_key", "label", "value", "version"]),
           grant(type, "create", ["record_key", "label", "value"]),
@@ -205,7 +225,7 @@ function manifest(version: string) {
   };
 }
 
-async function install(version: string) {
+async function install(version: string, expected: RegExp = /^(installed|upgraded)$/) {
   const raw = JSON.stringify(
     createPrivatePluginPackage({
       companyId: company,
@@ -227,7 +247,7 @@ async function install(version: string) {
     preview.preview.consentDigest,
     options(),
   );
-  expect(answer.answer).toMatch(/^(installed|upgraded)$/);
+  expect(answer.answer).toMatch(expected);
   const live = await admin.query(
     "select manifest->>'version' as v from weft.plugins where plugin_id=$1",
     [PLUGIN],
@@ -349,9 +369,82 @@ async function consent(subject: string, choice: "yes" | "no", review = choice ==
   if (!answered) throw new Error("No consent answer");
 }
 
-it("answers a read and a write, and saves the answer with the records of the call", async () => {
+const installation = async (): Promise<string> =>
+  (await admin.query("select id from weft.plugins where plugin_id=$1", [PLUGIN])).rows[0].id;
+const receipts = async (contactId: string) =>
+  (await admin.query("select * from weft.interactive_receipts where contact=$1", [contactId])).rows;
+/** Records that another way of this plugin wrote: a tab, an import or an assistant. */
+async function outside(
+  contactId: string,
+  resource: string,
+  recordKey: string,
+  value: unknown,
+  subjects?: string[],
+) {
+  const target: PluginContextTarget = {
+    companyId: company,
+    actor: seller,
+    pluginId: PLUGIN,
+    publisher: "bottega",
+    operation: "core.plugin.records@1",
+    targetId: contactId,
+  };
+  const token = await issuePluginContext(business, target);
+  if (!token) throw new Error("No context");
+  expect(
+    await writePluginRecord(business, target, token, {
+      op: "create",
+      resource,
+      recordKey,
+      fields: { label: recordKey, value },
+      ...(subjects && { policy: { subjects } }),
+    }),
+  ).toMatchObject({ status: "saved" });
+}
+const catalogue = async (resource: string, recordKey: string, value: unknown) =>
+  admin.query(
+    `insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value,company_scoped)
+     values($1,$2,$3,$4,$4,$5,true) on conflict do nothing`,
+    [company, await installation(), resource, recordKey, JSON.stringify(value)],
+  );
+/** A context of one interactive operation, as the runner gets it, for the database rules alone. */
+async function within<T>(
+  contactId: string,
+  operation: string,
+  use: (target: PluginContextTarget, token: string) => Promise<T>,
+): Promise<T> {
+  const target: PluginContextTarget = {
+    companyId: company,
+    actor: seller,
+    pluginId: PLUGIN,
+    publisher: "bottega",
+    operation: "core.plugin.records@1",
+    targetId: contactId,
+    interactive: operation,
+  };
+  const token = await issuePluginContext(business, target);
+  if (!token) throw new Error("No context");
+  try {
+    return await use(target, token);
+  } finally {
+    await releasePluginContext(business, target, token);
+  }
+}
+const liveCheck = async (key?: string, input = "a".repeat(64)): Promise<InteractiveCheck> => ({
+  ...(
+    await admin.query(
+      `select k.version, p.manifest, k.code_digest as digest from weft.plugins p
+       join weft.private_plugin_packages k on k.company_id=p.company_id and k.plugin=p.id where p.plugin_id=$1`,
+      [PLUGIN],
+    )
+  ).rows[0],
+  publisher: "bottega",
+  ...(key && { once: { key, input } }),
+});
+
+it("answers a read and a write, and keeps no answer", async () => {
   const id = await contact();
-  expect(await call(id, price)).toEqual({ status: "ok", output: { total: 42 }, repeated: false });
+  expect(await call(id, price)).toEqual({ status: "ok", output: { total: 42 } });
   expect(await rows(id)).toEqual([]);
   expect(seen).toEqual([{ operation: "panels.price@1", recordId: id, values: { width: 21 } }]);
 
@@ -360,37 +453,164 @@ it("answers a read and a write, and saves the answer with the records of the cal
   expect(await call(id, { key })).toEqual({
     status: "ok",
     output: { total: 42 },
-    repeated: false,
   });
   expect(await rows(id)).toMatchObject([
-    { resource: "panels.answer", record_key: `${key}-0`, version: 1 },
     { resource: "panels.estimate", record_key: "latest", version: 1, value: { width: 21 } },
   ]);
+  const [receipt, more] = await receipts(id);
+  expect(more).toBeUndefined();
+  expect(receipt).toMatchObject({
+    installation: await installation(),
+    key,
+    contact: id,
+    person: seller.id,
+    action: "panels.save@1",
+  });
+  // Nothing in the row says what was asked or answered, not even to somebody who guesses it.
+  expect(Object.keys(receipt).sort()).toEqual(
+    "action company_id contact digest id installation key person salt saved_at".split(" "),
+  );
+  const guess = createHash("sha256").update('{"width":21}').digest("hex");
+  expect(receipt.digest.toString("hex")).not.toBe(guess);
+  expect(receipt.digest).toEqual(createHash("sha256").update(`${receipt.salt}:${guess}`).digest());
 });
 
-it("returns the saved answer after a lost one and never writes twice", async () => {
+it("knows a call that was saved before, and never writes twice", async () => {
   const id = await contact();
   stage.plugin = saving;
   const key = randomUUID();
-  const first = await call(id, { key });
+  expect((await call(id, { key })).status).toBe("ok");
   const saved = await rows(id);
-  // The same call, with another order of keys and another case of the key.
-  expect(await call(id, { key: key.toUpperCase() })).toEqual({ ...first, repeated: true });
+  // The same call, with another case of the key. The page asks a read for the present state.
+  expect(await call(id, { key: key.toUpperCase() })).toEqual({ status: "already_saved" });
   expect(await rows(id)).toEqual(saved);
   expect({ opened, ran }).toEqual({ opened: 1, ran: 1 });
 
-  for (const other of [
-    { input: { width: 22 } },
-    { input: { width: 21, note: "" } },
-    { operation: "panels.price@1" },
-  ])
-    expect(await call(id, { key, ...other }), JSON.stringify(other)).toEqual({
-      status: "operation" in other ? "invalid" : "key_reused",
-    });
-  // Another person cannot learn the answer by its key.
-  expect(await call(id, { key }, owner)).toEqual({ status: "key_reused" });
+  await consent(id, "yes");
+  const other = await contact("Bruno Verdi");
+  for (const [name, request, contactId, by] of [
+    ["another input", { input: { width: 22 } }, id, seller],
+    ["another optional field", { input: { width: 21, note: "" } }, id, seller],
+    ["another contact", {}, other, seller],
+    ["another action", { operation: "panels.fit@1" }, id, seller],
+    ["another person", {}, id, owner],
+  ] as const)
+    expect(await call(contactId, { key, ...request }, by), name).toEqual({ status: "key_reused" });
   expect(await rows(id)).toEqual(saved);
+  expect(await rows(other)).toEqual([]);
   expect(ran).toBe(1);
+});
+
+it("keeps the key of a call with its records, or neither", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  stage.plugin = async (_input, rpc) => {
+    for (const record_key of ["same", "same"])
+      await rpc("records.write", {
+        resource: "panels.estimate",
+        op: "create",
+        fields: { record_key, label: "E", value: 1 },
+      });
+    return {};
+  };
+  expect(await call(id, { key })).toEqual({ status: "conflict" });
+  expect(await receipts(id)).toEqual([]);
+  expect(await rows(id)).toEqual([]);
+  // The same key is free for the next try, and a call that writes nothing takes it too.
+  stage.plugin = async () => ({});
+  expect((await call(id, { key })).status).toBe("ok");
+  expect(await receipts(id)).toHaveLength(1);
+  // One key for the installation, whichever the contact.
+  await expect(
+    admin.query(
+      `insert into weft.interactive_receipts(company_id,installation,key,contact,person,action,digest)
+       select company_id,installation,key,$2,person,action,digest from weft.interactive_receipts where key=$1`,
+      [key, await contact("Bruno Verdi")],
+    ),
+  ).rejects.toMatchObject({ code: "23505" });
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+});
+
+it("keeps the key after a merge, and forgets it with the contact, the plugin or in thirty days", async () => {
+  const absorbed = await contact("Elena Blu");
+  const survivor = await contact("Elena Blu");
+  const key = randomUUID();
+  stage.plugin = saving;
+  expect((await call(absorbed, { key })).status).toBe("ok");
+  await mergeContacts(business, company, owner, survivor, absorbed);
+  expect(await call(survivor, { key })).toEqual({ status: "already_saved" });
+  // The survivor goes: the row that still names the merged contact goes with it.
+  for (const [statement, value] of [
+    ["update weft.contacts set erased_at=clock_timestamp() where id=$1", survivor],
+    ["delete from weft.plugins where plugin_id=$1", PLUGIN],
+  ] as const) {
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      await admin.query(statement, [value]);
+      expect(await receipts(absorbed), statement).toEqual([]);
+    } finally {
+      await admin.query("rollback");
+    }
+    expect(await receipts(absorbed)).toHaveLength(1);
+  }
+
+  const age = (days: number) =>
+    admin.query(
+      "update weft.interactive_receipts set saved_at=clock_timestamp()-make_interval(days=>$2) where contact=$1",
+      [absorbed, days],
+    );
+  await age(29);
+  await sweepPlugins(jobs, company);
+  expect(await receipts(absorbed)).toHaveLength(1);
+  await age(31);
+  await sweepPlugins(jobs, company);
+  expect(await receipts(absorbed)).toEqual([]);
+});
+
+it("keeps the key when a withdrawal erases the records of its purpose", async () => {
+  const id = await contact();
+  await consent(id, "yes");
+  const key = randomUUID();
+  const fit = { operation: "panels.fit@1", key };
+  stage.plugin = async (_input, rpc) => {
+    await rpc("records.write", {
+      resource: "panels.health",
+      op: "create",
+      fields: { record_key: "latest", label: "Fit", value: "health-value" },
+    });
+    return {};
+  };
+  expect((await call(id, fit)).status).toBe("ok");
+  expect(await call(id, fit)).toEqual({ status: "already_saved" });
+  await consent(id, "no");
+  // Without the consent not even that is said.
+  expect(await call(id, fit)).toEqual({ status: "consent_missing" });
+  while ((await sweepPurposeErasures(jobs, company)) > 0);
+  expect(JSON.stringify(await rows(id))).not.toContain("health-value");
+  const [receipt] = await receipts(id);
+  expect(receipt).toMatchObject({ key });
+  expect(JSON.stringify(receipt)).not.toContain("health");
+  await consent(id, "yes", true);
+  expect(await call(id, fit)).toEqual({ status: "already_saved" });
+});
+
+it("hides the receipts from every role of the application", async () => {
+  for (const role of [BUSINESS_ROLE, JOBS_ROLE, RUNTIME_ROLE] as const)
+    await expect(
+      withCompany(db.pool(role), company, (client) =>
+        client.query("select from weft.interactive_receipts"),
+      ),
+      role,
+    ).rejects.toMatchObject({ code: "42501" });
+  const granted = await admin.query(
+    `select r.rolname, p.privilege from pg_roles r,
+       unnest(array['select','insert','update','delete']) p(privilege)
+     where r.rolname like 'weft%' and not r.rolsuper
+       and r.oid<>(select relowner from pg_class where oid='weft.interactive_receipts'::regclass)
+       and has_table_privilege(r.oid,'weft.interactive_receipts',p.privilege)`,
+  );
+  expect(granted.rows).toEqual([]);
 });
 
 it("saves one of two equal calls that run together", async () => {
@@ -414,28 +634,19 @@ it("saves one of two equal calls that run together", async () => {
     return answer;
   };
   const answers = await Promise.all([patient(), patient()]);
-  expect(answers.map((a) => a.status)).toEqual(["ok", "ok"]);
-  expect(answers.map((a) => "repeated" in a && a.repeated).sort()).toEqual([false, true]);
-  expect(await rows(id)).toHaveLength(2);
+  expect(answers.map((a) => a.status).sort()).toEqual(["already_saved", "ok"]);
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
 });
 
-it("keeps an answer of the largest size and gives it back whole", async () => {
+it("answers up to the largest size", async () => {
   const id = await contact();
-  const key = randomUUID();
   const long = "è".repeat(32_000);
   stage.plugin = async () => ({ text: long });
-  expect(await call(id, { key })).toEqual({
-    status: "ok",
-    output: { text: long },
-    repeated: false,
-  });
-  expect(await rows(id)).toHaveLength(5);
-  expect(await call(id, { key })).toEqual({ status: "ok", output: { text: long }, repeated: true });
-
-  const over = randomUUID();
-  stage.plugin = async () => ({ text: "a".repeat(65_400) });
-  expect(await call(id, { key: over })).toEqual({ status: "invalid_output" });
-  expect(await rows(id)).toHaveLength(5);
+  expect(await call(id)).toEqual({ status: "ok", output: { text: long } });
+  stage.plugin = async () => ({ text: "a".repeat(65_530) });
+  expect(await call(id)).toEqual({ status: "invalid_output" });
+  expect(await receipts(id)).toHaveLength(1);
 });
 
 it("refuses a request outside the declaration before it takes a turn", async () => {
@@ -480,8 +691,13 @@ it("refuses an answer outside the declaration and writes nothing", async () => {
 it("keeps to this plugin's records of this contact", async () => {
   const id = await contact();
   const other = await contact("Bruno Verdi");
-  await call(other, { key: randomUUID() });
-  const answers: Record<string, unknown> = {};
+  await outside(id, "panels.estimate", "own", "mine");
+  await outside(id, "panels.estimate", "joint", "ours", [id, other]);
+  await outside(other, "panels.estimate", "joint-back", "ours", [other, id]);
+  await outside(other, "panels.estimate", "foreign", "theirs");
+  await outside(id, "panels.shared", "linked", "linked", [id]);
+  for (const type of ["panels.stock", "panels.private", "panels.reserved"])
+    await catalogue(type, "oak", `${type} value`);
   const create = (resource: string, more: object = {}) =>
     ({
       resource,
@@ -489,64 +705,108 @@ it("keeps to this plugin's records of this contact", async () => {
       fields: { record_key: "x", label: "X", value: 1 },
       ...more,
     }) as Record<string, unknown>;
-  stage.plugin = async (_input, rpc) => {
-    const tries: [string, RpcRequest["method"], Record<string, unknown>][] = [
-      ["receipt list", "records.list", { resource: "panels.answer", fields: ["value"] }],
-      ["receipt write", "records.write", create("panels.answer")],
-      ["catalogue", "records.list", { resource: "panels.stock", fields: ["value"] }],
-      ["health read", "records.list", { resource: "panels.health", fields: ["value"] }],
-      ["health write", "records.write", create("panels.health")],
-      ["consent proof", "records.write", create("courses.proof")],
-      [
-        "core contact",
-        "records.read",
-        { resource: "core.contact", recordId: id, fields: ["name"] },
-      ],
-      ["revert", "actions.call", { ref: "core.plugin.record.reverted@1", input: {} }],
-      [
-        "link",
-        "records.write",
-        {
-          resource: "panels.shared",
-          op: "link",
-          recordId: "x",
-          expectedVersion: 1,
-          fields: { subject: other },
-        },
-      ],
-      [
-        "other person",
-        "records.write",
-        create("panels.shared", { policy: { subjects: [id, other] } }),
-      ],
-      ["one person", "records.write", create("panels.shared", { policy: { subjects: [id] } })],
-      ["own key", "records.write", create("panels.estimate", { idempotencyKey: randomUUID() })],
-      ["number", "numbers.read", { series: "panels", idempotencyKey: randomUUID() }],
-      ["connector", "connectors.status", { effect: randomUUID() }],
-    ];
-    for (const [name, method, params] of tries) {
-      const reply = await rpc(method, params);
-      answers[name] = reply.ok || reply.error.code;
-    }
-    return {};
-  };
-  expect((await call(id)).status).toBe("ok");
+  const update = (resource: string, recordId: string) => ({
+    resource,
+    op: "update",
+    recordId,
+    expectedVersion: 1,
+    fields: { value: 2 },
+  });
+  const read = (resource: string, recordId: string) => ({ resource, recordId, fields: ["value"] });
+  const list = (resource: string) => ({ resource, fields: ["value"] });
+  const tries: [string, RpcRequest["method"], Record<string, unknown>][] = [
+    ["own list", "records.list", list("panels.estimate")],
+    ["own read", "records.read", read("panels.estimate", "own")],
+    ["joint read", "records.read", read("panels.estimate", "joint")],
+    ["joint read of the other", "records.read", read("panels.estimate", "joint-back")],
+    ["foreign read", "records.read", read("panels.estimate", "foreign")],
+    ["linked list", "records.list", list("panels.shared")],
+    ["linked read", "records.read", read("panels.shared", "linked")],
+    ["linked write", "records.write", update("panels.shared", "linked")],
+    ["linked create", "records.write", create("panels.shared", { policy: { subjects: [id] } })],
+    ["named catalogue list", "records.list", list("panels.stock")],
+    ["named catalogue read", "records.read", read("panels.stock", "oak")],
+    ["named catalogue write", "records.write", create("panels.stock")],
+    ["other catalogue", "records.list", list("panels.private")],
+    ["owner catalogue", "records.list", list("panels.reserved")],
+    ["health read", "records.list", list("panels.health")],
+    ["health write", "records.write", create("panels.health")],
+    ["consent proof", "records.write", create("courses.proof")],
+    ["consent status", "consent.status", { purpose: "suggestions" }],
+    ["consent list", "consent.declared", { purpose: "suggestions" }],
+    ["core contact", "records.read", { resource: "core.contact", recordId: id, fields: ["name"] }],
+    ["revert", "actions.call", { ref: "core.plugin.record.reverted@1", input: {} }],
+    [
+      "link",
+      "records.write",
+      {
+        resource: "panels.shared",
+        op: "link",
+        recordId: "x",
+        expectedVersion: 1,
+        fields: { subject: other },
+      },
+    ],
+    [
+      "two people",
+      "records.write",
+      create("panels.estimate", { policy: { subjects: [id, other] } }),
+    ],
+    ["own key", "records.write", create("panels.estimate", { idempotencyKey: randomUUID() })],
+    ["number", "numbers.read", { series: "panels", idempotencyKey: randomUUID() }],
+    ["connector", "connectors.status", { effect: randomUUID() }],
+  ];
+  const answers: Record<string, unknown> = {};
+  // Few calls fit in one job, so each job tries some.
+  for (let n = 0; n < tries.length; n += 6) {
+    stage.plugin = async (_input, rpc) => {
+      for (const [name, method, params] of tries.slice(n, n + 6)) {
+        const reply = await rpc(method, params);
+        answers[name] = reply.ok ? reply.result : reply.error.code;
+      }
+      return {};
+    };
+    expect((await call(id)).status).toBe("ok");
+  }
   expect(answers).toEqual({
-    "receipt list": "denied",
-    "receipt write": "denied",
-    catalogue: "denied",
+    "own list": { items: [{ value: "mine" }], nextCursor: null },
+    "own read": { value: "mine" },
+    "joint read": "missing",
+    "joint read of the other": "missing",
+    "foreign read": "missing",
+    "linked list": "denied",
+    "linked read": "denied",
+    "linked write": "denied",
+    "linked create": "denied",
+    "named catalogue list": { items: [{ value: "panels.stock value" }], nextCursor: null },
+    "named catalogue read": { value: "panels.stock value" },
+    "named catalogue write": "denied",
+    "other catalogue": "denied",
+    "owner catalogue": "denied",
     "health read": "denied",
     "health write": "denied",
     "consent proof": "denied",
-    "core contact": "invalid",
+    "consent status": "denied",
+    "consent list": "denied",
+    "core contact": "denied",
     revert: "denied",
     link: "denied",
-    "other person": "denied",
-    "one person": true,
+    "two people": "denied",
     "own key": "invalid",
     number: "denied",
     connector: "denied",
   });
+  // A write of a shared record is staged like any other and refused by the database.
+  stage.plugin = async (_input, rpc) => {
+    await rpc("records.write", update("panels.estimate", "joint"));
+    return {};
+  };
+  expect(await call(id)).toEqual({ status: "conflict" });
+  // Outside a call nothing changed: both people still have the record.
+  expect((await rows(id)).map((r) => [r.record_key, r.version])).toEqual([
+    ["joint", 1],
+    ["own", 1],
+  ]);
 
   // A read never writes, and one call has a bounded number of writes.
   let last: RpcResponse | undefined;
@@ -562,11 +822,11 @@ it("keeps to this plugin's records of this contact", async () => {
         ...create("panels.estimate"),
         fields: { record_key: `n${n}`, label: "N", value: n },
       });
-    return { text: "a".repeat(64_000) };
+    return {};
   };
   expect((await call(id)).status).toBe("ok");
   expect(last).toMatchObject({ ok: false, error: { code: "budget_exceeded" } });
-  expect((await rows(id)).filter((r) => r.resource === "panels.estimate")).toHaveLength(
+  expect((await rows(id)).filter((r) => r.record_key.startsWith("n"))).toHaveLength(
     MAX_INTERACTIVE_WRITES,
   );
 });
@@ -696,35 +956,317 @@ it.each(moments)("drops a call whose consent is withdrawn while it is %s", async
     };
   } else stage.plugin = writes;
   expect(await call(id, health)).toEqual({ status: "consent_missing" });
-  expect((await rows(id)).filter((r) => r.resource.startsWith("panels.health"))).toEqual([]);
+  expect((await rows(id)).filter((r) => r.resource === "panels.health")).toEqual([]);
   expect(ran).toBe(moment === "waiting" ? 0 : 1);
 });
 
-it("gives a saved answer back only while its consent is live", async () => {
+it("tells a read the consent of its own contact and purpose, and nothing to a write", async () => {
   const id = await contact();
+  const other = await contact("Bruno Verdi");
   await consent(id, "yes");
-  const key = randomUUID();
-  stage.plugin = async (_input, rpc) => {
-    const reply = await rpc("records.list", { resource: "panels.health", fields: ["value"] });
-    const state = await rpc("consent.status", { subject: id, purpose: "suggestions" });
-    // The evidence of the consent is not this operation's to write, even for its own purpose.
-    const proof = await rpc("records.write", {
-      resource: "courses.proof",
-      op: "create",
-      fields: { record_key: "x", label: "X", value: 1 },
-      policy: { subjects: [id] },
-    });
-    return { text: `${reply.ok} ${state.ok} ${proof.ok || proof.error.code}` };
+  await consent(other, "yes");
+  const asked = async (operation: string) => {
+    const answers: unknown[] = [];
+    stage.plugin = async (_input, rpc) => {
+      for (const params of [
+        { purpose: "suggestions" },
+        { purpose: "suggestions", subject: id },
+        { purpose: "suggestions", subject: other },
+        { purpose: "archive" },
+      ]) {
+        const reply = await rpc("consent.status", params);
+        answers.push(reply.ok ? "answered" : reply.error.code);
+      }
+      return {};
+    };
+    const key = operation === "panels.fit@1" ? randomUUID() : undefined;
+    expect((await call(id, { operation, key })).status).toBe("ok");
+    return answers;
   };
-  const health = { operation: "panels.fit@1", key };
-  expect(await call(id, health)).toEqual({
-    status: "ok",
-    output: { text: "true false denied" },
-    repeated: false,
+  expect(await asked("panels.look@1")).toEqual(["answered", "answered", "denied", "denied"]);
+  expect(await asked("panels.fit@1")).toEqual(["denied", "denied", "denied", "denied"]);
+  expect(await asked("panels.price@1")).toEqual(["denied", "denied", "denied", "denied"]);
+});
+
+it("holds the scope of an interactive call in the database, whatever the host asks", async () => {
+  const id = await contact();
+  const other = await contact("Bruno Verdi");
+  await consent(id, "yes");
+  await consent(other, "yes");
+  await outside(id, "panels.estimate", "own", "mine");
+  await outside(id, "panels.estimate", "joint", "ours", [id, other]);
+  await outside(other, "panels.estimate", "foreign", "theirs");
+  await outside(id, "panels.shared", "linked-too", "linked", [id]);
+  for (const type of ["panels.stock", "panels.private", "panels.reserved"])
+    await catalogue(type, "oak", `${type} value`);
+  const fields = ["value"];
+  await within(id, "panels.save@1", async (target, token) => {
+    const list = (resource: string, scope = target) =>
+      listPluginRecords(business, scope, token, { resource, fields });
+    const read = (resource: string, recordKey: string, scope = target) =>
+      readPluginRecord(business, scope, token, resource, recordKey, fields);
+    expect(await list("panels.estimate")).toMatchObject({ items: [{ value: "mine" }] });
+    expect(await read("panels.estimate", "own")).toMatchObject({ record: { value: "mine" } });
+    expect(await read("panels.estimate", "joint")).toEqual({ status: "missing" });
+    expect(await list("panels.stock")).toMatchObject({ items: [{ value: "panels.stock value" }] });
+    expect(await read("panels.stock", "oak")).toMatchObject({ status: "ok" });
+    for (const type of ["panels.private", "panels.reserved", "panels.shared", "panels.none"]) {
+      expect(await list(type), type).toEqual({ status: "denied" });
+      expect(await read(type, "oak"), type).toEqual({ status: "denied" });
+    }
+    expect(await read("panels.shared", "linked-too")).toEqual({ status: "denied" });
+    // The same token for another contact, for the company, and for the functions of other jobs.
+    const { interactive, ...plain } = target;
+    for (const scope of [
+      { ...target, targetId: other },
+      { ...target, targetId: company },
+      plain,
+      { ...plain, targetId: company },
+      { ...plain, targetId: other },
+    ])
+      for (const type of ["panels.estimate", "panels.stock", "panels.shared"])
+        expect(await list(type, scope), JSON.stringify(scope)).toEqual({ status: "denied" });
+    expect(await liveConsent(business, plain, token, "suggestions")).toBeNull();
+    // A write belongs to the transaction of the check, and to nobody but the contact.
+    for (const scope of [target, plain])
+      expect(
+        await writePluginRecord(business, scope, token, {
+          op: "create",
+          resource: "panels.estimate",
+          recordKey: "loose",
+          fields: { label: "L", value: 1 },
+        }),
+      ).toEqual({ status: "denied" });
+    const refused: [string, PluginRecordWrite][] = [
+      [
+        "two people",
+        {
+          op: "create",
+          resource: "panels.estimate",
+          recordKey: "w",
+          fields: { label: "L", value: 1 },
+          policy: { subjects: [id, other] },
+        },
+      ],
+      [
+        "a linked record",
+        {
+          op: "create",
+          resource: "panels.shared",
+          recordKey: "w",
+          fields: { label: "L", value: 1 },
+          policy: { subjects: [id] },
+        },
+      ],
+      [
+        "a named catalogue",
+        {
+          op: "create",
+          resource: "panels.stock",
+          recordKey: "w",
+          fields: { label: "L", value: 1 },
+        },
+      ],
+      [
+        "a key of its own",
+        {
+          op: "create",
+          resource: "panels.estimate",
+          recordKey: "w",
+          fields: { label: "L", value: 1 },
+          idempotencyKey: randomUUID(),
+        },
+      ],
+      [
+        "a link to a record of the contact",
+        {
+          op: "link",
+          resource: "panels.estimate",
+          recordKey: "own",
+          expectedVersion: 1,
+          fields: { subject: other },
+        },
+      ],
+      [
+        "a link",
+        {
+          op: "link",
+          resource: "panels.shared",
+          recordKey: "linked-too",
+          expectedVersion: 1,
+          fields: { subject: other },
+        },
+      ],
+    ];
+    for (const [name, write] of refused)
+      expect(
+        await checkInteractive(business, target, token, await liveCheck(randomUUID()), [write]),
+        name,
+      ).toBe("denied");
+    expect(
+      await checkInteractive(business, target, token, await liveCheck(randomUUID()), [
+        {
+          op: "update",
+          resource: "panels.estimate",
+          recordKey: "joint",
+          expectedVersion: 1,
+          fields: { value: 2 },
+        },
+      ]),
+    ).toBe("conflict");
   });
-  expect(await call(id, health)).toMatchObject({ status: "ok", repeated: true });
-  await consent(id, "no");
-  expect(await call(id, health)).toEqual({ status: "consent_missing" });
+  expect(await receipts(id)).toEqual([]);
+  expect((await rows(id)).map((r) => [r.record_key, r.version])).toEqual([
+    ["joint", 1],
+    ["own", 1],
+  ]);
+  // The purpose and the contact of the operation, and no other.
+  await within(id, "panels.look@1", async (target, token) => {
+    const asks = (subject: string, purpose: string) =>
+      liveConsent(business, target, token, purpose, undefined, subject);
+    expect(await asks(id, "suggestions")).not.toBeNull();
+    expect(await asks(other, "suggestions")).toBeNull();
+    expect(await asks(id, "archive")).toBeNull();
+  });
+  await within(id, "panels.price@1", async (target, token) => {
+    expect(await liveConsent(business, target, token, "suggestions")).toBeNull();
+    // A read has no key and saves nothing.
+    expect(await checkInteractive(business, target, token, await liveCheck(randomUUID()), [])).toBe(
+      "denied",
+    );
+    expect(await checkInteractive(business, target, token, await liveCheck(), [])).toBe("denied");
+  });
+  // No context for an action that is not interactive, for the company or for no contact.
+  for (const [targetId, interactive] of [
+    [id, "panels.revert@1"],
+    [id, "panels.save@2"],
+    [company, "panels.save@1"],
+  ] as const)
+    expect(
+      await issuePluginContext(business, {
+        companyId: company,
+        actor: seller,
+        pluginId: PLUGIN,
+        publisher: "bottega",
+        operation: "core.plugin.records@1",
+        targetId,
+        interactive,
+      }),
+      `${interactive} ${targetId === company}`,
+    ).toBeNull();
+});
+
+it("closes a named catalogue that has a level or belongs to contacts, in the database too", async () => {
+  const id = await contact();
+  await catalogue("panels.stock", "oak", "panels.stock value");
+  const stored = (await liveCheck()).manifest;
+  const listed = () =>
+    within(id, "panels.price@1", (target, token) =>
+      listPluginRecords(business, target, token, { resource: "panels.stock", fields: ["value"] }),
+    );
+  expect(await listed()).toMatchObject({ status: "ok" });
+  // The triggers that guard a card refuse to widen a level again.
+  await admin.query("set session_replication_role=replica");
+  const change = (sql: string) =>
+    admin.query(`update weft.plugins set manifest=${sql} where plugin_id=$1`, [PLUGIN]);
+  try {
+    // No package check can bring these cards here. The database does not trust that.
+    for (const access of ["owner", "plugin.reserved"]) {
+      await change(`jsonb_set(manifest,'{data,companySchemas,panels.stock,access}','"${access}"')`);
+      // An owner may read the type elsewhere, and still not through the operation.
+      expect((await listed()).status, access).toBe("denied");
+    }
+    await admin.query("update weft.plugins set manifest=$2 where plugin_id=$1", [PLUGIN, stored]);
+    expect(await listed()).toMatchObject({ status: "ok" });
+    // The operation names a type of linked records.
+    await change(`jsonb_set(manifest,'{actions,0,interactive,reads}','["panels.shared"]')`);
+    await outside(id, "panels.shared", "linked-named", "linked", [id]);
+    await within(id, "panels.price@1", async (target, token) => {
+      expect(
+        await readPluginRecord(business, target, token, "panels.shared", "linked-named", ["value"]),
+      ).toEqual({ status: "denied" });
+    });
+  } finally {
+    await admin.query("update weft.plugins set manifest=$2 where plugin_id=$1", [PLUGIN, stored]);
+    await admin.query("reset session_replication_role");
+  }
+});
+
+/** Wait until a connection waits for a lock that `holder` keeps, and give its query. */
+async function blocked(): Promise<string> {
+  for (let n = 0; n < 200; n++) {
+    const waiting = await admin.query<{ query: string }>(
+      `select query from pg_stat_activity where datname=current_database()
+       and wait_event_type='Lock' and cardinality(pg_blocking_pids(pid))>0`,
+    );
+    if (waiting.rows[0]) return waiting.rows[0].query;
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  throw new Error("Nobody waits");
+}
+
+it("orders the end of a session and the save of a call, at the last point before the commit", async () => {
+  const other = await db.connect("admin");
+  try {
+    await admin.query(`create function weft.fixture_hold() returns trigger language plpgsql as $$
+      begin perform pg_advisory_xact_lock(4242); return new; end $$;
+      create trigger fixture_hold before insert on weft.plugin_data
+        for each row execute function weft.fixture_hold()`);
+    stage.plugin = saving;
+    // The call has checked everything and writes. The session ends in another connection.
+    const first = await contact();
+    const visitor = await actor(seller.id);
+    const end = (client: pg.Client, session: string) =>
+      client.query("delete from weft_auth.sessions where token=$1", [session]);
+    await admin.query("select pg_advisory_lock(4242)");
+    const saved = call(first, {}, visitor);
+    expect(await blocked()).toContain("interactive_record_write");
+    let ended = false;
+    const revoked = end(other, visitor.credential.session).then(() => {
+      ended = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(ended, "the session ends only after the commit").toBe(false);
+    expect(await rows(first)).toEqual([]);
+    await admin.query("select pg_advisory_unlock(4242)");
+    expect((await saved).status).toBe("ok");
+    await revoked;
+    expect(await rows(first)).toHaveLength(1);
+    // The same key right after: the session is gone, so not even `already_saved` leaves.
+    const [receipt] = await receipts(first);
+    expect(await call(first, { key: receipt.key }, visitor)).toEqual({ status: "permission_lost" });
+
+    // The session ends first and commits while the save waits for it.
+    const second = await contact();
+    const guest = await actor(seller.id);
+    stage.after = async () => {
+      stage.after = async () => {};
+      await other.query("begin");
+      await end(other, guest.credential.session);
+    };
+    const lost = call(second, {}, guest);
+    expect(await blocked()).toContain("interactive_check");
+    await other.query("commit");
+    expect(await lost).toEqual({ status: "permission_lost" });
+    expect(await rows(second)).toEqual([]);
+    expect(await receipts(second)).toEqual([]);
+
+    // The same while a repeated call is about to be told that it was saved.
+    const third = await contact();
+    const reader = await actor(seller.id);
+    const key = randomUUID();
+    expect((await call(third, { key }, reader)).status).toBe("ok");
+    await other.query("begin");
+    await end(other, reader.credential.session);
+    const repeated = call(third, { key }, reader);
+    expect(await blocked()).toContain("interactive_check");
+    await other.query("commit");
+    expect(await repeated).toEqual({ status: "permission_lost" });
+  } finally {
+    await admin.query("select pg_advisory_unlock_all()");
+    await admin.query("drop function if exists weft.fixture_hold() cascade");
+    await other.end();
+  }
 });
 
 it.each(moments)("drops a call whose person leaves while it is %s", async (moment) => {
@@ -773,7 +1315,7 @@ it("says that a full queue and a contended person can be tried again", async () 
   expect(await call(id, { key })).toEqual({ status: "unavailable" });
   expect(await rows(id)).toEqual([]);
   stage.waiting = async () => {};
-  expect(await call(id, { key })).toMatchObject({ status: "ok", repeated: false });
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
 });
 
 it("leaves no context behind", async () => {
@@ -789,49 +1331,36 @@ it("leaves no context behind", async () => {
 it("checks the card and the consent in the transaction that saves", async () => {
   const id = await contact();
   await consent(id, "yes");
-  const target: PluginContextTarget = {
-    companyId: company,
-    actor: seller,
-    pluginId: PLUGIN,
-    publisher: "bottega",
-    operation: "core.plugin.records@1",
-    targetId: id,
-  };
-  const card = (
-    await admin.query(
-      `select k.version, p.manifest, k.code_digest as digest from weft.plugins p
-       join weft.private_plugin_packages k on k.company_id=p.company_id and k.plugin=p.id where p.plugin_id=$1`,
-      [PLUGIN],
-    )
-  ).rows[0];
-  const check = { ...card, publisher: "bottega", purpose: "suggestions" };
   const write = (recordKey: string): PluginRecordWrite => ({
     op: "create",
     resource: "panels.health",
     recordKey,
     fields: { label: "Fit", value: 1 },
   });
-  const commit = async (changed: object, writes = [write("a")]) => {
-    const token = await issuePluginContext(business, target);
-    if (!token) throw new Error("No context");
-    try {
-      return await commitPluginRecords(business, target, token, [], writes, {
-        ...check,
-        ...changed,
-      });
-    } finally {
-      await releasePluginContext(business, target, token);
-    }
-  };
-  expect(await commit({ manifest: { ...card.manifest, version: "0.0.1" } })).toBe("denied");
-  expect(await commit({}, [{ ...write("a"), recordKey: "A B" }])).toBe("invalid");
+  const card = await liveCheck();
+  const save = (changed: Partial<InteractiveCheck>, writes = [write("a")]) =>
+    within(id, "panels.fit@1", async (target, token) =>
+      checkInteractive(
+        business,
+        target,
+        token,
+        { ...(await liveCheck(randomUUID())), ...changed },
+        writes,
+      ),
+    );
+  expect(await save({ manifest: { ...(card.manifest as object), version: "0.0.1" } })).toBe(
+    "denied",
+  );
+  expect(await save({ once: { key: randomUUID(), input: "short" } })).toBe("denied");
+  expect(await save({}, [{ ...write("a"), recordKey: "A B" }])).toBe("invalid");
   expect(await rows(id)).toEqual([]);
-  expect(await commit({})).toBe("saved");
+  expect(await receipts(id)).toEqual([]);
+  expect(await save({})).toBe("ready");
   await consent(id, "no");
   // A withdrawal erases the records of the purpose. A call that comes after adds none.
   const left = await rows(id);
-  expect(await commit({}, [write("b")])).toBe("consent_missing");
-  expect(await commit({}, [])).toBe("consent_missing");
+  expect(await save({}, [write("b")])).toBe("consent_missing");
+  expect(await save({}, [])).toBe("consent_missing");
   expect(await rows(id)).toEqual(left);
 });
 
@@ -921,16 +1450,10 @@ it("runs the operation of the sample plugin", async () => {
   expect(await estimate(60, key)).toEqual({
     status: "ok",
     output: { millimetres: 1200 },
-    repeated: false,
   });
   expect(await estimate(70)).toEqual({
     status: "ok",
     output: { millimetres: 1400, previous: 1200 },
-    repeated: false,
   });
-  expect(await estimate(60, key)).toEqual({
-    status: "ok",
-    output: { millimetres: 1200 },
-    repeated: true,
-  });
+  expect(await estimate(60, key)).toEqual({ status: "already_saved" });
 });

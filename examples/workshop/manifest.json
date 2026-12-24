@@ -10,7 +10,7 @@
   "providesCapabilities": {},
   "data": {
     "adds": {
-      "recordTypes": ["workshop.sheet", "workshop.estimate", "workshop.answer"],
+      "recordTypes": ["workshop.sheet", "workshop.estimate"],
       "numberSeries": ["workshop"],
       "companyRecordTypes": ["workshop.stock"]
     },
@@ -39,16 +39,6 @@
         "resource": "workshop.estimate",
         "op": "update",
         "fields": ["value"]
-      },
-      {
-        "resource": "workshop.answer",
-        "op": "read",
-        "fields": ["value"]
-      },
-      {
-        "resource": "workshop.answer",
-        "op": "create",
-        "fields": ["record_key", "label", "value"]
       },
       {
         "resource": "workshop.stock",
@@ -100,8 +90,7 @@
             "millimetres": { "type": "number", "minimum": 0, "maximum": 100000 },
             "previous": { "type": "number", "minimum": 0, "maximum": 100000 }
           }
-        },
-        "receipt": "workshop.answer"
+        }
       }
     }
   ],

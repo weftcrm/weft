@@ -295,6 +295,7 @@ describe("row-level security", () => {
       "inbound_keys",
       "index_builds",
       "install_codes",
+      "interactive_receipts",
       "jobs",
       "knowledge_audit",
       "knowledge_sources",
