@@ -8,6 +8,7 @@ const linked = "weft.interactive_linked()";
 const own = "weft.interactive_own(weft.plugin_contexts,weft.plugin_company_records)";
 const enter = "weft.interactive_enter(bytea,text,uuid,text,boolean)";
 const page = "weft.interactive_page(weft.plugin_contexts,text,text,text[],text,text,integer)";
+const read = "weft.interactive_record_read(bytea,text,uuid,text,text,text[])";
 const readable = "weft.interactive_readable(weft.plugin_contexts,text,uuid[])";
 const write = "weft.interactive_record_write(bytea,text,uuid,text,text,text,jsonb,integer,uuid)";
 const series = "weft.interactive_record_series(bytea,text,uuid,text,text)";
@@ -19,6 +20,8 @@ const LINKS = "counts a link that ended, and joins the contacts that were merged
 const TYPES = "keeps every other type out, whatever the card in the database says";
 const ALONE = "creates only for the contact alone, and changes nothing";
 const AGAIN = "proves again that the operation names the type of a record";
+const RACE =
+  "answers as for a key never used when a visits.joint gives its key to a restricted record during the read";
 const ending = (name: string) =>
   `gives no answer from a record that ${name} after records.series of a show`;
 
@@ -56,13 +59,8 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "call_linked=true",
   ),
   page: mutant(SHARED, "own", page, "r.company_scoped<>ctx.call_linked", "r.company_scoped"),
-  row: mutant(
-    "proves the right on the row that gives the value, not on the key",
-    "row",
-    page,
-    "weft.interactive_own(ctx,r)",
-    "true",
-  ),
+  row: mutant(RACE, "during", page, "weft.interactive_own(ctx,r)", "true"),
+  never: mutant(RACE, "during", read, "ctx.call_linked or ctx.call_target=ctx.company_id", "false"),
   open: mutant(
     "leaves an ordinary read as it was after a write before the check",
     "after",

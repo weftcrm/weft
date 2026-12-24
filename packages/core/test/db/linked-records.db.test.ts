@@ -793,44 +793,65 @@ it.each(
   expect(await kept(STEP, id)).toHaveLength(kind === "save" ? 1 : 0);
 });
 
-it("proves the right on the row that gives the value, not on the key", async () => {
-  const id = await contact();
-  await records(JOINT, [id], ["row_01"], "open");
+/** What takes a record away between the statement that finds its key and the one that gives its value. */
+const races: Record<string, (id: string, other: string, person: string) => Promise<unknown>> = {
+  ...endings,
+  "gives its key to a shared record": async (id, other, person) => {
+    await endings["is removed"]?.(id, other);
+    await records(JOINT, [person, other], ["end_01"], "shared");
+  },
+  "gives its key to a restricted record": async (id, other, person) => {
+    await endings["is removed"]?.(id, other);
+    await records(JOINT, [person], ["end_01"], "reserved", { restricted: true });
+  },
+};
+it.each<[string, string]>([
+  ...Object.keys(races).map((name): [string, string] => [JOINT, name]),
+  [ROOMS, "is removed"],
+])("answers as for a key never used when a %s %s during the read", async (resource, name) => {
+  const [id, other] = [await contact(), await contact("Bruno Verdi")];
+  await records(resource, resource === ROOMS ? [] : [id], ["end_01"], "open");
+  const stored = "select id from weft.plugin_company_records where record_key='end_01'";
+  const [record] = (await admin.query<{ id: string }>(stored)).rows;
   const ordinary = "weft.plugin_record_read(bytea,text,uuid,text,text,text[])";
   const hold = 4244;
   // The ordinary read waits after it found its row. The value is read in the next statement.
   await admin.query(`alter function ${ordinary} rename to fixture_read;
-    create function ${ordinary} returns jsonb language plpgsql volatile as $$
-    declare answer jsonb;
-    begin
-      answer := weft.fixture_read($1,$2,$3,$4,$5,$6);
-      perform pg_advisory_xact_lock(${hold});
-      return answer;
-    end $$`);
+      create function ${ordinary} returns jsonb language plpgsql volatile as $$
+      declare answer jsonb;
+      begin
+        answer := weft.fixture_read($1,$2,$3,$4,$5,$6);
+        perform pg_advisory_xact_lock(${hold});
+        return answer;
+      end $$`);
   try {
     await within(
       id,
-      "visits.look@1",
+      resource === ROOMS ? "visits.keep@1" : "visits.look@1",
       async ({ read }) => {
+        expect(await read(resource, "end_01")).toMatchObject({ status: "ok" });
         await admin.query("select pg_advisory_lock($1)", [hold]);
-        const reading = read(JOINT, "row_01");
+        const reading = read(resource, "end_01");
         await vi.waitFor(async () => {
           const waits =
             "select 1 from pg_locks where locktype='advisory' and objid=$1 and not granted";
           expect((await admin.query(waits, [hold])).rowCount).toBe(1);
         });
-        // Another record takes the key, and only the person in charge may read it.
-        await admin.query("delete from weft.plugin_company_records where record_key='row_01'");
-        await records(JOINT, [id], ["row_01"], "reserved", { restricted: true });
+        await races[name]?.(record?.id ?? "", other, id);
         await admin.query("select pg_advisory_unlock($1)", [hold]);
-        expect(await reading, "row").toEqual({ status: "missing" });
+        expect(await reading, "during").toEqual(NEVER);
+        expect(await read(resource, "end_01"), "after").toEqual(NEVER);
+        expect(await read(resource, "never"), "never").toEqual(NEVER);
       },
+      // Reads a restricted record only when in charge.
       colleague,
     );
   } finally {
     await admin.query("select pg_advisory_unlock_all()");
     await admin.query(`drop function ${ordinary};
-      alter function weft.fixture_read(bytea,text,uuid,text,text,text[]) rename to plugin_record_read`);
+        alter function weft.fixture_read(bytea,text,uuid,text,text,text[]) rename to plugin_record_read`);
+    await admin.query("delete from weft.purpose_erasures where purpose='archive'");
+    await admin.query("delete from weft.plugin_company_records where record_key='end_01'");
   }
 });
 

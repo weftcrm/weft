@@ -108,6 +108,28 @@ language sql stable set search_path='' as $$
     from counted c where c.n<=p_limit and (c.n=1 or c.bytes+128<=49152)
 $$;
 
+-- The ordinary function finds the key in one statement and weft.interactive_page gives the value in
+-- the next. A record that stopped being readable in between answers as a key that was never used:
+-- 'denied' for company records, as weft.company_record says, and 'missing' for those of one contact.
+create or replace function weft.interactive_record_read(p_token bytea,p_plugin text,p_target uuid,p_resource text,
+  p_record_key text,p_fields text[]) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare ctx weft.plugin_contexts; answer jsonb; page jsonb;
+begin
+  ctx := weft.interactive_enter(p_token,p_plugin,p_target,coalesce(p_resource,''));
+  if ctx.id is null then return '{"status":"denied"}'; end if;
+  answer := weft.plugin_record_read(p_token,p_plugin,ctx.call_target,p_resource,p_record_key,p_fields);
+  if answer->>'status'='ok' then
+    page := weft.interactive_page(ctx,p_plugin,p_resource,p_fields,p_record_key,null,1);
+    answer := case when page#>'{items,0}' is not null
+        then jsonb_build_object('status','ok','record',page#>'{items,0}','ids',page->'ids')
+      when ctx.call_linked or ctx.call_target=ctx.company_id then '{"status":"denied"}'
+      else '{"status":"missing"}' end;
+  end if;
+  perform weft.interactive_leave(ctx.id);
+  return answer;
+end $$;
+
 -- The records and their ids come from the one statement of weft.record_series.
 create function weft.interactive_record_series(p_token bytea,p_plugin text,p_target uuid,p_resource text,p_prefix text)
 returns jsonb language plpgsql volatile security definer set search_path='' as $$
