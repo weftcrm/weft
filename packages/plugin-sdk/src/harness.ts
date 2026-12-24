@@ -83,6 +83,21 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
     const ref = params.ref;
     return typeof ref === "string" && manifest.actions.some((action) => action.calls.includes(ref));
   }
+  if (request.method === "records.series") {
+    const { recordTypes, companyRecordTypes } = manifest.data.adds;
+    const resource = String(params.resource);
+    return (
+      (recordTypes.includes(resource) || companyRecordTypes?.includes(resource) === true) &&
+      manifest.data.companySchemas?.[resource]?.scope !== "company" &&
+      manifest.data.grants.some(
+        (g) =>
+          g.resource === resource &&
+          g.op === "read" &&
+          "fields" in g &&
+          g.fields.includes("record_key"),
+      )
+    );
+  }
   const resource = params.resource;
   const company =
     typeof resource === "string" && manifest.data.adds.companyRecordTypes?.includes(resource);

@@ -9,7 +9,11 @@ export const MAX_RPC_DEPTH = 16;
 export const MAX_LIST_LIMIT = 50;
 export const MAX_RECORD_VERSION = 2_147_483_647;
 export const MAX_RECORD_VALUE_BYTES = 16 * 1024;
+/** `records.series` returns at most this many records, or refuses. */
+export const MAX_SERIES_RECORDS = 99;
 const RECORD_KEY = /^[a-z0-9][a-z0-9_-]{0,62}$/;
+/** The start of a key up to a separator, so `visit-1_` never matches `visit-10_`. */
+const SERIES_PREFIX = /^[a-z0-9][a-z0-9_-]{0,60}[_-]$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export function requireToken(token: unknown): asserts token is string {
@@ -165,6 +169,10 @@ function isRecordKey(value: unknown): value is string {
   return typeof value === "string" && RECORD_KEY.test(value);
 }
 
+export function isSeriesPrefix(value: unknown): value is string {
+  return typeof value === "string" && SERIES_PREFIX.test(value);
+}
+
 function isUuid(value: unknown): value is string {
   return typeof value === "string" && UUID.test(value);
 }
@@ -294,6 +302,13 @@ export function checkedRequest(input: unknown): RpcRequest {
       )
         protocol();
       requireFields(params.fields);
+      break;
+    case "records.series":
+      exactKeys(params, ["resource", "prefix"]);
+      if (!isDottedName(params.resource) || params.resource.startsWith("core.")) protocol();
+      if (!isSeriesPrefix(params.prefix)) {
+        throw new PluginRpcError("prefix", "A prefix is the start of a key and ends with - or _.");
+      }
       break;
     case "records.write": {
       const op = params.op;

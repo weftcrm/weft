@@ -1277,6 +1277,20 @@ Known limits: no screen or web route issues a company context yet, so the permis
 
 **Reason:** Some company data must reach the few people who prepare production without making them owners. A permission in the existing role model needs no second list of people, and a type that cannot be copied needs one check, at the read.
 
+## Plugin records read as a series (0130_record_series)
+
+**2026-12-24.** [Migration 0130](../packages/core/migrations/0130_record_series.sql) adds `weft.plugin_record_series`, one read of all the records of a contact under a prefix. A person with many steps needed one call per record, without a common moment and without knowing whether the last ones were missing.
+
+The gate calls the functions of `records.read` and copies none of their rules. One statement then reads the records, their visibility and the number, and every function in it is stable, so all of it belongs to one snapshot. Above 99 readable records or 64 KiB the call refuses. A cut list would look complete.
+
+**The highest number is a fact about records that the reader may not see, so it says the minimum.** It exists only for a numbering, a prefix followed by digits, and only for somebody who already reads a record of that numbering for that contact. Everybody else gets `null`, the same answer as for a prefix never used. A reader learns at most that a later number exists or existed, not whether it is hidden or lost, how many there are or whose they are. We considered a yes or no ("there are others"). It would hide the size of the gap, but a plugin could not tell a missing last step from a colleague's record many numbers later, and it reveals the same existence.
+
+**The number is kept in a table and lives as long as its records.** The history of actions cannot give it: it omits keys on purpose, and imports write none. `weft.plugin_record_runs` has one row per numbering, kept by triggers on both record tables, so every present and future way of writing counts. The row goes with the last record. A record lost alone leaves its number, and a deletion by the erasure engine takes the number back to the highest record that remains, so the number does not tell what an erased person had. The price is that an earlier loss in that numbering is forgotten at that moment.
+
+**Known limits:** the loss of every record of a numbering looks like a prefix never used. If a record is lost alone and its person is erased later, the number stays while other people have records in the same numbering of a company type, and it names nobody. One call reads one contact. Reading both people of a visit in one call needs a context with two targets, the rights and the consent of each checked on their own, and an answer that says whose each record is.
+
+**Reason:** One statement and the existing functions give the common moment without a second set of rules, and a number that lives with its records needs no step of its own in the export or the erasure.
+
 ## Dedicated machine recovery
 
 [Operator procedure](../docs/site/content/docs/self-hosting/dedicated.mdx) and [implementation](../deploy/production/server.py). Reuse the Compose services, disk measurement, launcher and migration checks. One small migration gives the technical holder its mark.

@@ -3,6 +3,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDottedName, isPluginId } from "@weft/plugin-manifest";
+import { isSeriesPrefix } from "@weft/plugin-sdk";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { type RecordPolicy, recordPolicy } from "./authorize.ts";
@@ -382,6 +383,16 @@ export type PluginRecordReadResult =
   | { readonly status: "ok"; readonly record: PluginRecordRow }
   | { readonly status: "missing" | "denied" | "invalid" | "budget_exceeded" | "timeout" };
 
+export type PluginRecordSeriesResult =
+  | {
+      readonly status: "ok";
+      readonly items: readonly PluginRecordRow[];
+      readonly highest: string | null;
+    }
+  | {
+      readonly status: "denied" | "invalid" | "budget_exceeded" | "too_many_records" | "timeout";
+    };
+
 export type PluginRecordWriteResult =
   | {
       readonly status: "saved";
@@ -569,6 +580,44 @@ export async function readPluginRecord(
     return { status: raw.status };
   }
   return { status: "denied" };
+}
+
+/** Every record of the context's contact under one prefix, in one snapshot, or a refusal. */
+export async function readPluginSeries(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  resource: string,
+  prefix: string,
+  bounds?: PluginCallBounds,
+): Promise<PluginRecordSeriesResult> {
+  const hash = tokenDigest(token);
+  if (
+    !hash ||
+    !validTarget(target) ||
+    target.operation !== PLUGIN_RECORDS ||
+    !isDottedName(resource) ||
+    !isSeriesPrefix(prefix)
+  )
+    return { status: "invalid" };
+  try {
+    const answer = await asPluginViewer(
+      pool,
+      target,
+      async (client) =>
+        (
+          await client.query<{ answer: PluginRecordSeriesResult }>(
+            "select weft.plugin_record_series($1, $2, $3, $4, $5) as answer",
+            [hash, target.pluginId, target.targetId, resource, prefix],
+          )
+        ).rows[0]?.answer,
+      bounds,
+    );
+    return answer ?? { status: "denied" };
+  } catch (error) {
+    if (error instanceof PluginStatementTimeoutError) return { status: "timeout" };
+    throw error;
+  }
 }
 
 /** Reject strings PostgreSQL cannot represent before its JSON parser can echo input. */

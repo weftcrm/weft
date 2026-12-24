@@ -2704,6 +2704,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0127_web_reminders.sql",
     "packages/core/migrations/0128_record_permission.sql",
     "packages/core/migrations/0129_technical_holder.sql",
+    "packages/core/migrations/0130_record_series.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6879,6 +6880,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.plugin_sheets":
       "Restricted plugin subject links require export and erasure review. Signed sheets survive purge. S69a redacts protected values on health withdrawal.",
     "weft.plugin_numbers": "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_record_runs":
+      "The highest number of a record numbering. It goes with the last record, and an erasure lowers it.",
     "weft.plugin_write_receipts":
       "Plugin transport and installation state, no core subject mapping",
     "weft.plugins": "Plugin transport and installation state, no core subject mapping",

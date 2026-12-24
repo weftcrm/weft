@@ -49,6 +49,8 @@ export {
   MAX_RPC_TIMEOUT_MS,
   type PluginClient,
   type PluginClientOptions,
+  type RecordSeries,
+  type SeriesRecord,
   type WriteRecordOptions,
 } from "./client.ts";
 export {
@@ -64,11 +66,13 @@ export {
 export {
   checkedRequest,
   checkedResponse,
+  isSeriesPrefix,
   MAX_LIST_LIMIT,
   MAX_RECORD_VALUE_BYTES,
   MAX_RECORD_VERSION,
   MAX_RPC_BYTES,
   MAX_RPC_DEPTH,
+  MAX_SERIES_RECORDS,
 } from "./wire.ts";
 
 /** Sales document actions receive these values in context, with empty values and no RPC grants. */

@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
-# Runs, for each mutant in packages/core/test/db/record-permission.mutants.ts, the test it
+# Runs, for each mutant in packages/core/test/db/<suite>.mutants.ts, the test it
 # names, and prints one line. "caught" means that the assertion the mutant names is the one
 # that failed. Any other end is not: "SURVIVED" (the test passed) or "BROKEN" (anything else,
 # such as a time limit, a failed setup or another assertion). The whole suite runs first
 # without a mutant and must pass. MUTANT_JOBS runs that many at once (each has its own
-# database); MUTANT_TIMEOUT_MS raises the time limits.
+# database); MUTANT_TIMEOUT_MS raises the time limits. MUTANT_SUITE names the suite:
+# record-permission (the default) or record-series.
 #
 #   DATABASE_URL=postgres://user@127.0.0.1:5432/postgres PG_MAJOR=18 \
 #     scripts/record-mutants.sh [name ...]
@@ -17,11 +18,12 @@ CORE="$(cd "$(dirname "$0")/.." && pwd)/packages/core"
 : "${PG_MAJOR:?set PG_MAJOR}"
 REPORTS="$(mktemp -d)"
 trap 'rm -rf "$REPORTS"' EXIT
-export CORE REPORTS
+SUITE="${MUTANT_SUITE:-record-permission}"
+export CORE REPORTS SUITE
 
 suite() {
   (cd "$CORE" && WEFT_RECORD_MUTANT="$1" WEFT_TEST_CLASS=db \
-    npx vitest run --config ../../scripts/vitest.config.mjs test/db/record-permission.db.test.ts \
+    npx vitest run --config ../../scripts/vitest.config.mjs "test/db/$SUITE.db.test.ts" \
     --testTimeout="${MUTANT_TIMEOUT_MS:-60000}" --hookTimeout="${MUTANT_TIMEOUT_MS:-60000}" \
     "${@:2}" >/dev/null 2>&1)
 }
@@ -49,10 +51,10 @@ if ! suite ""; then
 fi
 
 results="$(cd "$CORE" && node -e '
-  import("./test/db/record-permission.mutants.ts").then(({ RECORD_MUTANTS }) => {
+  import(`./test/db/${process.env.SUITE}.mutants.ts`).then(({ MUTANTS }) => {
     const wanted = process.argv.slice(1);
-    for (const name of wanted) if (!RECORD_MUTANTS[name]) throw Error(`unknown mutant ${name}`);
-    for (const [name, mutant] of Object.entries(RECORD_MUTANTS))
+    for (const name of wanted) if (!MUTANTS[name]) throw Error(`unknown mutant ${name}`);
+    for (const [name, mutant] of Object.entries(MUTANTS))
       if (wanted.length === 0 || wanted.includes(name))
         process.stdout.write([name, mutant.test, mutant.fails].join("\0") + "\0");
   });' "$@" | xargs -0 -n 3 -P "${MUTANT_JOBS:-1}" bash -c 'one "$1" "$2" "$3"' _ | tee /dev/stderr)"

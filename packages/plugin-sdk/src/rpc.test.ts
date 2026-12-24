@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { createPluginClient } from "./client.ts";
 import { createTestHarness } from "./harness.ts";
 import { isDisplayRead, PluginRpcError, RPC_METHODS, type RpcTransport } from "./rpc.ts";
+import { checkedRequest, isSeriesPrefix, MAX_SERIES_RECORDS } from "./wire.ts";
 
 describe("plugin client", () => {
   it("sends the context token on every call and refuses an action id without a version", async () => {
@@ -593,6 +594,62 @@ describe("paged reads, versioned writes, and call budget", () => {
       });
     },
   );
+  it("reads a series by a prefix that ends a part of the key, with the right to read keys", async () => {
+    const resource = "bottega.shelf";
+    const series = { items: [{ record_key: "visit-1_left_001" }], highest: "visit-1_left_002" };
+    const handle = vi.fn((): unknown => series);
+    const harness = createTestHarness({ manifest: shelfManifest, handle });
+    const client = createPluginClient(harness.transport, harness.token);
+    await expect(client.readSeries({ resource, prefix: "visit-1_left_" })).resolves.toEqual(series);
+    expect(harness.calls[0]).toMatchObject({
+      method: "records.series",
+      params: { resource, prefix: "visit-1_left_" },
+    });
+    for (const prefix of ["", "_", "visit-1", "visit-1:", "Visit-1_", `a${"b".repeat(61)}_`]) {
+      expect(isSeriesPrefix(prefix)).toBe(false);
+      await expect(client.readSeries({ resource, prefix })).rejects.toMatchObject({
+        code: "prefix",
+      });
+    }
+    for (const prefix of ["visit-", "a_", `a${"b".repeat(60)}_`])
+      expect(isSeriesPrefix(prefix)).toBe(true);
+    expect(MAX_SERIES_RECORDS).toBe(99);
+    await expect(
+      client.readSeries({ resource: "bottega.other", prefix: "visit-1_" }),
+    ).rejects.toMatchObject({ code: "grant" });
+    expect(() =>
+      checkedRequest({ ...harness.calls[0], params: { resource, prefix: "a_", limit: 9 } }),
+    ).toThrow(PluginRpcError);
+    for (const broken of [null, { items: "r1", highest: null }, { items: [] }]) {
+      handle.mockReturnValueOnce(broken);
+      await expect(client.readSeries({ resource, prefix: "visit-1_" })).rejects.toMatchObject({
+        code: "protocol",
+      });
+    }
+    // The key is part of every record of a series; a type of the company has no contact.
+    const { data } = shelfManifest;
+    const company = { adds: { companyRecordTypes: [resource] }, search: [] };
+    for (const changed of [
+      { grants: [{ resource, op: "read", fields: ["label", "value"] }] },
+      { ...company, companySchemas: { [resource]: { scope: "company" } } },
+    ]) {
+      const host = createTestHarness({
+        manifest: { ...shelfManifest, data: { ...data, ...changed } },
+        handle,
+      });
+      await expect(
+        host.run((c) => c.readSeries({ resource, prefix: "visit-1_" })),
+      ).rejects.toMatchObject({ code: "grant" });
+    }
+    const people = createTestHarness({
+      manifest: { ...shelfManifest, data: { ...data, ...company } },
+      handle,
+    });
+    await expect(
+      people.run((c) => c.readSeries({ resource, prefix: "visit-1_" })),
+    ).resolves.toEqual(series);
+  });
+
   it("uses the same keyed RPC for company types and refuses ambiguous scope", async () => {
     const resource = "bottega.shelf";
     const adds = { companyRecordTypes: [resource] };
@@ -675,6 +732,7 @@ describe("paged reads, versioned writes, and call budget", () => {
     expect(RPC_METHODS.filter(isDisplayRead)).toEqual([
       "records.list",
       "records.read",
+      "records.series",
       "consent.declared",
       "consent.history",
       "consent.status",

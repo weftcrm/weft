@@ -26,6 +26,7 @@ const state = vi.hoisted(() => ({
   replies: [] as unknown[],
   timeouts: [] as string[],
   simulateTimeout: false,
+  series: {} as Record<string, unknown>,
   writeAnswer: {
     status: "saved",
     record_key: "r1",
@@ -145,6 +146,11 @@ function client() {
           ],
           command: "SELECT",
         };
+      }
+      if (sql.includes("plugin_record_series")) {
+        expect(args?.slice(1, 2)).toEqual(["com.example.bottega"]);
+        expect(args?.slice(3)).toEqual(["bottega.shelf", "visit-1_left_"]);
+        return { rows: [{ answer: state.series }], command: "SELECT" };
       }
       if (sql.includes("plugin_record_read")) {
         return {
@@ -570,5 +576,101 @@ it("dispatches paged list, read, versioned write, conflict, manifest-gated rever
     await runner.runPluginRecords({ ...target, operation: "core.contact.read@1" }, token),
   ).toBe("context_denied");
 
+  await runner.close();
+});
+
+it("answers a series whole or refuses it with a reason, in the job of a contact only", async () => {
+  const store = await mkdtemp(join(tmpdir(), "weft-records-runner-"));
+  stores.push(store);
+  const runner = await startTargetPluginRunner(
+    {
+      releaseRoot: store,
+      artefactStore: store,
+      artefacts: {
+        "com.example.bottega": { publisher: "example", version: "1.0.0", digest: "a".repeat(64) },
+      },
+    },
+    { business: pool as never, jobs: pool as never },
+  );
+  const token = randomBytes(32).toString("hex");
+  const target = {
+    companyId: randomUUID(),
+    actor: {
+      kind: "user" as const,
+      id: state.person,
+      credential: { kind: "web" as const, session: "session-token" },
+    },
+    pluginId: "com.example.bottega",
+    publisher: "example",
+    operation: "core.plugin.records@1" as const,
+    targetId: randomUUID(),
+  };
+  const call = {
+    id: "series",
+    method: "records.series",
+    params: { resource: "bottega.shelf", prefix: "visit-1_left_" },
+  };
+  state.manifest.data = {
+    adds: { companyRecordTypes: [] },
+    consentRequests: { archive: {} },
+  };
+  const answer = async (series: Record<string, unknown>, before: typeof state.calls = []) => {
+    state.series = series;
+    state.replies = [];
+    state.calls = [...before, call];
+    const ended = await runner.runPluginRecords(target, token);
+    return ended === "complete" ? state.replies.at(-1) : ended;
+  };
+  const items = [{ record_key: "visit-1_left_001", value: "v1" }];
+  const result = { items, highest: "visit-1_left_002" };
+  expect(await answer({ status: "ok", ...result })).toEqual({ id: "series", ok: true, result });
+  expect(state.timeouts.at(-1)).toContain("500ms");
+  // It is a read: it stays open after a consent answer, when the job may only display.
+  const consent = { id: "consent", method: "consent.status", params: { purpose: "archive" } };
+  expect(await answer({ status: "ok", ...result }, [consent])).toMatchObject({ ok: true, result });
+
+  const refused = async (series: Record<string, unknown>) => {
+    const reply = (await answer(series)) as { ok: boolean; error: object };
+    expect(Object.keys(reply).sort()).toEqual(["error", "id", "ok"]);
+    return reply.error;
+  };
+  expect(await refused({ status: "too_many_records" })).toEqual({
+    code: "too_many_records",
+    message: "More than 99 records start with this prefix. Use a longer prefix.",
+  });
+  const large = {
+    code: "too_large",
+    message: "These records do not fit in one message (64 KiB, 16 levels). Use a longer prefix.",
+  };
+  const sized = (bytes: number) => ({
+    status: "ok",
+    items: [{ record_key: "visit-1_left_001", value: "x".repeat(bytes) }],
+    highest: null,
+  });
+  const empty = JSON.stringify({
+    id: "series",
+    ok: true,
+    result: { items: sized(0).items, highest: null },
+  }).length;
+  expect(await answer(sized(64 * 1024 - empty))).toMatchObject({ ok: true });
+  expect(await refused(sized(64 * 1024 - empty + 1))).toEqual(large);
+  let deep: unknown = 1;
+  for (let level = 0; level < 16; level++) deep = [deep];
+  expect(
+    await refused({ status: "ok", items: [{ record_key: "a_1", value: deep }], highest: null }),
+  ).toEqual(large);
+  for (const status of ["denied", "invalid", "budget_exceeded"])
+    expect(await refused({ status })).toEqual({ code: status, message: "The call was refused." });
+  state.simulateTimeout = true;
+  expect(await answer({ status: "ok", ...result })).toBe("timeout");
+  state.simulateTimeout = false;
+  // A prefix that breaks the rule ends the work, as every malformed call does.
+  state.calls = [{ ...call, params: { ...call.params, prefix: "visit-1" } }];
+  expect(await runner.runPluginRecords(target, token)).not.toBe("complete");
+  // The job that reads one contact field has no records.
+  state.calls = [call];
+  state.replies = [];
+  await runner.runContact({ ...target, operation: "core.contact.read@1" }, token).catch(() => {});
+  expect(state.replies.filter((reply) => (reply as { ok: boolean }).ok)).toEqual([]);
   await runner.close();
 });

@@ -20,6 +20,25 @@ export interface ListRecordsOptions {
   readonly cursor?: string;
 }
 
+/** One record of a series, with the fields that the manifest may read. */
+export interface SeriesRecord {
+  readonly record_key: string;
+  readonly label?: string;
+  readonly value?: unknown;
+  readonly version?: number;
+}
+
+export interface RecordSeries {
+  /** Every record of the contact under the prefix that the person may read, by key. */
+  readonly items: readonly SeriesRecord[];
+  /**
+   * The key with the highest number ever created as the prefix followed by digits. It also
+   * counts lost records and those that this person or this contact may not see. Null unless
+   * `items` holds a record of that same numbering.
+   */
+  readonly highest: string | null;
+}
+
 export interface WriteRecordOptions {
   /** Creation only. The host verifies the current contact and all additional subjects. */
   readonly policy?: {
@@ -40,6 +59,8 @@ export interface PluginClient {
   readonly remainingCalls: number;
   listRecords(options?: ListRecordsOptions): Promise<unknown>;
   readRecord(resource: string, recordId: string, fields: readonly string[]): Promise<unknown>;
+  /** One call, one moment: 0 to 99 records of the current contact, or a refusal. Never a cut list. */
+  readSeries(input: { readonly resource: string; readonly prefix: string }): Promise<RecordSeries>;
   writeRecord(
     resource: string,
     op: "create" | "update" | "link" | "unlink" | "bindAsset",
@@ -166,6 +187,15 @@ export function createPluginClient(
     },
     readRecord(resource, recordId, fields) {
       return send("records.read", { resource, recordId, fields });
+    },
+    async readSeries({ resource, prefix }) {
+      const result = (await send("records.series", { resource, prefix })) as RecordSeries | null;
+      if (
+        !Array.isArray(result?.items) ||
+        (result.highest !== null && typeof result.highest !== "string")
+      )
+        throw new PluginRpcError("protocol", "Invalid record series.");
+      return result;
     },
     writeRecord(resource, op, fields, recordId, writeOptions) {
       return send("records.write", {
