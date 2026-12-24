@@ -323,7 +323,7 @@ const rows = {
     [
       [
         CATALOG,
-        'await requireSeen(data, call);\n    const written = await data.run<{ previous: string[] | null }>("set_price"',
+        'if (await requireSeen(data, call, next)) return UNCHANGED;\n    const written = await data.run<{ previous: string[] | null }>("set_price"',
         'const written = await data.run<{ previous: string[] | null }>("set_price"',
       ],
     ],
@@ -345,7 +345,7 @@ const rows = {
     [
       [
         CATALOG,
-        'await requireSeen(data, call);\n    const written = await data.run<{ previous: string[] | null }>("withdraw_price"',
+        'if (await requireSeen(data, call, next)) return UNCHANGED;\n    const written = await data.run<{ previous: string[] | null }>("withdraw_price"',
         'const written = await data.run<{ previous: string[] | null }>("withdraw_price"',
       ],
     ],
@@ -365,6 +365,11 @@ const rows = {
   ],
   "price-state": [
     [[PRICES + "actions.ts", '{ ...asked.seen, withdrawn: asked.do === "restore" }', "asked.seen"]],
+    prices,
+    "changes a price from the amount",
+  ],
+  "price-same": [
+    [[PRICES + "actions.ts", 'saved ? DONE[asked.do] : "price_same"', "DONE[asked.do]"]],
     prices,
     "changes a price from the amount",
   ],

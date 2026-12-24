@@ -1915,6 +1915,7 @@
   "catalog.table.empty": "No price matches the search.",
   "catalog.table.hint": "A withdrawn price does not enter new lines. Accepted quotes stay as they are.",
   "catalog.notice.price_exists": "This variant already has a price in this list. Nothing was saved: change it in the table.",
+  "catalog.notice.price_same": "The price is already this one. There was nothing to save.",
   "catalog.notice.price_set": "Price saved. Quotes already written keep theirs.",
   "catalog.notice.price_withdrawn": "Price withdrawn. You can put it back on sale.",
   "catalog.notice.price_restored": "Price back on sale.",

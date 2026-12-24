@@ -81,7 +81,9 @@ export async function setPriceAction(form: FormData): Promise<void> {
   else if (amount === null) code = "invalid";
   else {
     try {
-      await setPrice(pool, companyId, person, text(form, "list"), text(form, "variant"), amount);
+      const list = text(form, "list");
+      if (!(await setPrice(pool, companyId, person, list, text(form, "variant"), amount)))
+        code = "price_same";
     } catch (error) {
       code = failure(error);
       // The form shows no present amount, so it changes none.
@@ -124,14 +126,15 @@ export async function changePriceAction(asked: PriceChange) {
   if (!Object.hasOwn(DONE, asked.do)) return { code: "invalid", done: false } as const;
   // Only a price that is off sale can go back on sale, and only a price on sale can change.
   const seen = { ...asked.seen, withdrawn: asked.do === "restore" };
+  let saved = true;
   try {
-    if (asked.do === "withdraw") await withdrawPrice(pool, company, person, asked.id, seen);
+    if (asked.do === "withdraw") saved = await withdrawPrice(pool, company, person, asked.id, seen);
     else if (asked.do === "link")
       await linkPrice(pool, company, person, asked.id, asked.kind, asked.item, seen);
     else {
       const amount = asked.do === "amount" ? parseEuros(asked.amount) : seen.amountMinor;
       if (amount === null) return { code: "invalid", done: false } as const;
-      await setPrice(pool, company, person, asked.list, asked.variant, amount, seen);
+      saved = await setPrice(pool, company, person, asked.list, asked.variant, amount, seen);
     }
   } catch (error) {
     const code = failure(error);
@@ -139,5 +142,5 @@ export async function changePriceAction(asked: PriceChange) {
     return { code, done: false } as const;
   }
   revalidatePath("/vendite/price-lists");
-  return { code: DONE[asked.do], done: true } as const;
+  return { code: saved ? DONE[asked.do] : "price_same", done: true } as const;
 }

@@ -93,9 +93,9 @@ async function change(
   action: string,
   targetId: string,
   input: unknown,
-): Promise<void> {
+): Promise<boolean> {
   try {
-    await performAction(pool, {
+    const output = await performAction(pool, {
       companyId,
       actor,
       via: "web",
@@ -103,6 +103,7 @@ async function change(
       target: { kind: "catalog", id: targetId },
       input,
     });
+    return output !== "unchanged";
   } catch (error) {
     refusal(error);
   }
@@ -179,7 +180,8 @@ export async function createPriceList(
 
 /**
  * Sets the amount of a variant in a list. `seen` is the price that the person saw. Without it this is
- * the first price of the variant there. A price seen as withdrawn goes back on sale.
+ * the first price of the variant there. A price seen as withdrawn goes back on sale. False when the
+ * price was already so: then nothing is saved, and the history gets no fact.
  */
 export async function setPrice(
   pool: pg.Pool,
@@ -189,7 +191,7 @@ export async function setPrice(
   variantId: unknown,
   amountMinor: unknown,
   seen: SeenPrice | null = null,
-): Promise<void> {
+): Promise<boolean> {
   if (
     typeof listId !== "string" ||
     listId === "" ||
@@ -198,7 +200,7 @@ export async function setPrice(
   ) {
     throw new CatalogInputError("a price needs a list and a variant");
   }
-  await change(pool, companyId, actor, PRICE_SET_REF, variantId, {
+  return change(pool, companyId, actor, PRICE_SET_REF, variantId, {
     listId,
     variantId,
     amountMinor: amountOf(amountMinor),
@@ -224,15 +226,15 @@ export async function linkPrice(
 }
 
 /** Takes a price off sale. Quotes that hold it keep it; setPrice puts it back on sale
- * for a person who saw it withdrawn. */
+ * for a person who saw it withdrawn. False when it was withdrawn already. */
 export async function withdrawPrice(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
   priceId: string,
   seen: SeenPrice,
-): Promise<void> {
-  await change(pool, companyId, actor, PRICE_WITHDRAWN_REF, priceId, { seen: seenOf(seen) });
+): Promise<boolean> {
+  return change(pool, companyId, actor, PRICE_WITHDRAWN_REF, priceId, { seen: seenOf(seen) });
 }
 
 /** The owner selects exactly one enabled regime. Nothing is chosen automatically. */

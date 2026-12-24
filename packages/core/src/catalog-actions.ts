@@ -111,28 +111,37 @@ export type SeenInput = {
   withdrawn: boolean;
   kind: string | null;
 } | null;
-const PRICE_SEEN = "select weft.price_seen($1, $2, $3, $4, $5, $6)";
+const PRICE_SEEN = "select weft.price_seen($1, $2, $3, $4, $5, $6, $7, $8, $9) as unchanged";
+
+/** The answer of a change that found the price as it asks. The call leaves no fact. */
+const UNCHANGED = { unchanged: true, output: "unchanged" } as const;
 
 /**
- * Refuses the change when the price is not the one that the person saw. It runs in the transaction
+ * Refuses the change when the price is not the one that the person saw, and says true when it already
+ * has the amount and the state that the change wants (`next`). It runs in the transaction
  * of the change and keeps the lock until its end. The database compares a confirmed request of an
  * assistant with the price on the confirmation by itself.
  */
 async function requireSeen(
   data: ActionData,
   call: ActionCall<{ listId?: string; variantId?: string; seen?: SeenInput }>,
-): Promise<void> {
+  next?: { amountMinor: string | undefined; withdrawn: boolean },
+): Promise<boolean> {
   const { listId = null, variantId = null, seen } = call.input;
-  if (call.actor.kind === "user" && call.actor.credential.kind === "confirmed") return;
+  if (call.actor.kind === "user" && call.actor.credential.kind === "confirmed") return false;
   if (seen === undefined) throw new Error("a change of a price says which price was seen");
-  await data.run("price_seen", [
+  const { rows } = await data.run<{ unchanged: boolean }>("price_seen", [
+    call.callId,
     listId === null ? call.target.id : null,
     listId,
     variantId,
     seen?.amountMinor ?? null,
     seen?.withdrawn ?? null,
     seen?.kind ?? null,
+    next?.amountMinor ?? null,
+    next?.withdrawn ?? null,
   ]);
+  return rows[0]?.unchanged === true;
 }
 
 const PRICE_SET_ACTION: ActionDef<{
@@ -153,7 +162,8 @@ const PRICE_SET_ACTION: ActionDef<{
   },
   async run(data, call) {
     await requireSalesBarrier();
-    await requireSeen(data, call);
+    const next = { amountMinor: call.input.amountMinor, withdrawn: false };
+    if (await requireSeen(data, call, next)) return UNCHANGED;
     const written = await data.run<{ previous: string[] | null }>("set_price", [
       call.callId,
       call.input.listId,
@@ -203,7 +213,8 @@ const PRICE_WITHDRAWN_ACTION: ActionDef<{ seen: SeenInput }> = {
   },
   async run(data, call) {
     await requireSalesBarrier();
-    await requireSeen(data, call);
+    const next = { amountMinor: call.input.seen?.amountMinor, withdrawn: true };
+    if (await requireSeen(data, call, next)) return UNCHANGED;
     const written = await data.run<{ previous: string[] | null }>("withdraw_price", [
       call.callId,
       call.target.id,

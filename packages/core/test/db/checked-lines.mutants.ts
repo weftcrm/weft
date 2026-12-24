@@ -15,7 +15,7 @@ const offer = "weft.quote_line_offer(uuid,text,jsonb,integer,text,integer,text)"
 const link = "weft.price_link(uuid,uuid,text,jsonb)";
 const amend = "weft.order_amend(jsonb,jsonb,jsonb,uuid)";
 const kinds = "weft.catalog_line_kinds()";
-const seen = "weft.price_seen(uuid,uuid,uuid,bigint,boolean,text)";
+const seen = "weft.price_seen(uuid,uuid,uuid,uuid,bigint,boolean,text,bigint,boolean)";
 const amount = "weft.catalog_price_set(uuid,uuid,uuid,bigint)";
 
 const REFUSES = "refuses a line that is not allowed and says why";
@@ -407,6 +407,20 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "amount after amount",
     seen,
     "perform weft.lock_team(weft.require_company());",
+    "",
+  ),
+  seen_same: mutant(
+    "leaves no trace of a change that finds the price as it asks",
+    "same amount",
+    seen,
+    "p.amount_minor=p_next and",
+    "false and",
+  ),
+  seen_caller: mutant(
+    "leaves no trace of a change that finds the price as it asks",
+    "another person",
+    seen,
+    "and a.actor_name=weft.require_person()::text",
     "",
   ),
   seen_person: mutant(SEEN, "no person", seen, "perform weft.require_web_credential();", ""),

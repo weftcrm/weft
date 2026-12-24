@@ -35,6 +35,7 @@ const CODES = [
   "denied",
   "price_taken",
   "price_exists",
+  "price_same",
   "plugin_off",
   "unavailable",
 ] as const;
@@ -160,7 +161,10 @@ export default async function PriceListsPage({
         <p className="form__notice">{t("catalog.notice.catalog_off")}</p>
       ) : null}
       {key ? (
-        <p className={code === "created" ? "form__notice" : "form__error"} role="status">
+        <p
+          className={code === "created" || code === "price_same" ? "form__notice" : "form__error"}
+          role="status"
+        >
           {t(key)}
         </p>
       ) : null}

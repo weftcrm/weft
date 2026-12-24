@@ -1915,6 +1915,7 @@
   "catalog.table.empty": "Nessun prezzo corrisponde alla ricerca.",
   "catalog.table.hint": "Un prezzo ritirato non entra in nuove righe. I preventivi accettati restano come sono.",
   "catalog.notice.price_exists": "Questa variante ha già un prezzo in questo listino. Non è stato salvato nulla: cambialo nella tabella.",
+  "catalog.notice.price_same": "Il prezzo è già questo. Non c’era niente da salvare.",
   "catalog.notice.price_set": "Prezzo salvato. I preventivi già scritti tengono il loro.",
   "catalog.notice.price_withdrawn": "Prezzo ritirato. Puoi rimetterlo in vendita.",
   "catalog.notice.price_restored": "Prezzo di nuovo in vendita.",

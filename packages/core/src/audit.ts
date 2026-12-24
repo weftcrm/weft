@@ -632,6 +632,7 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
       if ((company.rows[0]?.company ?? "").toLowerCase() !== companyId.toLowerCase()) {
         throw new Error(`${followCall.action.ref} changed the company of its transaction`);
       }
+      if (outcome?.unchanged) throw new Error("a follow changes something");
       if (outcome?.follow !== undefined) {
         await carryFollows(client, companyId, actor, via, outcome.follow, depth + 1, followCall.id);
       }
@@ -794,6 +795,7 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
           throw new Error(`${call.action.ref} changed the company of its transaction`);
         }
 
+        if (outcome?.unchanged) return outcome.output as Output;
         // Follows finish first, each on its own attempt, still in this
         // transaction. The call's fact is written after them (migration 0011).
         if (outcome?.follow !== undefined) {

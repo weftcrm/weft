@@ -298,23 +298,32 @@ it("changes a price from the amount on the page, withdraws it and puts it back",
   expect(page).not.toContain("Change: Shelf, Oak 100");
   expect(await change({ do: "restore", ...third }, seller)).toEqual(denied);
   expect(await change({ do: "restore", ...third })).toEqual({ code: "price_restored", done: true });
-  expect(await change({ do: "restore", ...third })).toEqual(changed);
+  // A second press finds the price as it asks, and saves nothing.
+  const same = { code: "price_same", done: true };
+  const fourth = await at();
+  expect(await change({ do: "restore", ...third })).toEqual(same);
+  expect(await change(await amount("120,50", fourth))).toEqual(same);
   expect(await now()).toMatchObject({ amountMinor: 12_050n, withdrawn: false });
 });
 
 it("adds only the first price of a variant in a list with the form", async () => {
   const { now, at } = await newPrice("Oak 110", 10_000n);
-  const form = async (amount: string) => {
+  const form = async (amount: string, code = "price_exists") => {
     as(owner);
     const data = new FormData();
     const { variant } = await at();
     for (const [name, value] of Object.entries({ list, variant, amount })) data.set(name, value);
     await expect(setPriceAction(data)).rejects.toMatchObject({
-      digest: expect.stringContaining("/vendite/price-lists?code=price_exists"),
+      digest: expect.stringContaining(`/vendite/price-lists?code=${code}`),
     });
   };
   await form("50");
+  await form("100", "price_same");
   expect(await change({ do: "withdraw", ...(await at()) })).toMatchObject({ done: true });
+  expect(await change({ do: "withdraw", ...(await at()) })).toEqual({
+    code: "price_same",
+    done: true,
+  });
   await form("50");
   expect(await now()).toMatchObject({ amountMinor: 10_000n, withdrawn: true });
   expect(await priceLists(owner, { code: "price_exists" })).toContain("already has a price");

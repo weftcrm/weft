@@ -1411,12 +1411,67 @@ it("changes a price only while it is the one that the person saw", async () => {
   expect((await Promise.all(two)).sort(), "first prices").toEqual(["price_changed", "saved"]);
   // Nobody asks without a session of their own.
   const nobody = withCompany(business, company, (client) =>
-    client.query("select weft.price_seen(null,$1,$2,null,null,null)", [list, variant]),
+    client.query("select weft.price_seen(null,null,$1,$2,null,null,null,null,null)", [
+      list,
+      variant,
+    ]),
   ).then(
     () => "answered",
     (error: { code?: string }) => error.code,
   );
   expect(await nobody, "no person").toBe("42501");
+});
+
+it("leaves no trace of a change that finds the price as it asks", async () => {
+  const id = await priced("the same", 10_000n);
+  const { variant } = price("the same");
+  const calls = async () =>
+    (
+      await admin.query(
+        `select (select count(*) from weft.audit_facts)::int facts,
+          (select count(*) from weft.action_attempts)::int attempts`,
+      )
+    ).rows[0];
+  const set = (amount: bigint, before: CatalogPrice) =>
+    setPrice(business, company, owner, list, variant, amount, before);
+  const withdraw = (before: CatalogPrice) => withdrawPrice(business, company, owner, id, before);
+  const first = await seen(id);
+  /** Two people press at the same moment: `saved` of them change the price. */
+  const both = async (what: string, press: () => Promise<boolean>, saved: number) => {
+    const { facts, attempts } = await calls();
+    const answers = await Promise.all([press(), press()]);
+    expect(answers.filter(Boolean).length, what).toBe(saved);
+    expect(await calls(), what).toEqual({ facts: facts + saved, attempts: attempts + saved });
+  };
+  await both("same amount", () => set(10_000n, first), 0);
+  await both("new amount", () => set(12_000n, first), 1);
+  const second = await seen(id);
+  await both("withdrawal", () => withdraw(second), 1);
+  await both("second withdrawal", () => withdraw(second), 0);
+  const third = await seen(id);
+  expect(third).toMatchObject({ amountMinor: 12_000n, withdrawn: true });
+  await both("return", () => set(12_000n, third), 1);
+  await both("second return", () => set(12_000n, third), 0);
+  expect(await seen(id)).toMatchObject({ amountMinor: 12_000n, withdrawn: false });
+  // The amount of a withdrawn price is not the one of a price on sale.
+  await withdraw(await seen(id));
+  expect(await outcome(set(12_000n, second)), "withdrawn").toBe("price_changed");
+  // Nobody removes the call of another person.
+  const theirs = randomUUID();
+  await asViewer(business, company, seller, (client) =>
+    client.query(
+      "select weft.open_person_attempt($1,'web','core.catalog.price_set',1,'catalog',$2,'test',60)",
+      [theirs, variant],
+    ),
+  );
+  const asked = asViewer(business, company, owner, (client) =>
+    client.query("select weft.price_seen($1,$2,null,null,null,null,null,12000,true)", [theirs, id]),
+  ).then(
+    () => "removed",
+    (error: { code?: string }) => error.code,
+  );
+  expect(await asked, "another person").toBe("42501");
+  await admin.query("delete from weft.action_attempts where id=$1", [theirs]);
 });
 
 it("follows a signed update and refuses to add or drop the check of a kind", async () => {
