@@ -134,11 +134,13 @@ gated() {
   for path in / /sign-in /api/auth/sign-in/email /stato; do
     for method in GET POST; do stopped '403 0' -X "$method" -H 'X-Weft-Edge-Secret: sample' "$peer$path"; done
   done
-  for network in 'weft_internal 403 0' 'weft_public closed' 'bridge closed'; do
+  docker network create beside >/dev/null
+  for network in 'weft_internal 403 0' 'weft_public closed' 'beside closed'; do
     test "${network#* }" = "$(docker run --rm --network "${network%% *}" --entrypoint node "weft-app:$WEFT_RELEASE" -e '
       fetch(process.argv[1], { signal: AbortSignal.timeout(5000) }).then(async (answer) =>
         console.log(answer.status, (await answer.text()).length), () => console.log("closed"))' "$peer/sign-in")"
   done
+  docker network rm beside >/dev/null
   echo "$count routes closed without the secret"
 }
 # The real command runs or not, and its answer is lost.
