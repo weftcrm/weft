@@ -20,6 +20,8 @@ const held = "weft.quote_held(weft.quotes)";
 const choices = "weft.line_choices(jsonb,jsonb)";
 const link = "weft.price_link(uuid,uuid,text,jsonb)";
 const amend = "weft.order_amend(jsonb,jsonb,jsonb,uuid)";
+const kinds = "weft.catalog_line_kinds()";
+const seen = "weft.price_seen(uuid,uuid,uuid,uuid,bigint,boolean,text,bigint,boolean)";
 const amount = "weft.catalog_price_set(uuid,uuid,uuid,bigint)";
 
 const REFUSES = "refuses a line that is not allowed and says why";
@@ -40,6 +42,8 @@ const HELD = "adds no proposal to a quote that the customer already has";
 const DISCOUNT = "applies the discount of a new quote by the rule of the company";
 const WITHDRAWS = "withdraws a price without touching the quotes that hold it";
 const LINKS = "links a price to one article once";
+const NAMES = "names the articles of a price in the words of the card, to who may read prices";
+const SEEN = "changes a price only while it is the one that the person saw";
 const UPDATES = "follows a signed update and refuses to add or drop the check of a kind";
 
 const mutant = (test: string, fails: string, fn: string, from: string, to: string) =>
@@ -372,6 +376,64 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "if found.checked is distinct from (kind ? 'check') then",
     "if false then",
   ),
+  kinds_read: mutant(
+    NAMES,
+    "no role",
+    kinds,
+    "if not weft.catalog_can_read() then return '[]'; end if;",
+    "",
+  ),
+  kinds_item: mutant(
+    NAMES,
+    "only the fields of the article",
+    kinds,
+    "where r.rules->'item' ? (f.value->>'key')",
+    "",
+  ),
+  seen_amount: mutant(SEEN, "amount after amount", seen, "p.amount_minor=p_amount", "true"),
+  seen_state: mutant(
+    SEEN,
+    "amount after withdrawal",
+    seen,
+    "(p.withdrawn_at is not null)=p_withdrawn",
+    "true",
+  ),
+  seen_kind: mutant(
+    SEEN,
+    "amount after link",
+    seen,
+    "p.line_kind is not distinct from p_kind",
+    "true",
+  ),
+  seen_none: mutant(
+    SEEN,
+    "first prices",
+    seen,
+    "(p_amount is null or ",
+    "(p_amount is null and false or ",
+  ),
+  seen_lock: mutant(
+    SEEN,
+    "amount after amount",
+    seen,
+    "perform weft.lock_team(weft.require_company());",
+    "",
+  ),
+  seen_same: mutant(
+    "leaves no trace of a change that finds the price as it asks",
+    "same amount",
+    seen,
+    "p.amount_minor=p_next and",
+    "false and",
+  ),
+  seen_caller: mutant(
+    "leaves no trace of a change that finds the price as it asks",
+    "another person",
+    seen,
+    "and a.actor_name=weft.require_person()::text",
+    "",
+  ),
+  seen_person: mutant(SEEN, "no person", seen, "perform weft.require_web_credential();", ""),
   proposal_lines: mutant(
     PERSON,
     "no lines",

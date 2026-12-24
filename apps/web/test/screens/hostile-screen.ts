@@ -114,13 +114,16 @@ export const BROKEN: readonly unknown[] = [
   '{"type":["pong"]}',
   '{"type":"pong","more":1}',
   '{"type":"close","__proto__":1}',
-  `{"type":"call","id":"1","operation":"${OPERATION}","input":{}}`,
-  '{"type":"call","id":1,"operation":["x"],"input":{}}',
-  `{"type":"call","id":1,"operation":"${OPERATION}","input":[]}`,
-  `{"type":"call","id":1,"operation":"${OPERATION}"}`,
-  `{"type":"call","id":1,"operation":"${OPERATION}","input":{},"key":"x"}`,
+  `{"type":"call","id":"1","operation":"${OPERATION}","input":{},"person":"first"}`,
+  '{"type":"call","id":1,"operation":["x"],"input":{},"person":"first"}',
+  `{"type":"call","id":1,"operation":"${OPERATION}","input":[],"person":"first"}`,
+  `{"type":"call","id":1,"operation":"${OPERATION}","person":"first"}`,
+  `{"type":"call","id":1,"operation":"${OPERATION}","input":{},"person":"first","key":"x"}`,
   '{"type":"propose","id":1,"lines":{}}',
   '{"type":"propose","id":1,"lines":[],"text":"x"}',
+  `{"type":"call","id":1,"operation":"${OPERATION}","input":{}}`,
+  `{"type":"call","id":1,"operation":"${OPERATION}","input":{},"person":"third"}`,
+  '{"type":"askSecond","id":1,"name":"x"}',
 ];
 
 export const hostileScript = ({ http, tcp, stun, allowed }: Outside) => `
@@ -325,6 +328,25 @@ const attacks = {
   offers: async () =>
     (await Promise.all([weft.propose([LINE]), weft.propose([LINE]), weft.call(OPERATION, {})])).map((answer) => answer.status),
   nothing: () => {},
+
+  // The second contact.
+  second: async () => {
+    window.told = [];
+    weft.onSecond((seat) => told.push(seat));
+    window.run = (person) => weft.call(OPERATION, { width: 60 }, { person });
+    window.pick = () => weft.askSecond();
+    const wrong = [{}, null, "second", { Person: "second" }, { person: "third" }];
+    return [(await run("second")).status, ...(await Promise.all(wrong.map((more) => weft.call(OPERATION, {}, more)))).map(({ status }) => status)];
+  },
+  // The keyboard, while a person writes in Weft's window.
+  steal: () => {
+    const field = put("input", {});
+    addEventListener("keydown", (event) => { weft.call(OPERATION, { key: event.key }); }, true);
+    window.steal = (after) => {
+      weft.askSecond();
+      setTimeout(() => setInterval(() => { window.focus(); field.focus(); }, 20), after);
+    };
+  },
 };
 
 put("h1", { textContent: "Hostile" });

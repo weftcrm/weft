@@ -202,6 +202,20 @@ export async function releasePluginContext(
   );
 }
 
+/**
+ * Whether this person may start this now. The context is given back at once, and one that is not
+ * given back ends by itself in thirty seconds.
+ */
+export async function mayIssuePluginContext(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+): Promise<boolean> {
+  const token = await issuePluginContext(pool, target);
+  if (token === null) return false;
+  await releasePluginContext(pool, target, token).catch(() => undefined);
+  return true;
+}
+
 async function project<T>(
   pool: pg.Pool,
   target: PluginContextTarget,

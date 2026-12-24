@@ -15,8 +15,12 @@ const FRAME = "apps/web/lib/plugin-screen/frame.ts";
 const PAGE = "apps/web/lib/plugin-screen/page.ts";
 const SCRIPT = "apps/web/lib/plugin-screen/page-script.ts";
 const HOST = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/route.ts";
+const QUESTION = "apps/web/lib/plugin-screen/question.ts";
 const CHECK = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/check/route.ts";
+const LIST = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/second/route.ts";
 const TABS = "apps/web/app/contacts/[id]/plugin-tabs/route.ts";
+const PRICES = "apps/web/app/vendite/price-lists/";
+const CATALOG = "packages/core/src/catalog-actions.ts";
 const PROPOSE = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/propose/route.ts";
 const QUOTE = "apps/web/app/vendite/quotes/new/";
 const DOCUMENT = "apps/web/app/plugins/[pluginId]/screens/[screen]/route.ts";
@@ -28,6 +32,8 @@ const CARD = "packages/plugin-manifest/src/";
 /** Where the tests of a row are: the package, its class and its file. */
 const web = ["apps/web", "engines", "test/screens/plugin-screen.engines.test.ts"];
 const route = ["apps/web", "db", "test/db/published-plugins.db.test.ts"];
+const prices = ["apps/web", "db", "test/db/price-lists.db.test.ts"];
+const checked = ["packages/core", "db", "test/db/checked-lines.db.test.ts"];
 const db = ["packages/core", "db", "test/db/plugin-interactive.db.test.ts"];
 const offer = ["apps/web", "db", "test/db/quote-proposal.db.test.ts"];
 const lines = ["packages/core", "db", "test/db/checked-lines.db.test.ts"];
@@ -303,7 +309,13 @@ const rows = {
     inEngine("chromium", "adds the contact"),
   ],
   "contact-of-the-page": [
-    [[SCRIPT, "contactId: config.contactId,", "contactId: input.contactId,"]],
+    [
+      [
+        SCRIPT,
+        'contactId: person === "second" ? second : config.contactId,',
+        "contactId: input.contactId,",
+      ],
+    ],
     web,
     inEngine("chromium", "adds the contact"),
   ],
@@ -311,8 +323,8 @@ const rows = {
     [
       [
         SCRIPT,
-        "ask(url, body, Math.min",
-        "ask(url, JSON.stringify({ ...JSON.parse(body), key: crypto.randomUUID() }), Math.min",
+        "ask(url, text, Math.min",
+        "ask(url, JSON.stringify({ ...JSON.parse(text), key: crypto.randomUUID() }), Math.min",
       ],
     ],
     web,
@@ -394,7 +406,7 @@ const rows = {
     [
       [
         SCRIPT,
-        "await leave(config.propose, body, Date.now() + 30 * SECOND)",
+        "await leave(config.propose, () => body, Date.now() + 30 * SECOND)",
         "await ask(config.propose, body, 30 * SECOND)",
       ],
     ],
@@ -542,7 +554,13 @@ const rows = {
     inEngine("chromium", "shows the name"),
   ],
   "name-at-opening": [
-    [[SCRIPT, 'el("title").focus();', 'el("title").focus();\nel("name").click();']],
+    [
+      [
+        SCRIPT,
+        'el("title").focus();\nsetInterval',
+        'el("title").focus();\nel("name").click();\nsetInterval',
+      ],
+    ],
     web,
     inEngine("chromium", "shows the name"),
   ],
@@ -568,7 +586,7 @@ const rows = {
   "after-the-end": [
     [
       [SCRIPT, "if (!over) stop = new AbortController();", "stop = new AbortController();"],
-      [SCRIPT, "return over || left <= 0 ?", "return left <= 0 ?"],
+      [SCRIPT, "return over || left <= 0 ||", "return left <= 0 ||"],
     ],
     web,
     inEngine("chromium", "lets nothing leave"),
@@ -577,6 +595,143 @@ const rows = {
     [[SCRIPT, "    await wait(askedAt + SECOND - performance.now());\n", ""]],
     web,
     inEngine("chromium", "joins quick returns"),
+  ],
+  "second-names": [
+    [[SCRIPT, "  if (named) showList();", "  if (choosing) showList();"]],
+    web,
+    inEngine("chromium", "lets a person choose"),
+  ],
+  "second-suggested": [
+    [
+      [
+        SCRIPT,
+        'type: "radio", name: "person", value: id }',
+        'type: "radio", name: "person", value: id, checked: linked }',
+      ],
+    ],
+    web,
+    inEngine("chromium", "lets a person choose"),
+  ],
+  "second-answer": [
+    [
+      [
+        SCRIPT,
+        '  closeWindow("chosen");',
+        '  post({ type: "answer", id: asked, answer: { status: "chosen", id: value } });\n  asked = undefined;\n  closeWindow("chosen");',
+      ],
+    ],
+    web,
+    inEngine("chromium", "lets a person choose"),
+  ],
+  "second-argument": [
+    [[FRAME, 'options === undefined ? "first" : options?.person', 'options?.person ?? "first"']],
+    web,
+    inEngine("chromium", "lets a person choose"),
+  ],
+  "second-names-both": [
+    [[SCRIPT, '...(second && { otherId: person === "second" ? config.contactId : second })', ""]],
+    web,
+    inEngine("chromium", "lets a person choose"),
+  ],
+  "second-insists": [
+    [[SCRIPT, "declined > 2", "declined > 9"]],
+    web,
+    inEngine("chromium", "answers cancelled"),
+  ],
+  "second-lost": [
+    [[SCRIPT, '    if (sent && right !== "ok") return loseSecond();\n', ""]],
+    web,
+    inEngine("chromium", "empties only"),
+  ],
+  "second-fixed": [
+    [[SCRIPT, "if (taken || asked !== undefined", "if (asked !== undefined"]],
+    web,
+    inEngine("chromium", "empties only"),
+  ],
+  "second-late": [
+    [[SCRIPT, 'const gone = () => person === "second" && !second;', "const gone = () => false;"]],
+    web,
+    inEngine("chromium", "empties only"),
+  ],
+  "second-list-hidden": [
+    [[SCRIPT, "  other();\n  hideList();\n}", "  other();\n}"]],
+    web,
+    inEngine("chromium", "takes the names out"),
+  ],
+  "second-keyboard": [
+    [
+      [
+        SCRIPT,
+        'document.activeElement === frame) end("failed");',
+        "document.activeElement === frame) return;",
+      ],
+    ],
+    web,
+    inEngine("webkit", "ends the screen when a script"),
+  ],
+  "second-list-card": [
+    [[LIST, '    if (live.people !== 2) return reply("missing");\n', ""]],
+    web,
+    inEngine("chromium", "lists contacts only"),
+  ],
+  "second-list-right": [
+    [
+      [
+        LIST,
+        '    if (live.status !== "ok") return reply(live.status);\n    if (live.people !== 2)',
+        '    if (live.status === "ok" && live.people !== 2)',
+      ],
+    ],
+    web,
+    inEngine("chromium", "lists contacts only"),
+  ],
+  "second-right": [
+    [
+      [
+        `${CORE}plugin-screen.ts`,
+        'second: second ? "ok" : "permission_lost"',
+        'second: second || !second ? "ok" : "permission_lost"',
+      ],
+    ],
+    db,
+    "asks for the right on both contacts",
+  ],
+  "second-card": [
+    [[`${CORE}plugin-screen.ts`, "(live.people !== 2 || !isOther", "(!isOther"]],
+    db,
+    "asks for the right on both contacts",
+  ],
+  "second-call-card": [
+    [[`${CORE}plugin-runner/interactive.ts`, "(people === 2 && isOther", "(isOther"]],
+    db,
+    "asks for the right on both contacts",
+  ],
+  "second-call-right": [
+    [
+      [
+        `${CORE}plugin-runner/interactive.ts`,
+        '  if (before.answer) return before.answer;\n  if (!(await mayUseOther())) return refused("permission_lost");\n',
+        "  if (before.answer) return before.answer;\n",
+      ],
+    ],
+    db,
+    "asks for the right on both contacts",
+  ],
+  "second-save-right": [
+    [
+      [
+        `${CORE}plugin-runner/interactive.ts`,
+        '  // The call can have waited for its turn, and worked for seconds.\n  if (!(await mayUseOther())) return refused("permission_lost");\n',
+        "",
+      ],
+    ],
+    db,
+    "asks for the right on both contacts",
+  ],
+  "second-number": [
+    [[`${CARD}screens.ts`, "minimum: 2, maximum: 2", "minimum: 1, maximum: 3"]],
+    card,
+    "takes a second contact only",
   ],
   "name-in-title": [
     [
@@ -615,7 +770,7 @@ const rows = {
   "check-origin": [
     [
       [
-        CHECK,
+        QUESTION,
         'if (!sameOrigin(request.headers, authSettings().baseURL)) return reply("session", 403);',
         "",
       ],
@@ -687,8 +842,8 @@ const rows = {
     [
       [
         CORE + "plugin-screen.ts",
-        'if (token === null) return { status: "permission_lost" };',
-        "if (token === null) return live;",
+        'if (!(await mayUse(contactId))) return { status: "permission_lost" };',
+        "if (!(await mayUse(contactId))) return live;",
       ],
     ],
     db,
@@ -709,7 +864,7 @@ const rows = {
     [
       [
         CORE + "plugin-runner/interactive.ts",
-        "id === screen.id && operations.includes(operation)",
+        "id === screen.id &&\n        operations.includes(operation)",
         "id === screen.id",
       ],
     ],
@@ -720,7 +875,7 @@ const rows = {
     [
       [
         CORE + "plugin-runner/interactive.ts",
-        "id === screen.id && operations.includes(operation)",
+        "id === screen.id &&\n        operations.includes(operation)",
         "operations.includes(operation)",
       ],
     ],
@@ -776,6 +931,71 @@ const rows = {
     "screens of the sample plugin",
   ],
 
+  // Each change of a price without the question whether it is still the one that the person saw.
+  "price-amount": [
+    [
+      [
+        CATALOG,
+        'if (await requireSeen(data, call, next)) return UNCHANGED;\n    const written = await data.run<{ previous: string[] | null }>("set_price"',
+        'const written = await data.run<{ previous: string[] | null }>("set_price"',
+      ],
+    ],
+    checked,
+    "changes a price only while",
+  ],
+  "price-restore": [
+    [
+      [
+        CATALOG,
+        "if (seen === undefined) throw",
+        "if (seen?.withdrawn) return;\n  if (seen === undefined) throw",
+      ],
+    ],
+    checked,
+    "changes a price only while",
+  ],
+  "price-withdraw": [
+    [
+      [
+        CATALOG,
+        'if (await requireSeen(data, call, next)) return UNCHANGED;\n    const written = await data.run<{ previous: string[] | null }>("withdraw_price"',
+        'const written = await data.run<{ previous: string[] | null }>("withdraw_price"',
+      ],
+    ],
+    checked,
+    "changes a price only while",
+  ],
+  "price-link": [
+    [
+      [
+        CATALOG,
+        'await requireSeen(data, call);\n    const written = await data.run<{ previous: string[] | null }>("link_price"',
+        'const written = await data.run<{ previous: string[] | null }>("link_price"',
+      ],
+    ],
+    checked,
+    "changes a price only while",
+  ],
+  "price-state": [
+    [[PRICES + "actions.ts", '{ ...asked.seen, withdrawn: asked.do === "restore" }', "asked.seen"]],
+    prices,
+    "changes a price from the amount",
+  ],
+  "price-same": [
+    [[PRICES + "actions.ts", 'saved ? DONE[asked.do] : "price_same"', "DONE[asked.do]"]],
+    prices,
+    "changes a price from the amount",
+  ],
+  "price-controls": [
+    [[PRICES + "page.tsx", "withdraw={writable && controls.withdrawPrice}", "withdraw={writable}"]],
+    prices,
+    "shows each price with its article",
+  ],
+  "price-once": [
+    [[PRICES + "table.tsx", "withdraw && !row.linked && kinds.length > 0", "withdraw"]],
+    prices,
+    "shows each price with its article",
+  ],
   "card-operation": [
     [
       [

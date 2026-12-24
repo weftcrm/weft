@@ -4,7 +4,7 @@ import { VIEW_CONTENT_SCHEMA } from "@weft/plugin-ui";
 
 /**
  * A screen: a full page that the publisher draws with its own script and style. The host
- * shows it in an isolated frame, for one contact, next to its own bar. The screen reaches
+ * shows it in an isolated frame, for one contact or two, next to its own bar. The screen reaches
  * nothing but the interactive operations it names here.
  */
 export const MAX_SCREENS = 4;
@@ -51,6 +51,7 @@ export function screensSchema<T>(operation: T) {
           uniqueItems: true,
           items: operation,
         },
+        people: { type: "integer", minimum: 2, maximum: 2 },
       },
     },
   } as const;
@@ -64,6 +65,8 @@ export interface ManifestScreen {
   readonly style: string;
   /** Interactive operations of this plugin, as `id@version`. The screen can ask for no other. */
   readonly operations: readonly string[];
+  /** The screen can work on a second contact, which a person chooses in Weft's own window. */
+  readonly people?: 2;
 }
 
 /** The path of a screen file inside the package inventory, which has no leading `./`. */

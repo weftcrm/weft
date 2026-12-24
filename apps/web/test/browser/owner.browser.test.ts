@@ -97,7 +97,6 @@ import {
   issueConsent,
   issueInstallCode,
   JOBS_ROLE,
-  linkPrice,
   listConnectors,
   listPrices,
   loadPrintFonts,
@@ -7029,23 +7028,29 @@ test("edits the catalog with a ready Sales provider", async ({ browser }) => {
     await page.getByRole("button", { name: "Imposta prezzo" }).click();
     await expectAt(page, /\/vendite\/price-lists\?code=created$/);
     // Creating the list and setting the price redirect to the same URL.
-    // Wait for the saved item before typing into the refreshed form.
-    await expect(page.locator("li", { hasText: "Incluso" })).toContainText("120,00 EUR");
+    // Wait for the saved row before opening the next form.
+    const included = page.getByRole("table", { name: /^Incluso/ });
+    await expect(included).toContainText("120,00");
+    await page.locator("summary", { hasText: "Anteprima fiscale" }).click();
     await page.getByLabel("Categoria fiscale").fill("standard");
     await page.getByRole("button", { name: "Anteprima della riga" }).click();
     await expect(page.getByText("98,36")).toBeVisible();
+    await page.locator("summary", { hasText: "Aggiungi listino" }).click();
     await page.getByLabel("Nome del listino").fill("Escluso");
     await page.getByRole("checkbox", { name: "IVA inclusa" }).uncheck();
     await page.getByRole("button", { name: "Aggiungi listino" }).click();
     await expectAt(page, /\/vendite\/price-lists\?code=created$/);
+    await page.locator("summary", { hasText: "Imposta prezzo" }).click();
     await page.locator('select[name="list"]').selectOption({ label: "Escluso" });
     await page.getByLabel("Importo in euro").fill("98,36");
     await page.getByRole("button", { name: "Imposta prezzo" }).click();
     await expectAt(page, /\/vendite\/price-lists\?code=created$/);
-    await expect(page.locator("li", { hasText: "Escluso" })).toContainText("98,36 EUR");
+    const excluded = page.getByRole("table", { name: /^Escluso/ });
+    await expect(excluded).toContainText("98,36");
+    await page.locator("summary", { hasText: "Anteprima fiscale" }).click();
     await page.getByLabel("Categoria fiscale").fill("standard");
     await page.getByRole("button", { name: "Anteprima della riga" }).click();
-    await expect(page.locator("li", { hasText: "Escluso" })).toContainText("21,64");
+    await expect(excluded).toContainText("21,64");
   } finally {
     await context.close();
     await stopApp(app);
@@ -7114,7 +7119,7 @@ test("denies tax and price lists to a warehouse person and hides the settings li
     const lists = await page.goto("/vendite/price-lists");
     expect(lists?.status()).toBe(200);
     await expect(page.getByText("Il tuo ruolo non può farlo.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Aggiungi listino" })).toHaveCount(0);
+    await expect(page.getByText("Aggiungi listino")).toHaveCount(0);
     const deals = await page.goto("/vendite/deals");
     expect(deals?.status()).toBe(200);
     await expect(page.getByText("Il tuo ruolo non include le trattative.")).toBeVisible();
@@ -7886,8 +7891,11 @@ test("warns before disabling Sales and prints the saved order with Sales off", a
     await expect(catalog.getByText("Sedia in faggio", { exact: true }).first()).toBeVisible();
     await expect(catalog.getByRole("button", { name: "Aggiungi prodotto" })).toHaveCount(0);
     await catalog.goto("/vendite/price-lists");
-    await expect(catalog.locator("li", { hasText: "Incluso" })).toContainText("120,00 EUR");
-    await expect(catalog.getByRole("button", { name: "Imposta prezzo" })).toHaveCount(0);
+    await expect(catalog.getByRole("table", { name: /^Incluso/ })).toContainText("120,00");
+    await expect(catalog.getByText("Imposta prezzo")).toHaveCount(0);
+    await expect(catalog.getByRole("button", { name: /^(Cambia|Ritira|Collega): / })).toHaveCount(
+      0,
+    );
     const page = await context.newPage();
     await signInGiulia(page);
     await openAnnaQuotes(page);
@@ -8211,13 +8219,15 @@ async function preparePriceList(page: Page, products: readonly string[]) {
   await page.getByLabel("Nome del listino").fill("Milano");
   await page.getByRole("button", { name: "Aggiungi listino" }).click();
   await expectAt(page, /code=created$/);
-  for (const product of products) {
-    await page.locator("select[name=variant]").selectOption({ label: `${product} base` });
+  for (const [index, product] of products.entries()) {
+    // The form is open until the first price exists.
+    if (index > 0) await page.locator("summary", { hasText: "Imposta prezzo" }).click();
+    await page
+      .locator("select[name=variant]")
+      .selectOption({ label: `${product} · ${product} base` });
     await page.getByLabel("Importo in euro").fill("100");
     await page.getByRole("button", { name: "Imposta prezzo" }).click();
-    await expect(page.locator("li", { hasText: `${product} base` }).first()).toContainText(
-      "100,00 EUR",
-    );
+    await expect(page.locator("tr", { hasText: `${product} base` })).toContainText("100,00");
   }
 }
 
@@ -9113,47 +9123,72 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(admin.locator("[data-order-number]")).toBeVisible();
       await expect(admin.locator("[data-quote-totals]")).toContainText("180,00 EUR");
     });
-    await test.step("Giulia proposes a shelf from the screen and saves the quote by keyboard", async () => {
-      // The owner prices one shelf. The page for the link to its card is not there yet.
+    await test.step("the owner changes, links, withdraws and puts back a price by keyboard", async () => {
       await admin.goto("/vendite/products");
       await admin.locator("select[name=product]").selectOption({ label: "Sedia" });
       await admin.getByLabel("Nome della variante").fill("Mensola rovere 80");
       await admin.getByRole("button", { name: "Aggiungi variante" }).click();
       await expect(admin.getByText("Mensola rovere 80", { exact: true })).toBeVisible();
       await admin.goto("/vendite/price-lists");
-      await admin.locator("select[name=variant]").selectOption({ label: "Mensola rovere 80" });
-      await admin.getByLabel("Importo in euro").fill("122");
+      await admin.locator("summary", { hasText: "Imposta prezzo" }).click();
+      await admin
+        .locator("select[name=variant]")
+        .selectOption({ label: "Sedia · Mensola rovere 80" });
+      await admin.getByLabel("Importo in euro").fill("120");
       await admin.getByRole("button", { name: "Imposta prezzo" }).click();
       await expectAt(admin, /code=created$/);
-      const runtime = createPool(database);
-      const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL"), {
-        role: BUSINESS_ROLE,
-      });
-      // The core asks for the signed report of the release root, as the app does.
-      const folder = process.cwd();
-      try {
-        process.chdir(release.web);
-        const id = await withCompany(
-          runtime,
-          company,
-          async (client) =>
-            (await client.query("select id from weft_auth.users where email=$1", [ownerEmail]))
-              .rows[0].id,
-        );
-        const session = decodeURIComponent((await sessionToken(admin)) ?? "").split(".")[0] ?? "";
-        const actor: PersonActor = { kind: "user", id, credential: { kind: "web", session } };
-        const price = (await listPrices(business, company, actor)).find(
-          ({ amountMinor }) => amountMinor === 12_200n,
-        );
-        await linkPrice(business, company, actor, price?.id ?? "", "workshop.shelf", {
-          model: "oak",
-          width: 80,
-        });
-      } finally {
-        process.chdir(folder);
-        await Promise.all([runtime.end(), business.end()]);
-      }
 
+      // The rest of the price by keyboard: found, changed, linked, withdrawn and put back.
+      await admin.getByRole("searchbox", { name: "Cerca un prodotto" }).fill("MENSOLA");
+      const row = admin.locator("tr[data-price]");
+      await expect(row).toHaveCount(1);
+      const action = (name: string) =>
+        row.getByRole("button", { name: `${name}: Sedia, Mensola rovere 80` });
+      const said = admin.locator("[data-answer]");
+      await action("Cambia").press("Enter");
+      const amount = admin.getByRole("textbox", { name: "Nuovo prezzo: Sedia, Mensola rovere 80" });
+      await expect(amount).toBeFocused();
+      await admin.keyboard.type("122,001");
+      await admin.keyboard.press("Enter");
+      await expect(said).toHaveAttribute("role", "alert");
+      await expect(amount).toHaveValue("122,001");
+      await admin.keyboard.press("ControlOrMeta+a");
+      await admin.keyboard.type("122");
+      await admin.keyboard.press("Enter");
+      await expect(said).toContainText("Prezzo salvato");
+      await expect(row).toContainText("122,00");
+      await expect(action("Cambia")).toBeFocused();
+      await action("Collega").press("Enter");
+      await expect(admin.getByLabel("Articolo di")).toBeFocused();
+      await admin.keyboard.press("Escape");
+      await expect(admin.getByLabel("Articolo di")).toHaveCount(0);
+      await expect(action("Cambia")).toBeFocused();
+      await action("Collega").press("Enter");
+      await admin.getByLabel("Modello").selectOption({ label: "Rovere" });
+      await admin.getByLabel("Larghezza (cm)").fill("80");
+      await expectAccessible(admin, "the link of a price");
+      for (const width of [1280, 820, 390]) {
+        await admin.setViewportSize({ width, height: 900 });
+        expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      }
+      await admin.setViewportSize({ width: 1280, height: 900 });
+      await admin.getByLabel("Larghezza (cm)").press("Enter");
+      await expect(said).toContainText("Prezzo collegato");
+      await expect(row).toContainText("Modello Rovere · Larghezza (cm) 80");
+      await expect(action("Collega")).toHaveCount(0);
+      await admin.getByRole("button", { name: /^In vendita/ }).click();
+      await action("Ritira").press("Enter");
+      await expect(row).toHaveCount(0);
+      await expect(said).toBeFocused();
+      await admin.getByRole("button", { name: /^Ritirati/ }).click();
+      await action("Rimetti in vendita").press("Enter");
+      await expect(said).toContainText("di nuovo in vendita");
+      await expect(row).toHaveCount(0);
+    });
+    await test.step("Giulia proposes a shelf from the screen and saves the quote by keyboard", async () => {
+      // The owner has just priced this shelf and linked it.
       await page.setViewportSize({ width: 820, height: 1180 });
       const opens = async () => {
         await page.goto(contact);

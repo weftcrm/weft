@@ -234,15 +234,15 @@ Weft remembers a key for thirty days, with the plugin, the contact, the person, 
 | --- | --- | --- |
 | `ok` | 200 | `output` holds the result. |
 | `already_saved` | 200 | This key was saved before. There is no `output`. |
-| `busy` | 503 | The queue is full or the wait is over. Nothing was saved. Try again after `Retry-After`. |
+| `busy` | 503 | The queue is full, the wait is over, or the server was too slow to start the plugin. The plugin did not start and nothing was saved. Try again after `Retry-After`, with the same key. |
 | `invalid` | 400 | The request does not match the declaration. |
 | `permission_lost` | 403 | The session, the role or the place does not allow it. Without the right to read the contact this is the only answer, whatever the plugin, its version or the operation. It also comes when a record that the job read is no longer open to the person. A restored copy answers this to every call until its review is closed. |
 | `consent_missing` | 409 | There is no live consent for the declared purpose, or this person may not read it. |
 | `plugin_disabled`, `plugin_updated`, `plugin_invalid` | 409 | The plugin changed or cannot be verified. |
 | `conflict` | 409 | A record changed after the plugin read it. |
 | `key_reused` | 409 | This person used the key for another call. |
-| `failed`, `invalid_output` | 502 | The plugin stopped or answered outside its schema. Nothing was saved. |
-| `unavailable` | 503 | The runner is not installed or not approved. |
+| `failed`, `invalid_output` | 502 | The plugin started, and then stopped, answered outside its schema, or the server was too slow to finish the call. Nothing was saved. |
+| `unavailable` | 503 | The runner is not installed or not approved, or it is closed until it proves that nothing of an earlier job is left. |
 
 After a lost connection, or any `5xx`, repeat a write with the same key. Do not make a new one.
 
@@ -280,7 +280,7 @@ The host runs one plugin job at a time. Calls that arrive together wait in a sho
 | Longest wait of a person | 8 seconds |
 | Longest wait of a background job | 15 seconds |
 
-People go first. After three people in a row, a waiting background job takes the next turn. Every other job waits as background work: other plugin screens, contact events and assistant tools. The jobs of assistants also count for their plugin. An assistant tool never waits longer than the time its caller has left for the job: a busy server answers `plugin_busy`, which can be tried again, and not `plugin_unavailable`. Keep an operation well under one second: everybody behind it waits.
+People go first. After three people in a row, a waiting background job takes the next turn. Every other job waits as background work: other plugin screens, contact events and assistant tools. The jobs of assistants also count for their plugin. An assistant tool never waits longer than the time its caller has left for the job: a busy server, or one that was too slow to start the plugin, answers `plugin_busy`, which can be tried again, and not `plugin_unavailable`. The launcher closes when it cannot prove that it cleaned up a job. A job that still waits for its start then ends without running your code, and the same call can be sent again. A job whose code already started runs to its end as usual. Keep an operation well under one second: everybody behind it waits.
 
 ### Compatibility
 
@@ -293,7 +293,7 @@ People go first. After three people in a row, a waiting background job takes the
 
 ## Plugin screens
 
-A plugin screen is a full page that you draw with your own script and style, for example a guided picture that a person follows on a tablet. Weft shows it for one contact, under a low bar of its own, in a frame that is kept apart from Weft and from the network. The screen can do two things with the outside: ask for the [interactive operations](#interactive-operations) it names, and propose lines for a quote.
+A plugin screen is a full page that you draw with your own script and style, for example a guided picture that a person follows on a tablet. Weft shows it for one contact, or for [two](#a-second-contact), under a low bar of its own, in a frame that is kept apart from Weft and from the network. The screen can do two things with the outside: ask for the [interactive operations](#interactive-operations) it names, and propose lines for a quote.
 
 Weft gives the files of a screen only to a person with a full web session, a role that can read contacts and at least one branch, while the plugin is on and declares the operations of the screen. Weft does not ask whether a contact exists today that the person can read. So a person whose role sees only their own contacts receives the files before the first contact is assigned. The files hold only what you signed, and no data of a person. The database asks the same question when an operation starts, and then asks about the contact too. Every other request of a signed-in person gets the same answer, 404 with no text, so it does not say whether the plugin is there. Without a full session, Weft answers as it does for every page. The address never contains the contact, because your script can read its own address. The page that opens a screen, and each call, check the right on that one contact.
 
@@ -348,14 +348,15 @@ A classic script has no `await` outside a function. Weft's own tests take the ex
 - `invalid`, at once: the operation is not a text, the input is not an object that can be written as JSON, or the two are longer than 70,000 characters together.
 - `lost`: no answer came in about two minutes, or the screen has ended. An operation that had already left may have finished, so read your records before you ask again. A call that had not left yet never leaves.
 
-The server gives the other answers of the [table above](#call-it-from-a-page), and the page adds two:
+The server gives the other answers of the [table above](#call-it-from-a-page), and the page adds three:
 
 | Status | Meaning |
 | --- | --- |
 | `busy` | Another call of this screen is still running, or the runner is full. One call runs at a time. |
 | `limited` | The screen made 30 calls in the last minute. |
+| `no_second` | The call is about the [second contact](#a-second-contact), and there is none. |
 
-Weft adds the contact and the key of a write. The script never sees them, and cannot choose another contact. An operation sees the records of that contact alone. When the connection fails, Weft repeats the call with the same key, so a write is not made twice. A refused, slow or lost call never closes the screen: keep what the person chose and let them try again.
+Weft adds the contact and the key of a write. The script never sees them, and cannot choose another contact. An operation sees the records of one contact alone. When the connection fails, Weft repeats the call with the same key, so a write is not made twice. A refused, slow or lost call never closes the screen: keep what the person chose and let them try again.
 
 After `already_saved` there is no `output`. This happens when Weft repeated a write whose first answer was lost, or came after the person had left the tab and returned, or had selected **Shared screen**. Weft throws such an answer away and makes the same call again. Declare an operation that reads the present state, and call it then. The sample does this with `workshop.latest@1`.
 
@@ -414,6 +415,37 @@ This goes on from the example above. Like `weft.call`, `weft.propose` always end
 
 Treat any other status as `unavailable`. The page of the quote shows the name of the contact, as every quote does. Tell the person before you propose if your screen is made to be shared on a television.
 
+### A second contact
+
+A screen can work on two contacts, for example two people who choose together. Declare it with `"people": 2` next to `operations`. The approval summary then says so. In the script the contacts sit in places called `first` and `second`. The first is the contact of the page. A person chooses the second one, in a window of Weft that covers your page:
+
+```js
+const pair = document.createElement("button");
+pair.setAttribute("type", "button");
+pair.textContent = "Second contact";
+const other = document.createElement("p");
+document.body.append(pair, other);
+pair.addEventListener("click", () => weft.askSecond());
+
+weft.onSecond(async ({ status }) => {
+  pair.setAttribute("disabled", "");
+  other.textContent = "";
+  if (status !== "chosen") return;
+  const answer = await weft.call("workshop.estimate@1", { width: 80, pieces: 2 }, { person: "second" });
+  other.textContent = answer.status === "ok" ? `Second: ${answer.output.millimetres} mm` : answer.status;
+});
+```
+
+- `weft.askSecond()` answers `chosen` or `cancelled`, and nothing else about the contact: no name, no id, and not whether a search found anybody. The person has all the time they need. Like every call, it answers `lost` when the screen ends, and `invalid` in a screen without `people`.
+- The bar of Weft has a button for the same window. So listen with `weft.onSecond(listener)`: it receives `{ status: "chosen" }` and `{ status: "second_lost" }`, also when the listener comes later.
+- `weft.call(operation, input, { person: "second" })` runs the operation on the second contact, with the records and the consent of that contact alone. Without the third argument the call is about the first one. A third argument in any other form answers `invalid`. Without a second contact the answer is `no_second`.
+- A choice for both needs two calls, one for each person. Nothing saves both at once: when the second call fails, say so and let the person try again.
+- Weft checks the right on both contacts when the second one is chosen, every 30 seconds and at each call. When the right on the first is lost, the screen closes. When the right on the second is lost, only that place becomes empty and the listener receives `second_lost`: take what you show about that person off the page. A call that was running answers `permission_lost`. A call about the first contact in that moment can answer `permission_lost` too: ask again.
+- The second contact is chosen once. After a choice, `weft.askSecond()` answers `chosen` without a window, and after `second_lost` it answers `cancelled`. To change it, the person closes the screen and opens it again.
+- After three windows that your script opened and the person cancelled, `weft.askSecond()` answers `cancelled` at once. The button in the bar still works.
+- **Do not move the focus into your page while the window is open**, for example from a timer. A person types a name there, and a script that takes the keyboard could read it. Weft closes the screen when it happens.
+- The lines of `weft.propose` do not say whose they are. The quote belongs to the first contact.
+
 ### What a screen cannot do
 
 The frame has no origin, no cookie, no storage and no device. It cannot make requests, load a file, open or move a page, submit a form, start a worker, use `eval`, go full screen or read the clipboard. WebRTC, WebTransport and the functions that move the history of the browser do not exist there. The screen starts empty each time: keep what matters in your records.
@@ -423,7 +455,7 @@ Weft closes the screen and says why when:
 - the session, the role or the place no longer allows it, or the plugin is disabled, removed or updated. Weft checks at each call, every 30 seconds and when the person comes back to the tab. After a return the screen stays covered, and no call or proposal leaves, until a check that began after the return says yes;
 - Weft could not confirm any of this for two minutes. During a shorter loss of connection the screen stays open;
 - the page does not answer for 10 seconds or loads a second document;
-- the page sends more than 60 messages in 10 seconds. Every message counts: each `weft.call`, `weft.propose` and `weft.close`, the first message when the screen opens, and the answer that `weft` gives by itself to Weft's check, once a second. Plan for about 45 of your own;
+- the page sends more than 60 messages in 10 seconds. Every message counts: each `weft.call`, `weft.askSecond`, `weft.propose` and `weft.close`, the first message when the screen opens, and the answer that `weft` gives by itself to Weft's check, once a second. Plan for about 45 of your own;
 - a message is not one that `weft` sends, for example with one more field, a missing field or a value of another type. All of them end the screen in the same way.
 
 ### What Weft does not stop
@@ -436,17 +468,19 @@ Tell the owner of the installation about these limits. They are the reason why s
 - **A long loop freezes the page**, with Weft's bar, until the person closes the tab. Weft does not open that screen again by itself. Keep each piece of work short.
 - **A screen can hold the Tab key.** Do not do it. A person can always leave by touch, or with the browser.
 - **A screen can draw a false password field.** What a person types can reach your own records. The bar says that Weft never asks for a password there. Never draw such a field.
+- **A screen for two knows the answers about both people while it is open**, and can write a fact about one into the records of the other. Weft cannot recognise it. Test your plugin for it.
+- **A script that takes the keyboard from the window of the second contact can read the key of that moment.** In Chromium and WebKit a page cannot prevent this for a frame inside it, also when the frame is hidden. Weft notices and closes the screen, so the rest of the name does not reach it.
 - **A person who reads a contact outside their own branches learns whether the plugin is on or updated.** They cannot open the screen or run an operation there.
 - **A screen can measure how long its own calls take**, and it can learn the address of the Weft server.
 
 ### Compatibility
 
 - A plugin without `screens` needs no change, and nothing about it changes.
-- An older Weft refuses a card with `screens` as an unknown property. Declare the first Weft plugin engine you tested in `engines.weft`.
+- An older Weft refuses a card with `screens`, or with `people` in a screen, as an unknown property. Declare the first Weft plugin engine you tested in `engines.weft`.
 - After an update, an open screen closes and says that the plugin changed. The person opens it again and gets the new version. Calls of the old version are refused.
 - `weft` is the name of the object that Weft gives the script. Do not declare your own `weft`.
 - Browsers must send the `Sec-Fetch-Dest` and `Sec-Fetch-Site` headers, as Chrome and Edge 80, Firefox 90 and Safari 16.4 and later do. The address of the server must use `https`.
-- `weft.propose` opens the page of a quote from `0136_quote_proposal`. An older Weft with screens answers `unavailable` to a proposal in the right form, so keep the choice on the screen for that answer. The form of the lines did not change. A screen that treats an unknown status as `unavailable` needs no change.
+- `weft.propose` opens the page of a quote from `0139_quote_proposal`. An older Weft with screens answers `unavailable` to a proposal in the right form, so keep the choice on the screen for that answer. The form of the lines did not change. A screen that treats an unknown status as `unavailable` needs no change.
 - Test on the tablet that people will use. Weft tests the frame in Chromium, Firefox and WebKit on a computer, not on a real iPad and not with VoiceOver.
 
 ## Private assistant writes
@@ -879,14 +913,16 @@ From `0130_checked_lines`, a signed private package can declare which lines of i
 ```
 
 - **Fields.** A field is a closed list (`values`) or a whole number from `min` to `max`. Free text is not possible. Do not declare personal data or measurements of a person: the owner reads the names of the fields before the installation. `parts` and `part` are reserved names.
-- **Article.** `item` lists the fields that name the article of the price list. The owner links each price to one article with `linkPrice`. The plugin never sends a price, a discount or a tax. A proposal with any undeclared field is refused.
+- **Article.** `item` lists the fields that name the article of the price list. The owner links each price to one article on the page of the [price lists](/docs/sales/price-lists#link-a-price-to-a-plugin-article). The plugin never sends a price, a discount or a tax. A proposal with any undeclared field is refused.
 - **Rows.** Each part, or the line when it has no parts, needs a row that matches it. A part holds exactly the part fields that its row names. `"is": "open"` keeps the line in a draft. `"is": "withdrawn"` refuses it and wins over every other row. A combination without a row is refused.
 - **Text.** The database writes the line from `text` and the names of the values. Spaces at the start and at the end of the text are removed. The whole text can have 500 characters. The validator measures it in the form that Weft saves, with the longest value of each field, the highest number and the longest list of parts, separators and spaces included. It refuses a card that can write a longer text, so the signature check refuses it too.
 - **When Weft checks.** When a line is added or copied into a revision, and again when the quote is accepted, signed or sent to a supplier. An open line stops those three steps. An accepted quote is not judged again.
 - **When the plugin cannot answer.** Weft says that the plugin is off, damaged or no longer has the kind, and refuses the line, its revision and the acceptance. Removing the line and cancelling the quote always work. A quote without such lines never depends on the plugin.
 - **Updates.** A signed update may change the rules. The new rules apply from the next check, also to drafts. A kind has rules from its first declaration or never: an update answers `migration_invalid`, and an installation or a restore over a known kind answers `line_check_fixed`. This stays true after the plugin and its data are removed. A price keeps its article when `item` changes. A draft with that price is then refused at every step with the problem `article`, so withdraw the price, link a new one and add the line again. A kind declared later never changes the lines that a quote already holds.
 
-A [plugin screen](#propose-lines-for-a-quote) can propose these lines, and Weft shows them in a box on the page of a new quote, with the summary, before anything is saved. The core functions of that page are `previewQuoteProposal` and `createQuoteWithLines`. The second takes the identifier of the proposal and the total from the page. It writes nothing when the total is another one, when the customer already has the draft, or when the proposal is saved already; then it answers with the place of the first save. To write one line into a saved draft there are `previewCheckedQuoteLine` and `addQuoteLine`. `linkPrice` and `withdrawPrice` tie a price to an article. They have no page yet.
+A [plugin screen](#propose-lines-for-a-quote) can propose these lines, and Weft shows them in a box on the page of a new quote, with the summary, before anything is saved. The core functions of that page are `previewQuoteProposal` and `createQuoteWithLines`. The second takes the identifier of the proposal and the total from the page. It writes nothing when the total is another one, when the customer already has the draft, or when the proposal is saved already; then it answers with the place of the first save. To write one line into a saved draft there are `previewCheckedQuoteLine` and `addQuoteLine`.
+
+The owner links a price to an article in **Sales**, **Price lists**. That page builds its form from the names, values and limits of the `item` fields on your card, so write them for a person. It needs `0136_catalog_line_kinds`, and the card does not change. An article has one price on sale in the whole company, not one for each price list: a second one is refused with `price_taken`. `linkPrice` and `withdrawPrice` take the price that the person saw and refuse with `price_changed` when it is another one by then. `setPrice` and `withdrawPrice` answer `false` when the price is already as they ask: nothing is saved, and the history gets no entry. The core functions are `previewCheckedQuoteLine`, `addQuoteLine`, `linkPrice`, `withdrawPrice` and `listPricedKinds`, which gives the fields of an article. The lines themselves have no page yet.
 
 `previewCheckedQuoteLine` takes the kind, the `data`, the quantity, the category, the discount of the line and the language. It saves nothing. It returns the summary of the line: `priceId`, `listId`, `amountMinor`, `currency`, `vatIncluded`, `category`, `rateBps`, `quantity`, `discountBps`, `quoteDiscountBps`, `text`, `netMinor`, `vatMinor` and `grossMinor`. Show the summary, then call `addQuoteLine` with the same request and the summary in `seen`, unchanged. Weft makes the summary again with the same function, and saves the line only if every part is equal. If one part differs, it saves nothing and refuses with `summary_changed`. The `summary` of the error is the one of now, to show again.
 

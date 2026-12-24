@@ -10,7 +10,7 @@ node scripts/screen-mutants.mjs second-policy guard-webrtc
 
 The attribute `sandbox` of the frame repeats the header, and the tests also run without the attribute: `sandbox` and `own-origin` change the header alone. Where two guards stop the same thing, the row removes both, because one alone changes nothing that a test can see: `guard-webrtc` and `guard-history` also remove the check in front of the publisher's script, `guard-links` and `guard-new-names` also remove the check at the end of the guard, `guard-checks-itself` weakens both checks of the guard, and `only-weft-page` also removes `frame-ancestors`.
 
-**Measured on 2026-12-24:** all 100 rows were caught, in the engine or on the server in the last column. After the proposals went behind the gate of the page, the 35 rows that change the script of the page were run again. On macOS the WebKit rows need an unlocked screen: WebKit draws no frame behind a locked one.
+**Measured on 2026-12-24:** all 127 rows were caught, in the engine or on the server in the last column. After the proposals and the second contact came together in one page, the 47 rows that change that page or its script were run again. On macOS the WebKit rows need an unlocked screen: WebKit draws no frame behind a locked one.
 
 | Row                   | What it protects                                                      | Measured in   |
 | --------------------- | --------------------------------------------------------------------- | ------------- |
@@ -63,6 +63,25 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `gate`                | No call leaves after a return before a good check.                    | Chromium      |
 | `after-the-end`       | Nothing leaves after the end, also not the next try of a call.        | Chromium      |
 | `joined-checks`       | Quick returns end in one last check.                                  | Chromium      |
+| `second-names`        | The window of the second contact opens without names.                 | Chromium      |
+| `second-suggested`    | A linked contact is suggested and never selected.                     | Chromium      |
+| `second-answer`       | The frame hears that a contact was chosen, and not which one.         | Chromium      |
+| `second-argument`     | A wrong third argument does not become a call for the first contact.  | Chromium      |
+| `second-names-both`   | Each call names both contacts to the server.                          | Chromium      |
+| `second-insists`      | A script cannot keep the window in front of the person.               | Chromium      |
+| `second-lost`         | A lost right on the second contact empties its place.                 | Chromium      |
+| `second-fixed`        | Nobody else takes a place that became empty.                          | Chromium      |
+| `second-late`         | A call of an empty place gives nothing back.                          | Chromium      |
+| `second-list-hidden`  | **Shared screen**, a return and a close take the names away.          | Chromium      |
+| `second-keyboard`     | A script that takes the keyboard from the window ends the screen.     | WebKit        |
+| `second-list-card`    | Only a screen for two gets the list of contacts.                      | Chromium      |
+| `second-list-right`   | The right on the first contact comes before the list.                 | Chromium      |
+| `second-right`        | The page asks for the right on the second contact.                    | PostgreSQL 19 |
+| `second-card`         | The card decides whether the page has a second place.                 | PostgreSQL 19 |
+| `second-call-card`    | The card decides whether a call can name another contact.             | PostgreSQL 19 |
+| `second-call-right`   | A call needs the right on both contacts before it starts.             | PostgreSQL 19 |
+| `second-save-right`   | A call needs the right on both contacts before it saves.              | PostgreSQL 19 |
+| `second-number`       | The card takes only the number two.                                   | manifest      |
 | `name-in-title`       | No title holds the name.                                              | Chromium      |
 | `password-note`       | The bar says that Weft asks for no password.                          | Chromium      |
 | `only-weft-frame`     | The document is not given to a tab.                                   | Chromium      |
@@ -110,7 +129,17 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `unsigned-screens`    | A card without a signed package cannot have screens.                  | PostgreSQL 19 |
 | `absent-file`         | A declared file is in the package.                                    | PostgreSQL 19 |
 | `text-of-a-file`      | A file can be shown unchanged.                                        | PostgreSQL 19 |
+| `price-amount`        | A new amount is saved only on the price that the person saw.          | PostgreSQL 19 |
+| `price-restore`       | A price goes back on sale only as the person saw it.                  | PostgreSQL 19 |
+| `price-withdraw`      | A price is withdrawn only as the person saw it.                       | PostgreSQL 19 |
+| `price-link`          | A price is linked only as the person saw it.                          | PostgreSQL 19 |
+| `price-state`         | A new amount does not put a withdrawn price back on sale.             | PostgreSQL 19 |
+| `price-same`          | A second press of the same button says that nothing was saved.        | PostgreSQL 19 |
+| `price-controls`      | The page offers a withdrawal only to who may withdraw.                | PostgreSQL 19 |
+| `price-once`          | A price with an article is not offered for another one.               | PostgreSQL 19 |
 | `card-operation`      | A screen names only interactive operations.                           | manifest      |
 | `card-tab`            | The plugin has the tab that opens the screen.                         | manifest      |
 | `card-twice`          | A screen id appears once.                                             | manifest      |
 | `closing-tag`         | A file cannot end the element around it.                              | manifest      |
+
+The rows that begin with `price-` belong to the page of the price lists and use the same script. All eight were caught on 2026-12-24.

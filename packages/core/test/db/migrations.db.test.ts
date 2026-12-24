@@ -143,7 +143,8 @@ const SHIPPED = [
   "0133_record_series",
   "0134_sheet_access",
   "0135_interactive_person",
-  "0136_quote_proposal",
+  "0136_catalog_line_kinds",
+  "0139_quote_proposal",
 ];
 
 const databases: TestDatabase[] = [];

@@ -247,7 +247,8 @@ beforeAll(async () => {
   oak = await createVariant(business, company, owner, product, "Oak 80");
   await setPrice(business, company, owner, list, oak, 12_200n);
   const [price] = await listPrices(business, company, owner);
-  await linkPrice(business, company, owner, price?.id as string, KIND, { model: "oak", width: 80 });
+  if (!price) throw new Error("No price");
+  await linkPrice(business, company, owner, price.id, KIND, { model: "oak", width: 80 }, price);
 }, 120_000);
 
 afterAll(async () => {
@@ -258,7 +259,14 @@ afterAll(async () => {
   if (folder) await rm(folder, { recursive: true, force: true });
 });
 
-beforeEach(() => setPrice(business, company, owner, list, oak, 12_200n));
+/** The owner changes the price of the shelf, from the one of today. */
+async function priceShelf(amount: bigint) {
+  const today = (await listPrices(business, company, owner)).find((one) => one.variantId === oak);
+  if (!today) throw new Error("No price");
+  await setPrice(business, company, owner, list, oak, amount, today);
+}
+
+beforeEach(() => priceShelf(12_200n));
 
 it("opens the page of a proposal with fields of the card alone in its address", async () => {
   const before = await quotes();
@@ -433,7 +441,7 @@ it("shows the new summary when a price changes, and saves it only when asked aga
   const request = boxOf(href);
   as(seller);
   const shown = await showProposalAction(request);
-  await setPrice(business, company, owner, list, oak, 24_400n);
+  await priceShelf(24_400n);
   const changed = await saveProposalAction(saveOf(request, shown));
   if ("used" in changed) throw new Error("used");
   expect(changed.problem).toMatch(/^Something changed .* nothing was saved\./);

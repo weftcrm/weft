@@ -103,6 +103,8 @@ const stage: {
     signal: AbortSignal,
   ) => Promise<unknown>;
   after: () => Promise<void>;
+  /** How the run ends when the plugin never starts. */
+  unstarted?: string | undefined;
 } = { waiting: async () => {}, plugin: async () => ({}), after: async () => {} };
 let opened = 0;
 let ran = 0;
@@ -117,6 +119,7 @@ function fakeSupervisor(): Awaited<ReturnType<typeof supervisor.startTargetSuper
         ...(work.signal ? [work.signal] : []),
       ]);
       if (!(await work.current(signal))) return "context_denied";
+      if (stage.unstarted) return stage.unstarted;
       try {
         let input: unknown;
         await work.start((value) => {
@@ -323,6 +326,7 @@ beforeEach(() => {
   stage.waiting = async () => {};
   stage.plugin = async ({ values }) => ({ total: Number(values.width) * 2 });
   stage.after = async () => {};
+  stage.unstarted = undefined;
   opened = 0;
   ran = 0;
   seen = [];
@@ -678,10 +682,10 @@ it("saves one of two equal calls that run together", async () => {
     await both;
     return result;
   };
-  // The second one waits for the first in the database. On a slow machine that can be `busy`.
+  // The second one waits for the first in the database. On a slow machine it can run out of time.
   const patient = async () => {
     let answer = await call(id, { key });
-    while (answer.status === "busy") answer = await call(id, { key });
+    while (answer.status === "busy" || answer.status === "failed") answer = await call(id, { key });
     return answer;
   };
   const answers = await Promise.all([patient(), patient()]);
@@ -1967,10 +1971,10 @@ it.each(
     (["read", "write"] as const).map((kind) => [name, kind, exchange] as const),
   ),
 )("weighs %s and the records of a %s at one moment", async (_name, kind, exchange) => {
-  // On a slow machine the host reaches its own short limits first and answers `busy`, which decides
+  // On a slow machine the host reaches its own short limits first and answers `failed`, which decides
   // nothing: the same exchange starts again with another contact.
-  let status = "busy";
-  while (status === "busy") status = await atOneMoment(kind, exchange);
+  let status = "failed";
+  while (status === "failed") status = await atOneMoment(kind, exchange);
   // Whether the change that waited has ended when a save asks for the reason is a matter of luck.
   expect(["permission_lost", exchange.status]).toContain(status);
 });
@@ -2004,7 +2008,7 @@ async function atOneMoment(
     const waiting = await blocked(answer);
     if (waiting === undefined) {
       const { status } = await answer;
-      expect(status, "an answer before the exchange").toBe("busy");
+      expect(status, "an answer before the exchange").toBe("failed");
       return status;
     }
     expect(waiting).toContain("interactive_check");
@@ -2425,6 +2429,113 @@ it("says that a full queue and a contended person can be tried again", async () 
   expect(await call(id, { key })).toMatchObject({ status: "ok" });
 });
 
+it("lets a call that never started be sent again, and saves it once", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  stage.plugin = saving;
+  stage.unstarted = "not_started";
+  for (let again = 0; again < 3; again++)
+    expect(await call(id, { key })).toEqual({ status: "busy" });
+  stage.unstarted = undefined;
+  stage.waiting = async () => {
+    throw new RunnerError("not_started");
+  };
+  expect(await call(id, { key })).toEqual({ status: "busy" });
+  stage.waiting = async () => {};
+  expect(ran).toBe(0);
+  expect(await rows(id)).toEqual([]);
+  expect(await receipts(id)).toEqual([]);
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  // The answer of the call that saved was lost, and the page sends the key again.
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(ran).toBe(1);
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("answers busy when the launcher kept a start that was sent, and saves the key once", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  // The host sent the start, and the launcher closed before it reached the plugin.
+  stage.plugin = async () => {
+    throw new RunnerError("not_started");
+  };
+  expect(await call(id, { key })).toEqual({ status: "busy" });
+  expect(await rows(id)).toEqual([]);
+  stage.plugin = saving;
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("answers failed for a plugin that started and broke, and saves nothing twice", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  const broken = ["plugin_exited", "memory_limit", "runtime_failed", "launcher_timeout"];
+  for (const code of broken) {
+    stage.plugin = async (input, rpc) => {
+      // The write is staged, and then the plugin breaks.
+      await saving(input, rpc);
+      throw new RunnerError(code);
+    };
+    expect(await call(id, { key }), code).toEqual({ status: "failed" });
+    expect(await rows(id), code).toEqual([]);
+    expect(await receipts(id), code).toEqual([]);
+  }
+  stage.plugin = saving;
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(ran).toBe(broken.length + 1);
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("never answers busy after the plugin started, and saves nothing twice", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  stage.plugin = saving;
+  const holder = await db.connect("admin");
+  // The plugin ended well, and then the database is too slow to save.
+  stage.after = async () => {
+    stage.after = async () => {};
+    await holder.query("begin");
+    await holder.query("lock table weft.interactive_receipts in access exclusive mode");
+  };
+  expect(await call(id, { key })).toEqual({ status: "failed" });
+  await holder.query("rollback");
+  expect(ran).toBe(1);
+  expect(await rows(id)).toEqual([]);
+  expect(await receipts(id)).toEqual([]);
+  // The same lock before the start is still a call that can be sent again.
+  await holder.query("begin");
+  await holder.query("lock table weft.interactive_receipts in access exclusive mode");
+  expect(await call(id, { key })).toEqual({ status: "busy" });
+  await holder.query("rollback");
+  expect(ran).toBe(1);
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("answers unavailable when the runner could not start or clean up, and logs why", async () => {
+  const id = await contact();
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const code of ["runner_unavailable", "cleanup_failed", "barrier_unavailable"]) {
+      stage.unstarted = code;
+      expect(await call(id), code).toEqual({ status: "unavailable" });
+      expect(log.mock.lastCall?.join(" ")).toBe(
+        `weft plugin runner: interactive operation unavailable ${code}`,
+      );
+    }
+  } finally {
+    log.mockRestore();
+  }
+  expect(await rows(id)).toEqual([]);
+});
+
 it("says in the log why the runner is unavailable, and nothing that a launcher made up", async () => {
   const id = await contact();
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -2724,6 +2835,7 @@ describe("screens of the sample plugin", () => {
         "workshop.latest@1": { writes: false },
       },
       lines: {},
+      people: 1,
     });
     expect(await read("other")).toEqual({ status: "missing" });
     // The runner opens only `.mjs` files, so no file of a screen can ever be its program.
@@ -2797,6 +2909,74 @@ describe("screens of the sample plugin", () => {
     }
     expect(await call(hidden, { pluginId: PLUGIN })).toEqual({ status: "permission_lost" });
   }, 30_000);
+
+  it("asks for the right on both contacts of a screen for two, and works on one at a time", async () => {
+    const elsewhere = await createSite(business, company, owner, `Elsewhere ${randomUUID()}`);
+    await setPersonSites(business, company, owner, owner.id, [site, elsewhere]);
+    const hidden = await contact("Hidden", elsewhere, owner);
+    const [first, second] = [await contact(), await contact("Luca Verdi")];
+    const both = async (contactId: string, secondId: string) => {
+      const request = { pluginId: id, screen: "guide", contactId, secondId };
+      const answer = await openPluginScreen(business, jobs, company, seller, request, options());
+      return answer.status === "ok" ? [answer.status, answer.second] : [answer.status];
+    };
+    const estimate = async (contactId: string, otherId: string) =>
+      call(contactId, {
+        pluginId: id,
+        operation: "workshop.estimate@1",
+        input: { width: 60, pieces: 2 },
+        screen: { id: "guide", packageDigest: await digest(), otherId },
+      });
+    const refused = { status: "invalid" };
+    // The signed card decides whether there is a second place at all.
+    expect(await both(first, second)).toEqual(["missing"]);
+    expect(await estimate(first, second)).toEqual(refused);
+
+    const card = JSON.parse((await files())["manifest.json"]);
+    card.screens[0].people = 2;
+    card.version = "2.0.1";
+    expect(await upgrade("2.0.1", { "manifest.json": JSON.stringify(card) })).toMatchObject({
+      answer: "upgraded",
+    });
+    expect(await read()).toMatchObject({ status: "ok", people: 2 });
+    expect(await both(first, second)).toEqual(["ok", "ok"]);
+    expect(await both(first, hidden)).toEqual(["ok", "permission_lost"]);
+    expect(await both(first, randomUUID())).toEqual(["ok", "permission_lost"]);
+    expect(await both(hidden, second)).toEqual(["permission_lost"]);
+    for (const wrong of [first, first.toUpperCase(), "not-an-id", ""]) {
+      expect(await both(first, wrong), wrong).toEqual(["missing"]);
+      expect(await estimate(first, wrong), wrong).toEqual(refused);
+    }
+
+    // Each call names both contacts, and stops when one of them is lost.
+    expect(await estimate(first, hidden)).toEqual({ status: "permission_lost" });
+    expect(await estimate(hidden, first)).toEqual({ status: "permission_lost" });
+    expect(ran).toBe(0);
+    const write: typeof stage.plugin = async (_input, rpc) => {
+      const reply = await rpc("records.write", {
+        resource: "workshop.estimate",
+        op: "create",
+        fields: { record_key: "latest", label: "Estimate", value: { millimetres: 1200 } },
+      });
+      if (!reply.ok) throw new Error(reply.error.code);
+      return { millimetres: 1200 };
+    };
+    stage.plugin = write;
+    expect((await estimate(second, first)).status).toBe("ok");
+    // The operation works for one contact, and does not hear about the other.
+    expect(JSON.stringify(seen)).not.toContain(first);
+    const saved = async (contactId: string) =>
+      (await admin.query("select from weft.plugin_data where contact_id=$1", [contactId])).rowCount;
+    expect([await saved(first), await saved(second)]).toEqual([0, 1]);
+
+    stage.plugin = async (input, rpc, signal) => {
+      await admin.query("update weft.contacts set site_id=$2 where id=$1", [second, elsewhere]);
+      return write(input, rpc, signal);
+    };
+    expect(await estimate(first, second)).toEqual({ status: "permission_lost" });
+    expect(await saved(first)).toBe(0);
+    expect(await both(first, second)).toEqual(["ok", "permission_lost"]);
+  });
 
   it("tells a person who reads the contact, outside their branches, why the plugin does not open", async () => {
     // Accepted: this person already reads the contact in Weft, and learns only whether a plugin of

@@ -15,6 +15,8 @@ export function catalogControls(bundles: readonly Bundle[]) {
     addProduct: bundlesOffer(company, "catalog", "create", ["name"]),
     addList: bundlesOffer(company, "catalog", "create", ["name", "currency", "vat_included"]),
     setPrice: bundlesOffer(company, "catalog", "update", ["amount"]),
+    /** Also to link a price to an article and to put a withdrawn one back on sale. */
+    withdrawPrice: bundlesOffer(company, "catalog", "delete", ["amount"]),
     setRegime: bundlesOffer(company, "catalog", "update", ["regime"]),
     install: bundlesOffer(company, "plugin", "update", ["lifecycle"]),
   };
