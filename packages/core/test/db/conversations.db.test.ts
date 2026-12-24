@@ -4647,7 +4647,9 @@ describe("conversations on PostgreSQL (S83)", () => {
   }, async () => {
     // The tests above filled these tables, and autovacuum may not have measured
     // them yet. Without statistics PostgreSQL can choose an index that checks
-    // the access to every thread again for each alert: 2 to 58 seconds in CI.
+    // the access to every thread again for each alert. One list of the alerts
+    // took 8.3 seconds so, and this whole test from 2 to 58 seconds in CI. A
+    // restore and an import end with the same statement.
     await admin.query(
       "analyze weft.conversation_threads, weft.conversation_alerts, weft.conversation_messages, weft.contacts",
     );

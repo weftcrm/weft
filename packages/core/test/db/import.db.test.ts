@@ -715,6 +715,32 @@ describe("controlled historical import on PostgreSQL (S60)", () => {
     }
   });
 
+  it("measures every table when a session closes, so that no page is read without statistics", async () => {
+    // Empty tables too, which autovacuum never visits. A table that autovacuum holds at the
+    // moment of the closing is measured by autovacuum, so that also counts.
+    const unmeasured = async (since: string) =>
+      (
+        await admin.query<{ name: string }>(
+          `select schemaname || '.' || relname as name from pg_stat_all_tables
+            where schemaname in ('weft', 'weft_auth')
+              and coalesce(greatest(last_analyze, last_autoanalyze, last_autovacuum) < $1, true)`,
+          [since],
+        )
+      ).rows.map(({ name }) => name);
+    for (const state of ["completed", "aborted"] as const) {
+      const session = await openImportSession(business, COMPANY, owner, {
+        source: "legacy_crm",
+        adapterKind: "contacts",
+        batchKey: `statistics-${state}`,
+      });
+      const { rows } = await admin.query<{ now: string }>("select clock_timestamp()::text as now");
+      const since = rows[0]?.now ?? "";
+      expect(await unmeasured(since)).toContain("weft.contacts");
+      await closeImportSession(business, COMPANY, owner, session, state);
+      await expect.poll(() => unmeasured(since), { timeout: 4_000 }).toEqual([]);
+    }
+  });
+
   it("emits zero outgoing events/push/emails, exposes original author and date in history, and denies runtime/jobs/assistant on all import functions", async () => {
     const countTable = async (table: string) => {
       const res = await admin.query<{ count: string }>(
