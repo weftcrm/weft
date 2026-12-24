@@ -58,7 +58,7 @@ export interface PluginInteractiveInput<Values = Readonly<Record<string, unknown
    * branch, and the call may save. */
   siteId: string;
   /** The contacts merged into this one, as in `PluginRecordsInput`. If the list is different at the
-   * end, nothing is saved and the page gets `busy`. */
+   * end, nothing is saved and the page gets `failed`. */
   mergedFrom?: readonly string[];
   /** Only with a `purpose`: the key of the record that proves the contact's live consent. */
   proofId?: string;

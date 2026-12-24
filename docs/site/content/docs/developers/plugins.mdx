@@ -327,7 +327,7 @@ These rules apply to the older entries on every installation. A card needs no ch
 #### From `0142_merged_contacts`
 
 - The start frame of a records job and of an interactive operation has one new field, `mergedFrom`. It is always there. A handler that reads only the fields it knows needs no change. A handler that refuses unknown fields in its input must accept this one before you update Weft.
-- An interactive operation answers `busy` when this list changes during the job, for example because a contact with records that the job can read is merged or separated. Before, it could save.
+- An interactive operation answers `failed` when this list changes during the job, for example because a contact with records that the job can read is merged or separated. Before, it could save.
 - On an older Weft the field is missing. Treat that as "not known", not as "nobody".
 
 ## Merged contacts

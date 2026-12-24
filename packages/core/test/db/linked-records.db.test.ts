@@ -861,9 +861,9 @@ it("saves nothing when contacts are merged or separated during the job", async (
   };
   const key = randomUUID();
   stage.after = () => mergeContacts(business, company, owner, id, absorbed);
-  expect(await call(id, "visits.save@1", key), "merged").toEqual({ status: "busy" });
+  expect(await call(id, "visits.save@1", key), "merged").toEqual({ status: "failed" });
   stage.after = () => unmergeContacts(business, company, owner, id, absorbed);
-  expect(await call(id, "visits.save@1", key), "separated").toEqual({ status: "busy" });
+  expect(await call(id, "visits.save@1", key), "separated").toEqual({ status: "failed" });
   expect(await kept(STEP, id)).toEqual([]);
   expect(await call(id, "visits.save@1", key)).toMatchObject({ status: "ok" });
   expect(seen).toMatchObject([{ mergedFrom: [] }, { mergedFrom: [absorbed] }, { mergedFrom: [] }]);
