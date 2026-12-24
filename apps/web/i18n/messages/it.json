@@ -781,6 +781,7 @@
   "rights.messages": "Conversazioni",
   "rights.record": "Schede",
   "rights.export": "Esporta i dati personali",
+  "rights.omitted": "Alcuni documenti non sono inclusi in questa esportazione.",
   "rights.calendarCopies": "Copie degli appuntamenti ancora su Google Calendar secondo l’ultima sincronizzazione: {count}. Weft non le cancella. Eliminale manualmente dai calendari degli operatori.",
   "rights.confirm": "Confermo la cancellazione irreversibile dei dati personali.",
   "rights.erase": "Cancella i dati personali",

@@ -108,7 +108,7 @@ For personal data requests, include `calendar_accounts` (person, identity hash, 
 
 ## Access to what a confirmed sheet leaves behind
 
-[Migration 0129](../packages/core/migrations/0129_sheet_access.sql) gives the supplier PDF, its link and the history of both the access of the sheet they come from. A sheet of an owner-only flow no longer reaches an open flow, a contact's files or a contact's history. Older facts that do not name their sheet or file are for the owner only. Open pages ask again and drop what they may no longer show. Apply the migration with old processes stopped, then refresh the Linux barrier report. See [Sales document actions](../docs/site/content/docs/developers/plugins.mdx#sales-document-actions).
+[Migration 0129](../packages/core/migrations/0129_sheet_access.sql) gives the supplier PDF, its link and the history of both the access of the sheet they come from. A sheet of an owner-only flow no longer reaches an open flow, a contact's files or a contact's history. Older facts that do not name their sheet or file are for the owner only. An open flow cannot use an owner-only record type either. The export of a person leaves out the links of sheets that the reader may not open. Open pages ask again and drop what they may no longer show. Apply the migration with old processes stopped, then refresh the Linux barrier report. See [Sales document actions](../docs/site/content/docs/developers/plugins.mdx#sales-document-actions).
 
 ## Surplus Intelligence
 

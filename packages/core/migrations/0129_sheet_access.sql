@@ -20,38 +20,47 @@ language sql stable set search_path='' as $$
       and (h.generation=s.generation or h.purchase_current)))
 $$;
 
--- The history of a sheet and of its PDF. The owner reads every fact. A fact that does not
--- say which sheet or file it is about, because it is older or its details expired, is the
--- owner's only.
+-- A sheet with all its people, not only the first one.
+create function weft.sheet_open(viewer uuid, h weft.plugin_sheets) returns boolean
+language sql stable set search_path='' as $$
+  select weft.sheets_open(viewer,h.subject_id,h.subject_id||array(select r.subject_id from weft.record_subjects r
+    where r.company_id=h.company_id and r.kind='plugin' and r.record_id=h.id),array[h.id])
+$$;
+
+-- The history of a sheet and of its PDF: everybody, the owner too, passes the check of the
+-- source. A fact whose source is unknown, because it is older or its details expired, is
+-- the owner's only.
 create function weft.fact_source_open(viewer uuid, f weft.audit_facts) returns boolean
 language plpgsql stable set search_path='' as $$
-declare body jsonb; h weft.plugin_sheets; ids text[];
+declare body jsonb; h weft.plugin_sheets; ids text[]; readable boolean;
 begin
   if f.action_id not in ('core.plugin.record.created','core.plugin.number.assigned','core.asset.linked',
       'core.asset.downloaded','core.asset.revoked','core.quote.share_issued','core.quote.share_revoked')
-    or weft.record_web_owner(viewer) then return true; end if;
+    then return true; end if;
   select a.body into body from weft.audit_content a where a.company_id=f.company_id and a.fact_id=f.id;
-  if body is null then return false; end if;
+  if body is null then return weft.record_web_owner(viewer); end if;
   if f.action_id like 'core.plugin.%' then
     select * into h from weft.plugin_sheets where company_id=f.company_id and id=(body->>'record_id')::uuid;
-    if found then return weft.sheets_open(viewer,h.subject_id,array[h.subject_id],array[h.id]) is true; end if;
+    if found then return weft.sheet_open(viewer,h) is true; end if;
     -- An ordinary record of the plugin has its own rules.
     return not body ? 'record_id'
       or exists(select from weft.plugin_data where company_id=f.company_id and id=(body->>'record_id')::uuid)
-      or exists(select from weft.plugin_company_records where company_id=f.company_id and id=(body->>'record_id')::uuid);
+      or exists(select from weft.plugin_company_records where company_id=f.company_id and id=(body->>'record_id')::uuid)
+      or weft.record_web_owner(viewer);
   end if;
   if f.action_id like 'core.asset.%' then
-    if body->>'share' is null then return body ? 'asset'; end if;
+    if body->>'share' is null then return body ? 'asset' or weft.record_web_owner(viewer); end if;
     ids:=array[body->>'share'];
   else
     ids:=array(select jsonb_array_elements_text(body->'previous'));
     if cardinality(ids)=0 then return true; end if;
   end if;
-  return exists(select from weft.quote_shares s where s.company_id=f.company_id and s.id::text=any(ids)
-    and weft.share_open(viewer,s));
+  select bool_or(weft.share_open(viewer,s) is true) into readable from weft.quote_shares s
+    where s.company_id=f.company_id and s.id::text=any(ids);
+  return coalesce(readable,weft.record_web_owner(viewer));
 end $$;
 revoke all on function weft.sheets_open(uuid,uuid,uuid[],uuid[]), weft.share_open(uuid,weft.quote_shares),
-  weft.fact_source_open(uuid,weft.audit_facts) from public;
+  weft.sheet_open(uuid,weft.plugin_sheets), weft.fact_source_open(uuid,weft.audit_facts) from public;
 
 -- The facts of a file now name it, and its link when it is a supplier's.
 update weft_meta.actions set keep_days=365
@@ -73,6 +82,33 @@ begin
     ('weft.history_fact_visible(uuid,text,uuid,text[],weft.audit_facts,boolean)',
       'return weft.history_visible_before_access($1,$2,$3,$4,$5,$6);',
       'return weft.history_visible_before_access($1,$2,$3,$4,$5,$6) and weft.fact_source_open(p_person,f);'),
+    -- Old facts without a source can be many. The role is read once, and for anybody but the
+    -- owner they are left out before the checks of each fact.
+    ('weft.record_history_for_s20(text,uuid,uuid)',
+      'actions text[];',
+      'actions text[];
+    reader_owner boolean := weft.record_web_owner(viewer);'),
+    ('weft.record_history_for_s20(text,uuid,uuid)',
+      'and case when (f.action_id || ''@'' || f.action_version) = any (actions)',
+      'and case when (f.action_id || ''@'' || f.action_version) = any (actions)
+                  and (reader_owner or f.action_id not in (''core.plugin.record.created'',''core.plugin.number.assigned'',
+                      ''core.asset.linked'',''core.asset.downloaded'',''core.asset.revoked'',
+                      ''core.quote.share_issued'',''core.quote.share_revoked'')
+                    or exists (select from weft.audit_content a where a.company_id = f.company_id and a.fact_id = f.id
+                      and (f.action_id not like ''core.asset.%'' or a.body ? ''asset'')))'),
+    -- The export of a person has the links of the documents that the reader may open, and
+    -- says whether it left any out.
+    ('weft.person_request(uuid,text)',
+      'where s.company_id=tenant and s.participants && visible)',
+      'where s.company_id=tenant and s.participants && visible and weft.share_open(viewer,s))'),
+    ('weft.person_request(uuid,text)',
+      'from weft.quote_shares s where s.quote_id=q.id)',
+      'from weft.quote_shares s where s.quote_id=q.id and weft.share_open(viewer,s))'),
+    ('weft.person_request(uuid,text)',
+      '''contact'',jsonb_build_object(''name'',person.name',
+      '''omitted'',exists(select from weft.quote_shares s where s.company_id=tenant
+      and (visible && s.participants or s.quote_id=any(quote_ids)) and weft.share_open(viewer,s) is not true),
+    ''contact'',jsonb_build_object(''name'',person.name'),
     -- The list of documents, and the ordinary link next to it.
     ('weft.plugin_document(text,uuid,jsonb,bytea)',
       '''bound'',weft.document_bound(q.id)',
@@ -115,16 +151,24 @@ begin
     ('weft.plugin_flow(text,uuid,text,jsonb,text,uuid,text,jsonb,jsonb)',
       'if v is null then return conflict; end if;',
       'if v is null then return case when target_key->>''phase''=''check'' then ''{"status":"source_unavailable"}'' else conflict end; end if;'),
-    -- The id of a hidden sheet answers as an unknown one. Ids stay unique, so this person''s
-    -- sheet takes one derived from it, and a lost answer is found again.
+    -- An open flow does not read a record type of the owner, also for the owner: the sheet
+    -- that it saves is open.
+    ('weft.plugin_flow(text,uuid,text,jsonb,text,uuid,text,jsonb,jsonb)',
+      'if spec ? ''catalog'' and mode in (''live'',''manual'') then',
+      'if spec ? ''catalog'' and mode in (''live'',''manual'') then
+    if spec->>''access'' is distinct from ''owner'' and weft.owner_record(card.manifest,spec->>''catalog'')
+      then return ''{"status":"source_unavailable"}''; end if;'),
+    -- The id of a sheet that this person cannot open, also one of their own, answers as an
+    -- unknown one. Ids stay unique, so the new sheet takes one derived from it, and a lost
+    -- answer is found again.
     ('weft.plugin_flow(text,uuid,text,jsonb,text,uuid,text,jsonb,jsonb)',
       's.request_id=request_key;',
       's.request_id=request_key;
-      if found and prior.actor<>viewer
-        and weft.sheets_open(viewer,prior.subject_id,array[prior.subject_id],array[prior.id]) is not true then
+      while prior.id is not null and (weft.sheet_open(viewer,prior) is not true or (prior.target ? ''quote''
+          and not exists(select from weft.quotes_for(prior.subject_id) x where x.id::text=prior.target->>''quote''))) loop
         request_key:=md5(request_key::text||viewer::text)::uuid;
         select * into prior from weft.plugin_sheets s where s.company_id=tenant and s.plugin=card.id and s.request_id=request_key;
-      end if;'),
+      end loop;'),
     -- Team first, as every other operation that ends in the same rows.
     ('weft.accept_weaker_erasure(text)',
       'if not weft.require_erasure_owner() then return false; end if;',

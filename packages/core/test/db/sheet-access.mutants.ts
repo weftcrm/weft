@@ -8,6 +8,9 @@ const share = "weft.share_open(uuid,weft.quote_shares)";
 const fact = "weft.fact_source_open(uuid,weft.audit_facts)";
 const api = "weft.plugin_document(text,uuid,jsonb,bytea)";
 const flow = "weft.plugin_flow(text,uuid,text,jsonb,text,uuid,text,jsonb,jsonb)";
+const sheet = "weft.sheet_open(uuid,weft.plugin_sheets)";
+const reader = "weft.record_history_for_s20(text,uuid,uuid)";
+const person = "weft.person_request(uuid,text)";
 const visible = "weft.history_fact_visible(uuid,text,uuid,text[],weft.audit_facts,boolean)";
 
 const sheets = "weft.sheets_open(viewer,q.contact_id,f.purchase_people||f.subject_id,array[f.id])";
@@ -20,6 +23,12 @@ const LIST = "lists the documents of a quote with the access of the reader";
 const SURVEY = "hides the confirmation of an owner sheet in the contact's history";
 const SOURCE = "refuses the sheet of an owner flow to an open flow, also for the owner";
 const CHECK = "keeps an open flow, its sources and its history as they were";
+const PAIR = "closes the history of a document for two people to whoever lost one of them";
+const EXPORT = "exports the links of the documents that the reader may open";
+const ROLE = "reads the role once, before it looks for the source of old facts";
+const CATALOG = "refuses an owner-only record type to an open flow, also for the owner";
+const PEOPLE = "asks for every person of a sheet in the history of its confirmation";
+const AUTHOR = "answers the author of a sheet that they can no longer open as anybody else";
 const REPEAT = "answers a repeated id of a hidden sheet as an unknown one";
 const PAGE = "tells an open page when a document may no longer be read";
 
@@ -63,25 +72,55 @@ export const MUTANTS: Readonly<Record<string, RecordMutant>> = {
   history_issued: mutant(HISTORY, "clerk issued", fact, "'core.quote.share_issued',", ""),
   history_revoked: mutant(HISTORY, "clerk revoked", fact, ",'core.quote.share_revoked'", ""),
   history_owner: mutant(
-    HISTORY,
-    "owner quote",
+    PAIR,
+    "owner without the second",
     fact,
-    "or weft.record_web_owner(viewer) then",
-    "then",
+    "return coalesce(readable,weft.record_web_owner(viewer))",
+    "return readable or weft.record_web_owner(viewer)",
+  ),
+  history_people: mutant(PEOPLE, "lost second", sheet, "r.record_id=h.id", "false"),
+  history_role: mutant(ROLE, "role reads", reader, "(reader_owner or", "(true or"),
+  export_links: mutant(
+    EXPORT,
+    "without the second",
+    person,
+    "s.participants && visible and weft.share_open(viewer,s)",
+    "s.participants && visible",
+  ),
+  export_quote: mutant(
+    EXPORT,
+    "without the second",
+    person,
+    "s.quote_id=q.id and weft.share_open(viewer,s)",
+    "s.quote_id=q.id",
+  ),
+  export_says: mutant(
+    EXPORT,
+    "without the second",
+    person,
+    "weft.share_open(viewer,s) is not true",
+    "false",
   ),
   file_id: mutant(HISTORY, "seller contact", "weft.asset_trace(uuid,text)", "'share',", "'lost',"),
   old: mutant(
-    OLD,
-    "old file",
+    ROLE,
+    "one old fact",
     fact,
-    "if body is null then return false",
+    "if body is null then return weft.record_web_owner(viewer)",
     "if body is null then return true",
+  ),
+  old_owner: mutant(
+    OLD,
+    "old for the owner",
+    fact,
+    "if body is null then return weft.record_web_owner(viewer)",
+    "if body is null then return false",
   ),
   survey: mutant(
     SURVEY,
     "seller survey",
     fact,
-    "return weft.sheets_open(viewer,h.subject_id,array[h.subject_id],array[h.id]) is true",
+    "return weft.sheet_open(viewer,h) is true",
     "return true",
   ),
   number: mutant(SURVEY, "seller survey", fact, "'core.plugin.number.assigned',", ""),
@@ -106,7 +145,36 @@ export const MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "case when target_key->>'phase'='check'",
     "case when false",
   ),
-  repeated: mutant(REPEAT, "hidden id", flow, "if found and prior.actor<>viewer", "if false"),
+  catalog: mutant(
+    CATALOG,
+    "owner catalogue",
+    flow,
+    "weft.owner_record(card.manifest,spec->>'catalog')",
+    "false",
+  ),
+  repeated: mutant(REPEAT, "hidden id", flow, "while prior.id is not null and", "while false and"),
+  repeated_author: mutant(
+    AUTHOR,
+    "lost contact",
+    flow,
+    "while prior.id is not null and",
+    "while prior.actor<>viewer and",
+  ),
+  repeated_people: mutant(AUTHOR, "lost second", sheet, "r.record_id=h.id", "false"),
+  repeated_quote: mutant(
+    AUTHOR,
+    "lost quote",
+    flow,
+    "not exists(select from weft.quotes_for(prior.subject_id)",
+    "false and not exists(select from weft.quotes_for(prior.subject_id)",
+  ),
+  repeated_twice: mutant(
+    AUTHOR,
+    "lost twice",
+    flow,
+    "s.request_id=request_key;\n      end loop;",
+    "s.request_id=request_key;\n      exit; end loop;",
+  ),
   repeated_receipt: mutant(
     REPEAT,
     "same receipt",

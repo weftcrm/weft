@@ -30,6 +30,7 @@ import {
   listPrices,
   loadPrivatePlugin,
   parsePrivateTrustConfig,
+  personRights,
   RUNTIME_ROLE,
   readQuoteShare,
   readRecordHistory,
@@ -174,6 +175,12 @@ const assign = (contact: string, person: WebActor, triggers = true) =>
 const person = (name: string, who = owner) =>
   createContact(business, company, who, { kind: "person", name, siteId: site });
 
+const relate = (one: string, two: string) =>
+  fixture(
+    "insert into weft.contact_relations(company_id,first_id,second_id,type) values($1,least($2::uuid,$3::uuid),greatest($2::uuid,$3::uuid),'family')",
+    [company, one, two],
+  );
+
 async function quoted(contact: string, who = owner) {
   const quote = await createQuote(business, company, who, contact, "Panels");
   const line = await addQuoteLine(business, company, who, quote, {
@@ -251,10 +258,7 @@ async function production(options: { access?: "owner"; second?: boolean; who?: W
   if (options.second) {
     const second = await person("Second", who);
     people.push(second);
-    await fixture(
-      "insert into weft.contact_relations(company_id,first_id,second_id,type) values($1,least($2::uuid,$3::uuid),greatest($2::uuid,$3::uuid),'family')",
-      [company, contact, second],
-    );
+    await relate(contact, second);
   }
   const known = await admin.query("select from weft.plugins where id=$1", [installation]);
   if (!known.rowCount) {
@@ -389,12 +393,93 @@ it("asks for the access of the sheet in the history of its PDF", async () => {
   expect(quote).toContain("core.quote.created");
   expect(quote, "clerk issued").not.toContain("core.quote.share_issued");
   expect(quote, "clerk revoked").not.toContain("core.quote.share_revoked");
+  await assign(made.contact, owner);
   expect(await history(owner, "quote", made.quote), "owner quote").toEqual(
     expect.arrayContaining(["core.quote.share_issued", "core.quote.share_revoked"]),
   );
   expect(await history(owner, "contact", made.contact), "owner contact").toContain(
     "core.asset.linked",
   );
+});
+
+it("closes the history of a document for two people to whoever lost one of them", async () => {
+  const made = await production({ second: true });
+  await issue(owner, made.quote, made.line);
+  expect(await history(owner, "contact", made.contact), "both people").toContain(
+    "core.asset.linked",
+  );
+  await assign(made.people[1] ?? "", seller);
+  const contact = await history(owner, "contact", made.contact);
+  expect(contact).toContain("core.contact.created");
+  expect(contact, "owner without the second").not.toContain("core.asset.linked");
+  const quote = await history(owner, "quote", made.quote);
+  expect(quote).toContain("core.quote.created");
+  expect(quote, "owner without the second").not.toContain("core.quote.share_issued");
+});
+
+it("exports the links of the documents that the reader may open", async () => {
+  const made = await production({ second: true });
+  await issue(owner, made.quote, made.line);
+  const exported = async () => {
+    const result = await personRights(business, company, owner, made.contact, "export");
+    if (!result || !("data" in result)) throw Error("missing export");
+    const data = result.data as { documentShares: object[]; quotes: { shares: object[] }[] };
+    return {
+      links: data.documentShares.length,
+      quote: data.quotes[0]?.shares.length,
+      omitted: "omitted" in result && result.omitted,
+      review: result.review,
+    };
+  };
+  const whole = await exported();
+  expect(whole, "whole export").toMatchObject({ links: 1, quote: 1, omitted: false });
+  await assign(made.people[1] ?? "", seller);
+  expect(await exported(), "without the second").toEqual({
+    links: 0,
+    quote: 0,
+    omitted: true,
+    review: true,
+  });
+});
+
+it("reads the role once, before it looks for the source of old facts", async () => {
+  const contact = await person("Old files", seller);
+  await fixture(
+    `insert into weft.audit_facts(company_id,id,occurred_at,outcome,actor_kind,actor_name,via,action_id,
+        action_version,target_kind,target_id)
+      select company_id,gen_random_uuid(),occurred_at,outcome,actor_kind,actor_name,via,'core.asset.linked',1,
+        target_kind,target_id from weft.audit_facts, generate_series(1,60)
+        where target_id=$1 and action_id='core.contact.created'`,
+    [contact],
+    false,
+  );
+  const client = await admin.connect();
+  try {
+    await client.query("begin");
+    await client.query("set local track_functions='all'");
+    await client.query("select set_config('weft.company_id',$1,true)", [company]);
+    await client.query("select weft.prove_session($1)", [seller.credential.session]);
+    const read = await client.query("select weft.record_history_for('contact',$1,null) view", [
+      contact,
+    ]);
+    const shown = read.rows[0].view.rows.map((row: { action: string }) => row.action);
+    expect(shown).toContain("core.contact.created");
+    expect(shown).not.toContain("core.asset.linked");
+    const calls = await client.query(
+      "select coalesce(pg_stat_get_xact_function_calls('weft.record_web_owner(uuid)'::regprocedure),0)::int n",
+    );
+    expect(calls.rows[0].n, "role reads").toBe(1);
+    // The same rule where a single fact is read, as for the start of a page.
+    const one = await client.query(
+      `select weft.fact_source_open($2,f) readable from weft.audit_facts f
+        where f.target_id=$1 and f.action_id='core.asset.linked' limit 1`,
+      [contact, seller.id],
+    );
+    expect(one.rows[0].readable, "one old fact").toBe(false);
+  } finally {
+    await client.query("rollback");
+    client.release();
+  }
 });
 
 it("shows a fact written without the id of its file to the owner only", async () => {
@@ -482,10 +567,11 @@ it("tells an open page when a document may no longer be read", async () => {
 // ---- Flows -----------------------------------------------------------------
 
 /** A signed package: a survey of the contact, and an open line that can read it. */
-async function install(pluginId: string, access?: "owner") {
+async function install(pluginId: string, access?: "owner", stock?: "owner") {
   const card = structuredClone(example);
   card.id = pluginId;
   if (access) card.ui[0].content.flow.access = access;
+  if (stock) card.data.companySchemas["workshop.stock"].access = stock;
   const raw = JSON.stringify(
     createPrivatePluginPackage({
       companyId: company,
@@ -579,6 +665,37 @@ it("hides the confirmation of an owner sheet in the contact's history", async ()
   ).toEqual([]);
 });
 
+it("refuses an owner-only record type to an open flow, also for the owner", async () => {
+  const flow = await install("com.example.catalog", undefined, "owner");
+  const target = row(await quoted(await person("Reserved catalogue")));
+  expect(await flow.call(owner, target), "owner catalogue").toEqual({
+    status: "source_unavailable",
+  });
+});
+
+it("asks for every person of a sheet in the history of its confirmation", async () => {
+  const flow = await install("com.example.pair");
+  const contact = await person("Pair survey", seller);
+  const second = await person("Pair second", seller);
+  await relate(contact, second);
+  const survey = await flow.survey(seller, contact);
+  await fixture(
+    "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'plugin',$2,$3,'plugin','restricted',true)",
+    [company, survey, second],
+  );
+  const both = ["core.plugin.number.assigned", "core.plugin.record.created"];
+  expect(await history(seller, "contact", contact), "whole pair").toEqual(
+    expect.arrayContaining(both),
+  );
+  await assign(second, owner);
+  const seen = await history(seller, "contact", contact);
+  expect(seen).toContain("core.contact.created");
+  expect(
+    seen.filter((action) => both.includes(action)),
+    "lost second",
+  ).toEqual([]);
+});
+
 it("keeps an open flow, its sources and its history as they were", async () => {
   const flow = await install("com.example.open");
   const contact = await person("Open survey", seller);
@@ -655,6 +772,71 @@ it("answers a repeated id of a hidden sheet as an unknown one", async () => {
     }),
     "own id",
   ).toEqual({ status: "version_changed" });
+});
+
+it("answers the author of a sheet that they can no longer open as anybody else", async () => {
+  const flow = await install("com.example.author");
+  const values = { ...typed };
+  const decisions = { piece: { action: "include" } };
+  /** Confirms a new quote of the seller, with an id that may belong to another sheet. */
+  const confirm = async (
+    contact: string,
+    request: string,
+    on?: { quote: string; line: string },
+  ) => {
+    const target = row(on ?? (await quoted(contact, seller)));
+    const opened = await flow.open(seller, target);
+    const { basis } = await flow.call(seller, target, { ...opened, phase: "check", values });
+    return flow.call(seller, target, {
+      ...opened,
+      phase: "confirm",
+      values,
+      decisions,
+      request,
+      basis,
+    });
+  };
+  const own = await person("Own next", seller);
+  const taken = async (contact: string) => {
+    const request = randomUUID();
+    const made = await quoted(contact, seller);
+    const saved = await confirm(contact, request, made);
+    if (!saved.saved) throw Error("confirm " + JSON.stringify(saved));
+    expect(await confirm(own, request), "readable sheet").toEqual({ status: "version_changed" });
+    return { ...made, request, id: saved.saved.id };
+  };
+
+  const moved = await person("Moved away", seller);
+  const first = await taken(moved);
+  await assign(moved, owner);
+  expect(await confirm(own, first.request), "lost contact").toMatchObject({ status: "ok" });
+
+  const kept = await person("Kept", seller);
+  const second = await person("Lost second", seller);
+  await relate(kept, second);
+  const pair = await taken(kept);
+  await fixture(
+    "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'plugin',$2,$3,'plugin','restricted',true)",
+    [company, pair.id, second],
+  );
+  await assign(second, owner);
+  expect(await confirm(own, pair.request), "lost second").toMatchObject({ status: "ok" });
+
+  // The contact stays readable, the quote of the sheet does not.
+  const third = await taken(await person("Lost quote", seller));
+  await fixture(
+    "update weft.plugin_sheets set target=target||$2 where id=$1",
+    [third.id, { quote: first.quote }],
+    false,
+  );
+  expect(await confirm(own, third.request), "lost quote").toMatchObject({ status: "ok" });
+
+  // A second loss does not tell more than the first.
+  const again = await confirm(own, first.request);
+  expect(again, "own derived sheet").toEqual({ status: "version_changed" });
+  await assign(own, owner);
+  const next = await person("Later", seller);
+  expect(await confirm(next, first.request), "lost twice").toMatchObject({ status: "ok" });
 });
 
 // ---- Locks -----------------------------------------------------------------

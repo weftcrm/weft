@@ -109,7 +109,6 @@ export async function documentStillReadable(client: Client, quote: string, id: s
     await request(client, "check", quote, { id });
     return true;
   } catch (error) {
-    // Only a refusal closes the page's copy: a lost connection says nothing.
     if (["P0002", "42501"].includes((error as { code?: string }).code ?? "")) return false;
     throw error;
   }

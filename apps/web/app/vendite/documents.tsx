@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 import type { DocumentList, documentSettings } from "@weft/core";
-import { useActionState, useEffect, useEffectEvent, useState } from "react";
+import { startTransition, useActionState, useEffect, useState } from "react";
 import { Input } from "../../ui/input";
 import { Submit } from "../../ui/submit";
-import { documentAction, documentStillOpen } from "./document-actions";
+import { type DocumentState, documentAction } from "./document-actions";
+import { watchDocument } from "./document-check";
 
 export function DocumentSettings({
   it,
@@ -107,55 +108,25 @@ interface DocumentsProps {
   accepted?: boolean;
 }
 
-/** A document that may no longer be read takes the whole state of the page with it. */
-export function Documents(props: DocumentsProps) {
-  const [closed, close] = useState(0);
-  return (
-    <OpenDocuments
-      key={closed}
-      {...props}
-      closed={closed > 0}
-      close={() => close((times) => times + 1)}
-    />
-  );
-}
-
-function OpenDocuments({
-  quote,
-  list,
-  it,
-  order,
-  lines,
-  accepted,
-  closed,
-  close,
-}: DocumentsProps & { closed: boolean; close: () => void }) {
-  const [state, action] = useActionState(documentAction, {});
-  const shown = state.pdf ? state.id : undefined;
-  const refused = useEffectEvent(close);
-  // The file stays in the page's memory, so the page asks again while it holds one.
+export function Documents({ quote, list, it, order, lines, accepted }: DocumentsProps) {
+  // The file is held apart from the rest of the answer, so that it can leave the page alone.
+  const [file, setFile] = useState<{ id: string; pdf: string }>();
+  const [removed, setRemoved] = useState(false);
+  const [state, action] = useActionState(async (_: Omit<DocumentState, "pdf">, data: FormData) => {
+    const { pdf, ...rest } = await documentAction({}, data);
+    startTransition(() => {
+      setFile(pdf && rest.id ? { id: rest.id, pdf } : undefined);
+      setRemoved(false);
+    });
+    return rest;
+  }, {});
+  const shown = file?.id;
   useEffect(() => {
     if (!shown) return;
-    let current = true;
-    const check = () => {
-      if (document.visibilityState !== "visible") return;
-      documentStillOpen(quote, shown).then(
-        (open) => {
-          if (current && !open) refused();
-        },
-        () => undefined,
-      );
-    };
-    const timer = setInterval(check, 15000);
-    const events = ["focus", "online", "pageshow"] as const;
-    for (const event of events) window.addEventListener(event, check);
-    document.addEventListener("visibilitychange", check);
-    return () => {
-      current = false;
-      clearInterval(timer);
-      for (const event of events) window.removeEventListener(event, check);
-      document.removeEventListener("visibilitychange", check);
-    };
+    return watchDocument(quote, shown, () => {
+      setFile(undefined);
+      setRemoved(true);
+    });
   }, [quote, shown]);
   const hidden = <input type="hidden" name="quote" value={quote} />;
   if (!list.active && !list.originals.length) return null;
@@ -262,8 +233,8 @@ function OpenDocuments({
               <input type="hidden" name="mode" value="revoke" />
               <p className="field__hint">
                 {it
-                  ? "La revoca chiude tutti i link di produzione di questo preventivo, anche quelli che potresti non vedere."
-                  : "Revoking closes every production link of this quote, including links that you may not see."}
+                  ? "La revoca chiude tutti i link di questo preventivo, anche quello del preventivo intero e quelli che potresti non vedere."
+                  : "Revoking closes every link of this quote, including the link of the whole quote and links that you may not see."}
               </p>
               <Submit label={it ? "Revoca tutti i link" : "Revoke all links"} />
             </form>
@@ -271,13 +242,17 @@ function OpenDocuments({
         </>
       )}
       {state.message ? <p role="status">{state.message}</p> : null}
-      {closed && !state.message && !state.pdf ? (
-        <p role="status">{it ? "Documento non disponibile." : "Document unavailable."}</p>
+      {removed ? (
+        <p role="status">
+          {it
+            ? "Il documento non è più in questa pagina. Aprilo di nuovo."
+            : "The document is no longer on this page. Open it again."}
+        </p>
       ) : null}
-      {state.pdf ? (
+      {file ? (
         <a
           download="document.pdf"
-          href={"data:application/pdf;base64," + state.pdf.replace(/\s/g, "")}
+          href={"data:application/pdf;base64," + file.pdf.replace(/\s/g, "")}
         >
           document.pdf
         </a>

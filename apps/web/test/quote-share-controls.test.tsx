@@ -18,10 +18,7 @@ vi.mock("../app/vendite/quotes/letter-actions", () => ({
   saveQuoteLetterAction: none,
   sendQuoteLetterAction: none,
 }));
-vi.mock("../app/vendite/document-actions", () => ({
-  documentAction: none,
-  documentStillOpen: none,
-}));
+vi.mock("../app/vendite/document-actions", () => ({ documentAction: none }));
 vi.mock("../app/vendite/quotes/letter-assistant", () => ({ consultLetter: none }));
 
 import { Documents } from "../app/vendite/documents";
@@ -126,8 +123,12 @@ describe("quote letter and supplier link controls", () => {
     // The same words for a person who sees a link and for one who sees none.
     expect(revoke(page(false, 1))).toBe(revoke(page(false, 0)));
     expect(revoke(page(true, 1))).toBe(revoke(page(true, 0)));
-    expect(revoke(page(false, 0))).toContain("including links that you may not see");
-    expect(revoke(page(true, 0))).toContain("anche quelli che potresti non vedere");
+    expect(revoke(page(false, 0))).toContain(
+      "every link of this quote, including the link of the whole quote and links that you may not see",
+    );
+    expect(revoke(page(true, 0))).toContain(
+      "tutti i link di questo preventivo, anche quello del preventivo intero e quelli che potresti non vedere",
+    );
     expect(revoke(page(true, 1))?.replace(/<[^>]*>/g, "")).not.toMatch(/\d/);
     expect(revoke(page(true, 0, false))).toBeUndefined();
   });

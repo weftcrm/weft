@@ -8620,6 +8620,76 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(survey.getByRole("radio")).toHaveCount(0);
       await expect(dialog.getByText("Proposto: Rovere")).toHaveCount(0);
       await expect(dialog.getByLabel(/Larghezza/)).toHaveValue("90");
+      // An answer that was already on its way when the choice changed, or when the server
+      // refused, never writes into the page. Each held request gets its real answer first.
+      const hold = async (phases: string[]) => {
+        const waiting = [...phases];
+        const ready: Promise<unknown>[] = [];
+        let release = () => {};
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let all = () => {};
+        const answered = new Promise<void>((resolve) => {
+          all = resolve;
+        });
+        const late = async (route: Route) => {
+          const at = waiting.indexOf(route.request().postDataJSON()?.phase);
+          if (at < 0) return route.fallback();
+          waiting.splice(at, 1);
+          const response = await route.fetch();
+          if (!waiting.length) all();
+          const done = released.then(() => route.fulfill({ response }));
+          ready.push(done);
+          await done;
+        };
+        await page.route(endpoint, late);
+        return {
+          answered,
+          async release() {
+            release();
+            await Promise.all(ready);
+            await page.unroute(endpoint, late);
+            await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+          },
+        };
+      };
+      const pickSurvey = async () => {
+        await survey.getByLabel("Cerca").press("Enter");
+        await survey.getByRole("radio", { name: /Foglio firmato 1/ }).check();
+      };
+      const early = await hold(["list"]);
+      await survey.getByLabel("Cerca").press("Enter");
+      await early.answered;
+      await dialog.getByLabel(/Finitura/).selectOption("ash");
+      await early.release();
+      await expect(survey.getByRole("radio")).toHaveCount(0);
+      const proposal = await hold(["propose"]);
+      await pickSurvey();
+      await proposal.answered;
+      const renewed = page.waitForResponse(
+        (r) => r.url().endsWith("/flow") && r.request().postDataJSON()?.phase === "propose",
+      );
+      await dialog.getByLabel(/Misure da/).selectOption("typed");
+      await renewed;
+      await proposal.release();
+      await expect(dialog.getByText("Proposto: Rovere")).toHaveCount(0);
+      await dialog.getByLabel(/Misure da/).selectOption("survey");
+      await asked({ status: 409, json: { status: "source_unavailable" } });
+      await expect(survey.getByText(/Scelto:/)).toHaveCount(0);
+      const refused = await hold(["propose"]);
+      await pickSurvey();
+      await refused.answered;
+      const listed = await hold(["list"]);
+      await survey.getByLabel("Cerca").press("Enter");
+      await listed.answered;
+      await asked({ status: 409, json: { status: "source_unavailable" } });
+      await expect(survey.getByText(/Scelto:/)).toHaveCount(0);
+      await refused.release();
+      await listed.release();
+      await expect(dialog.getByText("Proposto: Rovere")).toHaveCount(0);
+      await expect(survey.getByRole("radio")).toHaveCount(0);
+      await expect(dialog.getByLabel(/Larghezza/)).toHaveValue("90");
       await chooseSurvey();
       await dialog
         .locator(".flow-proposal")
@@ -8702,28 +8772,24 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await expect(documents.getByRole("button", { name: "Conferma emissione" })).toHaveCount(0);
         expect(await documents.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
         // While it holds the file, the page asks whether it may still be read.
+        const checked = "**/vendite/quotes/document";
         const ask = async () => {
-          const answer = page.waitForResponse(
-            (r) => r.request().method() === "POST" && "next-action" in r.request().headers(),
-          );
+          const answer = page.waitForResponse(checked);
           await page.evaluate(() => window.dispatchEvent(new Event("online")));
-          return (await answer).text();
+          return (await answer).status();
         };
-        expect(await ask()).toMatch(/^\d+:true$/m);
+        expect(await ask()).toBe(200);
         await expect(documents.locator("a[download]")).toHaveCount(1);
-        await page.route(
-          (url) => url.pathname === quote,
-          async (route) => {
-            const response = await route.fetch();
-            const body = (await response.text()).replace(/^(\d+):true$/m, "$1:false");
-            await route.fulfill({ response, body });
-          },
-          { times: 1 },
-        );
-        expect(await ask()).toMatch(/^\d+:false$/m);
+        // Any refusal removes the file and nothing else.
+        await page.route(checked, (route) => route.fulfill({ status: 403, body: "" }), {
+          times: 1,
+        });
+        expect(await ask()).toBe(403);
         await expect(documents.locator("a[download]")).toHaveCount(0);
-        await expect(documents).not.toContainText("Campi esclusi");
-        await expect(documents.getByRole("status")).toHaveText("Documento non disponibile.");
+        await expect(documents).toContainText("Campi esclusi");
+        await expect(documents.getByRole("status")).toHaveText(
+          "Il documento non è più in questa pagina. Aprilo di nuovo.",
+        );
       }
 
       await page.getByRole("button", { name: "Configura pannelli" }).first().tap();
@@ -8830,7 +8896,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           // Closing is always offered, and the sentence never depends on the links shown.
           const documents = page.locator("[data-plugin-documents]");
           await expect(documents).toContainText(
-            "La revoca chiude tutti i link di produzione di questo preventivo, anche quelli che potresti non vedere.",
+            "La revoca chiude tutti i link di questo preventivo, anche quello del preventivo intero e quelli che potresti non vedere.",
           );
           await documents.getByRole("button", { name: "Revoca tutti i link" }).click();
           await expect(documents.getByRole("status")).toBeVisible();

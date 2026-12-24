@@ -781,6 +781,7 @@
   "rights.messages": "Conversations",
   "rights.record": "Records",
   "rights.export": "Export personal data",
+  "rights.omitted": "Some documents are not included in this export.",
   "rights.calendarCopies": "Appointment copies still on Google Calendar at the last sync: {count}. Weft does not delete them. Remove them manually from staff calendars.",
   "rights.confirm": "I confirm permanent erasure of personal data.",
   "rights.erase": "Erase personal data",

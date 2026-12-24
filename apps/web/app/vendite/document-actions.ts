@@ -4,7 +4,6 @@ import {
   confirmPluginDocument,
   documentList,
   documentSettings,
-  documentStillReadable,
   originalDocument,
   previewPluginDocument,
   revokeQuoteShare,
@@ -145,17 +144,4 @@ export async function documentAction(_: DocumentState, data: FormData): Promise<
       return { message: it ? "Dati del documento incompleti." : "Document data incomplete." };
     return { message: it ? "Documento non disponibile." : "Document unavailable." };
   }
-}
-
-/** Whether an open page may keep the document it shows. A failure is not a refusal. */
-export async function documentStillOpen(quote: string, id: string): Promise<boolean> {
-  const h = await headers();
-  await refuseRestricted(h);
-  const actor = await requirePerson(h);
-  const pool = businessPool(),
-    companyId = instanceCompanyId();
-  if (!pool || !companyId) throw Error("unavailable");
-  const open = await documentStillReadable({ pool, companyId, actor }, quote, id);
-  if (!open) revalidatePath("/vendite/quotes/" + quote);
-  return open;
 }
