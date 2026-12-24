@@ -73,10 +73,10 @@ if (![...names].every((name) => isGone(window, name) && window[name] === undefin
 if (!steps.every((name) => isGone(History.prototype, name) && history[name] === undefined)) return;
 if (Object.getOwnPropertyNames(window).some((name) => network.test(name) && window[name] !== undefined)) return;
 
-let port, last = 0, open;
-const early = [], waiting = new Map();
+let port, last = 0, open, over = false;
+const early = new Map(), waiting = new Map();
 const opened = new Promise((resolve) => { open = resolve; });
-const post = (text) => { port ? port.postMessage(text) : early.push(text); };
+const post = (text, id = ++last) => { port ? port.postMessage(text) : early.set(id, text); };
 const send = (message) => post(JSON.stringify(message));
 const receive = ({ data }) => {
   const message = JSON.parse(data);
@@ -84,32 +84,45 @@ const receive = ({ data }) => {
   if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: message.colorScheme }));
   if (message.type === "answer") settle(message.id, message.answer);
 };
+// A call that has its answer is over: what still waits for the port must not leave after it.
 const settle = (id, answer) => {
+  early.delete(id);
   waiting.get(id)?.(answer);
   waiting.delete(id);
 };
+const finish = () => {
+  over = true;
+  for (const id of [...waiting.keys()]) settle(id, { status: "lost" });
+};
+addEventListener("pagehide", finish);
 addEventListener("message", (event) => {
   event.stopImmediatePropagation();
   if (port || event.source !== parent || !event.ports[0]) return;
   port = event.ports[0];
   port.onmessage = receive;
   send({ type: "ready" });
-  for (const text of early.splice(0)) post(text);
+  for (const text of early.values()) post(text);
+  early.clear();
 }, true);
-// Always ends: with an answer, at once for a value that cannot be sent, or when the time is over.
+// Always ends: with an answer, at once for a value that cannot be sent, when the time is over, or
+// with the view.
 const ask = (message) => new Promise((resolve) => {
   const id = ++last;
   let text;
   try { text = JSON.stringify({ ...message, id }); } catch {}
   if (text === undefined || text.length > ${MAX_MESSAGE}) return resolve({ status: "invalid" });
+  if (over) return resolve({ status: "lost" });
   waiting.set(id, resolve);
   setTimeout(settle, ${ANSWER_WITHIN_MS}, id, { status: "lost" });
-  post(text);
+  post(text, id);
 });
 const weft = Object.freeze({
   opened,
   call: (operation, input) => ask({ type: "call", operation, input }),
-  close: () => send({ type: "close" }),
+  close: () => {
+    finish();
+    send({ type: "close" });
+  },
 });
 Object.defineProperty(window, "weft", { value: weft, writable: false, enumerable: true, configurable: false });
 })();`;

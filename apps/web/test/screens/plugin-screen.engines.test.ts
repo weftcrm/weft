@@ -30,6 +30,7 @@ import {
   createOwner,
   createPerson,
   createPrivatePluginPackage,
+  createSite,
   encodePrivateTrustConfig,
   inspectPrivatePluginPackage,
   installPrivatePlugin,
@@ -40,6 +41,7 @@ import {
   RUNTIME_ROLE,
   readRoles,
   setPersonRoles,
+  setPersonSites,
   withCompany,
 } from "@weft/core";
 import * as gate from "@weft/core/plugin-barrier";
@@ -299,6 +301,8 @@ beforeAll(async () => {
   );
   const sales = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
   await setPersonRoles(business, company, owner, seller, [sales?.id as string]);
+  const site = await createSite(business, company, owner, "Bottega");
+  await setPersonSites(business, company, owner, seller, [site]);
   outside = {
     http: createServer((request, response) => {
       arrived.add(`${request.url?.split("/")[1]}`);
@@ -681,5 +685,56 @@ for (const name of Object.keys(inputs)) weft.call("${OPERATION}", inputs[name]).
       await page.clock.runFor(10_000);
       await expect.poll(lines).toEqual([...soon, "silent lost"]);
     }, 15_000);
+
+    it("sends nothing of a call that is over when the port comes late", async () => {
+      const calls: unknown[] = [];
+      stage.answer = ({ input }) => {
+        calls.push(input);
+        return { status: "ok" };
+      };
+      const page = await context.newPage();
+      await page.clock.install();
+      // The port is given only when the test says so.
+      await page.addInitScript(() => {
+        if (window !== top) return;
+        Object.defineProperty(HTMLIFrameElement.prototype, "onload", {
+          set(give) {
+            if (give) Object.assign(window, { give: () => give.call(this) });
+          },
+        });
+      });
+      const lines = async () => (await inside(page).locator("p").allInnerTexts()).sort();
+      const late = async (script: string, over: string[], seconds = 0) => {
+        calls.length = 0;
+        await install(`
+const call = (name, more) => weft.call("${OPERATION}", { name, ...more }).then(({ status }) => {
+  document.body.append(Object.assign(document.createElement("p"), { textContent: name + " " + status }));
+});
+${script}`);
+        await page.goto(base + PATH);
+        await page.waitForFunction(() => "give" in window);
+        await page.clock.runFor(seconds * 1_000);
+        await expect.poll(lines).toEqual(over);
+        await page.evaluate(() => (window as unknown as { give(): void }).give());
+        await page.waitForSelector("body[data-ready]");
+        await page.waitForTimeout(200);
+      };
+
+      // The last call still waits, so the test sees that the queue leaves with the port.
+      await late(
+        `call("time"); call("number", { n: 1n }); setTimeout(call, 125_000, "fresh");`,
+        ["number invalid", "time lost"],
+        131,
+      );
+      expect(calls).toEqual([{ name: "fresh" }]);
+      expect(await lines()).toEqual(["fresh ok", "number invalid", "time lost"]);
+
+      await late(`call("before"); weft.close(); call("after");`, ["after lost", "before lost"]);
+      expect(await page.locator("body[data-closed]").count()).toBe(1);
+      expect(calls).toEqual([]);
+
+      await late(`call("gone"); dispatchEvent(new Event("pagehide"));`, ["gone lost"]);
+      expect(calls).toEqual([]);
+    }, 30_000);
   },
 );
