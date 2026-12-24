@@ -1,0 +1,293 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-only
+// Takes away one guard of the plugin screens at a time and checks that a test notices
+// (wiki/plugin-screen-guards.md). Each row changes files of this checkout and puts them back, so
+// run it where nobody else works. It needs DATABASE_URL and the three browsers.
+//
+//   node scripts/screen-mutants.mjs [row...]
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const FRAME = "apps/web/lib/plugin-screen/frame.ts";
+const DOCUMENT = "apps/web/app/plugins/[pluginId]/screens/[screen]/route.ts";
+const CORE = "packages/core/src/";
+const CARD = "packages/plugin-manifest/src/";
+
+/** Where the tests of a row are: the package, its class and its file. */
+const web = ["apps/web", "engines", "test/screens/plugin-screen.engines.test.ts"];
+const db = ["packages/core", "db", "test/db/plugin-interactive.db.test.ts"];
+const card = ["packages/plugin-manifest", "unit", "src/screens.test.ts"];
+const inEngine = (engine, title) => `frame of a screen in ${engine}\\W+${title}`;
+
+const NO_WEBRTC_GUARD = [
+  [FRAME, "for (const name of names) Object.defineProperty(window, name, gone);", ""],
+  [
+    FRAME,
+    "if (![...names].every((name) => isGone(window, name) && window[name] === undefined)) return;",
+    "",
+  ],
+  [
+    FRAME,
+    "if (Object.getOwnPropertyNames(window).some((name) => network.test(name) && window[name] !== undefined)) return;",
+    "",
+  ],
+];
+const NO_HISTORY_GUARD = [
+  [FRAME, "for (const name of steps) Object.defineProperty(History.prototype, name, gone);", ""],
+  [
+    FRAME,
+    "if (!steps.every((name) => isGone(History.prototype, name) && history[name] === undefined)) return;",
+    "",
+  ],
+];
+const NO_PROOF = [FRAME, 'if(typeof weft!=="object"', 'if(false&&typeof weft!=="object"'];
+const NO_PROOF_REST = [
+  FRAME,
+  '||typeof RTCPeerConnection!=="undefined"||typeof WebTransport!=="undefined"||typeof navigation!=="undefined"||typeof history.back!=="undefined"||typeof history.pushState!=="undefined"',
+  "",
+];
+
+/** Each row: the edits [file, from, to], where its tests are, and the title that must fail. */
+const rows = {
+  "frame-policy": [
+    [
+      [FRAME, "sandbox allow-scripts; default-src 'none';", "sandbox allow-scripts;"],
+      [FRAME, "img-src data:; font-src data:; connect-src 'none';", ""],
+    ],
+    web,
+    inEngine("chromium", "sends no request"),
+  ],
+  "second-policy": [
+    [[FRAME, `headers.append("Content-Security-Policy", "script-src 'unsafe-inline'");`, ""]],
+    web,
+    inEngine("firefox", "sends no request"),
+  ],
+  sandbox: [
+    [[FRAME, "sandbox allow-scripts;", "sandbox allow-scripts allow-popups allow-top-navigation;"]],
+    web,
+    inEngine("chromium", "takes neither"),
+  ],
+  "own-origin": [
+    [[FRAME, "sandbox allow-scripts;", "sandbox allow-scripts allow-same-origin;"]],
+    web,
+    inEngine("chromium", "tells the frame nothing"),
+  ],
+  "guard-webrtc": [
+    [...NO_WEBRTC_GUARD, NO_PROOF_REST],
+    web,
+    inEngine("webkit", "runs the guard first"),
+  ],
+  "guard-history": [
+    [...NO_HISTORY_GUARD, NO_PROOF_REST],
+    web,
+    inEngine("firefox", "leaves the history"),
+  ],
+  "guard-locked": [
+    [
+      [
+        FRAME,
+        "const gone = { value: undefined, writable: false, enumerable: false, configurable: false };",
+        "const gone = { value: undefined, writable: true, enumerable: false, configurable: true };",
+      ],
+      [FRAME, "!found.get && !found.writable && !found.configurable", "!found.get"],
+    ],
+    web,
+    inEngine("chromium", "runs the guard first"),
+  ],
+  "guard-checks-itself": [
+    [[FRAME, "!found.get && !found.writable && !found.configurable", "!found.get"]],
+    web,
+    inEngine("chromium", "runs no line of the publisher"),
+  ],
+  "proof-finished": [[NO_PROOF], web, inEngine("chromium", "runs no line of the publisher")],
+  "proof-here": [[NO_PROOF_REST], web, inEngine("firefox", "runs the guard first")],
+  "only-weft-frame": [
+    [[DOCUMENT, 'request.headers.get("sec-fetch-dest") !== "iframe" ||', ""]],
+    web,
+    inEngine("chromium", "gives the document"),
+  ],
+  "only-weft-page": [
+    [
+      [DOCUMENT, 'request.headers.get("sec-fetch-site") !== "same-origin"', "false"],
+      [FRAME, "; frame-ancestors ${origin}", ""],
+    ],
+    web,
+    inEngine("chromium", "gives the document"),
+  ],
+  "served-package": [
+    [
+      [
+        CORE + "plugin-screen.ts",
+        "if (packageDigest !== undefined && packageDigest !== pkg.packageDigest)",
+        "if (false)",
+      ],
+    ],
+    db,
+    "screens of a signed package",
+  ],
+  "stored-digest": [
+    [
+      [
+        CORE + "plugin-runner/artefact-store.ts",
+        "if (bytes.length === 0 || sha256(bytes) !== digest) {",
+        "if (bytes.length === 0) {",
+      ],
+    ],
+    db,
+    "screens of a signed package",
+  ],
+  "restored-files": [
+    [[CORE + "plugins.ts", 'if (screens !== "ok") return answer("integrity_mismatch");', ""]],
+    db,
+    "screens of a signed package",
+  ],
+  "enabled-files": [
+    [[CORE + "plugins.ts", 'if (screens === "mismatch")', "if (false)"]],
+    db,
+    "screens of a signed package",
+  ],
+  "unsigned-screens": [
+    [[CORE + "plugins.ts", 'if (manifest.screens) return answer("screens_unsigned");', ""]],
+    db,
+    "screens of a signed package",
+  ],
+  "absent-file": [
+    [
+      [
+        CORE + "plugin-integrity/private.ts",
+        'if (!Object.hasOwn(computedDigests, file))\n        return { ok: false, answer: "private_package_invalid" };',
+        "if (!Object.hasOwn(computedDigests, file)) continue;",
+      ],
+    ],
+    db,
+    "screens of a signed package",
+  ],
+  "text-of-a-file": [
+    [
+      [
+        CORE + "plugin-integrity/private.ts",
+        'if (!screenText(kind, bytes)) return { ok: false, answer: "private_package_invalid" };',
+        "",
+      ],
+    ],
+    db,
+    "screens of a signed package",
+  ],
+
+  "card-operation": [
+    [
+      [
+        CARD + "validate.ts",
+        "(action) => action.interactive && `${action.id}@${action.version}` === reference",
+        "(action) => `${action.id}@${action.version}` === reference",
+      ],
+    ],
+    card,
+    "screens",
+  ],
+  "card-tab": [
+    [
+      [
+        CARD + "validate.ts",
+        'if (!manifest.ui.some((view) => view.slot === "contact.detail.tab" && view.content))',
+        "if (false)",
+      ],
+    ],
+    card,
+    "screens",
+  ],
+  "card-twice": [
+    [
+      [
+        CARD + "validate.ts",
+        'repeated(manifest.screens ?? [], (screen) => screen.id, "manifest.screens") ??',
+        "",
+      ],
+    ],
+    card,
+    "screens",
+  ],
+  "closing-tag": [
+    [
+      [
+        CARD + "screens.ts",
+        'kind === "script" ? /<\\/script|<!--/i.test(text) : /<\\/style/i.test(text)',
+        "false",
+      ],
+    ],
+    card,
+    "screens",
+  ],
+};
+
+const wanted = process.argv.slice(2);
+for (const key of wanted) if (!Object.hasOwn(rows, key)) throw new Error(`Unknown row ${key}`);
+const run = ([folder, testClass, file], title) => {
+  const { stdout, stderr } = spawnSync(
+    "pnpm",
+    [
+      "exec",
+      "vitest",
+      "run",
+      "--config",
+      `${root}scripts/vitest.config.mjs`,
+      "--root",
+      ".",
+      file,
+      "-t",
+      title,
+    ],
+    { cwd: root + folder, encoding: "utf8", env: { ...process.env, WEFT_TEST_CLASS: testClass } },
+  );
+  const output = stdout + stderr;
+  if (/Failed Suites|Transform failed/.test(output)) return { output };
+  return {
+    output,
+    failed: /Tests\s+\d+ failed/.test(output),
+    passed: /Tests\s+\d+ passed/.test(output),
+  };
+};
+/** The tests of a row must pass while its guard is there: a failure says something only then. */
+const sound = new Map();
+let failed = 0;
+for (const key of wanted.length ? wanted : Object.keys(rows)) {
+  const [edits, where, title] = rows[key];
+  const tests = `${where.join(" ")} ${title}`;
+  if (!sound.has(tests)) sound.set(tests, run(where, title).passed === true);
+  if (!sound.get(tests)) {
+    failed = 1;
+    console.log(`BROKEN ${key}: its tests do not pass without the change`);
+    continue;
+  }
+  const before = new Map(edits.map(([name]) => [name, readFileSync(root + name, "utf8")]));
+  const after = new Map(before);
+  for (const [name, from, to] of edits) {
+    const parts = after.get(name).split(from);
+    if (parts.length !== 2) throw new Error(`${key}: ${parts.length - 1} places for: ${from}`);
+    after.set(name, parts.join(to));
+  }
+  const restore = () => before.forEach((text, name) => void writeFileSync(root + name, text));
+  const stop = () => {
+    restore();
+    process.exit(130);
+  };
+  process.once("SIGINT", stop).once("SIGTERM", stop);
+  let result;
+  try {
+    after.forEach((text, name) => void writeFileSync(root + name, text));
+    result = run(where, title);
+  } finally {
+    restore();
+    process.off("SIGINT", stop).off("SIGTERM", stop);
+  }
+  const { output } = result;
+  if (result.failed) {
+    console.log(`caught ${key}: ${/Error: ([^\n]{0,140})/.exec(output)?.[1]}`);
+    continue;
+  }
+  failed = 1;
+  console.log(result.passed ? `SURVIVED ${key}` : `BROKEN ${key}\n${output.slice(-1500)}`);
+}
+process.exit(failed);
