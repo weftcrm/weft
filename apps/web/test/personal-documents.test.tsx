@@ -69,14 +69,15 @@ describe("the removal of a plugin that holds documents", () => {
   });
 
   it("waits for a confirmation, and asks for none when there is nothing to lose", async () => {
-    expect(await remove()).toContain("pluginAnswer=documents");
-    expect(await remove({ documents: "no" })).toContain("pluginAnswer=documents");
-    expect(mocks.change).not.toHaveBeenCalled();
-    expect(await remove({ documents: "yes" })).toContain("pluginAnswer=uninstalled");
-    expect(await remove({ operation: "disable" })).not.toContain("pluginAnswer=documents");
-    mocks.counts.mockResolvedValue(new Map([["com.example.other", 3]]));
-    expect(await remove()).toContain("pluginAnswer=uninstalled");
-    expect(mocks.change).toHaveBeenCalledTimes(3);
+    // The database compares the number, in the transaction that removes the plugin.
+    mocks.change.mockImplementation(async (...given) => ({
+      answer: given[5].documents === 3 ? "uninstalled" : "documents",
+    }));
+    for (const documents of [undefined, "no", "yes", "2", "4", "3.0", "-3", "03"])
+      expect(await remove({ ...(documents !== undefined && { documents }) }), documents).toContain(
+        "pluginAnswer=documents",
+      );
+    expect(await remove({ documents: "3" })).toContain("pluginAnswer=uninstalled");
   });
 
   it("gives the number beside the button, and one form with a box to tick", () => {
@@ -106,7 +107,7 @@ describe("the removal of a plugin that holds documents", () => {
     const [form, ...more] = forms(show(3));
     expect(more).toEqual([]);
     expect(form).toContain("3 documents about people");
-    expect(form).toMatch(/<input type="checkbox" required="" name="documents" value="yes"/);
+    expect(form).toMatch(/<input type="checkbox" required="" name="documents" value="3"/);
     expect(form).not.toContain('value="disable"');
     expect(forms(show(1))[0]).toContain("1 document about a person");
     expect(forms(show(0))).toHaveLength(1);

@@ -4,7 +4,7 @@ import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
 import { exportFileBytes } from "./files.ts";
-import { exportedDocuments } from "./personal-document.ts";
+import { exportedDocuments, provedDocuments } from "./personal-document.ts";
 
 // These modules are handled together by person_request in a single transaction.
 // Additional stores (including external indexes) must register before opening.
@@ -62,7 +62,23 @@ export async function personRights(
   subject: string,
   operation: "check" | "export" | "erase" | "resolve",
 ) {
-  return asViewer(pool, company, person, async (client) => {
+  type Made = ReturnType<typeof exportedDocuments>;
+  /** The documents of an export need a live consent, so they are proved again when it is ready. */
+  const prove = async <T extends { review: boolean } | null>(ready: T) => {
+    if (!ready || !("data" in ready)) return ready;
+    const data = ready.data as Record<string, unknown>;
+    const made = data.personalDocuments as Made;
+    const proved = await provedDocuments(pool, company, person, subject, made);
+    if (!proved) return null;
+    const { documents, checking, changed } = proved;
+    return {
+      ...ready,
+      review: ready.review || changed,
+      ...(checking && { checking }),
+      data: { ...data, personalDocuments: documents },
+    };
+  };
+  const answer = asViewer(pool, company, person, async (client) => {
     const row = (
       await client.query("select weft.person_request($1,$2) as result", [subject, operation])
     ).rows[0]?.result;
@@ -99,7 +115,8 @@ export async function personRights(
       review: row.review !== false || result.review || omitted,
       ...(omitted && { omitted }),
     };
-  }).catch((error: unknown) => {
+  });
+  return answer.then(prove).catch((error: unknown) => {
     // During a rolling upgrade the contact page must still work on the old
     // schema. Only the availability probe may treat this missing function as off.
     if (

@@ -10,7 +10,6 @@ import {
   installOfficialPlugin,
   installPlugin,
   ORBIO,
-  personalDocumentCounts,
   restorePlugin,
   SMS_ID,
   SURPLUS,
@@ -71,14 +70,12 @@ export async function submitPluginAction(form: FormData): Promise<void> {
           answer = "invalid";
         } else if (id === VENDITE_ID && action === "disable") {
           answer = (await venditeUserDisable(business, companyId, person)).answer;
-        } else if (
-          action === "uninstall" &&
-          form.get("documents") !== "yes" &&
-          (await personalDocumentCounts(business, companyId, person)).has(id)
-        ) {
-          answer = "documents";
         } else {
-          answer = (await changePlugin(business, companyId, person, action, id)).answer;
+          // The number in the warning that the person confirmed. Weft compares it as it removes.
+          const accepted = /^[1-9]\d{0,8}$/.exec(String(form.get("documents")))?.[0];
+          const documents = accepted === undefined ? 0 : Number(accepted);
+          answer = (await changePlugin(business, companyId, person, action, id, { documents }))
+            .answer;
         }
       } else if (action === "restoreVersion") {
         answer = (

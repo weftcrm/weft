@@ -122,30 +122,71 @@ export function documentFile(document: DrawnDocument, title: string): string {
 
 export const DOCUMENT_TITLE = Object.freeze({ en: "Your document", it: "Il tuo documento" });
 
+/** One document as `weft.personal_document_export` gives it. While it waits it has only its id. */
+export type ExportedDocument = { readonly id: string } & (
+  | { readonly content?: undefined }
+  | {
+      readonly title: { en: string; it: string };
+      readonly lang: "en" | "it";
+      readonly created: string;
+      readonly content: string;
+      readonly template: string;
+      readonly printed: string[];
+    }
+);
+/** In the place of a document that waits for a review. It says nothing else about it. */
+const BEING_CHECKED = Object.freeze({ status: "being_checked" });
+
 /** What an export gives for each document: the file to read, and what happened to it. */
-export function exportedDocuments(
-  rows: readonly {
-    title: { en: string; it: string };
-    lang: "en" | "it";
-    created: string;
-    content: string;
-    template: string;
-    printed: string[];
-  }[],
+export function exportedDocuments(rows: readonly ExportedDocument[]) {
+  return rows.map((row, index) => {
+    if (row.content === undefined) return { id: row.id, given: BEING_CHECKED };
+    const { id, title, lang, created, content, template, printed } = row;
+    const given = {
+      name: `${lang === "it" ? "documento" : "document"}-${index + 1}.html`,
+      mediaType: "text/html",
+      bytes: Buffer.from(
+        documentFile(drawDocument(content, template), DOCUMENT_TITLE[lang]),
+      ).toString("base64"),
+      title: title[lang],
+      created,
+      history: [
+        { event: "created", at: created },
+        ...printed.map((at) => ({ event: "print_asked", at })),
+      ],
+    };
+    return { id, given };
+  });
+}
+
+/**
+ * Proves the documents of an export again, when everything else of it is ready to leave. What
+ * began to wait meanwhile loses its content, and what is gone or out of reach is left out.
+ * Undefined when the person may not export this contact any more.
+ */
+export async function provedDocuments(
+  pool: pg.Pool,
+  company: string,
+  person: PersonActor,
+  contact: string,
+  made: ReturnType<typeof exportedDocuments>,
 ) {
-  return rows.map(({ title, lang, created, content, template, printed }, index) => ({
-    name: `${lang === "it" ? "documento" : "document"}-${index + 1}.html`,
-    mediaType: "text/html",
-    bytes: Buffer.from(
-      documentFile(drawDocument(content, template), DOCUMENT_TITLE[lang]),
-    ).toString("base64"),
-    title: title[lang],
-    created,
-    history: [
-      { event: "created", at: created },
-      ...printed.map((at) => ({ event: "printed", at })),
-    ],
-  }));
+  if (made.length === 0) return { documents: [], checking: false, changed: false };
+  const live = await asViewer(pool, company, person, async (client) => {
+    const { rows } = await client.query<{ live: Record<string, boolean> | null }>(
+      "select weft.personal_document_export_live($1,$2) as live",
+      [contact, made.map(({ id }) => id)],
+    );
+    return rows[0]?.live;
+  });
+  if (!live) return undefined;
+  const left = made.filter(({ id }) => Object.hasOwn(live, id));
+  const documents = left.map(({ id, given }) => (live[id] === true ? given : BEING_CHECKED));
+  return {
+    documents,
+    checking: documents.includes(BEING_CHECKED),
+    changed: left.length < made.length || left.some(({ given }, at) => given !== documents[at]),
+  };
 }
 
 export interface PersonalDocumentEntry {

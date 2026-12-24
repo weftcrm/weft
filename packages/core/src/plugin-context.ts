@@ -327,6 +327,28 @@ export async function liveConsent(
   );
 }
 
+const EVIDENCE = "select weft.interactive_evidence($1,$2,$3) as evidence";
+/**
+ * The ids and versions of the records that prove the live consent of an interactive operation, or
+ * null. Only to be compared: the operation that saves must rest on the consent it started with.
+ */
+export async function interactiveEvidence(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  bounds?: PluginCallBounds,
+): Promise<unknown> {
+  return asPluginViewer(
+    pool,
+    target,
+    async (client) => {
+      const values = [tokenDigest(token), target.pluginId, target.targetId];
+      return (await client.query<{ evidence: unknown }>(EVIDENCE, values)).rows[0]?.evidence;
+    },
+    bounds,
+  );
+}
+
 /** An explicit projection. An unauthorized field refuses the whole request. */
 export async function projectPluginContact(
   pool: pg.Pool,
@@ -821,6 +843,8 @@ export interface InteractiveJob {
   readonly writes?: readonly PluginRecordWrite[];
   /** The checked document of an operation that makes one. */
   readonly document?: FrozenDocument;
+  /** What proved the consent when the operation started. Absent without a purpose. */
+  readonly evidence?: unknown;
 }
 export interface FrozenDocument {
   readonly id: string;
@@ -861,7 +885,7 @@ export async function checkInteractive(
   target: PluginContextTarget,
   token: string,
   check: InteractiveCheck,
-  { read, writes, document }: InteractiveJob = { read: [] },
+  { read, writes, document, evidence }: InteractiveJob = { read: [] },
   bounds?: PluginCallBounds,
 ): Promise<InteractiveCheckStatus> {
   const hash = tokenDigest(token);
@@ -891,6 +915,14 @@ export async function checkInteractive(
         if (!live || !isDeepStrictEqual(live.manifest, check.manifest))
           throw new CommitRefusedError("denied");
         if (live.status !== "ready") return live.status;
+        if (evidence !== undefined) {
+          const values = [hash, target.pluginId, target.targetId];
+          const now = await client.query<{ evidence: unknown }>(EVIDENCE, values);
+          // The consent ended and came back, or holds with another proof. The same call can start
+          // again with what holds now.
+          if (!isDeepStrictEqual(now.rows[0]?.evidence, evidence))
+            throw new CommitRefusedError("timeout");
+        }
         for (const write of writes ?? []) {
           bounds?.signal?.throwIfAborted();
           const status = (await queryRecordWrite(client, hash, target, write))?.status;

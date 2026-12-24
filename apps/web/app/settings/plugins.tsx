@@ -465,7 +465,7 @@ export function PluginsSection({
                       })}
                     </p>
                     <label>
-                      <input type="checkbox" name="documents" value="yes" required />{" "}
+                      <input type="checkbox" name="documents" value={held} required />{" "}
                       {t("settings.plugins.documents.confirm")}
                     </label>
                     <button className="button" type="submit" name="operation" value="uninstall">

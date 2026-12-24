@@ -99,6 +99,7 @@ export const PLUGIN_ANSWERS = [
   "private_identity_mismatch",
   "consent_required",
   "screens_unsigned",
+  "documents",
 ] as const;
 export type PluginAnswer = (typeof PLUGIN_ANSWERS)[number];
 export type PluginInstallResult =
@@ -664,7 +665,10 @@ export async function changePlugin(
   actor: PersonActor,
   operation: PluginChange,
   pluginId: string,
-  options: PrivatePluginOptions = {},
+  options: PrivatePluginOptions & {
+    /** How many personal documents the person accepted to lose with a removal. */
+    documents?: number | undefined;
+  } = {},
 ): Promise<{ answer: PluginAnswer }> {
   if (typeof pluginId !== "string" || !isPluginId(pluginId)) return { answer: "invalid" };
   return transition(() =>
@@ -758,6 +762,11 @@ export async function changePlugin(
           }
         }
       }
+      if (operation === "uninstall")
+        return client.query("select weft.personal_document_remove($1, $2) as answer", [
+          pluginId,
+          options.documents ?? 0,
+        ]);
       return client.query("select weft.plugin_change($1, $2) as answer", [operation, pluginId]);
     }),
   );

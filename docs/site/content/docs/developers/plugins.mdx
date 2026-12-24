@@ -494,7 +494,7 @@ Nothing in it is HTML: `<b>` in a text is shown as these three characters. One e
 - Start with an `h1` and do not skip a level. Describe each `svg` with `aria-label`, or set `aria-hidden` to `"true"` when it only decorates.
 - A link goes to an `id` of the same document or to a telephone number, `tel:`.
 - `vars` gives numbers, measures and colours to the style: `{ "vars": { "share": "40%" } }` becomes `--share` on that element. There is no `style` attribute, and colours belong to the style sheet.
-- Classes, ids, shapes and variables cannot start with `weft`.
+- Classes, ids, shapes, clips and variables cannot start with `weft`.
 
 ```text title="Elements"
 page: a article b br caption dd div dl dt em figcaption figure footer h1 h2 h3 h4 header li nav ol p section small span strong sub sup svg table tbody td th thead tr ul
@@ -523,7 +523,7 @@ tspan: dx dy x y
 
 ### The style
 
-Weft reads the style sheet with its own small grammar and writes it out again, so the browser sees only what Weft understood. Anything else refuses the package. Selectors have elements, classes, `*`, the combinators and the pseudo classes below. The only rule with `@` is `@media` with `screen`, `print`, `min-width` and `max-width`. There is no `url()`, `attr()`, counter, animation, `!important`, `:has()`, `position: fixed` or nested rule. `content` can only be empty, because a text that a style adds is not in the copy that a person receives. A property with fixed words cannot take a variable, and `repeat()` takes a number up to 24.
+Weft reads the style sheet with its own small grammar and writes it out again, so the browser sees only what Weft understood. Anything else refuses the package. Selectors have elements, classes, `*`, the combinators and the pseudo classes below. The only rule with `@` is `@media` with `screen`, `print`, `min-width` and `max-width`. There is no `url()`, `attr()`, counter, animation, `!important`, `:has()`, `position: fixed` or nested rule. `content` can only be `none`, because what a style adds is not in the copy that a person receives. So `::before` and `::after` draw nothing: write a `span` in the tree for a mark or a line. A property with fixed words cannot take a variable, and `repeat()` takes a number up to 24.
 
 ```text title="Properties with fixed words"
 align-content: start end center stretch space-between space-around
@@ -578,6 +578,7 @@ selectors: :first-child :focus-visible :last-child :not() :nth-child() :only-chi
 - The title of the page is always **Your document**, or **Il tuo documento** for a person who uses Weft in Italian. It is also the title on paper and the name of a saved PDF. The title of your card appears only in the contact and in the export.
 - A link to an `id` moves inside the page. The address does not change.
 - The export of a person's data holds each document as one HTML file, with your style and your fonts inside it. It opens without Weft and without a network.
+- The consent that lets your operation start must be the same one when Weft saves the document. If the person withdrew it and agreed again while your program worked, nothing is saved and the answer is `busy`.
 
 Try each document at 320 px, with text at 200%, on paper in colour and in grey, and with the keyboard alone.
 
@@ -602,7 +603,7 @@ style parts: 6
 style number: 10000
 ```
 
-`elements` counts what you write, `drawn` counts the elements of a shape each time it is drawn, and `repeated` counts its characters in the same way. Only the answer of an operation that makes a document can be larger than 64 KiB. Every other message of the plugin keeps its limit. A contact can have 20 documents. After that the call answers `document_limit`.
+`elements` counts what you write, `drawn` counts the elements of a shape each time it is drawn and those of a clip each time it is applied, and `repeated` counts their characters in the same way. A shape that applies a clip costs both. Only the answer of an operation that makes a document can be larger than 64 KiB. Every other message of the plugin keeps its limit. A contact can have 20 documents. After that the call answers `document_limit`.
 
 When the call succeeds, `output` is `{ "document": "<id>" }`. When Weft refuses the content, the answer is `invalid_output` with a `problem`, and nothing is saved:
 
@@ -615,7 +616,7 @@ When the call succeeds, `output` is `{ "document": "<id>" }`. When Weft refuses 
 | Code | What to do |
 | --- | --- |
 | `too_large` | The document, its drawings or its style are larger than the limit. |
-| `too_many` | There are too many elements, shapes, rules or children, or large shapes are drawn too often. |
+| `too_many` | There are too many elements, shapes, rules or children, or large shapes or clips are used too often. |
 | `too_deep` | The elements are nested too deeply. |
 | `shape` | This is not the JSON shape of a document. Check the member names and types. |
 | `language` | `lang` must be `en` or `it`. |

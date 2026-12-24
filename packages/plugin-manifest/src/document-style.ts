@@ -147,8 +147,7 @@ function readDeclaration(source: string): { text: string } | { code: "property" 
     return { code: "property" };
   if (known) {
     const given = value.split(/\s+/);
-    if (!(property === "content" && value === '""') && !given.every((word) => known.includes(word)))
-      return { code: "style" };
+    if (!given.every((word) => known.includes(word))) return { code: "style" };
     return { text: `${property}:${given.join(" ")}` };
   }
   if (counts.has(property)) {
@@ -160,7 +159,7 @@ function readDeclaration(source: string): { text: string } | { code: "property" 
   return read === undefined ? { code: "style" } : { text: `${property}:${read}` };
 }
 
-const simple = "(?:\\.[a-z][a-zA-Z0-9-]{0,39})";
+const simple = "(?:\\.(?!weft)[a-z][a-zA-Z0-9-]{0,39})";
 const nth = "(?:odd|even|\\d{1,2}|[+-]?\\d{0,2}n(?: ?[+-] ?\\d{1,2})?)";
 const part = new RegExp(
   `^(\\*|[a-z][a-z0-9]*)?((?:${simple}|:first-child|:last-child|:only-child|:focus-visible|` +

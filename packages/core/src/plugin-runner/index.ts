@@ -16,6 +16,7 @@ import { asViewer, ViewerMismatchError } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import {
   declaredHistory,
+  interactiveEvidence,
   internalDeclaration,
   listPluginRecords,
   liveConsent,
@@ -100,6 +101,8 @@ export interface InteractiveWork {
   readonly signal: AbortSignal;
   /** The operation hands over a personal document. */
   readonly document?: boolean;
+  /** Set when the job starts: the records that prove the consent of its purpose. */
+  evidence?: unknown;
   result(value: unknown): void;
   /** Writes the plugin asked for. Nothing here reaches the database during the job. */
   readonly staged: PluginRecordWrite[];
@@ -514,6 +517,13 @@ async function startPluginRunner(
         ...(work && { signal: work.signal, result: work.result, document: work.document }),
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
+          if (work?.purpose !== undefined) {
+            work.evidence = await interactiveEvidence(pools.business, target, token, {
+              signal,
+              statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS,
+            });
+            if (!work.evidence) throw new RunnerError("context_denied");
+          }
           emit(
             work
               ? { operation: work.operation, recordId: target.targetId, values: work.input }

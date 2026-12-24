@@ -200,10 +200,12 @@ describe("runtime connection check", () => {
     expect(late.migrations).toMatchObject({ applied: 129, upToDate: false });
     expect(late.functions.noGrant).toBe("");
     const { absent } = await missingFunctions(runtime, 10_000);
-    expect(absent.match(/function weft\.\w+/g)).toEqual(
+    // The database sorts the names by its own collation, which changes from one server to another.
+    expect(absent.match(/function weft\.\w+/g)?.sort()).toEqual(
       [
         "interactive_check",
         "interactive_consent",
+        "interactive_evidence",
         "interactive_issue",
         "interactive_person",
         "interactive_record_list",
@@ -211,7 +213,9 @@ describe("runtime connection check", () => {
         "interactive_record_write",
         "interactive_runner_person",
         "personal_document_counts",
+        "personal_document_export_live",
         "personal_document_read",
+        "personal_document_remove",
         "personal_document_save",
         "personal_documents_of",
         "personal_document_use",
@@ -220,9 +224,11 @@ describe("runtime connection check", () => {
         "price_withdraw",
         "quote_line_add_checked",
         "quote_line_offer",
-      ].map((name) => `function weft.${name}`),
+      ]
+        .map((name) => `function weft.${name}`)
+        .sort(),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+8$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+11$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);

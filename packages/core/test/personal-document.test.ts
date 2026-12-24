@@ -117,6 +117,7 @@ describe("a frozen document", () => {
 
   it("has a neutral name in an export, in its own language", () => {
     const row = {
+      id: "1",
       title: { en: "Panel plan", it: "Schema" },
       created: "2026-01-02T03:04:05Z",
       content: JSON.stringify({ lang: "it", body: [["h1", "Schema"]] }),
@@ -125,9 +126,10 @@ describe("a frozen document", () => {
     };
     expect(
       exportedDocuments([
-        { ...row, lang: "it" },
-        { ...row, lang: "en", printed: [] },
-      ]).map(({ bytes, ...rest }) => rest),
+        { ...row, lang: "it" as const },
+        { ...row, lang: "en" as const, printed: [] },
+        { id: "3" },
+      ]).map(({ given }) => ({ ...given, bytes: undefined })),
     ).toEqual([
       {
         name: "documento-1.html",
@@ -136,7 +138,7 @@ describe("a frozen document", () => {
         created: row.created,
         history: [
           { event: "created", at: row.created },
-          { event: "printed", at: row.printed[0] },
+          { event: "print_asked", at: row.printed[0] },
         ],
       },
       {
@@ -146,6 +148,8 @@ describe("a frozen document", () => {
         created: row.created,
         history: [{ event: "created", at: row.created }],
       },
+      // One that waits for a review keeps its place, and says nothing else.
+      { status: "being_checked" },
     ]);
   });
 });

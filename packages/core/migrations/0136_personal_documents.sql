@@ -59,6 +59,35 @@ create trigger rights_guard before insert on weft.personal_documents
 create trigger rights_lock before insert or update or delete on weft.personal_documents
   for each statement execute function weft.rights_write_lock();
 
+-- The records that prove the live consent of an operation's purpose, by their ids and versions:
+-- the first by key when there are more. Null when no proof holds, or without a purpose. A consent
+-- can end and come back while a plugin works, and a new record can take the old key. So the host
+-- asks when the plugin starts and again in the transaction that saves, and compares.
+create function weft.interactive_evidence(p_token bytea,p_plugin text,p_target uuid) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare ctx weft.plugin_contexts; answer jsonb;
+begin
+  ctx := weft.interactive_enter(p_token,p_plugin,p_target);
+  if ctx.id is null then return null; end if;
+  select evidence into answer from weft.plugins p
+    cross join lateral weft.interactive_action(p.manifest,ctx.interactive) a
+    cross join lateral (select p.manifest#>'{data,consentEvidence}' e) spec
+    join weft.record_subjects l on l.company_id=p.company_id and l.kind='plugin' and l.subject_id=p_target
+    join weft.plugin_company_records state on state.company_id=p.company_id and state.plugin=p.id
+      and state.id=l.record_id and state.resource=e->>'state'
+    join weft.plugin_company_records proof on proof.company_id=p.company_id and proof.plugin=p.id
+      and proof.resource=e->>'proof' and proof.record_key=state.value->>(e#>>'{fields,proofRef}')
+    cross join lateral jsonb_build_object('state',state.id,'version',state.version,
+      'proof',proof.id,'proofVersion',proof.version) evidence
+    where p.company_id=ctx.company_id and p.plugin_id=p_plugin
+      and weft.valid_evidence(p_target,a->>'purpose',evidence)
+    order by proof.record_key collate "C",state.id limit 1;
+  perform weft.interactive_leave(ctx.id);
+  return answer;
+end $$;
+revoke all on function weft.interactive_evidence(bytea,text,uuid) from public;
+grant execute on function weft.interactive_evidence(bytea,text,uuid) to weft_business;
+
 -- Saves the document of the call that weft.interactive_check opened in this transaction. The
 -- check has just proved the person, the plugin, the consent and the key, and its locks stay.
 create function weft.personal_document_save(p_token bytea,p_plugin text,p_target uuid,p_id uuid,p_template text,
@@ -102,7 +131,7 @@ grant execute on function weft.personal_document_save(bytea,text,uuid,uuid,text,
 -- the plugin off is not a decision of the person. This asks the same of the same records.
 create function weft.personal_document_consent(c uuid,p weft.plugins,k text) returns boolean
 language sql stable set search_path='' as $$
-  select case p.state when 'enabled' then weft.consent_status(c,p,k)='yes' when 'disabled' then
+  select case when p.state='enabled' then weft.consent_status(c,p,k)='yes' else
     not exists(select from weft.consent_refusals r where r.company_id=p.company_id and r.plugin=p.id
       and r.subject=c and r.purpose=k)
     and exists(select from weft.plugin_company_records st
@@ -122,26 +151,42 @@ language sql stable set search_path='' as $$
           and (weft.rights_pending(r.subject) or weft.rights_pending(r.responder) or r.subject<>c
             or r.state<>st.id or r.proof<>proof.id or st.version<>1 or proof.version<>1
             or r.majority<=weft.tax_company_date(statement_timestamp()))))
-    else false end
+    end
 $$;
 revoke all on function weft.personal_document_consent(uuid,weft.plugins,text) from public;
 
--- Who may open one: the rights of the operation that made it, so the consent of the person who
--- it is about is still live, and nobody waits to be erased. A plugin that is off or was updated
--- takes nothing away. After a merge the remaining contact must not have said no either.
-create function weft.personal_document_open(viewer uuid,d weft.personal_documents) returns boolean
+-- What holds for the people of a document, whoever asks: the consent it was made with is live,
+-- the contact that remains after a merge did not say no, and nothing about them waits for an
+-- erasure or for a review.
+create function weft.personal_document_settled(d weft.personal_documents) returns boolean
 language sql stable set search_path='' as $$
   select exists(select from weft.contacts c join weft.plugins p on p.company_id=c.company_id and p.id=d.installation
     where c.company_id=d.company_id and c.id=weft.conversation_contact(d.contact) and c.erased_at is null
-      and weft.company_contact_allowed(viewer,c,true,false)
       and weft.personal_document_consent(d.contact,p,d.purpose)
       and (c.id=d.contact or weft.consent_status(c.id,p,d.purpose) not in ('no','revoked'))
       and not exists(select from weft.consent_merge_tree(c.id) t(id)
         where weft.consent_pending(t.id) or weft.purpose_erasure_blocks(t.id,p.id,d.purpose)))
+$$;
+revoke all on function weft.personal_document_settled(weft.personal_documents) from public;
+
+-- Who may read one: the rights of the operation that made it, on the contact that shows it now.
+create function weft.personal_document_allowed(viewer uuid,d weft.personal_documents) returns boolean
+language sql stable set search_path='' as $$
+  select exists(select from weft.contacts c where c.company_id=d.company_id
+      and c.id=weft.conversation_contact(d.contact) and weft.company_contact_allowed(viewer,c,true,false))
     -- A merge hides nothing and shows nothing: each absorbed contact keeps its own branch.
     and not exists(select from weft.contacts c where c.company_id=d.company_id
       and c.id in (select weft.consent_merge_tree(d.contact)) and d.contact=any(weft.purpose_tree(c.id))
       and (c.site_id=any(weft.person_sites(viewer))) is not true)
+$$;
+revoke all on function weft.personal_document_allowed(uuid,weft.personal_documents) from public;
+
+-- A plugin that is off or was updated takes nothing away. One that was removed closes the page.
+create function weft.personal_document_open(viewer uuid,d weft.personal_documents) returns boolean
+language sql stable set search_path='' as $$
+  select exists(select from weft.plugins p where p.company_id=d.company_id and p.id=d.installation
+      and p.state in ('enabled','disabled'))
+    and weft.personal_document_allowed(viewer,d) and weft.personal_document_settled(d)
 $$;
 revoke all on function weft.personal_document_open(uuid,weft.personal_documents) from public;
 
@@ -171,14 +216,54 @@ revoke all on function weft.personal_document_read(uuid) from public;
 grant execute on function weft.personal_document_read(uuid) to weft_business;
 
 -- Deletes the documents of one person, of everything or of one purpose of one plugin. Merged
--- contacts are one person here, as they are when a consent ends.
+-- contacts are one person here, as they are when a consent ends. An older copy can miss the merge,
+-- so the journal of the rights names each document that went, and a restore needs no tree to
+-- delete it again. A replay adds nothing to the journal: it already has these entries.
 create function weft.personal_document_forget(who uuid,p_installation uuid default null,p_purpose text default null)
-returns void language sql volatile set search_path='' as $$
-  delete from weft.personal_documents d where d.company_id=weft.require_company()
-    and d.contact in (select weft.consent_merge_tree(who))
-    and (p_installation is null or (d.installation=p_installation and d.purpose=p_purpose))
-$$;
+returns void language plpgsql volatile set search_path='' as $$
+declare gone uuid;
+begin
+  for gone in delete from weft.personal_documents d where d.company_id=weft.require_company()
+      and d.contact in (select weft.consent_merge_tree(who))
+      and (p_installation is null or (d.installation=p_installation and d.purpose=p_purpose))
+      returning d.id loop
+    if current_setting('weft.rights_replay',true) is distinct from 'on' then
+      perform weft.rights_append(9,gone);
+    end if;
+  end loop;
+end $$;
 revoke all on function weft.personal_document_forget(uuid,uuid,text) from public;
+
+-- Operation 9 of the journal: one personal document is gone. Operations 7 and 8 look for the
+-- entry that they follow, and pass over it.
+alter table weft.person_rights drop constraint person_rights_operation_check;
+alter table weft.person_rights add constraint person_rights_operation_check
+  check (operation in (1,2,3,4,5,6,7,8,9));
+do $$
+declare body text:=pg_get_functiondef('weft.replay_right(uuid,bigint,integer,uuid)'::regprocedure);
+  marker text:='where company_id=tenant and ordinal<at';
+begin
+  if (length(body)-length(replace(body,marker,'')))/length(marker)<>2 then
+    raise exception 'missing rights replay'; end if;
+  execute replace(body,marker,marker||' and operation<>9');
+end $$;
+alter function weft.replay_right(uuid,bigint,integer,uuid) rename to replay_right_before_documents;
+create function weft.replay_right(event uuid,seq bigint,op integer,item uuid) returns boolean
+language plpgsql set search_path='' as $$
+declare tenant uuid:=weft.require_company(); ready boolean:=true;
+begin
+  if op=9 then
+    perform weft.lock_team(tenant);
+    insert into weft.person_rights(company_id,id,ordinal,operation,subject_id) values(tenant,event,seq,op,item);
+    delete from weft.personal_documents where company_id=tenant and id=item;
+  else
+    perform set_config('weft.rights_replay','on',true);
+    ready := weft.replay_right_before_documents(event,seq,op,item);
+    perform set_config('weft.rights_replay','off',true);
+  end if;
+  return ready;
+end $$;
+revoke all on function weft.replay_right(uuid,bigint,integer,uuid) from public;
 
 -- A withdrawal, live or replayed after a restore, deletes them in its own transaction.
 create or replace function weft.withdraw_evidence(item uuid, health boolean) returns void

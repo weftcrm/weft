@@ -13,12 +13,12 @@ export const MAX_DRAWINGS_BYTES = 128 * 1024;
 export const DOCUMENT_LIMITS = Object.freeze({
   /** Elements written in the tree, and in the drawings of the package. */
   elements: 4000,
-  /** Elements on the page, where a shape counts every time it is drawn. */
+  /** Elements on the page, where a shape or a clip counts every time it is used. */
   drawn: 12_000,
   depth: 16,
   children: 1500,
   shapes: 200,
-  /** Characters of the shapes, where a shape counts every time it is drawn. */
+  /** Characters of the shapes and clips, where each counts every time it is used. */
   repeated: 1_000_000,
   text: 4000,
   path: 32_768,
@@ -51,7 +51,8 @@ const grouped = (tag: string, parent: string) => parent === "div" && (tag === "d
 const EMPTY = new Set("circle ellipse line path polygon polyline rect shape".split(" "));
 
 const name = /^(?!weft)[a-z][a-z0-9-]{0,39}$/;
-const classes = /^[a-z][a-zA-Z0-9-]{0,39}(?: [a-z][a-zA-Z0-9-]{0,39}){0,7}$/;
+const oneClass = "(?!weft)[a-z][a-zA-Z0-9-]{0,39}";
+const classes = new RegExp(`^${oneClass}(?: ${oneClass}){0,7}$`);
 const plain = "-?(?:\\d{1,5}(?:\\.\\d{1,6})?|\\.\\d{1,6})";
 const cssValue = new RegExp(
   `^(?:${plain}(?:%|px|mm|cm|pt|em|rem|deg|fr)?|#(?:[0-9a-f]{3}|[0-9a-f]{6}))$`,
@@ -145,7 +146,7 @@ export const DOCUMENT_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = 
 export const DOCUMENT_PROBLEMS = Object.freeze({
   too_large: "The document, its drawings or its style are larger than the limit.",
   too_many:
-    "There are too many elements, shapes, rules or children, or large shapes are drawn too often.",
+    "There are too many elements, shapes, rules or children, or large shapes or clips are used too often.",
   too_deep: "The elements are nested too deeply.",
   shape: "This is not the JSON shape of a document. Check the member names and types.",
   language: "`lang` must be `en` or `it`.",
@@ -194,7 +195,7 @@ const refuse = (code: DocumentProblem["code"], where: string): never => {
 };
 
 type Cost = { readonly drawn: number; readonly size: number };
-/** What one check collects. A shape is measured once and then counted wherever it is drawn. */
+/** What one check collects. A shape or a clip is measured once and then counted at every use. */
 type Walk = {
   elements: number;
   drawn: number;
@@ -203,8 +204,15 @@ type Walk = {
   readonly ids: Set<string>;
   readonly links: [string, string][];
   readonly shapes: ReadonlyMap<string, Cost>;
-  readonly clips: ReadonlySet<string>;
+  readonly clips: ReadonlyMap<string, Cost>;
 };
+/** Counts one use of a shape or of a clip: the browser does its work again each time. */
+function spend(walk: Walk, cost: Cost, where: string): void {
+  walk.drawn += cost.drawn;
+  walk.repeated += cost.size;
+  if (walk.drawn > DOCUMENT_LIMITS.drawn || walk.repeated > DOCUMENT_LIMITS.repeated)
+    refuse("too_many", where);
+}
 type Place = "html" | "svg" | "shape" | "clip";
 
 const hasText = (node: unknown): boolean =>
@@ -258,15 +266,15 @@ function checkNode(
   }
   if (typeof href === "string" && href.startsWith("#"))
     walk.links.push([href.slice(1), `${where}.href`]);
-  if (typeof clip === "string" && (place === "clip" || !walk.clips.has(clip)))
-    refuse("reference", `${where}.clip`);
+  if (typeof clip === "string") {
+    const cost = place === "clip" ? undefined : walk.clips.get(clip);
+    if (cost === undefined) throw new Refused("reference", `${where}.clip`);
+    spend(walk, cost, where);
+  }
   if (tag === "shape") {
     const cost = walk.shapes.get(given?.name as string);
     if (cost === undefined) throw new Refused("reference", `${where}.name`);
-    walk.drawn += cost.drawn;
-    walk.repeated += cost.size;
-    if (walk.drawn > DOCUMENT_LIMITS.drawn || walk.repeated > DOCUMENT_LIMITS.repeated)
-      refuse("too_many", where);
+    spend(walk, cost, where);
   }
   const first = given ? 2 : 1;
   const children = node.length - first;
@@ -291,7 +299,7 @@ function checkNode(
     refuse(tag === "a" ? "text" : "heading", where);
 }
 
-type Known = { readonly shapes: Map<string, Cost>; readonly clips: Set<string> };
+type Known = { readonly shapes: Map<string, Cost>; readonly clips: Map<string, Cost> };
 
 /** Reads the named shapes and clips. The names belong to the author, so a path gives a position. */
 function readDrawings(value: Record<string, unknown>, known: Known, start: Walk): void {
@@ -306,16 +314,15 @@ function readDrawings(value: Record<string, unknown>, known: Known, start: Walk)
       if (known[kind].has(key)) refuse("duplicate", where);
       if (!Array.isArray(nodes) || nodes.length === 0) throw new Refused("shape", where);
       if (nodes.length > DOCUMENT_LIMITS.children) refuse("too_many", where);
-      const before = start.elements;
+      // What it costs each time it is used, with the clips that a shape applies inside.
+      start.drawn = start.repeated = 0;
       const place = kind === "clips" ? "clip" : "shape";
       for (const [at, node] of nodes.entries())
         checkNode(node, `${where}[${at}]`, place, "", 2, start);
-      if (kind === "clips") known.clips.add(key);
-      else
-        known.shapes.set(key, {
-          drawn: start.elements - before,
-          size: JSON.stringify(nodes).length,
-        });
+      known[kind].set(key, {
+        drawn: start.drawn,
+        size: start.repeated + JSON.stringify(nodes).length,
+      });
     }
   }
 }
@@ -359,7 +366,7 @@ function read<T>(
 /** The fixed drawings that a package carries for all its documents. */
 export function checkDocumentDrawings(input: unknown): Checked<DocumentDrawings> {
   return read(input, MAX_DRAWINGS_BYTES, ["shapes", "clips"], (value) => {
-    const known: Known = { shapes: new Map(), clips: new Set() };
+    const known: Known = { shapes: new Map(), clips: new Map() };
     readDrawings(value, known, walker(known));
   });
 }
@@ -370,13 +377,13 @@ export function checkPersonalDocument(
   drawings?: DocumentDrawings,
 ): Checked<PersonalDocument> {
   return read(input, MAX_DOCUMENT_BYTES, ["lang", "shapes", "clips", "body"], (value) => {
-    const known: Known = { shapes: new Map(), clips: new Set() };
+    const known: Known = { shapes: new Map(), clips: new Map() };
     if (drawings) readDrawings({ ...drawings }, known, walker(known));
     if (value.lang !== "en" && value.lang !== "it") refuse("language", "lang");
     const walk = walker(known);
     readDrawings(value, known, walk);
     // A definition is not on the page until something draws it.
-    walk.drawn = 0;
+    walk.drawn = walk.repeated = 0;
     const { body } = value;
     if (!Array.isArray(body) || body.length === 0) throw new Refused("shape", "body");
     if (body.length > DOCUMENT_LIMITS.children) refuse("too_many", "body");

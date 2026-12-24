@@ -153,6 +153,8 @@ describe("the tree of a document", () => {
       ["class", "9a"],
       ["class", "a\u00a0b"],
       ["class", Array.from({ length: 9 }, () => "a").join(" ")],
+      ["class", "weft-close"],
+      ["class", "a weft"],
       ["id", "weft-close"],
       ["id", "weft"],
       ["id", "a\n"],
@@ -259,6 +261,46 @@ describe("the tree of a document", () => {
       );
     expect(repeats(Math.floor(DOCUMENT_LIMITS.repeated / size))).toBe("ok");
     expect(repeats(Math.floor(DOCUMENT_LIMITS.repeated / size) + 1)).toMatch(/^too_many /);
+    // A clip costs its geometry each time it is applied, in its elements and in its characters.
+    const clipped = (times: number, clips: Any, patch: Any = {}) =>
+      found(
+        tree([h1, drawing(...Array.from({ length: times }, () => ["g", { clip: "c" }]))], {
+          clips,
+          ...patch,
+        }),
+      );
+    expect(clipped(11, { c: shapes.a })).toBe("ok");
+    expect(clipped(12, { c: shapes.a })).toBe("too_many body[1][13]");
+    const most = Math.floor(DOCUMENT_LIMITS.repeated / size);
+    expect(clipped(most, { c: path })).toBe("ok");
+    expect(clipped(most + 1, { c: path })).toMatch(/^too_many /);
+    // The same when the clip is of the package, and when a shape that is drawn often applies it.
+    const inside = { c: path };
+    expect(
+      found(
+        tree([h1, drawing(...Array.from({ length: most + 1 }, () => ["g", { clip: "c" }]))]),
+        checkDocumentDrawings({ clips: inside }).ok ? ({ clips: inside } as never) : undefined,
+      ),
+    ).toMatch(/^too_many /);
+    const twice = {
+      s: [
+        ["rect", { clip: "c" }],
+        ["rect", { clip: "c" }],
+      ],
+    };
+    const shaped = (times: number) =>
+      found(
+        tree([h1, drawing(...Array.from({ length: times }, () => ["shape", { name: "s" }]))], {
+          clips: inside,
+          shapes: twice,
+        }),
+      );
+    expect(shaped(Math.floor(most / 2))).toBe("ok");
+    expect(shaped(Math.floor(most / 2) + 1)).toMatch(/^too_many /);
+    // What is only defined is not on the page: it does not count for the body.
+    expect(clipped(most, { c: path, d: path }, { shapes: { s: [["rect", { clip: "d" }]] } })).toBe(
+      "ok",
+    );
     const many = Object.fromEntries(
       Array.from({ length: DOCUMENT_LIMITS.shapes + 1 }, (_, index) => [`s${index}`, [["rect"]]]),
     );
@@ -332,13 +374,13 @@ describe("the style of a document", () => {
       style(`
         /* One */ article > .sheet, h1::before , tr:nth-child( 2n + 1 ) td:not(.wide) {
           --ink: #123456 ; color: var(--ink); margin: calc((100% - 2 * 4px) / 2) auto 0 -.5em;
-          content: ""; font-family: "My Font", serif; grid-template-columns: repeat(3, minmax(0, 1fr))
+          content: none; font-family: "My Font", serif; grid-template-columns: repeat(3, minmax(0, 1fr))
         }
         @media print and (min-width: 40em) { p { display: none } }`),
     ).toBe(
       "article > .sheet,h1::before,tr:nth-child(2n+1) td:not(.wide){--ink:#123456;color:var(--ink);" +
         "margin:calc((100% - 2 * 4px) / 2) auto 0 -.5em;" +
-        'content:"";font-family:"My Font", serif;grid-template-columns:repeat(3, minmax(0, 1fr))}' +
+        'content:none;font-family:"My Font", serif;grid-template-columns:repeat(3, minmax(0, 1fr))}' +
         "@media print and (min-width: 40em){p{display:none}}",
     );
     // What it wrote reads the same a second time.
@@ -384,6 +426,7 @@ describe("the style of a document", () => {
       "content:attr(class)",
       "content:counter(a)",
       'content:"text"',
+      'content:""',
       "content:url(x)",
       "display:var(--a)",
       "position:fixed",
@@ -433,6 +476,8 @@ describe("the style of a document", () => {
       ":root",
       ":host",
       "#weft",
+      ".weft",
+      "p:not(.weft-a)",
       "[href]",
       "a[href^=t]",
       "p:has(a)",

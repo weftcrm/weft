@@ -327,7 +327,12 @@ async function interactive(
       target,
       token,
       check,
-      { read, ...(writes && { writes: staged }), ...(document && { document }) },
+      {
+        read,
+        evidence: work.evidence,
+        ...(writes && { writes: staged }),
+        ...(document && { document }),
+      },
       { signal, statementTimeoutMs: COMMIT_MS },
     ),
   );

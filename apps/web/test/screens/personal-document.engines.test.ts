@@ -39,6 +39,7 @@ import {
   JOBS_ROLE,
   type PersonActor,
   parsePrivateTrustConfig,
+  personalDocumentCounts,
   RUNTIME_ROLE,
   readRoles,
   runInteractiveOperation,
@@ -125,7 +126,9 @@ let result: unknown;
 const stage = {
   offline: false,
   /** Runs before the route reads a request of the script, with its operation. */
-  before: async (_op: string) => {},
+  before: async (_op: string): Promise<Response | undefined> => undefined,
+  /** Runs when the route has answered and the browser does not know yet. */
+  after: async (_op: string) => {},
   asked: [] as string[],
 };
 
@@ -149,8 +152,11 @@ async function handle(request: NextRequest): Promise<Response> {
     if (request.method === "GET") return GET(request, context);
     const op = /"op":"(\w+)"/.exec(await request.clone().text())?.[1] ?? "";
     stage.asked.push(op);
-    await stage.before(op);
-    return POST(request, context);
+    const instead = await stage.before(op);
+    if (instead) return instead;
+    const answer = await POST(request, context);
+    await stage.after(op);
+    return answer;
   }
   return new Response("nothing here", { status: 404 });
 }
@@ -340,8 +346,16 @@ afterAll(async () => {
 });
 
 beforeEach(() => {
-  Object.assign(stage, { offline: false, before: async () => {}, asked: [] });
+  Object.assign(stage, {
+    offline: false,
+    before: async () => undefined,
+    after: async () => {},
+    asked: [],
+  });
 });
+
+/** Longer than all that the page waits by itself before it says something. */
+const until = <T>(look: () => T) => expect.poll(look, { timeout: 15_000 });
 
 type Seen = { requests: string[]; errors: string[] };
 /** The root of the document and the prints that the page asked for. */
@@ -365,11 +379,11 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
     path: string,
     use: (page: Page, seen: Seen) => Promise<void>,
     set: BrowserContextOptions = {},
-    person = seller,
+    clock = false,
   ) {
     const context = await browser.newContext({ viewport: { width: 1000, height: 700 }, ...set });
     try {
-      const session = { name: "weft.session_token", value: await cookie(person) };
+      const session = { name: "weft.session_token", value: await cookie(seller) };
       await context.addCookies(
         [session, { name: "weft_locale", value: "it" }].map((each) => ({ ...each, url: base })),
       );
@@ -396,6 +410,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
           seen.errors.push(line.text());
       });
       page.on("pageerror", (error) => seen.errors.push(String(error)));
+      if (clock) await page.clock.install();
       await page.goto(base + path);
       await use(page, seen);
     } finally {
@@ -413,6 +428,25 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
         [...document.fonts].length === 0,
     );
   const GONE = /^Questo documento non è disponibile/;
+  const FAILED = /^Weft non è riuscito ad aprire il documento/;
+  const NOT_PRINTED = /non è stato stampato. Premi di nuovo Stampa/;
+  const sheet = (page: Page) => page.locator("#document");
+  /** The person leaves the page or comes back. Gives whether the document is in sight right then. */
+  const look = (page: Page, away: boolean) =>
+    page.evaluate((hidden) => {
+      Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+      const state = hidden ? "hidden" : "visible";
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
+      document.dispatchEvent(new Event("visibilitychange"));
+      return document.getElementById("document")?.getClientRects().length !== 0;
+    }, away);
+  const held = () => {
+    let release = () => {};
+    const wait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    return { wait, release };
+  };
 
   it("shows the document of the sample plugin with a neutral title and asks nothing else", async () => {
     await visit(plain.path, async (page, seen) => {
@@ -474,7 +508,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
         expect(covered).toEqual({ found: [], top: 0 });
       }
       await print(page).click();
-      await expect.poll(() => printed(page)).toBe(1);
+      await until(() => printed(page)).toBe(1);
     });
   });
 
@@ -526,7 +560,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
       await link.focus();
       await page.keyboard.press("Enter");
       const end = page.getByRole("heading", { name: "Fine" });
-      await expect.poll(() => end.evaluate((item) => item.matches(":focus"))).toBe(true);
+      await until(() => end.evaluate((item) => item.matches(":focus"))).toBe(true);
       expect(await end.evaluate((item) => item.getBoundingClientRect().top)).toBeLessThan(700);
       // The bar does not hide the place where the link goes.
       expect(await end.evaluate((item) => item.getBoundingClientRect().top)).toBeGreaterThan(40);
@@ -541,22 +575,25 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
       let counted: number | null | undefined;
       stage.before = async () => {
         counted = await page.evaluate(() => (window as unknown as Marked).printed);
+        return undefined;
       };
       await print(page).click();
-      await expect.poll(() => printed(page)).toBe(1);
+      await until(() => printed(page)).toBe(1);
       expect([counted, await prints(mine.contact)]).toEqual([0, 1]);
-      stage.before = async () => {};
+      stage.before = async () => undefined;
       // The menu of the browser: the page can only say that it happened.
       await page.evaluate(() => dispatchEvent(new Event("beforeprint")));
-      await expect.poll(() => prints(mine.contact)).toBe(2);
+      await until(() => prints(mine.contact)).toBe(2);
 
       stage.offline = true;
       await print(page).click();
-      await expect.poll(() => status(page).textContent()).toMatch(/non è stato stampato/);
+      await until(() => status(page).textContent()).toMatch(NOT_PRINTED);
       expect([await printed(page), await prints(mine.contact)]).toEqual([1, 2]);
+      // Without an answer the document is out of sight too.
+      expect(await sheet(page).isVisible()).toBe(false);
       stage.offline = false;
       await print(page).click();
-      await expect.poll(() => printed(page)).toBe(2);
+      await until(() => printed(page)).toBe(2);
       expect(await status(page).textContent()).toBe("");
       expect(await prints(mine.contact)).toBe(3);
     });
@@ -571,12 +608,13 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
     stage.before = async () => {
       if (!ended) await consent(other.contact, "no");
       ended = true;
+      return undefined;
     };
     await visit(other.path, async (page) => {
-      await expect.poll(() => status(page).textContent()).toMatch(GONE);
+      await until(() => status(page).textContent()).toMatch(GONE);
       expect(await empty(page)).toBe(true);
     });
-    stage.before = async () => {};
+    stage.before = async () => undefined;
     await visit(mine.path, async (page) => {
       await open(page);
       const second = await page.context().newPage();
@@ -585,10 +623,10 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
       await consent(mine.contact, "no");
       // One tab comes back, the other goes to print.
       await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
-      await expect.poll(() => status(page).textContent()).toMatch(GONE);
+      await until(() => status(page).textContent()).toMatch(GONE);
       expect([await empty(page), await print(page).isDisabled()]).toEqual([true, true]);
       await print(second).click();
-      await expect.poll(() => status(second).textContent()).toMatch(GONE);
+      await until(() => status(second).textContent()).toMatch(GONE);
       expect([await empty(second), await printed(second)]).toEqual([true, 0]);
       expect(await prints(mine.contact)).toBe(0);
       const again = await page.reload();
@@ -598,11 +636,157 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
     });
   });
 
+  it("asks again while it is in front, and closes when the consent has ended", async () => {
+    const mine = await make(RUDE_TREE);
+    await visit(
+      mine.path,
+      async (page) => {
+        await page.locator(".mono").waitFor();
+        await page.clock.runFor(31_000);
+        await until(() => stage.asked).toEqual(["open", "check"]);
+        expect(await sheet(page).isVisible()).toBe(true);
+        expect(await status(page).textContent()).toBe("");
+        await consent(mine.contact, "no");
+        await page.clock.runFor(31_000);
+        await until(() => status(page).textContent()).toMatch(GONE);
+        expect([await empty(page), await print(page).isDisabled()]).toEqual([true, true]);
+        // It is over: the page asks nothing more.
+        const { length } = stage.asked;
+        await page.clock.runFor(70_000);
+        expect(stage.asked).toHaveLength(length);
+      },
+      {},
+      true,
+    );
+  });
+
+  it("hides the document when an answer is missing, and shows it at the same place after one", async () => {
+    const mine = await make(RUDE_TREE);
+    await visit(
+      mine.path,
+      async (page) => {
+        await page.locator(".mono").waitFor();
+        await page.evaluate(() => scrollTo(0, 700));
+        // Held for ever: the page waits five seconds for the word that the document may stay.
+        const { wait, release } = held();
+        stage.after = () => wait;
+        await page.clock.runFor(31_000);
+        await until(() => status(page).textContent()).toMatch(FAILED);
+        expect([await sheet(page).isVisible(), await print(page).isDisabled()]).toEqual([
+          false,
+          true,
+        ]);
+        release();
+        stage.after = async () => {};
+        stage.before = async () => new Response(null, { status: 503 });
+        await page.getByRole("button", { name: "Riprova" }).click();
+        await page.clock.runFor(8000);
+        expect(await sheet(page).isVisible()).toBe(false);
+        // The page asks again by itself.
+        stage.before = async () => undefined;
+        await until(async () => {
+          await page.clock.runFor(2000);
+          return sheet(page).isVisible();
+        }).toBe(true);
+        expect(await status(page).textContent()).toBe("");
+        expect(await page.evaluate(() => scrollY)).toBe(700);
+      },
+      {},
+      true,
+    );
+  }, 60_000);
+
+  it.each(["offline", "an error of the server", "a withdrawal"])(
+    "is out of sight as soon as the person leaves, and stays so on return with %s",
+    async (what) => {
+      const mine = await make(RUDE_TREE);
+      await visit(mine.path, async (page) => {
+        await page.locator(".mono").waitFor();
+        expect(await look(page, true)).toBe(false);
+        const { length } = stage.asked;
+        if (what === "offline") stage.offline = true;
+        else if (what === "a withdrawal") await consent(mine.contact, "no");
+        else stage.before = async () => new Response(null, { status: 503 });
+        // Nothing is asked while nobody looks.
+        await page.waitForTimeout(1500);
+        expect(stage.asked).toHaveLength(length);
+        expect(await look(page, false)).toBe(false);
+        await until(() => status(page).textContent()).toMatch(
+          what === "a withdrawal" ? GONE : FAILED,
+        );
+        expect([await sheet(page).isVisible(), await print(page).isDisabled()]).toEqual([
+          false,
+          true,
+        ]);
+        if (what === "a withdrawal") return expect(await empty(page)).toBe(true);
+        stage.offline = false;
+        stage.before = async () => undefined;
+        await until(() => sheet(page).isVisible()).toBe(true);
+        expect(await print(page).isEnabled()).toBe(true);
+      });
+    },
+    30_000,
+  );
+
+  it("does not open the print with an answer that comes late or after the person left", async () => {
+    const mine = await make(RUDE_TREE);
+    await visit(mine.path, async (page) => {
+      await page.locator(".mono").waitFor();
+      const press = async () => {
+        const answered = held();
+        const { wait, release } = held();
+        stage.after = async (op) => {
+          if (op !== "print") return;
+          answered.release();
+          await wait;
+        };
+        await print(page).click();
+        await answered.wait;
+        return release;
+      };
+      // Weft said yes, the person left and came back, and only then the answer arrives.
+      let release = await press();
+      await look(page, true);
+      await look(page, false);
+      await until(() => sheet(page).isVisible()).toBe(true);
+      release();
+      await until(() => status(page).textContent()).toMatch(NOT_PRINTED);
+      await page.waitForTimeout(500);
+      expect(await printed(page)).toBe(0);
+      // Weft said yes and the consent ended before the answer arrived, long after its time.
+      release = await press();
+      await consent(mine.contact, "no");
+      await until(() => status(page).textContent()).toMatch(GONE);
+      release();
+      await page.waitForTimeout(500);
+      expect([await printed(page), await empty(page)]).toEqual([0, true]);
+      // What was asked is in the history, also when no paper came out.
+      expect(await prints(mine.contact)).toBe(2);
+    });
+  }, 40_000);
+
+  it("keeps a hidden document off the paper, and one in sight on it to the end", async () => {
+    await visit(plain.path, async (page) => {
+      await page.getByRole("heading", { name: "Panel plan" }).waitFor();
+      await page.emulateMedia({ media: "print" });
+      const paper = (event?: string) =>
+        page.evaluate((name) => {
+          if (name) dispatchEvent(new Event(name));
+          return document.getElementById("document")?.getClientRects().length !== 0;
+        }, event);
+      expect(await paper("beforeprint")).toBe(true);
+      expect(await look(page, true)).toBe(true);
+      expect(await paper("afterprint")).toBe(false);
+      expect(await paper("beforeprint")).toBe(false);
+    });
+  });
+
   it("offers to try again when the network fails", async () => {
     let down = true;
     // A browser may repeat a request by itself, so the network stays down until the page says so.
     stage.before = async () => {
       if (down) throw new Error("The network of the test");
+      return undefined;
     };
     await visit(plain.path, async (page) => {
       const again = page.getByRole("button", { name: "Riprova" });
@@ -724,7 +908,10 @@ it("closes with the plugin that is removed, and opens again when it is restored 
   expect(await code()).toBe(200);
   await changePlugin(business, company, owner, "disable", PLUGIN, options());
   expect(await code()).toBe(200);
-  await changePlugin(business, company, owner, "uninstall", PLUGIN, options());
+  const documents = (await personalDocumentCounts(business, company, owner)).get(PLUGIN) ?? 0;
+  expect(
+    await changePlugin(business, company, owner, "uninstall", PLUGIN, { ...options(), documents }),
+  ).toEqual({ answer: "uninstalled" });
   expect(await code()).toBe(404);
   // A private plugin comes back with its package.
   await install(false);

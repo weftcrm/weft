@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { ASK } from "./ask";
 
 /**
  * Plain browser JavaScript of Weft's page around a plugin screen. Static: everything about the
@@ -78,24 +79,7 @@ function end(reason) {
 el("again").onclick = () => location.reload();
 
 // Every request of this page is made here, for the check and for the gate below and for nothing else.
-// The answer carries the period of its question.
-async function ask(url, body, patience) {
-  const mine = period;
-  let reply, code = 0;
-  try {
-    const response = await fetch(url, {
-      method: "POST",
-      cache: "no-store",
-      redirect: "manual",
-      headers: { "content-type": "application/json" },
-      body,
-      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(patience)]),
-    });
-    code = response.status;
-    if ((response.headers.get("content-type") || "").startsWith("application/json")) reply = await response.json();
-  } catch {}
-  return { mine, reply, code };
-}
+${ASK}
 // The one gate. Every request but the check waits here for a good period, as long as its own time
 // lasts. Nothing comes between the last look and the request.
 async function leave(url, body, until) {

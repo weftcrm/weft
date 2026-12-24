@@ -2,6 +2,8 @@
 // The guide lists all that a personal document may hold: the lists must be those of the check.
 import { readFileSync } from "node:fs";
 import {
+  checkDocumentStyle,
+  checkPersonalDocument,
   DOCUMENT_ATTRIBUTES,
   DOCUMENT_LIMITS,
   DOCUMENT_PROBLEMS,
@@ -57,6 +59,54 @@ describe("the guide on personal documents", () => {
       `units: ${STYLE_UNITS.join(" ")}`,
       `selectors: ${STYLE_PSEUDO.join(" ")}`,
     ]);
+  });
+
+  it("lets the style say what the guide says, and nothing next to it", () => {
+    const style = (declaration: string) => checkDocumentStyle(`p{${declaration}}`).ok;
+    const every = new Set(
+      (block("Properties with fixed words") ?? []).flatMap(
+        (line) => line.split(": ")[1]?.split(" ") ?? [],
+      ),
+    );
+    for (const line of block("Properties with fixed words") ?? []) {
+      const [property, words] = line.split(": ") as [string, string];
+      const named = words.split(" ");
+      for (const word of [...every, '""', '"a"', "inherit", "var(--a)", ""])
+        expect(style(`${property}:${word}`), `${property}:${word}`).toBe(named.includes(word));
+    }
+    for (const property of block("Other parts of the style")?.[0]?.split(": ")[1]?.split(" ") ?? [])
+      expect(
+        [100, 101].map((n) => style(`${property}:${n}`)),
+        property,
+      ).toEqual([true, false]);
+  });
+
+  it("refuses every name that the guide keeps for Weft", () => {
+    expect(guide).toContain("Classes, ids, shapes, clips and variables cannot start with `weft`.");
+    const found = (body: unknown[], more: object = {}) =>
+      checkPersonalDocument({ lang: "en", body: [["h1", "Plan"], ...body], ...more }).ok;
+    const drawing = (node: unknown) => ["svg", { viewBox: [0, 0, 1, 1], "aria-label": "x" }, node];
+    const rect = [["rect"]];
+    for (const [name, free] of [
+      ["own", true],
+      ["weft", false],
+      ["weft-a", false],
+      ["weftish", false],
+    ] as const)
+      expect(
+        [
+          found([["p", { class: name }, "x"]]),
+          found([["p", { class: `a ${name}` }, "x"]]),
+          found([["p", { id: name }, "x"]]),
+          found([["p", { vars: { [name]: 1 } }, "x"]]),
+          found([drawing(["shape", { name }])], { shapes: { [name]: rect } }),
+          found([drawing(["g", { clip: name }])], { clips: { [name]: rect } }),
+          checkDocumentStyle(`.${name}{color:red}`).ok,
+          checkDocumentStyle(`p{--${name}:1px}`).ok,
+          checkDocumentStyle(`p{color:var(--${name})}`).ok,
+        ],
+        name,
+      ).toEqual(Array(9).fill(free));
   });
 
   it("gives the limits and explains every problem", () => {
