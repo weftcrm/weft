@@ -129,6 +129,8 @@ Right after `init`, keep a second copy of **weft.env and backup.key** in a passw
 
 PostgreSQL 19 is the default. For 18, put a digest-pinned official image in `WEFT_POSTGRES_IMAGE` before `install`. Never change the major version of an existing installation: an archive returns only to the major that made it, and `restore` checks this before it creates anything.
 
+The containers cannot gain privileges, and only the database can write to its own container. Weft and the edge write to their volumes and to temporary memory.
+
 Define this helper in each root shell. It reads logs and runs commands in the containers:
 
 ```sh

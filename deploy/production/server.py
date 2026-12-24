@@ -918,7 +918,8 @@ def fresh(copy=False):
     sql("".join(f"alter role weft_{role} password '{cfg['WEFT_' + role.upper() + '_PASSWORD']}';"
                 for role in (*ROLES, "migrator")))
     phase = "file store"
-    dc("run", "--rm", "--no-deps", "-T", "--user", "0", "--entrypoint", "sh", "retain",
+    dc("run", "--rm", "--no-deps", "-T", "--user", "0", "--cap-add", "CHOWN", "--cap-add", "FOWNER",
+       "--entrypoint", "sh", "retain",
        "-ec", 'cd /var/lib/weft/files; mkdir "$1"; chown node:node "$1" tmp; chmod 700 "$1" tmp',
        "sh", company)
     return emptied
