@@ -29,9 +29,12 @@ begin
   return query select * from weft.plugin_context_before_access($1,$2,$3,$4);
 end $$;
 
--- The interactive operations of one plugin that the person of this session may start on some
--- contact. Empty for everybody else, with nothing about the plugin. Nobody can ask it about
--- another person.
+-- The interactive operations of one plugin that the role and the branches of the person of this
+-- session allow: a role that reads contacts, a branch, the plugin on, and the operation declared
+-- in its card. It does not ask whether a contact exists today that the person may read: a role
+-- that reads only its own contacts counts before the first one is assigned. The page and each
+-- call ask about the one contact. Empty for everybody else, with nothing about the plugin. Nobody
+-- can ask it about another person.
 create function weft.interactive_person(p_plugin text) returns text[]
 language plpgsql stable security definer set search_path='' as $$
 declare

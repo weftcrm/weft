@@ -39,10 +39,11 @@ export interface PluginScreenRequest {
 }
 
 /**
- * The interactive operations of a plugin that this person may start on some contact. The database
- * asks the same function before it opens the context of a call (`weft.interactive_issue`). The
- * contact is not known here, and the publisher's script could read it in its own address. The page
- * that opens the screen and each call ask about that one contact.
+ * The interactive operations of a plugin that the role and the branches of this person allow, also
+ * when no contact exists today that the person may read. The database asks the same function before
+ * it opens the context of a call (`weft.interactive_issue`). The contact is not known here, and the
+ * publisher's script could read it in its own address. The page that opens the screen and each call
+ * ask about that one contact.
  */
 async function startableOperations(
   business: pg.Pool,

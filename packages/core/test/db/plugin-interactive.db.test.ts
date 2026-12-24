@@ -2826,6 +2826,37 @@ describe("screens of a signed package", () => {
     );
   }, 60_000);
 
+  it("gives them by role and branch, before the person has a contact to read", async () => {
+    const ada = await newcomer("Ada");
+    const contactId = await contact();
+    const target = {
+      companyId: company,
+      actor: ada,
+      pluginId: id,
+      operation: "core.plugin.records@1",
+      targetId: contactId,
+      interactive: "workshop.estimate@1",
+    } as const;
+    await setPersonRoles(business, company, owner, ada.id, [await role("read", "{name}", "own")]);
+    expect(await as(ada)).toBe("permission_lost");
+    await setPersonSites(business, company, owner, ada.id, [site]);
+
+    const { rows } = await admin.query(
+      "select count(*)::int as own from weft.contacts where assignee=$1",
+      [ada.id],
+    );
+    expect(rows).toEqual([{ own: 0 }]);
+    expect(await as(ada)).toBe("ok");
+    // The contact is a question of the call, and there the answer is still no.
+    expect(await issuePluginContext(business, target)).toBeNull();
+
+    await admin.query("update weft.contacts set assignee=$2 where id=$1", [contactId, ada.id]);
+    const token = await issuePluginContext(business, target);
+    if (!token) throw new Error("The call did not open on the person's own contact");
+    await releasePluginContext(business, target, token);
+    expect(await as(ada)).toBe("ok");
+  }, 30_000);
+
   it("leaves the rights of every plugin context as they were before 0133", async () => {
     const person = (await newcomer("Ada")).id;
     const far = await createSite(business, company, owner, "Milano");
