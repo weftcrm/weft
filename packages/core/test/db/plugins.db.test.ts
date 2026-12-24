@@ -5318,7 +5318,11 @@ it("shares one company record across contacts and protects concurrent writes and
   expect(await changes.change("unlink", a, 1)).toEqual({ status: "denied" });
   expect(await changes.change("link", remote, 1)).toEqual({ status: "denied" });
   expect(await northView.change("link", b, 1)).toEqual({ status: "denied" });
-  const concurrent = await Promise.all([changes.change("link", b, 1), second.change("link", b, 1)]);
+  // The context of a contact that the record does not name yet cannot add it. Both callers below are
+  // on a contact of the record, so the order in which they arrive does not matter.
+  expect(await second.change("link", b, 1)).toEqual({ status: "denied" });
+  const rival = await context(sales, a, db.pool(BUSINESS_ROLE, 1));
+  const concurrent = await Promise.all([changes.change("link", b, 1), rival.change("link", b, 1)]);
   expect(concurrent.map((r) => r.status).sort()).toEqual(["saved", "version_conflict"]);
   expect(await southView.read("links")).toEqual({ status: "denied" });
   expect(await changes.change("unlink", b, 2)).toMatchObject({ status: "saved", version: 3 });
