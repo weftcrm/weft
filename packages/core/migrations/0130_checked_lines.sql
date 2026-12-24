@@ -246,40 +246,67 @@ revoke all on function weft.quote_accept_guard() from public;
 create trigger quote_accept_guard before update of status on weft.quotes for each row
   when (new.status='accepted' and old.status is distinct from new.status) execute function weft.quote_accept_guard();
 
--- The only way in for a checked line: a person in the web. The caller names the article and
--- every condition of the price that person saw: its row, its list, the amount, the currency,
--- the tax and the discount of the quote. The server finds the price and writes the text. If
--- one condition is another one now, nothing is saved and the refusal carries the present ones.
-create function weft.quote_line_add_checked(p_call uuid,p_line uuid,p_quote uuid,p_kind text,p_data jsonb,
-  p_quantity integer,p_category text,p_discount integer,p_seen jsonb,p_language text) returns text[]
-language plpgsql volatile security definer set search_path='' as $$
-declare verdict jsonb; price record; present jsonb; problem text; kept text[];
+-- The summary of a line before it is saved: article, price, tax, discounts, text and totals. The
+-- caller names the article and never a price. The page shows it, the save makes it again.
+create function weft.quote_line_offer(p_quote uuid,p_kind text,p_data jsonb,p_quantity integer,
+  p_category text,p_discount integer,p_language text) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare person uuid:=weft.require_web_credential(); q record; price record; verdict jsonb; rate integer;
+  amount bigint; net bigint; vat bigint;
 begin
-  perform weft.require_web_credential();
-  perform weft.lock_team(weft.require_company());
-  if not weft.catalog_can_read() then raise exception 'catalog read required' using errcode='42501'; end if;
-  if (p_language in ('it','en')) is not true then raise exception 'a language is required' using errcode='22023'; end if;
+  select x.tax_snapshot as snap,x.discount_bps as discount into q from weft.quotes x
+    join weft.contacts c on c.id=x.contact_id and c.merged_into is null where x.id=p_quote
+      and weft.grant_covers(person,'quote','update','{lines}',x.id,array[c.site_id],c.assignee);
+  if not found or not weft.catalog_can_read() then
+    raise exception 'no bundle adds a line with a price to this quote' using errcode='42501'; end if;
   verdict:=weft.line_check(weft.line_rules(p_kind),p_data);
   if verdict ? 'problem' then perform weft.line_refuse(verdict); end if;
-  select p.id,p.withdrawn_at,jsonb_build_object('priceId',p.id,'listId',l.id,'amountMinor',
-      p.amount_minor::text,'currency',l.currency,'vatIncluded',l.vat_included) as shown into price
-    from weft.prices p join weft.price_lists l on l.id=p.price_list_id
+  select p.id,p.withdrawn_at,p.amount_minor,l.id as list,l.currency,l.vat_included into price
+    from weft.prices p join weft.price_lists l on l.id=p.price_list_id and l.currency=q.snap->>'currency'
     where p.line_kind=p_kind and p.line_item=verdict->'item' order by p.withdrawn_at desc nulls first limit 1;
-  problem:=case when price.id is null then 'price_missing' when price.withdrawn_at is not null then 'price_withdrawn' end;
-  if problem is not null then perform weft.line_refuse(jsonb_build_object('problem',problem)); end if;
-  kept:=weft.quote_line_add_base(p_call,p_line,p_quote,p_kind,price.id,verdict#>>array['text',p_language],
-    p_quantity,p_category,p_discount,p_data);
-  select price.shown||jsonb_build_object('rateBps',l.rate_bps,'quoteDiscountBps',q.discount_bps) into present
-    from weft.quote_lines l join weft.quotes q on q.id=l.quote_id where l.id=p_line;
-  if present is distinct from p_seen then
-    perform weft.line_refuse(jsonb_build_object('problem','price_changed','price',present));
-  end if;
+  if price.id is null then perform weft.line_refuse('{"problem":"price_missing"}'); end if;
+  if price.withdrawn_at is not null then perform weft.line_refuse('{"problem":"price_withdrawn"}'); end if;
+  rate:=(select c->>'rate_bps' from jsonb_array_elements(q.snap->'categories') c where c->>'id'=p_category);
+  if rate is null or (p_quantity between 1 and 9999 and p_language in ('it','en')) is not true then
+    raise exception 'a line needs a category of its quote, a quantity and a language' using errcode='22023'; end if;
+  amount:=weft.quote_discount(price.amount_minor*p_quantity,p_discount,q.snap->>'rounding');
+  if q.snap->>'rule'='before_tax' then amount:=weft.quote_discount(amount,q.discount,q.snap->>'rounding'); end if;
+  net:=case when price.vat_included then weft.tax_div_half_up(amount*10000,10000+rate) else amount end;
+  vat:=case when price.vat_included then amount-net else weft.tax_div_half_up(amount*rate,10000) end;
+  return jsonb_build_object('priceId',price.id,'listId',price.list,'amountMinor',price.amount_minor::text,
+    'currency',price.currency,'vatIncluded',price.vat_included,'category',p_category,'rateBps',rate,
+    'quantity',p_quantity,'discountBps',p_discount,'quoteDiscountBps',q.discount,
+    'text',verdict#>>array['text',p_language],'netMinor',net::text,'vatMinor',vat::text,'grossMinor',(net+vat)::text);
+end $$;
+revoke all on function weft.quote_line_offer(uuid,text,jsonb,integer,text,integer,text) from public;
+grant execute on function weft.quote_line_offer(uuid,text,jsonb,integer,text,integer,text) to weft_business;
+
+-- The only way in for a checked line: a person in the web. Under the locks the summary is made again
+-- and must be p_seen in every part. It stops a change between view and save, and proves no look.
+create function weft.quote_line_add_checked(p_call uuid,p_line uuid,p_quote uuid,p_kind text,p_data jsonb,
+  p_quantity integer,p_category text,p_discount integer,p_language text,p_seen jsonb) returns text[]
+language plpgsql volatile security definer set search_path='' as $$
+declare offer jsonb; kept text[];
+begin
+  perform weft.lock_team(weft.require_company());
+  perform from weft.quotes q where q.id=p_quote for update;
+  offer:=weft.quote_line_offer(p_quote,p_kind,p_data,p_quantity,p_category,p_discount,p_language);
+  if offer is distinct from p_seen then
+    perform weft.line_refuse(jsonb_build_object('problem','summary_changed','summary',offer)); end if;
+  kept:=weft.quote_line_insert(p_call,p_line,p_quote,p_kind,(offer->>'priceId')::uuid,offer->>'text',p_quantity,p_data)
+    ||array[p_category,p_discount::text,offer->>'amountMinor'];
+  update weft.quote_lines set unit_minor=(offer->>'amountMinor')::bigint,vat_included=(offer->>'vatIncluded')::boolean,
+    category=p_category,rate_bps=(offer->>'rateBps')::integer,discount_bps=p_discount,net_minor=(offer->>'netMinor')::bigint,
+    vat_minor=(offer->>'vatMinor')::bigint,gross_minor=(offer->>'grossMinor')::bigint where id=p_line and quote_id=p_quote;
+  update weft.quote_line_facts set category=p_category,discount_bps=p_discount,unit_minor=(offer->>'amountMinor')::bigint
+    where id=p_call and line_id=p_line;
+  update weft.team_effects set previous=kept where id=p_call;
   set constraints weft.quote_line_guard immediate;
   set constraints weft.quote_line_guard deferred;
   return kept;
 end $$;
-revoke all on function weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,jsonb,text) from public;
-grant execute on function weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,jsonb,text) to weft_business;
+revoke all on function weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,text,jsonb) from public;
+grant execute on function weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,text,jsonb) to weft_business;
 
 insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,keep_days,
   grant_resource,grant_operation,grant_fields,changes_team)
@@ -379,14 +406,12 @@ begin
     ('quote_line_kinds_for()','where weft.quote_line_kind_live(','where not k.checked and weft.quote_line_kind_live(',7),
     -- The data travels with the insert, so a line of a checked kind is never free, not even for
     -- a moment. Its plugin is judged with its rules, not here a second time.
-    ('quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer)','p_quantity integer)','p_quantity integer, p_data jsonb)',7.1),
+    ('quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer)','p_quantity integer)','p_quantity integer, p_data jsonb DEFAULT NULL)',7.1),
     ('quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer,jsonb)','if not weft.quote_line_kind_live(','if not found_kind.checked and not weft.quote_line_kind_live(',7.2),
     ('quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer,jsonb)','kept_body := btrim(p_body)','kept_body := weft.quote_line_text(p_body)',7.3),
     ('quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer,jsonb)','position, kind, price_id, body, quantity)
     values (company, p_line, found_quote.id, next_position, p_kind, p_price, kept_body, p_quantity)','position, kind, price_id, body, quantity, data)
     values (company, p_line, found_quote.id, next_position, p_kind, p_price, kept_body, p_quantity, p_data)',7.4),
-    ('quote_line_add_base(uuid,uuid,uuid,text,uuid,text,integer,text,integer)','p_discount integer)','p_discount integer, p_data jsonb DEFAULT NULL)',7.5),
-    ('quote_line_add_base(uuid,uuid,uuid,text,uuid,text,integer,text,integer,jsonb)','p_body, p_quantity)','p_body, p_quantity, p_data)',7.6),
     ('quote_revise(uuid,uuid,uuid)','net_minor, vat_minor, gross_minor
       )','net_minor, vat_minor, gross_minor, data
       )',9),
@@ -436,6 +461,4 @@ begin
   end loop;
 end $patch$;
 drop function weft.quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer);
-drop function weft.quote_line_add_base(uuid,uuid,uuid,text,uuid,text,integer,text,integer);
-revoke all on function weft.quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer,jsonb),
-  weft.quote_line_add_base(uuid,uuid,uuid,text,uuid,text,integer,text,integer,jsonb) from public;
+revoke all on function weft.quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer,jsonb) from public;

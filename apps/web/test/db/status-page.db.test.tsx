@@ -5,11 +5,13 @@ import {
   enqueuePing,
   JOBS_ROLE,
   MIGRATIONS,
+  MIGRATOR_ROLE,
   RUNTIME_ROLE,
   recordInstallation,
   runOnce,
   withCompany,
 } from "@weft/core";
+import { loadShippedMigrations, migrate } from "@weft/core/admin";
 import { createTestDatabase, type TestDatabase } from "@weft/core/testing";
 import pg from "pg";
 import { renderToStaticMarkup } from "react-dom/server";
@@ -221,6 +223,38 @@ describe("status page", () => {
       await admin.end();
     }
   });
+
+  it("says that the database is behind while its migrations are not all applied", async () => {
+    const logged: string[] = [];
+    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
+      logged.push(args.map(String).join(" "));
+    });
+    const old = await createTestDatabase({ migrate: false });
+    try {
+      const migrator = await old.connect(MIGRATOR_ROLE);
+      const migrations = await loadShippedMigrations();
+      await migrate(migrator, migrations.slice(0, 24));
+      await closeRuntimePool();
+      process.env.WEFT_DATABASE_URL = old.urlFor(RUNTIME_ROLE);
+      expect(await render()).toContain(
+        "The database is behind this version of Weft: its migrations are not all applied.",
+      );
+      expect(logged.join("\n")).toMatch(/the database has no function weft\.oauth_client\(/);
+      resetFakeRequest({ cookie: "it" });
+      expect(await render()).toContain(
+        "Il database è più vecchio di questa versione di Weft: mancano delle migrazioni.",
+      );
+      // The same process serves the page once the update is finished.
+      await migrate(migrator, migrations);
+      resetFakeRequest({ cookie: "en" });
+      expect(await render()).toContain(
+        `<dd>${MIGRATIONS.length} of ${MIGRATIONS.length} applied</dd>`,
+      );
+    } finally {
+      await closeRuntimePool();
+      await old.drop();
+    }
+  }, 30_000);
 
   it("refuses a connection whose role has more privileges than weft_runtime", async () => {
     const logged: string[] = [];

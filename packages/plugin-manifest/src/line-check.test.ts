@@ -109,6 +109,38 @@ it("measures the text in the form in which it is saved", () => {
   expect(spaced("Shelf\u2028")).not.toBe("accepted");
 });
 
+it("measures the whole sentence, with the longest value in every place", () => {
+  /** A sentence of 500 characters with these spaces around the text of the line, plus `extra`. */
+  const sized = (extra: number, before = "", after = "") =>
+    issue((r) => {
+      const name = both("N".repeat(40));
+      r.fields[0].values.pine = name;
+      r.fields[1].max = 1_000;
+      r.parts.names = { left: name, right: name, one: both("One") };
+      r.parts.fields = ["finish", "colour"].map((key) => ({
+        key,
+        name: both(key),
+        values: { raw: both("Raw"), long: name },
+      }));
+      // The longest layout counts, wherever it is. Two parts with the longest names: 254.
+      r.parts.layouts = [{ parts: ["one"] }, { parts: ["left", "right"] }, { parts: ["one"] }].map(
+        (layout) => ({ ...layout, when: { width: { min: 60, max: 90 } } }),
+      );
+      // Four times the model, 160, with the width, 4. The rest is text, and 🪵 is one character.
+      const rest = `🪵${"T".repeat(81 + extra - after.length)}`;
+      r.text = both(`${before}${rest}${"{model}".repeat(4)}{width}${after}`);
+    });
+  // Spaces at the two ends are not saved. Spaces before the first part are in the sentence.
+  for (const [before, after] of [
+    ["", ""],
+    ["   ", ""],
+    ["", "   "],
+  ] as const) {
+    expect(sized(0, before, after), JSON.stringify([500, before, after])).toBe("accepted");
+    expect(sized(1, before, after), JSON.stringify([501, before, after])).toBe(".text.it");
+  }
+});
+
 it("refuses free text, prices and a printed text that a quote line cannot hold", () => {
   for (const change of [
     (r) => (r.fields[0].pattern = ".*"),

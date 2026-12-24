@@ -395,6 +395,11 @@ the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those
 grants on their next connection. Start the new processes after migration.
+From `0130_checked_lines`, a new process also refuses a database that misses
+one of its functions, and its error names each one. If a process starts
+too early, `/stato` shows how many migrations are applied, or says that the
+database is behind. Finish the migrations: the process connects again without
+a restart.
 Migration `0053_credentials` rewrites the audit, attempt and team effect tables
 under exclusive locks. Allow downtime and free disk. See
 [Assistant credentials](/docs/self-hosting/security). Migration `0059_assistant_reads` is the per-person and per-connection quota for MCP reads. Migration `0060_assistant_writes` adds the per-person write windows and the request-key table. A hand-run install also starts `node src/main.ts` from `packages/mcp` with `WEFT_ASSISTANT_DATABASE_URL` (the `weft_assistant` login), `WEFT_COMPANY_ID`, `WEFT_BASE_URL` and `WEFT_EDGE_SECRET`. Assistants stay disabled until an owner turns them on.

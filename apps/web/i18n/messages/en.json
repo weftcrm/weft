@@ -1332,6 +1332,7 @@
   "status.notConfigured": "The database is not configured: WEFT_DATABASE_URL is not set.",
   "status.unreachable": "The database cannot be reached.",
   "status.refused": "The database connection was refused: it is not a plain weft_runtime connection.",
+  "status.behind": "The database is behind this version of Weft: its migrations are not all applied. Finish the update.",
   "setup.title": "Set up Weft",
   "setup.intro": "Create the owner of the company with the install code you received when Weft was installed. This page works once.",
   "setup.code": "Install code",

@@ -16,6 +16,8 @@ export interface PoolOptions {
   onIdleError?: (error: Error) => void;
   /** Most connections open at once. Defaults to 10. */
   max?: number;
+  /** For a step of the installer that runs before the last migrations: functions may be missing. */
+  behind?: boolean;
 }
 
 /** The waits of the runtime pool, so a database that stops answering fails fast. */
@@ -51,7 +53,7 @@ export function createPool(connectionString: string, options: PoolOptions = {}):
         ? 5000
         : (options.statementTimeoutMillis ?? POOL_TIMEOUTS.statementTimeoutMillis),
     query_timeout: options.queryTimeoutMillis ?? POOL_TIMEOUTS.queryTimeoutMillis,
-    onConnect: (client) => assertRuntimeConnection(client, role),
+    onConnect: (client) => assertRuntimeConnection(client, role, options.behind),
   });
   const onIdleError = options.onIdleError ?? logIdleError;
   pool.on("error", (error) => onIdleError(error));

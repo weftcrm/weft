@@ -215,23 +215,25 @@ export function checkLineRules(check: LineCheck, path: string): ManifestIssue | 
   )
     return refused("parts.layouts");
   if (!check.rows.every((row) => validWhen(row.when, all))) return refused("rows");
-  // The database composes this text: refuse here a card whose text could not be saved.
-  const longest = (field: LineField | undefined, locale: "it" | "en") =>
-    field?.values
-      ? Math.max(...Object.values(field.values).map((value) => value[locale].length))
-      : String(field?.max ?? "").length;
+  // The database composes this text: refuse here a card whose text could not be saved. This is
+  // the whole sentence, with the longest value in every place, in the form that the save keeps.
+  const size = (text: string) => [...text].length;
+  const longest = (texts: string[]) =>
+    texts.reduce((best, text) => (size(text) > size(best) ? text : best), "");
   for (const locale of ["it", "en"] as const) {
-    let length = lineText(check.text[locale]).replace(/\{([^}]+)\}/g, (_, field: string) =>
-      "x".repeat(longest(line.get(field), locale)),
-    ).length;
-    if (parts) {
-      const one = parts.fields.reduce((sum, field) => sum + 3 + longest(field, locale), 0);
-      const count = Math.max(...parts.layouts.map((layout) => layout.parts.length));
-      length +=
-        count *
-        (4 + one + Math.max(...Object.values(parts.names).map((part) => part[locale].length)));
-    }
-    if (length > MAX_TEXT) return refused(`text.${locale}`);
+    const value = (field?: LineField) =>
+      "x".repeat(
+        size(longest(Object.values(field?.values ?? {}).map((name) => name[locale]))) ||
+          `${field?.max}`.length,
+      );
+    const bits = parts?.fields.map(value).join(" · ");
+    const tails = parts?.layouts.map((layout) =>
+      layout.parts.map((part) => `; ${parts.names[part]?.[locale]}: ${bits}`).join(""),
+    );
+    const head = check.text[locale].replace(/\{([^}]+)\}/g, (_, field: string) =>
+      value(line.get(field)),
+    );
+    if (size(lineText(head + longest(tails ?? []))) > MAX_TEXT) return refused(`text.${locale}`);
   }
   return undefined;
 }

@@ -76,10 +76,11 @@ beforeEach(async () => {
   admin = await db.connect("admin");
   oldBusiness = await db.connect(BUSINESS_ROLE);
   originalGrants = await sessionGrants(oldBusiness);
-  business = createPool(db.urlFor(BUSINESS_ROLE), { role: BUSINESS_ROLE });
-  indexer = createPool(db.urlFor(INDEXER_ROLE), { role: INDEXER_ROLE });
-  jobs = createPool(db.urlFor(JOBS_ROLE), { role: JOBS_ROLE });
-  const runtime = createPool(db.urlFor(RUNTIME_ROLE), { role: RUNTIME_ROLE });
+  // These pools meet a database at 0022 on purpose: the functions of later versions are missing.
+  business = createPool(db.urlFor(BUSINESS_ROLE), { role: BUSINESS_ROLE, behind: true });
+  indexer = createPool(db.urlFor(INDEXER_ROLE), { role: INDEXER_ROLE, behind: true });
+  jobs = createPool(db.urlFor(JOBS_ROLE), { role: JOBS_ROLE, behind: true });
+  const runtime = createPool(db.urlFor(RUNTIME_ROLE), { role: RUNTIME_ROLE, behind: true });
   const hash = async () => "hash-of-fixture-password";
   const actor = async (id: string): Promise<WebActor> => ({
     kind: "user",

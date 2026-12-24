@@ -4,7 +4,8 @@
 # on the database they are already using. 0024 creates the file objects and
 # revokes them from public. It grants nothing, so a fresh S22 connection opened
 # after the migration commits is still a connection S22 accepts. Replace both
-# processes before granting access in 0025, then exercise the S23 upload.
+# processes before granting access in 0025. The app under test refuses that old
+# database and says so, then exercises the upload once the migrations are in.
 #
 # The checkout that runs this script is the version under test. S22 is a
 # detached worktree of the recorded pin, outside this repository. The recorded
@@ -153,8 +154,8 @@ import {
 import { openFullSession } from "@weft/core/testing";
 import pg from "pg";
 const company = process.env.WEFT_COMPANY_ID;
-const runtime = createPool(process.env.WEFT_DATABASE_URL, { role: RUNTIME_ROLE });
-const business = createPool(process.env.WEFT_BUSINESS_DATABASE_URL, { role: BUSINESS_ROLE });
+const runtime = createPool(process.env.WEFT_DATABASE_URL, { role: RUNTIME_ROLE, behind: true });
+const business = createPool(process.env.WEFT_BUSINESS_DATABASE_URL, { role: BUSINESS_ROLE, behind: true });
 const hash = () => hashPassword(process.env.WEFT_COMPAT_PASSWORD);
 const code = await issueInstallCode(runtime, company);
 const ownerId = await createOwner(runtime, company, {
@@ -278,10 +279,15 @@ WEB_PID=""
 
 NODE_ENV=production PORT=3100 bash -c 'cd "$1/apps/web" && exec node server.ts' _ "$ROOT" >"$WEB_LOG" 2>&1 &
 WEB_PID=$!
-wait_for_stato "S23 before file grants"
-read_contact
-grep -q 'Files are temporarily unavailable' "$PARENT/contact.html"
-! grep -q 'id="contact-file"' "$PARENT/contact.html"
+wait_for_stato "this app before its migrations"
+# The database is behind this app: it says so and serves no page with data.
+curl -sS --max-time 10 -H 'Accept-Language: en' -o "$PARENT/stato.html" "$BASE/stato"
+grep -q 'The database is behind this version of Weft' "$PARENT/stato.html"
+curl -sS --max-time 10 -b "$PARENT/cookies" -o "$PARENT/contact.html" "$BASE/contacts/$CONTACT"
+if grep -q 'Rollout Contact' "$PARENT/contact.html"; then
+  echo "the app served a contact from a database behind its version"
+  exit 1
+fi
 
 printf '%s\n' '%PDF-1.4' '% Rollout fixture' >"$PARENT/check.pdf"
 post_upload() {
@@ -289,11 +295,10 @@ post_upload() {
     -w '%{http_code}' -H "Origin: $BASE" -F "file=@$PARENT/check.pdf;type=application/pdf" \
     "$BASE/contacts/$CONTACT/files"
 }
-test "$(post_upload)" = 303
-grep -qi 'fileError=unavailable' "$PARENT/upload.headers"
 test ! -e "$WEFT_FILE_ROOT"
 
 WEFT_MIGRATOR_DATABASE_URL="$MIGRATOR" node "$ROOT/packages/core/src/cli.ts" migrate
+# The same process serves again, without a restart.
 read_contact
 grep -q 'id="contact-file"' "$PARENT/contact.html"
 test "$(post_upload)" = 303
@@ -310,4 +315,4 @@ for attempt in $(seq 1 15); do
   sleep 1
 done
 test "$(ping_count)" -gt "$before"
-echo "S22 reconnected at 0024 and S23 served an authenticated upload and processed jobs after the grants"
+echo "S22 reconnected at 0024. This app refused the old database, then served an authenticated upload and processed jobs after the migrations"

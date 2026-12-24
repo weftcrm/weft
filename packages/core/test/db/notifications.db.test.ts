@@ -370,7 +370,8 @@ describe("rollout", () => {
           .filter((grant) => !added.includes(grant) && !PLUGIN_GRANTS[role]?.includes(grant))
           .sort(),
       );
-      expect(await runtimeConnectionProblems(client, role), role).toEqual([]);
+      // Nothing is held in excess. A check that needs every function refuses a database at 0027.
+      expect(await runtimeConnectionProblems(client, role, true), role).toEqual([]);
       await client.end();
     }
     expect(await triggers()).toEqual([]);

@@ -6,6 +6,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import {
   ASSISTANT_ROLE,
   BUSINESS_ROLE,
@@ -13,7 +14,10 @@ import {
   createPool,
   INTENDED_GRANTS,
   JOBS_ROLE,
+  MIGRATOR_ROLE,
+  type PoolOptions,
   RUNTIME_ROLE,
+  readDatabaseStatus,
   runtimeConnectionProblems,
   sessionGrants,
   UnsafeConnectionError,
@@ -57,9 +61,18 @@ async function problemsAt(url: string, role: string): Promise<string[]> {
   }
 }
 
-/** What the runtime pool does with a new connection to `url`: the refusal, or nothing. */
-async function poolRefusal(url: string): Promise<unknown> {
-  const pool = createPool(url);
+/** Every schema with a function of Weft, for one statement. */
+async function schemas(admin: pg.ClientBase): Promise<string> {
+  const { rows } = await admin.query<{ list: string }>(
+    `select string_agg(quote_ident(nspname), ', ') as list from pg_namespace
+      where nspname like 'weft%'`,
+  );
+  return rows[0]?.list ?? "";
+}
+
+/** What a checked pool does with a new connection to `url`: the refusal, or nothing. */
+async function poolRefusal(url: string, options: PoolOptions = {}): Promise<unknown> {
+  const pool = createPool(url, options);
   try {
     await pool.query("select 1");
     return undefined;
@@ -127,6 +140,64 @@ describe("runtime connection check", () => {
     );
     expect(await problemsAt(database.urlFor(RUNTIME_ROLE), RUNTIME_ROLE)).toEqual([]);
   });
+
+  it("refuses a role that misses any function of its list, and names each one", async () => {
+    const database = await freshDatabase();
+    const admin = await database.connect("admin");
+    for (const role of [RUNTIME_ROLE, JOBS_ROLE, BUSINESS_ROLE, ASSISTANT_ROLE] as const) {
+      const listed = (INTENDED_GRANTS[role] ?? [])
+        .filter((grant) => grant.startsWith("function "))
+        .map((grant) => grant.replace(": EXECUTE", ""));
+      expect(listed.length, role).toBeGreaterThan(5);
+      // Every function of the list goes at once: none may be left out of the answer.
+      await admin.query(
+        `revoke execute on all functions in schema ${await schemas(admin)} from ${role}`,
+      );
+      const url = database.urlFor(role);
+      const why =
+        "a grant was revoked or its migration is not applied: the role has no EXECUTE on ";
+      expect((await problemsAt(url, role)).sort(), role).toEqual(
+        listed.map((name) => why + name).sort(),
+      );
+      expect(await poolRefusal(url, { role }), role).toMatchObject({
+        name: "UnsafeConnectionError",
+        behind: false,
+      });
+      // The step of the installer that runs early is the only one that may go on.
+      expect(await poolRefusal(url, { role, behind: true }), role).toBeUndefined();
+    }
+  }, 30_000);
+
+  it("says that the migrations are missing when a new app meets an old database", async () => {
+    const database = await createTestDatabase({ migrate: false });
+    databases.push(database);
+    const migrator = await database.connect(MIGRATOR_ROLE);
+    const migrations = await loadShippedMigrations();
+    await migrate(migrator, migrations.slice(0, 129));
+    const url = database.urlFor(BUSINESS_ROLE);
+    const refused = (await poolRefusal(url, { role: BUSINESS_ROLE })) as UnsafeConnectionError;
+    expect(refused).toMatchObject({ name: "UnsafeConnectionError", behind: true });
+    const missing =
+      "the migrations of this version are not all applied: the database has no function ";
+    expect(refused.problems.map((problem) => problem.split("(")[0]).sort()).toEqual(
+      ["price_link", "price_withdraw", "quote_line_add_checked", "quote_line_offer"].map(
+        (name) => `${missing}weft.${name}`,
+      ),
+    );
+    expect(refused.message).toContain(refused.problems[0]);
+    // Migration 0130 gives nothing to this role, so the status page still counts the migrations.
+    const runtime = createPool(database.urlFor(RUNTIME_ROLE));
+    try {
+      expect(await readDatabaseStatus(runtime)).toMatchObject({
+        migrations: { applied: 129, total: migrations.length, upToDate: false },
+      });
+    } finally {
+      await runtime.end();
+    }
+    // The same address works once the update is finished.
+    await migrate(migrator, migrations);
+    expect(await poolRefusal(url, { role: BUSINESS_ROLE })).toBeUndefined();
+  }, 30_000);
 
   // Shared-runner CI duration reached 4410 ms, including database creation.
   it("refuses a session that starts with a company context, wherever it is set", async () => {

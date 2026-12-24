@@ -49,7 +49,7 @@ type Ping =
 type Check =
   | { state: "not-configured" }
   | { state: "unreachable" }
-  | { state: "refused" }
+  | { state: "refused" | "behind" }
   | { state: "ready"; status: DatabaseStatus; installation: Installation; ping: Ping };
 
 async function checkInstallation(status: DatabaseStatus): Promise<Installation> {
@@ -90,7 +90,8 @@ async function checkDatabase(): Promise<Check> {
   } catch (error) {
     // Log the reason on the server only; the page says no more than the state.
     console.error(`status page: database check failed: ${(error as Error).message}`);
-    return { state: error instanceof UnsafeConnectionError ? "refused" : "unreachable" };
+    if (!(error instanceof UnsafeConnectionError)) return { state: "unreachable" };
+    return { state: error.behind ? "behind" : "refused" };
   }
   return {
     state: "ready",
@@ -104,6 +105,7 @@ const MESSAGES: Record<Exclude<Check["state"], "ready">, MessageKey> = {
   "not-configured": "status.notConfigured",
   unreachable: "status.unreachable",
   refused: "status.refused",
+  behind: "status.behind",
 };
 
 /** Date and time in UTC, named as such: sites have their own time zones only from S18. */

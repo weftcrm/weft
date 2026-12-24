@@ -55,18 +55,18 @@ export class QuoteIncompleteError extends Error {
 
 type LineLabel = { readonly it: string; readonly en: string };
 
-/** The price a person sees before a checked line is saved, with all that sets its total. */
-export interface SeenPrice {
-  readonly priceId: string;
-  readonly listId: string;
-  readonly amountMinor: bigint;
-  readonly currency: string;
-  readonly vatIncluded: boolean;
-  /** The rate of the chosen category in this quote. */
-  readonly rateBps: number;
-  /** The discount of the whole quote. */
-  readonly quoteDiscountBps: number;
-}
+/**
+ * All that sets a checked line, made by the database before the save and again by the save.
+ * Amounts are minor units as text, so a page can send the summary back unchanged. `rateBps` is
+ * the rate of the category in this quote, `quoteDiscountBps` the discount of the whole quote.
+ */
+export type LineSummary = Readonly<
+  Record<"priceId" | "listId" | "currency" | "category" | "text", string> &
+    Record<"amountMinor" | "netMinor" | "vatMinor" | "grossMinor", string> &
+    Record<"rateBps" | "quantity" | "discountBps" | "quoteDiscountBps", number> & {
+      vatIncluded: boolean;
+    }
+>;
 
 /**
  * A line of a kind with declared rules was refused, or keeps its quote a draft.
@@ -78,8 +78,8 @@ export class QuoteLineRefusedError extends Error {
   readonly line: number | null;
   readonly part: LineLabel | null;
   readonly field: LineLabel | null;
-  /** price_changed only: every condition as it is now, to show and confirm again. */
-  readonly price: SeenPrice | null;
+  /** summary_changed only: the summary as it is now, to show again. */
+  readonly summary: LineSummary | null;
 
   constructor(detail: string) {
     super("the quote line was refused");
@@ -89,22 +89,15 @@ export class QuoteLineRefusedError extends Error {
     this.line = found.line ?? null;
     this.part = found.part ?? null;
     this.field = found.field ?? null;
-    this.price = found.price
-      ? { ...found.price, amountMinor: BigInt(found.price.amountMinor) }
-      : null;
+    this.summary = found.summary ?? null;
   }
 }
 
 /** The refusal in a database error, or null when the error is another one. */
 export function lineRefusal(error: unknown): QuoteLineRefusedError | null {
   const cause = error instanceof ActionFailedError ? error.cause : error;
-  return cause instanceof Error &&
-    "code" in cause &&
-    cause.code === "P3941" &&
-    "detail" in cause &&
-    typeof cause.detail === "string"
-    ? new QuoteLineRefusedError(cause.detail)
-    : null;
+  const { code, detail } = Object(cause);
+  return code === "P3941" ? new QuoteLineRefusedError(detail) : null;
 }
 
 export class QuoteTaxError extends Error {
@@ -346,12 +339,36 @@ function lineInput(line: QuoteLineInput) {
   };
 }
 
+export interface CheckedLineInput {
+  readonly kind: unknown;
+  /** The fields of the line, as the card of the plugin declares them. Never a price. */
+  readonly data: unknown;
+  readonly quantity: unknown;
+  readonly category: unknown;
+  readonly discountBps?: unknown;
+  /** The language of the saved text. */
+  readonly language: "it" | "en";
+}
+
+const offerValues = (line: CheckedLineInput) => [
+  kindOf(line.kind),
+  JSON.stringify(line.data ?? null),
+  quantityOf(line.quantity),
+  line.category,
+  discountOf(line.discountBps),
+  line.language,
+];
+
+/**
+ * Adds a line. One of a kind with declared rules carries `seen`, the summary that the page showed:
+ * the database makes it again and saves only if every part is equal.
+ */
 export async function addQuoteLine(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
   quoteId: unknown,
-  line: QuoteLineInput,
+  line: QuoteLineInput | (CheckedLineInput & { readonly seen: LineSummary }),
 ): Promise<string> {
   const id = randomUUID();
   try {
@@ -363,7 +380,10 @@ export async function addQuoteLine(
       via: "web",
       action: QUOTE_LINE_ADDED_REF,
       target: { kind: "quote", id: uuidOf(quoteId, "a quote") },
-      input: { lineId: id, ...lineInput(line) },
+      input:
+        "seen" in line
+          ? { lineId: id, checked: [...offerValues(line), JSON.stringify(line.seen ?? null)] }
+          : { lineId: id, ...lineInput(line) },
     });
   } catch (error) {
     refusal(error);
@@ -371,60 +391,24 @@ export async function addQuoteLine(
   return id;
 }
 
-export interface CheckedLineInput {
-  readonly kind: unknown;
-  /** The fields of the line, as the card of the plugin declares them. Never a price. */
-  readonly data: unknown;
-  readonly quantity: unknown;
-  readonly category: unknown;
-  readonly discountBps?: unknown;
-  /** The price the person saw and confirmed. If anything in it is different now, Weft refuses. */
-  readonly seen: SeenPrice;
-  /** The language of the saved text. */
-  readonly language: "it" | "en";
-}
-
-/** Adds a line of a kind with declared rules. The database checks it and finds its price. */
-export async function addCheckedQuoteLine(
+/** The summary of a checked line as a save would write it now. Saves nothing. */
+export async function previewCheckedQuoteLine(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
   quoteId: unknown,
   line: CheckedLineInput,
-): Promise<string> {
-  const id = randomUUID();
+): Promise<LineSummary> {
   try {
     await requireSalesBarrier();
-    if (typeof line.seen?.amountMinor !== "bigint" || typeof line.data !== "object" || !line.data) {
-      throw new QuoteInputError("a line names its article and the price that was seen");
-    }
-    await performAction(pool, {
-      companyId,
-      actor,
-      via: "web",
-      action: QUOTE_LINE_ADDED_REF,
-      target: { kind: "quote", id: uuidOf(quoteId, "a quote") },
-      input: {
-        lineId: id,
-        kind: kindOf(line.kind),
-        priceId: null,
-        body: "",
-        quantity: quantityOf(line.quantity),
-        category: line.category,
-        discountBps: discountOf(line.discountBps),
-        checked: {
-          data: JSON.stringify(line.data),
-          seen: JSON.stringify(line.seen, (_, value) =>
-            typeof value === "bigint" ? value.toString() : value,
-          ),
-          language: line.language,
-        },
-      },
+    const values = [uuidOf(quoteId, "a quote"), ...offerValues(line)];
+    return await asViewer(pool, companyId, actor, async (client) => {
+      const sql = "select weft.quote_line_offer($1, $2, $3::jsonb, $4, $5, $6, $7) as offer";
+      return (await client.query(sql, values)).rows[0].offer;
     });
   } catch (error) {
     refusal(error);
   }
-  return id;
 }
 
 export async function removeQuoteLine(

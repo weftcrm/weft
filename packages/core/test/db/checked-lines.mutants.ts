@@ -10,14 +10,15 @@ const lineClass = "weft.quote_line_class()";
 const guard = "weft.quote_line_guard()";
 const problem = "weft.quote_lines_problem(uuid,boolean,uuid)";
 const add =
-  "weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,jsonb,text)";
+  "weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,text,jsonb)";
+const offer = "weft.quote_line_offer(uuid,text,jsonb,integer,text,integer,text)";
 const link = "weft.price_link(uuid,uuid,text,jsonb)";
 const amend = "weft.order_amend(jsonb,jsonb,jsonb,uuid)";
 const amount = "weft.catalog_price_set(uuid,uuid,uuid,bigint)";
 
 const REFUSES = "refuses a line that is not allowed and says why";
 const OPEN = "keeps an open line in a draft that nobody can accept, sign or send";
-const CONFIRMED = "saves only the price, the tax and the total that the person confirmed";
+const CONFIRMED = "saves only a line equal in every part to the summary made before the save";
 const ARTICLE = "gives one answer on every way when the plugin changes the article of a draft";
 const LATER = "never judges a free line by a kind that is declared later";
 const FORM = "writes, saves and compares a text in one form";
@@ -143,29 +144,58 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     REFUSES,
     "another price",
     add,
-    "if present is distinct from p_seen then",
+    "if offer is distinct from p_seen then",
     "if false then",
   ),
   seen_total: mutant(
     CONFIRMED,
     "priceId",
     add,
-    "present is distinct from p_seen",
-    "present->'amountMinor' is distinct from p_seen->'amountMinor'",
+    "offer is distinct from p_seen",
+    "offer->'amountMinor' is distinct from p_seen->'amountMinor'",
   ),
   seen_row: mutant(
     CONFIRMED,
     "priceId",
     add,
-    "present is distinct from p_seen",
-    "present-'priceId' is distinct from p_seen-'priceId'",
+    "offer is distinct from p_seen",
+    "offer-'priceId' is distinct from p_seen-'priceId'",
   ),
   seen_tax: mutant(
     CONFIRMED,
     "rateBps",
     add,
-    "present is distinct from p_seen",
-    "present-'rateBps' is distinct from p_seen-'rateBps'",
+    "offer is distinct from p_seen",
+    "offer-'rateBps' is distinct from p_seen-'rateBps'",
+  ),
+  seen_quantity: mutant(
+    CONFIRMED,
+    "quantity",
+    add,
+    "offer is distinct from p_seen",
+    "offer-'quantity' is distinct from p_seen-'quantity'",
+  ),
+  seen_discount: mutant(
+    CONFIRMED,
+    "discountBps",
+    add,
+    "offer is distinct from p_seen",
+    "offer-'discountBps' is distinct from p_seen-'discountBps'",
+  ),
+  seen_request: mutant(CONFIRMED, "pieces", offer, "'quantity',p_quantity", "'quantity',2"),
+  quote_discount: mutant(
+    CONFIRMED,
+    "before tax",
+    offer,
+    "if q.snap->>'rule'='before_tax' then",
+    "if false then",
+  ),
+  offer_right: mutant(
+    "shows a summary only to a person who may add the line",
+    "no role",
+    offer,
+    "if not found or not weft.catalog_can_read() then",
+    "if false then",
   ),
   article_revision: mutant(
     ARTICLE,
@@ -292,9 +322,9 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   withdrawn_new: mutant(
     WITHDRAWS,
     "new line",
-    add,
-    "when price.withdrawn_at is not null then 'price_withdrawn'",
-    "",
+    offer,
+    "if price.withdrawn_at is not null then",
+    "if false then",
   ),
   withdrawn_other: mutant(
     WITHDRAWS,

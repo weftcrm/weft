@@ -1084,13 +1084,13 @@ export {
   startQuoteSignature,
 } from "./quote-signature.ts";
 export {
-  addCheckedQuoteLine,
   addQuoteLine,
   type CheckedLineInput,
   cancelQuote,
   changeQuoteRule,
   createOrder,
   createQuote,
+  type LineSummary,
   lineRefusal,
   listQuoteLineKinds,
   listQuoteLines,
@@ -1099,6 +1099,7 @@ export {
   mayCreateQuote,
   mayReadQuotes,
   type OrderView,
+  previewCheckedQuoteLine,
   type Quote,
   QuoteDeniedError,
   type QuoteDocument,
@@ -1122,7 +1123,6 @@ export {
   reviseOrder,
   reviseQuote,
   SALES_QUOTES_CAPABILITY,
-  type SeenPrice,
   VENDITE_PRODUCT_KIND,
 } from "./quotes.ts";
 export {
