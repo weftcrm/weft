@@ -57,7 +57,7 @@ refused "or not a disk. Name a whole one" disk "$by/weft-loop"
 system=$(readlink -f "/dev/block/$(mountpoint -d /)")
 ln -s "$system" "$by/weft-part"
 refused "Name a whole one" disk "$by/weft-part" <<<"$by/weft-part"
-ln -s "$(lsblk -nrpo PKNAME "$system" | head -1)" "$by/weft-system"
+ln -s "/dev/$(basename "$(dirname "$(readlink -f "/sys/class/block/$(basename "$system")")")")" "$by/weft-system"
 refused "is mounted" disk "$by/weft-system" <<<"$by/weft-system"
 # Data without any signature: at the start, at the end, and only in the middle.
 for at in 0 767 400; do

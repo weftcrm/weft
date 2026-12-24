@@ -341,12 +341,14 @@ if grep -rqF "$gate" "$WEFT_HOME" "$WEFT_BACKUPS" "$WEFT_HEADS"; then exit 1; fi
 test "$(logins)" = 'weft_business weft_jobs weft_migrator weft_runtime'
 gated
 printf '{"gate":"%s","password":"%s","oldLink":"%s"}' "$gate" "$password" "$old_link" | browser refused
-# The erasure that waited goes on, and nothing else does.
+# The worker takes the erasure that waited, and nothing else moves. The sample
+# plugin declares nothing, so this erasure ends in the hands of a person.
+erasure() { echo "select status||' '||coalesce(reason,'') from weft.purpose_erasures" | sql; }
 for _ in {1..90}; do
-  if test "$(echo "select status from weft.purpose_erasures" | sql)" = done; then break; fi
+  if test "$(erasure)" != 'queued '; then break; fi
   sleep 1
 done
-test "$(echo "select status from weft.purpose_erasures" | sql)" = done
+test "$(erasure)" = 'review declaration_missing'
 waiting() { echo "select (select state from weft.jobs where kind='sample.outside')||' '||(select state from weft.external_effects)" | sql; }
 test "$(waiting)" = 'queued pending'
 server sync
