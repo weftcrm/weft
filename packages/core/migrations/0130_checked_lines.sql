@@ -246,8 +246,7 @@ revoke all on function weft.quote_accept_guard() from public;
 create trigger quote_accept_guard before update of status on weft.quotes for each row
   when (new.status='accepted' and old.status is distinct from new.status) execute function weft.quote_accept_guard();
 
--- The summary of a line before it is saved: article, price, tax, discounts, text and totals. The
--- caller names the article and never a price. The page shows it, the save makes it again.
+-- The summary of a line. The caller names the article, never a price. The page shows it, the save makes it again.
 create function weft.quote_line_offer(p_quote uuid,p_kind text,p_data jsonb,p_quantity integer,
   p_category text,p_discount integer,p_language text) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
