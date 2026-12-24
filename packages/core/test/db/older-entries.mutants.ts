@@ -16,6 +16,8 @@ const held = " perform weft.lock_open_web_session();";
 
 const APART = "keeps the company records of another contact out of an ordinary context";
 const SHARED = "keeps a shared record, and one of a contact that was merged";
+const NAMES =
+  "names another contact only for a person who may write on it, and does not say if it exists";
 const REPEAT = "recognises a repeated write from before the update, and one from after";
 const FORGET = "forgets the receipts of a contact with the contact";
 const ended = (entry: string, fn: string) =>
@@ -26,6 +28,27 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   write: mutant(APART, "write", company, " or not weft.record_of_contact(item.id,ctx.target)", ""),
   ended: mutant(SHARED, "ended", link, "and s.ended_at is null", ""),
   merged: mutant(SHARED, "read", link, "weft.conversation_contact(s.subject_id)", "s.subject_id"),
+  name_link: mutant(
+    NAMES,
+    "link, old version",
+    company,
+    "and weft.company_contact_allowed(viewer,c,active.restricted,true)",
+    "",
+  ),
+  name_create: mutant(
+    NAMES,
+    "create",
+    "weft.bind_subjects(text,uuid,uuid,jsonb,boolean)",
+    "not importing and not",
+    "false and not",
+  ),
+  linked: mutant(
+    "reads nothing of a contact that it linked",
+    "linked",
+    company,
+    " and weft.record_of_contact(d.id,ctx.target)",
+    "",
+  ),
   consent: mutant(
     "tells the consent of its own contact only",
     "other contact",

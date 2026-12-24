@@ -4022,25 +4022,35 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     });
   expect(await rewriteProof(1)).toEqual({ status: "denied" });
   const asset = blocked.targetId;
-  const bind = (
+  // A context binds the evidence of its own contact only.
+  const bind = async (
     subject: string,
     expectedVersion = 1,
     purpose = "archive",
     proofVersion = 1,
     assetId = asset,
-  ) =>
-    write({
+    context = subject,
+  ) => {
+    const where = { ...target, targetId: context };
+    const token = context === target.targetId ? bearer : await issuePluginContext(business, where);
+    if (!token) throw new Error("Missing context");
+    return writePluginRecord(business, where, token, {
       op: "bindAsset",
       resource: state,
       recordKey: "decision",
       expectedVersion,
       fields: { subject, asset: assetId, proof: "document", proofVersion, purpose },
     });
+  };
   const issue = () => issueAssetLink(business, company, sales, asset);
   expect(await bind(target.targetId, 1, "other")).toEqual({ status: "denied" });
   expect(await bind(target.targetId)).toMatchObject({ status: "saved" });
   expect(await issue()).toBeUndefined();
-  expect(await bind(subjects[1] as string)).toMatchObject({ status: "saved" });
+  const partner = subjects[1] as string;
+  expect(await bind(partner, 1, "archive", 1, asset, target.targetId), "other person").toEqual({
+    status: "denied",
+  });
+  expect(await bind(partner)).toMatchObject({ status: "saved" });
   const old = (await issue())?.split("#")[1];
   if (!old) throw new Error("Missing link");
   const open = (token: string) => openAssetDownload(business, company, sales, asset, token);

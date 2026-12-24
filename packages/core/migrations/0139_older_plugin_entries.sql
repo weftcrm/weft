@@ -83,7 +83,8 @@ begin
       'select case when receipt.input_hash=weft.plugin_write_digest(receipt.salt,hash) then hash end into',1),
     (14,event_write,saved,'perform weft.plugin_write_receipt',1),
     (15,event_write,'values (company, ctx.installation, p_key, hash)','(company,ctx.installation,p_key,
-      (select f.target_id from weft.audit_facts f where f.company_id=company and f.id=ctx.fact and f.target_kind=''contact''),hash)',1)
+      (select f.target_id from weft.audit_facts f where f.company_id=company and f.id=ctx.fact and f.target_kind=''contact''),hash)',1),
+    (16,company_write,'if (item.resource=evidence->>''state'' and','if (subject=ctx.target and item.resource=evidence->>''state'' and',1)
   ) changes(step,signature,needle,replacement,times) order by signature,step loop
     src:=coalesce(src,pg_get_functiondef(('weft.'||r.signature)::regprocedure));
     if (length(src)-length(replace(src,r.needle,'')))/length(r.needle)<>r.times then

@@ -1093,7 +1093,7 @@ Creation requires a read grant on at least one supported field, a create grant a
 
 The contact of the records context must be one of the people of the record. Reads and updates also check the authenticated person's current notes permissions, site and assignment on at least one stored link. Restricted text requires assignment on that link. Missing and inaccessible keys both return `denied` for reads and updates. On `version_conflict`, read again before deciding whether to retry.
 
-Use `client.writeRecord(resource, "link", { subject: contactId }, key, { expectedVersion })` or `"unlink"`. Both require a dedicated grant such as `{ "resource": "bottega.shelf", "op": "link", "fields": ["subject"] }`, write access to the named contact and a writable active link. A stale link or unlink returns `denied` unless the plugin can read `version`. Each successful change advances the version and records a fact. The final link cannot be removed. Ended links remain in history and confer no access.
+Use `client.writeRecord(resource, "link", { subject: contactId }, key, { expectedVersion })` or `"unlink"`. Both require a dedicated grant such as `{ "resource": "bottega.shelf", "op": "link", "fields": ["subject"] }`, write access to the named contact and a writable active link. A stale link or unlink returns `denied` unless the plugin can read `version`. Each successful change advances the version and records a fact. The final link cannot be removed. Ended links remain in history and confer no access. With this grant a plugin can add or remove any person that the user may write on. From the context of the current contact it still reads nothing that belongs only to that other person.
 
 After migration `0087_import_dates`, existing plugins that change links must declare the new grant. An `update` grant on `value` alone no longer permits either link operation. Set `data.companySchemas[resource].immutable` to `true` to prevent changes to the stored `value` after creation, even with an explicit update grant. A separate label update remains possible with the corresponding grant.
 
@@ -1166,7 +1166,7 @@ Declare two company record types and these entries inside `data`. Public fields 
 }
 ```
 
-For each subject of a `consent` original, link both records to that subject. Store the proof key in `ref`, the declared purpose in `use` and a boolean in `withdrawn`. Grant read on the proof version and update on the state value for binding and revocation. Grant `link` on `subject` for each type whose links can change. Use the records context with file access and assignment across all subjects.
+For each subject of a `consent` original, link both records to that subject, and bind it in a records context of that contact: a context binds only the evidence of its own contact. Store the proof key in `ref`, the declared purpose in `use` and a boolean in `withdrawn`. Grant read on the proof version and update on the state value for binding and revocation. Grant `link` on `subject` for each type whose links can change. Use the records context with file access and assignment across all subjects.
 
 ```ts
 await client.writeRecord("sample.state", "bindAsset", {

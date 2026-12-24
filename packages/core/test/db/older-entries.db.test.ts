@@ -61,6 +61,7 @@ const SHEETS = "com.example.sheets";
 const NOTE = "visits.note";
 const STEP = "visits.step";
 const ALL = ["record_key", "label", "value", "version"] as const;
+const PROOF = "courses.proof";
 const DENIED = { status: "denied" };
 const company = randomUUID();
 const publisher = generateKeyPairSync("ed25519");
@@ -103,7 +104,8 @@ async function job(contact: string, viewer = owner) {
   const token = await issuePluginContext(business, where);
   if (!token) throw Error("missing context");
   return {
-    read: (key: string) => readPluginRecord(business, where, token, STEP, key, ALL),
+    read: (key: string, resource = STEP) =>
+      readPluginRecord(business, where, token, resource, key, ALL),
     series: () => readPluginSeries(business, where, token, STEP, "run_"),
     write: (options: PluginRecordWrite) => writePluginRecord(business, where, token, options),
     undo: (recordKey: string, factId: string) =>
@@ -142,6 +144,21 @@ const change = (recordKey: string): PluginRecordWrite => ({
   expectedVersion: 1,
   fields: { value: "changed" },
 });
+const people = (op: "link" | "unlink", recordKey: string, subject: string, expectedVersion = 1) =>
+  ({ op, resource: STEP, recordKey, expectedVersion, fields: { subject } }) as const;
+/** The yes of a contact on a link, which writes the records of the proof and of the state. */
+async function agree(subject: string) {
+  const issued = await issueConsent(business, company, owner, {
+    subject,
+    plugin,
+    purpose: "suggestions",
+    channel: "link",
+    role: "self",
+    review: false,
+  });
+  if (!issued || !("token" in issued)) throw Error("no consent link");
+  expect(await answerConsent(business, company, issued.token, { choice: "yes" })).toBeTruthy();
+}
 const receipts = async (key: string) =>
   (
     await admin.query<{ contact: string | null; salt: string; input_hash: Buffer }>(
@@ -192,7 +209,12 @@ beforeAll(async () => {
         numberSeries: ["ticket"],
         sequenceTypes: ["consult"],
       },
-      grants: [...grant(NOTE), ...grant(STEP), { resource: STEP, op: "link", fields: ["subject"] }],
+      grants: [
+        ...grant(NOTE),
+        ...grant(STEP),
+        { resource: STEP, op: "link", fields: ["subject"] },
+        { resource: PROOF, op: "read", fields: [...ALL] },
+      ],
     },
   };
   expect(await installPlugin(business, company, owner, JSON.stringify(manifest))).toEqual({
@@ -222,16 +244,7 @@ it("keeps the company records of another contact out of an ordinary context", as
   const here = await job(mine);
   expect(await here.read("run_1"), "read").toEqual(DENIED);
   expect(await here.write(change("run_1")), "write").toEqual(DENIED);
-  expect(
-    await here.write({
-      op: "link",
-      resource: STEP,
-      recordKey: "run_1",
-      expectedVersion: 1,
-      fields: { subject: mine },
-    }),
-    "link",
-  ).toEqual(DENIED);
+  expect(await here.write(people("link", "run_1", mine)), "link").toEqual(DENIED);
   // The same answer as for a key that nobody used, except for a create: the key stays taken.
   expect(await here.write(step("run_1", [mine]))).toEqual(DENIED);
   expect(await here.series()).toMatchObject({ status: "ok", items: [] });
@@ -257,23 +270,76 @@ it("keeps a shared record, and one of a contact that was merged", async () => {
 });
 
 it("tells the consent of its own contact only", async () => {
-  const people = [await person(), await person("Bruno")];
-  for (const subject of people) {
-    const issued = await issueConsent(business, company, owner, {
-      subject,
-      plugin,
-      purpose: "suggestions",
-      channel: "link",
-      role: "self",
-      review: false,
-    });
-    if (!issued || !("token" in issued)) throw Error("no consent link");
-    expect(await answerConsent(business, company, issued.token, { choice: "yes" })).toBeTruthy();
-  }
-  const here = await job(people[0] ?? "");
+  const both = [await person(), await person("Bruno")];
+  for (const subject of both) await agree(subject);
+  const here = await job(both[0] ?? "");
   expect(await here.consent()).toBe("yes");
-  expect(await here.consent(people[0])).toBe("yes");
-  expect(await here.consent(people[1]), "other contact").toBeNull();
+  expect(await here.consent(both[0])).toBe("yes");
+  expect(await here.consent(both[1]), "other contact").toBeNull();
+});
+
+it("names another contact only for a person who may write on it, and does not say if it exists", async () => {
+  const south = await createSite(business, company, owner, "South");
+  await setPersonSites(business, company, owner, owner.id, [site, south]);
+  const mine = await person();
+  const theirs = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Bruno",
+    siteId: south,
+  });
+  await (await job(mine)).write(step("open_1", [mine]));
+  await (await job(mine)).write(step("open_2", [mine, theirs]));
+  const tries = (subject: string, tag: string) =>
+    [
+      ["link, old version", people("link", "open_1", subject, 9)],
+      ["link", people("link", "open_1", subject)],
+      ["unlink, old version", people("unlink", "open_2", subject, 9)],
+      ["unlink", people("unlink", "open_2", subject)],
+      ["create", step(`made_${tag}`, [mine, subject])],
+    ] as const;
+  await setPersonSites(business, company, owner, owner.id, [site]);
+  try {
+    const here = await job(mine);
+    for (const [name, write] of tries(theirs, "a"))
+      expect(await here.write(write), name).toEqual(DENIED);
+    for (const [name, write] of tries(randomUUID(), "b"))
+      expect(await here.write(write), `${name}, nobody`).toEqual(DENIED);
+  } finally {
+    await setPersonSites(business, company, owner, owner.id, [site, south]);
+  }
+  // The right was the only thing that was missing.
+  const here = await job(mine);
+  const answers = [];
+  for (const [, write] of tries(theirs, "a")) answers.push((await here.write(write)).status);
+  expect(answers).toEqual(["version_conflict", "saved", "version_conflict", "saved", "saved"]);
+});
+
+it("reads nothing of a contact that it linked", async () => {
+  const [mine, theirs] = [await person(), await person("Bruno")];
+  await agree(theirs);
+  const there = await job(theirs);
+  await there.write(step("run_own", [theirs]));
+  const proof = (
+    await admin.query<{ record_key: string }>(
+      `select d.record_key from weft.plugin_company_records d join weft.record_subjects s
+         on s.record_id=d.id where d.resource=$1 and s.subject_id=$2`,
+      [PROOF, theirs],
+    )
+  ).rows[0]?.record_key as string;
+  const all = async (where: typeof there) => [
+    (await where.read("run_own")).status,
+    (await where.read(proof, PROOF)).status,
+    await where.consent(theirs),
+  ];
+  expect(await all(there)).toEqual(["ok", "ok", "yes"]);
+  const here = await job(mine);
+  await here.write(step("run_both", [mine]));
+  expect(await here.write(people("link", "run_both", theirs))).toMatchObject({ status: "saved" });
+  expect(await all(here), "linked").toEqual(["denied", "denied", null]);
+  const series = await here.series();
+  expect(series.status === "ok" && series.items.map((item) => item.record_key)).toEqual([
+    "run_both",
+  ]);
 });
 
 /** Waits until a statement waits for another one, or until `answer` came first. */
