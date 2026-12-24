@@ -83,7 +83,9 @@ else
   echo "This disk will be encrypted. EVERYTHING ON IT WILL BE LOST:"
   echo "  path    $disk"
   for field in SIZE MODEL SERIAL; do
-    printf '  %-7s %s\n' "${field,,}" "$(lsblk -dno "$field" "$real" | grep . || echo "not reported")"
+    # read also drops the spaces that align a column.
+    read -r value < <(lsblk -dno "$field" "$real") || value=
+    printf '  %-7s %s\n' "${field,,}" "${value:-not reported}"
   done
   echo "It looks blank, but the check reads only samples and can miss data. Type its path again to go on:"
   read -r answer

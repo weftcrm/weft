@@ -3,8 +3,8 @@
 # prepare-disk.sh and isolate.sh on an empty, disposable CI runner. The disk is a
 # simulated SCSI disk in memory, and the other machine is a network namespace.
 # IMAGE needs node.
-set -euo pipefail
-trap 'echo "failed on line $LINENO" >&2' ERR
+set -Eeuo pipefail
+trap 'echo "failed on line $LINENO, from ${BASH_LINENO[0]}" >&2' ERR
 test "${GITHUB_ACTIONS:-}" = true
 image=$1 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d /root/scripts.XXXXXX)
@@ -116,9 +116,9 @@ asks() {
     sleep 1
   done
   for text in "EVERYTHING ON IT WILL BE LOST" "path    $1" 'size    768M' 'model   scsi_debug' \
-    "serial  $(lsblk -dno SERIAL "$real" | grep . || echo 'not reported')" \
+    "serial  $(lsblk -dno SERIAL "$real" | xargs | grep . || echo 'not reported')" \
     "the check reads only samples and can miss data"; do
-    grep -qF "$text" "$work/out"
+    if ! grep -qF "$text" "$work/out"; then echo "not in the question: $text" >&2; cat "$work/out" >&2; exit 1; fi
   done
 }
 answers() {
@@ -126,7 +126,7 @@ answers() {
   exec 9>&-
   rm "$work/in"
   if wait "$writer"; then exit 1; fi
-  grep -q "$2" "$work/out"
+  if ! grep -q "$2" "$work/out"; then cat "$work/out" >&2; exit 1; fi
 }
 asks "$name"
 echo late | dd of="$real" conv=notrunc,fsync status=none
@@ -176,7 +176,7 @@ chmod +x "$work/fake/cryptsetup"
 if PATH=$work/fake:$PATH disk "$name" <<<"$name"; then exit 1; fi
 rm -r "$work/fake"
 refused "stopped while it encrypted $name" disk "$name" <<<"$name"
-$(disk "$name" 2>&1 <<<"$name" | grep '^  dd if=/dev/zero')
+$(disk "$name" 2>&1 <<<"$name" | grep '^  dd if=/dev/zero' || true)
 refused "no passphrase was set. Run this again" disk "$name" <<<"$name"
 uuid=$(cryptsetup luksUUID "$real")
 stops mkfs.ext4 <<<"a sample sentence"
