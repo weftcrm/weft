@@ -265,15 +265,23 @@ ip -n weft-drill -6 addr add 2001:db8:1::1/64 dev lan nodad
 ip -n weft-drill link set lan up
 ip -n weft-drill route add default via 198.51.100.2
 ip -n weft-drill -6 route add default via 2001:db8:1::2
-nsenter --net=/run/netns/weft-drill dockerd -H "unix://$target" --data-root "$root/target" --exec-root "$root/exec" \
-  --pidfile "$root/target.pid" --containerd-namespace weft-target --containerd-plugins-namespace weft-target-plugins \
-  --bridge none >"$root/target.log" 2>&1 &
-daemon=$!
-for _ in {1..60}; do
-  if docker -H "unix://$target" info >/dev/null 2>&1; then break; fi
-  sleep 1
-done
+second() {
+  "$@" dockerd -H "unix://$target" --data-root "$root/target" --exec-root "$root/exec" --pidfile "$root/target.pid" \
+    --containerd-namespace weft-target --containerd-plugins-namespace weft-target-plugins --bridge none >>"$root/target.log" 2>&1 &
+  daemon=$!
+  for _ in {1..60}; do
+    if docker -H "unix://$target" info >/dev/null 2>&1; then return; fi
+    sleep 1
+  done
+  exit 1
+}
+# It takes its images while it has a network, then starts again without one.
+second env
 docker save "weft-app:$WEFT_RELEASE" | docker -H "unix://$target" load -q
+docker -H "unix://$target" pull -q "postgres:$2"
+kill "$daemon"
+wait "$daemon" || true
+second nsenter --net=/run/netns/weft-drill
 elsewhere() {
   env WEFT_DRILL="$root/drill" nsenter --net=/run/netns/weft-drill unshare --mount bash -ec '
     mount --bind "$1" "$(readlink -f /var/run/docker.sock)"

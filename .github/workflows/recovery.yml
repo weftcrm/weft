@@ -19,7 +19,9 @@ jobs:
           persist-credentials: false
       - run: |
           sudo apt-get update -q
-          sudo apt-get install -y --no-install-recommends cryptsetup-bin nftables tcpdump "linux-modules-extra-$(uname -r)"
+          sudo apt-get install -y --no-install-recommends cryptsetup-bin nftables tcpdump
+          # Some kernels of the runner keep the module of the test disk in another package.
+          modinfo scsi_debug >/dev/null || sudo apt-get install -y "linux-modules-extra-$(uname -r)"
           image=$(sed -n 's/^FROM \(node:[^ ]*\).*/\1/p' deploy/test-server/Dockerfile | head -1)
           docker pull -q "$image"
           sudo GITHUB_ACTIONS=true deploy/production/scripts-test.sh "$image"
