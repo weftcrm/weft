@@ -42,7 +42,10 @@ revoke all on function weft.personal_document_counts() from public;
 grant execute on function weft.personal_document_counts() to weft_business;
 
 -- Removes a plugin that holds as many documents as the person accepted to lose, and no other
--- number. The team lock comes first, as when a document is saved, so none comes in between.
+-- number. The team lock comes first, as when a document is saved, so none comes in between. It is
+-- the only road: the older function accepts none, so it removes no plugin that holds documents.
+alter function weft.plugin_change(text,text) rename to plugin_change_before_documents;
+revoke all on function weft.plugin_change_before_documents(text,text) from weft_business;
 create function weft.personal_document_remove(p_plugin text,p_accepted integer) returns text
 language plpgsql volatile security definer set search_path='' as $$
 declare company uuid:=weft.require_company();
@@ -53,10 +56,17 @@ begin
       join weft.plugins p on p.company_id=d.company_id and p.id=d.installation
       where d.company_id=company and p.plugin_id=p_plugin and p.state<>'uninstalled_retained') then
     return 'documents'; end if;
-  return weft.plugin_change('uninstall',p_plugin);
+  return weft.plugin_change_before_documents('uninstall',p_plugin);
 end $$;
 revoke all on function weft.personal_document_remove(text,integer) from public;
 grant execute on function weft.personal_document_remove(text,integer) to weft_business;
+create function weft.plugin_change(p_operation text,p_plugin_id text) returns text
+language sql volatile security definer set search_path='' as $$
+  select case when p_operation='uninstall' then weft.personal_document_remove(p_plugin_id,0)
+    else weft.plugin_change_before_documents(p_operation,p_plugin_id) end
+$$;
+revoke all on function weft.plugin_change(text,text) from public;
+grant execute on function weft.plugin_change(text,text) to weft_business;
 
 -- A print is looked up by its document: a merge can have put it on another contact.
 create index audit_facts_document_prints on weft.audit_facts (company_id,id)

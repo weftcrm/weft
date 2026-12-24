@@ -3119,6 +3119,48 @@ describe("a personal document", () => {
     expect(kept).toEqual(before);
   });
 
+  it("keeps after a restore the document of a person who had left the merge before the withdrawal", async () => {
+    const [survivor, separated] = [await agreed("Elena Blu"), await agreed("Elena Blu")];
+    const [gone, kept] = [await make(survivor), await make(separated)];
+    await mergeContacts(business, company, owner, survivor, separated);
+    const restore = await archive(admin);
+    await unmergeContacts(business, company, owner, survivor, separated);
+    // Made after the copy: the journal names it, and the copy does not have it.
+    const later = await make(survivor);
+    await consent(survivor, "no");
+    const ids = async () => (await stored(survivor, separated)).map((row) => row.id);
+    expect(await ids()).toEqual([kept]);
+    const migrator = db.pool(MIGRATOR_ROLE);
+    let snapshot: Awaited<ReturnType<RightsReplica["verifiedSnapshot"]>> = null;
+    const replica: RightsReplica = {
+      async replicate(_, entries, declarations) {
+        snapshot = { entries, declarations, head: entries.length };
+      },
+      async verifiedSnapshot() {
+        return snapshot;
+      },
+    };
+    await replicateRights(migrator, company, replica);
+    const named = await admin.query(
+      "select subject_id from weft.person_rights where operation=9 and subject_id=any($1)",
+      [[gone, later, kept]],
+    );
+    expect(named.rows.map((row) => row.subject_id).sort()).toEqual([gone, later].sort());
+    await restore();
+    expect(await ids()).toEqual([gone, kept]);
+    await replayRights(migrator, company, replica, coreStores, new Map());
+    expect(await ids()).toEqual([kept]);
+    // Nor does the job that goes on with erasures when Weft opens again.
+    while ((await sweepPurposeErasures(jobs, company)) > 0);
+    expect(await ids()).toEqual([kept]);
+    await unmergeContacts(business, company, owner, survivor, separated);
+    // The erasure of the other stores still follows the merge of the copy, and took the proof of
+    // this person's consent too. So the document is closed until the person agrees again.
+    expect(await openDocument(kept)).toEqual([]);
+    await consent(separated, "yes");
+    expect(await openDocument(kept)).toMatchObject([{ contact: separated }]);
+  });
+
   it("opens with the rights of the operation, also for a person who only reads", async () => {
     const id = await agreed();
     const document = await make(id);
@@ -3520,6 +3562,11 @@ describe("a personal document", () => {
       });
     for (const number of [undefined, accepted, accepted + 2])
       expect(await remove(number)).toEqual({ answer: "documents" });
+    // The older function takes no number, so it is not a second road.
+    const older = await asViewer(business, company, owner, (client) =>
+      client.query("select weft.plugin_change('uninstall',$1) as answer", [PLUGIN]),
+    );
+    expect(older.rows).toEqual([{ answer: "documents" }]);
     // Nobody else learns that there are documents.
     expect(await remove(undefined, seller)).toEqual({ answer: "denied" });
     expect(await live(id, await stored(id).then((rows) => rows[0]!.id))).toBe(true);

@@ -164,10 +164,10 @@ A signed private plugin can prepare a document about one contact, for example a 
 The contact shows its documents under **Documents**, the newest first. Select one to open it on a page of its own, without other data of the contact. The title of that page is always **Your document**, so the tab, the paper and the name of a saved PDF do not say what it is about.
 
 - **Who can open it.** A person who may read the notes of the contact, with the same limits as the plugin's records for that purpose. A person who only reads can open and print it.
-- **While it is open** the page asks Weft every 30 seconds whether the document may stay. It hides the document at once when Weft says no or does not answer in time, and when you go to another tab or application. When you come back, the document appears only after a new yes.
+- **While it is open** the page asks Weft every 30 seconds whether the document may stay. It hides the document at once when Weft says no or does not answer in time, and when the page is no longer visible, for example behind another tab. When you come back, the document appears only after a new yes. A page that stays visible while you work in another window stays open. The question every 30 seconds goes on in both cases.
 - **Print** checks the right and the consent again, writes the request in **History** and then opens the print window of the browser. If the answer does not come within 5 seconds, or comes after you left the page, nothing opens: select **Print** again. The menu of the browser also prints what is in sight: Weft writes that request in the history when it can, but cannot stop it.
 - **History** says who made a document and who asked to print it, and never what it holds. It cannot say whether the paper came out: a print that you cancel is there too.
-- **The export of the person's data** holds each document as a file that opens in any browser, with the dates on which it was made and on which a print was asked. If you may not read the notes of the contact, the export leaves the documents out and asks for a review.
+- **The export of the person's data** holds each document as a file that opens in any browser, with the dates on which it was made and on which a print was asked. If you may not read the notes of the contact, the export leaves the documents out and asks for a review. Weft asks for the consent once more when the file is ready. A withdrawal that arrives in the same instant in which the copy leaves cannot stop it.
 - **While Weft waits for a decision** on a withdrawal, for example because it is not clear who withdrew, nobody can open the document. The export says that a document is being checked, without its content, and the request goes to review.
 - **After a merge** the documents are on the contact that remains. If you undo the merge, they go back.
 
@@ -175,7 +175,7 @@ A document needs the person's consent for the purpose that the plugin declares. 
 
 Before you remove a plugin that holds documents, **Settings → Plugins** gives their number and asks you to confirm. If the number changes before you confirm, Weft removes nothing and shows the new one. After the removal nobody can open them. Install the plugin again within 30 days to get them back. In those 30 days the person still has the right to a copy, so the export of their data holds the documents. After that they are deleted with the rest of the plugin's data.
 
-When you restore an older copy of the database, Weft deletes again each document that a withdrawal or an erasure took away after that copy, also when two contacts were merged in between. A contact can have 20 documents.
+When you restore an older copy of the database, Weft deletes again each document that a withdrawal or an erasure took away after that copy, also when two contacts were merged or separated in between. It deletes no other document. A contact can have 20 documents.
 
 ## Control assistant access to private lists and record changes
 

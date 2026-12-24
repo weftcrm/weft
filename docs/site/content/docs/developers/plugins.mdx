@@ -578,7 +578,7 @@ selectors: :first-child :focus-visible :last-child :not() :nth-child() :only-chi
 - The title of the page is always **Your document**, or **Il tuo documento** for a person who uses Weft in Italian. It is also the title on paper and the name of a saved PDF. The title of your card appears only in the contact and in the export.
 - A link to an `id` moves inside the page. The address does not change.
 - The export of a person's data holds each document as one HTML file, with your style and your fonts inside it. It opens without Weft and without a network.
-- The consent that lets your operation start must be the same one when Weft saves the document. If the person withdrew it and agreed again while your program worked, nothing is saved and the answer is `busy`.
+- The consent that lets your operation start must be the same one when Weft saves the document. If the person withdrew it and agreed again while your program worked, nothing is saved and the answer is `busy`. If the person withdrew it and there is no consent, nothing is saved and the answer is `consent_missing`.
 
 Try each document at 320 px, with text at 200%, on paper in colour and in grey, and with the keyboard alone.
 

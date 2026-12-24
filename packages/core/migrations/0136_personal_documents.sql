@@ -216,20 +216,19 @@ revoke all on function weft.personal_document_read(uuid) from public;
 grant execute on function weft.personal_document_read(uuid) to weft_business;
 
 -- Deletes the documents of one person, of everything or of one purpose of one plugin. Merged
--- contacts are one person here, as they are when a consent ends. An older copy can miss the merge,
--- so the journal of the rights names each document that went, and a restore needs no tree to
--- delete it again. A replay adds nothing to the journal: it already has these entries.
+-- contacts are one person here, as they are when a consent ends. An older copy can miss a merge or
+-- its undoing, so the journal of the rights names each document that went. A replay does not follow
+-- the merges of the copy. It deletes what the journal names and what is of that very contact, and
+-- adds nothing to the journal.
 create function weft.personal_document_forget(who uuid,p_installation uuid default null,p_purpose text default null)
 returns void language plpgsql volatile set search_path='' as $$
-declare gone uuid;
+declare gone uuid; replay boolean:=current_setting('weft.rights_replay',true) is not distinct from 'on';
 begin
   for gone in delete from weft.personal_documents d where d.company_id=weft.require_company()
-      and d.contact in (select weft.consent_merge_tree(who))
+      and (d.contact=who or (not replay and d.contact in (select weft.consent_merge_tree(who))))
       and (p_installation is null or (d.installation=p_installation and d.purpose=p_purpose))
       returning d.id loop
-    if current_setting('weft.rights_replay',true) is distinct from 'on' then
-      perform weft.rights_append(9,gone);
-    end if;
+    if not replay then perform weft.rights_append(9,gone); end if;
   end loop;
 end $$;
 revoke all on function weft.personal_document_forget(uuid,uuid,text) from public;
