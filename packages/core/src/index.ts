@@ -1042,6 +1042,18 @@ export {
   verifyDocumentCase,
 } from "./plugin-documents.ts";
 export {
+  MAX_PRICE_FILE_BYTES,
+  MAX_PRICE_FILE_ROWS,
+  type PriceImportFinding,
+  type PriceImportFindings,
+} from "./price-exam.ts";
+export {
+  importPrices,
+  type PriceImportAnswer,
+  type PriceImportGate,
+  priceImportGate,
+} from "./price-import.ts";
+export {
   formatDate as formatPrintDate,
   formatMoney as formatPrintMoney,
   layoutQuote,

@@ -35,7 +35,10 @@ An action can declare `interactive`: an operation that a page calls for one
 contact while a person waits. It holds a closed `inputSchema` and
 `outputSchema` (every text, number and list has its bound, five levels below
 the root), an optional consent `purpose`, and optional `reads`: one to four
-company catalogues of the plugin, without an access level, that it only reads. `readInteractiveValue(value,
+company catalogues of the plugin, without an access level, that it only reads.
+Optional `linked` names one to eight company record types with subjects. The
+operation reads and creates only records whose one person is the contact, and
+updates none. A type of `consentEvidence` cannot be there. `readInteractiveValue(value,
 schema)` checks and copies one side of a call. A checker that does not know
 `interactive` refuses the card as an unknown property.
 

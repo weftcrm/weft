@@ -72,7 +72,8 @@ function seenOf(seen: SeenPrice | null): SeenInput {
   return { amountMinor: amountOf(amountMinor), withdrawn, kind };
 }
 
-function refusal(error: unknown): never {
+/** Says why the database refused a change of the catalogue. */
+export function catalogRefusal(error: unknown): never {
   const cause = error instanceof ActionFailedError ? error.cause : error;
   const line = lineRefusal(cause);
   if (line) throw line;
@@ -105,7 +106,7 @@ async function change(
     });
     return output !== "unchanged";
   } catch (error) {
-    refusal(error);
+    catalogRefusal(error);
   }
 }
 

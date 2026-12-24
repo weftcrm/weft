@@ -209,8 +209,10 @@ describe("runtime connection check", () => {
         "interactive_person",
         "interactive_record_list",
         "interactive_record_read",
+        "interactive_record_series",
         "interactive_record_write",
         "interactive_runner_person",
+        "interactive_start",
         "plugin_record_series",
         "price_link",
         "price_seen",
@@ -222,7 +224,7 @@ describe("runtime connection check", () => {
         "quote_proposal_start",
       ].map((name) => `function weft.${name}`),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+8$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+10$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);

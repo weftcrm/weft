@@ -8,6 +8,8 @@ import {
   listPrices,
   listProducts,
   listVariants,
+  MAX_PRICE_FILE_BYTES,
+  MAX_PRICE_FILE_ROWS,
   readBundles,
   readTaxLines,
 } from "@weft/core";
@@ -24,6 +26,7 @@ import { viewer } from "../../contacts/read";
 import { catalogTaxReadiness } from "../access";
 import { catalogControls } from "../controls";
 import { createPriceListAction, setPriceAction } from "./actions";
+import { PriceImportForm } from "./import-form";
 import { PriceTable } from "./table";
 
 export const dynamic = "force-dynamic";
@@ -247,6 +250,22 @@ export default async function PriceListsPage({
                     {t("catalog.priceLists.create")}
                   </button>
                 </form>
+              </details>
+            ) : null}
+            {writable && controls.importPrices ? (
+              <details>
+                <summary className="button">{t("catalog.import.heading")}</summary>
+                <PriceImportForm
+                  locale={locale}
+                  limits={{ kilobytes: MAX_PRICE_FILE_BYTES / 1024, rows: MAX_PRICE_FILE_ROWS }}
+                  regime={
+                    readiness === "ready"
+                      ? undefined
+                      : readiness === "unverified" || readiness === "disabled"
+                        ? `regime_${readiness}`
+                        : "regime_missing"
+                  }
+                />
               </details>
             ) : null}
             {prices.length > 0 ? (

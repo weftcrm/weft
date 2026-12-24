@@ -205,6 +205,8 @@ An interactive operation is for a plugin screen where a person answers a questio
 
 **Company catalogues.** An operation sees only the records of its contact. To read a price list or a stock list too, name one to four company record types in `reads`, for example `"reads": ["workshop.price"]`. Each must be a type of this plugin in `companyRecordTypes`, with `"scope": "company"`, a `read` grant and no `access` level. The operation reads them by key or list and never writes them, and the person needs the same rights on them as anywhere else. A company record that is linked to a contact, and any type you do not name, stays refused. The summary that the owner approves names these types. If a later version gives a named type an `access` level, Weft refuses to install that version.
 
+**Company records with people.** *From migration `0137_linked_records`.* A company record type can have [subjects](#records-with-subjects). To use such types, name one to eight of them in `linked`, for example `"linked": ["workshop.fitting"]`. Each must be in `companyRecordTypes`, without `"scope": "company"`, and needs a `read` grant. The operation reads the records whose only person is the contact of the call, by key or as a [series](#read-a-whole-series). `records.list` answers `denied`, as it does everywhere for company records with people. An operation that writes can create such a record, with that contact as the one entry of `policy.subjects`. It cannot update one, link or unlink a person, attach a file or assign a number. The types that prove a consent (`data.consentEvidence`) can never be in `linked`, so no operation writes the proof that lets it run. Types you do not name stay refused, and the summary that the owner approves names the ones you do.
+
 **Purpose.** With `purpose`, the operation runs and answers only while the contact's consent for that declared purpose is live, and only for a person who may read the protected records of the contact. Without it, the operation cannot reach a record type that the manifest ties to a purpose.
 
 ### In a published installation
@@ -248,14 +250,18 @@ After a lost connection, or any `5xx`, repeat a write with the same key. Do not 
 
 ### Write the handler
 
-The start frame has `input.operation`, `input.recordId` (the contact) and `input.values`. Call `records.list`, `records.read` and `records.write` as in any records job. Finish with `{ "type": "done", "token": "…", "result": { … } }`.
+The start frame has `input.operation`, `input.recordId` (the contact), `input.operatorId` (the person who asks), `input.siteId` (the branch of the contact) and `input.values`. An operation with a `purpose` also gets `input.proofId`: the key of the record that proves the live consent. A contact always has exactly one branch, so `siteId` is never empty. Weft gives these ids, so a record can say who made it, in which branch and on which consent. Never take them from the page. Call `records.list`, `records.read`, `records.series` and `records.write` as in any records job. Finish with `{ "type": "done", "token": "…", "result": { … } }`.
 
 - The job sees only this plugin's records whose one person is that contact. A record shared with another person is absent from lists and reads as `missing`. A write to it is not saved, and the call answers `conflict`.
 - Weft keeps the ids of the records that the job read, also from catalogues. Before the answer leaves, it proves, at one moment, that the person and the consent still hold and that the operation may still read each one. If one is now shared, removed, replaced under the same key or of a type that the operation may not read, nothing is saved and there is no output. A value that changed is no reason to refuse.
 - One call reads at most 500 different records. A read above that answers `budget_exceeded`.
-- Company records answer `denied`, except the catalogues named in `reads`, which are read-only. Connectors, number series, links and reverts answer `denied`.
+- Company records answer `denied`, except the catalogues named in `reads`, which are read-only, and the types named in `linked`. Connectors, number series, links and reverts answer `denied`.
 - `records.write` answers `status: "staged"`. The host saves all the writes, up to 8, together with the key in one transaction after the job, or saves none. A read in the same job does not see a staged write. Do not send an `idempotencyKey`: the key of the call covers every write.
 - Records for several people (`policy.subjects` with more than one) are refused.
+- A record of a `linked` type with a second person does not exist for the call, also when the link to that person has ended. A read answers `denied`, as for a key that was never used, and a series leaves the record out. Read it on the ordinary road.
+- Keys belong to the company. If a new key is already taken, also by a record that the call cannot see, nothing is saved and the call answers `conflict`. When two pages choose the same next number, one is saved and the other gets `conflict`: read the series again.
+- Weft compares the branch of the contact at the start and at the end of the job. If it is different, nothing is saved and the call answers `failed`, or `permission_lost` if the person does not work in the new branch. The same key can be sent again, and the job then gets the new `siteId`. A contact that went to another branch and came back during the job is in the same branch, and the call may save.
+- If the consent holds at the end but its proof is not the same record as at the start, also when the new one has the same key, or if the consent ended and came back in between, nothing is saved and the call answers `failed`. The same key can be sent again, and the job then gets the new `proofId`.
 - `consent.status` answers only for the contact of the call and for the operation's own `purpose`. An operation that writes cannot call it, because a consent may only be displayed. `consent.declared` and `consent.history` answer `denied`.
 - Nothing survives the process. Each call has a new one.
 
@@ -265,7 +271,14 @@ The person's session, role and place, the plugin's version and state, and the co
 
 **A commit that has begun cannot be recalled.** If the page closes in that moment, the writes are saved, although the page never gets the answer. The rights and the consent were checked in that same transaction, and the key is saved with the writes. The same key then answers `already_saved`, and one of your read operations gives the saved state the next time.
 
-The `workshop` example declares and handles `workshop.estimate@1`.
+The `workshop` example declares and handles `workshop.estimate@1`, and `workshop.fit@1` with a type in `linked`.
+
+### What `linked` does not promise
+
+- **Weft guarantees whose record it is, not what the plugin writes in it.** A record of one person can hold a value that says something about another one, if the plugin puts it there. Weft does not read the values. When two people take part in one visit, make one call for each, and keep out of each record what belongs to the other person.
+- **`highest` can count a record that this contact may not see.** It is a number inside a numbering in which this contact already has a readable record, and it never says whose the other record is or what it holds. Give each person a numbering of their own, and it tells nothing about anybody else.
+- **A taken key can be noticed.** The `conflict` above tells that some record has the key. Start keys with a value nobody can guess.
+- **Checks between two people are the page's.** A call does not know that a second one exists. That two contacts differ, or share an order, is not proved by two separate calls.
 
 ### The queue
 
@@ -284,6 +297,9 @@ People go first. After three people in a row, a waiting background job takes the
 
 ### Compatibility
 
+- `linked` is optional. A card without it reaches the same records as before, and its owner approves the same text. An older Weft refuses a card with `linked` as an unknown property.
+- The start frame has three new fields, `operatorId`, `siteId` and, with a `purpose`, `proofId`. A handler that reads only the fields it knows needs no change.
+- From `0137_linked_records`, an operation with a `purpose` answers `failed` when the proof of the consent, or its state, is replaced or changed during the job. Before, it was not compared.
 - A plugin that does not declare `interactive` needs no change. Its card, its stored records and its jobs behave as before, except that a second job now waits where it was refused with `runner_busy`.
 - An older Weft refuses a card with `interactive` as an unknown property. Declare the first Weft plugin engine you tested in `engines.weft`.
 - Within one action version, keep the input and output compatible. To change the contract, declare a new version of the action.
@@ -480,7 +496,7 @@ Tell the owner of the installation about these limits. They are the reason why s
 - After an update, an open screen closes and says that the plugin changed. The person opens it again and gets the new version. Calls of the old version are refused.
 - `weft` is the name of the object that Weft gives the script. Do not declare your own `weft`.
 - Browsers must send the `Sec-Fetch-Dest` and `Sec-Fetch-Site` headers, as Chrome and Edge 80, Firefox 90 and Safari 16.4 and later do. The address of the server must use `https`.
-- `weft.propose` opens the page of a quote from `0139_quote_proposal`. An older Weft with screens answers `unavailable` to a proposal in the right form, so keep the choice on the screen for that answer. The form of the lines did not change. A screen that treats an unknown status as `unavailable` needs no change.
+- `weft.propose` opens the page of a quote from `0138_quote_proposal`. An older Weft with screens answers `unavailable` to a proposal in the right form, so keep the choice on the screen for that answer. The form of the lines did not change. A screen that treats an unknown status as `unavailable` needs no change.
 - Test on the tablet that people will use. Weft tests the frame in Chromium, Firefox and WebKit on a computer, not on a real iPad and not with VoiceOver.
 
 ## Private assistant writes
@@ -922,7 +938,7 @@ From `0130_checked_lines`, a signed private package can declare which lines of i
 
 A [plugin screen](#propose-lines-for-a-quote) can propose these lines, and Weft shows them in a box on the page of a new quote, with the summary, before anything is saved. The core functions of that page are `previewQuoteProposal` and `createQuoteWithLines`. The second takes the identifier of the proposal and the total from the page. It writes nothing when the total is another one, when the customer already has the draft, or when the proposal is saved already; then it answers with the place of the first save. To write one line into a saved draft there are `previewCheckedQuoteLine` and `addQuoteLine`.
 
-The owner links a price to an article in **Sales**, **Price lists**. That page builds its form from the names, values and limits of the `item` fields on your card, so write them for a person. It needs `0136_catalog_line_kinds`, and the card does not change. An article has one price on sale in the whole company, not one for each price list: a second one is refused with `price_taken`. `linkPrice` and `withdrawPrice` take the price that the person saw and refuse with `price_changed` when it is another one by then. `setPrice` and `withdrawPrice` answer `false` when the price is already as they ask: nothing is saved, and the history gets no entry. The core functions are `previewCheckedQuoteLine`, `addQuoteLine`, `linkPrice`, `withdrawPrice` and `listPricedKinds`, which gives the fields of an article. The lines themselves have no page yet.
+The owner links a price to an article in **Sales**, **Price lists**. To link many at once, the owner imports [a file of prices](/docs/sales/price-lists#import-prices-from-a-file): give them the `kind` and the `item` of each article. That page builds its form from the names, values and limits of the `item` fields on your card, so write them for a person. It needs `0136_catalog_line_kinds`, and the card does not change. An article has one price on sale in the whole company, not one for each price list: a second one is refused with `price_taken`. `linkPrice` and `withdrawPrice` take the price that the person saw and refuse with `price_changed` when it is another one by then. `setPrice` and `withdrawPrice` answer `false` when the price is already as they ask: nothing is saved, and the history gets no entry. The core functions are `previewCheckedQuoteLine`, `addQuoteLine`, `linkPrice`, `withdrawPrice` and `listPricedKinds`, which gives the fields of an article.
 
 `previewCheckedQuoteLine` takes the kind, the `data`, the quantity, the category, the discount of the line and the language. It saves nothing. It returns the summary of the line: `priceId`, `listId`, `amountMinor`, `currency`, `vatIncluded`, `category`, `rateBps`, `quantity`, `discountBps`, `quoteDiscountBps`, `text`, `netMinor`, `vatMinor` and `grossMinor`. Show the summary, then call `addQuoteLine` with the same request and the summary in `seen`, unchanged. Weft makes the summary again with the same function, and saves the line only if every part is equal. If one part differs, it saves nothing and refuses with `summary_changed`. The `summary` of the error is the one of now, to show again.
 
@@ -1015,7 +1031,7 @@ const { items, highest } = await client.readSeries({
 // highest: "visit-1_left_002", or null
 ```
 
-The RPC method is `records.series`, and it costs one of the 16 calls. It works only for the types in `companyRecordTypes` that have subjects: a type in `recordTypes` answers `unsupported_type`, and Weft keeps no numbering for it. An [interactive operation](#interactive-operations) reaches none of these types, so there the call is always `denied`.
+The RPC method is `records.series`, and it costs one of the 16 calls. It works only for the types in `companyRecordTypes` that have subjects: a type in `recordTypes` answers `unsupported_type`, and Weft keeps no numbering for it. An [interactive operation](#interactive-operations) can call it for the types that it names in `linked`. There, `items` holds only the records whose one person is the contact of the call.
 
 **What you get.** `items` holds every record of that type whose key starts with the prefix, in which the contact of the job is a subject, and which `readRecord` would give to the same person. The database checks the rights and the consent and reads the records and `highest` in one moment. A write that lands during the call is either all in or all out, and a right on the contact, the plugin or the type taken away before that moment gives `denied`. When the person may no longer read one single record, only that record is missing from `items`. The order is the order of the key, byte by byte, so write the numbers with the same count of digits (`001`, not `1`). Each record has `record_key` and those of `label`, `value` and `version` that the manifest may read. Without a read grant on `record_key` the answer is `denied`.
 
@@ -1054,7 +1070,7 @@ Between the loss of a record and the erasure of its person, Weft remembers whose
 
 **Time.** A call works on the records of the contact of the job. Records of other people under the same prefix do not slow it down. Limit: a record of this contact that the operator may not see, because of a second subject, still takes a little time, so with very many of them a slow call can hint that they exist, but not whose they are or what they hold.
 
-**Two people in one visit.** A record bound to both contacts is in the series of each. Records bound to one of them are only in the series of that one: read the other in a job of its own.
+**Two people in one visit.** A record bound to both contacts is in the series of each, except in an interactive operation, where it is in neither. Records bound to one of them are only in the series of that one: read the other in a job of its own.
 
 The test harness checks the prefix, the type and the grant on `record_key`. It answers `unsupported_type` like Weft, and `grant` where the manifest makes Weft answer `denied`. Your `handle` returns `{ items, highest }`.
 

@@ -10,6 +10,7 @@ import { formatManifestIssue } from "@weft/plugin-manifest";
 import type { NextRequest } from "next/server";
 import { sameOrigin } from "../../../../lib/access";
 import { authSettings } from "../../../../lib/auth";
+import { readBoundedBody } from "../../../../lib/bounded-body";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool } from "../../../../lib/database";
 import { logEvent } from "../../../../lib/log";
@@ -22,36 +23,6 @@ const MAX_MULTIPART_BYTES = MAX_PRIVATE_PACKAGE_BYTES + 64 * 1024;
 
 function json(body: unknown, status = 200): Response {
   return Response.json(body, { status, headers: PRIVATE });
-}
-
-async function readBoundedBody(
-  request: NextRequest,
-  maxBytes: number,
-): Promise<Buffer | "too_large" | null> {
-  const contentLengthHeader = request.headers.get("content-length");
-  if (contentLengthHeader !== null) {
-    const declared = Number(contentLengthHeader);
-    if (!Number.isFinite(declared) || declared < 0 || declared > maxBytes) return "too_large";
-  }
-  const reader = request.body?.getReader();
-  if (reader === undefined) return null;
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  try {
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => undefined);
-        return "too_large";
-      }
-      chunks.push(value);
-    }
-    return Buffer.concat(chunks, total);
-  } finally {
-    reader.releaseLock();
-  }
 }
 
 async function readPackageFile(file: FormDataEntryValue | null) {

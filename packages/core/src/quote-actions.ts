@@ -4,7 +4,7 @@
 // revising or cancelling a quote, registering a kind, changing the numbering
 // and removing a line cannot: numbers are never given back, and a removed
 // line is added again. Creating an order follows another action, and so do the
-// lines of a proposal (0139). Follow stays inside the core. Each write checks the live barrier
+// lines of a proposal (0138). Follow stays inside the core. Each write checks the live barrier
 // before it touches the database, so a stale report refuses an undo as well.
 import type { ActionData, ActionDef } from "./actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";

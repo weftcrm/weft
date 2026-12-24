@@ -468,7 +468,15 @@ it("answers a read and a write, and keeps no answer", async () => {
   const id = await contact();
   expect(await call(id, price)).toEqual({ status: "ok", output: { total: 42 } });
   expect(await rows(id)).toEqual([]);
-  expect(seen).toEqual([{ operation: "panels.price@1", recordId: id, values: { width: 21 } }]);
+  expect(seen).toEqual([
+    {
+      operation: "panels.price@1",
+      recordId: id,
+      operatorId: seller.id,
+      siteId: site,
+      values: { width: 21 },
+    },
+  ]);
 
   stage.plugin = saving;
   const key = randomUUID();
@@ -1587,9 +1595,34 @@ it("keeps the parts of a call away from every role of the application", async ()
     "interactive_person",
     "interactive_record_list",
     "interactive_record_read",
+    "interactive_record_series",
     "interactive_record_write",
     "interactive_runner_person",
+    "interactive_start",
   ]);
+});
+
+it("closes a write that came before its check, so an ordinary read finds the record of another contact", async () => {
+  const [id, other] = [await contact(), await contact("Bruno Verdi")];
+  await outside(other, "panels.estimate", "own", "theirs");
+  const digest = (token: string) => createHash("sha256").update(token, "ascii").digest();
+  await within(other, undefined, async (_target, ordinary) => {
+    await within(id, "panels.save@1", async (_own, token) => {
+      const [refused, read] = await asViewer(business, company, seller, async (client) => [
+        await client.query(
+          `select weft.interactive_record_write($1,$2,$3,'create','panels.estimate','early',
+             '{"label":"Early","value":1}',null,null) as answer`,
+          [digest(token), PLUGIN, id],
+        ),
+        await client.query(
+          "select weft.plugin_record_read($1,$2,$3,'panels.estimate','own','{value}') as answer",
+          [digest(ordinary), PLUGIN, other],
+        ),
+      ]);
+      expect(refused?.rows).toEqual([{ answer: { status: "denied" } }]);
+      expect(read?.rows).toMatchObject([{ answer: { status: "ok", record: { value: "theirs" } } }]);
+    });
+  });
 });
 
 it("closes a named catalogue that has a level or belongs to contacts, in the database too", async () => {
@@ -2144,14 +2177,18 @@ it("takes for a page only the records of its own scope, type and key", async () 
     );
   }
   await admin.query("reset session_replication_role");
-  // The administrator has no row policy, so the statement alone decides.
+  // The administrator has no row policy, so the statement alone decides. It asks for a live session.
+  const root = new pg.Pool({ connectionString: db.adminUrl, max: 1 });
   const page = async (target: string, resource: string, key: string | null = null) =>
     (
-      await admin.query<{ page: { items: { record_key: string }[]; ids: string[] } }>(
-        `select weft.interactive_page(jsonb_populate_record(null::weft.plugin_contexts,
-          jsonb_build_object('company_id',$1::uuid,'target',$2::uuid,'call_target',$3::uuid)),
+      await asViewer(root, company, seller, (client) =>
+        client.query<{ page: { items: { record_key: string }[]; ids: string[] } }>(
+          `select weft.interactive_page(jsonb_populate_record(null::weft.plugin_contexts,
+          jsonb_build_object('company_id',$1::uuid,'target',$2::uuid,'call_target',$3::uuid,'call_linked',false,
+            'person',$7::uuid)),
           $4,$5,array['record_key'],$6,null,50) as page`,
-        [company, id, target, PLUGIN, resource, key],
+          [company, id, target, PLUGIN, resource, key, seller.id],
+        ),
       )
     ).rows[0]?.page.items
       .map((item) => item.record_key)
@@ -2173,6 +2210,7 @@ it("takes for a page only the records of its own scope, type and key", async () 
       expect(await read("scope-c")).toMatchObject({ status: "missing" });
     });
   } finally {
+    await root.end();
     await admin.query("set session_replication_role=replica");
     for (const table of ["plugin_company_records", "plugin_data"])
       await admin.query(`delete from weft.${table} where record_key like 'scope-%'`);
@@ -2729,6 +2767,27 @@ it("runs the operation of the sample plugin", async () => {
     output: { millimetres: 1400, previous: 1200 },
   });
   expect(await estimate(60, key)).toEqual({ status: "already_saved" });
+
+  // Steps of one visit, in a company type with people.
+  const step = (contactId: string, height: number) =>
+    call(contactId, {
+      pluginId: "com.example.workshop",
+      operation: "workshop.fit@1",
+      input: { visit: "visit-0001", height },
+    });
+  expect(await step(id, 90)).toEqual({ status: "ok", output: { number: 1 } });
+  expect(await step(id, 95)).toEqual({ status: "ok", output: { number: 2, previous: 90 } });
+  // Another contact cannot take a number of this visit, and learns nothing of its steps.
+  expect(await step(await contact("Bruno Verdi"), 70)).toEqual({ status: "conflict" });
+  const steps = await admin.query(
+    `select d.record_key,d.value,s.subject_id from weft.plugin_company_records d
+      join weft.record_subjects s on s.record_id=d.id where d.resource='workshop.fitting' order by 1`,
+  );
+  expect(steps.rows).toEqual([
+    { record_key: "visit-0001_01", value: { height: 90, by: seller.id }, subject_id: id },
+    { record_key: "visit-0001_02", value: { height: 95, by: seller.id }, subject_id: id },
+  ]);
+
   // What the page asks after that answer: the present state, for this contact alone.
   const latest = (contactId: string) =>
     call(contactId, {

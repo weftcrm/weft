@@ -32,7 +32,7 @@ export function workshopFiles(directory: string, executable = true) {
     state = "workshop.state",
     source = "workshop.sample",
     catalog = "workshop.stock";
-  manifest.data.adds.companyRecordTypes = [proof, state, source, catalog];
+  manifest.data.adds.companyRecordTypes.push(proof, state, source);
   manifest.data.companySchemas = {
     ...manifest.data.companySchemas,
     [proof]: { immutable: true },
