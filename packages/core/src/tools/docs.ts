@@ -84,7 +84,7 @@ export function renderTools() {
     "",
     'For example, call `plugin_shelf_add` with `{"contact":"00000000-0000-4000-8000-000000000001","label":"A","value":"First"}`. Each string must be 1–256 UTF-8 bytes. An update replaces both strings and requires `expectedVersion`. Internal writes run immediately. Higher risks return a review link. Confirm once in Weft within 15 minutes and check `confirmation_result`. A read-only connection gets 403, a missing contact permission denies the change, and a disabled name is unavailable. Undo in contact History while the record version matches. Restore requires a free key.',
     "",
-    "Use the same public trust configuration for the MCP process and the installer through `WEFT_PRIVATE_PLUGIN_KEYS`. Remeasure the Linux barrier after upgrading. Missing trust, a changed signature binding or an unavailable launcher hides the affected reads.",
+    "Use the same public trust configuration for the MCP process and the installer through `WEFT_PRIVATE_PLUGIN_KEYS`. Remeasure the Linux barrier after upgrading. Missing trust, a changed signature binding or an unavailable launcher hides the affected reads. The Docker installation gives MCP no trust configuration, so private code through assistants is not available there.",
 
     "",
   ].join("\n");

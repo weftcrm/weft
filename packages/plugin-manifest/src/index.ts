@@ -41,6 +41,13 @@ export {
   type ManifestIssue,
 } from "./errors.ts";
 export {
+  type InteractiveCard,
+  type InteractiveObject,
+  type InteractiveValue,
+  MAX_INTERACTIVE_INPUT_BYTES,
+  MAX_INTERACTIVE_OUTPUT_BYTES,
+} from "./interactive.ts";
+export {
   checkManifestJson,
   MAX_MANIFEST_BYTES,
   MAX_MANIFEST_DEPTH,
@@ -72,7 +79,7 @@ export {
   RISKS,
   type Risk,
 } from "./names.ts";
-export { readMcpValue } from "./plain.ts";
+export { readInteractiveValue, readMcpValue } from "./plain.ts";
 export { MANIFEST_FORMAT_VERSION, MANIFEST_SCHEMA } from "./schema.ts";
 export {
   isSequenceTriggerFilter,
@@ -102,6 +109,7 @@ export {
   type PurposeErasure,
   type PurposeErasurePart,
   type PurposeErasureRecord,
+  pluginRecordPurposes,
   pluginRecordTypes,
   purposeErasureComplete,
 } from "./validate.ts";

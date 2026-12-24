@@ -487,10 +487,10 @@ export {
 export {
   computeConsentDigest,
   computePackageDigest,
-  configuredPrivateTrustConfig,
   createPrivatePluginPackage,
   encodePrivateTrustConfig,
   inspectPrivatePluginPackage,
+  interactiveTrustConfig,
   MAX_APPROVAL_WINDOW_MS,
   MAX_PRIVATE_PACKAGE_BYTES,
   MAX_TRUST_CONFIG_BYTES,
@@ -514,6 +514,12 @@ export {
 export { sweepOfficialPluginStages } from "./plugin-integrity/stages.ts";
 export { archivedSheets, lineFlows, pluginFlow } from "./plugin-runner/flow.ts";
 export { runHostedPlugin } from "./plugin-runner/index.ts";
+export {
+  type InteractiveAnswer,
+  type InteractiveRefusal,
+  type InteractiveRequest,
+  runInteractiveOperation,
+} from "./plugin-runner/interactive.ts";
 export {
   changePlugin,
   installOfficialPlugin,

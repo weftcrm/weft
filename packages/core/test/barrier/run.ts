@@ -2,9 +2,9 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { access, readdir, readFile, writeFile } from "node:fs/promises";
+import { access, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -25,6 +25,7 @@ import {
   releasePluginContext,
   withCompany,
 } from "../../src/index.ts";
+import { approvalPath } from "../../src/plugin-runner/artefact-store.ts";
 import { startEngineeringPluginRunner } from "../../src/plugin-runner/index.ts";
 import { LAUNCHER_SOCKET } from "../../src/plugin-runner/launcher-protocol.ts";
 import { launcherPackets } from "../../src/plugin-runner/launcher-transport.ts";
@@ -46,6 +47,7 @@ import {
   socketAccess,
 } from "./native-controls.ts";
 import { publicFailure } from "./public-failure.ts";
+import { approveBundle, readTestSigners, testApproval } from "./test-approval.ts";
 
 const image = process.argv[2];
 const report = process.argv[3];
@@ -90,6 +92,8 @@ let status = "failed";
 const artefact = await readFile(new URL("plugin.mjs", import.meta.url));
 const digest = createHash("sha256").update(artefact).digest("hex");
 await writeFile(join(store, `${digest}.mjs`), artefact);
+const signers = readTestSigners(await readFile(join(dirname(report), "signers.json"), "utf8"));
+await approveBundle(store, digest, signers);
 const config = { mode: "ci", artefactStore: store, image, limits } as const;
 
 async function checking(label: string, body: () => Promise<void>) {
@@ -476,6 +480,28 @@ try {
       () => run({}, { digest: "0".repeat(64) }),
       "invalid_artefact",
     );
+    // Whoever writes the store can add any bundle. It runs only with the signed review of exactly
+    // these bytes in a plain file beside it. The signed report has no name for these checks.
+    await checking("artefact_digest_mismatch", async () => {
+      const source = Buffer.concat([artefact, Buffer.from("// Nobody reviewed this copy.\n")]);
+      const other = createHash("sha256").update(source).digest("hex");
+      const approval = approvalPath(store, other);
+      const refused = async () =>
+        assert.equal(await run({}, { digest: other }), "unapproved_artefact");
+      await writeFile(join(store, `${other}.mjs`), source);
+      await refused();
+      await writeFile(approval, testApproval(digest, signers));
+      await refused();
+      await rm(approval);
+      const elsewhere = join(store, "review.json");
+      await writeFile(elsewhere, testApproval(other, signers));
+      await symlink(elsewhere, approval);
+      await refused();
+      await rm(approval);
+      await approveBundle(store, other, signers);
+      assert.equal(await run({}, { digest: other }), "complete");
+      for (const path of [approval, elsewhere, join(store, `${other}.mjs`)]) await rm(path);
+    });
 
     // Two containers on the barrier network. The host firewall never sees this traffic.
     let bridgeHost = "";
@@ -961,6 +987,7 @@ try {
       `;
         const digest = createHash("sha256").update(source).digest("hex");
         await writeFile(join(config.artefactStore, `${digest}.mjs`), source);
+        await approveBundle(config.artefactStore, digest, signers);
         return { digest, publisher: saluti.publisher, version: saluti.version };
       }
       await admin.query(`

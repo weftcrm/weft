@@ -620,7 +620,7 @@ const SECRETS: Record<string, string> = {
     session_proofs.credential session_proofs.token_id team_effects.credential`,
   "is a fingerprint of a document, a file or a request": `
     consent_receipts.digest consent_versions.digest file_byte_drops.sha256 file_uploads.sha256 files.sha256
-    import_records.fingerprint plugin_write_receipts.input_hash private_assets.fingerprint quote_letters.approved_hash
+    import_records.fingerprint interactive_receipts.digest plugin_write_receipts.input_hash private_assets.fingerprint quote_letters.approved_hash
     quote_letters.body_hash quote_letters.send_hash quote_prints.sha256 quote_share_texts.text_hash quote_shares.source_hash
     quote_signatures.document_digest quote_signatures.text_digest quote_signing_requests.document_digest
     quote_signing_requests.text_digest quotes.signed_sha256`,
@@ -650,7 +650,7 @@ const NOT_HOLDERS: Record<string, string> = {
     import_records.original_author notes.author record_ai_policy.author`,
   "it is about their own sign-in, device, choice or notice": `
     ai_accounts.person assistant_connections.person assistant_key_forms.person calendar_history.person
-    conversation_alerts.recipient_id duplicate_checks.person notification_mail_sent.recipient notification_preferences.person
+    conversation_alerts.recipient_id duplicate_checks.person interactive_receipts.person notification_mail_sent.recipient notification_preferences.person
     notifications.recipient oauth_requests.person person_appearance.person plugin_contexts.person push_devices.person
     record_ai_choices.person record_ai_events.person session_proofs.person`,
   "the restore deletes or ends the row": `

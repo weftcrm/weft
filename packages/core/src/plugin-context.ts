@@ -2,6 +2,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { isDottedName, isPluginId } from "@weft/plugin-manifest";
 import { isSeriesPrefix } from "@weft/plugin-sdk";
 import type pg from "pg";
@@ -13,6 +14,9 @@ import { withCompany } from "./context.ts";
 const CONTACT_READ = "core.contact.read@1";
 const CONTACT_CREATED = "core.contact.created@1";
 const PLUGIN_RECORDS = "core.plugin.records@1";
+/** The two sets of database functions take the same arguments. */
+const recordFunction = (target: PluginContextTarget, name: "list" | "read" | "write") =>
+  `weft.${target.interactive === undefined ? "plugin" : "interactive"}_record_${name}`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN = /^[0-9a-f]{64}$/;
 const RECORD_KEY = /^[a-z0-9][a-z0-9_-]{0,62}$/;
@@ -30,6 +34,11 @@ export interface PluginContextTarget {
   readonly operation: typeof CONTACT_READ | typeof CONTACT_CREATED | typeof PLUGIN_RECORDS;
   /** Contact ID for contact/record scopes, S04 fact ID for a contact-created event. */
   readonly targetId: string;
+  /**
+   * `<id>@<version>` of the interactive operation this context serves. The database then keeps it
+   * to the plugin's records of this contact, and every other plugin function refuses it.
+   */
+  readonly interactive?: string;
 }
 
 export interface PluginContextParent {
@@ -140,12 +149,21 @@ export async function issuePluginContext(
   parent?: PluginContextParent,
 ): Promise<string | null> {
   if (!validTarget(target)) return null;
+  if (target.interactive !== undefined && (parent || target.operation !== PLUGIN_RECORDS))
+    return null;
   const parentHash = tokenDigest(parent?.token);
   if (parent !== undefined && (!parentHash || !isPlugin(parent?.pluginId))) return null;
   const token = randomBytes(32).toString("hex");
   const hash = tokenDigest(token);
   const issue = () =>
     asPluginViewer(pool, target, async (client) => {
+      if (target.interactive !== undefined) {
+        const result = await client.query<{ issued: boolean }>(
+          "select weft.interactive_issue($1, $2, $3, $4, $5) as issued",
+          [hash, target.pluginId, target.targetId, target.publisher ?? null, target.interactive],
+        );
+        return result.rows[0]?.issued === true;
+      }
       const result = await client.query<{ issued: boolean }>(
         "select weft.plugin_context_issue($1, $2, $3, $4, $5, $6, $7) as issued",
         [
@@ -301,7 +319,7 @@ export async function liveConsent(
     async (client) =>
       (
         await client.query<{ declared: string | null }>(
-          "select weft.consent_live($1,$2,$3,$4,$5) declared",
+          `select weft.${target.interactive === undefined ? "consent_live" : "interactive_consent"}($1,$2,$3,$4,$5) declared`,
           [hash, target.pluginId, target.targetId, subject, purpose],
         )
       ).rows[0]?.declared ?? null,
@@ -376,11 +394,13 @@ export type PluginRecordListResult =
       readonly status: "ok";
       readonly items: readonly PluginRecordRow[];
       readonly nextCursor: string | null;
+      /** Only in an interactive call, and never for the plugin. */
+      readonly ids?: readonly string[];
     }
   | { readonly status: "denied" | "invalid" | "budget_exceeded" | "timeout" };
 
 export type PluginRecordReadResult =
-  | { readonly status: "ok"; readonly record: PluginRecordRow }
+  | { readonly status: "ok"; readonly record: PluginRecordRow; readonly ids?: readonly string[] }
   | { readonly status: "missing" | "denied" | "invalid" | "budget_exceeded" | "timeout" };
 
 export type PluginRecordSeriesResult =
@@ -462,6 +482,12 @@ function isPositiveVersion(value: unknown): value is number {
   );
 }
 
+/** What a read answers, and in an interactive call the ids of its records, for the host alone. */
+interface RawRecordRead {
+  readonly status: string;
+  readonly ids?: readonly string[];
+}
+
 /** Paged read of plugin records scoped to the context target contact. */
 export async function listPluginRecords(
   pool: pg.Pool,
@@ -491,31 +517,26 @@ export async function listPluginRecords(
   ) {
     return { status: "invalid" };
   }
-  let raw: {
-    status: string;
-    items?: readonly PluginRecordRow[];
-    next_cursor?: string | null;
-  } | null;
+  let raw:
+    | (RawRecordRead & { items?: readonly PluginRecordRow[]; next_cursor?: string | null })
+    | null;
   try {
     raw = await asPluginViewer(
       pool,
       target,
       async (client) => {
-        const result = await client.query<{
-          answer: {
-            status: string;
-            items?: readonly PluginRecordRow[];
-            next_cursor?: string | null;
-          };
-        }>("select weft.plugin_record_list($1, $2, $3, $4, $5, $6, $7) as answer", [
-          hash,
-          target.pluginId,
-          target.targetId,
-          options.resource,
-          fields,
-          limit,
-          options.cursor ?? null,
-        ]);
+        const result = await client.query<{ answer: NonNullable<typeof raw> }>(
+          `select ${recordFunction(target, "list")}($1, $2, $3, $4, $5, $6, $7) as answer`,
+          [
+            hash,
+            target.pluginId,
+            target.targetId,
+            options.resource,
+            fields,
+            limit,
+            options.cursor ?? null,
+          ],
+        );
         return result.rows[0]?.answer ?? null;
       },
       bounds,
@@ -526,7 +547,12 @@ export async function listPluginRecords(
   }
   if (!raw) return { status: "denied" };
   if (raw.status === "ok" && Array.isArray(raw.items)) {
-    return { status: "ok", items: raw.items, nextCursor: raw.next_cursor ?? null };
+    return {
+      status: "ok",
+      items: raw.items,
+      nextCursor: raw.next_cursor ?? null,
+      ...(raw.ids && { ids: raw.ids }),
+    };
   }
   if (raw.status === "budget_exceeded" || raw.status === "invalid") {
     return { status: raw.status };
@@ -556,22 +582,16 @@ export async function readPluginRecord(
   ) {
     return { status: "invalid" };
   }
-  let raw: { status: string; record?: PluginRecordRow } | null;
+  let raw: (RawRecordRead & { record?: PluginRecordRow }) | null;
   try {
     raw = await asPluginViewer(
       pool,
       target,
       async (client) => {
-        const result = await client.query<{
-          answer: { status: string; record?: PluginRecordRow };
-        }>("select weft.plugin_record_read($1, $2, $3, $4, $5, $6) as answer", [
-          hash,
-          target.pluginId,
-          target.targetId,
-          resource,
-          recordKey,
-          parsedFields,
-        ]);
+        const result = await client.query<{ answer: NonNullable<typeof raw> }>(
+          `select ${recordFunction(target, "read")}($1, $2, $3, $4, $5, $6) as answer`,
+          [hash, target.pluginId, target.targetId, resource, recordKey, parsedFields],
+        );
         return result.rows[0]?.answer ?? null;
       },
       bounds,
@@ -581,7 +601,8 @@ export async function readPluginRecord(
     throw error;
   }
   if (!raw) return { status: "denied" };
-  if (raw.status === "ok" && raw.record) return { status: "ok", record: raw.record };
+  if (raw.status === "ok" && raw.record)
+    return { status: "ok", record: raw.record, ...(raw.ids && { ids: raw.ids }) };
   if (raw.status === "missing" || raw.status === "budget_exceeded" || raw.status === "invalid") {
     return { status: raw.status };
   }
@@ -641,27 +662,19 @@ export function pluginRecordJson(input: unknown): string {
   }
 }
 
-/** Create or update a versioned contact or company record. */
-export async function writePluginRecord(
-  pool: pg.Pool,
-  target: PluginContextTarget,
-  token: string,
-  options: {
-    readonly op: "create" | "update" | "link" | "unlink" | "bindAsset";
-    readonly resource: string;
-    readonly recordKey: string;
-    readonly fields: Readonly<Record<string, unknown>>;
-    readonly policy?: RecordPolicy;
-    readonly expectedVersion?: number;
-    readonly idempotencyKey?: string;
-  },
-  bounds?: PluginCallBounds,
-): Promise<PluginRecordWriteResult> {
-  const hash = tokenDigest(token);
+export interface PluginRecordWrite {
+  readonly op: "create" | "update" | "link" | "unlink" | "bindAsset";
+  readonly resource: string;
+  readonly recordKey: string;
+  readonly fields: Readonly<Record<string, unknown>>;
+  readonly policy?: RecordPolicy;
+  readonly expectedVersion?: number;
+  readonly idempotencyKey?: string;
+}
+
+/** The shape alone. Grants, visibility and versions are decided in the database. */
+function validPluginRecordWrite(options: PluginRecordWrite): boolean {
   if (
-    !hash ||
-    !validTarget(target) ||
-    target.operation !== PLUGIN_RECORDS ||
     (options.op !== "create" &&
       options.op !== "update" &&
       options.op !== "link" &&
@@ -676,12 +689,12 @@ export async function writePluginRecord(
     (options.op !== "create" && !isPositiveVersion(options.expectedVersion)) ||
     (options.idempotencyKey !== undefined && !isUuid(options.idempotencyKey))
   ) {
-    return { status: "invalid" };
+    return false;
   }
   const keys = Object.keys(options.fields);
   if (options.op === "link" || options.op === "unlink" || options.op === "bindAsset") {
     const f = options.fields;
-    if (
+    return !(
       options.policy ||
       options.idempotencyKey ||
       typeof f.subject !== "string" ||
@@ -696,48 +709,69 @@ export async function writePluginRecord(
           typeof f.purpose !== "string" ||
           !/^[a-z][a-z0-9_.-]{0,63}$/.test(f.purpose)
         : keys.length !== 1)
-    )
-      return { status: "invalid" };
-  } else if (keys.length < 1 || keys.some((key) => key !== "label" && key !== "value")) {
+    );
+  }
+  return keys.length >= 1 && keys.every((key) => key === "label" || key === "value");
+}
+
+interface RawRecordWrite {
+  readonly status: string;
+  readonly record_key?: string;
+  readonly version?: number | null;
+  readonly current_version?: number;
+  readonly fact_id?: string;
+}
+
+async function queryRecordWrite(
+  client: pg.PoolClient,
+  hash: Buffer,
+  target: PluginContextTarget,
+  options: PluginRecordWrite,
+): Promise<RawRecordWrite | null> {
+  const result = await client.query<{ answer: RawRecordWrite }>(
+    `select ${recordFunction(target, "write")}($1, $2, $3, $4, $5, $6, $7, $8, $9) as answer`,
+    [
+      hash,
+      target.pluginId,
+      target.targetId,
+      options.op,
+      options.resource,
+      options.recordKey,
+      pluginRecordJson(
+        options.policy === undefined
+          ? options.fields
+          : { ...options.fields, policy: recordPolicy(options.policy, target.targetId) },
+      ),
+      options.expectedVersion ?? null,
+      options.idempotencyKey ?? null,
+    ],
+  );
+  return result.rows[0]?.answer ?? null;
+}
+
+/** Create or update a versioned contact or company record. */
+export async function writePluginRecord(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  options: PluginRecordWrite,
+  bounds?: PluginCallBounds,
+): Promise<PluginRecordWriteResult> {
+  const hash = tokenDigest(token);
+  if (
+    !hash ||
+    !validTarget(target) ||
+    target.operation !== PLUGIN_RECORDS ||
+    !validPluginRecordWrite(options)
+  ) {
     return { status: "invalid" };
   }
-  let raw: {
-    status: string;
-    record_key?: string;
-    version?: number | null;
-    current_version?: number;
-    fact_id?: string;
-  } | null;
+  let raw: RawRecordWrite | null;
   try {
     raw = await asPluginViewer(
       pool,
       target,
-      async (client) => {
-        const result = await client.query<{
-          answer: {
-            status: string;
-            record_key?: string;
-            version?: number | null;
-            current_version?: number;
-            fact_id?: string;
-          };
-        }>("select weft.plugin_record_write($1, $2, $3, $4, $5, $6, $7, $8, $9) as answer", [
-          hash,
-          target.pluginId,
-          target.targetId,
-          options.op,
-          options.resource,
-          options.recordKey,
-          pluginRecordJson(
-            options.policy === undefined
-              ? options.fields
-              : { ...options.fields, policy: recordPolicy(options.policy, target.targetId) },
-          ),
-          options.expectedVersion ?? null,
-          options.idempotencyKey ?? null,
-        ]);
-        return result.rows[0]?.answer ?? null;
-      },
+      (client) => queryRecordWrite(client, hash, target, options),
       bounds,
     );
   } catch (error) {
@@ -769,6 +803,106 @@ export async function writePluginRecord(
       return { status: raw.status };
     default:
       return { status: "denied" };
+  }
+}
+
+/** What must still hold for the answer of an interactive call to leave. */
+export interface InteractiveCheck {
+  readonly digest: string;
+  readonly publisher: string;
+  readonly version: string;
+  readonly manifest: unknown;
+  /** The key of an operation that writes, with the SHA-256 of its input in hex. */
+  readonly once?: { readonly key: string; readonly input: string };
+}
+/** What the job did: the ids of the records it read, and the records an operation may save. */
+export interface InteractiveJob {
+  readonly read: Iterable<string>;
+  readonly writes?: readonly PluginRecordWrite[];
+}
+export type InteractiveCheckStatus =
+  | "ready"
+  /** This call was saved before. */
+  | "already_saved"
+  | "key_reused"
+  | "conflict"
+  | "invalid"
+  | "denied"
+  | "consent_missing"
+  | "timeout";
+
+class CommitRefusedError extends Error {
+  readonly status: InteractiveCheckStatus;
+  constructor(status: InteractiveCheckStatus) {
+    super("plugin commit refused");
+    this.status = status;
+  }
+}
+
+/**
+ * Check one interactive call and, with `writes`, save its key and all its records or nothing.
+ * Every record that the job read must still be readable, or the answer could show a lost right.
+ *
+ * The check holds the lock on the person's session until the transaction ends. A call that saves
+ * also holds the locks on the company and the plugin, so whatever ends before it is seen here, and
+ * whatever ends later comes after it.
+ */
+export async function checkInteractive(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  check: InteractiveCheck,
+  { read, writes }: InteractiveJob = { read: [] },
+  bounds?: PluginCallBounds,
+): Promise<InteractiveCheckStatus> {
+  const hash = tokenDigest(token);
+  if (!hash || !validTarget(target) || target.interactive === undefined) return "denied";
+  if (writes && !writes.every(validPluginRecordWrite)) return "invalid";
+  try {
+    const answer = await asPluginViewer(
+      pool,
+      target,
+      async (client) => {
+        const found = await client.query<{ status: InteractiveCheckStatus; manifest: unknown }>(
+          "select status, manifest from weft.interactive_check($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+          [
+            hash,
+            target.pluginId,
+            target.targetId,
+            check.digest,
+            check.publisher,
+            check.version,
+            check.once?.key ?? null,
+            check.once?.input ?? null,
+            writes !== undefined,
+            [...read],
+          ],
+        );
+        const live = found.rows[0];
+        if (!live || !isDeepStrictEqual(live.manifest, check.manifest))
+          throw new CommitRefusedError("denied");
+        if (live.status !== "ready") return live.status;
+        for (const write of writes ?? []) {
+          bounds?.signal?.throwIfAborted();
+          const status = (await queryRecordWrite(client, hash, target, write))?.status;
+          if (status === "saved") continue;
+          throw new CommitRefusedError(
+            status === "invalid"
+              ? "invalid"
+              : status === "record_exists" || status === "version_conflict" || status === "missing"
+                ? "conflict"
+                : "denied",
+          );
+        }
+        return live.status;
+      },
+      bounds,
+    );
+    return answer ?? "denied";
+  } catch (error) {
+    if (error instanceof CommitRefusedError) return error.status;
+    if (error instanceof PluginStatementTimeoutError) return "timeout";
+    throw error;
   }
 }
 

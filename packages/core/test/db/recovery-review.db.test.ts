@@ -158,6 +158,7 @@ const QUIET: Record<string, string> = {
   file_uploads: "erasure",
   files: "erasure",
   index_builds: "internal work",
+  interactive_receipts: "the key of a call that was saved with its records",
   notification_mail_sent: "a counter",
   notifications: "read inside Weft",
   plugin_event_contexts: "deleted by the restore",
@@ -561,7 +562,7 @@ it("only finishes the erasures while a copy is under review", async () => {
     (
       await admin.query(
         `select (select count(*)::integer from weft.notifications) as notices,(select count(*)::integer from weft.file_capabilities) as links,
-           (select count(*)::integer from weft.plugins) as plugins,(select mail_pending from weft.connector_inbox where event_id='one') as mail,
+           (select count(*)::integer from weft.plugins) as plugins,(select count(*)::integer from weft.interactive_receipts) as keys,(select mail_pending from weft.connector_inbox where event_id='one') as mail,
            (select payload is not null from weft.wa_events) as whatsapp,
            (select count(*)::integer from weft.file_byte_drops) as bytes,(select status from weft.purpose_erasures) as erasure`,
       )
@@ -576,11 +577,19 @@ it("only finishes the erasures while a copy is under review", async () => {
       insert into weft.plugins(company_id,plugin_id,manifest,state,retain_until) values ('${company}','com.example.gone','{"id":"com.example.gone"}','uninstalled_retained',now()-interval '1 day');
       update weft.connector_inbox set mail_expiry=now()-interval '2 days',mail_warned=now()-interval '2 days' where event_id='one';
       update weft.wa_events set created_at=now()-interval '60 days',warned_at=now()-interval '2 days';
+      insert into weft.interactive_receipts(company_id,installation,key,contact,person,action,salt,digest,saved_at)
+        values ('${company}',gen_random_uuid(),gen_random_uuid(),'${contact}','${olga}','example@1',gen_random_uuid(),sha256('k'),now()-interval '31 days');
       insert into weft.file_byte_drops(company_id,sha256) values ('${company}',decode('${sha.toString("hex")}','hex'));
       insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status)
         values ('${company}','${contact}',gen_random_uuid(),'Archive','archive','owner','running');`);
     const before = await kept();
-    expect(before).toMatchObject({ mail: true, whatsapp: true, bytes: 1, erasure: "running" });
+    expect(before).toMatchObject({
+      keys: 1,
+      mail: true,
+      whatsapp: true,
+      bytes: 1,
+      erasure: "running",
+    });
     // A phase that nobody knows counts as a review.
     for (const phase of ["unknown-example", "review"]) {
       await migrator.query(`comment on schema weft_meta is '${phase}'`);
@@ -598,6 +607,7 @@ it("only finishes the erasures while a copy is under review", async () => {
       notices: 0,
       links: 0,
       plugins: 0,
+      keys: 0,
       mail: false,
       whatsapp: false,
     });

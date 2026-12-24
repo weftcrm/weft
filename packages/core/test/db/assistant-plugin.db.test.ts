@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { once } from "node:events";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
@@ -11,13 +13,18 @@ import { withCompany } from "../../src/context.ts";
 import { proveCredential } from "../../src/credentials.ts";
 import { READ_DEPENDENCIES } from "../../src/grants.ts";
 import * as integrity from "../../src/plugin-integrity/index.ts";
+import { approvalPath } from "../../src/plugin-runner/artefact-store.ts";
 import { runAssistantRead } from "../../src/plugin-runner/assistant-read.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
+import { approvedCode } from "../../src/plugin-runner/launcher-approval.ts";
+import { pluginMcpTools } from "../../src/plugin-runner/mcp-tools.ts";
+import * as supervisor from "../../src/plugin-runner/supervisor.ts";
 import { installPlugin } from "../../src/plugins.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
 
 vi.mock("../../src/plugin-runner/gate.ts", { spy: true });
 vi.mock("../../src/plugin-integrity/index.ts", { spy: true });
+vi.mock("../../src/plugin-runner/supervisor.ts", { spy: true });
 
 let db: TestDatabase;
 let f: Awaited<ReturnType<typeof assistantFixture>>;
@@ -69,6 +76,31 @@ const read = (broker: Broker, fields?: string[]) =>
     method: "records.read",
     params: reference(fields),
   });
+const mcp = {
+  description: "List visible greeting labels.",
+  inputSchema: { type: "object", properties: {}, additionalProperties: false },
+  read: [{ resource: "saluti.greeting", fields: ["label"] }],
+  outputSchema: {
+    type: "object",
+    additionalProperties: false,
+    required: ["references"],
+    properties: {
+      references: {
+        type: "array",
+        maxItems: 16,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          required: ["id", "label"],
+          properties: {
+            id: { type: "string", maxLength: 36 },
+            label: { type: "string", maxLength: 256 },
+          },
+        },
+      },
+    },
+  },
+} as const;
 const denied = { code: "context_denied" };
 const withdrawn = { code: "plugin_result_withdrawn" };
 const projection = { name: "Demo Contact" };
@@ -585,31 +617,6 @@ it("requires a separate owner decision per private read, filters subjects and re
     }),
   );
   const store = await mkdtemp(join(tmpdir(), "read-test-"));
-  const mcp = {
-    description: "List visible greeting labels.",
-    inputSchema: { type: "object", properties: {}, additionalProperties: false },
-    read: [{ resource: "saluti.greeting", fields: ["label"] }],
-    outputSchema: {
-      type: "object",
-      additionalProperties: false,
-      required: ["references"],
-      properties: {
-        references: {
-          type: "array",
-          maxItems: 16,
-          items: {
-            type: "object",
-            additionalProperties: false,
-            required: ["id", "label"],
-            properties: {
-              id: { type: "string", maxLength: 36 },
-              label: { type: "string", maxLength: 256 },
-            },
-          },
-        },
-      },
-    },
-  } as const;
   const manifest = {
     ...saluti,
     id: "com.example.bottega",
@@ -738,5 +745,148 @@ it("requires a separate owner decision per private read, filters subjects and re
     }
   } finally {
     await rm(store, { recursive: true, force: true });
+  }
+});
+
+it("runs a package from before the upgrade on the first call of an assistant", async () => {
+  const { generateKeyPairSync } = await import("node:crypto");
+  const {
+    createPrivatePluginPackage,
+    encodePrivateTrustConfig,
+    inspectPrivatePluginPackage,
+    installPrivatePlugin,
+    parsePrivateTrustConfig,
+    pluginReadSettings,
+    setPluginRead,
+    setPersonSites,
+  } = await import("../../src/index.ts");
+  const publisher = generateKeyPairSync("ed25519");
+  const reviewer = generateKeyPairSync("ed25519");
+  const keys = encodePrivateTrustConfig({
+    reviewerActive: reviewer.publicKey,
+    publishers: { bottega: [publisher.publicKey] },
+  });
+  const trust = parsePrivateTrustConfig(keys);
+  const store = await mkdtemp(join(tmpdir(), "upgrade-store-"));
+  const directory = await mkdtemp(join(tmpdir(), "upgrade-"));
+  const path = join(directory, "private-plugin-keys.json");
+  const socketPath = join(directory, "l.sock");
+  const socket = createServer();
+  const manifest = {
+    ...saluti,
+    id: "com.example.before",
+    publisher: "bottega",
+    actions: saluti.actions.map((a) =>
+      a.id !== "saluti.greeting.preview" ? a : { ...a, id: "saluti.before", mcp },
+    ),
+  };
+  const raw = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: f.company,
+      files: { "manifest.json": JSON.stringify(manifest), "plugin.mjs": "export {};\n" },
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
+  const preview = inspectPrivatePluginPackage(raw, f.company, trust, "en");
+  if (!preview.ok) throw new Error(JSON.stringify(preview));
+  const owner = [f.business, f.company, f.web] as const;
+  try {
+    await writeFile(path, keys);
+    socket.listen(socketPath);
+    await once(socket, "listening");
+    expect(
+      await installPrivatePlugin(...owner, raw, preview.preview.consentDigest, { store, trust }),
+    ).toMatchObject({ answer: "installed" });
+    const setting = (await pluginReadSettings(...owner)).find((s) => s.action === "saluti.before");
+    if (!setting) throw new Error("Missing read setting");
+    await setPluginRead(...owner, setting.installation, setting.digest, setting.action, true);
+    await setPersonSites(f.business, f.company, f.web, f.web.id, [f.siteId]);
+    const greeting = randomUUID();
+    await f.admin.query(
+      "insert into weft.plugin_data(company_id,id,plugin,contact_id,resource,record_key,label,value) values($1,$2,$3,$4,'saluti.greeting','before','Example','{}')",
+      [f.company, greeting, setting.installation, f.contact],
+    );
+    const { rows } = await f.admin.query<{ code_digest: string }>(
+      "select code_digest from weft.private_plugin_packages where plugin=$1",
+      [setting.installation],
+    );
+    const review = approvalPath(store, rows[0]?.code_digest as string);
+    const signed = JSON.parse(await readFile(review, "utf8"));
+    // The version before the upgrade left the bundle in the store, and no review beside it.
+    await rm(review);
+
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    vi.mocked(supervisor.targetLauncherReady).mockResolvedValue(true);
+    // The host side of a supervisor whose launcher decides with the rule of the real one.
+    vi.mocked(supervisor.startTargetSupervisor).mockResolvedValue({
+      async run(work) {
+        const launcher = { path, test: false };
+        if (!(await approvedCode(store, work.digest, launcher, process.getuid?.())))
+          return "context_denied";
+        const reply = await work.call(
+          { id: "list", token: work.token, method: "records.list", params: {} },
+          work.signal as AbortSignal,
+        );
+        const listed = reply.ok ? (reply.result as { id: string }[]) : [];
+        work.result?.({ references: listed.map(({ id }) => id) });
+        return "complete";
+      },
+      async close() {},
+    });
+    const { token } = await fixtureCredential(f.admin, f.company, f.web.id, "read", "key");
+    const signal = AbortSignal.timeout(10_000);
+    const find = () =>
+      pluginMcpTools(f.assistant, store, { socketPath })(
+        f.company,
+        token,
+        signal,
+        (work) =>
+          withCompany(f.assistant, f.company, async (client) => {
+            await proveCredential(client, { kind: "assistant", token });
+            return work(client);
+          }),
+        "plugin_saluti_before",
+      );
+
+    // MCP of a published installation has the store and not the keys: it opens and writes nothing.
+    vi.stubEnv("WEFT_PRIVATE_PLUGIN_KEYS", undefined);
+    expect(await find()).toEqual([]);
+    await expect(readFile(review)).rejects.toMatchObject({ code: "ENOENT" });
+
+    vi.stubEnv("WEFT_PRIVATE_PLUGIN_KEYS", path);
+    // A stored review that the reviewer did not sign gives no tool and no file either.
+    const keep = async (approval: object) => {
+      await f.admin.query("set session_replication_role=replica");
+      await f.admin.query("update weft.private_plugin_packages set approval=$2 where plugin=$1", [
+        setting.installation,
+        approval,
+      ]);
+      await f.admin.query("reset session_replication_role");
+    };
+    await keep({
+      ...signed,
+      approval: {
+        ...signed.approval,
+        reviewMode: signed.approval.reviewMode === "manual" ? "automatic" : "manual",
+      },
+    });
+    expect(await find()).toEqual([]);
+    await expect(readFile(review)).rejects.toMatchObject({ code: "ENOENT" });
+    await keep(signed);
+
+    const [tool] = await find();
+    expect(await tool?.call({})).toEqual({
+      output: { references: [{ id: greeting, label: "Example" }] },
+    });
+    expect(JSON.parse(await readFile(review, "utf8"))).toEqual(signed);
+  } finally {
+    vi.unstubAllEnvs();
+    vi.mocked(supervisor.targetLauncherReady).mockReset();
+    vi.mocked(supervisor.startTargetSupervisor).mockReset();
+    vi.spyOn(process, "platform", "get").mockRestore();
+    socket.close();
+    await rm(store, { recursive: true, force: true });
+    await rm(directory, { recursive: true, force: true });
   }
 });

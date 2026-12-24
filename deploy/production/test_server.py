@@ -1221,6 +1221,30 @@ class Streams(unittest.TestCase):
         # Without these nothing starts, so a restore cannot empty them.
         self.assertEqual({name for name, needed in names.items() if needed} - given - server.KEPT, set())
 
+    def test_plugin_overlay(self):
+        """The web and the assistants reach the launcher through the file of the test server.
+
+        published-plugins.db.test.ts reads the same three files for what that opens."""
+        calls = []
+        with tempfile.TemporaryDirectory() as tmp, patch.multiple(
+                server, create=True, home=Path(tmp), settings=Path(tmp) / "weft.env", release=RELEASE,
+                run=lambda *args, env=None, **_: calls.append((args, env))):
+            files = [Path(tmp) / "compose.yaml", Path(tmp) / "compose.override.yaml"]
+            for uid, more in (("", []), ("61000", [server.BASE / "compose.plugins.yaml"])):
+                with patch.object(server, "cfg", {"WEFT_PLUGIN_BROKER_UID": uid}, create=True):
+                    server.dc("up", "-d", "db")
+                    server.dc("up", "-d", "app")
+                (database, _), *trust, (web, env) = calls
+                calls.clear()
+                for args in (database, web):
+                    self.assertEqual([args[n + 1] for n, name in enumerate(args) if name == "-f"], files + more)
+                # Compose refuses to start the web without the directory, also before there is a key.
+                self.assertEqual([args for args, _ in trust],
+                                 [("install", "-d", "-m", "755", server.TRUST)] if uid else [])
+                self.assertEqual(env.get("WEFT_PLUGIN_CORE_GID"), "61004" if uid else None)
+        overlay = (server.BASE / "compose.plugins.yaml").read_text()
+        self.assertEqual(overlay.count("source: " + server.TRUST + "\n"), 1)
+
     def test_edge_files(self):
         with tempfile.TemporaryDirectory() as tmp:
             server.home = Path(tmp)
