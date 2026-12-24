@@ -2710,10 +2710,10 @@ describe("screens of a signed package", () => {
     expect(await as(seller)).toBe("ok");
     expect(await as(seller, "com.example.absent")).toBe("plugin_disabled");
     for (const plugin of [id, "com.example.absent"])
-      expect(await as(newcomer, plugin)).toBe("not_allowed");
+      expect(await as(newcomer, plugin)).toBe("permission_lost");
     // The session of one person does not speak for another.
-    expect(await as({ ...newcomer, credential: seller.credential })).toBe("not_allowed");
-    expect(await as({ ...newcomer, id: seller.id })).toBe("not_allowed");
+    expect(await as({ ...newcomer, credential: seller.credential })).toBe("permission_lost");
+    expect(await as({ ...newcomer, id: seller.id })).toBe("permission_lost");
     // A right to something else is not a right to read contacts.
     const role = randomUUID();
     await admin.query("insert into weft.roles(company_id,id,name) values ($1,$2,'Diary')", [
@@ -2729,12 +2729,12 @@ describe("screens of a signed package", () => {
     await grant("site", "read");
     await grant("contact", "update");
     await setPersonRoles(business, company, owner, person, [role]);
-    expect(await as(newcomer)).toBe("not_allowed");
+    expect(await as(newcomer)).toBe("permission_lost");
     await grant("contact", "read");
     expect(await as(newcomer)).toBe("ok");
     try {
       await phase("review");
-      expect(await as(seller)).toBe("not_allowed");
+      expect(await as(seller)).toBe("permission_lost");
     } finally {
       await phase(null);
     }

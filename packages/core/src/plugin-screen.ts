@@ -19,7 +19,7 @@ export interface LivePluginScreen {
 }
 export type ScreenRefusal =
   /** This person can start no operation of a plugin. Nothing was read about the plugin. */
-  | "not_allowed"
+  | "permission_lost"
   /** No such screen in the live package. */
   | "missing"
   | "plugin_disabled"
@@ -76,7 +76,8 @@ export async function readPluginScreenAs(
   request: PluginScreenRequest,
   options: PrivatePluginOptions = {},
 ): Promise<ScreenAnswer> {
-  if (!(await mayStartOperations(business, companyId, person))) return { status: "not_allowed" };
+  if (!(await mayStartOperations(business, companyId, person)))
+    return { status: "permission_lost" };
   return readPluginScreen(jobs, companyId, request, options);
 }
 

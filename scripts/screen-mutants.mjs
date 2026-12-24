@@ -110,7 +110,10 @@ const rows = {
     inEngine("chromium", "runs the guard first"),
   ],
   "guard-checks-itself": [
-    [[FRAME, "!found.get && !found.writable && !found.configurable", "!found.get"]],
+    [
+      [FRAME, "!found.get && !found.writable && !found.configurable", "!found.get"],
+      [FRAME, "|| own.writable || own.configurable) return;", ") return;"],
+    ],
     web,
     inEngine("chromium", "runs no line of the publisher"),
   ],
@@ -125,7 +128,7 @@ const rows = {
     web,
     inEngine("webkit", "prepares no connection"),
   ],
-  "guard-link-attribute": [
+  "guard-attribute": [
     [[FRAME, 'if (known !== "rel" && known !== "srcdoc") apply', "apply"]],
     web,
     inEngine("webkit", "prepares no connection"),

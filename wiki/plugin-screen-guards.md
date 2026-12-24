@@ -8,9 +8,9 @@ The runner changes files of the checkout and puts them back, so run it where nob
 node scripts/screen-mutants.mjs second-policy guard-webrtc
 ```
 
-Where two guards stop the same thing, the row removes both, because one alone changes nothing that a test can see: `guard-webrtc` and `guard-history` also remove the check in front of the publisher's script, and `only-weft-page` also removes `frame-ancestors`.
+Where two guards stop the same thing, the row removes both, because one alone changes nothing that a test can see: `guard-webrtc` and `guard-history` also remove the check in front of the publisher's script, `guard-links` and `guard-new-names` also remove the check at the end of the guard, `guard-checks-itself` weakens both checks of the guard, and `only-weft-page` also removes `frame-ancestors`.
 
-**Measured on 2026-12-24:** all 23 rows were caught, in the engine or on the server in the last column.
+**Measured on 2026-12-24:** all 35 rows were caught, in the engine or on the server in the last column.
 
 | Row                   | What it protects                                                      | Measured in   |
 | --------------------- | --------------------------------------------------------------------- | ------------- |
@@ -24,8 +24,20 @@ Where two guards stop the same thing, the row removes both, because one alone ch
 | `guard-checks-itself` | The guard gives no `weft` when the browser left a way back.           | Chromium      |
 | `proof-finished`      | The publisher's script does not start before the guard has finished.  | Chromium      |
 | `proof-here`          | The publisher's script does not start in a document inside the frame. | Firefox       |
+| `guard-links`         | The guard takes away the ways to write a link that connects.          | WebKit        |
+| `guard-attribute`     | `setAttribute` cannot write the `rel` of a link.                      | WebKit        |
+| `guard-new-names`     | The newer functions that read HTML go too.                            | WebKit        |
+| `guard-nested`        | The frame cannot fill a document inside it.                           | Firefox       |
+| `call-unsendable`     | A value that cannot be sent gives an answer.                          | Chromium      |
+| `call-time`           | A call without an answer ends.                                        | Chromium      |
+| `guide-example`       | The example of the guide runs as a classic script.                    | Chromium      |
 | `only-weft-frame`     | The document is not given to a tab.                                   | Chromium      |
 | `only-weft-page`      | The document is not given to a frame of another site.                 | Chromium      |
+| `screen-person`       | Only a person who may start operations gets the document.             | PostgreSQL 19 |
+| `screen-right`        | A right to something else is not a right to read contacts.            | PostgreSQL 19 |
+| `screen-review`       | A restored copy under review gives no document.                       | PostgreSQL 19 |
+| `one-answer`          | Every refusal is the same answer.                                     | PostgreSQL 19 |
+| `owner-reason`        | The owner sees that the files of a screen cannot be read.             | PostgreSQL 19 |
 | `served-package`      | The document belongs to the package that was asked for.               | PostgreSQL 19 |
 | `stored-digest`       | A stored file is compared with its digest at each read.               | PostgreSQL 19 |
 | `restored-files`      | A version without its files does not come back.                       | PostgreSQL 19 |
