@@ -7,13 +7,12 @@ import { loadFixture } from "./src/fixture.ts";
 import { issueInstallCode } from "./src/owner.ts";
 import { createPool } from "./src/pool.ts";
 import {
-  activeOwners,
   closeReview,
   inReview,
   readReview,
   renewOwner,
   reopenSetup,
-  startReview,
+  setPhase,
 } from "./src/recovery-review.ts";
 import { applyState, currentState, openReviews } from "./src/recovery-state.ts";
 import { replayRights, replicateRights } from "./src/restore.ts";
@@ -48,7 +47,6 @@ try {
       await within(async (client) => ({
         ...(await readReview(client)),
         open: await inReview(client),
-        owners: await activeOwners(client),
         requests: await openReviews(client),
       })),
     );
@@ -79,8 +77,8 @@ try {
       {
         keepReviews: true,
         async settle(client) {
-          notices = await applyState(client, snapshot.state);
-          await startReview(client);
+          notices = await applyState(client, snapshot.state, snapshot.gap === true);
+          await setPhase(client, "review");
         },
       },
     );
