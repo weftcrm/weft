@@ -1011,7 +1011,11 @@ describe("check-test-scripts", () => {
       expect(result.output, problem).toContain(problem);
       expect(result.status).toBe(1);
     }
-  });
+    // Six checkouts, and on each the guard starts pnpm twice and git, and loads
+    // TypeScript and Playwright. Every refusal is proved alone, so no start can
+    // go. In 40 CI runs the slowest green one took 4.9 s of the default 5 s:
+    // this limit is three times that.
+  }, 15_000);
 
   it("refuses a nodeOptions or scriptShell setting however pnpm-workspace.yaml writes it, as pnpm itself reads it: a flow mapping, quoted or complex keys", () => {
     const marker = "pnpm ran the checkout's code";

@@ -4645,6 +4645,12 @@ describe("conversations on PostgreSQL (S83)", () => {
   it("keeps Web history readable through absence, merge, undo and correction", {
     timeout: 60000,
   }, async () => {
+    // The tests above filled these tables, and autovacuum may not have measured
+    // them yet. Without statistics PostgreSQL can choose an index that checks
+    // the access to every thread again for each alert: 2 to 58 seconds in CI.
+    await admin.query(
+      "analyze weft.conversation_threads, weft.conversation_alerts, weft.conversation_messages, weft.contacts",
+    );
     vi.stubEnv("WEFT_VAULT_KEY", randomBytes(32).toString("hex"));
     try {
       const web = "com.weft.whatsapp-web";
