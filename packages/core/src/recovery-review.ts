@@ -14,11 +14,21 @@ export async function setPhase(client: pg.ClientBase, phase: Phase) {
   await client.query(`comment on schema weft_meta is '${phase}'`);
 }
 
-export async function inReview(client: pg.ClientBase): Promise<boolean> {
+async function currentPhase(client: pg.ClientBase): Promise<string | null | undefined> {
   const { rows } = await client.query<{ phase: string | null }>(
     "select obj_description('weft_meta'::regnamespace,'pg_namespace') as phase",
   );
-  return rows[0]?.phase === "review";
+  return rows[0]?.phase;
+}
+
+export async function inReview(client: pg.ClientBase): Promise<boolean> {
+  return (await currentPhase(client)) === "review";
+}
+
+/** Only `open`, or no phase as in an installation without the operator, lets anything expire. */
+export async function mayExpire(client: pg.ClientBase): Promise<boolean> {
+  const phase = await currentPhase(client);
+  return phase === null || phase === "open";
 }
 
 /** Work that stays inside the database. A kind nobody listed counts as outside work. */

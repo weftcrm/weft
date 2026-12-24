@@ -581,13 +581,16 @@ it("only finishes the erasures while a copy is under review", async () => {
         values ('${company}','${contact}',gen_random_uuid(),'Archive','archive','owner','running');`);
     const before = await kept();
     expect(before).toMatchObject({ mail: true, whatsapp: true, bytes: 1, erasure: "running" });
-    await withCompany(migrator, company, (client) => setPhase(client, "review"));
-    await retain();
-    expect(await kept()).toEqual({
-      ...before,
-      bytes: 0,
-      erasure: expect.not.stringMatching("running"),
-    });
+    // A phase that nobody knows counts as a review.
+    for (const phase of ["unknown-example", "review"]) {
+      await migrator.query(`comment on schema weft_meta is '${phase}'`);
+      await retain();
+      expect(await kept(), phase).toEqual({
+        ...before,
+        bytes: 0,
+        erasure: expect.not.stringMatching("running"),
+      });
+    }
     await expect(access(object)).rejects.toThrow("ENOENT");
     await withCompany(migrator, company, (client) => setPhase(client, "open"));
     await retain();
@@ -598,6 +601,12 @@ it("only finishes the erasures while a copy is under review", async () => {
       mail: false,
       whatsapp: false,
     });
+    // Without the operator there is no phase, and the deadlines are the normal ones.
+    await admin.query(`insert into weft.notifications(company_id,id,recipient,kind,subject_id,in_bell,emailed,created_at)
+      values ('${company}',gen_random_uuid(),'${olga}','mail_blocked',gen_random_uuid(),true,false,now()-interval '91 days')`);
+    await migrator.query("comment on schema weft_meta is null");
+    await retain();
+    expect(await kept()).toMatchObject({ notices: 0 });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
