@@ -66,7 +66,7 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app before upgrading from `0077_private_assets` through `0130_sheet_access`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app before upgrading from `0077_private_assets` through `0131_sheet_access`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
 
 Open a version 1 `private_assets` session and call `importAsset` in `packages/core/src/import/assets.ts`. Supply the source table and key, original author and timestamp, subject IDs, purpose (`operational` or `consent`), display name, bytes and SHA-256 digest. The adapter verifies the digest. The company limit defaults to 64 MiB. An owner with import rights and two-factor authentication can call `setAssetImportLimit(pool, company, owner, bytes)`. Over-limit rows fail with `file_too_big` without truncation. Lowering the limit leaves existing downloads available and identical replays return `skipped`. Each limit change records the old and new byte counts in the company audit. Ordinary contact uploads retain their 8 MiB cap.
 

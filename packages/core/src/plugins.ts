@@ -63,6 +63,7 @@ export const PLUGIN_ANSWERS = [
   "version_not_newer",
   "restore_would_widen_access",
   "record_access_fixed",
+  "line_check_fixed",
   "invalid_transition",
   "invalid",
   "missing",
@@ -155,6 +156,8 @@ async function transition(work: () => Promise<{ rows: { answer: PluginAnswer }[]
     // A type is reserved from its declaration or never.
     if (error instanceof Error && error.message === "reserved record access is fixed")
       return { answer: "record_access_fixed" as const };
+    if (error instanceof Error && error.message === "the check of a line kind is fixed")
+      return { answer: "line_check_fixed" as const };
     if (code(error) === "WEFT_CONTENT") {
       const message = error instanceof Error ? error.message : "";
       return {

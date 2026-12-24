@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Mutants of the access to what a confirmed sheet leaves behind (0130).
+// Mutants of the access to what a confirmed sheet leaves behind (0131).
 // MUTANT_SUITE=sheet-access scripts/record-mutants.sh runs them.
 import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
 
@@ -35,7 +35,7 @@ const TABLE = "gives the same answer in every reader for each right that is take
 const KEPT = "keeps the older rows of the owner out of an open flow";
 const COPY = "asks for the present access in the history of a restored copy";
 
-export const MUTANTS: Readonly<Record<string, RecordMutant>> = {
+export const SHEET_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   file: mutant(
     FILES,
     "seller files",

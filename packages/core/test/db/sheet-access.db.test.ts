@@ -53,8 +53,8 @@ import * as plugins from "../../src/plugins.ts";
 import { applyState, currentState } from "../../src/recovery-state.ts";
 import type { WebActor } from "../../src/testing.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
-import { applyRecordMutant } from "./record-permission.mutants.ts";
-import { MUTANTS } from "./sheet-access.mutants.ts";
+import { applyMutant } from "./record-permission.mutants.ts";
+import { SHEET_MUTANTS } from "./sheet-access.mutants.ts";
 
 const company = randomUUID();
 const hash = async () => "hash-of-the-fixture-password";
@@ -143,7 +143,7 @@ beforeAll(async () => {
   const price = (await listPrices(...base)).find((row) => row.variantId === variant);
   if (!price) throw Error("missing price");
   priceId = price.id;
-  await applyRecordMutant(admin, process.env.WEFT_RECORD_MUTANT, MUTANTS);
+  await applyMutant(admin, SHEET_MUTANTS, process.env.WEFT_RECORD_MUTANT);
 }, 120_000);
 
 afterEach(() => {

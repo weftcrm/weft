@@ -77,7 +77,7 @@ no active connection for 30 days.
 
 ## Plugin reads for assistants
 
-Migration `0065_plugin_assistant_read` stores `grant_generation` on the company and increments it when grants change. Migration `0066_plugin_mcp_tools` allows the assistant login to resolve an enabled official Sales installation. The broker is read-only. The two list tools fail closed when the target launcher is absent, the signed barrier report does not check, or the grant generation captured for the read no longer matches. Core MCP reads and writes do not depend on that launcher.
+Migration `0065_plugin_assistant_read` stores `grant_generation` on the company and increments it when grants change. Migration `0066_plugin_mcp_tools` allows the assistant login to resolve an enabled official Sales installation. The broker is read-only. The four list tools fail closed when the target launcher is absent, the signed barrier report does not check, or the grant generation captured for the read no longer matches. Core MCP reads and writes do not depend on that launcher.
 
 ## Reviewing a delegated write
 

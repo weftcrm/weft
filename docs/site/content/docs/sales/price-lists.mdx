@@ -18,3 +18,5 @@ With the Italian pack and the ordinary category, 120.00 euro on a VAT-included l
 **Owner** and **Sales** can add a list and set a price. **Read only** can see them. **Site manager** and **Warehouse** are refused.
 
 A [quote](/docs/sales/quotes) copies the item price and VAT mode when the line is added. A later change applies to the next line, including on the same draft. The quote's saved tax categories and rates still apply.
+
+The owner can withdraw a price. A withdrawn price takes no new line. Quotes that already hold it keep the line and the saved amount: a draft can still be revised and accepted, and accepted quotes and orders do not change. Setting the amount again puts the price back on sale, and also needs the permission to withdraw it. A plugin can tie a price to one of its own articles. Such a price is used only by the lines of that plugin. Both functions exist in the core and have no page yet.

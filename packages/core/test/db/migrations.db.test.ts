@@ -137,7 +137,8 @@ const SHIPPED = [
   "0127_web_reminders",
   "0128_record_permission",
   "0129_technical_holder",
-  "0130_sheet_access",
+  "0130_checked_lines",
+  "0131_sheet_access",
 ];
 
 const databases: TestDatabase[] = [];

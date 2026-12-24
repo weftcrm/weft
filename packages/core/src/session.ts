@@ -237,3 +237,30 @@ export async function assertRuntimeConnection(db: Queryable, role: string): Prom
   const problems = await runtimeConnectionProblems(db, role);
   if (problems.length > 0) throw new UnsafeConnectionError(role, problems);
 }
+
+/**
+ * What the lists of all roles name and the database does not give: functions it does not have, and
+ * functions without their grant. Never a reason to refuse a connection. Only `limit` are named.
+ */
+export async function missingFunctions(db: Queryable, limit = 10) {
+  const { rows } = await db.query<{ name: string; found: boolean }>(
+    `select distinct case when p.oid is null then '' else l.role || ' ' end
+            || pg_catalog.split_part(g.name, ':', 1) as name, p.oid is not null as found
+       from pg_catalog.jsonb_each($1) l(role, grants)
+       join pg_catalog.pg_roles r on r.rolname = l.role
+      cross join pg_catalog.jsonb_array_elements_text(l.grants) g(name)
+       left join (select f.oid, 'function ' || n.nspname || '.' || f.proname || '('
+              || pg_catalog.pg_get_function_identity_arguments(f.oid) || '): EXECUTE' as name
+         from pg_catalog.pg_proc f join (${USER_NAMESPACES}) n on n.oid = f.pronamespace) p using (name)
+      where g.name like 'function %'
+        and pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE') is not true order by 1`,
+    [JSON.stringify(INTENDED_GRANTS)],
+  );
+  const list = (found: boolean) => {
+    const names = rows.filter((row) => row.found === found).map((row) => row.name);
+    return (
+      names.slice(0, limit).join(", ") + (names.length > limit ? ` +${names.length - limit}` : "")
+    );
+  };
+  return { absent: list(false), noGrant: list(true) };
+}

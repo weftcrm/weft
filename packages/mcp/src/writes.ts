@@ -188,6 +188,7 @@ export async function runOperation(
     if (
       e instanceof core.DealInputError ||
       e instanceof core.QuoteInputError ||
+      e instanceof core.QuoteLineRefusedError ||
       e instanceof core.ActivityInputError ||
       e instanceof core.ContactInputError ||
       e instanceof core.ContactStatusInputError ||
@@ -204,7 +205,7 @@ export async function runOperation(
       if (e.code === "42501" || e.code === "P0002")
         throw new Refused(e.message === "self_change_web_only" ? e.message : "denied");
       if (e.code === "22023" && e.message === "request_key_conflict") throw new Refused(e.message);
-      if (e.code === "22023" || e.code === "22P02") throw new BadInput();
+      if (e.code === "22023" || e.code === "22P02" || e.code === "P3941") throw new BadInput();
     }
     throw e;
   }
