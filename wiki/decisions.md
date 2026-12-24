@@ -1378,3 +1378,23 @@ A dump alone cannot prove freshness, so an independent witness names an authenti
 A drill reads the source's folders and writes only in its own: lock, scratch and receipt. The database of the copy is marked, so it never opens. [The CI rehearsal](../deploy/production/restore-test.sh) runs it on a second Docker daemon beside the open source with read-only mounts, compares the whole tree, then loses the machine and accepts a gap. A real browser goes through the HTTPS of the edge: without the secret every route answers 401, the old session, password and link do not enter, and an admitted owner does. It loses the answer of the last decision and a restore halfway, follows the printed command, and restores again, on PostgreSQL 18 and 19. [Another](../deploy/production/scripts-test.sh) runs the disk and isolation scripts. The isolation has its own nftables table, replaced in one transaction and limited to the bridges that Docker reports for this project, because a drop there holds with both Docker firewall backends. `restore` requires its proof. [Mutants](../deploy/production/mutants.py) weaken the operator and must fail for the stated reason. The database suites weaken each statement of the [carried state](../packages/core/test/db/recovery-state.db.test.ts) and test [the review](../packages/core/test/db/recovery-review.db.test.ts).
 
 Limits: private plugin packages are not in the archive, SMS, lead forms and calendars must be connected again, and a rollback of both the witness and the journal disk cannot be detected.
+
+## A plugin draws a full page in a frame that Weft does not trust
+
+**2026-12-24.** A signed private package can declare `screens` ([`screens.ts`](../packages/plugin-manifest/src/screens.ts)): up to four full page views for one contact, each with one script and one style sheet of the package. `GET /plugins/[pluginId]/screens/[screen]` gives the document of the frame, and only to a frame of Weft. The page that opens it is a second change: until then nobody sees a screen. The files go to the existing artefact store by SHA-256, as `.screen` files that the runner cannot open, and their digests are already signed and stored. It needs no migration and no dependency.
+
+**Reason:** the declarative blocks cannot draw a guided picture, and a publisher's script in Weft's own page would have the session of the person. A new kind of `ui` view would need a migration, because the database checks the kinds.
+
+The frame has the sandbox `allow-scripts` and nothing else, so its origin is opaque. Its document allows exactly two inline scripts by hash and no address. Three things were measured in Chromium, Firefox and WebKit, and an ordinary closed policy missed them:
+
+- A script tag with an `integrity` hash that the policy allows is fetched from any host. A second policy that allows only inline scripts stops it.
+- No policy stops WebRTC, and in Firefox and WebKit a frame can move the history of the page around it. A small guard of Weft removes both before the publisher's script starts, and the publisher's script begins with a check that throws without it. The page around must show the frame only after a word that only a guarded document can send.
+- A `preconnect` reaches any host in WebKit. No policy was found that stops it. It is accepted, and written for authors and owners: the approval says to install only from a trusted publisher.
+
+An endless loop in the frame froze the page around it in all three engines. This is accepted too. A frame on another host name was not tried: every installation would need a second name and certificate.
+
+The sandbox does not stop a frame from moving itself to another address. The policy of the page around does, with `frame-src` for the one address of the document, so the page that opens a screen must carry it.
+
+The published web app reads the files with the settings of the interactive operation, `WEFT_INTERACTIVE_PLUGIN_STORE` and `WEFT_INTERACTIVE_PLUGIN_KEYS`. The files run in the browser and never in the runner, so the gate for private code stays as it is.
+
+Heavy images are left for later, as a separate signed pack. They can arrive through the same message channel, so nothing of this design has to change.
