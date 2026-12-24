@@ -8,9 +8,11 @@ import { isAbsolute } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
+import { readArtefactFile, sha256 } from "./artefact-store.ts";
 import { RunnerError } from "./errors.ts";
 import { requireTargetBarrier } from "./gate.ts";
 import { checkTargetConfiguration, readHostFacts } from "./host.ts";
+import { approvedCode, LAUNCHER_TRUST_FILE } from "./launcher-approval.ts";
 import {
   configuredLimits,
   LAUNCHER_SOCKET,
@@ -43,9 +45,12 @@ import {
 } from "./linux.ts";
 import { LAUNCHER_RUN_MS } from "./target-profile.ts";
 
-const [mode, store, imageOrRelease, coreGroup, firstBrokerUid, brokerGroup, persistent] =
+// The last argument is "persistent" for the service of an installation. A test launcher may name
+// its test trust file there. Without one it runs only the code of its own release.
+const [mode, store, imageOrRelease, coreGroup, firstBrokerUid, brokerGroup, service] =
   process.argv.slice(2);
-const socketPath = persistent === "persistent" ? MCP_LAUNCHER_SOCKET : LAUNCHER_SOCKET;
+const persistent = service === "persistent";
+const socketPath = persistent ? MCP_LAUNCHER_SOCKET : LAUNCHER_SOCKET;
 const account = (value: string | undefined): value is string =>
   typeof value === "string" && /^[1-9][0-9]{0,8}$/.test(value);
 if (mode !== "target") engineering(mode);
@@ -58,8 +63,9 @@ if (
   !account(firstBrokerUid) ||
   !account(brokerGroup) ||
   coreGroup === brokerGroup ||
-  (persistent !== undefined &&
-    (persistent !== "persistent" || mode !== "target" || store !== MCP_ARTEFACT_STORE))
+  (persistent
+    ? mode !== "target" || store !== MCP_ARTEFACT_STORE
+    : store === MCP_ARTEFACT_STORE || (service !== undefined && !isAbsolute(service)))
 ) {
   throw new Error("invalid_launcher_configuration");
 }
@@ -76,6 +82,11 @@ if (target) {
   if (typeof checked === "string") throw new RunnerError(checked);
   await probe(checked, target.image);
 }
+const trust = persistent
+  ? { path: LAUNCHER_TRUST_FILE, test: false }
+  : service === undefined
+    ? undefined
+    : { path: service, test: true };
 const runtime = {
   store,
   image: target?.image ?? imageOrRelease,
@@ -159,6 +170,10 @@ async function run(
   let outcome = "stopped";
   try {
     const path = await copyArtefact(runtime.store, digest, directory);
+    // The digest of the bytes that will run, not the one that the caller asked for.
+    const copied = sha256(await readArtefactFile(path));
+    if (!(await approvedCode(runtime.store, copied, trust)))
+      throw new RunnerError("unapproved_artefact");
     signal.throwIfAborted();
     await docker(containerOptions(name, runtime.image, path, limits));
     signal.throwIfAborted();

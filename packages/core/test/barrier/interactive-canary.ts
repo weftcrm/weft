@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import assert from "node:assert/strict";
-import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { createHash, createPublicKey, randomBytes, randomUUID } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -25,6 +25,7 @@ import { queueTicket } from "../../src/plugin-runner/index.ts";
 import { QUEUE_LIMITS } from "../../src/plugin-runner/launcher-queue.ts";
 import { startTargetSupervisor } from "../../src/plugin-runner/supervisor.ts";
 import { openFullSession, type TestDatabase, type WebActor } from "../../src/testing.ts";
+import type { TestSigners } from "./test-approval.ts";
 
 type Fixture = Awaited<ReturnType<typeof assistantFixture>>;
 const PLUGIN = "com.example.workshop";
@@ -44,14 +45,13 @@ export async function interactiveCanary(
   f: Fixture,
   releaseRoot: string,
   store: string,
+  { reviewer, publisher }: TestSigners,
 ) {
   const jobs = db.pool(JOBS_ROLE);
-  const publisher = generateKeyPairSync("ed25519");
-  const reviewer = generateKeyPairSync("ed25519");
   const trust = parsePrivateTrustConfig(
     encodePrivateTrustConfig({
-      reviewerActive: reviewer.publicKey,
-      publishers: { bottega: [publisher.publicKey] },
+      reviewerActive: createPublicKey(reviewer),
+      publishers: { bottega: [createPublicKey(publisher)] },
     }),
   );
   const options = { store, trust, checkoutRoot: releaseRoot };
@@ -59,8 +59,8 @@ export async function interactiveCanary(
     createPrivatePluginPackage({
       companyId: f.company,
       files: workshopFiles(join(import.meta.dirname, "../../../../examples/workshop")),
-      publisherPrivateKey: publisher.privateKey,
-      reviewerPrivateKey: reviewer.privateKey,
+      publisherPrivateKey: publisher,
+      reviewerPrivateKey: reviewer,
     }),
   );
   const preview = inspectPrivatePluginPackage(raw, f.company, trust, "en");
@@ -143,12 +143,11 @@ export async function interactiveCanary(
   assert.deepEqual(first.answer, {
     status: "ok",
     output: { millimetres: 1200 },
-    repeated: false,
   });
   const saved = await rows(callers[0]?.contact ?? "");
   assert.equal(saved, 2);
   const again = await call(0, undefined, key);
-  assert.deepEqual(again.answer, { ...first.answer, repeated: true });
+  assert.deepEqual(again.answer, { status: "already_saved" });
   assert.equal(await rows(callers[0]?.contact ?? ""), saved);
 
   for (const [together, rounds] of [

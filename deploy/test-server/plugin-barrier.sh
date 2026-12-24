@@ -200,6 +200,7 @@ suite() {
   d network create --driver bridge --internal --label "$label" "$network" >/dev/null
 
   stage_status launcher_setup
+  run_node trust-init "$core_uid"
   local orphan=weft-plugin-00000000-0000-4000-8000-000000000001
   mkdir "/sys/fs/cgroup/$slice/docker-$(printf '%064d' 0).scope"
   short_d create --name "$orphan" "$image" >/dev/null
@@ -241,7 +242,7 @@ launcher_ready() {
 }
 start_launcher() {
   "$(cat "$stage/node-path")" packages/core/src/plugin-runner/launcher.ts "$1" "$stage/store" "$2" \
-    "$3" "$4" "$5" >"$stage/launcher.log" 2>&1 &
+    "$3" "$4" "$5" "$stage/launcher-trust.json" >"$stage/launcher.log" 2>&1 &
   launcher=$!
   ready 50 0.1 launcher_ready "$3" || fail launcher_timeout
 }

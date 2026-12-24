@@ -36,6 +36,7 @@ import { additiveUpgrade, supportsEngine } from "./plugin-integrity/upgrade.ts";
 import {
   ArtefactMismatch,
   verifyStoredArtefact,
+  writeApproval,
   writeArtefact,
 } from "./plugin-runner/artefact-store.ts";
 import { targetBarrierStatus } from "./plugin-runner/gate.ts";
@@ -354,6 +355,7 @@ export async function installPrivatePlugin(
         if (!store) return answer(integrityUnavailable("private_artefact_store").answer);
         try {
           await writeArtefact(store, verified.codeDigest, verified.codeBytes, checkoutRoot);
+          await writeApproval(store, verified.codeDigest, verified.approval, checkoutRoot);
         } catch (error) {
           if (error instanceof ArtefactMismatch) {
             return refusePrivateIntegrity(
@@ -758,6 +760,8 @@ export async function loadPrivatePlugin(
     if (!store) return integrityUnavailable("private_artefact_store");
     try {
       await verifyStoredArtefact(store, live.code_digest, checkoutRoot);
+      // Also gives the launcher the review of a package installed before it asked for one.
+      await writeApproval(store, live.code_digest, checkedApproval.approval, checkoutRoot);
     } catch (error) {
       if (error instanceof ArtefactMismatch) {
         await quarantine();

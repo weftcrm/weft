@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createPublicKey } from "node:crypto";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { chown, readFile, stat, writeFile } from "node:fs/promises";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import {
@@ -274,6 +274,7 @@ async function runTargetCanary() {
         uid,
         String(report.brokerUid),
         String(report.brokerUid + 5),
+        `${stage}/launcher-trust.json`,
       ],
       input,
     );
@@ -304,6 +305,7 @@ async function runTargetCanary() {
         `${stage}/dependencies/packages/core/test/barrier/target-canary.ts`,
         root,
         store,
+        `${stage}/test/signers.json`,
       ],
       input,
       {
@@ -357,6 +359,18 @@ switch (mode) {
     ) {
       throw new Error("target_public_key_mismatch");
     }
+    break;
+  }
+  case "trust-init": {
+    // The launcher reads the public keys from a file of root. Only the test core gets the private
+    // ones. They live for this run and are in no trust file that an installation accepts.
+    const { createTestSigners } = await import("./test-approval.ts");
+    const uid = Number(first);
+    if (!Number.isInteger(uid) || uid <= 0) throw new Error("missing_suite_configuration");
+    const { trust, signers } = createTestSigners();
+    await writeFile(`${stage}/launcher-trust.json`, trust, { mode: 0o644, flag: "wx" });
+    await writeFile(`${stage}/test/signers.json`, signers, { mode: 0o400, flag: "wx" });
+    await chown(`${stage}/test/signers.json`, uid, uid);
     break;
   }
   case "target-canary":
