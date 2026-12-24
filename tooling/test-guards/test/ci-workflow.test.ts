@@ -1754,3 +1754,135 @@ describe("browser report upload", () => {
     }
   });
 });
+
+/** What would let the required database checks pass without the whole suite. */
+function databaseCiProblems({ workflow, packages }: Repository): string[] {
+  const problems: string[] = [];
+  const expected = (what: string, found: unknown, wanted: unknown) => {
+    if (!isDeepStrictEqual(found, wanted)) problems.push(what);
+  };
+  const running = Object.entries(workflow.jobs).filter(([, job]) =>
+    (job.steps ?? []).some((step) => step.run?.includes("test:db")),
+  );
+  expected(
+    "one job runs the suite",
+    running.map(([id]) => id),
+    ["postgres-half"],
+  );
+  const half: Job = workflow.jobs["postgres-half"] ?? {};
+  expected("halves: matrix", half.strategy?.matrix, { postgres: ["19", "18"], half: ["1", "2"] });
+  expected("halves: env", half.env?.WEFT_TEST_HALF, expression("matrix.half"));
+  expected(
+    "halves: image",
+    half.services?.postgres?.image,
+    `postgres:${expression("matrix.postgres")}`,
+  );
+  const suite = (half.steps ?? []).filter((step) => step.run?.includes("test:db"));
+  expected("halves: suite step", suite, [{ name: "Database tests", run: "pnpm test:db" }]);
+  for (const key of ["if", "continue-on-error", "needs", "defaults"] as const) {
+    expected(`halves: ${key}`, half[key], undefined);
+  }
+  // The required checks, whole: they run whatever the halves did.
+  expected("checks", workflow.jobs.postgres, {
+    name: `PostgreSQL ${expression("matrix.postgres")}`,
+    needs: "postgres-half",
+    if: expression("always()"),
+    "runs-on": "ubuntu-latest",
+    "timeout-minutes": 5,
+    strategy: { "fail-fast": false, matrix: { postgres: ["19", "18"] } },
+    steps: [
+      {
+        name: "Require every half of the database tests",
+        env: { HALVES: expression("needs.postgres-half.result") },
+        run: 'test "$HALVES" = success',
+      },
+    ],
+  });
+  expected(
+    "root script",
+    packages["."]?.scripts?.["test:db"],
+    "pnpm -r --no-bail --no-sort --workspace-concurrency=1 --fail-if-no-match test:db",
+  );
+  return problems;
+}
+
+describe("the database tests in CI", () => {
+  const job = (r: Repository, id: string): Job => {
+    const found = r.workflow.jobs[id];
+    if (found === undefined) throw new Error(`the workflow has no ${id} job`);
+    return found;
+  };
+
+  it("run whole, in two halves for each major, behind the two required checks", () => {
+    expect(databaseCiProblems(REPOSITORY)).toEqual([]);
+  });
+
+  it("guard fails when a half is dropped, excused or no longer needed", () => {
+    const changes: Record<string, [string, (r: Repository) => void]> = {
+      "one half only": [
+        "halves: matrix",
+        (r) => {
+          job(r, "postgres-half").strategy = { matrix: { postgres: ["19", "18"], half: ["1"] } };
+        },
+      ],
+      "the same half twice": [
+        "halves: env",
+        (r) => {
+          job(r, "postgres-half").env = { WEFT_TEST_HALF: "1" };
+        },
+      ],
+      "an excused half": [
+        "halves: continue-on-error",
+        (r) => {
+          job(r, "postgres-half")["continue-on-error"] = true;
+        },
+      ],
+      "an excused suite": [
+        "halves: suite step",
+        (r) => {
+          const step = stepOf(
+            job(r, "postgres-half"),
+            (s) => s.run === "pnpm test:db",
+            "database tests",
+          );
+          step["continue-on-error"] = true;
+        },
+      ],
+      "checks that are skipped when a half fails": [
+        "checks",
+        (r) => {
+          delete job(r, "postgres").if;
+        },
+      ],
+      "checks that need no half": [
+        "checks",
+        (r) => {
+          delete job(r, "postgres").needs;
+        },
+      ],
+      "a check renamed": [
+        "checks",
+        (r) => {
+          job(r, "postgres").name = "Database";
+        },
+      ],
+    };
+    for (const [label, [problem, change]] of Object.entries(changes)) {
+      const copy = structuredClone(REPOSITORY);
+      change(copy);
+      expect(databaseCiProblems(copy), label).toEqual([problem]);
+    }
+  });
+
+  it("the required checks pass only when every half passed", () => {
+    const step = job(REPOSITORY, "postgres").steps?.[0];
+    const status = (result: string) =>
+      spawnSync("bash", ["-e", "-c", step?.run ?? "exit 0"], {
+        env: { PATH: process.env.PATH ?? "", HALVES: result },
+      }).status;
+    expect(status("success")).toBe(0);
+    for (const result of ["failure", "cancelled", "skipped", ""]) {
+      expect(status(result), result).not.toBe(0);
+    }
+  });
+});
