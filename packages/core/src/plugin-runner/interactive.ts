@@ -286,6 +286,7 @@ async function interactive(
     stored: pkg.manifest,
     writes,
     reads: card.reads ?? [],
+    linked: card.linked ?? [],
     ...(card.purpose !== undefined && { purpose: card.purpose }),
     signal,
     started: () => started(true),
@@ -341,7 +342,7 @@ async function interactive(
       target,
       token,
       check,
-      { read, ...(writes && { writes: staged }) },
+      { read, start: work.start, ...(writes && { writes: staged }) },
       { signal, statementTimeoutMs: COMMIT_MS },
     ),
   );

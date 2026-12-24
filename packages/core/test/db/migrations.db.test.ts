@@ -144,6 +144,7 @@ const SHIPPED = [
   "0134_sheet_access",
   "0135_interactive_person",
   "0136_catalog_line_kinds",
+  "0137_linked_records",
 ];
 
 const databases: TestDatabase[] = [];

@@ -15,7 +15,7 @@ const CONTACT_READ = "core.contact.read@1";
 const CONTACT_CREATED = "core.contact.created@1";
 const PLUGIN_RECORDS = "core.plugin.records@1";
 /** The two sets of database functions take the same arguments. */
-const recordFunction = (target: PluginContextTarget, name: "list" | "read" | "write") =>
+const recordFunction = (target: PluginContextTarget, name: "list" | "read" | "series" | "write") =>
   `weft.${target.interactive === undefined ? "plugin" : "interactive"}_record_${name}`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN = /^[0-9a-f]{64}$/;
@@ -341,6 +341,39 @@ export async function liveConsent(
   );
 }
 
+const START = "select weft.interactive_start($1,$2,$3) as start";
+/** What Weft tells an interactive operation when it starts. Neither the page nor the plugin gives it. */
+export interface InteractiveStart {
+  /** The branch of the contact. A contact always has exactly one. */
+  readonly site: string;
+  /** The record that proves the live consent, or null. The plugin sees only its key. */
+  readonly proof: {
+    readonly key: string;
+    /** The ids and versions of the proof and of its state. Another record can have the same key. */
+    readonly evidence: unknown;
+  } | null;
+}
+/** The start of an interactive operation, or null when the person has no right on the contact. */
+export async function interactiveStart(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  bounds?: PluginCallBounds,
+): Promise<InteractiveStart | null> {
+  return asPluginViewer(
+    pool,
+    target,
+    async (client) => {
+      const values = [tokenDigest(token), target.pluginId, target.targetId];
+      return (
+        (await client.query<{ start: InteractiveStart | null }>(START, values)).rows[0]?.start ??
+        null
+      );
+    },
+    bounds,
+  );
+}
+
 /** An explicit projection. An unauthorized field refuses the whole request. */
 export async function projectPluginContact(
   pool: pg.Pool,
@@ -422,6 +455,7 @@ export type PluginRecordSeriesResult =
       readonly status: "ok";
       readonly items: readonly PluginRecordRow[];
       readonly highest: string | null;
+      readonly ids?: readonly string[];
     }
   | {
       readonly status:
@@ -648,7 +682,7 @@ export async function readPluginSeries(
       async (client) =>
         (
           await client.query<{ answer: PluginRecordSeriesResult }>(
-            "select weft.plugin_record_series($1, $2, $3, $4, $5) as answer",
+            `select ${recordFunction(target, "series")}($1, $2, $3, $4, $5) as answer`,
             [hash, target.pluginId, target.targetId, resource, prefix],
           )
         ).rows[0]?.answer,
@@ -833,6 +867,8 @@ export interface InteractiveCheck {
 export interface InteractiveJob {
   readonly read: Iterable<string>;
   readonly writes?: readonly PluginRecordWrite[];
+  /** What the job was given when it started. A record may name it. */
+  readonly start?: InteractiveStart | undefined;
 }
 export type InteractiveCheckStatus =
   | "ready"
@@ -866,7 +902,7 @@ export async function checkInteractive(
   target: PluginContextTarget,
   token: string,
   check: InteractiveCheck,
-  { read, writes }: InteractiveJob = { read: [] },
+  { read, writes, start }: InteractiveJob = { read: [] },
   bounds?: PluginCallBounds,
 ): Promise<InteractiveCheckStatus> {
   const hash = tokenDigest(token);
@@ -896,6 +932,14 @@ export async function checkInteractive(
         if (!live || !isDeepStrictEqual(live.manifest, check.manifest))
           throw new CommitRefusedError("denied");
         if (live.status !== "ready") return live.status;
+        if (start !== undefined) {
+          const values = [hash, target.pluginId, target.targetId];
+          const now = await client.query<{ start: InteractiveStart | null }>(START, values);
+          // The contact moved to another branch, or the consent holds with another proof or ended and
+          // came back. The same call can start again with what holds now.
+          if (!isDeepStrictEqual(now.rows[0]?.start, start))
+            throw new CommitRefusedError("timeout");
+        }
         for (const write of writes ?? []) {
           bounds?.signal?.throwIfAborted();
           const status = (await queryRecordWrite(client, hash, target, write))?.status;
