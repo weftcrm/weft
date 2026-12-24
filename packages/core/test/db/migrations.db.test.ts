@@ -142,7 +142,8 @@ const SHIPPED = [
   "0132_larger_card",
   "0133_record_series",
   "0134_sheet_access",
-  "0135_linked_records",
+  "0135_interactive_person",
+  "0136_linked_records",
 ];
 
 const databases: TestDatabase[] = [];

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The types that an interactive operation names in `linked` (0135): it reaches the records whose
+// The types that an interactive operation names in `linked` (0136): it reaches the records whose
 // only person is the contact of the call, and creates such records. Synthetic data only.
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";

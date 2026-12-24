@@ -81,3 +81,27 @@ export function workshopFiles(directory: string, executable = true) {
     "plugin.mjs": readFileSync(join(directory, "plugin.mjs"), "utf8"),
   };
 }
+
+/** The files of a package with one full page screen, which the tests draw themselves. */
+export function withScreen<T extends { "manifest.json": string }>(
+  files: T,
+  script = "weft.opened;\n",
+  style = "body { margin: 0 }\n",
+) {
+  const manifest = JSON.parse(files["manifest.json"]);
+  manifest.screens = [
+    {
+      id: "guide",
+      title: { en: "Panel guide", it: "Guida ai pannelli" },
+      script: "./screens/guide.js",
+      style: "./screens/guide.css",
+      operations: ["workshop.estimate@1"],
+    },
+  ];
+  return {
+    ...files,
+    "manifest.json": JSON.stringify(manifest),
+    "screens/guide.js": script,
+    "screens/guide.css": style,
+  };
+}

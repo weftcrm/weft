@@ -583,6 +583,15 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
         : `Adds a view to slot ${slot}${line}.`,
     );
   }
+  for (const screen of manifest.screens ?? []) {
+    const operations = joinList(screen.operations.map(declared), lang);
+    const title = declared(screen.title[lang]);
+    sentences.push(
+      lang === "it"
+        ? `Mostra una propria schermata a pagina intera, ${title}, per un contatto. La disegna l'editore, non Weft. Può chiedere: ${operations}. Quello che una persona vi scrive può essere salvato nei record del plugin. Installalo solo se ti fidi dell'editore.`
+        : `Shows its own full page screen, ${title}, for one contact. The publisher draws it, not Weft. It can ask for: ${operations}. What a person types there can be saved in this plugin's records. Install it only if you trust the publisher.`,
+    );
+  }
   for (const kind of manifest.data.adds.lineKinds) {
     const key = declared(kind.key);
     const printable = kind.printable === true;

@@ -26,8 +26,11 @@ export function validateArtefactDigest(digest: string): string {
   return digest;
 }
 
-export function artefactPath(store: string, digest: string) {
-  return join(store, `${validateArtefactDigest(digest)}.mjs`);
+/** A `screen` file goes to a browser. The runner opens only `mjs`, so it never runs one. */
+export type ArtefactKind = "mjs" | "screen";
+
+export function artefactPath(store: string, digest: string, kind: ArtefactKind = "mjs") {
+  return join(store, `${validateArtefactDigest(digest)}.${kind}`);
 }
 
 /** A signed review is far smaller. */
@@ -73,6 +76,7 @@ export async function writeArtefact(
   digest: string,
   bytes: Buffer,
   checkoutRoot = repositoryRoot(),
+  kind: ArtefactKind = "mjs",
 ): Promise<string> {
   validateArtefactDigest(digest);
   await assertExternalArtefactStore(store, checkoutRoot);
@@ -84,13 +88,13 @@ export async function writeArtefact(
   }
   const stage = await mkdtemp(join(store, `.${digest}-`));
   try {
-    const pending = artefactPath(stage, digest);
+    const pending = artefactPath(stage, digest, kind);
     await writeFile(pending, bytes, { flag: "wx", mode: 0o444 });
     const verified = await readArtefactFile(pending, bytes.length);
     if (sha256(verified) !== digest) {
       throw new ArtefactMismatch("Staged artefact digest mismatch");
     }
-    const target = artefactPath(store, digest);
+    const target = artefactPath(store, digest, kind);
     await rename(pending, target);
     return target;
   } finally {
@@ -132,10 +136,11 @@ export async function verifyStoredArtefact(
   store: string,
   digest: string,
   checkoutRoot = repositoryRoot(),
+  kind: ArtefactKind = "mjs",
 ): Promise<Buffer> {
   validateArtefactDigest(digest);
   await assertExternalArtefactStore(store, checkoutRoot);
-  const bytes = await readArtefactFile(artefactPath(store, digest), MAX_FILE_BYTES);
+  const bytes = await readArtefactFile(artefactPath(store, digest, kind), MAX_FILE_BYTES);
   if (bytes.length === 0 || sha256(bytes) !== digest) {
     throw new ArtefactMismatch("Stored artefact digest mismatch");
   }

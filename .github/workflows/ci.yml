@@ -342,6 +342,44 @@ jobs:
       - name: Browser tests
         run: pnpm test:browser
 
+  # What the browsers themselves enforce around a plugin screen, in Chromium,
+  # Firefox and WebKit. Vitest starts the app's own handlers and opens the
+  # browsers through Playwright's library: no app is built, and the job holds
+  # no secret and keeps no report, screenshot or trace.
+  engines:
+    name: Browser engine tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:19
+        env:
+          # Throwaway CI database, reachable only from this job: no password needed.
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Install the three browsers
+        run: pnpm --filter @weft/web exec playwright install --with-deps --only-shell chromium firefox webkit
+      - name: Browser engine tests
+        run: pnpm test:engines
+
   # The public browser test (S05: the home page). The checkout under test is
   # only data here: its dependencies are installed, and its app built and
   # served, inside sandboxes (scripts/public-browser-sandbox.sh) as a user of

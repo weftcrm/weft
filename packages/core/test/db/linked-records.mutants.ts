@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Mutants of the linked record types of interactive operations (0135), one for each rule. Run
+// Mutants of the linked record types of interactive operations (0136), one for each rule. Run
 // them with MUTANT_SUITE=linked-records scripts/record-mutants.sh.
 import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
 

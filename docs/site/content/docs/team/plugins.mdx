@@ -138,6 +138,18 @@ If the package includes executable code (`plugin.mjs`), Weft stores the verified
 
 If the summary says that an operation **also reads and creates** records of a type, “only those in which the contact is the only person”, staff can use that plugin screen on such records of the open contact. Weft checks each time that the record belongs to that contact alone, and that the person at the screen may see it. It does not read what the plugin writes inside a record, so ask the publisher what the plugin saves when a visit involves two people. A record shared by two people stays out of these operations.
 
+## Full page plugin screens
+
+A signed private plugin can bring a full page of its own, for example a guided picture to follow with a customer on a tablet. The publisher draws that page, not Weft. The permission summary says so before you install it, and lists what the page can ask for. **Install it only if you trust the publisher.** This version of Weft checks and stores these pages, and does not open them yet.
+
+Weft keeps the page apart from your data and from the network, but three limits remain in the browsers of today:
+
+- **A hidden way out may exist.** In the engine of Safari, a page can make the browser contact another computer against the rules that Weft sets, and the names of those computers can carry what the page knows. The amount would have no limit. Weft removes every way to do it that was found, but no second barrier would stop a way that nobody knows yet.
+- **The page can freeze** the browser tab it is in. Close the tab.
+- **With a keyboard, the page can hold the Tab key.** Leave by touch or mouse, or with the browser.
+
+A person who cannot open such a page sees no reason. When Weft cannot read or check its files, **Settings → Plugins** says so beside the plugin.
+
 ## Control assistant access to private lists and record changes
 
 In **Settings → Plugins**, only the company owner can turn on each read or write declared by a signed private package. All start off. Allowing a list never grants write access.
