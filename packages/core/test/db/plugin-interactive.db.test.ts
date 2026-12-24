@@ -1571,7 +1571,7 @@ it("answers no record that it cannot name to the host", async () => {
 it("keeps the parts of a call away from every role of the application", async () => {
   const open = await admin.query<{ name: string }>(
     `select p.proname as name from pg_proc p where p.pronamespace='weft'::regnamespace
-       and p.proname like 'interactive%' and exists(select from pg_roles r where r.rolname like 'weft%'
+       and (p.proname like 'interactive%' or p.proname='plugin_records_person') and exists(select from pg_roles r where r.rolname like 'weft%'
          and not r.rolsuper and r.oid<>p.proowner and has_function_privilege(r.oid,p.oid,'execute'))
      order by 1`,
   );
@@ -1579,6 +1579,7 @@ it("keeps the parts of a call away from every role of the application", async ()
     "interactive_check",
     "interactive_consent",
     "interactive_issue",
+    "interactive_person",
     "interactive_record_list",
     "interactive_record_read",
     "interactive_record_write",
@@ -2618,6 +2619,20 @@ it("runs the operation of the sample plugin", async () => {
   expect(await estimate(60, key)).toEqual({ status: "already_saved" });
 });
 
+/** The body of 0128, before the part about the person was taken out of it. */
+const RIGHTS_BEFORE_0133 = `create function weft.rights_before_0133(
+  p_person uuid,p_chain text[],p_operation text,p_target uuid
+) returns table(fields text[],revisions uuid[]) language plpgsql stable set search_path='' as $$
+begin
+  if p_operation='core.plugin.records@1' and p_target=weft.require_company()
+    and not weft.record_web_owner(p_person) and exists(
+      select from weft.plugins p where p.plugin_id=any(p_chain) and not exists(
+        select from jsonb_array_elements(p.manifest#>'{data,grants}') g
+        where weft.company_only(p.manifest,g->>'resource')
+          and weft.record_type_open(p_person,p,g->>'resource'))) then return; end if;
+  return query select * from weft.plugin_context_before_access($1,$2,$3,$4);
+end $$`;
+
 describe("screens of a signed package", () => {
   const id = "com.example.workshop";
   const files = async () => {
@@ -2682,6 +2697,7 @@ describe("screens of a signed package", () => {
         style: all["screens/guide.css"],
       },
       packageDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+      operations: ["workshop.estimate@1"],
     });
     expect(await read("other")).toEqual({ status: "missing" });
     // The runner opens only `.mjs` files, so no file of a screen can ever be its program.
@@ -2693,45 +2709,46 @@ describe("screens of a signed package", () => {
     expect(await read("guide", old)).toEqual({ status: "plugin_updated" });
   });
 
-  it("gives them only to a person who may start an operation, before it looks at the plugin", async () => {
-    const as = (person: WebActor, pluginId = id) =>
-      readPluginScreenAs(
-        business,
-        jobs,
-        company,
-        person,
-        { pluginId, screen: "guide" },
-        options(),
-      ).then(({ status }) => status);
-    const hash = async () => "hash-of-the-fixture-password";
-    const ada = { name: "Ada", email: `${randomUUID()}@example.test` };
-    const person = await createPerson(business, company, owner, ada, hash);
-    const newcomer = await actor(person);
-    expect(await as(seller)).toBe("ok");
-    expect(await as(seller, "com.example.absent")).toBe("plugin_disabled");
-    for (const plugin of [id, "com.example.absent"])
-      expect(await as(newcomer, plugin)).toBe("permission_lost");
-    // The session of one person does not speak for another.
-    expect(await as({ ...newcomer, credential: seller.credential })).toBe("permission_lost");
-    expect(await as({ ...newcomer, id: seller.id })).toBe("permission_lost");
-    // A right to something else is not a right to read contacts.
-    const role = randomUUID();
-    await admin.query("insert into weft.roles(company_id,id,name) values ($1,$2,'Diary')", [
+  const as = (person: WebActor, pluginId = id) =>
+    readPluginScreenAs(
+      business,
+      jobs,
       company,
-      role,
+      person,
+      { pluginId, screen: "guide" },
+      options(),
+    ).then(({ status }) => status);
+  const newcomer = async (name: string) => {
+    const person = { name, email: `${randomUUID()}@example.test` };
+    return actor(
+      await createPerson(business, company, owner, person, async () => "a-fixture-hash"),
+    );
+  };
+  /** A role with one grant on contacts. */
+  const role = async (operation: string, fields: string, scope: string) => {
+    const roleId = randomUUID();
+    await admin.query("insert into weft.roles(company_id,id,name) values ($1,$2,$3)", [
+      company,
+      roleId,
+      roleId,
     ]);
-    const grant = (resource: string, operation: string) =>
-      admin.query(
-        `insert into weft.role_grants(company_id,role_id,resource,operation,fields,scope)
-         values ($1,$2,$3,$4,'{name}','all')`,
-        [company, role, resource, operation],
-      );
-    await grant("site", "read");
-    await grant("contact", "update");
-    await setPersonRoles(business, company, owner, person, [role]);
-    expect(await as(newcomer)).toBe("permission_lost");
-    await grant("contact", "read");
-    expect(await as(newcomer)).toBe("ok");
+    await admin.query(
+      `insert into weft.role_grants(company_id,role_id,resource,operation,fields,scope)
+       values ($1,$2,'contact',$3,$4,$5)`,
+      [company, roleId, operation, fields, scope],
+    );
+    return roleId;
+  };
+
+  it("gives them only to a person who may start an operation, before it looks at the plugin", async () => {
+    const ada = await newcomer("Ada");
+    expect(await as(seller)).toBe("ok");
+    for (const person of [seller, ada])
+      expect(await as(person, "com.example.absent")).toBe("permission_lost");
+    expect(await as(ada)).toBe("permission_lost");
+    // The session of one person does not speak for another.
+    expect(await as({ ...ada, credential: seller.credential })).toBe("permission_lost");
+    expect(await as({ ...ada, id: seller.id })).toBe("permission_lost");
     try {
       await phase("review");
       expect(await as(seller)).toBe("permission_lost");
@@ -2739,7 +2756,150 @@ describe("screens of a signed package", () => {
       await phase(null);
     }
     expect(await as(seller)).toBe("ok");
+    // An installed plugin with no interactive operation answers as an absent one.
+    const card = "update weft.plugins set manifest=$2 where plugin_id=$1";
+    const { manifest } = (
+      await admin.query("select manifest from weft.plugins where plugin_id=$1", [id])
+    ).rows[0];
+    const plain = manifest.actions.filter((action: object) => !("interactive" in action));
+    expect(plain.length).toBeLessThan(manifest.actions.length);
+    try {
+      await admin.query(card, [id, { ...manifest, actions: plain }]);
+      expect(await as(seller)).toBe("permission_lost");
+      // The context of a call asks the same function.
+      const target = {
+        companyId: company,
+        actor: seller,
+        pluginId: id,
+        operation: "core.plugin.records@1",
+        targetId: await contact(),
+        interactive: "workshop.estimate@1",
+      } as const;
+      expect(await issuePluginContext(business, target)).toBeNull();
+    } finally {
+      await admin.query(card, [id, manifest]);
+    }
   });
+
+  it("gives them exactly to the people for whom an interactive call can open on some contact", async () => {
+    const ada = await newcomer("Ada");
+    const far = await createSite(business, company, owner, "Torino");
+    const contacts = [await contact(), await contact()];
+    await admin.query("update weft.contacts set site_id=$2 where id=$1", [contacts[1], far]);
+    await admin.query("update weft.contacts set assignee=$1 where id=any($2)", [ada.id, contacts]);
+    const issue = async (targetId: string) => {
+      const target = {
+        companyId: company,
+        actor: ada,
+        pluginId: id,
+        operation: "core.plugin.records@1",
+        targetId,
+        interactive: "workshop.estimate@1",
+      } as const;
+      const token = await issuePluginContext(business, target);
+      if (token) await releasePluginContext(business, target, token);
+      return token !== null;
+    };
+    const roles = {
+      none: [],
+      "changes contacts": [await role("update", "{name}", "all")],
+      "reads all": [await role("read", "{name}", "all")],
+      "reads a branch": [await role("read", "{name}", "site")],
+      "reads own": [await role("read", "{name}", "own")],
+      "reads files": [await role("read", "{files}", "all")],
+    };
+    const answers: string[] = [];
+    for (const [name, given] of Object.entries(roles))
+      for (const sites of [[], [site], [far], [site, far]]) {
+        await setPersonRoles(business, company, owner, ada.id, given);
+        await setPersonSites(business, company, owner, ada.id, sites);
+        const calls = [await issue(contacts[0] as string), await issue(contacts[1] as string)];
+        const what = `${name}, ${sites.length} branches`;
+        expect(await as(ada), what).toBe(calls.includes(true) ? "ok" : "permission_lost");
+        if (calls.includes(true)) answers.push(name);
+      }
+    // Without a branch nobody can start one, whatever the role reads.
+    expect(answers).toEqual(
+      Object.keys(roles)
+        .slice(2)
+        .flatMap((name) => [name, name, name]),
+    );
+  }, 30_000);
+
+  it("leaves the rights of every plugin context as they were before 0133", async () => {
+    const person = (await newcomer("Ada")).id;
+    const far = await createSite(business, company, owner, "Milano");
+    const [near, other, own, merged] = [
+      await contact(),
+      await contact(),
+      await contact(),
+      await contact(),
+    ];
+    const given = [
+      null,
+      (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales")?.id,
+      (await readRoles(business, company, owner)).find((r) => r.readyKey === "owner")?.id,
+      await role("update", "{name}", "all"),
+      await role("read", "{name}", "all"),
+      await role("read", "{name}", "site"),
+      await role("read", "{name}", "own"),
+      await role("read", "{files}", "all"),
+    ];
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      await admin.query(RIGHTS_BEFORE_0133);
+      await admin.query("update weft.contacts set site_id=$2 where id=$1", [other, far]);
+      await admin.query("update weft.contacts set assignee=$2 where id=$1", [own, person]);
+      await admin.query("update weft.contacts set merged_into=$2 where id=$1", [merged, near]);
+      // One that is off, one without records, and one that keeps records of the company only.
+      await admin.query(
+        `insert into weft.plugins(company_id,plugin_id,manifest,state)
+         select company_id,name,case name when 'com.example.none' then manifest#-'{data,grants}' else manifest end
+             ||jsonb_build_object('id',name),
+           case name when 'com.example.off' then 'disabled' else 'enabled' end
+         from weft.plugins,unnest(array['com.example.off','com.example.none']) name where plugin_id=$1`,
+        [PLUGIN],
+      );
+      const seen = { cases: 0, open: 0 };
+      for (const roleId of given)
+        for (const sites of [[], [site], [far], [site, far]]) {
+          await admin.query("delete from weft.user_roles where user_id=$1", [person]);
+          await admin.query("delete from weft.user_sites where user_id=$1", [person]);
+          if (roleId)
+            await admin.query(
+              "insert into weft.user_roles(company_id,user_id,role_id) values ($1,$2,$3)",
+              [company, person, roleId],
+            );
+          await admin.query(
+            "insert into weft.user_sites(company_id,user_id,site_id) select $1,$2,unnest($3::uuid[])",
+            [company, person, sites],
+          );
+          const { rows: found } = await admin.query(
+            `select count(*)::int cases, count(new)::int open,
+                 count(*) filter (where old is distinct from new)::int changed
+               from unnest($2::uuid[]||null::uuid) target,
+                 unnest(array['core.contact.read@1','core.contact.created@1','core.plugin.records@1','other',null]) operation,
+                 (values (array[$3::text]),(array[$4::text]),(array[$3::text,$4]),(array['com.example.off']),
+                   (array[$3::text,'com.example.off']),(array['com.example.none']),(array[$3::text,'com.example.none']),
+                   (array['com.example.absent']),('{}'::text[])) chains(chain),
+                 lateral (select
+                   (select array_agg(r::text) from weft.rights_before_0133($1,chain,operation,target) r) old,
+                   (select array_agg(r::text) from weft.plugin_context_rights($1,chain,operation,target) r) new) both_ways`,
+            [person, [near, other, own, merged, company, randomUUID()], PLUGIN, id],
+          );
+          expect(found[0].changed, `${given.indexOf(roleId)}, ${sites.length}`).toBe(0);
+          seen.cases += found[0].cases;
+          seen.open += found[0].open;
+        }
+      expect(seen.cases).toBe(given.length * 4 * 7 * 5 * 9);
+      // Both answers are in the comparison many times.
+      expect(seen.open).toBeGreaterThan(200);
+      expect(seen.cases - seen.open).toBeGreaterThan(200);
+    } finally {
+      await admin.query("rollback");
+    }
+  }, 60_000);
 
   it("closes with the plugin", async () => {
     expect(await changePlugin(business, company, owner, "disable", id, options())).toEqual({

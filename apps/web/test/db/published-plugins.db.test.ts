@@ -748,6 +748,7 @@ it("gives a screen only to a person who may start its operations, and one answer
   const as = await signIn(ada.email);
   const roles = await readRoles(business, company, owner);
   const role = (key: string) => [roles.find((r) => r.readyKey === key)?.id as string];
+  const sites = (await admin.query("select id from weft.sites")).rows.map(({ id: site }) => site);
   const stored = join(directory, "store");
   const script = (await readdir(stored)).filter((name) => name.endsWith(".screen"));
   const text = await Promise.all(script.map((name) => readFile(join(stored, name))));
@@ -761,6 +762,8 @@ it("gives a screen only to a person who may start its operations, and one answer
     await refused("a person without a role", { as });
     await refused("a person without a role, for an absent plugin", { as, plugin: "com.x.absent" });
     await setPersonRoles(business, company, owner, id, role("sales"));
+    await refused("a person without a branch", { as });
+    await setPersonSites(business, company, owner, id, sites);
     expect(await shown({ as })).toBe(true);
 
     await refused("an absent plugin", { plugin: "com.x.absent" });

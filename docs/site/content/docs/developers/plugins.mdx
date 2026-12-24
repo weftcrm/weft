@@ -295,7 +295,7 @@ A plugin screen is a full page that you draw with your own script and style, for
 
 This version checks, signs, stores and isolates screens. **No page of Weft opens one yet**, so a person does not see them.
 
-Weft gives the files of a screen only to a person with a full web session and a right to read contacts, while the plugin is on. Every other request of a signed-in person gets the same answer, 404 with no text, so it does not say whether the plugin is there. Without a full session, Weft answers as it does for every page. The address never contains the contact, because your script can read its own address. The page that opens a screen, and each call, check the right on that one contact.
+Weft gives the files of a screen only to a person who could start one of its operations on some contact: with a full web session, at least one branch and a right to read contacts, while the plugin is on. The database asks the same question when an operation starts. Every other request of a signed-in person gets the same answer, 404 with no text, so it does not say whether the plugin is there. Without a full session, Weft answers as it does for every page. The address never contains the contact, because your script can read its own address. The page that opens a screen, and each call, check the right on that one contact.
 
 Only a signed private package can carry a screen. Declare it next to `ui`:
 
@@ -344,7 +344,7 @@ A classic script has no `await` outside a function. Weft's own tests take this e
 `weft.call` always ends with an object that has a `status`, and never throws or rejects. Two answers come from the frame itself:
 
 - `invalid`, at once: the input cannot be written as JSON, or it is longer than 70,000 characters with the name of the operation.
-- `lost`, after 130 seconds without an answer. The operation may have finished, so read your records before you ask again.
+- `lost`, after 130 seconds without an answer, or at once when the screen ends. An operation that had already left may have finished, so read your records before you ask again. A call that had not left yet never leaves.
 
 The other answers come with the page that opens screens, in a later version.
 

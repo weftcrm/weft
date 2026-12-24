@@ -205,6 +205,7 @@ describe("runtime connection check", () => {
         "interactive_check",
         "interactive_consent",
         "interactive_issue",
+        "interactive_person",
         "interactive_record_list",
         "interactive_record_read",
         "interactive_record_write",

@@ -16,9 +16,11 @@ export interface LivePluginScreen {
   readonly screen: PluginScreen;
   /** The package the files come from. A page keeps it, so a newer package is noticed. */
   readonly packageDigest: string;
+  /** The operations that its card lets this screen ask for. */
+  readonly operations: readonly string[];
 }
 export type ScreenRefusal =
-  /** This person can start no operation of a plugin. Nothing was read about the plugin. */
+  /** This person can start no operation of this plugin, or it is off. No file was read. */
   | "permission_lost"
   /** No such screen in the live package. */
   | "missing"
@@ -37,36 +39,38 @@ export interface PluginScreenRequest {
 }
 
 /**
- * What the database asks before any operation of a plugin (`weft.interactive_issue`), without the
- * contact: an active person with a full web session and a right to read contacts, in a copy that
- * is not under review. The contact is not known here, and the publisher's script could read it in
- * its own address. The page that opens the screen and each call ask about that one contact.
+ * The interactive operations of a plugin that this person may start on some contact. The database
+ * asks the same function before it opens the context of a call (`weft.interactive_issue`). The
+ * contact is not known here, and the publisher's script could read it in its own address. The page
+ * that opens the screen and each call ask about that one contact.
  */
-async function mayStartOperations(business: pg.Pool, companyId: string, person: PersonActor) {
-  if (person.credential.kind !== "web") return false;
+async function startableOperations(
+  business: pg.Pool,
+  companyId: string,
+  person: PersonActor,
+  pluginId: string,
+): Promise<readonly string[]> {
   try {
     return await asViewer(business, companyId, person, async (client) => {
-      const { rows } = await client.query<{ may: boolean }>(
-        `select coalesce(obj_description(to_regnamespace('weft_meta'),'pg_namespace'),'open')='open'
-            and exists(select from weft.my_bundles()
-              where resource='contact' and operation='read' and cardinality(fields)>0) as may`,
+      const { rows } = await client.query<{ operations: string[] }>(
+        "select weft.interactive_person($1) as operations",
+        [pluginId],
       );
-      return rows[0]?.may === true;
+      return rows[0]?.operations ?? [];
     });
   } catch (error) {
     if (
       error instanceof ViewerMismatchError ||
       (error as { code?: string } | null)?.code === "42501"
     )
-      return false;
+      return [];
     throw error;
   }
 }
 
 /**
- * The files of one screen, for a person who may start its operations. Each operation that a screen
- * names is an interactive one of the same signed card, so one rule covers them all. The person
- * comes first: a refused one learns nothing about the plugin, not even from the time it takes.
+ * The files of one screen, for a person who may start one of its operations. The person comes
+ * before the files: a refused one learns nothing about the plugin, not even from the time it takes.
  */
 export async function readPluginScreenAs(
   business: pg.Pool,
@@ -76,9 +80,15 @@ export async function readPluginScreenAs(
   request: PluginScreenRequest,
   options: PrivatePluginOptions = {},
 ): Promise<ScreenAnswer> {
-  if (!(await mayStartOperations(business, companyId, person)))
-    return { status: "permission_lost" };
-  return readPluginScreen(jobs, companyId, request, options);
+  const startable = isPluginId(request.pluginId)
+    ? await startableOperations(business, companyId, person, request.pluginId)
+    : [];
+  if (startable.length === 0) return { status: "permission_lost" };
+  const live = await readPluginScreen(jobs, companyId, request, options);
+  if (live.status !== "ok") return live;
+  return live.operations.some((operation) => startable.includes(operation))
+    ? live
+    : { status: "permission_lost" };
 }
 
 /**
@@ -123,6 +133,12 @@ export async function readPluginScreen(
     return { status: pkg.answer === INTEGRITY_UNAVAILABLE ? "unavailable" : "plugin_invalid" };
   if (packageDigest !== undefined && packageDigest !== pkg.packageDigest)
     return { status: "plugin_updated" };
-  if (!pkg.screen) return { status: "missing" };
-  return { status: "ok", screen: pkg.screen, packageDigest: pkg.packageDigest };
+  const declared = pkg.manifest.screens?.find((screen) => screen.id === id);
+  if (!pkg.screen || !declared) return { status: "missing" };
+  return {
+    status: "ok",
+    screen: pkg.screen,
+    packageDigest: pkg.packageDigest,
+    operations: declared.operations,
+  };
 }

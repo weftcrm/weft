@@ -6,6 +6,7 @@
 //
 //   node scripts/screen-mutants.mjs [row...]
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
@@ -13,6 +14,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const FRAME = "apps/web/lib/plugin-screen/frame.ts";
 const DOCUMENT = "apps/web/app/plugins/[pluginId]/screens/[screen]/route.ts";
 const CORE = "packages/core/src/";
+const PERSON = "packages/core/migrations/0133_interactive_person.sql";
 const GUIDE = "docs/site/content/docs/developers/plugins.mdx";
 const CARD = "packages/plugin-manifest/src/";
 
@@ -177,38 +179,51 @@ const rows = {
     web,
     inEngine("chromium", "runs the example of the guide"),
   ],
+  "call-late": [
+    [[FRAME, "  early.delete(id);\n", ""]],
+    web,
+    inEngine("chromium", "sends nothing of a call"),
+  ],
+  "call-end": [
+    [[FRAME, "    finish();\n", ""]],
+    web,
+    inEngine("chromium", "sends nothing of a call"),
+  ],
   "screen-person": [
     [
       [
         CORE + "plugin-screen.ts",
-        "if (!(await mayStartOperations(business, companyId, person)))",
-        "if (false)",
+        'if (startable.length === 0) return { status: "permission_lost" };',
+        "",
       ],
     ],
     route,
     "gives a screen only to a person",
   ],
-  "screen-right": [
-    [
-      [
-        CORE + "plugin-screen.ts",
-        "where resource='contact' and operation='read' and cardinality(fields)>0",
-        "",
-      ],
-    ],
+  "screen-branch": [
+    [[PERSON, "cardinality(weft.person_sites(p_person))>0\n    and ", ""]],
     db,
-    "screens of a signed package",
+    "gives them exactly to the people",
+  ],
+  "screen-right": [
+    [[PERSON, "b.resource='contact' and b.operation='read' and ", ""]],
+    db,
+    "gives them exactly to the people",
   ],
   "screen-review": [
-    [
-      [
-        CORE + "plugin-screen.ts",
-        "coalesce(obj_description(to_regnamespace('weft_meta'),'pg_namespace'),'open')='open'\n            and ",
-        "",
-      ],
-    ],
+    [[PERSON, "not weft.interactive_open() or ", ""]],
     db,
-    "screens of a signed package",
+    "gives them only to a person",
+  ],
+  "one-rule": [
+    [[PERSON, "(p_action=any(weft.interactive_person(p_plugin))) is not true", "p_action is null"]],
+    db,
+    "gives them only to a person",
+  ],
+  "rights-unchanged": [
+    [[PERSON, "where b.resource='contact'", "where b.scope='all' and b.resource='contact'"]],
+    db,
+    "leaves the rights of every plugin context",
   ],
   "one-answer": [
     [
@@ -384,13 +399,25 @@ for (const key of wanted.length ? wanted : Object.keys(rows)) {
     console.log(`BROKEN ${key}: its tests do not pass without the change`);
     continue;
   }
-  const before = new Map(edits.map(([name]) => [name, readFileSync(root + name, "utf8")]));
+  const names = edits.map(([name]) => name);
+  // The list of migrations holds the digest of each one, so it follows a changed one.
+  const list = names.some((name) => name.endsWith(".sql")) ? [`${CORE}manifest.ts`] : [];
+  const before = new Map(
+    [...names, ...list].map((name) => [name, readFileSync(root + name, "utf8")]),
+  );
   const after = new Map(before);
   for (const [name, from, to] of edits) {
     const parts = after.get(name).split(from);
     if (parts.length !== 2) throw new Error(`${key}: ${parts.length - 1} places for: ${from}`);
     after.set(name, parts.join(to));
   }
+  const digest = (text) => createHash("sha256").update(text).digest("hex");
+  for (const manifest of list)
+    for (const name of new Set(names))
+      after.set(
+        manifest,
+        after.get(manifest).replace(digest(before.get(name)), digest(after.get(name))),
+      );
   const restore = () => before.forEach((text, name) => void writeFileSync(root + name, text));
   const stop = () => {
     restore();
