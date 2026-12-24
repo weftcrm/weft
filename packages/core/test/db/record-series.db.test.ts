@@ -848,7 +848,8 @@ it("reads the records and the number of one moment while two sessions write", as
         async () =>
           (
             await admin.query(
-              "select from pg_locks where locktype='advisory' and objid=130130 and not granted",
+              `select from pg_locks where locktype='advisory' and objid=130130 and not granted
+                and database=(select oid from pg_database where datname=current_database())`,
             )
           ).rowCount,
         { timeout: 10_000 },
@@ -1004,8 +1005,10 @@ it("does the same work whatever the number of hidden records", { timeout: 60_000
   await records(plugin, STEPS, [subject], numbers(1, 5));
   await records(plugin, STEPS, [hidden], [`${RUN}9999`]);
   const measure = async () => {
+    // The crowd updates the row of its numbering 4,000 times. An open snapshot of autovacuum may
+    // keep the old versions of that row, and each read would walk through them.
     await admin.query(
-      "analyze weft.plugin_company_records, weft.record_subjects, weft.plugin_record_runs",
+      "vacuum analyze weft.plugin_company_records, weft.record_subjects, weft.plugin_record_runs",
     );
     const seen = [];
     for (const who of [subject, empty]) seen.push(await work(plugin, who, STEPS));
