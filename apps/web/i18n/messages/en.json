@@ -579,6 +579,7 @@
   "quotes.notice.line_plugin_off": "Line {line} cannot be checked: the plugin that handles it is off. Turn it on again or remove the line.",
   "quotes.notice.line_plugin_damaged": "Line {line} cannot be checked: the plugin that handles it is damaged. Ask the owner to restore it, or remove the line.",
   "quotes.notice.line_plugin_changed": "Line {line} cannot be checked: the installed plugin no longer handles this kind of line. Remove the line.",
+  "quotes.notice.line_article": "The plugin changed the article of line {line}. Remove the line and add it again.",
   "quotes.notice.line_refused": "The combination of line {line} is not allowed. Remove the line and choose another one.",
   "quotes.readOnly": "Sales is off. Quotes stay readable, and they cannot be changed until Sales is on again.",
   "quotes.column.number": "Number",

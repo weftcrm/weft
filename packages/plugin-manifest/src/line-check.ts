@@ -48,7 +48,7 @@ export interface LineCheck {
 }
 
 const END = "(?![\\s\\S])";
-const LABEL = "[^<>{}\\x00-\\x1f\\x7f-\\x9f]*";
+const LABEL = "[^<>{}\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]*";
 const label = {
   type: "string",
   minLength: 1,
@@ -71,7 +71,7 @@ const template = {
   type: "string",
   minLength: 1,
   maxLength: 120,
-  pattern: `^(?=.*\\S)(?:[^<>{}\\x00-\\x1f\\x7f-\\x9f]|\\{[a-z][a-z0-9_]*\\})*${END}`,
+  pattern: `^(?=.*\\S)(?:[^<>{}\\x00-\\x1f\\x7f-\\x9f\\u2028\\u2029]|\\{[a-z][a-z0-9_]*\\})*${END}`,
 } as const;
 const number = { type: "integer", minimum: 0, maximum: 1_000_000 } as const;
 const keys = { type: "array", minItems: 1, maxItems: 32, uniqueItems: true, items: key } as const;
@@ -154,6 +154,9 @@ export const LINE_CHECK_SCHEMA = {
 /** The longest text a quote line keeps. */
 const MAX_TEXT = 500;
 
+/** The form in which a line's text is saved and compared: weft.quote_line_text in the database. */
+export const lineText = (text: string): string => text.replace(/^ +| +$/g, "");
+
 function validField(field: LineField): boolean {
   const { min, max } = field;
   if (field.values)
@@ -218,7 +221,7 @@ export function checkLineRules(check: LineCheck, path: string): ManifestIssue | 
       ? Math.max(...Object.values(field.values).map((value) => value[locale].length))
       : String(field?.max ?? "").length;
   for (const locale of ["it", "en"] as const) {
-    let length = check.text[locale].replace(/\{([^}]+)\}/g, (_, field: string) =>
+    let length = lineText(check.text[locale]).replace(/\{([^}]+)\}/g, (_, field: string) =>
       "x".repeat(longest(line.get(field), locale)),
     ).length;
     if (parts) {

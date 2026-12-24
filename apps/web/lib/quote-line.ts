@@ -7,6 +7,7 @@ const NOTICES: Readonly<Record<string, string>> = {
   incomplete: "line_open",
   withdrawn: "line_withdrawn",
   price_withdrawn: "line_price_withdrawn",
+  article: "line_article",
   proposal: "line_proposal",
   plugin_off: "line_plugin_off",
   plugin_damaged: "line_plugin_damaged",

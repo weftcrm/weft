@@ -4,18 +4,25 @@
 import type { RecordMutant } from "./record-permission.mutants.ts";
 
 const rules = "weft.line_rules(text)";
-const check = "weft.line_check(text,jsonb)";
+const check = "weft.line_check(jsonb,jsonb)";
 const value = "weft.line_value(jsonb,jsonb)";
+const lineClass = "weft.quote_line_class()";
 const guard = "weft.quote_line_guard()";
-const problem = "weft.quote_lines_problem(uuid)";
+const problem = "weft.quote_lines_problem(uuid,boolean,uuid)";
 const add =
-  "weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,bigint,text)";
+  "weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,jsonb,text)";
 const link = "weft.price_link(uuid,uuid,text,jsonb)";
 const amend = "weft.order_amend(jsonb,jsonb,jsonb,uuid)";
 const amount = "weft.catalog_price_set(uuid,uuid,uuid,bigint)";
 
 const REFUSES = "refuses a line that is not allowed and says why";
 const OPEN = "keeps an open line in a draft that nobody can accept, sign or send";
+const CONFIRMED = "saves only the price, the tax and the total that the person confirmed";
+const ARTICLE = "gives one answer on every way when the plugin changes the article of a draft";
+const LATER = "never judges a free line by a kind that is declared later";
+const FORM = "writes, saves and compares a text in one form";
+const ONCE = "reads the card once for a quote, and never for ordinary lines";
+const RACE = "keeps the old supplier link when the plugin stops while the new file is made";
 const SHARE = "closes the supplier link of a draft whose line is no longer allowed";
 const STOPPED = "says that the plugin is off, damaged or changed, and never blocks other quotes";
 const WRITERS = "lets no other writer save a checked line or use its price";
@@ -37,37 +44,31 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     STOPPED,
     "state='disabled'",
     rules,
-    "card.id is null or card.state<>'enabled'",
-    "card.id is null",
+    "found_card.state is distinct from 'enabled'",
+    "false",
   ),
   damaged: mutant(
     STOPPED,
     "integrity_failed=true",
     rules,
-    "if card.integrity_failed then",
-    "if false then",
+    "when found_card.integrity_failed",
+    "when false",
   ),
   package: mutant(
     STOPPED,
     `manifest=manifest||'{"version":"9.0.0"}'`,
     rules,
-    "and g.manifest=card.manifest",
-    "",
+    "found_card.signed is not true",
+    "false",
   ),
   kind_gone: mutant(
     STOPPED,
     "kind gone",
     rules,
-    `coalesce(rules,'{"problem":"plugin_changed"}')`,
-    "rules",
+    `coalesce(found_card.rules,'{"problem":"plugin_changed"}')`,
+    "found_card.rules",
   ),
-  only_checked: mutant(
-    STOPPED,
-    "other state='disabled'",
-    problem,
-    "and (x.data is not null\n    or exists(select from weft.quote_line_kinds k where k.key=x.kind and k.checked))",
-    "",
-  ),
+  only_checked: mutant(STOPPED, "other state='disabled'", problem, "and x.checked", ""),
   withdrawn_row: mutant(
     REFUSES,
     line("pine", 80, { part: "whole", finish: "paint", colour: "red" }),
@@ -142,10 +143,70 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     REFUSES,
     "another price",
     add,
-    "price.amount_minor is distinct from p_seen",
-    "false",
+    "if present is distinct from p_seen then",
+    "if false then",
   ),
-  open: mutant(OPEN, "accept", problem, "if verdict ? 'open' then", "if false then"),
+  seen_total: mutant(
+    CONFIRMED,
+    "priceId",
+    add,
+    "present is distinct from p_seen",
+    "present->'amountMinor' is distinct from p_seen->'amountMinor'",
+  ),
+  seen_row: mutant(
+    CONFIRMED,
+    "priceId",
+    add,
+    "present is distinct from p_seen",
+    "present-'priceId' is distinct from p_seen-'priceId'",
+  ),
+  seen_tax: mutant(
+    CONFIRMED,
+    "rateBps",
+    add,
+    "present is distinct from p_seen",
+    "present-'rateBps' is distinct from p_seen-'rateBps'",
+  ),
+  article_revision: mutant(
+    ARTICLE,
+    "revision",
+    problem,
+    "(l.line_kind,l.line_item) is distinct from (l.kind,verdict->'item')",
+    "p_saving and false",
+  ),
+  article_paper: mutant(
+    ARTICLE,
+    "paper",
+    problem,
+    "(l.line_kind,l.line_item) is distinct from (l.kind,verdict->'item')",
+    "p_saving and (l.line_kind,l.line_item) is distinct from (l.kind,verdict->'item')",
+  ),
+  later_kind: mutant(
+    LATER,
+    "copy enabled",
+    problem,
+    "and x.checked",
+    "and (x.checked or exists(select from weft.quote_line_kinds k where k.key=x.kind and k.checked))",
+  ),
+  later_copy: mutant(LATER, "copy enabled", lineClass, "if not origin.checked and", "if false and"),
+  later_new: mutant(LATER, "price enabled", lineClass, "coalesce(kind_checked,false)", "false"),
+  later_other: mutant(
+    LATER,
+    "kind enabled",
+    lineClass,
+    "(origin.kind,origin.price_id) is not distinct from (new.kind,new.price_id)",
+    "true",
+  ),
+  race: mutant(
+    RACE,
+    "issued",
+    "weft.quote_share_issue(uuid,uuid,bytea,bytea,integer,jsonb,bytea)",
+    "perform weft.quote_lines_ready(q.id);",
+    "",
+  ),
+  text_form: mutant(FORM, "it", check, "'it',weft.quote_line_text(it)", "'it',it"),
+  card_once: mutant(ONCE, "checked quote", problem, "if not cards ? l.kind then", "if true then"),
+  open: mutant(OPEN, "accept", problem, "when not p_saving and verdict ? 'open'", "when false"),
   early: mutant(
     OPEN,
     "before the upload",
@@ -181,14 +242,7 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "perform weft.quote_lines_ready(q.id);",
     "",
   ),
-  hand_kind: mutant(WRITERS, "hand kind", guard, "if l.data is null then", "if false then"),
-  hand_price: mutant(
-    WRITERS,
-    "hand price",
-    guard,
-    "elsif price.line_kind is not null and not copied",
-    "elsif false",
-  ),
+  hand_price: mutant(WRITERS, "hand price", lineClass, "p.line_kind is not null", "false"),
   form: mutant(WRITERS, "form", "weft.quote_line_kinds_for()", "not k.checked and", ""),
   order_kind: mutant(WRITERS, "order kind", amend, "if k.checked or", "if"),
   order_price: mutant(
@@ -201,38 +255,32 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   text: mutant(
     WRITERS,
     "text",
-    guard,
+    problem,
     "or l.body not in (verdict#>>'{text,it}',verdict#>>'{text,en}')",
     "",
   ),
   amount: mutant(
     WRITERS,
     "amount",
-    guard,
-    "l.unit_minor is distinct from price.amount_minor",
+    problem,
+    "l.unit_minor is distinct from l.amount_minor",
     "false",
   ),
-  article: mutant(
-    WRITERS,
-    "price",
-    guard,
-    "(price.line_kind,price.line_item) is distinct from (l.kind,verdict->'item')",
-    "false",
-  ),
-  copy_price: mutant(COPIES, "new price", guard, "not copied and (l.unit_minor", "(l.unit_minor"),
+  guard: mutant(WRITERS, "text", guard, "if problem is not null then", "if false then"),
+  copy_price: mutant(COPIES, "new price", guard, "o.position=new.position", "false"),
   copy_rules: mutant(
     COPIES,
     "revise",
-    guard,
-    "problem:=verdict->>'problem';",
-    "problem:=case when not copied then verdict->>'problem' end;",
+    "weft.quote_revise(uuid,uuid,uuid)",
+    "perform weft.quote_lines_ready(p_id, true);",
+    "",
   ),
   copy_withdrawn: mutant(
     WITHDRAWS,
     "withdrawn copy",
-    guard,
-    "and price.withdrawn_at is not null and not copied",
-    "and price.withdrawn_at is not null",
+    problem,
+    "when p_line is not null and l.withdrawn_at is not null",
+    "when l.withdrawn_at is not null",
   ),
   withdrawn_new: mutant(
     WITHDRAWS,
@@ -244,9 +292,9 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   withdrawn_other: mutant(
     WITHDRAWS,
     "other product",
-    guard,
-    "if problem is null and price.withdrawn_at is not null",
-    "if false",
+    lineClass,
+    "p.withdrawn_at is not null",
+    "false",
   ),
   back_on_sale: mutant(
     WITHDRAWS,
@@ -259,7 +307,7 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     LINKS,
     "taken",
     link,
-    "and p.line_item=item and p.withdrawn_at is null",
+    "and p.line_item=p_item and p.withdrawn_at is null",
     "and false",
   ),
   linked_once: mutant(LINKS, "again", link, "price.line_kind is not null or", ""),

@@ -3,9 +3,10 @@
 -- every such line it saves, whoever writes it, and runs no plugin code. The price comes from
 -- the price list: a price may name one article of one line kind, and may be withdrawn.
 alter table weft.quote_line_kinds add column checked boolean not null default false;
-alter table weft.quote_lines add column data jsonb,
-  add constraint quote_lines_data check (data is null or (jsonb_typeof(data)='object'
-    and octet_length(data::text)<=4096 and unit_minor is not null));
+-- "checked" is written with the line. A kind declared later changes no line that exists.
+alter table weft.quote_lines add column checked boolean not null default false, add column data jsonb,
+  add constraint quote_lines_data check (data is null or (checked and jsonb_typeof(data)='object'
+    and octet_length(data::text)<=4096));
 alter table weft.prices add column withdrawn_at timestamptz,
   add column line_kind text, add column line_item jsonb,
   add constraint prices_line check ((line_kind is null)=(line_item is null));
@@ -19,19 +20,23 @@ begin
 end $$;
 revoke all on function weft.line_refuse(jsonb) from public;
 
--- The rules now: the plugin of the kind must be on, intact and signed.
+-- The rules now: the plugin of the kind must be on, intact and signed. The card is read once:
+-- the inner row holds it in memory for the comparison and for the rules.
 create function weft.line_rules(p_kind text) returns jsonb language plpgsql stable set search_path='' as $$
-declare card weft.plugins; rules jsonb;
+declare found_card record;
 begin
-  select p.* into card from weft.plugins p join weft.quote_line_kinds k
-    on k.key=p_kind and k.checked and p.plugin_id=k.provider and p.manifest->>'publisher'=k.publisher;
-  if card.integrity_failed then return '{"problem":"plugin_damaged"}'; end if;
-  if card.id is null or card.state<>'enabled' then return '{"problem":"plugin_off"}'; end if;
-  if not exists(select from weft.private_plugin_packages g where g.company_id=card.company_id
-    and g.plugin=card.id and g.manifest=card.manifest) then return '{"problem":"plugin_damaged"}'; end if;
-  select e->'check' into rules from jsonb_array_elements(card.manifest#>'{data,adds,lineKinds}') e
-    where e->>'key'=p_kind;
-  return coalesce(rules,'{"problem":"plugin_changed"}');
+  select c.state,c.integrity_failed,c.card=g.manifest as signed,(select e->'check'
+      from jsonb_array_elements(c.card#>'{data,adds,lineKinds}') e where e->>'key'=p_kind) as rules
+    into found_card
+    from (select p.company_id,p.id,p.state,p.integrity_failed,p.manifest||'{}' as card,k.publisher
+      from weft.quote_line_kinds k join weft.plugins p on p.company_id=k.company_id and p.plugin_id=k.provider
+      where k.key=p_kind and k.checked offset 0) c
+    left join weft.private_plugin_packages g on g.company_id=c.company_id and g.plugin=c.id
+    where c.card->>'publisher'=c.publisher;
+  return case when found_card.integrity_failed then '{"problem":"plugin_damaged"}'
+    when found_card.state is distinct from 'enabled' then '{"problem":"plugin_off"}'
+    when found_card.signed is not true then '{"problem":"plugin_damaged"}'
+    else coalesce(found_card.rules,'{"problem":"plugin_changed"}') end;
 end $$;
 revoke all on function weft.line_rules(text) from public;
 
@@ -56,11 +61,15 @@ language sql immutable set search_path='' as $$
 $$;
 revoke all on function weft.line_match(jsonb,jsonb) from public;
 
+-- The one form of a line's text: what a save keeps, what the rules write, what is compared.
+create function weft.quote_line_text(p_text text) returns text
+language plpgsql immutable set search_path='' as $$ begin return btrim(p_text); end $$;
+revoke all on function weft.quote_line_text(text) from public;
+
 -- {"problem",...} or {"item","text"[,"open"]}. "open" names the first part to complete.
-create function weft.line_check(p_kind text,p_data jsonb) returns jsonb
+create function weft.line_check(rules jsonb,p_data jsonb) returns jsonb
 language plpgsql stable set search_path='' as $$
 declare
-  rules jsonb:=weft.line_rules(p_kind);
   plain jsonb:=p_data-'parts'; spec jsonb:=rules->'parts'; units jsonb:='[{}]';
   f jsonb; v jsonb; unit jsonb; label jsonb; layout jsonb; whole jsonb; pending jsonb;
   it text; en text; bits_it text[]; bits_en text[];
@@ -123,78 +132,105 @@ begin
       en:=en||'; '||(label->>'en')||': '||array_to_string(bits_en,' · ');
     end if;
   end loop;
-  return jsonb_build_object('text',jsonb_build_object('it',it,'en',en),
-    'item',(select jsonb_agg(plain->k order by n) from jsonb_array_elements_text(rules->'item') with ordinality i(k,n)))
+  return jsonb_build_object('text',
+      jsonb_build_object('it',weft.quote_line_text(it),'en',weft.quote_line_text(en)),
+    'item',(select jsonb_object_agg(k,plain->k) from jsonb_array_elements_text(rules->'item') k))
     ||case when pending is null then '{}' else jsonb_build_object('open',pending) end;
 end $$;
-revoke all on function weft.line_check(text,jsonb) from public;
+revoke all on function weft.line_check(jsonb,jsonb) from public;
 
--- The rule for a saved line, at the end of the statement or of the transaction and for every
--- writer. Lines of other kinds only may not borrow a price that is withdrawn or names an
--- article. A revision copies its lines: those keep the price they were offered at.
+-- The only judge of the lines of a quote: the first problem, or null. Every way to revise,
+-- accept, sign or send asks it, so the answer is the same. It reads one card for each kind,
+-- and none for a quote without checked lines. An accepted quote is not judged again.
+-- p_line: the line just written, which must also hold the text and the amount of today.
+create function weft.quote_lines_problem(p_quote uuid,p_saving boolean default false,p_line uuid default null)
+returns jsonb language plpgsql stable set search_path='' as $$
+declare l record; cards jsonb:='{}'; verdict jsonb; problem text;
+begin
+  for l in select x.kind,x.data,x.position,x.body,x.unit_minor,p.amount_minor,p.line_kind,p.line_item,p.withdrawn_at
+      from weft.quotes q join weft.quote_lines x on x.company_id=q.company_id and x.quote_id=q.id and x.checked
+      left join weft.prices p on p.company_id=x.company_id and p.id=x.price_id
+      where q.id=p_quote and case when p_line is null then q.status='draft' else x.id=p_line end
+      order by x.position loop
+    if not cards ? l.kind then cards:=cards||jsonb_build_object(l.kind,weft.line_rules(l.kind)); end if;
+    verdict:=weft.line_check(cards->l.kind,l.data);
+    problem:=case when l.data is null then 'proposal' when verdict ? 'problem' then verdict->>'problem'
+      when (l.line_kind,l.line_item) is distinct from (l.kind,verdict->'item') then 'article'
+      when p_line is not null and (l.unit_minor is distinct from l.amount_minor
+        or l.body not in (verdict#>>'{text,it}',verdict#>>'{text,en}')) then 'altered'
+      when p_line is not null and l.withdrawn_at is not null then 'price_withdrawn'
+      when not p_saving and verdict ? 'open' then 'open' end;
+    if problem='open' then verdict:=jsonb_build_object('part',nullif(verdict->'open','{}')); end if;
+    if problem is not null then
+      return verdict-'text'-'item'-'open'||jsonb_build_object('problem',problem,'line',l.position);
+    end if;
+  end loop;
+  return null;
+end $$;
+revoke all on function weft.quote_lines_problem(uuid,boolean,uuid) from public;
+
+-- Says whether a line is checked, once, when it is written: one read for an ordinary line.
+-- A new line of a checked kind must carry its data. A new line of another kind may not borrow
+-- a price that is withdrawn or names an article. A line that exists stays what it was, also
+-- when a revision copies it.
+create function weft.quote_line_class() returns trigger language plpgsql security definer set search_path='' as $$
+declare kind_checked boolean; tied boolean; gone boolean; origin weft.quote_lines;
+begin
+  if current_setting('weft.company_id',true) is distinct from new.company_id::text then
+    raise exception 'a line is written inside its company' using errcode='42501';
+  end if;
+  select k.checked,p.line_kind is not null,p.withdrawn_at is not null into kind_checked,tied,gone
+    from (select) one left join weft.quote_line_kinds k on k.company_id=new.company_id and k.key=new.kind
+    left join weft.prices p on p.company_id=new.company_id and p.id=new.price_id;
+  new.checked:=coalesce(kind_checked,false);
+  if new.data is not null or not (new.checked or tied or gone) then return new; end if;
+  if tg_op='UPDATE' then origin:=old;
+  else select o.* into origin from weft.quotes q join weft.quote_lines o on o.company_id=q.company_id
+    and o.quote_id=q.revision_of and o.position=new.position where q.company_id=new.company_id and q.id=new.quote_id; end if;
+  if not origin.checked and (origin.kind,origin.price_id) is not distinct from (new.kind,new.price_id)
+    and (tg_op='UPDATE' or (origin.body,origin.quantity,origin.unit_minor)
+      is not distinct from (new.body,new.quantity,new.unit_minor)) then
+    new.checked:=false;
+  else
+    perform weft.line_refuse(jsonb_build_object('line',new.position,
+      'problem',case when new.checked or tied then 'proposal' else 'price_withdrawn' end));
+  end if;
+  return new;
+end $$;
+revoke all on function weft.quote_line_class() from public;
+create trigger quote_line_class before insert or update of kind,price_id,data,checked on weft.quote_lines
+  for each row execute function weft.quote_line_class();
+
+-- A checked line at the end of the statement or of the transaction, for every writer. An exact
+-- copy of the line before the revision keeps its price and its text: quote_revise judges all
+-- copies together, and every later step judges them again.
 create function weft.quote_line_guard() returns trigger language plpgsql security definer set search_path='' as $$
-declare l weft.quote_lines; price weft.prices; verdict jsonb; copied boolean; controlled boolean;
-  problem text; prior text:=current_setting('weft.company_id',true);
+declare problem jsonb; prior text:=current_setting('weft.company_id',true);
 begin
   perform set_config('weft.company_id',new.company_id::text,true);
-  select * into l from weft.quote_lines x where x.id=new.id;
   -- An older version of the row, or a line removed since: the last version has its own event.
-  if l is distinct from new then
-    perform set_config('weft.company_id',coalesce(prior,''),true);
-    return null;
-  end if;
-  select * into price from weft.prices p where p.id=l.price_id;
-  controlled:=l.data is not null or exists(select from weft.quote_line_kinds k where k.key=l.kind and k.checked);
-  if controlled or price.line_kind is not null or price.withdrawn_at is not null then
-    copied:=exists(select from weft.quotes q join weft.quote_lines o on o.quote_id=q.revision_of
-      and o.position=l.position where q.id=l.quote_id
-        and (o.kind,o.price_id,o.body,o.quantity,o.unit_minor,o.data)
-          is not distinct from (l.kind,l.price_id,l.body,l.quantity,l.unit_minor,l.data));
-    if controlled then
-      if l.data is null then verdict:='{"problem":"proposal"}';
-      else verdict:=weft.line_check(l.kind,l.data); end if;
-      problem:=verdict->>'problem';
-      if problem is null and ((price.line_kind,price.line_item) is distinct from (l.kind,verdict->'item')
-        or not copied and (l.unit_minor is distinct from price.amount_minor
-          or l.body not in (verdict#>>'{text,it}',verdict#>>'{text,en}'))) then problem:='altered'; end if;
-    elsif price.line_kind is not null and not copied then problem:='proposal';
-    end if;
-    if problem is null and price.withdrawn_at is not null and not copied then problem:='price_withdrawn'; end if;
-    if problem is not null then
-      perform weft.line_refuse(coalesce(verdict,'{}')-'text'-'item'
-        ||jsonb_build_object('problem',problem,'line',l.position));
-    end if;
+  if exists(select from weft.quote_lines l where l.id=new.id and l is not distinct from new)
+    and not exists(select from weft.quotes q join weft.quote_lines o on o.quote_id=q.revision_of
+      and o.position=new.position where q.id=new.quote_id
+        and (o.kind,o.price_id,o.body,o.quantity,o.unit_minor,o.vat_included,o.data) is not distinct from
+          (new.kind,new.price_id,new.body,new.quantity,new.unit_minor,new.vat_included,new.data)) then
+    problem:=weft.quote_lines_problem(new.quote_id,true,new.id);
+    if problem is not null then perform weft.line_refuse(problem); end if;
   end if;
   perform set_config('weft.company_id',coalesce(prior,''),true);
   return null;
 end $$;
 revoke all on function weft.quote_line_guard() from public;
 create constraint trigger quote_line_guard after insert or update on weft.quote_lines
-  deferrable initially deferred for each row execute function weft.quote_line_guard();
+  deferrable initially deferred for each row when (new.checked) execute function weft.quote_line_guard();
 
--- Lines that keep a draft from being accepted, signed or sent. A quote without checked lines
--- never reaches a plugin, and an accepted quote is not judged again.
-create function weft.quote_lines_problem(p_quote uuid) returns jsonb
+create function weft.quote_lines_ready(p_quote uuid,p_saving boolean default false) returns void
 language plpgsql stable set search_path='' as $$
-declare l weft.quote_lines; verdict jsonb;
-begin
-  if not exists(select from weft.quotes q where q.id=p_quote and q.status='draft') then return null; end if;
-  for l in select x.* from weft.quote_lines x where x.quote_id=p_quote and (x.data is not null
-    or exists(select from weft.quote_line_kinds k where k.key=x.kind and k.checked)) order by x.position loop
-    verdict:=weft.line_check(l.kind,l.data);
-    if verdict ? 'open' then verdict:=jsonb_build_object('problem','open','part',nullif(verdict->'open','{}')); end if;
-    if verdict ? 'problem' then return verdict||jsonb_build_object('line',l.position); end if;
-  end loop;
-  return null;
-end $$;
-revoke all on function weft.quote_lines_problem(uuid) from public;
-
-create function weft.quote_lines_ready(p_quote uuid) returns void language plpgsql stable set search_path='' as $$
-declare problem jsonb:=weft.quote_lines_problem(p_quote);
+declare problem jsonb:=weft.quote_lines_problem(p_quote,p_saving);
 begin
   if problem is not null then perform weft.line_refuse(problem); end if;
 end $$;
-revoke all on function weft.quote_lines_ready(uuid) from public;
+revoke all on function weft.quote_lines_ready(uuid,boolean) from public;
 
 create function weft.quote_accept_guard() returns trigger language plpgsql security definer set search_path='' as $$
 declare prior text:=current_setting('weft.company_id',true);
@@ -209,32 +245,39 @@ create trigger quote_accept_guard before update of status on weft.quotes for eac
   when (new.status='accepted' and old.status is distinct from new.status) execute function weft.quote_accept_guard();
 
 -- The only way in for a checked line: a person in the web. The caller names the article and
--- the price that person saw. The server finds the price and writes the text.
+-- every condition of the price that person saw: its row, its list, the amount, the currency,
+-- the tax and the discount of the quote. The server finds the price and writes the text. If
+-- one condition is another one now, nothing is saved and the refusal carries the present ones.
 create function weft.quote_line_add_checked(p_call uuid,p_line uuid,p_quote uuid,p_kind text,p_data jsonb,
-  p_quantity integer,p_category text,p_discount integer,p_seen bigint,p_language text) returns text[]
+  p_quantity integer,p_category text,p_discount integer,p_seen jsonb,p_language text) returns text[]
 language plpgsql volatile security definer set search_path='' as $$
-declare verdict jsonb; price weft.prices; problem text; kept text[];
+declare verdict jsonb; price record; present jsonb; problem text; kept text[];
 begin
   perform weft.require_web_credential();
   perform weft.lock_team(weft.require_company());
   if not weft.catalog_can_read() then raise exception 'catalog read required' using errcode='42501'; end if;
   if (p_language in ('it','en')) is not true then raise exception 'a language is required' using errcode='22023'; end if;
-  verdict:=weft.line_check(p_kind,p_data);
+  verdict:=weft.line_check(weft.line_rules(p_kind),p_data);
   if verdict ? 'problem' then perform weft.line_refuse(verdict); end if;
-  select * into price from weft.prices p where p.line_kind=p_kind and p.line_item=verdict->'item'
-    order by p.withdrawn_at desc nulls first limit 1;
-  problem:=case when price.id is null then 'price_missing' when price.withdrawn_at is not null then 'price_withdrawn'
-    when price.amount_minor is distinct from p_seen then 'price_changed' end;
+  select p.id,p.withdrawn_at,jsonb_build_object('priceId',p.id,'listId',l.id,'amountMinor',
+      p.amount_minor::text,'currency',l.currency,'vatIncluded',l.vat_included) as shown into price
+    from weft.prices p join weft.price_lists l on l.id=p.price_list_id
+    where p.line_kind=p_kind and p.line_item=verdict->'item' order by p.withdrawn_at desc nulls first limit 1;
+  problem:=case when price.id is null then 'price_missing' when price.withdrawn_at is not null then 'price_withdrawn' end;
   if problem is not null then perform weft.line_refuse(jsonb_build_object('problem',problem)); end if;
   kept:=weft.quote_line_add_base(p_call,p_line,p_quote,p_kind,price.id,verdict#>>array['text',p_language],
-    p_quantity,p_category,p_discount);
-  update weft.quote_lines set data=p_data where id=p_line;
+    p_quantity,p_category,p_discount,p_data);
+  select price.shown||jsonb_build_object('rateBps',l.rate_bps,'quoteDiscountBps',q.discount_bps) into present
+    from weft.quote_lines l join weft.quotes q on q.id=l.quote_id where l.id=p_line;
+  if present is distinct from p_seen then
+    perform weft.line_refuse(jsonb_build_object('problem','price_changed','price',present));
+  end if;
   set constraints weft.quote_line_guard immediate;
   set constraints weft.quote_line_guard deferred;
   return kept;
 end $$;
-revoke all on function weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,bigint,text) from public;
-grant execute on function weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,bigint,text) to weft_business;
+revoke all on function weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,jsonb,text) from public;
+grant execute on function weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,jsonb,text) to weft_business;
 
 insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,keep_days,
   grant_resource,grant_operation,grant_fields,changes_team)
@@ -258,22 +301,20 @@ revoke all on function weft.price_owned(uuid) from public;
 create function weft.price_link(p_call uuid,p_price uuid,p_kind text,p_item jsonb) returns text[]
 language plpgsql volatile security definer set search_path='' as $$
 declare company uuid:=weft.team_effect(p_call,'core.catalog.price_linked','catalog',p_price);
-  price weft.prices:=weft.price_owned(p_price); rules jsonb:=weft.line_rules(p_kind); item jsonb; kept text[];
+  price weft.prices:=weft.price_owned(p_price); rules jsonb:=weft.line_rules(p_kind); kept text[];
 begin
   if rules ? 'problem' then perform weft.line_refuse(rules); end if;
-  select jsonb_agg(p_item->k order by n) into item
-    from jsonb_array_elements_text(rules->'item') with ordinality i(k,n)
-    join jsonb_array_elements(rules->'fields') f on f.value->>'key'=k and weft.line_value(f.value,p_item->k);
   if jsonb_typeof(p_item) is distinct from 'object' or price.line_kind is not null or price.withdrawn_at is not null
-    or jsonb_array_length(item) is distinct from jsonb_array_length(rules->'item')
-    or p_item-array(select jsonb_array_elements_text(rules->'item'))<>'{}' then
+    or p_item-array(select jsonb_array_elements_text(rules->'item'))<>'{}'
+    or exists(select from jsonb_array_elements(rules->'fields') f
+      where rules->'item' ? (f->>'key') and not weft.line_value(f,p_item->(f->>'key'))) then
     raise exception 'a price names one article once' using errcode='22023';
   end if;
-  if exists(select from weft.prices p where p.line_kind=p_kind and p.line_item=item and p.withdrawn_at is null) then
+  if exists(select from weft.prices p where p.line_kind=p_kind and p.line_item=p_item and p.withdrawn_at is null) then
     perform weft.line_refuse('{"problem":"price_taken"}');
   end if;
-  update weft.prices set line_kind=p_kind,line_item=item where id=price.id;
-  kept:=array[p_kind,item::text];
+  update weft.prices set line_kind=p_kind,line_item=p_item where id=price.id;
+  kept:=array[p_kind,p_item::text];
   update weft.team_effects e set previous=kept where e.id=p_call and e.company_id=company;
   return kept;
 end $$;
@@ -334,9 +375,16 @@ begin
       );',6),
     -- The form for a line written by hand never offers a checked kind.
     ('quote_line_kinds_for()','where weft.quote_line_kind_live(','where not k.checked and weft.quote_line_kind_live(',7),
-    ('quote_line_add(uuid,uuid,uuid,text,uuid,text,integer,text,integer)','  return kept;','  set constraints weft.quote_line_guard immediate;
-  set constraints weft.quote_line_guard deferred;
-  return kept;',8),
+    -- The data travels with the insert, so a line of a checked kind is never free, not even for
+    -- a moment. Its plugin is judged with its rules, not here a second time.
+    ('quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer)','p_quantity integer)','p_quantity integer, p_data jsonb)',7.1),
+    ('quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer,jsonb)','if not weft.quote_line_kind_live(','if not found_kind.checked and not weft.quote_line_kind_live(',7.2),
+    ('quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer,jsonb)','kept_body := btrim(p_body)','kept_body := weft.quote_line_text(p_body)',7.3),
+    ('quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer,jsonb)','position, kind, price_id, body, quantity)
+    values (company, p_line, found_quote.id, next_position, p_kind, p_price, kept_body, p_quantity)','position, kind, price_id, body, quantity, data)
+    values (company, p_line, found_quote.id, next_position, p_kind, p_price, kept_body, p_quantity, p_data)',7.4),
+    ('quote_line_add_base(uuid,uuid,uuid,text,uuid,text,integer,text,integer)','p_discount integer)','p_discount integer, p_data jsonb DEFAULT NULL)',7.5),
+    ('quote_line_add_base(uuid,uuid,uuid,text,uuid,text,integer,text,integer,jsonb)','p_body, p_quantity)','p_body, p_quantity, p_data)',7.6),
     ('quote_revise(uuid,uuid,uuid)','net_minor, vat_minor, gross_minor
       )','net_minor, vat_minor, gross_minor, data
       )',9),
@@ -345,8 +393,7 @@ begin
     end loop;','net, vat, net + vat, line.data
       );
     end loop;
-    set constraints weft.quote_line_guard immediate;
-    set constraints weft.quote_line_guard deferred;',10),
+    perform weft.quote_lines_ready(p_id, true);',10),
     ('quote_require_totals(uuid,jsonb)','using errcode = ''P3901'';
     end if;','using errcode = ''P3901'';
     end if;
@@ -359,6 +406,9 @@ begin
   select count(*) into missing',13),
     ('quote_share_live(weft.quote_shares)','  if weft.rights_pending(q.contact_id) then return false; end if;','  if weft.rights_pending(q.contact_id) then return false; end if;
   if weft.quote_lines_problem(q.id) is not null then return false; end if;',15),
+    -- Under the lock, before the link of today is replaced.
+    ('quote_share_issue(uuid,uuid,bytea,bytea,integer,jsonb,bytea)','  select * into previous from weft.quote_shares','  perform weft.quote_lines_ready(q.id);
+  select * into previous from weft.quote_shares',15.5),
     ('order_amend(jsonb,jsonb,jsonb,uuid)','      if price is not null then
         if not','      -- An order is amended by hand, so it takes no checked line and no price of one.
       if k.checked or exists(select from weft.prices p where p.id=price
@@ -383,3 +433,7 @@ begin
     execute replace(src,r.needle,r.replacement);
   end loop;
 end $patch$;
+drop function weft.quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer);
+drop function weft.quote_line_add_base(uuid,uuid,uuid,text,uuid,text,integer,text,integer);
+revoke all on function weft.quote_line_insert(uuid,uuid,uuid,text,uuid,text,integer,jsonb),
+  weft.quote_line_add_base(uuid,uuid,uuid,text,uuid,text,integer,text,integer,jsonb) from public;

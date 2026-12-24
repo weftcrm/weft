@@ -1122,6 +1122,7 @@ export {
   reviseOrder,
   reviseQuote,
   SALES_QUOTES_CAPABILITY,
+  type SeenPrice,
   VENDITE_PRODUCT_KIND,
 } from "./quotes.ts";
 export {

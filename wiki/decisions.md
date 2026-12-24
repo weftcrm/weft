@@ -1279,17 +1279,21 @@ Known limits: no screen or web route issues a company context yet, so the permis
 
 ## Quote lines with declared rules (0130_checked_lines)
 
-**2026-12-24.** [Migration 0130](../packages/core/migrations/0130_checked_lines.sql) adds `check` to a line kind of a signed private package. The rules are data: closed lists, whole numbers in a range, the parts of a line and the rows that are allowed, open or withdrawn. `weft.line_check` is the only judge. It returns the article, the text in both languages, or one problem.
+**2026-12-24.** [Migration 0130](../packages/core/migrations/0130_checked_lines.sql) adds `check` to a line kind of a signed private package. The rules are data: closed lists, whole numbers in a range, the parts of a line and the rows that are allowed, open or withdrawn. `weft.line_check` returns the article, the text in both languages, or one problem.
 
 Three ways were compared: plugin code called in the transaction, plugin code called before it with a receipt, and rules in the card. Code inside the transaction would hold the company lock while a sandbox starts, and a busy runner would stop a sale. A receipt can be old when the line is saved. Rules in the card are signed and seen by the owner, cannot be busy, and are read in the same transaction as the line.
 
-A deferred constraint trigger, `weft.quote_line_guard`, holds the rule for every writer: the form, a revision, an assistant and direct SQL of the owner of the tables. The functions ask for it before they return, so the refusal reaches the person. It also keeps a price that names an article, or a withdrawn price, away from every other line. A line copied from the previous revision keeps the price and the text it was offered with, and must still pass the rules. An order amended by hand takes no such line, because the order holds a document and not rows.
+`quote_lines.checked` says whether a line is checked. A trigger, `weft.quote_line_class`, writes it with the line, from one read of the kind and the price. A kind declared later therefore changes no line that exists, and a revision copies the old answer. A new line of a checked kind without its data is refused at once, for the form, an assistant and direct SQL of the owner of the tables. So is any other new line with a price that names an article, or with a withdrawn price. An order amended by hand takes no such line, because the order holds a document and not rows.
 
-`weft.quote_lines_problem` answers for drafts only. Acceptance, signature, the supplier document and its open link ask it, and a trigger on the status of the quote covers any later way to accept. Removing a line and cancelling a quote never ask.
+A deferred constraint trigger, `weft.quote_line_guard`, runs only for checked lines and holds the rules, the text and the amount of today for every writer. An exact copy of the line before the revision keeps the price and the text it was offered with. `weft.quote_revise` judges all copies together.
+
+`weft.quote_lines_problem` is the only judge: the guard, a revision, acceptance on paper, the tablet, the signature with a code, the supplier document, the issue of its link and the open link all ask it. A trigger on the status of the quote covers any later way to accept. It computes the article again and compares it with the article of the saved price, so a card that sells the article in another way answers `article` everywhere. The amount of the draft is not compared. The function answers for drafts only. Removing a line and cancelling a quote never ask. The issue of a link asks under the company lock, before it replaces the old link.
+
+The card is read once for each kind when a quote is judged. Adding a checked line reads it twice: once to find the price, once in the guard. A value kept between the two would have to be trusted, and a setting of the session can be written by the role of the app.
 
 The plugin must be enabled and intact, and its card must equal the card of its signed package. Every other state is a refusal with its own sentence. `quote_line_kinds.checked` is fixed at the first declaration and outlives the plugin, so removing a plugin with its data does not turn its lines into free text.
 
-The price is found by article, and the caller only says which price the person saw. Withdrawing a price, linking it and putting it back on sale need the permission to delete in the catalogue, which only the owner has among the ready roles.
+The price is found by article. The caller says which price the person confirmed: its row, its list, the amount, the currency, whether VAT is included, the rate and the discount of the quote. The same amount on a list without VAT is another total, so every one of them must still be true. An article is saved as an object with the names of its fields, not as a list of values. Withdrawing a price, linking it and putting it back on sale need the permission to delete in the catalogue, which only the owner has among the ready roles.
 
 Known limits: no page uses these functions yet. The link between a price and an article never moves. A plugin without a signed package cannot use rules: its lines are always refused.
 

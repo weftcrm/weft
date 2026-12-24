@@ -191,7 +191,7 @@ export async function linkPrice(
   actor: PersonActor,
   priceId: string,
   kind: string,
-  item: Readonly<Record<string, string | number>>,
+  item: LineItem,
 ): Promise<void> {
   await change(pool, companyId, actor, PRICE_LINKED_REF, priceId, {
     kind,
@@ -253,6 +253,9 @@ export interface CatalogPriceList {
   readonly vatIncluded: boolean;
 }
 
+/** An article of a checked line kind: the fields that name it and their values. */
+type LineItem = Readonly<Record<string, string | number>>;
+
 export interface CatalogPrice {
   readonly id: string;
   readonly priceListId: string;
@@ -260,7 +263,7 @@ export interface CatalogPrice {
   readonly amountMinor: bigint;
   readonly withdrawn: boolean;
   /** The article this price is for, when a plugin declares it. Such a price has no other use. */
-  readonly line: { readonly kind: string; readonly item: readonly (string | number)[] } | null;
+  readonly line: { readonly kind: string; readonly item: LineItem } | null;
 }
 
 export interface TaxRegimeRow {
@@ -345,7 +348,7 @@ export async function listPrices(
       amount_minor: string;
       withdrawn: boolean;
       line_kind: string | null;
-      line_item: (string | number)[] | null;
+      line_item: LineItem | null;
     }>(
       "select id, price_list_id, variant_id, amount_minor, withdrawn, line_kind, line_item from weft.catalog_prices()",
     );

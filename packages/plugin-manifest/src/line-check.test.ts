@@ -2,7 +2,7 @@
 import type { AnySchema } from "ajv";
 import Ajv2020 from "ajv/dist/2020";
 import { expect, it } from "vitest";
-import { checkManifestJson, summarize } from "./index.ts";
+import { checkManifestJson, lineText, summarize } from "./index.ts";
 import { MANIFEST_SCHEMA } from "./schema.ts";
 
 const validate = new Ajv2020({ allErrors: true, strict: true }).compile(
@@ -99,6 +99,14 @@ it("refuses rules that name something the card does not declare", () => {
   ];
   for (const [index, [path, change]] of cases.entries())
     expect(issue(change), `${index} ${path}`).toBe(path);
+});
+
+it("measures the text in the form in which it is saved", () => {
+  expect(lineText("  Shelf  {model} ")).toBe("Shelf  {model}");
+  const spaced = (text: string) => issue((r) => (r.text = both(text)));
+  expect(spaced(" Shelf {model} ")).toBe("accepted");
+  expect(spaced(" ")).not.toBe("accepted");
+  expect(spaced("Shelf\u2028")).not.toBe("accepted");
 });
 
 it("refuses free text, prices and a printed text that a quote line cannot hold", () => {

@@ -88,7 +88,7 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<QuoteLineAddInput> = {
   statements: {
     add_line: "select weft.quote_line_add($1, $2, $3, $4, $5, $6, $7, $8, $9) as previous",
     add_checked:
-      "select weft.quote_line_add_checked($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10) as previous",
+      "select weft.quote_line_add_checked($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9::jsonb, $10) as previous",
   },
   async run(data, call) {
     await requireSalesBarrier();

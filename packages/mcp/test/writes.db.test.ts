@@ -640,7 +640,7 @@ it("reads the catalogue and drafts without discounts under the connected person"
     await f.admin.query(undo);
   };
   await refusedLine(
-    "update weft.prices set line_kind='carpentry.shelf',line_item='[80]' where id=$1",
+    `update weft.prices set line_kind='carpentry.shelf',line_item='{"width":80}' where id=$1`,
     [priced.priceId],
     "update weft.prices set line_kind=null,line_item=null",
   );

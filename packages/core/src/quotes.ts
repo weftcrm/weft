@@ -55,6 +55,19 @@ export class QuoteIncompleteError extends Error {
 
 type LineLabel = { readonly it: string; readonly en: string };
 
+/** The price a person sees before a checked line is saved, with all that sets its total. */
+export interface SeenPrice {
+  readonly priceId: string;
+  readonly listId: string;
+  readonly amountMinor: bigint;
+  readonly currency: string;
+  readonly vatIncluded: boolean;
+  /** The rate of the chosen category in this quote. */
+  readonly rateBps: number;
+  /** The discount of the whole quote. */
+  readonly quoteDiscountBps: number;
+}
+
 /**
  * A line of a kind with declared rules was refused, or keeps its quote a draft.
  * The part and the field carry the names that the plugin declares.
@@ -65,6 +78,8 @@ export class QuoteLineRefusedError extends Error {
   readonly line: number | null;
   readonly part: LineLabel | null;
   readonly field: LineLabel | null;
+  /** price_changed only: every condition as it is now, to show and confirm again. */
+  readonly price: SeenPrice | null;
 
   constructor(detail: string) {
     super("the quote line was refused");
@@ -74,17 +89,21 @@ export class QuoteLineRefusedError extends Error {
     this.line = found.line ?? null;
     this.part = found.part ?? null;
     this.field = found.field ?? null;
+    this.price = found.price
+      ? { ...found.price, amountMinor: BigInt(found.price.amountMinor) }
+      : null;
   }
 }
 
 /** The refusal in a database error, or null when the error is another one. */
 export function lineRefusal(error: unknown): QuoteLineRefusedError | null {
-  return error instanceof Error &&
-    "code" in error &&
-    error.code === "P3941" &&
-    "detail" in error &&
-    typeof error.detail === "string"
-    ? new QuoteLineRefusedError(error.detail)
+  const cause = error instanceof ActionFailedError ? error.cause : error;
+  return cause instanceof Error &&
+    "code" in cause &&
+    cause.code === "P3941" &&
+    "detail" in cause &&
+    typeof cause.detail === "string"
+    ? new QuoteLineRefusedError(cause.detail)
     : null;
 }
 
@@ -359,8 +378,8 @@ export interface CheckedLineInput {
   readonly quantity: unknown;
   readonly category: unknown;
   readonly discountBps?: unknown;
-  /** The price the person saw. The server reads the price again and refuses another one. */
-  readonly seenMinor: unknown;
+  /** The price the person saw and confirmed. If anything in it is different now, Weft refuses. */
+  readonly seen: SeenPrice;
   /** The language of the saved text. */
   readonly language: "it" | "en";
 }
@@ -376,7 +395,7 @@ export async function addCheckedQuoteLine(
   const id = randomUUID();
   try {
     await requireSalesBarrier();
-    if (typeof line.seenMinor !== "bigint" || typeof line.data !== "object" || !line.data) {
+    if (typeof line.seen?.amountMinor !== "bigint" || typeof line.data !== "object" || !line.data) {
       throw new QuoteInputError("a line names its article and the price that was seen");
     }
     await performAction(pool, {
@@ -395,7 +414,9 @@ export async function addCheckedQuoteLine(
         discountBps: discountOf(line.discountBps),
         checked: {
           data: JSON.stringify(line.data),
-          seen: line.seenMinor.toString(),
+          seen: JSON.stringify(line.seen, (_, value) =>
+            typeof value === "bigint" ? value.toString() : value,
+          ),
           language: line.language,
         },
       },

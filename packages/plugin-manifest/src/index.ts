@@ -46,7 +46,14 @@ export {
   MAX_MANIFEST_DEPTH,
   parseBoundedJson,
 } from "./json.ts";
-export type { LineCheck, LineField, LineName, LineRow, LineWhen } from "./line-check.ts";
+export {
+  type LineCheck,
+  type LineField,
+  type LineName,
+  type LineRow,
+  type LineWhen,
+  lineText,
+} from "./line-check.ts";
 export type { McpCard } from "./mcp-schema.ts";
 export {
   CAPABILITIES,

@@ -579,6 +579,7 @@
   "quotes.notice.line_plugin_off": "Non è possibile controllare la riga {line}: il plugin che la gestisce è spento. Riattivalo o rimuovi la riga.",
   "quotes.notice.line_plugin_damaged": "Non è possibile controllare la riga {line}: il plugin che la gestisce è danneggiato. Chiedi al titolare di ripristinarlo, o rimuovi la riga.",
   "quotes.notice.line_plugin_changed": "Non è possibile controllare la riga {line}: il plugin installato non gestisce più questo tipo di riga. Rimuovi la riga.",
+  "quotes.notice.line_article": "Il plugin ha cambiato l’articolo della riga {line}. Rimuovi la riga e aggiungila di nuovo.",
   "quotes.notice.line_refused": "La combinazione della riga {line} non è consentita. Rimuovi la riga e scegline un’altra.",
   "quotes.readOnly": "Vendite è spento. I preventivi restano leggibili e non si possono modificare finché Vendite non torna attivo.",
   "quotes.column.number": "Numero",
