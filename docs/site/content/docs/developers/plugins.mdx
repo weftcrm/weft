@@ -404,7 +404,7 @@ The frame has no origin, no cookie, no storage and no device. It cannot make req
 
 Weft closes the screen and says why when:
 
-- the session, the role or the place no longer allows it, or the plugin is disabled, removed or updated. Weft checks at each call, every 30 seconds and when the person comes back to the tab. After a longer absence the screen stays covered until a check that began after the return says yes;
+- the session, the role or the place no longer allows it, or the plugin is disabled, removed or updated. Weft checks at each call, every 30 seconds and when the person comes back to the tab. After a return the screen stays covered, and no call leaves, until a check that began after the return says yes;
 - Weft could not confirm any of this for two minutes. During a shorter loss of connection the screen stays open;
 - the page does not answer for 10 seconds or loads a second document;
 - the page sends more than 60 messages in 10 seconds. Every message counts: each `weft.call`, `weft.propose` and `weft.close`, the first message when the screen opens, and the answer that `weft` gives by itself to Weft's check, once a second. Plan for about 45 of your own;

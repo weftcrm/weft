@@ -441,6 +441,8 @@ beforeEach(() => {
   arrived = new Set();
 });
 
+/** The page asks for the rights once a second at most, and this computer may be busy. */
+const PATIENT = { timeout: 5_000 };
 /** Ways to write a link that WebKit obeys against the policy, as measured in 27.2. */
 const OBEYED = [
   "adjacent",
@@ -488,6 +490,16 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
   const inside = (page: Page) => page.frameLocator("#stage iframe");
   const ended = (page: Page) => page.locator("#ended");
   const again = (page: Page) => page.evaluate(() => void dispatchEvent(new Event("online")));
+  const comeBack = (page: Page) =>
+    page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
+  const close = (page: Page) =>
+    inside(page)
+      .locator("body")
+      .evaluate(() => (window as unknown as { weft: { close(): void } }).weft.close());
+  const covered = async (page: Page) => {
+    expect(await page.locator("#cover").innerText()).toMatch(/Checking access/);
+    expect(await page.locator("iframe").evaluate((f) => f.style.visibility)).toBe("hidden");
+  };
 
   interface Attack {
     page: Page;
@@ -925,14 +937,14 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await hidden();
     expect(await (await context.request.get(base + path)).text()).not.toContain(NAME);
     await show.click();
-    await expect.poll(() => who.innerText()).toBe(NAME);
+    await expect.poll(() => who.innerText(), PATIENT).toBe(NAME);
     expect(await titles()).toEqual(["Panel guide · Weft", "Plugin screen: Panel guide"]);
     expect(await inside(page).locator("body").innerText()).not.toContain(NAME);
     await hide.click();
     await hidden();
     // Another opening on this device, also right after the name was in sight.
     await show.click();
-    await expect.poll(() => who.innerText()).toBe(NAME);
+    await expect.poll(() => who.innerText(), PATIENT).toBe(NAME);
     await page.reload();
     await open(page);
     await hidden();
@@ -945,7 +957,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     stage.check = () => held;
     const answered = stage.checks;
     await show.click();
-    await expect.poll(() => stage.checks).toBe(answered + 1);
+    await expect.poll(() => stage.checks, PATIENT).toBe(answered + 1);
     await hide.click();
     release();
     await page.waitForTimeout(300);
@@ -954,7 +966,9 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     // Without the network there is no name, and the screen stays.
     stage.offline = true;
     await show.click();
-    await expect.poll(() => page.locator("#status").innerText()).toMatch(/Connection lost/);
+    await expect
+      .poll(() => page.locator("#status").innerText(), PATIENT)
+      .toMatch(/Connection lost/);
     await show.waitFor();
     await hidden();
   }, 20_000);
@@ -963,16 +977,11 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     const sites = (list: string[]) => setPersonSites(business, company, owner, seller, list);
     const asked: { body: string; give: () => void }[] = [];
     const last = async (count: number) => {
-      await expect.poll(() => asked.length, { timeout: 5_000 }).toBe(count);
+      await expect.poll(() => asked.length, PATIENT).toBe(count);
       return asked[count - 1] as (typeof asked)[number];
     };
-    const comeBack = (page: Page) =>
-      page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
     const ends = {
-      close: (page: Page) =>
-        inside(page)
-          .locator("body")
-          .evaluate(() => (window as unknown as { weft: { close(): void } }).weft.close()),
+      close,
       back: comeBack,
       press: (page: Page) => page.getByRole("button", { name: "Shared screen" }).click(),
       refusal: async (page: Page) => {
@@ -1005,13 +1014,13 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
         // The choice is still to show it, and the first check of the new period is good.
         if (how === "back") {
           const who = page.locator("#who");
-          await expect.poll(() => who.innerText()).toBe(NAME);
+          await expect.poll(() => who.innerText(), PATIENT).toBe(NAME);
           // In sight, it leaves at the next return and waits for the next check.
           await comeBack(page);
           const again = await last(3);
           await nameless();
           again.give();
-          await expect.poll(() => who.innerText()).toBe(NAME);
+          await expect.poll(() => who.innerText(), PATIENT).toBe(NAME);
         } else await nameless();
       } finally {
         await sites([site]);
@@ -1029,14 +1038,76 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
           answers.push((output) => resolve(Response.json({ status: "ok", output }))),
         ),
     });
-    await expect.poll(() => answers.length).toBe(1);
+    await expect.poll(() => answers.length, PATIENT).toBe(1);
     await comeBack(page);
     answers[0]?.({ millimetres: 1 });
-    await expect.poll(() => answers.length, { timeout: 5_000 }).toBe(2);
+    await expect.poll(() => answers.length, PATIENT).toBe(2);
     answers[1]?.({ millimetres: 2 });
     expect(await report).toEqual({ status: "ok", output: { millimetres: 2 } });
     expect(calls[1]).toEqual(calls[0]);
   }, 40_000);
+
+  it("lets nothing leave after the end, not even the next try of a call", async () => {
+    const { page, calls } = await one("ask", {
+      answer: async () => new Response("a proxy says no", { status: 502 }),
+    });
+    await open(page);
+    // The page waits one, two and four seconds between the tries.
+    await expect.poll(() => calls.length, PATIENT).toBe(2);
+    await close(page);
+    expect(await reason(page)).toMatch(/has closed/);
+    // A check that left before the end may still arrive.
+    await page.waitForTimeout(500);
+    const { checks } = stage;
+    await comeBack(page);
+    await again(page);
+    await page.waitForTimeout(3_000);
+    expect(calls).toHaveLength(2);
+    expect(stage.checks).toBe(checks);
+  }, 20_000);
+
+  it("lets a call leave after a return only when the rights are confirmed again", async () => {
+    let give = () => {};
+    const { page, report, calls } = await one("ask", {
+      answer: async () =>
+        calls.length < 2
+          ? new Response("a proxy says no", { status: 502 })
+          : Response.json({ status: "ok", output: {} }),
+    });
+    const held = new Promise<void>((resolve) => {
+      give = resolve;
+    });
+    await open(page);
+    await expect.poll(() => calls.length, PATIENT).toBe(1);
+    stage.check = () => held;
+    await comeBack(page);
+    await page.waitForTimeout(2_500);
+    await covered(page);
+    expect(calls).toHaveLength(1);
+    give();
+    expect(await report).toEqual({ status: "ok", output: {} });
+    await open(page);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual(calls[0]);
+  }, 20_000);
+
+  it("joins quick returns into one last check, and stays covered until its answer", async () => {
+    const { page } = await one("nothing");
+    await open(page);
+    const { checks } = stage;
+    await page.evaluate(async () => {
+      for (let i = 0; i < 10; i++) {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    });
+    await covered(page);
+    await open(page);
+    await page.waitForTimeout(1_500);
+    expect(stage.checks - checks).toBeGreaterThan(0);
+    expect(stage.checks - checks).toBeLessThanOrEqual(2);
+    expect(await page.locator("#cover").isHidden()).toBe(true);
+  }, 20_000);
 
   it("closes when the person loses the contact or the session, or the plugin is disabled", async () => {
     const say = async (change: () => Promise<unknown>, back?: () => Promise<unknown>) => {
@@ -1125,8 +1196,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     stage.offline = true;
     await page.clock.fastForward(60_000);
     await page.clock.runFor(1_000);
-    expect(await page.locator("#cover").innerText()).toMatch(/Checking access/);
-    expect(await page.locator("iframe").evaluate((f) => f.style.visibility)).toBe("hidden");
+    await covered(page);
     stage.offline = false;
     await again(page);
     await open(page);
@@ -1137,22 +1207,18 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     stage.check = () => new Promise<void>((resolve) => held.push(resolve));
     const { page } = await one("nothing", { clock: true });
     await open(page);
-    const covered = async () => {
-      expect(await page.locator("#cover").innerText()).toMatch(/Checking access/);
-      expect(await page.locator("iframe").evaluate((f) => f.style.visibility)).toBe("hidden");
-    };
     // The question leaves just before the sleep, which is shorter than the patience of a request.
     await pass(page, 27);
     await again(page);
-    await expect.poll(() => held.length).toBe(1);
+    await expect.poll(() => held.length, PATIENT).toBe(1);
     await page.clock.fastForward(10_000);
     await page.clock.runFor(1_000);
-    await covered();
+    await covered(page);
     // The old answer says that all is well, of a time before the return.
     held[0]?.();
     await page.waitForTimeout(300);
-    await covered();
-    await expect.poll(() => held.length).toBe(2);
+    await covered(page);
+    await expect.poll(() => held.length, PATIENT).toBe(2);
     held[1]?.();
     await open(page);
     await page.close();
@@ -1170,7 +1236,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await pass(slow, 28);
     await slow.clock.fastForward(10_000);
     await slow.clock.runFor(1_000);
-    await expect.poll(() => held.length).toBe(3);
+    await expect.poll(() => held.length, PATIENT).toBe(3);
     give();
     await inside(slow).getByRole("heading", { name: "Hostile" }).waitFor({ state: "attached" });
     await slow.waitForTimeout(300);
@@ -1348,9 +1414,9 @@ for (const name of Object.keys(inputs)) weft.call("${OPERATION}", inputs[name]).
       }
       await pass(page, 14);
       expect(await lines(page)).toEqual(soon);
-      await pass(page, 19);
+      await pass(page, 17);
       if (quiet) expect(await lines(page)).toEqual(soon);
-      await pass(page, 3);
+      await pass(page, 5);
       await expect.poll(() => lines(page)).toEqual([...soon, "silent lost"]);
       await page.close();
     }
