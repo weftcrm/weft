@@ -52,6 +52,7 @@ import {
   POST as authPost,
   PUT as authPut,
 } from "../../app/api/auth/[...all]/route";
+import { POST as secondContact } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/second/route";
 import { POST as uploadWhatsApp } from "../../app/plugins/conversations/[thread]/files/route";
 import { GET as exportWhatsApp } from "../../app/plugins/conversations/unprocessed/route";
 import AcceptancePage, { generateMetadata } from "../../app/settings/acceptance/page";
@@ -561,6 +562,7 @@ describe("auth acceptance gate on the web", () => {
       "/contacts/[id]/plugin-tabs",
       "/contacts/[id]/screens/[pluginId]/[screen]",
       "/contacts/[id]/screens/[pluginId]/[screen]/check",
+      "/contacts/[id]/screens/[pluginId]/[screen]/second",
       "/files/c/download",
       "/files/model",
       "/files/s/download",
@@ -619,6 +621,16 @@ describe("auth acceptance gate on the web", () => {
       ).toBe(403);
       const response = await acceptQuote(request, { params: Promise.resolve({ id: company }) });
       expect(response.status).toBe(403);
+      // The list of contacts for the second place of a plugin screen checks the session itself too.
+      const second = await secondContact(
+        new NextRequest(`${BASE}/contacts/${company}/screens/com.example.a/guide/second`, {
+          method: "POST",
+          headers: { ...visitor, origin: BASE, "content-type": "application/json" },
+          body: JSON.stringify({ package: "0".repeat(64), search: "" }),
+        }),
+        { params: Promise.resolve({ id: company, pluginId: "com.example.a", screen: "guide" }) },
+      );
+      expect([second.status, await second.json()]).toEqual([403, { status: "session" }]);
     }
     for (const path of [...pages, ...handlers.filter((each) => !each.startsWith("/api/"))]) {
       const open = PUBLIC_PATHS.includes(path);

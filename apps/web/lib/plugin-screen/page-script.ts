@@ -6,7 +6,10 @@
  *
  * Nothing from the frame is trusted. It can only send short JSON text through the port this
  * page gave it, name one of its own operations, propose lines for a quote in the closed fields
- * of its signed card, and ask to close.
+ * of its signed card, ask for the second contact, and ask to close.
+ *
+ * The contacts of a screen for two sit in places called first and second. Their ids and names stay
+ * here. A person chooses the second one in this page's own window, once for each opening.
  */
 export const PAGE_SCRIPT = `
 "use strict";
@@ -30,6 +33,8 @@ function next() {
   stop.abort();
   if (!over) stop = new AbortController();
   who();
+  other();
+  hideList();
 }
 // The person is back: nothing is in sight and nothing leaves until a good check.
 function back() {
@@ -43,20 +48,41 @@ function back() {
 function who(text = config.text.contact) {
   if (el("who") && el("who").textContent !== text) el("who").textContent = text;
 }
+// The words about the second place. The name is there only as long as the first one is.
+function other(name) {
+  if (!taken || !el("other")) return;
+  const { open, lost, named } = config.text.second;
+  const text = !second ? lost : name ? named.replace("{name}", () => name) : open;
+  if (el("other").textContent !== text) el("other").textContent = text;
+}
 const mark = (value) => {
   try { value ? sessionStorage.setItem(MOUNTED, value) : sessionStorage.removeItem(MOUNTED); } catch {}
 };
 const marked = () => {
   try { return sessionStorage.getItem(MOUNTED) === location.pathname; } catch { return false; }
 };
+// The second contact: its id while it has its place, and whether the place was ever taken.
+let second, taken = false, choosing = false, asked, declined = 0, search = 0;
 const post = (message) => port && port.postMessage(JSON.stringify(message));
 const say = (text) => { if (el("status").textContent !== text) el("status").textContent = text; };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// The frame is out of sight under the words of the cover and under the window.
+let covered = el("cover").textContent;
+function paint() {
+  el("cover").textContent = covered;
+  el("cover").hidden = !covered;
+  if (frame) {
+    frame.style.visibility = covered || choosing ? "hidden" : "visible";
+  }
+  if (el("choose")) {
+    el("choose").hidden = !choosing;
+    el("choose").inert = !!covered;
+  }
+}
 function cover(text) {
-  el("cover").textContent = text;
-  el("cover").hidden = !text;
-  if (frame) frame.style.visibility = text ? "hidden" : "visible";
+  covered = text;
+  paint();
 }
 
 function end(reason) {
@@ -68,8 +94,7 @@ function end(reason) {
   port = frame = undefined;
   mark("");
   say("");
-  el("who").remove();
-  el("name").remove();
+  for (const id of ["who", "name", "other", "add", "choose"]) if (el(id)) el(id).remove();
   el("stage").hidden = true;
   el("reason").textContent = config.text.ended[reason];
   el("ended").hidden = false;
@@ -97,11 +122,12 @@ async function ask(url, body, patience) {
   return { mine, reply, code };
 }
 // The one gate. Every request but the check waits here for a good period, as long as its own time
-// lasts. Nothing comes between the last look and the request.
+// lasts. Nothing comes between the last look and the request. The body is made there too: the second
+// place can become empty meanwhile, and a question about nobody does not leave.
 async function leave(url, body, until) {
   while (!over && !good && Date.now() < until) await wait(SECOND / 10);
-  const left = until - Date.now();
-  return over || left <= 0 ? { mine: period } : ask(url, body, Math.min(60 * SECOND, left));
+  const left = until - Date.now(), text = body();
+  return over || left <= 0 || !text ? { mine: period } : ask(url, text, Math.min(60 * SECOND, left));
 }
 
 // A television can show this bar too. The name is not in this page until a person asks for it, and
@@ -118,36 +144,151 @@ el("name").onclick = () => {
   check();
 };
 
+// The window for the second contact. It names nobody before a person asks for the names, like the
+// bar, and it forgets them when it closes. The frame hears only that a contact was chosen or not.
+// A question of the window ends with its period, and also with the next search or press.
+const found = (text) => { el("found").textContent = text; };
+const show = (names) => { el("veil").hidden = names; el("find").hidden = !names; };
+function hideList() {
+  search++;
+  if (!el("choose")) return;
+  el("search").value = "";
+  el("people").replaceChildren();
+  found("");
+  show(false);
+}
+function showList() {
+  show(true);
+  el("search").focus();
+  list("");
+}
+// The questions of the window pass the gate like the calls.
+async function seek(url, more, use) {
+  const mine = ++search, body = JSON.stringify({ package: config.screen.packageDigest, ...more });
+  const { reply } = await leave(url, () => body, Date.now() + 20 * SECOND);
+  if (over || search !== mine) return;
+  if (reply && reply.status === "ok") return use(reply);
+  found(config.text.second.failed);
+  check();
+}
+function list(text) {
+  el("people").replaceChildren();
+  found(config.text.second.searching);
+  seek(config.contacts, { search: text }, (reply) => {
+    // None of them is marked, also when there is only one.
+    el("people").append(...reply.people.map(({ id, name, site, linked }) => {
+      const row = document.createElement("label"), input = document.createElement("input"), more = document.createElement("small");
+      Object.assign(input, { type: "radio", name: "person", value: id });
+      more.textContent = [site, linked && config.text.second.linked].filter(Boolean).join(" · ");
+      row.append(input, " " + name + " ", more);
+      return row;
+    }));
+    found(reply.more ? config.text.second.more : text && !reply.people.length ? config.text.second.nobody : "");
+  });
+}
+function take() {
+  const chosen = el("people").querySelector(":checked");
+  if (!chosen) return found(config.text.second.none);
+  const { value } = chosen;
+  found(config.text.checking);
+  seek(config.check, { second: value }, (reply) => {
+    if (reply.second !== "ok") return found(config.text.second.refused);
+    second = value;
+    taken = true;
+    el("add").hidden = true;
+    el("other").hidden = false;
+    other();
+    closeWindow("chosen");
+    post({ type: "second", status: "chosen" });
+    check();
+  });
+}
+function openWindow() {
+  if (choosing) return;
+  choosing = true;
+  hideList();
+  paint();
+  if (named) showList();
+  else el("choose-title").focus();
+}
+function closeWindow(status) {
+  choosing = false;
+  hideList();
+  paint();
+  if (asked !== undefined) post({ type: "answer", id: asked, answer: { status } });
+  asked = undefined;
+  el("title").focus();
+}
+// The place stays empty until the next opening, so a late answer never meets another person.
+function loseSecond() {
+  second = undefined;
+  next();
+  post({ type: "second", status: "second_lost" });
+  check();
+}
+function askSecond(id) {
+  const answer = (status) => post({ type: "answer", id, answer: { status } });
+  if (!el("choose")) return answer("invalid");
+  if (second) return answer("chosen");
+  // A script that insists does not keep the window in front of the person.
+  if (taken || asked !== undefined || declined > 2) return answer("cancelled");
+  asked = id;
+  openWindow();
+}
+// A person writes a name in the window. In Chromium and WebKit a script can take the keyboard back
+// from there, also in a frame that is inert or not drawn, and would read the next letters. Nothing
+// prevents it, so the first try ends the screen.
+function guardKeys() {
+  if (choosing && frame && document.activeElement === frame) end("failed");
+}
+if (el("choose")) {
+  addEventListener("blur", () => { guardKeys(); setTimeout(guardKeys); });
+  el("add").onclick = openWindow;
+  el("show").onclick = showList;
+  el("take").onclick = take;
+  el("cancel").onclick = () => {
+    if (asked !== undefined) declined++;
+    closeWindow("cancelled");
+  };
+  el("find").onsubmit = (event) => {
+    event.preventDefault();
+    list(el("search").value);
+  };
+}
+
 // Whether this person may still have this screen open. A refusal closes it at once. Without an
 // answer it stays, and the question is asked again until two minutes have passed. One question at a
 // time and one each second: a period that begins meanwhile waits for the last one.
 async function check() {
   if (asking || over) return;
   asking = true;
-  let withName, answer;
+  let withName, sent, answer;
   do {
     await wait(askedAt + SECOND - performance.now());
     if (over) return;
     askedAt = performance.now();
     withName = wanted;
-    // With the rights, the name when a person wants it.
-    answer = await ask(config.check, JSON.stringify({ package: config.screen.packageDigest, ...(withName && { name: true }) }), 20 * SECOND);
+    sent = second;
+    // The rights on each contact, and with them the names when a person wants them.
+    answer = await ask(config.check, JSON.stringify({ package: config.screen.packageDigest, ...(sent && { second: sent }), ...(withName && { name: true }) }), 20 * SECOND);
     if (over) return;
   } while (answer.mine !== period);
   asking = false;
   // Weft itself answers without JSON when the session has ended.
-  const { status, name } = answer.reply || { status: answer.code === 403 ? "session" : undefined };
+  const { status, name, second: right, secondName } = answer.reply || { status: answer.code === 403 ? "session" : undefined };
   if (status === "ok") {
     good = true;
     named = !!name;
     who(name || undefined);
+    other(secondName);
     confirmedAt = Date.now();
     nextCheck = confirmedAt + CHECK_EVERY;
     grace = 0;
     say("");
     if (ready) cover("");
-    // The person asked for the name while this question was on its way.
-    if (wanted && !withName) check();
+    if (sent && right !== "ok") return loseSecond();
+    // The person asked for the name, or chose the second contact, while this question was on its way.
+    if ((wanted && !withName) || second !== sent) check();
   } else if (typeof status === "string" && status !== "busy" && status !== "unavailable") {
     end(Object.hasOwn(config.text.ended, status) ? status : "failed");
   } else {
@@ -159,6 +300,7 @@ async function check() {
 }
 
 function tick() {
+  guardKeys();
   if (over) return;
   const now = Date.now(), gap = now - lastTick;
   lastTick = now;
@@ -186,7 +328,8 @@ const MESSAGES = {
   pong: {},
   ready: {},
   close: {},
-  call: { id: Number.isSafeInteger, operation: (value) => typeof value === "string", input: plain },
+  call: { id: Number.isSafeInteger, operation: (value) => typeof value === "string", input: plain, person: (value) => value === "first" || value === "second" },
+  askSecond: { id: Number.isSafeInteger },
   propose: { id: Number.isSafeInteger, lines: Array.isArray },
 };
 function read(data) {
@@ -213,10 +356,12 @@ function receive({ data }) {
     silent = 0;
     post({ type: "open", view: "full", locale: config.locale, colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" });
     if (good) cover("");
+    if (el("add")) el("add").hidden = false;
   }
   if (type === "close") return end("closed");
   if (!ready) return;
   if (type === "call") call(message);
+  if (type === "askSecond") askSecond(message.id);
   // No page of Weft takes the lines yet. The one that will must check them again on the server.
   if (type === "propose") post({ type: "answer", id: message.id, answer: { status: proposed(message.lines) ? "unavailable" : "invalid" } });
 }
@@ -242,22 +387,28 @@ const proposed = (lines) =>
     return closed(data, fields) && Array.isArray(given) && given.length > 0 && given.length <= 8 && given.every((part) => closed(part, parts));
   });
 
-// Weft adds the contact and, for a call that may write, the key. The screen cannot choose them.
-async function call({ id, operation, input }) {
+// Weft adds the contact and, for a call that may write, the key. The screen cannot choose them: it
+// names a place. A call is about one contact, and names the other one only so that Weft asks for
+// the right on both.
+async function call({ id, operation, input, person }) {
   const answer = (value) => post({ type: "answer", id, answer: value });
   if (!Object.hasOwn(config.operations, operation)) return answer({ status: "invalid" });
+  if (person === "second" && !second) return answer({ status: "no_second" });
   const started = Date.now();
   calls = calls.filter((at) => started - at < 60 * SECOND);
   if (calls.length >= 30) return answer({ status: "limited" });
   if (calling) return answer({ status: "busy" });
   calls.push(started);
   calling = true;
-  const body = JSON.stringify({
-    contactId: config.contactId,
+  const key = config.operations[operation].writes ? { key: crypto.randomUUID() } : {};
+  const gone = () => person === "second" && !second;
+  // Made for each try, because the second place can become empty in between.
+  const body = () => gone() ? undefined : JSON.stringify({
+    contactId: person === "second" ? second : config.contactId,
     operation,
     input,
-    ...(config.operations[operation].writes ? { key: crypto.randomUUID() } : {}),
-    screen: config.screen,
+    ...key,
+    screen: { ...config.screen, ...(second && { otherId: person === "second" ? config.contactId : second }) },
   });
   // All the turns together end before the frame stops waiting.
   const until = started + CONFIRM_WITHIN;
@@ -266,6 +417,11 @@ async function call({ id, operation, input }) {
     if (turn) await wait(Math.min(8, 2 ** (turn - 1)) * SECOND);
     const { mine, reply, code } = await leave(config.call, body, until);
     if (over) return;
+    // Its contact has left the place: the script gets nothing more about that person.
+    if (gone()) {
+      value = { status: "permission_lost" };
+      break;
+    }
     // Ask again in this period, with the same key.
     if (mine !== period) continue;
     if (reply && reply.status === "busy" && ++busy < 5) continue;
