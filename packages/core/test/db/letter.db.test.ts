@@ -3670,10 +3670,15 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
       supplier: "Joinery",
     });
     await docs.confirmPluginDocument(seller, quote, sold.id, true);
-    expect((await docs.documentList(client, quote)).links).toEqual([
+    const seen = async (who: typeof client) => (await docs.documentList(who, quote)).links;
+    expect(await seen(seller)).toEqual([
       { line: lineId, recipient: "Joinery", reference: sold.reference },
     ]);
+    // The people of the sheet are assigned to the seller now: the owner sees no link of
+    // them, as for the original, and can still close them all.
+    expect(await seen(client)).toEqual([]);
     await revokeQuoteShare(business, first.id, first.owner, quote);
+    expect(await seen(seller)).toEqual([]);
     await assign(first.owner.id);
     run.mockResolvedValueOnce("wall_timeout");
     await expect(supplierPreview()).rejects.toThrow("unavailable");

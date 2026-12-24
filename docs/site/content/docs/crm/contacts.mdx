@@ -230,7 +230,7 @@ On the contact, open **Manage task** to mark it complete, change its title or du
 
 ## Record history and undo
 
-Open the **History** tab on a contact to see its recorded changes. An entry shows the action, its outcome, the actor's visible name and the time in the company time zone. **Older entries** opens the next page. In Settings, each status has its own **Record history** link.
+Open the **History** tab on a contact to see its recorded changes. Entries about a confirmed sheet, its number, its file or its production link are shown only to people who may open that sheet, with all its people. The owner passes the same check. Entries written before `0134_sheet_access` do not say which file they are about, so only the owner sees them. The same happens to entries about files when their details expire after 365 days. An entry shows the action, its outcome, the actor's visible name and the time in the company time zone. **Older entries** opens the next page. In Settings, each status has its own **Record history** link.
 
 A contact brought in by a [controlled historical import](/docs/self-hosting/historical-import) shows **Contact imported** with an **Imported** badge. When a changed record is imported again for a contact edited after an earlier import, the entry reads **Import conflict (reconciliation required)** with a **Conflict** badge, and nothing is overwritten. The actor reads **Historical import**, followed by the import source in brackets when one is recorded. When the source provided them, the entry also shows the original author and the original date. Imported entries offer no **Undo**.
 
@@ -331,7 +331,7 @@ To reprint, select the frozen sheet in the contact archive. You need the contact
 
 On a person's contact page, open **Personal data**. The assigned owner must have a verified web session and belong to the site. Assistants cannot perform either operation.
 
-**Export personal data** downloads JSON in one click. It includes readable contact details, notes, activities and task history, records, conversations and sequence enrollments, deals, quotes, order documents, after-sales history, payment amounts and originals and attachments (base64), including historical originals that the contact page hides after a refusal. Keep the download private. Check the `review` flag before responding to the person. The file omits shared content, third-party details and records requiring a separate plugin handler. Under `recordSeries` it counts the numbers that Weft still keeps from lost plugin records of this person.
+**Export personal data** downloads JSON in one click. It includes readable contact details, notes, activities and task history, records, conversations and sequence enrollments, deals, quotes, order documents, after-sales history, payment amounts and originals and attachments (base64), including historical originals that the contact page hides after a refusal. Links of sales documents that you may not open are left out. The file then has a `notice` that says that some documents are not included, without a number or a name. [Complete the export](#complete-an-export-with-missing-documents) before you answer. Keep the download private. Check the `review` flag before responding to the person. The file omits shared content, third-party details and records requiring a separate plugin handler. Under `recordSeries` it counts the numbers that Weft still keeps from lost plugin records of this person.
 
 The export includes personal consent receipts as base64-encoded JSON bytes with SHA-256 checksums. It excludes bearer secrets. Shared evidence, such as a receipt involving a parent and child, requires review before disclosure or erasure. A privacy hold invalidates pending consent requests. Erasure removes personal receipts and their proof and state records. It redacts the historical declaration reason and retains closed declaration history and the minimal refusal data needed to suppress further prompts.
 
@@ -344,3 +344,15 @@ Private files received through connectors follow the same subject and consent ch
 The `metaRequests` section includes linked Meta Lead Ads requests allowed by your site, assignment and field permissions. Each entry contains `lead`, `page`, `form` and `request`. It excludes health flags, review lists and duplicate links. Erasure clears the request details and identifiers, removes request and review alerts and clears duplicate links. A company-specific digest prevents the same lead ID from creating another request.
 
 Calendar exports include visible appointments, cancellation status, linked times and change history. Staff credentials, provider IDs and unrelated private events stay private. Erasure removes local links and appointment history even on disconnected accounts. A per-account digest prevents the next sync from importing the same event again. If any Google Calendar copies remained at the last sync, the erasure confirmation, result and **Open privacy reviews** show the count. It excludes linked private events and known deletions. Remove the copies manually from staff calendars.
+
+### Complete an export with missing documents
+
+A supplier document can be about several people. An owner exports its link only when they may open all of them. The person who asks may have a right to know who received their data, so do not send an answer while the file has the `notice`.
+
+1. Choose the owner to whom the contacts of all the people of the documents are assigned. The people are those chosen in the sheets of the quote.
+2. If that owner does not work in the site of one of them, open **Settings**, then **Team**, select the site under the owner's name and choose **Save the sites**. An owner can do this for themselves.
+3. If a relation between those people was removed, open the contact page, find **Relations** and choose **Add relation**.
+4. That owner opens the contact of the person who asked and chooses **Export personal data** again. The file is complete when the `notice` is gone. Links that were closed in the meantime are in the file too.
+5. Take away the site again if the owner needed it only for this.
+
+Weft has no page that assigns an existing contact to another person. If one of those contacts is assigned to a colleague, these steps do not remove the `notice`. Read the recipients in the orders sent to your suppliers and add them to the answer by hand.
