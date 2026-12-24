@@ -168,6 +168,7 @@ export async function readPluginScreen(
   if (!isPluginId(pluginId) || !id) return { status: "missing" };
   const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, { ...options, screen: id });
   if (!pkg) return { status: "plugin_disabled" };
+  if (pkg.answer === "restore_review") return { status: "permission_lost" };
   if (pkg.answer !== "verified")
     return { status: pkg.answer === INTEGRITY_UNAVAILABLE ? "unavailable" : "plugin_invalid" };
   if (packageDigest !== undefined && packageDigest !== pkg.packageDigest)

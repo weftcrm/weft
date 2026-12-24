@@ -367,7 +367,8 @@ async function survey(contact: string, viewer: WebActor) {
   const raw = JSON.stringify(
     createPrivatePluginPackage({
       companyId: company,
-      files: { "manifest.json": JSON.stringify({ ...manifest, id: SHEETS }) },
+      // The files of its screens are not here, and a flow needs none.
+      files: { "manifest.json": JSON.stringify({ ...manifest, id: SHEETS, screens: undefined }) },
       publisherPrivateKey: publisher.privateKey,
       reviewerPrivateKey: reviewer.privateKey,
     }),
