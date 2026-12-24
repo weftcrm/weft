@@ -129,10 +129,11 @@ export async function interactiveCanary(
     );
     return { answer, ms: performance.now() - started };
   }
-  const rows = async (contact: string) =>
+  // The operation updates one record, so its versions count the writes.
+  const writes = async (contact: string) =>
     (
       await f.admin.query<{ n: number }>(
-        "select count(*)::int as n from weft.plugin_data where contact_id=$1",
+        "select coalesce(sum(version),0)::int as n from weft.plugin_data where contact_id=$1",
         [contact],
       )
     ).rows[0]?.n;
@@ -144,11 +145,10 @@ export async function interactiveCanary(
     status: "ok",
     output: { millimetres: 1200 },
   });
-  const saved = await rows(callers[0]?.contact ?? "");
-  assert.equal(saved, 2);
+  assert.equal(await writes(callers[0]?.contact ?? ""), 1);
   const again = await call(0, undefined, key);
   assert.deepEqual(again.answer, { status: "already_saved" });
-  assert.equal(await rows(callers[0]?.contact ?? ""), saved);
+  assert.equal(await writes(callers[0]?.contact ?? ""), 1);
 
   for (const [together, rounds] of [
     [1, 20],
@@ -169,7 +169,7 @@ export async function interactiveCanary(
 
   // A person who leaves while the call waits: nothing runs or is saved, and the next one goes on.
   const contact = callers[1]?.contact ?? "";
-  const before = await rows(contact);
+  const before = await writes(contact);
   const page = new AbortController();
   const holder = call(0);
   const left = call(1, page.signal);
@@ -179,7 +179,7 @@ export async function interactiveCanary(
   assert.deepEqual((await left).answer, { status: "cancelled" });
   assert.equal((await holder).answer.status, "ok");
   assert.equal((await stays).answer.status, "ok");
-  assert.equal(await rows(contact), before);
+  assert.equal(await writes(contact), before);
 
   // Neither kind starves the other on the real launcher.
   const digest = createHash("sha256")
