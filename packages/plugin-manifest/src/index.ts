@@ -81,6 +81,7 @@ export {
 } from "./names.ts";
 export { readInteractiveValue, readMcpValue } from "./plain.ts";
 export { MANIFEST_FORMAT_VERSION, MANIFEST_SCHEMA } from "./schema.ts";
+export { MAX_SCREENS, type ManifestScreen, screenFile, screenFileProblem } from "./screens.ts";
 export {
   isSequenceTriggerFilter,
   type SequenceTriggerFilter,

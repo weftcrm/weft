@@ -8,6 +8,8 @@ import {
   MAX_MANIFEST_BYTES,
   type PluginManifest,
   type SummaryLang,
+  screenFile,
+  screenFileProblem,
   summarize,
 } from "@weft/plugin-manifest";
 import { ARTEFACT_DIGEST, MAX_FILE_BYTES, sha256 } from "../plugin-runner/artefact-store.ts";
@@ -86,6 +88,8 @@ export interface VerifiedPrivatePackage {
   readonly packageDigest: string;
   readonly codeDigest: string | null;
   readonly codeBytes: Buffer | undefined;
+  /** The scripts and styles of the declared screens, by digest. */
+  readonly screenBytes: ReadonlyMap<string, Buffer>;
   readonly approval: SignedPrivateApproval;
   readonly consentDigest: string;
 }
@@ -379,6 +383,22 @@ function validatePaths(paths: readonly string[]): boolean {
 }
 
 /**
+ * The text of a screen file as an HTML parser reads it, or undefined when it cannot be put
+ * inside one document unchanged. Checked at installation and again each time it is served.
+ */
+export function screenText(kind: "script" | "style", bytes: Buffer): string | undefined {
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  } catch {
+    return undefined;
+  }
+  if (text.trim() === "" || text.includes("\0") || screenFileProblem(kind, text)) return undefined;
+  // A parser turns every line break into one line feed before it hashes a script.
+  return text.replace(/\r\n?/g, "\n");
+}
+
+/**
  * Verify a signed private plugin package: structure, manifest v2, file digests,
  * registered publisher Ed25519 signature, and company-scoped private approval.
  */
@@ -510,6 +530,18 @@ export function verifyPrivatePluginPackage(
       : undefined;
   if (!validSteps(manifest, steps)) return { ok: false, answer: "migration_invalid" };
 
+  const screenBytes = new Map<string, Buffer>();
+  for (const screen of manifest.screens ?? []) {
+    for (const kind of ["script", "style"] as const) {
+      const file = screenFile(screen[kind]);
+      if (!Object.hasOwn(computedDigests, file))
+        return { ok: false, answer: "private_package_invalid" };
+      const bytes = Buffer.from(parsed.files[file] as string, "base64");
+      if (!screenText(kind, bytes)) return { ok: false, answer: "private_package_invalid" };
+      screenBytes.set(computedDigests[file] as string, bytes);
+    }
+  }
+
   // Private packages cannot impersonate compiled official plugins or ship tax-pack code.
   if (officialPlugin(manifest.id) !== undefined) {
     return { ok: false, answer: "private_identity_mismatch" };
@@ -574,6 +606,7 @@ export function verifyPrivatePluginPackage(
     packageDigest: parsed.packageDigest,
     codeDigest,
     codeBytes,
+    screenBytes,
     approval: approvalCheck.approval,
     consentDigest,
   };
