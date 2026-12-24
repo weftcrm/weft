@@ -174,6 +174,7 @@ interface Job {
   permissions?: unknown;
   container?: unknown;
   env?: Record<string, unknown>;
+  outputs?: Record<string, unknown>;
   strategy?: { matrix?: unknown };
   services?: Record<string, { image?: string }>;
   steps?: Step[];
@@ -1751,6 +1752,220 @@ describe("browser report upload", () => {
     expect(status("passed")).toBe(0);
     for (const verdict of ["failed", "", "PASSED", "passed ", "passed\n"]) {
       expect(status(verdict), JSON.stringify(verdict)).not.toBe(0);
+    }
+  });
+});
+
+/** What would let the required database checks pass without the whole suite. */
+function databaseCiProblems({ workflow, packages }: Repository): string[] {
+  const problems: string[] = [];
+  const expected = (what: string, found: unknown, wanted: unknown) => {
+    if (!isDeepStrictEqual(found, wanted)) problems.push(what);
+  };
+  const running = Object.entries(workflow.jobs).filter(([, job]) =>
+    (job.steps ?? []).some((step) => step.run?.includes("test:db")),
+  );
+  expected(
+    "one job runs the suite",
+    running.map(([id]) => id),
+    ["postgres-half"],
+  );
+  const half: Job = workflow.jobs["postgres-half"] ?? {};
+  expected("halves: matrix", half.strategy?.matrix, { postgres: ["19", "18"], half: ["1", "2"] });
+  expected("halves: env", half.env?.WEFT_TEST_HALF, expression("matrix.half"));
+  expected(
+    "halves: image",
+    half.services?.postgres?.image,
+    `postgres:${expression("matrix.postgres")}`,
+  );
+  // The last step says that the half passed, and the suite is the step before it.
+  expected("halves: last steps", half.steps?.slice(-2), [
+    { name: "Database tests", run: "pnpm test:db" },
+    {
+      name: "Say that this half passed",
+      id: "passed",
+      run: 'echo "half_${PG_MAJOR}_${WEFT_TEST_HALF}=PostgreSQL $PG_MAJOR, half $WEFT_TEST_HALF" >> "$GITHUB_OUTPUT"',
+    },
+  ]);
+  expected("halves: major", half.env?.PG_MAJOR, expression("matrix.postgres"));
+  expected(
+    "halves: outputs",
+    half.outputs,
+    Object.fromEntries(
+      ["half_19_1", "half_19_2", "half_18_1", "half_18_2"].map((name) => [
+        name,
+        expression(`steps.passed.outputs.${name}`),
+      ]),
+    ),
+  );
+  for (const key of ["if", "continue-on-error", "needs", "defaults"] as const) {
+    expected(`halves: ${key}`, half[key], undefined);
+  }
+  // The required checks, whole: they run whatever the halves did.
+  expected("checks", workflow.jobs.postgres, {
+    name: `PostgreSQL ${expression("matrix.postgres")}`,
+    needs: "postgres-half",
+    if: expression("always()"),
+    "runs-on": "ubuntu-latest",
+    "timeout-minutes": 5,
+    strategy: { "fail-fast": false, matrix: { postgres: ["19", "18"] } },
+    steps: [
+      {
+        name: "Require both halves of the database tests",
+        env: {
+          PG_MAJOR: expression("matrix.postgres"),
+          HALF_1: expression("needs.postgres-half.outputs[format('half_{0}_1', matrix.postgres)]"),
+          HALF_2: expression("needs.postgres-half.outputs[format('half_{0}_2', matrix.postgres)]"),
+        },
+        run: 'test "$HALF_1" = "PostgreSQL $PG_MAJOR, half 1"\ntest "$HALF_2" = "PostgreSQL $PG_MAJOR, half 2"\n',
+      },
+    ],
+  });
+  expected(
+    "root script",
+    packages["."]?.scripts?.["test:db"],
+    "pnpm -r --no-bail --no-sort --workspace-concurrency=1 --fail-if-no-match test:db",
+  );
+  return problems;
+}
+
+describe("the database tests in CI", () => {
+  const job = (r: Repository, id: string): Job => {
+    const found = r.workflow.jobs[id];
+    if (found === undefined) throw new Error(`the workflow has no ${id} job`);
+    return found;
+  };
+
+  it("run whole, in two halves for each major, behind the two required checks", () => {
+    expect(databaseCiProblems(REPOSITORY)).toEqual([]);
+  });
+
+  it("guard fails when a half is dropped, excused or no longer needed", () => {
+    const changes: Record<string, [string, (r: Repository) => void]> = {
+      "one half only": [
+        "halves: matrix",
+        (r) => {
+          job(r, "postgres-half").strategy = { matrix: { postgres: ["19", "18"], half: ["1"] } };
+        },
+      ],
+      "the same half twice": [
+        "halves: env",
+        (r) => {
+          job(r, "postgres-half").env = {
+            ...job(r, "postgres-half").env,
+            WEFT_TEST_HALF: "1",
+          };
+        },
+      ],
+      "an excused half": [
+        "halves: continue-on-error",
+        (r) => {
+          job(r, "postgres-half")["continue-on-error"] = true;
+        },
+      ],
+      "an excused suite": [
+        "halves: last steps",
+        (r) => {
+          const step = stepOf(
+            job(r, "postgres-half"),
+            (s) => s.run === "pnpm test:db",
+            "database tests",
+          );
+          step["continue-on-error"] = true;
+        },
+      ],
+      "a half that says it passed whatever happened": [
+        "halves: last steps",
+        (r) => {
+          const step = stepOf(job(r, "postgres-half"), (s) => s.id === "passed", "passed");
+          step.if = expression("always()");
+        },
+      ],
+      "a half that says it passed before its tests": [
+        "halves: last steps",
+        (r) => {
+          job(r, "postgres-half").steps?.reverse();
+        },
+      ],
+      "an output that is always there": [
+        "halves: outputs",
+        (r) => {
+          job(r, "postgres-half").outputs = { half_19_1: "PostgreSQL 19, half 1" };
+        },
+      ],
+      "checks that read the result of all the halves together": [
+        "checks",
+        (r) => {
+          const step = stepOf(job(r, "postgres"), () => true, "check");
+          step.env = { HALVES: expression("needs.postgres-half.result") };
+          step.run = 'test "$HALVES" = success';
+        },
+      ],
+      "checks that are skipped when a half fails": [
+        "checks",
+        (r) => {
+          delete job(r, "postgres").if;
+        },
+      ],
+      "checks that need no half": [
+        "checks",
+        (r) => {
+          delete job(r, "postgres").needs;
+        },
+      ],
+      "a check renamed": [
+        "checks",
+        (r) => {
+          job(r, "postgres").name = "Database";
+        },
+      ],
+    };
+    for (const [label, [problem, change]] of Object.entries(changes)) {
+      const copy = structuredClone(REPOSITORY);
+      change(copy);
+      expect(databaseCiProblems(copy), label).toEqual([problem]);
+    }
+  });
+
+  it("each required check passes only with what both halves of its major wrote", () => {
+    const folder = mkdtempSync(join(tmpdir(), "weft-halves-"));
+    const bash = (run: string | undefined, env: Record<string, string>) =>
+      spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", run ?? "exit 0"], {
+        env: { PATH: process.env.PATH ?? "", ...env },
+      }).status;
+    try {
+      // The outputs of the halves that passed, as their own last step writes them.
+      const outputs = (halves: readonly (readonly [string, string])[]) => {
+        const file = join(folder, "output");
+        writeFileSync(file, "");
+        const say = job(REPOSITORY, "postgres-half").steps?.at(-1)?.run;
+        for (const [PG_MAJOR, WEFT_TEST_HALF] of halves)
+          expect(bash(say, { PG_MAJOR, WEFT_TEST_HALF, GITHUB_OUTPUT: file })).toBe(0);
+        const lines = readFileSync(file, "utf8").split("\n").filter(Boolean);
+        return Object.fromEntries(lines.map((line) => line.split("=") as [string, string]));
+      };
+      const passes = (PG_MAJOR: string, written: Record<string, string>) =>
+        bash(job(REPOSITORY, "postgres").steps?.[0]?.run, {
+          PG_MAJOR,
+          HALF_1: written[`half_${PG_MAJOR}_1`] ?? "",
+          HALF_2: written[`half_${PG_MAJOR}_2`] ?? "",
+        }) === 0;
+      const all = [
+        ["19", "1"],
+        ["19", "2"],
+        ["18", "1"],
+        ["18", "2"],
+      ] as const;
+      expect(["19", "18"].map((major) => passes(major, outputs(all)))).toEqual([true, true]);
+      // One half that failed, was cancelled or never started writes nothing.
+      for (const missing of all) {
+        const written = outputs(all.filter((half) => half !== missing));
+        for (const major of ["19", "18"])
+          expect(passes(major, written), `${major} without ${missing}`).toBe(major !== missing[0]);
+      }
+      expect(passes("19", {})).toBe(false);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
     }
   });
 });
