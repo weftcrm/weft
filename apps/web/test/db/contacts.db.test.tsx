@@ -1496,7 +1496,7 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
       // The view itself is valid; an unknown key elsewhere still refuses the whole card.
       [{ unknown: true }, "unknown_property", "manifest"],
       [{ ui: {} }, "type", "manifest.ui"],
-      [{ unknown: "x".repeat(131_073) }, "size", "manifest"],
+      [{ unknown: "x".repeat(262_145) }, "size", "manifest"],
       [
         withView({
           ...storedDeclaration,
@@ -1768,10 +1768,20 @@ it("submits interactive plugin forms on contact tabs and menu views, enforces tw
   as(full.marco);
   const installForm = new FormData();
   installForm.set("operation", "install");
-  installForm.set(
-    "manifest",
-    new File([JSON.stringify(manifest)], "manifest.json", { type: "application/json" }),
-  );
+  const file = Buffer.from(JSON.stringify(manifest));
+  const upload = (bytes: number) =>
+    installForm.set(
+      "manifest",
+      new File([Buffer.concat([file, Buffer.alloc(bytes - file.length, " ")])], "manifest.json", {
+        type: "application/json",
+      }),
+    );
+  // 128 KiB in the file is the most a manifest may have.
+  upload(131_073);
+  await expectEnds(submitPluginAction(installForm), {
+    redirect: "/settings?pluginAnswer=manifest&pluginIssue=size#settings-plugins",
+  });
+  upload(131_072);
   await expectEnds(submitPluginAction(installForm), {
     redirect: "/settings?pluginAnswer=installed#settings-plugins",
   });

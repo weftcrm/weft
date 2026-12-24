@@ -49,7 +49,6 @@ export {
 } from "./interactive.ts";
 export {
   checkManifestJson,
-  MAX_MANIFEST_BYTES,
   MAX_MANIFEST_DEPTH,
   parseBoundedJson,
 } from "./json.ts";
@@ -75,6 +74,7 @@ export {
   isPluginId,
   MANIFEST_OPS,
   MAX_ACTION_VERSION,
+  MAX_MANIFEST_BYTES,
   type ManifestOp,
   RISKS,
   type Risk,

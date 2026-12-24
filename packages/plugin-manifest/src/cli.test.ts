@@ -15,7 +15,8 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { runCli } from "./cli.ts";
-import { checkManifestJson, MAX_MANIFEST_BYTES } from "./json.ts";
+import { checkManifestJson } from "./json.ts";
+import { MAX_MANIFEST_BYTES } from "./names.ts";
 
 const FILE = "fixtures/vendite.manifest.json";
 
@@ -56,10 +57,12 @@ describe("weft plugin check", () => {
     try {
       const file = join(dir, "vendite.json");
       const source = readFileSync(FILE, "utf8");
-      writeFileSync(file, source.padEnd(MAX_MANIFEST_BYTES, " "));
+      // Spaces come first, so a file that is not read to its end is not a manifest.
+      writeFileSync(file, source.padStart(MAX_MANIFEST_BYTES, " "));
       expect(check(file).status).toBe(0);
       truncateSync(file, MAX_MANIFEST_BYTES + 1);
-      expect(check(file, "en").stderr).toBe("[size] manifest: The manifest exceeds 64 KiB.\n");
+      expect(check(file, "en").stderr).toBe("[size] manifest: The manifest exceeds 128 KiB.\n");
+      expect(check(file, "it").stderr).toBe("[size] manifest: Il manifesto supera 128 KiB.\n");
       truncateSync(file, 100 * 1024 * 1024);
       expect(check(file, "en").status).toBe(1);
 

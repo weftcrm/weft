@@ -9,6 +9,12 @@
  * `@` and a version, parsed in `action-ref.ts`.
  */
 
+/**
+ * Largest manifest, in bytes of UTF-8. Every check in the code reads this constant.
+ * The database has its own copy, `weft.plugin_card_bytes()`, and a test compares them.
+ */
+export const MAX_MANIFEST_BYTES = 128 * 1024;
+
 /** Longest id the core's action log stores. */
 export const MAX_NAME_LENGTH = 120;
 

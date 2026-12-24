@@ -10,7 +10,7 @@
 #   DATABASE_URL=postgres://user@127.0.0.1:5432/postgres PG_MAJOR=18 \
 #     scripts/record-mutants.sh [name ...]
 #
-# MUTANT_SUITE is record-permission (the default) or checked-lines.
+# MUTANT_SUITE is record-permission (the default), checked-lines or larger-card.
 
 set -uo pipefail
 
@@ -52,8 +52,8 @@ if ! suite ""; then
 fi
 
 results="$(cd "$CORE" && node -e '
-  import(`./test/db/${process.env.SUITE}.mutants.ts`).then(({ RECORD_MUTANTS, LINE_MUTANTS }) => {
-    const mutants = LINE_MUTANTS ?? RECORD_MUTANTS;
+  import(`./test/db/${process.env.SUITE}.mutants.ts`).then(({ RECORD_MUTANTS, LINE_MUTANTS, CARD_MUTANTS }) => {
+    const mutants = CARD_MUTANTS ?? LINE_MUTANTS ?? RECORD_MUTANTS;
     const wanted = process.argv.slice(1);
     for (const name of wanted) if (!mutants[name]) throw Error(`unknown mutant ${name}`);
     for (const [name, mutant] of Object.entries(mutants))
