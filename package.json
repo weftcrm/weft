@@ -13,6 +13,7 @@
     "test": "node scripts/check-test-scripts.mjs && pnpm --filter @weft/web --fail-if-no-match test && pnpm -r --filter \"!@weft/web\" test",
     "test:db": "pnpm -r --no-bail --no-sort --workspace-concurrency=1 --fail-if-no-match test:db",
     "test:browser": "pnpm -r --workspace-concurrency=1 --fail-if-no-match test:browser",
+    "test:engines": "pnpm -r --workspace-concurrency=1 --fail-if-no-match test:engines",
     "check:licenses": "pnpm --filter @weft/license-check --fail-if-no-match check",
     "db:provision": "pnpm --filter @weft/core --fail-if-no-match db:provision",
     "db:migrate": "pnpm --filter @weft/core --fail-if-no-match db:migrate",

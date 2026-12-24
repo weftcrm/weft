@@ -11,7 +11,9 @@
 // - a package has browser tests (*.browser.test.ts) but no "test:browser"
 //   script that runs them with at least one --require'd test, so they cannot
 //   drop out of `pnpm -r test:browser`;
-// - a "test", "test:db" or "test:browser" script passes anything but its class
+// - a package has browser engine tests (*.engines.test.ts) but no
+//   "test:engines" script that runs them, in the same way;
+// - a "test", "test:db", "test:browser" or "test:engines" script passes anything but its class
 //   and --require'd tests: name filters (-t, --testNamePattern, --grep),
 //   include or exclude patterns, file filters, --passWithNoTests or any other
 //   flag would narrow a required suite. The files of each class are fixed in
@@ -555,7 +557,7 @@ for (const dir of tracked) {
 }
 
 /** Packages with files of each class that needs its own script, by class name. */
-const withTests = { db: new Set(), browser: new Set() };
+const withTests = { db: new Set(), browser: new Set(), engines: new Set() };
 for (const file of files) {
   if (!LOOKS_LIKE_A_TEST.test(basename(file))) continue;
   const dir = packageOf(file);
@@ -585,6 +587,7 @@ for (const dir of [...members].sort()) {
   for (const [name, kind, files] of [
     ["db", "database", "*.db.test.ts"],
     ["browser", "browser", "*.browser.test.ts"],
+    ["engines", "browser engine", "*.engines.test.ts"],
   ]) {
     const script = TEST_CLASSES[name].script;
     if (scripts[script] === undefined && !withTests[name].has(dir)) continue;

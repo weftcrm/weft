@@ -11,7 +11,7 @@ Weft plugins are designed to add to the slots the core provides, never to change
 
 - Plugin code execution, brokered RPC and event delivery are available on dedicated Linux engineering hosts.
 - When Sales is enabled, the barrier report is `barrier_ready`, and the artefact store is set, the web app starts the target runner for a declared Sales action.
-- Framed views (`kind: "frame"`) are rejected.
+- Framed views (`kind: "frame"`) are rejected. A signed private package can declare a full page [plugin screen](#plugin-screens) instead.
 
 Today the three packages, `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui`, are workspace packages of the Weft repository, not yet published to npm, used from a checkout of it. The official Sales plugin, `plugins/vendite`, ships a format 2 card and a code entry. It declares the capabilities `sales.products@1`, `sales.deals@1`, `sales.quotes@1` and `sales.orders@1`. The actions are `sales.products.list@1`, `sales.deals.list@1`, `sales.quotes.list@1` and `sales.orders.list@1`. For `sales.quotes.list@1`, the runner returns the quotes the caller can read to the plugin. The HTTP response contains only the result code, `listed` on success. `sales.orders.list@1` lists the latest revision of each readable order. `sales.products.list@1` and `sales.deals.list@1` answer `vendite_not_ready`. Any other operation, including a capability name, answers `invalid`. If Sales is not in the menu slot, a known action answers `plugin_disabled`. If the slot is still active and the barrier report is not `barrier_ready`, the answer is that barrier code. The card requires `tax.regime` `^1`. Sales cannot be installed until a provider of that capability is present. Products, variants, price lists, deals and draft quotes are core records, not plugin actions. Vendite declares the record types `vendite.settings`, `vendite.quote` and `vendite.quote_line`. It declares the line kinds `vendite.product` (a price) and `vendite.note` (text), both for `sales.quotes` version `1`. A quote line names a price-list item by id, or stays as text when its kind is unknown or unavailable. Weft records the plugin that declared each line kind and the capability version, and offers or accepts that kind only while that plugin is enabled and its card still declares it at that version. The first plugin to declare a kind owns it, with its publisher: another plugin, or the same plugin ID from another publisher, that declares the same kind cannot be installed, restored or enabled. Another provider of `sales.quotes` adds kinds only. Quote changes stay open only while Vendite is enabled. An [order](/docs/sales/quotes#orders) comes from an accepted quote. The Italy pack `plugins/tax-it` and the San Marino pack `plugins/tax-sm` provide `tax.regime` version `1` and ship no actions. Their regime document is `content/regime.json`. The licence check admits a file under `plugins/*/content` only when it is inert and, if it is a purpose document, matches the registered schema `tax.regime@1` with purpose `tax-regime`. A generic list of records is refused. A document larger than 16,384 bytes is refused. Executable content, a shebang, a hidden file, or a package or build manifest in that folder is refused. The same schema is checked again when the pack is installed. The web app starts the target runner only after the barrier report is `barrier_ready`, the plugin is enabled, and the artefact store is set. Until then the menu stays hidden.
 
@@ -288,6 +288,98 @@ People go first. After three people in a row, a waiting background job takes the
 - A saved key is still found after an update of the plugin, and in a copy restored from a backup that holds the write. Removing the plugin with its data forgets its keys.
 - Signed private packages that are already installed keep working. Weft writes their review next to the bundle when it installs or loads them, and the launcher asks for it before it runs the code. On a server with your own configuration, MCP writes it too, so a package that only assistants use keeps working after the upgrade. MCP must be able to write to the store for that.
 - In a published installation, private code through assistants is not available, as before.
+
+## Plugin screens
+
+A plugin screen is a full page that you draw with your own script and style, for example a guided picture that a person follows on a tablet. Weft keeps it in a frame apart from Weft and from the network. The screen can do one thing with the outside: ask for the [interactive operations](#interactive-operations) it names.
+
+This version checks, signs, stores and isolates screens. **No page of Weft opens one yet**, so a person does not see them.
+
+Weft gives the files of a screen only to a person with a full web session, a role that can read contacts and at least one branch, while the plugin is on and declares the operations of the screen. Weft does not ask whether a contact exists today that the person can read. So a person whose role sees only their own contacts receives the files before the first contact is assigned. The files hold only what you signed, and no data of a person. The database asks the same question when an operation starts, and then asks about the contact too. Every other request of a signed-in person gets the same answer, 404 with no text, so it does not say whether the plugin is there. Without a full session, Weft answers as it does for every page. The address never contains the contact, because your script can read its own address. The page that opens a screen, and each call, check the right on that one contact.
+
+Only a signed private package can carry a screen. Declare it next to `ui`:
+
+```json
+"screens": [
+  {
+    "id": "guide",
+    "title": { "en": "Panel guide", "it": "Guida ai pannelli" },
+    "script": "./screens/guide.js",
+    "style": "./screens/guide.css",
+    "operations": ["workshop.estimate@1"]
+  }
+]
+```
+
+- A card can declare up to 4 screens, each with 1 to 16 interactive operations of the same plugin. The title has at most 60 characters.
+- The plugin needs a `contact.detail.tab` view with `content`.
+- Sign both files in the package. There is one script and one style sheet. Bundle everything into them: images and fonts as `data:` addresses.
+- The files are UTF-8 text. The script cannot contain `</script` or `<!--`, and the style cannot contain `</style`.
+- The package limits apply, so heavy images do not fit. There is no other way to load them yet.
+- The [Docker installation](/docs/self-hosting/docker-compose) installs a package with screens when the package has code with an interactive operation, as for every private package there.
+
+### The script
+
+The script is a classic script and runs in strict mode, in a page with an empty `body`. It gets one object, `weft`:
+
+```js
+const result = document.createElement("p");
+const leave = document.createElement("button");
+leave.setAttribute("type", "button");
+// Closes the screen. The person chooses where to go next.
+leave.addEventListener("click", () => weft.close());
+document.body.append(result, leave);
+
+weft.opened.then(async ({ locale, colorScheme }) => {
+  // locale is "en" or "it", colorScheme is "light" or "dark".
+  document.body.className = colorScheme;
+  leave.textContent = locale === "it" ? "Chiudi" : "Close";
+  const answer = await weft.call("workshop.estimate@1", { width: 60, pieces: 2 });
+  result.textContent = answer.status === "ok" ? `${answer.output.millimetres} mm` : answer.status;
+});
+```
+
+A classic script has no `await` outside a function. Weft's own tests take this example from this page and run it in the three engines.
+
+`weft.call` always ends with an object that has a `status`, and never throws or rejects. Two answers come from the frame itself:
+
+- `invalid`, at once: the input cannot be written as JSON, or it is longer than 70,000 characters with the name of the operation.
+- `lost`, after 130 seconds without an answer, or at once when the screen ends. An operation that had already left may have finished, so read your records before you ask again. A call that had not left yet never leaves.
+
+The other answers come with the page that opens screens, in a later version.
+
+### Build the page from elements
+
+Weft takes away the functions that read HTML, because a link written with them can open a connection. Use `document.createElement`, `document.createElementNS`, `setAttribute`, `append`, `replaceChildren` and `textContent`. These do not exist in a screen:
+
+- every function or property of an element, a shadow root or the document with `HTML` in its name, such as `innerHTML` and `insertAdjacentHTML`, and also `document.write`, `document.execCommand`, `createContextualFragment`, `DOMParser`, `XSLTProcessor` and `srcdoc`;
+- `rel` and `relList` of a `<link>`, `setAttributeNS`, `setAttributeNode`, `setNamedItem` and `toggleAttribute`. `setAttribute` ignores the names `rel` and `srcdoc`.
+
+A library that writes HTML text does not work in a screen. Test the bundle with these functions removed.
+
+### What a screen cannot do
+
+The frame has no origin, no cookie, no storage and no device. It cannot make requests, load a file, open or move a page, submit a form, start a worker, use `eval`, go full screen or read the clipboard. WebRTC, WebTransport and the functions that move the history of the browser do not exist there. The screen starts empty each time: keep what matters in your records.
+
+### What Weft does not stop
+
+Tell the owner of the installation about these limits. They are the reason why screens need a signed package from a publisher the owner trusts.
+
+- **Data can leave by a way that nobody knows yet.** The policy of the frame stops every request that Weft could measure, except one: in WebKit, the engine of Safari (measured in version 27.2), a link with `rel="preconnect"` opens a connection to any host against the policy. One host name carries a few characters, and a script can ask for many hosts, so the amount would have no limit. Weft's guard removes every known way to write such a link, and nothing stands behind the guard. Chromium 161 and Firefox 162 made no such connection. A screen knows what the person types and what its operations answer, so answer only what the screen needs.
+- **The frame can load its own address again.** The page around the frame allows that one path, and a browser does not compare what follows the `?`. A script could write data there: it reaches only the Weft server, but the server can keep addresses in its log. This address never redirects a person with a session. Without one, Weft sends the frame to its sign-in page, as it does for every page, and never copies what was in the address. The page that opens screens, in a later version, must end the screen at any second load.
+- **A long loop freezes the page**, with Weft's own part of it, until the person closes the tab. Keep each piece of work short.
+- **A screen can hold the Tab key.** Do not do it. A person can always leave by touch, or with the browser.
+- **A screen can draw a false password field.** What a person types can reach your own records. Never draw such a field.
+- **A screen can measure how long its own calls take**, and it can learn the address of the Weft server.
+
+### Compatibility
+
+- A plugin without `screens` needs no change, and nothing about it changes.
+- An older Weft refuses a card with `screens` as an unknown property. Declare the first Weft plugin engine you tested in `engines.weft`.
+- The address of the files belongs to one package. After an update the old address gives nothing.
+- `weft` is the name of the object that Weft gives the script. Do not declare your own `weft`.
+- Browsers must send the `Sec-Fetch-Dest` and `Sec-Fetch-Site` headers, as Chrome and Edge 80, Firefox 90 and Safari 16.4 and later do. The address of the server must use `https`.
+- Test on the tablet that people will use. Weft tests the frame in Chromium, Firefox and WebKit on a computer, not on a real iPad and not with VoiceOver.
 
 ## Private assistant writes
 

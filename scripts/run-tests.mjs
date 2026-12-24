@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Runs one approved test class (scripts/test-classes.mjs) in the current
-// package, with Vitest (unit, db) or Playwright (browser), and fails unless
+// package, with Vitest (unit, db, engines) or Playwright (browser), and fails unless
 // tests really ran: at least one test must pass, none may fail, and every
 // --require'd test must have passed. A required test is named by its file
 // (relative to the package) and its full name (describe blocks and title), so a
@@ -64,7 +64,7 @@
 // of its kind passed. So a public run fails when the public test is skipped or
 // missing, and the sealed job never runs it.
 //
-// Usage: node ../../scripts/run-tests.mjs --class <unit|db|browser> [--require "<file>::<full name>"]...
+// Usage: node ../../scripts/run-tests.mjs --class <unit|db|browser|engines> [--require "<file>::<full name>"]...
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
