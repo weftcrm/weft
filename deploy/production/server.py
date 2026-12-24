@@ -30,6 +30,11 @@ ROOT = HERE.parents[1]
 ROLES = ("runtime", "business", "jobs", "indexer", "assistant")
 PASSWORDS = ["POSTGRES_PASSWORD", *[f"WEFT_{role.upper()}_PASSWORD" for role in (*ROLES, "migrator")]]
 KEYS = [*PASSWORDS, "WEFT_AUTH_SECRET", "WEFT_EDGE_SECRET", "WEFT_VAULT_KEY"]
+# What opens the data and runs the server. A restore empties every other setting,
+# because it may still be a way to an outside service. A test knows all of them.
+KEPT = {*KEYS, "WEFT_COMPANY_ID", "WEFT_SITE_ADDRESS", "WEFT_EDGE_TLS", "WEFT_POSTGRES_IMAGE",
+        "WEFT_VAPID_PUBLIC_KEY", "WEFT_VAPID_PRIVATE_KEY",
+        *[f"WEFT_{part}_MEMORY" for part in ("DATABASE", "WEB", "PROCESS", "EDGE")]}
 SERVICES = ("edge", "work", "retain", "mcp", "app")
 # The first step of a restored copy: the web behind the secret of the console,
 # and the erasures, which have no provider setting and no way out.
@@ -138,6 +143,18 @@ def configuration():
     return values
 
 
+def forget_outside():
+    """Leaves only what KEPT names in weft.env, and says the names to type again."""
+    global cfg
+    others = [name for name in cfg if name not in KEPT]
+    with publish(settings) as out:
+        out.write(re.sub(r"(?m)^([A-Z][A-Z_0-9]*)=.*", lambda line: line[0] if line[1] in KEPT else line[1] + "=",
+                         settings.read_text()).encode())
+    cfg = configuration()
+    return ["Settings left empty in weft.env, because they may reach an outside service. After the review, "
+            "type again only the ones you still want: " + " ".join(others)] if others else []
+
+
 def render():
     ready = '\nhttp://:8081 {\n bind 127.0.0.1\n respond /ready 200\n}\n'
     base = (BASE / "Caddyfile").read_text()
@@ -232,8 +249,9 @@ def reviewing():
     return found == "review"
 
 
-def isolated():
-    return run(HERE / "isolate.sh", "check").decode().strip() == "on"
+def isolation():
+    """off, unproved or on."""
+    return run(HERE / "isolate.sh", "check").decode().strip()
 
 
 def offline():
@@ -395,7 +413,7 @@ def opened(name):
             yield archive
 
 
-def restore(archive, journal, receipt):
+def restore(archive, journal, receipt, notices):
     global phase
     phase = "database restore"
     with tempfile.TemporaryFile(dir=home) as dump, archive.open("database") as stream:
@@ -404,7 +422,7 @@ def restore(archive, journal, receipt):
         dc("exec", "-T", "db", "pg_restore", "--exit-on-error", "--single-transaction",
            "-U", "postgres", "-d", "weft", stdin=dump)
     core("migrate")
-    notices = json.loads(core("replay", encode(journal)))
+    notices += json.loads(core("replay", encode(journal)))
     unchanged(journal)
     phase = "file restore"
     # Materialize only the surviving records. An erased shared object
@@ -420,6 +438,7 @@ def restore(archive, journal, receipt):
             out.flush()
             os.fsync(out.fileno())
     verify_files()
+    require(isolation() == "on", "the isolation ended during the restore")
     with publish(home / "notices") as out:
         out.write(encode(notices))
     with publish(tested()) as out:
@@ -571,7 +590,7 @@ def start(review):
     declared = reviewing()
     require(declared or not review, "this copy has no review to do")
     require(review or not declared, "the review of this restored copy is not closed")
-    require(not isolated(), "the containers are cut off from every network, run isolate.sh off")
+    require(isolation() == "off", "the containers are cut off from every network, run isolate.sh off")
     state, journal = witness.read(newest=True)
     if not accepted(state):
         state, journal = witness.read(sealed=True)
@@ -633,7 +652,8 @@ def close_review():
     if waiting:
         print("This work waited when the backup was made. The source may have done it already.")
     for number, item in enumerate(waiting, 1):
-        print(f"{number}. {plain(item['kind'])}", plain((item["at"] or "")[:16]))
+        # The end of the identifier in the database, and nothing that somebody wrote.
+        print(f"{number}. {plain(item['kind'])}", item["id"][-12:], (item["at"] or "time unknown")[:19])
     release = pick("Which work may go on?", waiting)
     for number, person in enumerate(people, 1):
         print(f"{number}. {plain(person['name'])} <{plain(person['email'])}>",
@@ -680,37 +700,77 @@ def renew_owner(state):
         witness.certify(owner, snapshot(), sealed=state["sealed"])
 
 
+# The way on from every state of a machine. Each line counts when all its marks
+# are there. A line that ends with "then" goes on to the next one that counts.
+NEXT = [
+    ("blind", "connect the genuine witness and its journal, then status. Never make new ones"),
+    ("half present", "empty unfinished, then"),
+    ("bare history uncut", "isolate.sh on, then"),
+    ("bare drill", "restore --drill"),
+    ("bare history unsealed", "restore a backup made after the command seal on the source, "
+                              "or use --accept-gap when the source is lost"),
+    ("bare history", "restore. Nobody opened a copy on this machine"),
+    ("bare", "install. Nobody opened a copy on this machine"),
+    ("unnamed", "write the commit of the running release in WEFT_HOME/release, then status"),
+    ("drill", "copy the receipt to the source, then empty"),
+    ("asleep", "weft up -d --wait db, with the helper of the guide, then status"),
+    ("overtaken", "find the source: it wrote decisions after this restore. "
+                  "Nobody ever opened this copy, so empty and a new restore lose nothing"),
+    ("cut running", "isolate.sh off, then status"),
+    ("cut", "isolate.sh off, then"),
+    ("running review", "owner for every owner who may enter, then review"),
+    ("running", "nothing, Weft is open"),
+    ("old", "update, then"),
+    ("stale", "seal, then"),
+    ("review", "open --review"),
+    ("", "open --allow-delivery"),
+]
+
+
+def marks():
+    """What this machine says now, in the words of NEXT."""
+    there, history = present(), not witness.blank()
+    services = set(dc("ps", "--services", "--status", "running").decode().split()) if there else set()
+    named, awake = recorded(), "db" in services
+    state = sealed = None
+    try:
+        state, _ = witness.read(newest=True)
+        sealed, _ = witness.read(sealed=True)
+    except Closed:
+        pass
+    legible = awake and named and not drill
+    if legible:
+        identify()
+    # An installation counts from its first witness, before its approval too.
+    mine = state and named and not drill and (not awake or owner == state["owner"])
+    half = unfinished().exists() and not mine and "app" not in services
+    bare, cut = half or not there, isolation()
+    found = dict(drill=drill, history=history, present=there, half=half, bare=bare, unnamed=not named,
+                 asleep=not awake, unsealed=not sealed, uncut=cut != "on", cut=cut != "off",
+                 blind=not state and (history or drill or not bare))
+    if legible and state and not half:
+        review, ready = reviewing(), approved(state)
+        old = mine and not review and target != named
+        found.update(review=review, old=old, stale=not ready and not old, overtaken=not mine and not ready,
+                     running=mine and services >= set(REVIEW_SERVICES if review else SERVICES))
+    return {mark for mark, here in found.items() if here}
+
+
+def way(found):
+    words = []
+    for needed, step in NEXT:
+        if found.issuperset(needed.split()):
+            words.append(step)
+            if not step.endswith("then"):
+                return " ".join(words)
+
+
 def next_step():
     """The command that goes on from here, by what the machine says now."""
     try:
-        return step()
+        return way(marks())
     except Exception:
-        return "repair what stopped, then run status. Delete nothing"
-
-
-def step():
-    project = run("docker", "ps", "-aq", "--filter", PROJECT).strip()
-    if unfinished().exists():
-        return ("empty unfinished, " if project else "") + "then the same restore or install again. " \
-            "It stopped before its end and nobody ever opened this copy"
-    if not project:
-        return "restore. Nothing of Weft is on this machine"
-    if drill:
-        return "copy the receipt to the source, then empty"
-    identify()
-    state, _ = witness.read(newest=True)
-    ready = approved(state)
-    if owner != state["owner"] and not ready:
-        return ("find the source: it wrote decisions after this restore. "
-                "Nobody ever opened this copy, so empty and a new restore lose nothing")
-    review = reviewing()
-    running = set(dc("ps", "--services", "--status", "running").decode().split())
-    if running >= set(REVIEW_SERVICES if review else SERVICES):
-        return "review, when an owner is inside. The command owner admits one" if review else "nothing, Weft is open"
-    opening = "open --review" if review else "open --allow-delivery"
-    if target != (home / "release").read_text().strip() and not review:
-        return "update, then " + opening
-    return opening if ready else "seal, then " + opening
+        return "repair what stopped, then status. Delete nothing"
 
 
 def fingerprint(path):
@@ -738,7 +798,6 @@ def status():
     receipt, readable = last_restore()
     warning |= not readable
     print("Last tested restore UTC", receipt)
-    print("Next:", next_step())
     if drill:
         print("This is a recovery drill. It never opens.")
         require(readable, ATTENTION)
@@ -810,16 +869,39 @@ def empty(name):
     print("Empty. Keep weft.env and backup.key for the next restore.")
 
 
-def fresh():
+def recorded():
+    """The release this copy runs, also while an update goes on, or None."""
+    path = home / "release"
+    found = re.fullmatch(r"([a-f0-9]{40})\n?", path.read_text()) if path.is_file() else None
+    return found and found[1]
+
+
+def record():
+    with publish(home / "release") as out:
+        out.write(release.encode())
+
+
+def present():
+    return bool(run("docker", "ps", "-aq", "--filter", PROJECT).strip()
+                or run("docker", "volume", "ls", "-q", "--filter", "name=^weft_").strip())
+
+
+def fresh(copy=False):
+    """An empty database. For a copy, cut off before its first process starts."""
     global phase
     phase = "checking isolated target"
-    require(not run("docker", "ps", "-aq", "--filter", PROJECT).strip()
-            and not run("docker", "volume", "ls", "-q", "--filter", "name=^weft_").strip(),
-            "need an empty dedicated Docker host, see the command empty")
+    require(not present(), "need an empty dedicated Docker host, see the command empty")
     prepare()
     for left in ("ready", "gate"):
         (home / left).unlink(missing_ok=True)
     unfinished().touch()
+    emptied = forget_outside() if copy and not drill else []
+    if copy:
+        # Compose makes the networks here, and the rules need their names.
+        phase = "the isolation of the new networks"
+        dc("up", "--no-start", "db")
+        run(HERE / "isolate.sh", "on", "weft-app:" + release)
+        require(isolation() == "on", "the containers of this copy are not cut off")
     phase = "database start"
     dc("up", "-d", "--wait", "db")
     core("provision")
@@ -834,6 +916,7 @@ def fresh():
        "--entrypoint", "sh", "retain",
        "-ec", 'cd /var/lib/weft/files; mkdir "$1"; chown node:node "$1" tmp; chmod 700 "$1" tmp',
        "sh", company)
+    return emptied
 
 
 def secured(copy=False):
@@ -937,14 +1020,18 @@ def main():
         max_sync = number("WEFT_MAX_SYNC_MINUTES", 15, 1) * 60
         witness = Witness(heads, ledger, company, key)
         target = run("git", "-c", f"safe.directory={ROOT}", "-C", ROOT, "rev-parse", "HEAD").decode().strip()
-        release = target if command in ("install", "restore", "empty") else (home / "release").read_text().strip()
-        require(re.fullmatch("[a-f0-9]{40}", release), "invalid release")
+        release = target
+        require(re.fullmatch("[a-f0-9]{40}", target), "invalid release")
         try:
+            if command not in ("install", "restore", "empty"):
+                require(recorded(), "missing or invalid WEFT_HOME/release")
+                release = recorded()
             work(command, options, gap)
-        except BaseException as error:
-            if str(error) != ATTENTION:
-                print("Next:", next_step(), file=sys.stderr)
+        except BaseException:
+            print("Next:", next_step(), file=sys.stderr)
             raise
+        if command == "status":
+            print("Next:", next_step())
 
 
 def work(command, options, gap):
@@ -952,10 +1039,10 @@ def work(command, options, gap):
     if command == "empty":
         return empty(f"{company}-{options[0]}")
     if command == "install":
-        require(not witness.path.exists() and not witness.journals(), "existing rights history")
+        require(witness.blank(), "existing rights history")
         parameter("WEFT_COMPANY_NAME")
         fresh()
-        (home / "release").write_text(release)
+        record()
         identify()
         core("migrate")
         sql("alter role weft_runtime login")
@@ -964,11 +1051,10 @@ def work(command, options, gap):
             sql("comment on schema weft_meta is 'open'")
         finally:
             login()
-        unfinished().unlink()
         witness.certify(owner, snapshot(), initial=True)
     elif command == "restore":
         name = f"{company}-{options[0]}"
-        require(isolated(), "the containers may reach other machines, run isolate.sh on")
+        require(isolation() == "on", "the containers may reach other machines, run isolate.sh on")
         state, journal = witness.read(newest=drill or gap)
         attempt = None
         if gap and not state["sealed"]:
@@ -976,11 +1062,10 @@ def work(command, options, gap):
         elif not drill:
             state, journal = witness.read(sealed=True)
         with opened(name) as archive:
-            fresh()
-            (home / "release").write_text(release)
+            notices = fresh(copy=True)
+            record()
             identify()
-            restore(archive, dict(journal, gap=bool(attempt)),
-                    dict(archive=options[0], kind="drill" if drill else "restore"))
+            restore(archive, journal, dict(archive=options[0], kind="drill" if drill else "restore"), notices)
         report()
         if drill:
             unfinished().unlink()
@@ -990,7 +1075,7 @@ def work(command, options, gap):
         if attempt:
             witness.record_gap(dict(completed=attempt, at=utc(time.time())))
         approve(state)
-        print("Closed. Next: isolate.sh off, then", next_step())
+        print("Closed. Next:", next_step())
         return
     else:
         identify()
@@ -1027,7 +1112,7 @@ def work(command, options, gap):
             release = target
             prepare()
             core("migrate")
-            (home / "release").write_text(release)
+            record()
     state, journal = witness.read(sealed=True)
     unchanged(journal)
     verify_files()

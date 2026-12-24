@@ -149,6 +149,10 @@ class Witness:
                 found[int(match[1])] = path
         return found
 
+    def blank(self):
+        """The first journal holds no decision: an installation that stopped may leave it alone."""
+        return not self.path.exists() and set(self.journals()) <= {1}
+
     def read(self, sealed=False, newest=False):
         """`newest` follows authentic journals past the head: for the live source,
         which repairs an old head, and for a lost source with --accept-gap."""
@@ -190,7 +194,7 @@ class Witness:
                 "missing purpose declaration")
         journals = self.journals()
         if initial:
-            require(not self.path.exists() and not journals and not snapshot["entries"],
+            require(self.blank() and not snapshot["entries"],
                     "existing rights history")
         else:
             state, prior = self.read(newest=True)

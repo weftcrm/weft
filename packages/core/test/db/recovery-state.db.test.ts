@@ -241,7 +241,7 @@ async function observe(client: pg.ClientBase) {
       "select u.name as v from weft_auth.accounts a join weft_auth.users u on u.id=a.user_id where a.password='reset required' order by 1",
     ),
     factors: await list(
-      "select name as v from weft_auth.users u where two_factor_enabled and exists(select from weft_auth.two_factors where user_id=u.id) order by 1",
+      "select name as v from weft_auth.users u where two_factor_enabled or exists(select from weft_auth.two_factors where user_id=u.id) order by 1",
     ),
     versions: await list(
       "select name||' '||credential_version as v from weft_auth.users where name in ('carla','otto','olga') order by 1",
@@ -313,9 +313,9 @@ const EXPECTED = {
   shared: ["shared"],
   grants: ["read"],
   policy: ["f t f"],
-  passwords: ["carla", "dario", "elena", "otto"],
-  factors: ["carla"],
-  versions: ["carla 5", "olga 1", "otto 5"],
+  passwords: ["anna", "bruno", "carla", "dario", "elena", "olga", "otto"],
+  factors: [],
+  versions: ["carla 5", "olga 2", "otto 5"],
   mail: ["true"],
   sms: ["true"],
   stopped: ["p:390000000001", "p:390000000002", "p:390000000007"],
@@ -383,14 +383,10 @@ const MUTANTS: [Fact, string, string][] = [
   ["holders", "set received_by=n.holder", "set received_by=t.received_by"],
   ["holders", ",site_id=n.site", ""],
   ["holders", "set operators=", "set operators=q.operators||"],
-  ["suspended", "where deactivated_at is null and not coalesce(", "where false and not coalesce("],
-  ["suspended", "where deactivated_at is not null and", "where false and"],
-  ["active", "set deactivated_at='infinity'", "set deactivated_at=null"],
-  [
-    "active",
-    "set deactivated_at='infinity' where deactivated_at is null",
-    "set deactivated_at='infinity' where deactivated_at is null and name<>'olga'",
-  ],
+  ["suspended", "($1::jsonb->u.id::text->>1)::boolean", "true"],
+  ["suspended", "($1::jsonb->u.id::text->>1)::boolean", "u.deactivated_at is null"],
+  ["active", "then 'infinity'", "then null"],
+  ["active", "deactivated_at=case when", "deactivated_at=case when name='olga' then null when"],
   ["roles", "delete from weft.user_roles where", "delete from weft.user_roles where false and"],
   ["roles", "join weft.roles t on", "join weft.roles t on false and"],
   ["sites", "delete from weft.user_sites where", "delete from weft.user_sites where false and"],
@@ -403,10 +399,9 @@ const MUTANTS: [Fact, string, string][] = [
   ["policy", "r.assistants_allowed and (p.value->>0)::boolean", "r.assistants_allowed"],
   ["policy", "r.second_factor_required or (p.value->>1)::boolean", "r.second_factor_required"],
   ["policy", "set assistants_enabled=false", "set assistants_enabled=true"],
-  ["passwords", "u.credential_version<>(p.value->>0)::integer", "false"],
   ["passwords", "set password='reset required'", "set password=password"],
-  ["factors", "then 'both'", "then 'password'"],
-  ["versions", "greatest(u.credential_version,p.version)+1", "u.credential_version+1"],
+  ["factors", "set two_factor_enabled=false where", "set two_factor_enabled=false where false and"],
+  ["versions", "greatest(u.credential_version,", "greatest(u.credential_version,0*"],
   [
     "mail",
     "address) select weft.require_company(),decode(p,'hex')",
@@ -435,7 +430,7 @@ const MUTANTS: [Fact, string, string][] = [
 ];
 
 /** Applies the state to the archive, observes, and leaves the archive as it was. */
-async function restored(change = (sql: string) => sql, carried = state, gap = false) {
+async function restored(change = (sql: string) => sql, carried = state) {
   const undo = new Error("undo");
   let seen: Awaited<ReturnType<typeof observe>> | undefined;
   let notices: string[] = [];
@@ -444,7 +439,7 @@ async function restored(change = (sql: string) => sql, carried = state, gap = fa
     const changed = Object.create(client, {
       query: { value: (sql: string, values?: unknown[]) => query(change(sql), values) },
     });
-    notices = await applyState(changed, carried, gap);
+    notices = await applyState(changed, carried);
     seen = await observe(client);
     throw undo;
   }).catch((error) => {
@@ -476,7 +471,7 @@ it("carries later decisions into an older copy without a name, a number or a not
   const { seen, notices } = await restored();
   expect(seen).toEqual(EXPECTED);
   const text = notices.join("\n");
-  expect(text).toMatch(/4 person\(s\) need a new password/);
+  expect(text).toMatch(/6 person\(s\) need a new password and a new authenticator/);
   expect(text).toMatch(/2 row\(s\) of contacts have a holder this copy does not know/);
   for (const name of Object.values(OUTSIDE)) expect(text).toContain(name);
   expect(text).toContain("1 permission(s)");
@@ -489,19 +484,14 @@ it("closes every session and link when the copy is as recent as the state", asyn
   const same = await withCompany(migrator, company, currentState);
   const { seen, notices } = await restored(undefined, same);
   expect(seen?.open).toEqual(EXPECTED.open);
-  expect(seen).toMatchObject({ passwords: [], factors: ["carla", "dario"], mail: [] });
+  // A password that nobody changed since the archive opens nothing either.
+  expect(seen).toMatchObject({ passwords: EXPECTED.passwords, factors: [], mail: [] });
   expect(seen?.outside).toEqual(EXPECTED.outside);
   expect(seen?.active).toEqual([]);
-  expect(notices).toEqual([expect.stringMatching(/^This copy forgot the credentials for: /)]);
-});
-
-it("voids every password when decisions are missing", async () => {
-  const same = await withCompany(migrator, company, currentState);
-  const { seen } = await restored(undefined, same, true);
-  expect(seen).toMatchObject({
-    passwords: PEOPLE.filter((name) => name !== "elena").sort(),
-    factors: ["carla", "dario"],
-  });
+  expect(notices).toEqual([
+    expect.stringMatching(/^This copy forgot the credentials for: /),
+    expect.stringMatching(/^6 person\(s\) need a new password and a new authenticator/),
+  ]);
 });
 
 it("refuses a state with a section that is missing or malformed", async () => {
@@ -518,8 +508,8 @@ it("refuses a state with a section that is missing or malformed", async () => {
   const ONE = Buffer.alloc(16, 1).toString("base64");
   const withHeld = (name: string, value: unknown) => ({ ...(state.held as object), [name]: value });
   for (const [name, value] of [
-    ["users", { [stranger]: [1, null] }],
-    ["users", { [stranger]: [1.5, null, true] }],
+    ["users", { [stranger]: [1] }],
+    ["users", { [stranger]: [1.5, true] }],
     ["grants", [stranger]],
     ["held", withHeld("contacts.assignee", { [`${id("anna")} ${id("north")}`]: "AAA=" })],
     [
@@ -582,18 +572,13 @@ it("keeps what has no known holder where nobody can read it", async () => {
     await applyState(client, { ...state, sites });
     await client.query("update weft_auth.users set deactivated_at=null where name='olga'");
     expect([before, await reads()]).toEqual([false, false]);
-    // The person of the custody has no sign-in, no role, no location, and a
-    // second restore finds the same one, even after somebody changed it.
+    // The technical holder has no sign-in, no role and no location, and a second
+    // restore finds the same one.
     const custody = `select id,isfinite(deactivated_at) as gone,
        (select count(*)::integer from weft_auth.accounts where user_id=u.id)+(select count(*)::integer from weft.user_roles where user_id=u.id)
-       +(select count(*)::integer from weft.user_sites where user_id=u.id) as ways from weft_auth.users u where email='${CUSTODY}'`;
+       +(select count(*)::integer from weft.user_sites where user_id=u.id) as ways from weft_auth.users u where technical and email='${CUSTODY}'`;
     const [first] = (await client.query(custody)).rows;
     expect(first).toMatchObject({ gone: true, ways: 0 });
-    await client.query("update weft_auth.users set deactivated_at=null where id=$1", [first.id]);
-    await client.query(
-      "insert into weft.user_sites(company_id,user_id,site_id) values ($1,$2,$3)",
-      [company, first.id, id("north")],
-    );
     await applyState(client, await currentState(client));
     expect((await client.query(custody)).rows).toEqual([first]);
     throw undo;

@@ -39,7 +39,9 @@ MUTANTS = {STORAGE: [
      'does not match "rights prefix changed'),
     ("declarations", 'all(d in snapshot["declarations"] for d in prior["declarations"])', "True",
      "Closed not raised : expected: prefix"),
-    ("history", "and not journals and", "and",
+    ("stopped_first_write", "<= {1}", "<= set()",
+     "False is not true"),
+    ("history", "require(self.blank() and", "require(",
      "Closed not raised : expected: existing rights history"),
     ("retained_journals", "[:-2]", "[:-9]",
      "Lists differ: [1, 2, 3, 4, 5, 6] != [4, 5, 6]"),
@@ -74,7 +76,7 @@ MUTANTS = {STORAGE: [
      "Closed not raised : expected: interactive terminal"),
     ("open_needs_the_same_rights", "rights(snapshot()) == rights(journal)", "True",
      'does not match "rights prefix changed. Weft is CLOSED'),
-    ("install_keeps_history", "require(not witness.path.exists() and not witness.journals(),", "require(True,",
+    ("install_keeps_history", 'require(witness.blank(), "existing', 'require(True, "existing',
      'does not match "need an empty dedicated Docker host'),
     ("stale_approval", "ready.read_bytes() == approval(state)", "True",
      "Closed not raised : expected: stale recovery approval"),
@@ -96,7 +98,7 @@ MUTANTS = {STORAGE: [
      "Closed not raised : expected: altered"),
     ("damaged_archive_touches_nothing", "        with opened(name) as archive:", """        fresh()
         with opened(name) as archive:""",
-     "Lists differ: [('docker', 'volume', 'ls'"),
+     "Lists differ: [('config', '--quiet'), ('up'"),
     ("wrong_release_and_vault", 'archive.read("release").decode() == release', "True",
      "Closed not raised : expected: archived release first"),
     ("wrong_release_and_vault", 'archive.read("vault").decode() == digest(cfg["WEFT_VAULT_KEY"].encode())', "True",
@@ -151,16 +153,16 @@ MUTANTS = {STORAGE: [
      "Closed not raised : expected: the edge file is not the one of this phase. "),
     ("unknown_phase", 'require(found in ("open", "review"),', "require(True,",
      "Closed not raised : expected: does not say if this copy is in review. Weft"),
-    ("isolation", "require(isolated(),", "require(True,",
+    ("isolation", 'require(isolation() == "on", "the containers may', 'require(True, "the containers may',
      'does not match "need an empty dedicated Docker host, see the command empty'),
-    ("isolation", "require(not isolated(),", "require(True,",
+    ("isolation", 'require(isolation() == "off",', 'require(isolation() != "on",',
      "Closed not raised : expected: run isolate.sh off"),
     ("review_defaults", 'or ["none"]', 'or ["all"]',
-     "{'enter': ['anna', 'bruno'], 'release': ['w[94 chars]:3']} != {'shown': ['"),
+     "{'enter': ['anna', 'bruno'], 'release': ['w"),
     ("review_defaults", '[*found["owners"], *people]', "people",
      "'Dismissed, owners included: Otto, Anna, Bruno' not found in"),
     ("review_choices", "any(a <= n <= b for a, b in spans)", "True",
-     "{'enter': ['anna', 'bruno'], 'release': ['w[94 chars]:3']} != {'shown': ['"),
+     "{'enter': ['anna', 'bruno'], 'release': ['w"),
     ("review_choices", "all(1 <= first <= last <= len(items) for first, last in spans)", "True",
      "the review stays open"),
     ("review_shows_what_cannot_change", """    offline()
@@ -173,26 +175,26 @@ MUTANTS = {STORAGE: [
      "'review' not found in"),
     ("failed_close_starts_nothing", '.strip() == "CLOSE THE REVIEW"', ".strip()",
      "Closed not raised : expected: the review stays open"),
-    ("failed_close_starts_nothing", "            if str(error) != ATTENTION:\n",
-     '            if command == "review":\n                live()\n            if str(error) != ATTENTION:\n',
+    ("failed_close_starts_nothing", "        except BaseException:\n            print(",
+     '        except BaseException:\n            if command == "review":\n                live()\n            print(',
      "Lists differ: ['app', 'edge', 'retain'] != []"),
     ("review_needs_an_owner", 'require(json.loads(core("review"))["owner"],', "require(True,",
      "nobody expected: Which work may go on? all, none, or numbers as 1 3 5-9 [n"),
     ("review_needs_an_owner", 'if found["codes"]:', "if False:",
      "'no recovery codes' not found in"),
-    ("next_step", "    if unfinished().exists():\n        return", "    if False:\n        return",
-     "Regex didn't match: '^empty unfinished, then the same restore' not found i"),
+    ("next_step", "half = unfinished().exists() and", "half = False and",
+     "Regex didn't match: '^empty unfinished, then restore' not found i"),
     ("next_step", "    if not unfinished().exists():", "    if True:",
      "backup unavailable"),
-    ("next_step", "running >= set(REVIEW_SERVICES if review else SERVICES)", '"app" in running',
+    ("next_step", "services >= set(REVIEW_SERVICES if review else SERVICES)", '"app" in services',
      "'nothing, Weft is open' != 'seal, then open --allow-delivery'"),
-    ("next_step", 'if target != (home / "release").read_text().strip() and not review:', "if False:",
+    ("next_step", "old = mine and not review and", "old = False and",
      "'seal, then open --allow-delivery' != 'update, then open --allow-delivery'"),
-    ("next_step", 'return opening if ready else "seal, then " + opening', "return opening",
+    ("next_step", "stale=not ready and not old", "stale=False",
      "'open --allow-delivery' != 'seal, then open --allow-delivery'"),
-    ("next_step", 'opening = "open --review" if review else "open --allow-delivery"', 'opening = "open --allow-delivery"',
+    ("next_step", "found.update(review=review,", "found.update(review=False,",
      "'seal, then open --allow-delivery' != 'seal, then open --review'"),
-    ("next_step_of_an_overtaken_copy", 'if owner != state["owner"] and not ready:', "if False:",
+    ("next_step_of_an_overtaken_copy", "overtaken=not mine and not ready", "overtaken=False",
      "Regex didn't match: '^find the source' not found in 'seal, then open --rev"),
     ("compose_is_checked_first", '    dc("config", "--quiet")\n', "",
      "Closed not raised : expected: Install the Docker Compose version named in "),
@@ -200,8 +202,6 @@ MUTANTS = {STORAGE: [
      "'Without a holder: 4 contacts' not found in"),
     ("drill", "    warning |= not readable\n", "",
      "Closed not raised : expected: attention"),
-    ("accept_gap", "gap=bool(attempt)", "gap=False",
-     "{'com[111 chars]mple'}], 'gap': False, 'head': 1, 'state': {'users': 'sour"),
     ("owner", 'require(person, "nothing changed")', "person = person or owners[0]",
      "Closed not raised : expected: nothing changed"),
     ("owner", 'witness.certify(owner, snapshot(), sealed=state["sealed"])', "pass",
@@ -256,6 +256,39 @@ MUTANTS = {STORAGE: [
      'does not match "rights head unsealed, final source sync requi'),
     ("drill", 'require(not drill or (command in ("restore", "status", "empty") and not gap),', "require(True,",
      'does not match "rights head unsealed, final source sync requi'),
+    ("outside_settings", "if line[1] in KEPT", "if True",
+     "WEFT_LATER=sample-value"),
+    ("outside_settings", "for name in cfg if name not in KEPT", "for name in cfg if name not in KEPT and cfg[name]",
+     "type again only the ones you still want: WEFT_SMTP_PASSWORD WEFT_LATER"),
+    ("outside_settings", "def restore(archive, journal, receipt, notices):", "def restore(archive, journal, receipt, _, notices=[]):",
+     "type again only the ones you still want: WEFT_SMTP_PASSWORD WEFT_LATER"),
+    ("drill_changes_no_setting", "if copy and not drill else []", "if copy else []",
+     "Lists differ: ['weft.env'] != []"),
+    ("isolation", '        run(HERE / "isolate.sh", "on", "weft-app:" + release)\n', "",
+     "'weft-app:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa') is not in list"),
+    ("isolation", '        dc("up", "--no-start", "db")\n', "",
+     "('up', '--no-start', 'db') is not in list"),
+    ("isolation_holds_to_the_end", 'require(isolation() == "on", "the containers of', 'require(True, "the containers of',
+     'does not match "the isolation ended during the restore'),
+    ("isolation_holds_to_the_end", 'require(isolation() == "on", "the isolation', 'require(True, "the isolation',
+     "Closed not raised : expected: the isolation ended during the restore"),
+    ("review_defaults", 'item["id"][-12:], ', "",
+     "1. message: a 000000000001"),
+    ("review_defaults", '"time unknown")[:19]', '"time unknown")[:16]',
+     "1. message: a 000000000001"),
+    ("first_witness_before_its_approval", "        witness.certify(owner, snapshot(), initial=True)\n",
+     "        unfinished().unlink()\n        witness.certify(owner, snapshot(), initial=True)\n",
+     "empty unfinished, then install. Nobody opened a copy"),
+    ("next_step_of_a_drill", '    ("half present", "empty unfinished, then"),\n', "",
+     "(1, 'restore --drill') != (1, 'empty unfinished"),
+    *[("every_state_has_a_way", f'    ("{marks}", ', '    ("never", ', why) for marks, why in [
+        ("blind", "missing independent rights head"), ("half present", "need an empty dedicated Docker host"),
+        ("bare history uncut", "run isolate.sh on"), ("bare history unsealed", "rights head unsealed"),
+        ("bare history", "existing rights history"), ("unnamed", "invalid WEFT_HOME/release"),
+        ("asleep", "failed during identifying database"), ("overtaken", "restored copy cannot certify itself"),
+        ("cut running", "unknown command"), ("cut", "run isolate.sh off"), ("running review", "Tuples differ"),
+        ("running", "a circle"), ("old", "stale recovery approval"), ("stale", "stale recovery approval"),
+        ("review", "the review of this restored copy is not closed"), ("bare", "a circle")]],
     ("drill", "            return\n        if attempt", "            pass\n        if attempt",
      "an approval in a drill"),
     ("drill_place", "require(not any(home == p", "require(True or not any(home == p",
@@ -271,6 +304,10 @@ MUTANTS = {STORAGE: [
     ("settings_are_named", "on line {number} of", "in",
      "Regex didn't match: 'line \\\\d+ of weft.env' not found in"),
 ], "test_server.Streams.test_": [
+    ("every_setting_is_known", '"WEFT_VAPID_PUBLIC_KEY", "WEFT_VAPID_PRIVATE_KEY",\n', "\n",
+     "Items in the first set but not the second"),
+    ("every_setting_is_known", 'KEPT = {*KEYS,', 'KEPT = {*KEYS, "WEFT_SMTP_PASSWORD",',
+     "Items in the second set but not the first"),
     ("broken_dump", "code, output = process.returncode, None", "code, output = 0, None",
      "Closed not raised"),
     ("broken_dump", "code, output = result.returncode, result.stdout", "code, output = 0, None",
@@ -282,16 +319,20 @@ def caught(mutant):
     suite, case, before, after, why, *places = mutant
     with tempfile.TemporaryDirectory() as tmp:
         hits = 0
+        place = Path(tmp) / "production"
+        place.mkdir()
+        (place.parent / "test-server").symlink_to(here.parent / "test-server")
+        (place / "compose.yaml").symlink_to(here / "compose.yaml")
         for file in ("server.py", "storage.py", "test_server.py", "test_storage.py"):
             code = (here / file).read_text()
             if file in ("server.py", "storage.py"):
                 hits += code.count(before)
                 code = code.replace(before, after)
-            (Path(tmp) / file).write_text(code)
+            (place / file).write_text(code)
         if hits != (places or [1])[0]:
             return f"{hits} places to change: {before}"
-        run = subprocess.run([sys.executable, "-B", "-m", "unittest", suite + case],
-                             cwd=tmp, capture_output=True, text=True)
+        run = subprocess.run([sys.executable, "-B", "-m", "unittest", "-f", suite + case],
+                             cwd=place, capture_output=True, text=True)
         # The last error is the one the test saw. A crash or another refusal is
         # not a proof, so every mutant says which words must be there.
         seen = re.findall(r"^\w[\w.]*(?:Error|Closed): .*$", run.stderr, re.M)

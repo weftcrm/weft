@@ -116,6 +116,15 @@ class Guards(unittest.TestCase):
         with self.assertRaisesRegex(Closed, "existing rights history"):
             self.replica.certify("source", self.empty, initial=True)
 
+    def test_stopped_first_write(self):
+        """The first journal alone holds no decision, so the same installation may start again."""
+        self.replica.path.unlink()
+        self.path.unlink()
+        self.assertTrue(self.replica.blank())
+        self.replica.certify("other", self.empty, initial=True)
+        self.assertEqual(self.replica.read(sealed=True)[0]["owner"], "other")
+        self.assertFalse(self.replica.blank())
+
     def test_retained_journals(self):
         for _ in range(4):
             self.replica.certify("source", self.live)

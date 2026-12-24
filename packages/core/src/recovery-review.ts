@@ -5,7 +5,7 @@
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { hashResetToken, resetLink, resetLinkKey, resetToken } from "./password-reset.ts";
-import { CUSTODY, HELD, OWNER, resetFactor, SUSPENDED, voidPasswords } from "./recovery-state.ts";
+import { HELD, OWNER, resetFactor, SUSPENDED, voidPasswords } from "./recovery-state.ts";
 
 export type Phase = "open" | "review";
 
@@ -35,7 +35,7 @@ type Source = {
   when: string;
   cancel: string;
 };
-/** Everything that waits for a worker. A test names the other tables the workers change. */
+/** Everything that waits for a worker or for a setting. A test names every other mark of waiting work. */
 export const WAITING: Source[] = [
   {
     what: "job",
@@ -77,6 +77,24 @@ export const WAITING: Source[] = [
     at: "created_at",
     when: "direction='outbound' and delivery_status='queued'",
     cancel: "delivery_status='failed'",
+  },
+  {
+    what: "RECEIVED attachment",
+    from: "weft.conversation_messages",
+    kind: "'whatsapp'",
+    at: "created_at",
+    when: "direction='inbound' and wa_media is not null and not imported",
+    // The conversation says that the file never arrived, as for one over the limit.
+    cancel:
+      "wa_media=null,wa_lease=null,wa_filename=null,wa_mime=null,mail_skipped=array[67108865::bigint]",
+  },
+  {
+    what: "RECEIVED email",
+    from: "weft.connector_inbox",
+    kind: "'email'",
+    at: "received_at",
+    when: "mail_pending",
+    cancel: "mail_pending=false,payload=''::bytea",
   },
   {
     what: "sequence",
@@ -131,7 +149,7 @@ export type Review = {
 export async function readReview(client: pg.ClientBase): Promise<Review> {
   const custody = HELD.map(
     ({ table, column }) =>
-      `select '${table}' as name,count(*)::integer as n from weft.${table} where ${column}=(select id from weft_auth.users where email='${CUSTODY}')`,
+      `select '${table}' as name,count(*)::integer as n from weft.${table} where ${column}=weft.technical_holder()`,
   );
   const { rows } = await client.query<Review>(
     `with waiting as (${WAITING.map(
@@ -193,10 +211,11 @@ export async function closeReview(client: pg.ClientBase, company: string, decisi
     decision.enter.some((person) => !people.has(person))
   )
     throw new Error("The review changed. Start it again");
-  for (const source of WAITING)
+  const cancelled = decision.shown.filter((id) => !decision.release.includes(id));
+  for (const { from, when, cancel } of WAITING)
     await client.query(
-      `update ${source.from} set ${source.cancel} where '${source.from}:'||id=any($1::text[])`,
-      [decision.shown.filter((id) => !decision.release.includes(id))],
+      `update ${from} set ${cancel} where $1::text[] is not null and ${when} and '${from}:'||id=any($2::text[])`,
+      [INTERNAL, cancelled],
     );
   await client.query(
     "update weft_auth.users set deactivated_at=null where id=any($1::uuid[]) and deactivated_at='infinity'",

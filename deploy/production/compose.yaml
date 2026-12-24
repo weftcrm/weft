@@ -79,12 +79,3 @@ services:
     environment:
       WEFT_COMPANY_ID: ${WEFT_COMPANY_ID:?missing WEFT_COMPANY_ID}
       WEFT_DATABASE_URL: postgres://weft_runtime:${WEFT_RUNTIME_PASSWORD:?missing WEFT_RUNTIME_PASSWORD}@db:5432/weft
-
-# isolate.sh knows the networks of this project by these names.
-networks:
-  internal:
-    driver_opts:
-      com.docker.network.bridge.name: weft-internal
-  public:
-    driver_opts:
-      com.docker.network.bridge.name: weft-public
