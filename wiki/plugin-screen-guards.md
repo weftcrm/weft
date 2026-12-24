@@ -10,7 +10,7 @@ node scripts/screen-mutants.mjs second-policy guard-webrtc
 
 The attribute `sandbox` of the frame repeats the header, and the tests also run without the attribute: `sandbox` and `own-origin` change the header alone. Where two guards stop the same thing, the row removes both, because one alone changes nothing that a test can see: `guard-webrtc` and `guard-history` also remove the check in front of the publisher's script, `guard-links` and `guard-new-names` also remove the check at the end of the guard, `guard-checks-itself` weakens both checks of the guard, and `only-weft-page` also removes `frame-ancestors`.
 
-**Measured on 2026-12-24:** all 94 rows were caught, in the engine or on the server in the last column. After the page got its periods, the 16 rows about the check, the name and the calls were run again. On macOS the WebKit rows need an unlocked screen: WebKit draws no frame behind a locked one.
+**Measured on 2026-12-24:** all 98 rows were caught, in the engine or on the server in the last column. After the proposals went behind the gate of the page, the 35 rows that change the script of the page were run again. On macOS the WebKit rows need an unlocked screen: WebKit draws no frame behind a locked one.
 
 | Row                   | What it protects                                                      | Measured in   |
 | --------------------- | --------------------------------------------------------------------- | ------------- |
@@ -60,6 +60,9 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `name-at-opening`     | A screen opens without the name.                                      | Chromium      |
 | `late-name`           | **Shared screen** stops the name that is still on its way.            | Chromium      |
 | `older-period`        | An answer from before a close, a return or a press counts no more.    | WebKit        |
+| `gate`                | No call leaves after a return before a good check.                    | Chromium      |
+| `after-the-end`       | Nothing leaves after the end, also not the next try of a call.        | Chromium      |
+| `joined-checks`       | Quick returns end in one last check.                                  | Chromium      |
 | `name-in-title`       | No title holds the name.                                              | Chromium      |
 | `password-note`       | The bar says that Weft asks for no password.                          | Chromium      |
 | `only-weft-frame`     | The document is not given to a tab.                                   | Chromium      |
@@ -78,6 +81,7 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `offer-turn`          | A proposal waits for its turn, as a call does.                        | Chromium      |
 | `offer-answer`        | The screen learns the status of a proposal and not the reason.        | Chromium      |
 | `offer-period`        | An old proposal opens no page after **Shared screen** or a return.    | Chromium      |
+| `offer-gate`          | No proposal leaves after a return before a good check.                | Chromium      |
 | `offer-note`          | The reason stays in the bar when Weft asks about the rights again.    | Chromium      |
 | `offer-origin`        | Only a page of Weft sends a proposal.                                 | PostgreSQL 19 |
 | `offer-kinds`         | A screen proposes only the kinds of line of its own card.             | PostgreSQL 19 |

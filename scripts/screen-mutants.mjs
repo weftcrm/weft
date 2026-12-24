@@ -311,8 +311,8 @@ const rows = {
     [
       [
         SCRIPT,
-        "        body,\n",
-        "        body: JSON.stringify({ ...JSON.parse(body), key: crypto.randomUUID() }),\n",
+        "ask(url, body, Math.min",
+        "ask(url, JSON.stringify({ ...JSON.parse(body), key: crypto.randomUUID() }), Math.min",
       ],
     ],
     web,
@@ -389,6 +389,17 @@ const rows = {
     ],
     web,
     inEngine("chromium", "throws away every answer"),
+  ],
+  "offer-gate": [
+    [
+      [
+        SCRIPT,
+        "await leave(config.propose, body, Date.now() + 30 * SECOND)",
+        "await ask(config.propose, body, 30 * SECOND)",
+      ],
+    ],
+    web,
+    inEngine("chromium", "lets a call or a proposal leave"),
   ],
   "offer-note": [
     [[SCRIPT, "const say = (text) => {", 'const say = (text) => { note("");']],
@@ -493,17 +504,17 @@ const rows = {
     inEngine("chromium", "asks every thirty"),
   ],
   "cover-after-sleep": [
-    [[SCRIPT, "cover(config.text.checking);", ""]],
+    [[SCRIPT, "  cover(config.text.checking);\n", ""]],
     web,
     inEngine("chromium", "covers the screen"),
   ],
   "check-after-return": [
-    [[SCRIPT, "    next();\n    nextCheck = now;\n", "    nextCheck = now;\n"]],
+    [[SCRIPT, "  silent = 0;\n  next();\n", "  silent = 0;\n"]],
     web,
     inEngine("chromium", "uncovers the screen"),
   ],
   "ready-after-return": [
-    [[SCRIPT, 'if (!away) cover("");', 'cover("");']],
+    [[SCRIPT, 'if (good) cover("");', 'cover("");']],
     web,
     inEngine("chromium", "uncovers the screen"),
   ],
@@ -531,11 +542,29 @@ const rows = {
   "older-period": [
     [
       [SCRIPT, "  stop.abort();\n", ""],
-      [SCRIPT, "if (over || period !== mine) return;", "if (over) return;"],
-      [SCRIPT, "    if (period !== mine) continue;\n", ""],
+      [SCRIPT, "while (answer.mine !== period);", "while (false);"],
+      [SCRIPT, "    if (mine !== period) continue;\n", ""],
     ],
     web,
     inEngine("webkit", "throws away every answer"),
+  ],
+  gate: [
+    [[SCRIPT, "  while (!over && !good && Date.now() < until) await wait(SECOND / 10);\n", ""]],
+    web,
+    inEngine("chromium", "lets a call or a proposal leave"),
+  ],
+  "after-the-end": [
+    [
+      [SCRIPT, "if (!over) stop = new AbortController();", "stop = new AbortController();"],
+      [SCRIPT, "return over || left <= 0 ?", "return left <= 0 ?"],
+    ],
+    web,
+    inEngine("chromium", "lets nothing leave"),
+  ],
+  "joined-checks": [
+    [[SCRIPT, "    await wait(askedAt + SECOND - performance.now());\n", ""]],
+    web,
+    inEngine("chromium", "joins quick returns"),
   ],
   "name-in-title": [
     [
