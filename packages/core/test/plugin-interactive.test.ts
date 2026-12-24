@@ -1,6 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+
+import { generateKeyPairSync } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { afterEach, expect, it, vi } from "vitest";
-import { interactiveSettings, trustServes } from "../src/plugin-integrity/private.ts";
+import {
+  configuredPrivateTrustConfig,
+  encodePrivateTrustConfig,
+  interactiveSettings,
+  interactiveTrustConfig,
+  trustServes,
+} from "../src/plugin-integrity/private.ts";
 import { RunnerError } from "../src/plugin-runner/errors.ts";
 import {
   type InteractiveWork,
@@ -59,6 +70,26 @@ it("gives the names of the published web app to interactive operations alone", (
   expect(trustServes(null, interactive, "digest")).toBe(false);
 });
 
+it("reads the published keys for nothing but the interactive settings", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "weft-interactive-keys-"));
+  try {
+    const path = join(directory, "keys.json");
+    const { publicKey } = generateKeyPairSync("ed25519");
+    const publishers = { bottega: [generateKeyPairSync("ed25519").publicKey] };
+    await writeFile(path, encodePrivateTrustConfig({ reviewerActive: publicKey, publishers }));
+    vi.stubEnv("WEFT_PLUGIN_ARTEFACT_STORE", undefined);
+    vi.stubEnv("WEFT_PRIVATE_PLUGIN_KEYS", undefined);
+    vi.stubEnv("WEFT_INTERACTIVE_PLUGIN_STORE", directory);
+    vi.stubEnv("WEFT_INTERACTIVE_PLUGIN_KEYS", path);
+    expect(await interactiveTrustConfig()).toMatchObject({ serves: "interactive" });
+    expect(await configuredPrivateTrustConfig()).toBeNull();
+    vi.stubEnv("WEFT_PRIVATE_PLUGIN_KEYS", path);
+    expect(await configuredPrivateTrustConfig()).not.toBeNull();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 it("labels a queue ticket without a name, and apart for each company", () => {
   const ticket = queueTicket("person", "Company-A", "Person-A", "com.example.panels");
   expect(ticket).toEqual({
@@ -111,4 +142,21 @@ it("asks the database for a consent only in a read, for its own contact and purp
   expect(ask({}, { purpose: undefined })).toBe("denied");
   for (const method of ["consent.declared", "consent.history", "actions.call", "numbers.read"])
     expect(ask(own, {}, method), method).toBe("denied");
+});
+
+it("stages only a new record or an update, of a type of the contact", () => {
+  const manifest = { data: { adds: { recordTypes: ["panels.note"] } }, ui: [], actions: [] };
+  const work = { writes: true, reads: ["panels.stock"], manifest, staged: [] };
+  const write = (params: object, patch: object = {}) =>
+    interactiveRefusal({ ...work, ...patch } as unknown as InteractiveWork, "contact", {
+      id: "1",
+      token: "t",
+      method: "records.write",
+      params: { resource: "panels.note", op: "create", ...params },
+    } as Parameters<typeof interactiveRefusal>[2]);
+  for (const op of ["create", "update"]) expect(write({ op }), op).toBeUndefined();
+  for (const op of ["link", "undo", "delete", undefined])
+    expect(write({ op }), String(op)).toBe("denied");
+  expect(write({ resource: "panels.stock" })).toBe("denied");
+  expect(write({}, { writes: false })).toBe("denied");
 });

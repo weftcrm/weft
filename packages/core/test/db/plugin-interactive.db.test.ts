@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
-import type pg from "pg";
+import pg from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
 import {
@@ -707,6 +707,9 @@ it("refuses a request outside the declaration before it takes a turn", async () 
   }))
     expect(await call(id, request), name).toEqual({ status: "invalid" });
   expect(await call(id, { pluginId: "com.example.absent" })).toEqual({ status: "plugin_disabled" });
+  // Only the session of a person at a page may wait for an answer.
+  const assistant = { ...seller, credential: { kind: "assistant", token: "x".repeat(43) } };
+  expect(await call(id, {}, assistant as never)).toEqual({ status: "invalid" });
   expect(opened).toBe(0);
 });
 
@@ -1273,6 +1276,210 @@ it("opens every function for the contact of the context alone", async () => {
   }
 });
 
+it("enters a call only for its own person, session, plugin, contact and time", async () => {
+  const id = await contact();
+  const other = await contact("Bruno Verdi");
+  // The function by itself, without the policies and the checks that other functions repeat.
+  const root = new pg.Pool({ connectionString: db.adminUrl, max: 1 });
+  try {
+    await within(id, "panels.price@1", async (target, token) => {
+      const hash = createHash("sha256").update(token).digest();
+      const session = await admin.query<{ id: string }>(
+        "select id::text from weft_auth.sessions where user_id=$1 limit 1",
+        [owner.id],
+      );
+      await asViewer(root, company, target.actor, async (client) => {
+        await client.query("set local session_replication_role=replica");
+        const enter = async (contactId = id) =>
+          (
+            await client.query<{ id: string | null }>(
+              "select id from weft.interactive_enter($1,$2,$3)",
+              [hash, PLUGIN, contactId],
+            )
+          ).rows[0]?.id ?? null;
+        const context = (sql: string) => `update weft.plugin_contexts set ${sql}`;
+        const changes: Record<string, string> = {
+          person: context(`person='${owner.id}'`),
+          session: context(`session_id='${session.rows[0]?.id}'`),
+          chain: context(`plugin_chain=array['com.example.other','${PLUGIN}']`),
+          "an ordinary context": context("interactive=null"),
+          contact: context(`target='${other}'`),
+          time: context("expires_at=clock_timestamp()-interval '1 second'"),
+          "a disabled plugin": "update weft.plugins set state='disabled'",
+        };
+        for (const [label, sql] of Object.entries(changes)) {
+          await client.query("savepoint change");
+          const where = sql.includes("weft.plugins ") ? "plugin_id=$1" : "token_hash=$1";
+          const changed = await client.query(`${sql} where ${where}`, [
+            where.startsWith("plugin") ? PLUGIN : hash,
+          ]);
+          expect(changed.rowCount, label).toBe(1);
+          expect(await enter(), label).toBeNull();
+          await client.query("rollback to savepoint change");
+        }
+        expect(await enter(other)).toBeNull();
+        expect(await enter()).toEqual(expect.any(String));
+        // An open call serves the one scope that it was opened for.
+        const open = async (scope: string) =>
+          (
+            await client.query<{ id: string | null }>(
+              "select id from weft.plugin_context_for($1,$2,$3,'core.plugin.records@1',$4,clock_timestamp())",
+              [hash, target.actor.id, PLUGIN, scope],
+            )
+          ).rows[0]?.id ?? null;
+        expect(await open(id)).toEqual(expect.any(String));
+        expect(await open(other)).toBeNull();
+        expect(await open(company)).toBeNull();
+        // A catalogue is entered to read, never to write.
+        const catalogue = async (write: boolean) =>
+          (
+            await client.query<{ id: string | null }>(
+              "select id from weft.interactive_enter($1,$2,$3,'panels.stock',$4)",
+              [hash, PLUGIN, id, write],
+            )
+          ).rows[0]?.id ?? null;
+        expect(await catalogue(true)).toBeNull();
+        expect(await catalogue(false)).toEqual(expect.any(String));
+        expect(await open(company)).toEqual(expect.any(String));
+        // Each function closes the call again before its transaction goes on.
+        const { digest, publisher, version } = await liveCheck();
+        const parts: [string, unknown[]][] = [
+          ["interactive_record_list($1,$2,$3,'panels.stock',null,5,null)", []],
+          ["interactive_record_read($1,$2,$3,'panels.stock','oak',null)", []],
+          ["interactive_runner_person($1,$2,$3,$4,$5,$6)", [digest, publisher, version]],
+          ["interactive_readable($1,$2,$3,'{}')", []],
+        ];
+        for (const [part, more] of parts) {
+          await client.query(`select weft.${part}`, [hash, PLUGIN, id, ...more]);
+          expect([await open(id), await open(company)], part).toEqual([null, null]);
+        }
+      });
+    });
+  } finally {
+    await root.end();
+  }
+});
+
+it("does not take the record of another contact for one that the call may read", async () => {
+  const id = await contact();
+  const other = await contact("Bruno Verdi");
+  await outside(id, "panels.estimate", "mine", "1");
+  await outside(other, "panels.estimate", "theirs", "2");
+  // Without a subject of its own, only its contact tells whose record it is.
+  const found = await admin.query<{ record_key: string; id: string }>(
+    `select record_key, id::text from weft.plugin_data d where contact_id=any($1)
+       and not exists(select from weft.record_subjects s where s.record_id=d.id and s.subject_id<>d.contact_id)`,
+    [[id, other]],
+  );
+  const ids = Object.fromEntries(found.rows.map((row) => [row.record_key, row.id]));
+  await admin.query("delete from weft.record_subjects where record_id=any($1)", [
+    Object.values(ids),
+  ]);
+  await within(id, "panels.price@1", async (target, token) => {
+    const check = async (read: string[]) =>
+      checkInteractive(business, target, token, await liveCheck(), { read });
+    expect(await check([ids.mine as string])).toBe("ready");
+    expect(await check([ids.theirs as string])).toBe("denied");
+    expect(await check([null as never]), "a list that is not whole").toBe("denied");
+    // The same names in another plugin, and a row of a catalogue that hangs from a contact.
+    await admin.query("begin");
+    try {
+      await admin.query("set local session_replication_role=replica");
+      const plugin = (
+        await admin.query<{ id: string }>(
+          `insert into weft.plugins(company_id,id,plugin_id,manifest,state,context_revision)
+           select company_id,gen_random_uuid(),'com.example.twin',jsonb_set(manifest,'{id}','"com.example.twin"'),
+             'enabled',gen_random_uuid()
+           from weft.plugins where plugin_id=$1 returning id::text`,
+          [PLUGIN],
+        )
+      ).rows[0]?.id;
+      const twin = await admin.query<{ id: string }>(
+        `insert into weft.plugin_data(company_id,plugin,contact_id,resource,record_key,label,value)
+         values($1,$2,$3,'panels.estimate','twin','twin','"3"') returning id::text`,
+        [company, plugin, id],
+      );
+      const stock = `insert into weft.plugin_company_records
+        (company_id,plugin,resource,record_key,label,value,company_scoped)
+        values($1,$2,'panels.stock',$3,$3,'"4"',$4) returning id::text`;
+      const rows = [
+        await admin.query<{ id: string }>(stock, [company, plugin, "twin", true]),
+        await admin.query<{ id: string }>(stock, [company, await installation(), "hung", false]),
+        await admin.query<{ id: string }>(stock, [company, await installation(), "good", true]),
+      ].map((result) => result.rows[0]?.id as string);
+      await admin.query("commit");
+      expect(await check([twin.rows[0]?.id as string]), "a record of a twin").toBe("denied");
+      expect(await check([rows[0] as string]), "a catalogue of a twin").toBe("denied");
+      expect(await check([rows[1] as string]), "not of the company").toBe("denied");
+      expect(await check([rows[2] as string])).toBe("ready");
+    } finally {
+      await admin.query("rollback");
+      await admin.query("delete from weft.plugin_company_records where record_key=any($1)", [
+        ["twin", "hung", "good"],
+      ]);
+      await admin.query("delete from weft.plugin_data where record_key='twin'");
+      await admin.query("delete from weft.plugins where plugin_id='com.example.twin'");
+    }
+  });
+});
+
+it("answers no record that it cannot name to the host", async () => {
+  const id = await contact();
+  await outside(id, "panels.estimate", "mine", "1");
+  const read = async () =>
+    within(id, "panels.price@1", async (target, token) => [
+      (await readPluginRecord(business, target, token, "panels.estimate", "mine", ["value"]))
+        .status,
+      (
+        await listPluginRecords(business, target, token, {
+          resource: "panels.estimate",
+          fields: ["value"],
+        })
+      ).status,
+    ]);
+  expect(await read()).toEqual(["ok", "ok"]);
+  // As if the record went away between the answer and its id.
+  const source = async (name: string) =>
+    (
+      await admin.query<{ sql: string }>("select pg_get_functiondef($1::regproc) as sql", [
+        `weft.${name}`,
+      ])
+    ).rows[0]?.sql as string;
+  const ids = await source("interactive_ids");
+  const reader = await source("interactive_record_read");
+  await admin.query(
+    `create or replace function weft.interactive_ids(ctx weft.plugin_contexts,p_plugin text,p_resource text,keys text[])
+     returns uuid[] language sql stable set search_path='' as 'select null::uuid[]'`,
+  );
+  try {
+    expect(await read()).toEqual(["denied", "denied"]);
+  } finally {
+    await admin.query(ids);
+  }
+  expect(await read()).toEqual(["ok", "ok"]);
+  // And the host passes on no record that came without its id.
+  let answer: RpcResponse | undefined;
+  stage.plugin = async (_input, rpc) => {
+    answer = await rpc("records.read", {
+      resource: "panels.estimate",
+      recordId: "mine",
+      fields: ["value"],
+    });
+    return {};
+  };
+  await admin.query(
+    reader.replace("jsonb_build_object('ids',to_jsonb(ids))", "jsonb_build_object('none',1)"),
+  );
+  try {
+    await call(id, price);
+    expect(answer).toMatchObject({ ok: false });
+  } finally {
+    await admin.query(reader);
+  }
+  await call(id, price);
+  expect(answer).toMatchObject({ ok: true, result: { value: "1" } });
+});
+
 it("keeps the parts of a call away from every role of the application", async () => {
   const open = await admin.query<{ name: string }>(
     `select p.proname as name from pg_proc p where p.pronamespace='weft'::regnamespace
@@ -1338,6 +1545,17 @@ it("closes a named catalogue that has a level or belongs to contacts, in the dat
     // The operation names a type of linked records.
     await change(`jsonb_set(manifest,'{actions,0,interactive,reads}','["panels.shared"]')`);
     await outside(id, "panels.shared", "linked-named", "linked", [id]);
+    const { rows } = await admin.query(
+      `select t as type,weft.interactive_scope(p.manifest,jsonb_build_object('reads',
+           jsonb_build_array('panels.stock','panels.shared')),t) as scope
+         from weft.plugins p,unnest(array['panels.stock','panels.shared']) t where p.plugin_id=$1`,
+      [PLUGIN],
+    );
+    expect(rows).toEqual([
+      { type: "panels.stock", scope: "company" },
+      { type: "panels.shared", scope: null },
+    ]);
+    expect(await listed("panels.shared")).toEqual({ status: "denied" });
     await within(id, "panels.price@1", async (target, token) => {
       expect(
         await readPluginRecord(business, target, token, "panels.shared", "linked-named", ["value"]),

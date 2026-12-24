@@ -674,6 +674,26 @@ it("changes nothing where an installation already runs code on every entry", asy
   started = [];
   expect((await price()).status).toBe(200);
   expect(started).toEqual(["panels.price@1 at its own launcher"]);
+
+  // The interactive operation has no second way in: the older action entry does not run it.
+  started = [];
+  const { rows } = await admin.query<{ digest: string }>(
+    `select k.package_digest as digest from weft.private_plugin_packages k
+     join weft.plugins p on p.company_id=k.company_id and p.id=k.plugin where p.plugin_id=$1`,
+    [PANELS],
+  );
+  const declared = (operation: string) =>
+    runHostedPlugin(business, jobs, {
+      companyId: company,
+      pluginId: PANELS,
+      actor: seller,
+      operation,
+      packageDigest: rows[0]?.digest as string,
+      values: {},
+    });
+  expect(await declared("panels.price@1")).toBe("context_denied");
+  expect(started).toEqual([]);
+  expect(await declared("panels.run@1")).toBe("complete");
 });
 
 it("installs in a published installation only a package with code that has an interactive operation", async () => {

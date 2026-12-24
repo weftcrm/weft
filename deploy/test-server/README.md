@@ -289,9 +289,17 @@ packages there as `private-plugin-keys.json`, readable by everyone and writable
 by root. The launcher reads the same file for every job. Without it, private
 packages stay off and only the code of the official release can run.
 
+The web app gets the store and that file as `WEFT_INTERACTIVE_PLUGIN_STORE` and
+`WEFT_INTERACTIVE_PLUGIN_KEYS`. Only interactive operations read these names, so
+a private package with code opens nothing else: no contact tab, record action,
+flow, document or event. Do not give the web app `WEFT_PLUGIN_ARTEFACT_STORE` or
+`WEFT_PRIVATE_PLUGIN_KEYS`. MCP has no trust file and runs no private code.
+
 The launcher runs a bundle only when the digest of the bytes it copied is
 official, or when a signed review of exactly that digest is in the store. It
-does not know which installation approved the package, and an old approved
+checks the signature of the reviewer, which covers the digest and names the
+registered publisher. The signature of the publisher is checked when the package
+is inspected. The launcher does not know which installation approved the package, and an old approved
 package can run until its reviewer key is revoked or its publisher key is
 removed from the trust file. It passes the input and output of a job through
 its memory and never writes them.

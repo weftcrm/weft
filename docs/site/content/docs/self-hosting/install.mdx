@@ -110,6 +110,8 @@ The optional `reviewers.revoked` array accepts up to 128 withdrawn keys. Package
 
 For signed private packages containing `plugin.mjs`, set `WEFT_PLUGIN_ARTEFACT_STORE` to an existing, writable directory outside the checkout. Use an absolute path. Weft stores bundles by SHA-256 digest. See [signed private plugin packages](/docs/developers/plugins#signed-private-plugin-packages).
 
+These two settings open private code on every entry: contact tabs, record actions, flows, documents and events too. The [Docker installation](/docs/self-hosting/docker-compose#optional-plugin-launcher) does not set them for the web app. It uses `WEFT_INTERACTIVE_PLUGIN_KEYS` and `WEFT_INTERACTIVE_PLUGIN_STORE`, which open only [interactive operations](/docs/developers/plugins#interactive-operations). If `WEFT_PLUGIN_ARTEFACT_STORE` is set, Weft ignores those two.
+
 ## Set up the database
 
 From the repository:
