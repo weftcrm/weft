@@ -30,9 +30,13 @@ import {
   listPluginRecords,
   MIGRATOR_ROLE,
   mergeContacts,
+  openPersonalDocument,
   openPluginScreen,
   type PluginContextTarget,
   parsePrivateTrustConfig,
+  personalDocumentCounts,
+  personalDocumentLive,
+  personalDocuments,
   pluginsWithUnreadableScreens,
   RUNTIME_ROLE,
   readPluginScreen,
@@ -3015,10 +3019,6 @@ describe("a personal document", () => {
     };
     const erase = (id: string) => personRights(business, company, owner, id, "erase");
     const direct = await mine();
-    // The page of the document is not in the export yet, so the export says that it is not whole.
-    expect(await personRights(business, company, owner, direct, "export")).toMatchObject({
-      review: true,
-    });
     expect(await erase(direct)).toMatchObject({ review: false });
     expect(await stored(direct)).toEqual([]);
     // A record of the plugin holds the rest of the erasure for a decision of the owner.
@@ -3146,6 +3146,197 @@ describe("a personal document", () => {
       await admin.query("rollback");
       await changePlugin(business, company, owner, "enable", PLUGIN, options());
     }
+  });
+
+  const live = (contactId: string, id: string, print = false, as: WebActor = seller) =>
+    personalDocumentLive(business, company, as, contactId, id, print);
+  const prints = async (...contacts: string[]) =>
+    (
+      await admin.query<{ target_id: string; actor_name: string; body: object }>(
+        `select f.target_id, f.actor_name, c.body from weft.audit_facts f
+           join weft.audit_content c on c.fact_id=f.id
+         where action_id='core.plugin.document.printed' and target_id=any($1) order by f.occurred_at`,
+        [contacts],
+      )
+    ).rows;
+  /** The documents in the export of one person, with the files as text. */
+  const exported = async (contactId: string, as: WebActor = owner) => {
+    const given = await personRights(business, company, as, contactId, "export");
+    if (!given || !("data" in given)) throw new Error("No export");
+    const documents = (given.data as Record<string, unknown>).personalDocuments as {
+      name: string;
+      bytes: string;
+      title: string;
+      history: { event: string; at: string }[];
+    }[];
+    return {
+      review: given.review,
+      documents: documents.map(({ bytes, ...rest }) => ({
+        ...rest,
+        html: Buffer.from(bytes, "base64").toString(),
+      })),
+    };
+  };
+
+  it("opens on the page of its own contact only, and each print leaves a fact without content", async () => {
+    const [id, other] = [await agreed(), await agreed("Bruno Verdi")];
+    const document = await make(id);
+    const open = (contactId: string, name = document) =>
+      openPersonalDocument(business, company, seller, contactId, name);
+    expect(await open(id)).toEqual({
+      lang: "en",
+      body: [
+        ["h1", {}, {}, ["Report"]],
+        ["p", {}, {}, ["Fit"]],
+      ],
+      style: expect.stringMatching(/^h1\{color:#\d{6}\}$/),
+      fonts: [],
+    });
+    expect(await personalDocuments(business, company, seller, id)).toMatchObject([
+      { id: document, plugin_id: PLUGIN, title: REPORT, lang: "en", created_at: expect.any(Date) },
+    ]);
+    for (const [contactId, name] of [
+      [other, document],
+      [randomUUID(), document],
+      ["x", document],
+      [id, randomUUID()],
+      [id, "x"],
+    ] as const) {
+      expect(await open(contactId, name)).toBeUndefined();
+      expect(await live(contactId, name)).toBe(false);
+      expect(await live(contactId, name, true)).toBe(false);
+    }
+    expect(await live(id, document)).toBe(true);
+    expect(await live(id, document, true, owner)).toBe(false);
+    expect(await prints(id, other)).toEqual([]);
+    expect([await live(id, document, true), await live(id, document, true)]).toEqual([true, true]);
+    const fact = { target_id: id, actor_name: seller.id, body: { plugin_id: PLUGIN, document } };
+    expect(await prints(id, other)).toEqual([fact, fact]);
+  });
+
+  it("goes to print with the right to read, and no more after a withdrawal", async () => {
+    const id = await agreed();
+    const document = await make(id);
+    const roles = await admin.query(
+      "delete from weft.role_grants where resource='contact' and operation='update' returning *",
+    );
+    expect(roles.rowCount).toBeGreaterThan(0);
+    try {
+      expect(await live(id, document, true)).toBe(true);
+    } finally {
+      for (const row of roles.rows)
+        await admin.query(
+          "insert into weft.role_grants select * from jsonb_populate_record(null::weft.role_grants,$1)",
+          [JSON.stringify(row)],
+        );
+    }
+    await setPersonSites(business, company, owner, seller.id, []);
+    try {
+      expect(await live(id, document, true)).toBe(false);
+    } finally {
+      await setPersonSites(business, company, owner, seller.id, [site]);
+    }
+    expect(await live(id, document)).toBe(true);
+    await consent(id, "no");
+    expect([await live(id, document), await live(id, document, true)]).toEqual([false, false]);
+    expect(await openPersonalDocument(business, company, seller, id, document)).toBeUndefined();
+    expect(await prints(id)).toHaveLength(1);
+  });
+
+  it("keeps its prints through a merge and its undoing", async () => {
+    const [absorbed, survivor] = [await agreed("Elena Blu"), await contact("Elena Blu")];
+    const document = await make(absorbed);
+    await mergeContacts(business, company, owner, survivor, absorbed);
+    expect(await live(absorbed, document, true)).toBe(false);
+    expect(await live(survivor, document, true)).toBe(true);
+    await unmergeContacts(business, company, owner, survivor, absorbed);
+    expect(await live(survivor, document)).toBe(false);
+    expect(await live(absorbed, document, true)).toBe(true);
+    // Each fact is on the contact that showed the document, and the export has both.
+    expect((await prints(absorbed, survivor)).map((row) => row.target_id)).toEqual([
+      survivor,
+      absorbed,
+    ]);
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      const { rows: given } = await admin.query(
+        "select jsonb_array_length(weft.personal_document_export(array[$1]::uuid[])#>'{0,printed}') as n",
+        [absorbed],
+      );
+      expect(given).toEqual([{ n: 2 }]);
+    } finally {
+      await admin.query("rollback");
+    }
+  });
+
+  it("is in the export of the person as a file to read, with what happened to it", async () => {
+    const mine = await contact("Carla Neri", site, owner);
+    await consentAs(owner, mine);
+    expect(await exported(mine)).toMatchObject({ documents: [] });
+    // As for the page: an owner who is not in charge of the contact gets nothing.
+    const other = await agreed();
+    await make(other);
+    expect(await personRights(business, company, owner, other, "export")).toBeNull();
+    stage.plugin = async () => tree("<b>Fit</b> & well");
+    const answer = await call(mine, report, owner);
+    if (answer.status !== "ok") throw new Error(answer.status);
+    await live(mine, String(answer.output.document), true, owner);
+    const { documents } = await exported(mine);
+    expect(documents).toEqual([
+      {
+        name: "document-1.html",
+        mediaType: "text/html",
+        title: "Panel report",
+        created: expect.any(String),
+        history: [
+          { event: "created", at: expect.any(String) },
+          { event: "printed", at: expect.any(String) },
+        ],
+        html: expect.stringContaining("<h1>Report</h1><p>&lt;b&gt;Fit&lt;/b&gt; &amp; well</p>"),
+      },
+    ]);
+    expect(documents[0]?.html).toContain("<title>Your document</title>");
+    expect(documents[0]?.html).toMatch(/h1\{color:#\d{6}\}<\/style>/);
+    // An export says nothing of the people of the company or of their numbers.
+    expect(JSON.stringify(documents)).not.toMatch(/Marco|Giulia|installation/);
+  });
+
+  it("asks for a review when the person who exports may not read it", async () => {
+    const id = await contact("Carla Neri", site, owner);
+    await consentAs(owner, id);
+    const before = (await exported(id)).review;
+    stage.plugin = async () => tree();
+    expect((await call(id, report, owner)).status).toBe("ok");
+    expect(await exported(id)).toMatchObject({
+      review: before,
+      documents: [{ title: "Panel report" }],
+    });
+    const grants = await admin.query(
+      `update weft.role_grants set fields=array_remove(fields,'notes')
+       where resource='contact' and 'notes'=any(fields) returning ctid`,
+    );
+    expect(grants.rowCount).toBeGreaterThan(0);
+    try {
+      expect(await exported(id)).toMatchObject({ review: true, documents: [] });
+    } finally {
+      await admin.query(
+        `update weft.role_grants set fields=array_append(fields,'notes') where ctid=any($1::tid[])`,
+        [grants.rows.map((row) => row.ctid)],
+      );
+    }
+  });
+
+  it("is counted for each plugin, only for a person who manages plugins", async () => {
+    const id = await agreed();
+    const count = async (as: WebActor = owner) =>
+      (await personalDocumentCounts(business, company, as)).get(PLUGIN);
+    const before = (await count()) ?? 0;
+    await make(id);
+    expect(await count()).toBe(before + 1);
+    expect(await personalDocumentCounts(business, company, seller)).toEqual(new Map());
+    await consent(id, "no");
+    expect((await count()) ?? 0).toBe(before);
   });
 
   it("refuses a package whose style, drawings or fonts break a rule", async () => {

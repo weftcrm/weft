@@ -556,6 +556,7 @@ describe("auth acceptance gate on the web", () => {
       "/consent",
       "/consent/file",
       "/consent/issue",
+      "/contacts/[id]/documents/[document]",
       "/contacts/[id]/files",
       "/contacts/[id]/plugin-records",
       "/contacts/[id]/plugin-tabs",

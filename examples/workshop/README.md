@@ -162,7 +162,8 @@ executable package and a verified runner, as above.
 `withDocument` in `package.ts` adds `workshop.plan@1` and the files of `documents/`. The operation answers with a
 [personal document](../../docs/site/content/docs/developers/plugins.mdx): a plan of the panels with a drawing and a
 table, in the language that the page asks for. `plan.json` holds the one board that every plan repeats, and `plan.css`
-the style. Weft checks the three parts and saves the plan with the consent for `archive`. All values are invented.
+the style. Weft checks the three parts and saves the plan with the consent for `archive`. It then opens from the contact,
+under **Documents**, and prints on one A4 sheet. All values are invented.
 
 ## Structure of a product line
 

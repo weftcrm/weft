@@ -18,6 +18,8 @@ export const DOCUMENT_LIMITS = Object.freeze({
   depth: 16,
   children: 1500,
   shapes: 200,
+  /** Characters of the shapes, where a shape counts every time it is drawn. */
+  repeated: 1_000_000,
   text: 4000,
   path: 32_768,
 });
@@ -142,7 +144,8 @@ export const DOCUMENT_ATTRIBUTES: Readonly<Record<string, readonly string[]>> = 
 
 export const DOCUMENT_PROBLEMS = Object.freeze({
   too_large: "The document, its drawings or its style are larger than the limit.",
-  too_many: "There are too many elements, shapes, rules or children.",
+  too_many:
+    "There are too many elements, shapes, rules or children, or large shapes are drawn too often.",
   too_deep: "The elements are nested too deeply.",
   shape: "This is not the JSON shape of a document. Check the member names and types.",
   language: "`lang` must be `en` or `it`.",
@@ -190,14 +193,16 @@ const refuse = (code: DocumentProblem["code"], where: string): never => {
   throw new Refused(code, where);
 };
 
+type Cost = { readonly drawn: number; readonly size: number };
 /** What one check collects. A shape is measured once and then counted wherever it is drawn. */
 type Walk = {
   elements: number;
   drawn: number;
+  repeated: number;
   heading: number;
   readonly ids: Set<string>;
   readonly links: [string, string][];
-  readonly shapes: ReadonlyMap<string, number>;
+  readonly shapes: ReadonlyMap<string, Cost>;
   readonly clips: ReadonlySet<string>;
 };
 type Place = "html" | "svg" | "shape" | "clip";
@@ -258,8 +263,10 @@ function checkNode(
   if (tag === "shape") {
     const cost = walk.shapes.get(given?.name as string);
     if (cost === undefined) throw new Refused("reference", `${where}.name`);
-    walk.drawn += cost;
-    if (walk.drawn > DOCUMENT_LIMITS.drawn) refuse("too_many", where);
+    walk.drawn += cost.drawn;
+    walk.repeated += cost.size;
+    if (walk.drawn > DOCUMENT_LIMITS.drawn || walk.repeated > DOCUMENT_LIMITS.repeated)
+      refuse("too_many", where);
   }
   const first = given ? 2 : 1;
   const children = node.length - first;
@@ -284,7 +291,7 @@ function checkNode(
     refuse(tag === "a" ? "text" : "heading", where);
 }
 
-type Known = { readonly shapes: Map<string, number>; readonly clips: Set<string> };
+type Known = { readonly shapes: Map<string, Cost>; readonly clips: Set<string> };
 
 /** Reads the named shapes and clips. The names belong to the author, so a path gives a position. */
 function readDrawings(value: Record<string, unknown>, known: Known, start: Walk): void {
@@ -304,13 +311,18 @@ function readDrawings(value: Record<string, unknown>, known: Known, start: Walk)
       for (const [at, node] of nodes.entries())
         checkNode(node, `${where}[${at}]`, place, "", 2, start);
       if (kind === "clips") known.clips.add(key);
-      else known.shapes.set(key, start.elements - before);
+      else
+        known.shapes.set(key, {
+          drawn: start.elements - before,
+          size: JSON.stringify(nodes).length,
+        });
     }
   }
 }
 const walker = (known: Known): Walk => ({
   elements: 0,
   drawn: 0,
+  repeated: 0,
   heading: 0,
   ids: new Set(),
   links: [],

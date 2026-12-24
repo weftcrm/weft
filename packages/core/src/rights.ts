@@ -4,6 +4,7 @@ import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
 import { exportFileBytes } from "./files.ts";
+import { exportedDocuments } from "./personal-document.ts";
 
 // These modules are handled together by person_request in a single transaction.
 // Additional stores (including external indexes) must register before opening.
@@ -35,6 +36,7 @@ export const coreStores = [
   "documentShares",
   "purchaseChoices",
   "recordSeries",
+  "personalDocuments",
 ] as const;
 
 export function rightsRegistry(required: readonly string[], handlers: readonly RightsHandler[]) {
@@ -79,6 +81,8 @@ export async function personRights(
         .map((module) => ({
           module,
           async handle() {
+            if (module === "personalDocuments")
+              return { review: false, data: exportedDocuments(row[module]) };
             if (module !== "files") return { review: false, data: row[module] };
             const data = [];
             for (const file of row.files)

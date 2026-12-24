@@ -248,6 +248,17 @@ describe("the tree of a document", () => {
       );
     expect(draws(11)).toBe("ok");
     expect(draws(12)).toMatch(/^too_many /);
+    // One element with a long path costs as much as many small ones when it is drawn often.
+    const path = [["path", { d: `M${"1 ".repeat(15_000)}` }]];
+    const size = JSON.stringify(path).length;
+    const repeats = (times: number) =>
+      found(
+        tree([h1, drawing(...Array.from({ length: times }, () => ["shape", { name: "a" }]))], {
+          shapes: { a: path },
+        }),
+      );
+    expect(repeats(Math.floor(DOCUMENT_LIMITS.repeated / size))).toBe("ok");
+    expect(repeats(Math.floor(DOCUMENT_LIMITS.repeated / size) + 1)).toMatch(/^too_many /);
     const many = Object.fromEntries(
       Array.from({ length: DOCUMENT_LIMITS.shapes + 1 }, (_, index) => [`s${index}`, [["rect"]]]),
     );

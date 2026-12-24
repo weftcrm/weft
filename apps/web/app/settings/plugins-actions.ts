@@ -10,6 +10,7 @@ import {
   installOfficialPlugin,
   installPlugin,
   ORBIO,
+  personalDocumentCounts,
   restorePlugin,
   SMS_ID,
   SURPLUS,
@@ -70,6 +71,12 @@ export async function submitPluginAction(form: FormData): Promise<void> {
           answer = "invalid";
         } else if (id === VENDITE_ID && action === "disable") {
           answer = (await venditeUserDisable(business, companyId, person)).answer;
+        } else if (
+          action === "uninstall" &&
+          form.get("documents") !== "yes" &&
+          (await personalDocumentCounts(business, companyId, person)).has(id)
+        ) {
+          answer = "documents";
         } else {
           answer = (await changePlugin(business, companyId, person, action, id)).answer;
         }

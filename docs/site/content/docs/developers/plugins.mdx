@@ -437,7 +437,7 @@ Tell the owner of the installation about these limits. They are the reason why s
 
 A personal document is one finished page about one contact, for example a plan with drawings and a table that a person reads at home or prints. An [interactive operation](#interactive-operations) of your plugin hands over the content once. Weft checks it against the lists below, saves it as it is and never changes it: a correction is a new document. Your code does not run when somebody reads it.
 
-This version checks and saves documents, and keeps them with the consent of the person. **No page of Weft shows one yet.** The page, the print and the export come with the next version.
+A person of the company opens it from the contact, on a page of its own, and can print it. [The page and the paper](#the-page-and-the-paper) says what you decide there and what Weft decides.
 
 Only a signed private package with code can make one. Declare the document next to `ui`, and name it in the operation in place of `outputSchema`:
 
@@ -568,6 +568,19 @@ units: % ch cm deg em fr mm pt px rem svh vh vw
 selectors: :first-child :focus-visible :last-child :not() :nth-child() :only-child ::after ::before
 ```
 
+### The page and the paper
+
+- Weft builds each element of your tree inside a shadow root, below a bar of its own with **Back to the contact** and **Print**. Your style reaches the document and nothing else. A style for `header` or `*` does not touch the bar, and nothing that you place can cover it.
+- `["shape", …]` becomes a `g` with the elements of the shape inside. A style that selects the children of a drawing must count on that `g`.
+- Where your style says nothing, the text is dark on white, in the font of the system, 16 px with a line height of 1.5. Give sizes in `rem` or `em`, so that the text grows with the setting of the reader, and use `pt` only in `@media print`.
+- The paper is A4 with margins of 14 mm above and below and 12 mm at the sides. Weft sets the sheet: `@page` is not in the list. Backgrounds and colours are printed. Many people print in grey, so do not let a colour alone carry a meaning.
+- Use `break-inside: avoid` on what must stay on one sheet, and `break-before: page` where a new sheet starts.
+- The title of the page is always **Your document**, or **Il tuo documento** for a person who uses Weft in Italian. It is also the title on paper and the name of a saved PDF. The title of your card appears only in the contact and in the export.
+- A link to an `id` moves inside the page. The address does not change.
+- The export of a person's data holds each document as one HTML file, with your style and your fonts inside it. It opens without Weft and without a network.
+
+Try each document at 320 px, with text at 200%, on paper in colour and in grey, and with the keyboard alone.
+
 ### Limits and problems
 
 ```text title="Limits"
@@ -580,6 +593,7 @@ drawn: 12000
 depth: 16
 children: 1500
 shapes: 200
+repeated: 1000000
 text: 4000
 path: 32768
 style rules: 800
@@ -588,7 +602,7 @@ style parts: 6
 style number: 10000
 ```
 
-`elements` counts what you write, `drawn` counts a shape each time it is drawn. Only the answer of an operation that makes a document can be larger than 64 KiB. Every other message of the plugin keeps its limit. A contact can have 20 documents. After that the call answers `document_limit`.
+`elements` counts what you write, `drawn` counts the elements of a shape each time it is drawn, and `repeated` counts its characters in the same way. Only the answer of an operation that makes a document can be larger than 64 KiB. Every other message of the plugin keeps its limit. A contact can have 20 documents. After that the call answers `document_limit`.
 
 When the call succeeds, `output` is `{ "document": "<id>" }`. When Weft refuses the content, the answer is `invalid_output` with a `problem`, and nothing is saved:
 
@@ -601,7 +615,7 @@ When the call succeeds, `output` is `{ "document": "<id>" }`. When Weft refuses 
 | Code | What to do |
 | --- | --- |
 | `too_large` | The document, its drawings or its style are larger than the limit. |
-| `too_many` | There are too many elements, shapes, rules or children. |
+| `too_many` | There are too many elements, shapes, rules or children, or large shapes are drawn too often. |
 | `too_deep` | The elements are nested too deeply. |
 | `shape` | This is not the JSON shape of a document. Check the member names and types. |
 | `language` | `lang` must be `en` or `it`. |

@@ -33,6 +33,7 @@ import {
   contactRelationCursor,
   contactRelationSearch,
   metaQueued,
+  personalDocuments,
   personRights,
   type ReminderState,
   webReminderStatuses,
@@ -101,6 +102,7 @@ import { Activities } from "./activities";
 import { ConsentControls } from "./consent";
 import { FileLinkOnce } from "./files/link";
 import { ActivityFeed, NoteForm, Upcoming } from "./overview";
+import { PersonalDocuments } from "./personal-documents";
 import {
   DataHeading,
   RecordDialog,
@@ -776,6 +778,7 @@ export default async function ContactPage({
     loadedDeals,
     loadedQuotes,
     consents,
+    documents,
   ] = await Promise.all([
     readContactStatusFor(person, contact.id),
     readContactDuplicatesFor(person, contact.id),
@@ -790,6 +793,7 @@ export default async function ContactPage({
     dealRead,
     quoteRead,
     pool && companyId ? consentOptions(pool, companyId, person, contact.id).catch(() => []) : [],
+    pool && companyId ? personalDocuments(pool, companyId, person, contact.id).catch(() => []) : [],
   ]);
   const dealBundle = loadedDeals;
   const quoteBundle = loadedQuotes;
@@ -904,6 +908,12 @@ export default async function ContactPage({
                 status={status}
                 files={files ?? null}
                 now={now}
+              />
+              <PersonalDocuments
+                locale={locale}
+                contact={contact.id}
+                documents={documents}
+                time={time}
               />
               <section id="contact-plugins" tabIndex={-1} aria-label={t("contacts.plugins")}>
                 {pool &&

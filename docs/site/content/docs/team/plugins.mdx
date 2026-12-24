@@ -159,9 +159,21 @@ A person who cannot open such a page sees no reason. When Weft cannot read or ch
 
 ## Personal documents from a plugin
 
-A signed private plugin can prepare a document about one contact, for example a plan with drawings and a table. The publisher composes it. Weft checks its form and style, saves it as it is and lets nobody change it. The permission summary names each kind of document before you install the plugin. This version of Weft saves these documents and does not show them yet, and an export of a person's data does not hold them: it asks for a review.
+A signed private plugin can prepare a document about one contact, for example a plan with drawings and a table. The publisher composes it. Weft checks its form and style, saves it as it is and lets nobody change it. The permission summary names each kind of document before you install the plugin.
 
-A document needs the person's consent for the purpose that the plugin declares. Weft deletes it when the person withdraws that consent, when you erase the person, or when the plugin is removed with its data. Switching the plugin off or updating it changes nothing. A contact can have 20 documents.
+The contact shows its documents under **Documents**, the newest first. Select one to open it on a page of its own, without other data of the contact. The title of that page is always **Your document**, so the tab, the paper and the name of a saved PDF do not say what it is about.
+
+- **Who can open it.** A person who may read the notes of the contact, with the same limits as the plugin's records for that purpose. A person who only reads can open and print it.
+- **Print** checks the right and the consent again, writes the print in **History** and then opens the print window of the browser. If Weft does not answer, it does not print. The menu of the browser also prints: Weft writes that print in the history when it can, but cannot stop it.
+- **History** says who made a document and who sent it to print, and never what it holds. It cannot say whether the paper came out.
+- **The export of the person's data** holds each document as a file that opens in any browser, with the dates on which it was made and printed. If you may not read the notes of the contact, the export leaves the documents out and asks for a review.
+- **After a merge** the documents are on the contact that remains. If you undo the merge, they go back.
+
+A document needs the person's consent for the purpose that the plugin declares. Weft deletes it when the person withdraws that consent, when you erase the person, or when the plugin is removed with its data. A page that is already open closes when somebody comes back to it or prints from it. A copy on paper or in a PDF stays with whoever has it. Switching the plugin off or updating it changes nothing.
+
+Before you remove a plugin that holds documents, **Settings → Plugins** gives their number and asks you to confirm. After the removal nobody can open them. Install the plugin again within 30 days to get them back. After that they are deleted with the rest of its data.
+
+When you restore an older copy of the database, Weft deletes again the documents of each person who withdrew the consent or was erased after that copy. A contact can have 20 documents.
 
 ## Control assistant access to private lists and record changes
 
