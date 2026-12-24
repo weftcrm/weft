@@ -8,6 +8,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { MIGRATOR_ROLE, RUNTIME_ROLE, withCompany } from "../../src/index.ts";
 import {
   applyState,
+  checkState,
   currentState,
   openReviews,
   type RecoveryState,
@@ -15,7 +16,8 @@ import {
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
 
 const company = randomUUID();
-const ids = new Map<string, string>();
+// Olga comes first, so she is the owner who receives what has no holder.
+const ids = new Map([["olga", "00000000-0000-4000-8000-000000000001"]]);
 const id = (name: string) => {
   if (!ids.has(name)) ids.set(name, randomUUID());
   return ids.get(name) as string;
@@ -61,7 +63,9 @@ const ARCHIVE = () => `
     values ('${company}','${id("assistant")}',sha256('token'),'mcp',now()+interval '1 hour',true);
   insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id)
     select '${company}',c.id::uuid,'person',c.name,'${id("north")}','${id("anna")}','${id("anna")}',(select id from weft.contact_statuses limit 1)
-    from (values ('${id("mara")}','Mara'),('${id("nadia")}','Nadia')) c(id,name);
+    from (values ('${id("mara")}','Mara'),('${id("nadia")}','Nadia'),('${id("pia")}','Pia'),('${id("late")}','Late')) c(id,name);
+  insert into weft.records(company_id,id,version_id,site_id,assignee,data)
+    values ('${company}','${id("record")}','${randomUUID()}','${id("north")}','${id("anna")}','{}');
   insert into weft.contact_channels(company_id,contact_id,kind,value) values ('${company}','${id("mara")}','phone','+39 000 0000001');
   insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint,consent_purpose,link_hash,expires_at)
     select '${company}',a.id::uuid,'consent','image/png','sample.png','x',sha256('x'),'archive',
@@ -78,13 +82,31 @@ const ARCHIVE = () => `
   insert into weft.import_sessions(company_id,id,opened_by,source,adapter_kind,adapter_version,batch_key,token_hash,state,expires_at)
     values ('${company}','${randomUUID()}','${id("olga")}','sample','sample',1,'one',sha256('i'),'open',now()+interval '1 hour');
   insert into weft.plugins(company_id,id,plugin_id,manifest,state)
-    values ('${company}','${id("plugin")}','com.example.archive','{"id":"com.example.archive"}','enabled');
+    values ('${company}','${id("plugin")}','com.example.archive','{"id":"com.example.archive"}','enabled'),
+      ('${company}','${id("outside")}','com.example.outside','{"id":"com.example.outside","connectors":[]}','enabled'),
+      ('${company}',gen_random_uuid(),'com.weft.conversations','{"id":"com.weft.conversations"}','enabled');
+  insert into weft.connector_keys(company_id,plugin,connector,id,origin,key_id,sealed,delegations)
+    values ('${company}','${id("outside")}','one',gen_random_uuid(),'https://api.example.org',repeat('a',32),decode(repeat('01',40),'hex'),'{"reply":"yes"}');
+  insert into weft.inbound_keys(company_id,plugin,connector,action,reference,key_id,sealed,proof_hash)
+    values ('${company}','${id("outside")}','one','receive',gen_random_uuid(),repeat('a',32),decode(repeat('01',40),'hex'),sha256('i'));
+  insert into weft.direct_keys(company_id,revision,settings,sealed) values ('${company}',gen_random_uuid(),'{"active":true}',decode(repeat('01',40),'hex'));
+  insert into weft.ai_accounts(company_id,person,provider,key_id,directory) values ('${company}','${id("olga")}','sample',repeat('a',32),repeat('a',64));
+  insert into weft.automation_rules(company_id,name,created_by,author,contact_id,installation,plugin_revision,action_ref,resource,label,value,trigger_ref,next_due)
+    values ('${company}','Rule','${id("olga")}','${id("olga")}','${id("mara")}','${id("plugin")}',gen_random_uuid(),'sample','contact','Sample','1','every5m',now());
   insert into weft.consent_requests(company_id,plugin,purpose,subject,token_hash,operator,site,responder,role,channel,card_hash,previous,expires_at,shown_variant)
-    values ('${company}','${id("plugin")}','archive','${id("mara")}',sha256('c'),'${id("anna")}','${id("north")}','${id("mara")}','self','link',sha256('k'),'none',now()+interval '1 hour','self');
+    values ('${company}','${id("plugin")}','archive','${id("pia")}',sha256('c'),'${id("anna")}','${id("north")}','${id("pia")}','self','link',sha256('k'),'none',now()+interval '1 hour','self');
   insert into weft.consent_declarations(company_id,id,plugin,purpose,subject,declared_by,reason)
     values ('${company}','${id("declaration")}','${id("plugin")}','archive','${id("mara")}','${id("anna")}','Said yes');
   insert into weft.conversation_channels(company_id,id,kind,line_key,label,updated_by) values ('${company}','${id("line")}','whatsapp_web','main','Main','${id("olga")}');
-  insert into weft.wa_lines(company_id,channel_id,id,account,phone_id) values ('${company}','${id("line")}','${id("web line")}','web:one','web:390000000009');
+  insert into weft.wa_lines(company_id,channel_id,id,account,phone_id,web_reminders) values ('${company}','${id("line")}','${id("web line")}','web:one','web:390000000009',true);
+  insert into weft.conversation_queues(company_id,channel_id,site_id,operators,delegated,purpose)
+    values ('${company}','${id("line")}','${id("north")}',array['${id("anna")}','${id("bruno")}']::uuid[],true,'reply');
+  insert into weft.conversation_channels(company_id,id,kind,line_key,label,updated_by) values ('${company}','${id("mailbox")}','email','box','Box','${id("olga")}');
+  insert into weft.mailboxes(company_id,channel_id,address,operator_id,site_id,delegated,consent_purpose)
+    values ('${company}','${id("mailbox")}','box@example.org','${id("anna")}','${id("north")}',true,'reply');
+  insert into weft.conversation_threads(company_id,id,channel_id,received_by,claimed_by) values
+    ('${company}','${id("released thread")}','${id("line")}','${id("olga")}','${id("anna")}'),
+    ('${company}','${id("taken thread")}','${id("line")}','${id("olga")}',null);
   insert into weft.purpose_erasures(company_id,id,subject_id,plugin,plugin_name,purpose,source,status)
     values ('${company}','${id("erasure")}','${id("mara")}','${id("plugin")}','Archive','archive','owner','review');
   insert into weft.purpose_erasure_items(company_id,id,erasure_id,kind,record_id,outcome,reason) values
@@ -100,10 +122,19 @@ const LATER = () => `
   delete from weft.user_roles where user_id='${id("anna")}' and role_id in (select id from weft.roles where ready_key='owner');
   insert into weft.user_roles(company_id,user_id,role_id) values ('${company}','${id("elena")}','${id("own")}');
   delete from weft.user_sites; insert into weft.user_sites(company_id,user_id,site_id) values ('${company}','${id("anna")}','${id("south")}');
+  insert into weft_auth.users(id,name,email) values ('${id("frida")}','frida','frida@example.org');
+  insert into weft.sites(company_id,id,name) values ('${company}','${id("west")}','West');
+  update weft.contacts set assignee='${id("carla")}',site_id='${id("west")}' where id='${id("mara")}';
+  update weft.contacts set assignee='${id("frida")}' where id='${id("nadia")}';
+  delete from weft.contacts where id='${id("late")}';
+  update weft.records set assignee='${id("carla")}',site_id='${id("south")}';
+  update weft.conversation_threads set claimed_by=null where id='${id("released thread")}';
+  update weft.conversation_threads set claimed_by='${id("carla")}' where id='${id("taken thread")}';
+  update weft.conversation_queues set operators=array['${id("carla")}','${id("frida")}']::uuid[];
+  update weft.mailboxes set operator_id='${id("frida")}';
   delete from weft.record_shares where id='${id("unshared")}';
   delete from weft.role_grants where role_id='${id("own")}' and operation='update';
   update weft.roles set assistants_allowed=false,second_factor_required=true where id='${id("own")}';
-  update weft.companies set assistants_enabled=false;
   insert into weft.mail_oppositions(company_id,address) values ('${company}',weft.mail_suppression_key('${company}','mara@example.org'));
   insert into weft.sms_oppositions(company_id,phone_key) values ('${company}',sha256('sms'));
   update weft.contact_channels set value='+39 000 0000002';
@@ -119,11 +150,30 @@ const LATER = () => `
   update weft.purpose_erasure_items set outcome='erased',decided_by='${id("olga")}',decided_at=now() where id='${id("erased item")}';
   update weft.purpose_erasure_items set outcome='kept',note='A written reason',decided_by='${id("olga")}',decided_at=now() where id='${id("kept item")}';
   insert into weft.purpose_erasure_items(company_id,erasure_id,kind,record_id,outcome,decided_by,decided_at)
-    values ('${company}','${id("erasure")}','original','${id("loose original")}','erased','${id("olga")}',now());
-  update weft.plugins set state='disabled';`;
+    values ('${company}','${id("erasure")}','original','${id("loose original")}','erased','${id("olga")}',now());`;
+
+/** What reaches outside, by the setting that starts it. */
+const OUTSIDE = `select jsonb_build_object(
+  'plugins',(select jsonb_agg(plugin_id) from weft.plugins where state='enabled'),
+  'delegated',(select count(*) from weft.connector_keys where delegations<>'{}'),
+  'inbound',(select count(*) from weft.inbound_keys),
+  'telephone',(select count(*) from weft.direct_keys where settings->>'active'='true'),
+  'accounts',(select count(*) from weft.ai_accounts where retry_at is null),
+  'mailboxes',(select count(*) from weft.mailboxes where delegated),
+  'queues',(select count(*) from weft.conversation_queues where delegated),
+  'channels',(select count(*) from weft.conversation_channels where active),
+  'reminders',(select count(*) from weft.wa_lines where web_reminders),
+  'rules',(select count(*) from weft.automation_rules where not paused)) as value`;
+const HOLDERS = () => `
+  select c.name||' '||u.name||' '||s.name as v from weft.contacts c join weft_auth.users u on u.id=c.assignee join weft.sites s on s.id=c.site_id
+  union all select 'record '||u.name||' '||s.name from weft.records c join weft_auth.users u on u.id=c.assignee join weft.sites s on s.id=c.site_id
+  union all select 'thread '||(t.id='${id("taken thread")}')||' '||u.name from weft.conversation_threads t join weft_auth.users u on u.id=t.claimed_by
+  union all select 'operator '||u.name from weft.conversation_queues q join weft_auth.users u on u.id=any(q.operators)
+  union all select 'mailbox '||u.name from weft.mailboxes q join weft_auth.users u on u.id=q.operator_id order by 1`;
 
 const LIVE = `select jsonb_build_object(
   'sessions',(select count(*) from weft_auth.sessions),
+  'codes',(select count(*) from weft_auth.recovery_codes),
   'resets',(select count(*) from weft_auth.password_resets where revoked_at is null),
   'installs',(select count(*) from weft.install_codes where revoked_at is null),
   'assistants',(select count(*) from weft.assistant_connections where state in ('live','pending')),
@@ -139,6 +189,11 @@ async function observe(client: pg.ClientBase) {
   const list = async (sql: string) => (await client.query<{ v: string }>(sql)).rows.map((r) => r.v);
   return {
     open: (await client.query(LIVE)).rows[0]?.value,
+    outside: (await client.query(OUTSIDE)).rows[0]?.value,
+    holders: (await list(HOLDERS())).sort(),
+    suspended: await list(
+      "select name as v from weft_auth.users where deactivated_at='infinity' order by 1",
+    ),
     active: await list(
       "select name as v from weft_auth.users where deactivated_at is null order by 1",
     ),
@@ -167,7 +222,7 @@ async function observe(client: pg.ClientBase) {
     mail: await list(
       `select (address=weft.mail_suppression_key('${company}','mara@example.org'))::text as v from weft.mail_oppositions`,
     ),
-    sms: await list("select count(*)::text as v from weft.sms_oppositions"),
+    sms: await list("select (phone_key=sha256('sms'))::text as v from weft.sms_oppositions"),
     // The number the archive knows, the one she wrote STOP from, and a sender
     // identity the last known state links to it.
     stopped: await list(
@@ -186,11 +241,30 @@ async function observe(client: pg.ClientBase) {
 
 const EXPECTED = {
   open: Object.fromEntries(
-    "sessions resets installs assistants tokens shares links signing questions capabilities imports"
+    "sessions codes resets installs assistants tokens shares links signing questions capabilities imports"
       .split(" ")
       .map((key) => [key, 0]),
   ),
-  active: ["anna", "carla", "dario", "elena", "olga", "otto"],
+  outside: {
+    plugins: ["com.example.archive"],
+    ...Object.fromEntries(
+      "delegated inbound telephone accounts mailboxes queues channels reminders rules"
+        .split(" ")
+        .map((key) => [key, 0]),
+    ),
+  },
+  holders: [
+    "Late olga North",
+    `Mara carla Location ${id("west").slice(0, 8)}`,
+    "Nadia olga North",
+    "Pia anna North",
+    "mailbox olga",
+    "operator carla",
+    "record carla South",
+    "thread true carla",
+  ].sort(),
+  suspended: ["anna", "carla", "dario", "elena"],
+  active: ["olga", "otto"],
   roles: [
     "anna Own",
     "bruno Own",
@@ -204,11 +278,11 @@ const EXPECTED = {
   shared: ["shared"],
   grants: ["read"],
   policy: ["f t f"],
-  passwords: ["carla", "dario", "elena"],
+  passwords: ["carla", "dario", "elena", "otto"],
   factors: ["carla"],
   versions: ["carla 5", "olga 1", "otto 5"],
   mail: ["true"],
-  sms: ["1"],
+  sms: ["true"],
   stopped: ["p:390000000001", "p:390000000002", "p:390000000007"],
   refusals: ["mara"],
   declarations: ["no"],
@@ -243,8 +317,53 @@ const MUTANTS: [Fact, string, string][] = [
     "update weft.file_capabilities set revoked_at=null",
   ],
   ["open", "where state='open'", "where false"],
-  ["active", "where deactivated_at is null and not", "where false and not"],
-  ["active", "where deactivated_at is not null and", "where false and"],
+  [
+    "open",
+    "delete from weft_auth.recovery_codes",
+    "update weft_auth.recovery_codes set used_at=now()",
+  ],
+  ["outside", "delegations='{}' where", "delegations=delegations where"],
+  ["outside", "delete from weft.inbound_keys", "select 1"],
+  ["outside", "'{active}','false'", "'{active}','true'"],
+  [
+    "outside",
+    "update weft.ai_accounts set retry_at=clock_timestamp()",
+    "update weft.ai_accounts set retry_at=null",
+  ],
+  [
+    "outside",
+    "update weft.mailboxes set delegated=false",
+    "update weft.mailboxes set delegated=true",
+  ],
+  [
+    "outside",
+    "update weft.conversation_queues set delegated=false",
+    "update weft.conversation_queues set delegated=true",
+  ],
+  ["outside", "set active=false", "set active=true"],
+  ["outside", "set web_reminders=false", "set web_reminders=true"],
+  ["outside", "set paused=true", "set paused=false"],
+  ["outside", "manifest ? 'connectors'", "false"],
+  ["outside", "or plugin_id='com.weft.conversations'", ""],
+  ["holders", "coalesce(n.holder,$4),site_id", "c.assignee,site_id"],
+  ["holders", "coalesce(n.holder,$4),site_id", "coalesce(n.holder,c.assignee),site_id"],
+  ["holders", "site_id=coalesce(n.site,c.site_id)", "site_id=c.site_id"],
+  ["holders", "order by u.deactivated_at is null desc", "order by u.deactivated_at is null"],
+  [
+    "holders",
+    "where claimed_by is distinct from",
+    "where claimed_by is null and claimed_by is distinct from",
+  ],
+  [
+    "holders",
+    "where claimed_by is distinct from",
+    "where claimed_by is not null and claimed_by is distinct from",
+  ],
+  ["holders", "set operators=", "set operators=q.operators||"],
+  ["holders", "[1],$2)", "[1],coalesce(q.operator_id,$2))"],
+  ["suspended", "where deactivated_at is null and not coalesce(", "where false and not coalesce("],
+  ["suspended", "where deactivated_at is not null and", "where false and"],
+  ["active", "set deactivated_at='infinity'", "set deactivated_at=null"],
   ["roles", "delete from weft.user_roles where", "delete from weft.user_roles where false and"],
   ["roles", "join weft.roles t on", "join weft.roles t on false and"],
   ["sites", "delete from weft.user_sites where", "delete from weft.user_sites where false and"],
@@ -268,8 +387,8 @@ const MUTANTS: [Fact, string, string][] = [
   ],
   [
     "sms",
-    "from jsonb_array_elements_text($1::jsonb) p on conflict do nothing",
-    "from jsonb_array_elements_text($1::jsonb) p where false on conflict do nothing",
+    "phone_key) select weft.require_company(),decode(p,'hex')",
+    "phone_key) select weft.require_company(),decode(reverse(p),'hex')",
   ],
   [
     "stopped",
@@ -330,14 +449,11 @@ it("carries later decisions into an older copy without a name, a number or a not
   const { seen, notices } = await restored();
   expect(seen).toEqual(EXPECTED);
   const text = notices.join("\n");
-  expect(text).toMatch(/3 person\(s\) changed the password/);
-  expect(text).toContain(
-    `WARNING: 1 owner(s) changed the password or authenticator after the backup, and the OLD ones work again. Change them at the first sign-in: ${id("otto")}`,
-  );
+  expect(text).toMatch(/4 person\(s\) changed the password/);
+  expect(text).toMatch(/2 contacts belong to a person or are in a state/);
   expect(text).toContain("1 permission(s)");
   expect(text).toContain("1 contact(s) said STOP from a number this copy does not have");
   expect(text).toContain("1 original(s) stay because an owner decided so");
-  expect(text).toContain(`changed or removed after the backup: plugins ${id("plugin")}`);
   expect(text).not.toMatch(/no active owner|newer release|mara|bruno|example\.org/i);
 });
 
@@ -346,31 +462,61 @@ it("closes every session and link when the copy is as recent as the state", asyn
   const { seen, notices } = await restored(undefined, same);
   expect(seen?.open).toEqual(EXPECTED.open);
   expect(seen).toMatchObject({ passwords: [], factors: ["carla", "dario"], mail: [] });
+  expect(seen?.outside).toEqual(EXPECTED.outside);
+  expect(seen?.active).toEqual(["anna", "olga", "otto"]);
   expect(notices).toEqual([]);
-  // The new policies close the assistants too: only this case shows the order itself.
-  const weaker = await restored(
-    (sql) => sql.replace("weft.revoke_ineligible(null,true)", "1"),
-    same,
-  );
-  expect(weaker.seen?.open).toEqual({ ...EXPECTED.open, assistants: 1 });
 });
 
-it("reports what a newer release sent and what an older one did not", async () => {
-  const { users: _, ...older } = state;
-  const { seen, notices } = await restored(undefined, { ...older, future: [] });
-  expect(seen?.active).toContain("bruno");
+it("refuses a state with a section that is missing or malformed", async () => {
+  const refuses = (changed: unknown, reason: string) =>
+    expect(() => checkState(changed)).toThrow(reason);
+  for (const name of Object.keys(state)) {
+    const { [name]: _, ...rest } = state;
+    refuses(rest, `Missing or malformed recovery section: ${name}`);
+    refuses({ ...state, [name]: "none" }, `Missing or malformed recovery section: ${name}`);
+  }
+  refuses(null, "Missing recovery state");
+  refuses({ ...state, future: [] }, "Unknown recovery section: future");
+  const stranger = randomUUID();
+  for (const [name, value] of [
+    ["users", { [stranger]: [1, null] }],
+    ["users", { [stranger]: [1.5, null, true] }],
+    ["grants", [stranger]],
+    ["contacts", { [`${id("anna")} ${id("north")}`]: "AAA" }],
+    ["whatsapp", [{ key: "00", manual: true, stopped: true, changed: 1 }]],
+    ["ended", [{ id: stranger, ended_at: "yesterday", ended_by: "no" }]],
+    ["ended", [{ id: stranger, ended_at: "2030-01-01", ended_by: "nobody" }]],
+  ] as const)
+    refuses({ ...state, [name]: value }, `Missing or malformed recovery section: ${name}`);
+  for (const [name, value] of [
+    ["roles", [`${stranger} ${id("own")}`]],
+    ["roles", [`${id("anna")} ${stranger}`]],
+    ["sites", [`${id("anna")} ${stranger}`]],
+    ["grants", [`${stranger} contact read all {name}`]],
+    ["contacts", { [`${stranger} ${id("north")}`]: "" }],
+    ["records", { [`${id("anna")} ${stranger}`]: "" }],
+    ["threads", { [stranger]: stranger }],
+    ["operators", { [stranger]: [stranger] }],
+  ] as const)
+    refuses({ ...state, [name]: value }, `Broken reference in recovery section: ${name}`);
+  await expect(restored(undefined, { ...state, users: undefined })).rejects.toThrow(
+    "malformed recovery section: users",
+  );
+});
+
+it("reports what a newer version sent", async () => {
+  const { notices } = await restored(undefined, { ...state, version: 2, future: [] });
   expect(notices.join("\n")).toMatch(/this one cannot apply: future/);
 });
 
 it("says when no active owner is left", async () => {
-  const users = Object.fromEntries(
-    Object.entries(state.users as object).filter(
-      ([key]) => ![id("olga"), id("otto")].includes(key),
-    ),
-  );
-  expect((await restored(undefined, { ...state, users })).notices.join("\n")).toMatch(
-    /no active owner is left/,
-  );
+  const gone = [1, null, false];
+  const users = { ...(state.users as object), [id("olga")]: gone, [id("otto")]: gone };
+  const { seen, notices } = await restored(undefined, { ...state, users });
+  expect(notices.join("\n")).toMatch(/no active owner is left/);
+  expect(seen?.active).toEqual([]);
+  // A dismissed person holds what has no holder: nobody can enter as one.
+  expect(seen?.holders).toContain("Nadia olga North");
 });
 
 it.each(MUTANTS)("catches a weaker statement by %s: %s", async (fact, from, to) => {

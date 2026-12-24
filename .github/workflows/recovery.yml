@@ -9,10 +9,23 @@ concurrency:
   group: recovery-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: true
 jobs:
+  scripts:
+    name: Disk and isolation scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get install -y --no-install-recommends cryptsetup-bin nftables
+          image=$(sed -n 's/^FROM \(node:[^ ]*\).*/\1/p' deploy/test-server/Dockerfile | head -1)
+          docker pull -q "$image"
+          sudo GITHUB_ACTIONS=true deploy/production/scripts-test.sh "$image"
   restore:
     name: Offline restore PostgreSQL ${{ matrix.major }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 18
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:

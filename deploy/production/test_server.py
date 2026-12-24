@@ -2,9 +2,11 @@
 """The operator against a fake Docker host. restore-test.sh runs the real one."""
 import contextlib
 import fcntl
+import hashlib
 import io
 import json
 import os
+import re
 import secrets
 import subprocess
 import tempfile
@@ -19,6 +21,10 @@ from storage import CHUNK, LEFTOVER, Closed, Sealer, Witness
 COMPANY = "11111111-1111-4111-8111-111111111111"
 RELEASE = "a" * 40
 SECRET = b"PGDMP of every person"
+OLGA = dict(id="olga", name="Olga", email="olga@example.org")
+ANNA, BRUNO = [dict(id=n.lower(), name=n, email=n.lower() + "@example.org", roles=["Sales"])
+               for n in ("Anna", "Bruno")]
+CLOSE = "CLOSE THE REVIEW"
 DONE, HALF = server.digest(b"done"), server.digest(b"half")
 SETTINGS = {**{name: "ab" * 32 for name in server.KEYS}, "WEFT_COMPANY_ID": COMPANY,
             "WEFT_VAPID_PUBLIC_KEY": "B" + "a" * 86, "WEFT_VAPID_PRIVATE_KEY": "a" * 43,
@@ -44,11 +50,15 @@ class Machine(unittest.TestCase):
         self.witness = Witness(self.heads, self.backups / "rights", COMPANY, self.key)
         self.ledger = dict(company=COMPANY, entries=[dict(operation=1, subject="example")],
                            declarations=[], head=1)
-        self.owner, self.running, self.logins, self.waiting = "source", False, True, 0
+        self.owner, self.services, self.logins, self.mark = "source", set(), set(server.ROLES), ""
+        # What the database says about the review, and what the person decided.
+        self.review = dict(open=False, waiting=[], people=[], owner=True, codes=0, owners=[OLGA], requests=0)
+        self.decision, self.listed = None, {}
         self.files = {DONE: (4, "t")}
         (self.folder / DONE).write_bytes(b"done")
         self.disk = Mock(free=10**12, total=10**12)
         self.notices, self.calls, self.broken, self.devices = [], [], None, None
+        self.release = RELEASE
         self.witness.certify("source", dict(self.ledger, entries=[], head=0, state={}), initial=True)
         self.witness.certify("source", self.snapshot())
         fakes = dict(run=self.run_fake, dc=self.dc, sql=self.sql, core=self.core, render=lambda: None,
@@ -63,6 +73,16 @@ class Machine(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
+    def assertRaisesRegex(self, error, reason, *args, **options):
+        """A refusal that does not come says which one was expected."""
+        if not args:
+            options["msg"] = "expected: " + reason
+        return super().assertRaisesRegex(error, reason, *args, **options)
+
+    @property
+    def running(self):
+        return "work" in self.services
+
     # The fake host.
     def snapshot(self):
         return dict(self.ledger, state=dict(users=self.owner))
@@ -74,7 +94,12 @@ class Machine(unittest.TestCase):
 
     def run_fake(self, *args, **_):
         if "rev-parse" in args:
-            return RELEASE.encode()
+            return self.release.encode()
+        if args[2] in ("ls", "rm"):
+            self.step(*args)
+            return "\n".join(self.listed.get(args[1], [])).encode() if args[2] == "ls" else b""
+        if args[:3] == ("docker", "ps", "-q"):
+            return b"app" if "app" in self.services else b""
         return str(self.docker).encode() if "inspect" in args else b""
 
     def dc(self, *args, sink=None, **_):
@@ -82,17 +107,22 @@ class Machine(unittest.TestCase):
         if "pg_dump" in args:
             sink.write(SECRET)
         if args[0] == "rm":
-            self.running = False
-        if args[:2] == ("up", "-d") and "edge" in args:
-            self.sealed_at_open = self.witness.read(newest=True)[0]["sealed"]
-            self.running = True
-        return b""
+            self.services = set()
+        if args[:2] == ("up", "-d"):
+            self.services |= set(args) & set(server.SERVICES)
+            if "edge" in args:
+                self.sealed_at_open = self.witness.read(newest=True)[0]["sealed"]
+        return "\n".join(self.services).encode() if args[0] == "ps" else b""
 
     def sql(self, query):
         self.step("sql", query)
         if "alter role" in query:
-            self.logins = " login" in query
-        for text, value in [("system_identifier", self.owner), ("select id from weft.companies", COMPANY),
+            self.logins = set(re.findall(r"weft_(\w+) login", query))
+        if "comment on database" in query:
+            self.mark = server.DRILL_MARK
+        for text, value in [("has_function_privilege", "t" if self.review["open"] else "f"),
+                            ("shobj_description", self.mark),
+                            ("system_identifier", self.owner), ("select id from weft.companies", COMPANY),
                             ("pg_stat_activity", "0"), ("pg_database_size", "100"),
                             ("disk_budget", "1|2|3"), ("byte_size", "\n".join(
                                 f"{k}|{n}|{p}" for k, (n, p) in self.files.items()))]:
@@ -101,11 +131,17 @@ class Machine(unittest.TestCase):
         return "0"
 
     def core(self, command, data=b""):
+        server.phase = command
         self.step(command)
         if command == "replay":
-            self.replayed = json.loads(data)
+            self.replayed, self.review["open"] = json.loads(data), True
             return json.dumps(self.notices)
-        return json.dumps(self.waiting if command == "reviews" else self.snapshot())
+        if command == "close":
+            self.decision, self.review["open"] = json.loads(data), False
+        if command in ("owner", "setup"):
+            self.renewed = data and json.loads(data)["owner"]
+            return json.dumps("https://weft.example.org/new-" + command)
+        return json.dumps(self.review if command == "review" else self.snapshot())
 
     # The person at the keyboard.
     def weft(self, *args, answers=(), tty=False, **env):
@@ -116,7 +152,7 @@ class Machine(unittest.TestCase):
             return answers.pop(0)
 
         env = {"WEFT_HOME": str(self.home), "WEFT_BACKUPS": str(self.backups),
-               "WEFT_HEADS": str(self.heads), **env}
+               "WEFT_HEADS": str(self.heads), "WEFT_DRILL": "", **env}
         with patch.object(server.sys, "argv", ["server.py", *args]), patch.dict(os.environ, env), \
                 patch("builtins.input", answer), \
                 patch.object(server.sys.stdin, "isatty", lambda: tty), contextlib.redirect_stdout(out):
@@ -130,6 +166,15 @@ class Machine(unittest.TestCase):
     def open(self, **options):
         return self.weft("open", "--allow-delivery", tty=True, **options)
 
+    def stands(self, services, roles):
+        self.assertEqual(sorted(self.services), sorted(services))
+        self.assertEqual(sorted(self.logins), sorted(roles))
+
+    def admit(self, *answers):
+        """The two steps of a restored copy."""
+        out = self.weft("open", "--review", tty=True)
+        return out + self.weft("review", tty=True, answers=[*answers, CLOSE]) + self.open()
+
     def opened(self):
         """A source that is open, with one backup made while it was closed."""
         self.weft("backup")
@@ -140,7 +185,7 @@ class Machine(unittest.TestCase):
         return sorted(self.backups.glob("*.weft"))[-1]
 
     def restore(self, *options, **more):
-        self.owner, self.running = "copy", False
+        self.owner, self.services = "copy", set()
         (self.folder / DONE).unlink(missing_ok=True)
         return self.weft("restore", self.archive().name[-24:], *options, **more)
 
@@ -150,14 +195,29 @@ class Machine(unittest.TestCase):
             self.witness.certify("source", self.snapshot(), sealed=False)
         return server.utc(self.witness.read()[0]["at"])
 
-    # P1-1, P1-2: normal states never stop a command.
+    # Normal states never stop a command.
     def test_waiting_request(self):
-        self.waiting = 2
+        self.review.update(requests=2, waiting=[dict(kind="message: sample", count=3)])
         self.assertIn("2 privacy request(s) wait", self.weft("backup"))
         self.open()
         self.assertIn("2 privacy", self.weft("backup"))
+        self.assertIn("Waiting: 3 message: sample", self.weft("status"))
         self.weft("seal")
         self.assertIn("2 privacy", self.restore())
+
+    def test_failed_count_reopens(self):
+        self.opened()
+        self.broken = "review"
+        self.assertIn("WARNING the waiting work", self.weft("backup"))
+        self.assertTrue(self.running)
+        self.assertEqual(len(list(self.backups.glob("*.weft"))), 2)
+        self.refused("attention", "status")
+
+    def test_nightly_backup_reopens(self):
+        self.opened()
+        self.weft("backup")
+        self.stands(server.SERVICES, server.ROLES)
+        self.assertFalse(self.witness.read()[0]["sealed"])
 
     def test_unfinished_upload(self):
         self.files[HALF] = (4, "f")
@@ -166,6 +226,11 @@ class Machine(unittest.TestCase):
         self.weft("seal")
         self.restore()
         self.assertEqual([p.name for p in self.folder.iterdir()], [DONE])
+
+    def test_unfinished_upload_needs_no_room(self):
+        self.files[HALF] = (10**6, "f")
+        self.disk = Mock(free=10**4, total=10**4)
+        self.weft("backup")
 
     def test_finished_unpublished_upload(self):
         self.files[HALF] = (4, "f")
@@ -194,16 +259,24 @@ class Machine(unittest.TestCase):
                 server.require(result.returncode in accept, "failed during " + server.phase)
 
             with patch.multiple(server, create=True, run=measured, home=self.home, release=RELEASE):
-                if accept:
-                    server.measure()
-                else:
-                    with self.assertRaisesRegex(Closed, "disk measurement"):
-                        server.measure()
+                self.assertIs(server.measure(), accept, f"code {code}")
+
+    def test_failed_measure(self):
+        self.opened()
+        serial = self.witness.read()[0]["serial"]
+        self.broken = "sql"
+        with patch.object(server, "take_measure", Mock(side_effect=Closed("sample"))):
+            self.broken = None
+            self.refused("rights are synchronized", "sync")
+            self.assertEqual(self.witness.read()[0]["serial"], serial + 1)
+            self.weft("seal")
+            self.assertIn("WARNING the disk", self.open())
+        self.assertTrue(self.running)
 
     # The seal.
     def test_open_unseals_first(self):
         self.opened()
-        self.assertIs(self.sealed_at_open, False)
+        self.assertIs(self.sealed_at_open, False, "opened under a seal")
         with self.assertRaisesRegex(Closed, "unsealed"):
             self.witness.read(sealed=True)
 
@@ -211,7 +284,7 @@ class Machine(unittest.TestCase):
         self.weft("backup")
         self.restore()
         self.refused("cannot certify itself", "seal")
-        self.open()
+        self.admit()
         self.assertEqual(self.witness.read()[0]["owner"], "copy")
         self.owner = "source"
         self.refused("cannot certify itself", "sync")
@@ -243,20 +316,118 @@ class Machine(unittest.TestCase):
         self.opened()
         self.assertTrue(self.logins)
         self.weft("seal")
-        self.assertFalse(self.logins)
+        self.assertFalse(self.logins, "a login works")
 
     def test_source_never_replays(self):
         self.opened()
         self.weft("backup")
         self.assertNotIn(("replay",), self.calls)
         self.weft("seal")
-        self.notices = ["Check the sample"]
-        self.assertIn("Check the sample", self.restore())
+        self.notices = ["Check the sample\x1b[2J"]
+        self.assertIn("Check the sample?[2J", self.restore())
         self.assertEqual(self.replayed["state"], dict(users="source"))
-        self.assertIn("Check the sample", self.weft("status", WEFT_HOME=str(self.home)))
-        self.refused("not checked", "open", "--allow-delivery", tty=True, answers=["yes"])
-        self.open(answers=["CHECKED"])
+        self.assertIn("Check the sample", self.weft("status"))
+        self.assertIn("Check the sample", self.weft("open", "--review", tty=True))
+        self.assertIn("Check the sample", self.weft("review", tty=True, answers=[CLOSE]))
+        self.assertNotIn("Check the sample", self.open())
+
+    # The first step of a restored copy.
+    def test_review_opens_only_the_web(self):
+        self.weft("backup")
+        self.assertIn("open --review", self.restore())
+        self.refused("review of this restored copy is not closed", "open", "--allow-delivery", tty=True)
+        self.assertEqual(self.services, set())
+        self.weft("open", "--review", tty=True)
+        self.stands(["app", "edge"], ["runtime", "business"])
+        # Every normal command keeps the copy in this step.
+        self.weft("backup")
+        self.weft("sync")
+        self.broken = "pg_dump"
+        self.refused("open again", "backup")
+        self.broken = None
+        self.refused("close the review", "update", tty=True)
+        self.stands(["app", "edge"], ["runtime", "business"])
+        self.assertIn("REVIEW OPEN", self.weft("status"))
+        self.weft("seal")
+        self.refused("review of this restored copy is not closed", "open", "--allow-delivery", tty=True)
+        self.weft("open", "--review", tty=True)
+
+    def test_review_is_for_a_restored_copy(self):
+        self.weft("seal")
+        self.refused("no review to do", "open", "--review", tty=True)
+        self.refused("no review is open", "review", tty=True)
+        self.assertEqual(self.services, set())
+
+    def reviewed(self, *answers, **found):
+        self.weft("backup")
+        self.restore()
+        self.review.update(waiting=[dict(kind="message: a", count=2), dict(kind="timer: b", count=1)],
+                           people=[ANNA, BRUNO], **found)
+        self.weft("open", "--review", tty=True)
+        return self.weft("review", tty=True, answers=answers)
+
+    def test_review_defaults(self):
+        out = self.reviewed("", "", "", CLOSE)
+        self.assertEqual(self.decision, dict(release=[], enter=[]))
+        self.assertIn("2 message: a", self.weft("status"))
+        self.assertIn("Enter again: nobody", out)
+        self.assertEqual(self.services, set())
+        self.assertTrue(self.witness.read()[0]["sealed"])
+        self.open()
         self.assertTrue(self.running)
+
+    def test_review_choices(self):
+        self.reviewed("", "release", "2", CLOSE)
+        self.assertEqual(self.decision, dict(release=["timer: b"], enter=["bruno"]))
+        self.review["open"] = True
+        self.weft("review", tty=True, answers=["cancel", "", "all", CLOSE])
+        self.assertEqual(self.decision, dict(release=[], enter=["anna", "bruno"]))
+
+    def test_review_stays_open(self):
+        with self.assertRaisesRegex(Closed, "answer cancel or release"):
+            self.reviewed("maybe")
+        for answers in (["", "", "3"], ["", "", "anna"], ["", "", "", "yes"]):
+            self.refused("no such person|review stays open", "review", tty=True, answers=answers)
+            self.assertIsNone(self.decision)
+            self.assertEqual(sorted(self.services), ["app", "edge"])
+        self.refused("interactive terminal", "review")
+        self.broken = "close"
+        self.refused("during close. The review stays open", "review", tty=True, answers=["", "", "", CLOSE])
+        self.assertEqual(sorted(self.services), ["app", "edge"])
+
+    def test_review_needs_an_owner(self):
+        with self.assertRaisesRegex(Closed, "no owner has a complete sign-in"):
+            self.reviewed(owner=False)
+        self.review["owner"] = True
+        self.review["codes"] = 1
+        self.assertIn("no recovery codes", self.weft("review", tty=True, answers=["", "", "", CLOSE]))
+
+    # A way in for an owner who lost it.
+    def test_owner(self):
+        self.opened()
+        self.refused("interactive terminal", "owner")
+        for answers in (["2"], ["1", "anna@example.org"]):
+            self.refused("no such owner|nothing changed", "owner", tty=True, answers=answers)
+        serial = self.witness.read()[0]["serial"]
+        out = self.weft("owner", tty=True, answers=["1", "olga@example.org"])
+        self.assertIn("https://weft.example.org/new-owner", out)
+        self.assertEqual(self.renewed, "olga")
+        self.assertTrue(self.running)
+        state = self.witness.read()[0]
+        self.assertEqual((state["serial"], state["sealed"]), (serial + 1, False))
+        self.weft("seal")
+        self.weft("owner", tty=True, answers=["1", "olga@example.org"])
+        self.open()
+
+    def test_no_owner_left(self):
+        self.weft("backup")
+        self.restore()
+        self.review["owners"] = []
+        self.refused("nothing changed", "owner", tty=True, answers=["yes"])
+        out = self.weft("owner", tty=True, answers=["NEW OWNER"])
+        self.assertIn("new-setup", out)
+        self.assertEqual(self.witness.read()[0]["owner"], "source")
+        self.admit()
 
     def test_disks(self):
         self.devices = "one"
@@ -273,10 +444,12 @@ class Machine(unittest.TestCase):
         self.opened()
         last = self.age(300)
         stop = server.time.strftime("%Y-%m-%dT%H:%MZ", server.time.gmtime(time.time() - 60))
-        interval = f"{last}/{stop[:-1]}:00Z"
+        interval = f"{last}/{stop[:-1]}:59Z"
         self.refused("interactive terminal", "restore", self.archive().name[-24:], "--accept-gap")
-        for answers in ([stop, "yes"], ["yesterday"], ["2020-01-01T00:00Z"], ["2999-01-01T00:00Z"]):
-            with self.assertRaises(Closed):
+        for answers, why in [([stop, "yes"], "interval not accepted"), (["yesterday"], "use a UTC time"),
+                             (["2020-01-01T00:00Z"], "the source stopped after"),
+                             (["2999-01-01T00:00Z"], "the source stopped after")]:
+            with self.assertRaisesRegex(Closed, why):
                 self.restore("--accept-gap", tty=True, answers=answers)
         self.assertNotIn(("up", "-d", "--wait", "db"), self.calls)
         out = self.restore("--accept-gap", tty=True, answers=[stop, interval])
@@ -284,22 +457,44 @@ class Machine(unittest.TestCase):
         self.assertNotIn("WARNING", out)
         self.assertFalse(self.running)
         self.assertEqual(self.replayed, self.witness.read()[1])
-        self.assertIn(interval, self.weft("status"))
-        self.open()
-        self.assertIn(interval, self.weft("status"))
+        for step in (lambda: None, self.admit):
+            step()
+            status = self.weft("status")
+            self.assertRegex(status, r"Restored on \S+ without the decisions of " + interval)
+            self.assertIn(f"from archive {self.archive().name[-24:]}. A person declared", status)
+
+    def test_same_minute_is_an_interval(self):
+        self.opened()
+        self.age(0)
+        with patch.object(server, "utc", lambda _: "T"):
+            out = self.restore("--accept-gap", tty=True, answers=["", "T/T"])
+        self.assertIn("(1 minutes, by the time you declared)", out)
+
+    def test_attempt_is_not_a_recovery(self):
+        self.opened()
+        self.age(60)
+        self.broken = "replay"
+        with patch.object(server, "utc", lambda _: "T"), self.assertRaises(Closed):
+            self.restore("--accept-gap", tty=True, answers=["", "T/T"])
+        self.assertRegex(self.weft("status"), r"Tried on \S+, never completed, without the decisions of T/T")
+        state = self.witness.read()[0]
+        (self.home / "ready").write_bytes(server.encode(
+            ["copy", state["serial"], state["blob"], state["generation"], RELEASE]))
+        self.broken, self.review["open"] = None, True
+        self.refused("unsealed", "open", "--review", tty=True)
 
     def test_accept_long_gap(self):
         self.opened()
         last = self.age(3 * 24 * 3600)
         stop = server.time.strftime("%Y-%m-%dT%H:%MZ", server.time.gmtime(time.time() - 60))
-        interval = f"{last}/{stop[:-1]}:00Z"
+        interval = f"{last}/{stop[:-1]}:59Z"
         with self.assertRaisesRegex(Closed, "not accepted"):
             self.restore("--accept-gap", tty=True, answers=[stop, interval, "yes"])
         self.assertEqual(self.witness.gaps(), [])
         out = self.restore("--accept-gap", tty=True, answers=[
             stop, interval, "I WILL CHECK EVERY DECISION OF THIS INTERVAL"])
         self.assertIn("WARNING: this is far longer", out)
-        self.open()
+        self.admit()
 
     def test_accepted_gap_is_one_journal(self):
         self.opened()
@@ -309,7 +504,7 @@ class Machine(unittest.TestCase):
             self.restore("--accept-gap", tty=True, answers=[stop, "T/T"])
         # The source was alive after all, and sent another journal.
         self.witness.certify("source", self.snapshot(), sealed=False)
-        self.refused("unsealed", "open", "--allow-delivery", tty=True)
+        self.refused("unsealed", "open", "--review", tty=True)
 
     def test_overdue_sync(self):
         self.opened()
@@ -338,14 +533,14 @@ class Machine(unittest.TestCase):
         with patch.object(Sealer, "write", watch):
             self.weft("backup")
         self.assertTrue(seen)
-        self.assertFalse(any(seen))
+        self.assertFalse(any(seen), "a clear copy")
 
     def test_leftovers(self):
         paths = [p / (LEFTOVER + "x") for p in (self.home, self.backups, self.heads, self.backups / "rights")]
         for path in paths:
             path.write_bytes(b"partial")
         self.weft("seal")
-        self.assertFalse([p for p in paths if p.exists()])
+        self.assertFalse([p for p in paths if p.exists()], "leftovers")
 
     def test_readback(self):
         seal = Sealer.seal
@@ -374,13 +569,48 @@ class Machine(unittest.TestCase):
 
     def test_wrong_release_and_vault(self):
         self.weft("backup")
-        with patch.object(server, "run", lambda *a, **_: b"b" * 40):
-            with self.assertRaisesRegex(Closed, "archived release first"):
-                self.restore()
-        text = (self.home / "weft.env").read_text()
-        (self.home / "weft.env").write_text(text.replace("VAULT_KEY=ab", "VAULT_KEY=cd"))
-        with self.assertRaisesRegex(Closed, "wrong WEFT_VAULT_KEY"):
+        self.calls.clear()
+        self.release = "b" * 40
+        with self.assertRaisesRegex(Closed, "archived release first"):
             self.restore()
+        self.release = RELEASE
+        text = (self.home / "weft.env").read_text()
+        for before, after, why in [("VAULT_KEY=ab", "VAULT_KEY=cd", "wrong WEFT_VAULT_KEY"),
+                                   ("postgres:19", "postgres:18", "needs PostgreSQL 19")]:
+            (self.home / "weft.env").write_text(text.replace(before, after))
+            with self.assertRaisesRegex(Closed, why):
+                self.restore()
+        self.assertEqual(self.calls, [])
+
+    def test_restore_needs_room(self):
+        self.weft("backup")
+        self.calls.clear()
+        self.disk = Mock(free=self.archive().stat().st_size, total=10**6)
+        with self.assertRaisesRegex(Closed, "not enough free space beside the settings"):
+            self.restore()
+        self.assertEqual(self.calls, [])
+
+    # Emptying a machine.
+    def test_empty(self):
+        self.opened()
+        number, host = self.archive().name[-24:], os.uname().nodename
+        self.listed = dict(container=["weft-db-1"], volume=["weft_db"], network=["weft_internal"])
+        self.refused("interactive terminal", "empty", number)
+        self.refused("Run seal first", "empty", number, tty=True)
+        self.weft("seal")
+        self.calls.clear()
+        self.refused("nothing was removed", "empty", number, tty=True, answers=["yes"])
+        head = self.witness.path.read_bytes()
+        self.witness.path.unlink()
+        self.refused("missing independent", "empty", number, tty=True)
+        self.witness.path.write_bytes(head)
+        self.refused("backup unavailable", "empty", "1" * 19 + ".weft", tty=True)
+        self.assertFalse([c for c in self.calls if "rm" in c])
+        self.weft("empty", number, tty=True, answers=[host])
+        self.assertEqual([c for c in self.calls if "rm" in c], [
+            ("docker", "container", "rm", "-f", "weft-db-1"), ("docker", "volume", "rm", "weft_db"),
+            ("docker", "network", "rm", "weft_internal")])
+        self.assertTrue(all("com.docker.compose.project=weft" in " ".join(c) for c in self.calls if "ls" in c), "a list beyond this project")
 
     def test_retention(self):
         for stamp in ("1" * 19, "2" * 19, "9" * 19):
@@ -403,7 +633,31 @@ class Machine(unittest.TestCase):
     def test_failed_copy_stays_closed(self):
         self.broken = "pg_dump"
         self.refused("failed during", "backup")
-        self.assertFalse(self.running)
+        self.assertFalse(self.running, "opened by a failed copy")
+
+    def test_unwritable_witness(self):
+        """Weft stops, says so, and comes back once the witness can be written."""
+        self.opened()
+        certify = Witness.certify
+        for when in ("seal", "unseal"):
+
+            def failing(*args, sealed=True, **options):
+                if sealed is (when == "seal") or when == "seal":
+                    raise OSError("read-only")
+                return certify(*args, sealed=sealed, **options)
+
+            with patch.object(Witness, "certify", failing):
+                self.refused("Weft is CLOSED", "backup")
+            self.assertEqual(self.services, set())
+            self.weft("seal")
+            self.open()
+            self.assertTrue(self.running)
+
+    def test_failed_opening(self):
+        self.weft("seal")
+        self.broken = "-d"
+        self.refused("starting services. Weft is CLOSED", "open", "--allow-delivery", tty=True)
+        self.assertTrue(self.witness.read()[0]["sealed"], "not sealed")
 
     def test_no_room(self):
         self.opened()
@@ -427,27 +681,61 @@ class Machine(unittest.TestCase):
         self.assertRegex(str(refusal.exception), r"line \d+ of weft.env")
         self.assertNotIn("a b", str(refusal.exception))
 
-    # P2-6: a drill with the source open.
+    # A drill beside the open source.
+    def tree(self):
+        return {str(path): path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest()
+                for place in (self.home, self.backups, self.heads) for path in [place, *place.rglob("*")]}
+
+    def untouched(self, before):
+        after = self.tree()
+        self.assertEqual([p.split("/")[-1][:20] for p in {**before, **after} if before.get(p) != after.get(p)], [])
+
+    def drill(self, **options):
+        place = self.root / "drill"
+        place.mkdir(exist_ok=True)
+        return place, self.restore("--drill", WEFT_DRILL=str(place), **options)
+
     def test_drill(self):
         self.opened()
         self.weft("sync")
-        before = self.witness.path.read_bytes()
-        self.devices = "one"
-        self.assertIn("Drill passed", self.restore("--drill"))
+        (self.backups / (LEFTOVER + "x")).write_bytes(b"of the source")
+        self.devices, before = "one", self.tree()
+        with (self.heads / ".lock").open("a") as other:
+            fcntl.flock(other, fcntl.LOCK_EX)
+            place, out = self.drill(WEFT_WAIT_SECONDS="0")
+        self.assertIn("Drill passed", out)
         self.assertEqual(self.replayed, self.witness.read()[1])
-        self.assertEqual(self.witness.path.read_bytes(), before)
-        self.assertFalse((self.home / "ready").exists() and
-                         b"copy" in (self.home / "ready").read_bytes())
-        self.assertTrue(self.witness.path.with_suffix(".tested").exists())
-        for command in (["open", "--allow-delivery"], ["seal"], ["sync"]):
+        self.untouched(before)
+        self.assertFalse((place / "ready").exists(), "an approval in a drill")
+        receipt = json.loads((place / (COMPANY + ".tested")).read_bytes())
+        self.assertAlmostEqual(receipt.pop("at"), time.time(), delta=60)
+        number = self.archive().name[-24:]
+        self.assertEqual(receipt, dict(archive=number, kind="drill"))
+        self.assertIn(f"drill of {number}", self.weft("status", WEFT_DRILL=str(place)))
+        self.untouched(before)
+        # The database says it, with or without the variable.
+        self.devices = None
+        for command in (["open", "--review"], ["open", "--allow-delivery"], ["seal"], ["sync"], ["owner"]):
+            self.refused("recovery drill", *command, tty=True, WEFT_DRILL=str(place))
             self.refused("recovery drill", *command, tty=True)
+        # A person brings the receipt to the source.
+        self.owner, self.mark, self.review["open"] = "source", "", False
+        (self.heads / (COMPANY + ".tested")).write_bytes((place / (COMPANY + ".tested")).read_bytes())
+        self.assertIn(f"drill of {number}", self.weft("status"))
+        (self.heads / (COMPANY + ".tested")).write_bytes(b"")
+        self.assertIn("unreadable receipt", self.weft("status"))
 
-    def test_drill_marker_goes(self):
+    def test_drill_place(self):
         self.weft("backup")
-        self.restore("--drill")
-        self.restore()
-        self.open()
-        self.assertTrue(self.running)
+        place = dict(WEFT_DRILL=str(self.root))
+        for options, env, why in [(["--drill"], {}, "wrong options"), ([], place, "wrong options"),
+                                  (["--other"], place, "needs WEFT_DRILL and --drill"),
+                                  (["--accept-gap"], place, "needs WEFT_DRILL and --drill")]:
+            with self.assertRaisesRegex(Closed, why):
+                self.restore(*options, **env)
+        for place in (self.home, self.root, self.backups / "rights"):
+            with self.assertRaisesRegex(Closed, "own directory"):
+                self.restore("--drill", WEFT_DRILL=str(place))
 
 
 class Streams(unittest.TestCase):
