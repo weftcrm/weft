@@ -1,0 +1,282 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import assert from "node:assert/strict";
+import { createHash, generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+import { workshopFiles } from "../../../../examples/workshop/package.ts";
+import type { assistantFixture } from "../../src/assistant-demo.ts";
+import {
+  createContact,
+  createPerson,
+  createPrivatePluginPackage,
+  encodePrivateTrustConfig,
+  type InteractiveAnswer,
+  inspectPrivatePluginPackage,
+  installPrivatePlugin,
+  JOBS_ROLE,
+  parsePrivateTrustConfig,
+  readRoles,
+  runInteractiveOperation,
+  setPersonRoles,
+  setPersonSites,
+} from "../../src/index.ts";
+import { queueTicket } from "../../src/plugin-runner/index.ts";
+import { QUEUE_LIMITS } from "../../src/plugin-runner/launcher-queue.ts";
+import { startTargetSupervisor } from "../../src/plugin-runner/supervisor.ts";
+import { openFullSession, type TestDatabase, type WebActor } from "../../src/testing.ts";
+
+type Fixture = Awaited<ReturnType<typeof assistantFixture>>;
+const PLUGIN = "com.example.workshop";
+
+/** Times are printed for the reader of the run. They never enter the signed report. */
+function report(label: string, times: readonly number[]) {
+  const sorted = times.map(Math.round).sort((a, b) => a - b);
+  const at = (part: number) => sorted[Math.ceil(part * sorted.length) - 1];
+  console.log(
+    `interactive timing: ${label}: ${sorted.length} answers, median ${at(0.5)} ms, p95 ${at(0.95)} ms, longest ${at(1)} ms`,
+  );
+}
+
+/** The sample operation through the real host, launcher, broker and container. */
+export async function interactiveCanary(
+  db: TestDatabase,
+  f: Fixture,
+  releaseRoot: string,
+  store: string,
+) {
+  const jobs = db.pool(JOBS_ROLE);
+  const publisher = generateKeyPairSync("ed25519");
+  const reviewer = generateKeyPairSync("ed25519");
+  const trust = parsePrivateTrustConfig(
+    encodePrivateTrustConfig({
+      reviewerActive: reviewer.publicKey,
+      publishers: { bottega: [publisher.publicKey] },
+    }),
+  );
+  const options = { store, trust, checkoutRoot: releaseRoot };
+  const raw = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: f.company,
+      files: workshopFiles(join(import.meta.dirname, "../../../../examples/workshop")),
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
+  const preview = inspectPrivatePluginPackage(raw, f.company, trust, "en");
+  assert.ok(preview.ok);
+  assert.deepEqual(
+    await installPrivatePlugin(
+      f.business,
+      f.company,
+      f.web,
+      raw,
+      preview.preview.consentDigest,
+      options,
+    ),
+    { answer: "installed" },
+  );
+
+  // Five people, each on a contact of their own.
+  const role = (await readRoles(f.business, f.company, f.web)).find((r) => r.readyKey === "sales");
+  assert.ok(role);
+  const callers: { actor: WebActor; contact: string }[] = [];
+  for (let n = 0; n < 5; n++) {
+    const id = await createPerson(
+      f.business,
+      f.company,
+      f.web,
+      { name: `Person ${n}`, email: `person${n}@example.test` },
+      async () => "fixture",
+    );
+    await setPersonRoles(f.business, f.company, f.web, id, [role.id]);
+    await setPersonSites(f.business, f.company, f.web, id, [f.siteId]);
+    const actor: WebActor = {
+      kind: "user",
+      id,
+      credential: { kind: "web", session: await openFullSession(db, id) },
+    };
+    const contact = await createContact(f.business, f.company, actor, {
+      kind: "person",
+      name: `Contact ${n}`,
+      siteId: f.siteId,
+      source: "walk_in",
+    });
+    callers.push({ actor, contact });
+  }
+  async function call(
+    caller: number,
+    signal = new AbortController().signal,
+    key: string = randomUUID(),
+  ): Promise<{ answer: InteractiveAnswer; ms: number }> {
+    const by = callers[caller];
+    assert.ok(by);
+    const started = performance.now();
+    const answer = await runInteractiveOperation(
+      f.business,
+      jobs,
+      f.company,
+      by.actor,
+      {
+        pluginId: PLUGIN,
+        contactId: by.contact,
+        operation: "workshop.estimate@1",
+        input: { width: 60, pieces: 2 },
+        key,
+        signal,
+      },
+      options,
+    );
+    return { answer, ms: performance.now() - started };
+  }
+  const rows = async (contact: string) =>
+    (
+      await f.admin.query<{ n: number }>(
+        "select count(*)::int as n from weft.plugin_data where contact_id=$1",
+        [contact],
+      )
+    ).rows[0]?.n;
+
+  // A lost answer, on the real path: one job, one write.
+  const key = randomUUID();
+  const first = await call(0, undefined, key);
+  assert.deepEqual(first.answer, {
+    status: "ok",
+    output: { millimetres: 1200 },
+    repeated: false,
+  });
+  const saved = await rows(callers[0]?.contact ?? "");
+  assert.equal(saved, 2);
+  const again = await call(0, undefined, key);
+  assert.deepEqual(again.answer, { ...first.answer, repeated: true });
+  assert.equal(await rows(callers[0]?.contact ?? ""), saved);
+
+  for (const [together, rounds] of [
+    [1, 20],
+    [2, 15],
+    [5, 10],
+  ] as const) {
+    const times: number[] = [];
+    const slowest: number[] = [];
+    for (let round = 0; round < rounds; round++) {
+      const answers = await Promise.all(Array.from({ length: together }, (_, n) => call(n)));
+      for (const { answer } of answers) assert.equal(answer.status, "ok");
+      times.push(...answers.map(({ ms }) => ms));
+      slowest.push(Math.max(...answers.map(({ ms }) => ms)));
+    }
+    report(`${together} together`, times);
+    if (together > 1) report(`${together} together, last answer of each round`, slowest);
+  }
+
+  // A person who leaves while the call waits: nothing runs or is saved, and the next one goes on.
+  const contact = callers[1]?.contact ?? "";
+  const before = await rows(contact);
+  const page = new AbortController();
+  const holder = call(0);
+  const left = call(1, page.signal);
+  const stays = call(2);
+  await sleep(150);
+  page.abort();
+  assert.deepEqual((await left).answer, { status: "cancelled" });
+  assert.equal((await holder).answer.status, "ok");
+  assert.equal((await stays).answer.status, "ok");
+  assert.equal(await rows(contact), before);
+
+  // Neither kind starves the other on the real launcher.
+  const digest = createHash("sha256")
+    .update(await readFile(new URL("plugin.mjs", import.meta.url)))
+    .digest("hex");
+  async function background(n: number): Promise<{ outcome: string; ms: number; turn: number }> {
+    const started = performance.now();
+    let turn = 0;
+    try {
+      const supervisor = await startTargetSupervisor({
+        releaseRoot,
+        artefactStore: store,
+        queue: queueTicket("background", f.company, undefined, `com.example.job${n}`),
+      });
+      turn = performance.now() - started;
+      try {
+        const outcome = await supervisor.run({
+          digest,
+          installation: randomUUID(),
+          token: randomBytes(32).toString("hex"),
+          current: async () => true,
+          start: async (emit) => emit({}),
+          call: async () => {
+            throw new Error("unexpected_call");
+          },
+        });
+        return { outcome, ms: performance.now() - started, turn };
+      } finally {
+        await supervisor.close();
+      }
+    } catch (error) {
+      return {
+        outcome: String((error as { code?: string }).code),
+        ms: performance.now() - started,
+        turn,
+      };
+    }
+  }
+  // Where the time of one call goes: opening a turn with its checks, then one container.
+  const parts = [];
+  for (let n = 0; n < 8; n++) parts.push(await background(0));
+  for (const { outcome } of parts) assert.equal(outcome, "complete");
+  report(
+    "opening a turn",
+    parts.map(({ turn }) => turn),
+  );
+  report(
+    "one empty job in that turn",
+    parts.map(({ ms, turn }) => ms - turn),
+  );
+
+  /** Keeps `width` calls going until `done` settles. */
+  async function flood(
+    width: number,
+    one: (n: number) => Promise<unknown>,
+    done: Promise<unknown>,
+  ) {
+    let open = true;
+    const stop = () => {
+      open = false;
+    };
+    void done.then(stop, stop);
+    await Promise.all(
+      Array.from({ length: width }, async (_, n) => {
+        while (open) await one(n);
+      }),
+    );
+  }
+  const waited: number[] = [];
+  const people = (async () => {
+    await sleep(500);
+    for (let n = 0; n < 5; n++) {
+      const { answer, ms } = await call(n);
+      assert.equal(answer.status, "ok");
+      waited.push(ms);
+    }
+  })();
+  await Promise.all([people, flood(QUEUE_LIMITS.background, background, people)]);
+  report("one person while background jobs never stop", waited);
+
+  const finished: number[] = [];
+  const job = (async () => {
+    await sleep(500);
+    for (let n = 0; n < 3; n++) {
+      const { outcome, ms } = await background(n);
+      assert.equal(outcome, "complete");
+      finished.push(ms);
+    }
+  })();
+  await Promise.all([job, flood(5, call, job)]);
+  report("one background job while five people never stop", finished);
+
+  // More calls of one person than the queue allows get an answer that can be tried again.
+  const crowd = await Promise.all(Array.from({ length: 8 }, () => call(3)));
+  const states = new Set(crowd.map(({ answer }) => answer.status));
+  assert.ok(states.has("ok") && states.has("busy"));
+  assert.equal([...states].filter((s) => s !== "ok" && s !== "busy" && s !== "conflict").length, 0);
+  console.log("interactive operation, queue and starvation checks verified on the real runner");
+}

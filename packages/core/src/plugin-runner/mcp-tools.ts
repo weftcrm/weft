@@ -176,6 +176,7 @@ export function pluginMcpTools(
                       artefactStore: store,
                       signal: broker.signal,
                       socketPath,
+                      queue: { kind: "background" },
                     });
                     try {
                       let output: unknown;

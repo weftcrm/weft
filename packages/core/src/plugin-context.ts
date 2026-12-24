@@ -2,6 +2,7 @@
 
 import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { isDottedName, isPluginId } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
@@ -586,27 +587,19 @@ export function pluginRecordJson(input: unknown): string {
   }
 }
 
-/** Create or update a versioned contact or company record. */
-export async function writePluginRecord(
-  pool: pg.Pool,
-  target: PluginContextTarget,
-  token: string,
-  options: {
-    readonly op: "create" | "update" | "link" | "unlink" | "bindAsset";
-    readonly resource: string;
-    readonly recordKey: string;
-    readonly fields: Readonly<Record<string, unknown>>;
-    readonly policy?: RecordPolicy;
-    readonly expectedVersion?: number;
-    readonly idempotencyKey?: string;
-  },
-  bounds?: PluginCallBounds,
-): Promise<PluginRecordWriteResult> {
-  const hash = tokenDigest(token);
+export interface PluginRecordWrite {
+  readonly op: "create" | "update" | "link" | "unlink" | "bindAsset";
+  readonly resource: string;
+  readonly recordKey: string;
+  readonly fields: Readonly<Record<string, unknown>>;
+  readonly policy?: RecordPolicy;
+  readonly expectedVersion?: number;
+  readonly idempotencyKey?: string;
+}
+
+/** The shape alone. Grants, visibility and versions are decided in the database. */
+function validPluginRecordWrite(options: PluginRecordWrite): boolean {
   if (
-    !hash ||
-    !validTarget(target) ||
-    target.operation !== PLUGIN_RECORDS ||
     (options.op !== "create" &&
       options.op !== "update" &&
       options.op !== "link" &&
@@ -621,12 +614,12 @@ export async function writePluginRecord(
     (options.op !== "create" && !isPositiveVersion(options.expectedVersion)) ||
     (options.idempotencyKey !== undefined && !isUuid(options.idempotencyKey))
   ) {
-    return { status: "invalid" };
+    return false;
   }
   const keys = Object.keys(options.fields);
   if (options.op === "link" || options.op === "unlink" || options.op === "bindAsset") {
     const f = options.fields;
-    if (
+    return !(
       options.policy ||
       options.idempotencyKey ||
       typeof f.subject !== "string" ||
@@ -641,48 +634,69 @@ export async function writePluginRecord(
           typeof f.purpose !== "string" ||
           !/^[a-z][a-z0-9_.-]{0,63}$/.test(f.purpose)
         : keys.length !== 1)
-    )
-      return { status: "invalid" };
-  } else if (keys.length < 1 || keys.some((key) => key !== "label" && key !== "value")) {
+    );
+  }
+  return keys.length >= 1 && keys.every((key) => key === "label" || key === "value");
+}
+
+interface RawRecordWrite {
+  readonly status: string;
+  readonly record_key?: string;
+  readonly version?: number | null;
+  readonly current_version?: number;
+  readonly fact_id?: string;
+}
+
+async function queryRecordWrite(
+  client: pg.PoolClient,
+  hash: Buffer,
+  target: PluginContextTarget,
+  options: PluginRecordWrite,
+): Promise<RawRecordWrite | null> {
+  const result = await client.query<{ answer: RawRecordWrite }>(
+    "select weft.plugin_record_write($1, $2, $3, $4, $5, $6, $7, $8, $9) as answer",
+    [
+      hash,
+      target.pluginId,
+      target.targetId,
+      options.op,
+      options.resource,
+      options.recordKey,
+      pluginRecordJson(
+        options.policy === undefined
+          ? options.fields
+          : { ...options.fields, policy: recordPolicy(options.policy, target.targetId) },
+      ),
+      options.expectedVersion ?? null,
+      options.idempotencyKey ?? null,
+    ],
+  );
+  return result.rows[0]?.answer ?? null;
+}
+
+/** Create or update a versioned contact or company record. */
+export async function writePluginRecord(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  options: PluginRecordWrite,
+  bounds?: PluginCallBounds,
+): Promise<PluginRecordWriteResult> {
+  const hash = tokenDigest(token);
+  if (
+    !hash ||
+    !validTarget(target) ||
+    target.operation !== PLUGIN_RECORDS ||
+    !validPluginRecordWrite(options)
+  ) {
     return { status: "invalid" };
   }
-  let raw: {
-    status: string;
-    record_key?: string;
-    version?: number | null;
-    current_version?: number;
-    fact_id?: string;
-  } | null;
+  let raw: RawRecordWrite | null;
   try {
     raw = await asPluginViewer(
       pool,
       target,
-      async (client) => {
-        const result = await client.query<{
-          answer: {
-            status: string;
-            record_key?: string;
-            version?: number | null;
-            current_version?: number;
-            fact_id?: string;
-          };
-        }>("select weft.plugin_record_write($1, $2, $3, $4, $5, $6, $7, $8, $9) as answer", [
-          hash,
-          target.pluginId,
-          target.targetId,
-          options.op,
-          options.resource,
-          options.recordKey,
-          pluginRecordJson(
-            options.policy === undefined
-              ? options.fields
-              : { ...options.fields, policy: recordPolicy(options.policy, target.targetId) },
-          ),
-          options.expectedVersion ?? null,
-          options.idempotencyKey ?? null,
-        ]);
-        return result.rows[0]?.answer ?? null;
-      },
+      (client) => queryRecordWrite(client, hash, target, options),
       bounds,
     );
   } catch (error) {
@@ -714,6 +728,93 @@ export async function writePluginRecord(
       return { status: raw.status };
     default:
       return { status: "denied" };
+  }
+}
+
+/** What must still hold, in the same transaction, for the answer of a call to count. */
+export interface PluginCommitCheck {
+  readonly digest: string;
+  readonly publisher: string;
+  readonly version: string;
+  readonly manifest: unknown;
+  readonly purpose?: string;
+}
+export type PluginCommitStatus =
+  | "saved"
+  /** The receipt is already there: this call was answered before. */
+  | "repeated"
+  | "conflict"
+  | "invalid"
+  | "denied"
+  | "consent_missing"
+  | "timeout";
+
+class CommitRefusedError extends Error {
+  readonly status: PluginCommitStatus;
+  constructor(status: PluginCommitStatus) {
+    super("plugin commit refused");
+    this.status = status;
+  }
+}
+
+/**
+ * Write the receipt and every record of one call, or nothing. The last checks run after the
+ * writes, which hold the company lock: a consent or a plugin that ended first is seen here,
+ * and one that ends later comes after this call. With no writes it only checks.
+ */
+export async function commitPluginRecords(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  receipt: readonly PluginRecordWrite[],
+  writes: readonly PluginRecordWrite[],
+  check: PluginCommitCheck,
+  bounds?: PluginCallBounds,
+): Promise<PluginCommitStatus> {
+  const hash = tokenDigest(token);
+  if (!hash || !validTarget(target) || target.operation !== PLUGIN_RECORDS) return "denied";
+  if (![...receipt, ...writes].every(validPluginRecordWrite)) return "invalid";
+  try {
+    const done = await asPluginViewer(
+      pool,
+      target,
+      async (client) => {
+        for (const [index, write] of [...receipt, ...writes].entries()) {
+          bounds?.signal?.throwIfAborted();
+          const status = (await queryRecordWrite(client, hash, target, write))?.status;
+          if (status === "saved") continue;
+          if (index < receipt.length && status === "record_exists")
+            throw new CommitRefusedError("repeated");
+          throw new CommitRefusedError(
+            status === "invalid"
+              ? "invalid"
+              : status === "record_exists" || status === "version_conflict" || status === "missing"
+                ? "conflict"
+                : "denied",
+          );
+        }
+        const live = await client.query<{ manifest: unknown }>(
+          "select manifest from weft.plugin_runner_records_person($1, $2, $3, $4, $5, $6)",
+          [hash, target.pluginId, target.targetId, check.digest, check.publisher, check.version],
+        );
+        if (!live.rows[0] || !isDeepStrictEqual(live.rows[0].manifest, check.manifest))
+          throw new CommitRefusedError("denied");
+        if (check.purpose !== undefined) {
+          const consent = await client.query<{ state: string | null }>(
+            "select weft.consent_live($1,$2,$3,$3,$4) state",
+            [hash, target.pluginId, target.targetId, check.purpose],
+          );
+          if (consent.rows[0]?.state !== "yes") throw new CommitRefusedError("consent_missing");
+        }
+        return true;
+      },
+      bounds,
+    );
+    return done ? "saved" : "denied";
+  } catch (error) {
+    if (error instanceof CommitRefusedError) return error.status;
+    if (error instanceof PluginStatementTimeoutError) return "timeout";
+    throw error;
   }
 }
 

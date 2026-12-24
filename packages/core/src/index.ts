@@ -513,6 +513,12 @@ export { sweepOfficialPluginStages } from "./plugin-integrity/stages.ts";
 export { archivedSheets, lineFlows, pluginFlow } from "./plugin-runner/flow.ts";
 export { runHostedPlugin } from "./plugin-runner/index.ts";
 export {
+  type InteractiveAnswer,
+  type InteractiveRefusal,
+  type InteractiveRequest,
+  runInteractiveOperation,
+} from "./plugin-runner/interactive.ts";
+export {
   changePlugin,
   installOfficialPlugin,
   installPlugin,

@@ -114,6 +114,34 @@ A retry uses the same request ID. HTTP 409 distinguishes newer state, lost
 access, changed consent, disabled, changed and unverifiable packages.
 Reopen to reauthorize or compare the current version with the draft.
 
+## Ask and wait
+
+`workshop.estimate@1` is an interactive operation: a page asks for the length
+of a set of panels and waits for the answer. The manifest declares its closed
+input and output and the receipt type `workshop.answer`. `plugin.mjs` reads the
+last estimate of the contact, computes the new one, writes it to
+`workshop.estimate` and returns the length with the previous one. The host saves
+the estimate and the answer together, so a call repeated with the same key
+returns the first answer. It needs the executable package and a verified
+runner:
+
+```js
+const response = await fetch("/plugins/com.example.workshop/interactive", {
+  method: "POST",
+  headers: { "content-type": "application/json" },
+  body: JSON.stringify({
+    contactId,
+    operation: "workshop.estimate@1",
+    input: { width: 60, pieces: 2 },
+    key, // One crypto.randomUUID() for each intention, kept for a retry.
+  }),
+  signal: page.signal, // Leaving the page ends the call.
+});
+```
+
+A page repeats a `busy` answer after `Retry-After`, and a lost answer with the
+same key. Weft does not add a screen for this operation.
+
 ## Structure of a product line
 
 The line flow uses every optional part of engine `0.1.1`, so its manifest

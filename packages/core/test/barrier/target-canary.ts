@@ -28,6 +28,7 @@ import { pluginMcpTools } from "../../src/plugin-runner/mcp-tools.ts";
 import { startTargetSupervisor } from "../../src/plugin-runner/supervisor.ts";
 
 import { createTestDatabase } from "../../src/testing.ts";
+import { interactiveCanary } from "./interactive-canary.ts";
 
 const [releaseRoot, artefactStore] = process.argv.slice(2);
 assert.ok(releaseRoot && artefactStore);
@@ -146,6 +147,7 @@ try {
     assert.equal(response.output.references?.length, 1);
     assert.equal(response.output.references[0]?.id, id);
   }
+  await interactiveCanary(db, f, releaseRoot, artefactStore);
 } finally {
   await rm(files, { recursive: true, force: true });
   await db.drop();

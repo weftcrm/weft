@@ -406,7 +406,12 @@ export async function venditeAction(
   if (jobs === undefined || store === undefined) return "invalid";
   try {
     const started = await runner.startTargetPluginRunner(
-      { releaseRoot: repositoryRoot(), artefactStore: store, artefacts: {} },
+      {
+        releaseRoot: repositoryRoot(),
+        artefactStore: store,
+        artefacts: {},
+        queue: runner.queueTicket("person", companyId, actor.id, VENDITE_ID),
+      },
       { business: pool, jobs },
     );
     try {

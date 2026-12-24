@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { RunnerError } from "./errors.ts";
+import type { QueueTicket } from "./launcher-queue.ts";
 import { DIGEST, type Limits, limitsFor } from "./linux.ts";
 
 export const LAUNCHER_SOCKET = "/run/weft-plugin-launcher.sock";
@@ -11,9 +12,26 @@ const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 type Settings = { image: string; store: string; limits: Limits };
 
 export type LaunchRequest =
-  | ({ type: "open" } & Settings)
+  // A core without a ticket waits as a background job.
+  | ({ type: "open"; queue?: QueueTicket } & Settings)
   | ({ type: "check" } & Settings)
   | { type: "run"; lease: string; installation: string; digest: string };
+
+function ticket(value: unknown): QueueTicket {
+  const { kind, caller, plugin, ...rest } = value as Record<string, unknown>;
+  const label = (entry: unknown): entry is string | undefined =>
+    entry === undefined || (typeof entry === "string" && DIGEST.test(entry));
+  if (
+    (kind !== "person" && kind !== "background") ||
+    !label(caller) ||
+    !label(plugin) ||
+    // Without a label the limit of one person could not hold.
+    (kind === "person" && caller === undefined) ||
+    Object.keys(rest).length
+  )
+    throw new Error();
+  return { kind, ...(caller && { caller }), ...(plugin && { plugin }) };
+}
 
 export function launchRequest(frame: Buffer): LaunchRequest {
   try {
@@ -25,7 +43,7 @@ export function launchRequest(frame: Buffer): LaunchRequest {
     );
     if (
       (value?.type === "open" || value?.type === "check") &&
-      Object.keys(value).length === 4 &&
+      Object.keys(value).length === (value.type === "open" && value.queue !== undefined ? 5 : 4) &&
       typeof value.image === "string" &&
       /^sha256:[0-9a-f]{64}$/.test(value.image) &&
       typeof value.store === "string" &&
@@ -33,12 +51,14 @@ export function launchRequest(frame: Buffer): LaunchRequest {
       typeof value.limits === "object" &&
       !Array.isArray(value.limits)
     ) {
-      return {
-        type: value.type,
+      const settings = {
         image: value.image,
         store: value.store,
         limits: limitsFor(value.limits),
       };
+      return value.type === "open" && value.queue !== undefined
+        ? { type: "open", ...settings, queue: ticket(value.queue) }
+        : { type: value.type, ...settings };
     }
     if (
       value?.type === "run" &&

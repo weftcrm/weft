@@ -21,6 +21,7 @@ import {
   MCP_LAUNCHER_SOCKET,
   requireLease,
 } from "./launcher-protocol.ts";
+import { LauncherQueue, type Turn } from "./launcher-queue.ts";
 import { brokerPacket, launcherPacket, MAX_PACKET_BYTES } from "./launcher-transport.ts";
 import {
   cleanContainer,
@@ -86,10 +87,11 @@ const brokerFile = fileURLToPath(new URL("broker.ts", import.meta.url));
 interface Lease {
   readonly token: string;
   readonly limits: Limits;
+  readonly turn: Turn;
   readonly active: Map<string, { uid: number; stop(): void; done: Promise<string> }>;
 }
 let lease: Lease | undefined;
-let opening = false;
+const queue = new LauncherQueue();
 let unhealthy = false;
 
 function frame(socket: Socket, type: string, value: Record<string, string>) {
@@ -305,31 +307,40 @@ async function serve(socket: Socket) {
       return;
     }
     if (request.type === "open") {
-      if (opening || lease) throw new RunnerError("runner_busy");
-      opening = true;
+      const limits = configuredLimits(request, runtime);
+      // A caller that leaves while it waits must be seen, so the socket keeps reading.
+      socket.resume();
+      const turn = await queue.enter(request.queue ?? { kind: "background" }, closed.signal, () =>
+        closed.abort(),
+      );
       try {
-        const limits = configuredLimits(request, runtime);
+        if (closed.signal.aborted) return;
+        if (unhealthy) throw new RunnerError("runner_unavailable");
         await probe(limits, runtime.image);
         await sweepOrphans();
         if (closed.signal.aborted) return;
         const current: Lease = {
           token: randomBytes(32).toString("hex"),
           limits,
+          turn,
           active: new Map(),
         };
         lease = current;
-        socket.resume();
-        frame(socket, "lease", { token: current.token });
-        await new Promise<void>((resolve) => {
-          if (closed.signal.aborted) resolve();
-          else closed.signal.addEventListener("abort", () => resolve(), { once: true });
-        });
-        for (const work of current.active.values()) work.stop();
-        await Promise.allSettled([...current.active.values()].map(({ done }) => done));
-        lease = undefined;
+        try {
+          turn.busy(false);
+          frame(socket, "lease", { token: current.token });
+          await new Promise<void>((resolve) => {
+            if (closed.signal.aborted) resolve();
+            else closed.signal.addEventListener("abort", () => resolve(), { once: true });
+          });
+          for (const work of current.active.values()) work.stop();
+          await Promise.allSettled([...current.active.values()].map(({ done }) => done));
+        } finally {
+          lease = undefined;
+        }
         return;
       } finally {
-        opening = false;
+        turn.release();
       }
     }
     const current = requireLease(request, lease);
@@ -347,11 +358,13 @@ async function serve(socket: Socket) {
       AbortSignal.any([closed.signal, stop.signal, deadline]),
     );
     current.active.set(request.installation, { uid, stop: () => stop.abort(), done });
+    current.turn.busy(true);
     try {
       const outcome = await done;
       frame(socket, "closed", { outcome: deadline.aborted ? "launcher_timeout" : outcome });
     } finally {
       current.active.delete(request.installation);
+      current.turn.busy(current.active.size > 0);
     }
   } catch (error) {
     frame(socket, "closed", {
@@ -366,7 +379,8 @@ async function serve(socket: Socket) {
 const server = createServer({ allowHalfOpen: true }, (socket) => {
   void serve(socket);
 });
-server.maxConnections = 12;
+// Every waiting caller holds one connection, besides the holder, its jobs and the checks.
+server.maxConnections = 24;
 await rm(socketPath, { force: true });
 await new Promise<void>((resolve, reject) => {
   server.once("error", reject);

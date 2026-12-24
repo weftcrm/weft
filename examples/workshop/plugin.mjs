@@ -2,9 +2,45 @@
 // Optional executable variant. The host supplies all authorized inputs in one frame.
 import { createInterface } from "node:readline";
 
-const reader = createInterface({ input: process.stdin });
-for await (const line of reader) {
+const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
+for await (const line of lines) {
   const { token, input } = JSON.parse(line);
+  // A person waits for this one. It may read and write this plugin's records of one contact.
+  if (input.operation === "workshop.estimate@1") {
+    const ask = async (id, method, params) => {
+      process.stdout.write(JSON.stringify({ id, method, token, params }) + "\n");
+      return JSON.parse((await lines.next()).value);
+    };
+    const resource = "workshop.estimate";
+    const recordId = "latest";
+    const { width, pieces } = input.values;
+    const millimetres = width * 10 * pieces;
+    const last = await ask("read", "records.read", {
+      resource,
+      recordId,
+      fields: ["value", "version"],
+    });
+    if (!last.ok && last.error.code !== "missing") throw Error("Estimate not read");
+    const value = { width, pieces, millimetres };
+    // The host keeps this write and saves it with the answer, or saves neither.
+    const saved = await ask(
+      "write",
+      "records.write",
+      last.ok
+        ? {
+            resource,
+            op: "update",
+            recordId,
+            expectedVersion: last.result.version,
+            fields: { value },
+          }
+        : { resource, op: "create", fields: { record_key: recordId, label: "Estimate", value } },
+    );
+    if (!saved.ok) throw Error("Estimate not saved");
+    const result = { millimetres, ...(last.ok && { previous: last.result.value.millimetres }) };
+    process.stdout.write(JSON.stringify({ type: "done", token, result }) + "\n");
+    break;
+  }
   // Test packages opt in to these read-only actions on the same workshop.
   if (input.operation === "workshop.supplier@1" || input.operation === "workshop.order@1") {
     const { sheet, order } = input.context;
