@@ -224,32 +224,49 @@ describe("status page", () => {
     }
   });
 
-  it("says that the database is behind while its migrations are not all applied", async () => {
-    const logged: string[] = [];
-    vi.spyOn(console, "error").mockImplementation((...args: unknown[]) => {
-      logged.push(args.map(String).join(" "));
-    });
+  it("names the functions that an unfinished update or a lost grant takes away", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
     const old = await createTestDatabase({ migrate: false });
+    const unfinished = "<dt>Migrations not finished: missing</dt><dd>function weft";
     try {
       const migrator = await old.connect(MIGRATOR_ROLE);
       const migrations = await loadShippedMigrations();
       await migrate(migrator, migrations.slice(0, 24));
       await closeRuntimePool();
       process.env.WEFT_DATABASE_URL = old.urlFor(RUNTIME_ROLE);
-      expect(await render()).toContain(
-        "The database is behind this version of Weft: its migrations are not all applied.",
+      resetFakeRequest({ cookie: "en" });
+      const early = await render();
+      expect(early, "0024").toContain(unfinished);
+      expect(early).toContain("<dt>No grant yet: finish the migrations</dt><dd>weft_");
+      expect(early).not.toContain("Grant missing");
+
+      await migrate(migrator, migrations.slice(0, 129));
+      const late = await render();
+      expect(late, "0129").toContain(
+        `<dd>129 of ${MIGRATIONS.length} applied (not up to date)</dd>`,
       );
-      expect(logged.join("\n")).toMatch(/the database has no function weft\.oauth_client\(/);
+      expect(late).toContain(`${unfinished}.price_link(`);
+      expect(late).toContain("function weft.quote_line_add_checked(");
+      expect(late).not.toContain("Grant missing");
       resetFakeRequest({ cookie: "it" });
-      expect(await render()).toContain(
-        "Il database è più vecchio di questa versione di Weft: mancano delle migrazioni.",
-      );
-      // The same process serves the page once the update is finished.
+      expect(await render()).toContain("<dt>Aggiornamenti non finiti: mancano</dt>");
+
       await migrate(migrator, migrations);
       resetFakeRequest({ cookie: "en" });
-      expect(await render()).toContain(
+      const ready = await render();
+      expect(ready, "finished").toContain(
         `<dd>${MIGRATIONS.length} of ${MIGRATIONS.length} applied</dd>`,
       );
+      expect(ready).not.toMatch(/Migrations not finished|Grant missing/);
+
+      await migrator.query(
+        "revoke execute on function weft.price_withdraw(uuid,uuid) from weft_business",
+      );
+      const revoked = await render();
+      expect(revoked, "revoked").toContain(
+        "<dt>Grant missing</dt><dd>weft_business function weft.price_withdraw(p_call uuid, p_price uuid)</dd>",
+      );
+      expect(revoked).not.toContain("Migrations not finished");
     } finally {
       await closeRuntimePool();
       await old.drop();

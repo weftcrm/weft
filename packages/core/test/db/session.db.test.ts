@@ -5,7 +5,7 @@
 // role in every database is set only on a throwaway role.
 import { randomBytes, randomUUID } from "node:crypto";
 import pg from "pg";
-import { afterAll, afterEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import {
   ASSISTANT_ROLE,
@@ -15,13 +15,13 @@ import {
   INTENDED_GRANTS,
   JOBS_ROLE,
   MIGRATOR_ROLE,
-  type PoolOptions,
   RUNTIME_ROLE,
   readDatabaseStatus,
   runtimeConnectionProblems,
   sessionGrants,
   UnsafeConnectionError,
 } from "../../src/index.ts";
+import { missingFunctions } from "../../src/session.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
 
 const databases: TestDatabase[] = [];
@@ -61,18 +61,24 @@ async function problemsAt(url: string, role: string): Promise<string[]> {
   }
 }
 
-/** Every schema with a function of Weft, for one statement. */
-async function schemas(admin: pg.ClientBase): Promise<string> {
-  const { rows } = await admin.query<{ list: string }>(
-    `select string_agg(quote_ident(nspname), ', ') as list from pg_namespace
-      where nspname like 'weft%'`,
-  );
-  return rows[0]?.list ?? "";
+const ROLES = [RUNTIME_ROLE, JOBS_ROLE, BUSINESS_ROLE, ASSISTANT_ROLE] as const;
+
+/** The log lines of a process that starts now and opens two connections for each role. */
+async function startLog(database: TestDatabase): Promise<string[]> {
+  Reflect.deleteProperty(globalThis, Symbol.for("weft.missing-functions"));
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    for (const role of [...ROLES, ...ROLES])
+      expect(await poolRefusal(database.urlFor(role), role), role).toBeUndefined();
+    return log.mock.calls.map((call) => call.join(" "));
+  } finally {
+    log.mockRestore();
+  }
 }
 
 /** What a checked pool does with a new connection to `url`: the refusal, or nothing. */
-async function poolRefusal(url: string, options: PoolOptions = {}): Promise<unknown> {
-  const pool = createPool(url, options);
+async function poolRefusal(url: string, role: string = RUNTIME_ROLE): Promise<unknown> {
+  const pool = createPool(url, { role });
   try {
     await pool.query("select 1");
     return undefined;
@@ -141,62 +147,69 @@ describe("runtime connection check", () => {
     expect(await problemsAt(database.urlFor(RUNTIME_ROLE), RUNTIME_ROLE)).toEqual([]);
   });
 
-  it("refuses a role that misses any function of its list, and names each one", async () => {
+  it("names every function without its grant and keeps the connection open", async () => {
     const database = await freshDatabase();
     const admin = await database.connect("admin");
-    for (const role of [RUNTIME_ROLE, JOBS_ROLE, BUSINESS_ROLE, ASSISTANT_ROLE] as const) {
-      const listed = (INTENDED_GRANTS[role] ?? [])
+    const runtime = await database.connect(RUNTIME_ROLE);
+    expect(await missingFunctions(runtime)).toEqual({ absent: "", noGrant: "" });
+    expect(await startLog(database), "nothing to say").toEqual([]);
+    const { rows } = await admin.query<{ list: string }>(
+      "select string_agg(quote_ident(nspname), ', ') as list from pg_namespace where nspname like 'weft%'",
+    );
+    for (const role of ROLES)
+      await admin.query(`revoke execute on all functions in schema ${rows[0]?.list} from ${role}`);
+    const listed = ROLES.flatMap((role) =>
+      (INTENDED_GRANTS[role] ?? [])
         .filter((grant) => grant.startsWith("function "))
-        .map((grant) => grant.replace(": EXECUTE", ""));
-      expect(listed.length, role).toBeGreaterThan(5);
-      // Every function of the list goes at once: none may be left out of the answer.
-      await admin.query(
-        `revoke execute on all functions in schema ${await schemas(admin)} from ${role}`,
-      );
-      const url = database.urlFor(role);
-      const why =
-        "a grant was revoked or its migration is not applied: the role has no EXECUTE on ";
-      expect((await problemsAt(url, role)).sort(), role).toEqual(
-        listed.map((name) => why + name).sort(),
-      );
-      expect(await poolRefusal(url, { role }), role).toMatchObject({
-        name: "UnsafeConnectionError",
-        behind: false,
-      });
-      // The step of the installer that runs early is the only one that may go on.
-      expect(await poolRefusal(url, { role, behind: true }), role).toBeUndefined();
-    }
+        .map((grant) => `${role} ${grant.replace(": EXECUTE", "")}`),
+    );
+    const all = await missingFunctions(runtime, 10_000);
+    expect(all.absent).toBe("");
+    // A signature has commas of its own, so the names are compared in one text.
+    expect(all.noGrant.length).toBe(listed.join(", ").length);
+    for (const name of listed) expect(all.noGrant, name).toContain(name);
+    const log = await startLog(database);
+    expect(log, "one line").toHaveLength(1);
+    expect(log[0]).toMatch(/^weft: grant missing: weft_.* \+\d+$/);
+    // A privilege outside the list still refuses the connection.
+    await admin.query(`grant truncate on weft.sites to ${RUNTIME_ROLE}`);
+    expect(await poolRefusal(database.urlFor(RUNTIME_ROLE)), "excess").toMatchObject({
+      problems: ["the role holds table weft.sites: TRUNCATE, which no migration grants"],
+    });
   }, 30_000);
 
-  it("says that the migrations are missing when a new app meets an old database", async () => {
+  it("works on a database whose migrations are not finished and says what is missing", async () => {
     const database = await createTestDatabase({ migrate: false });
     databases.push(database);
     const migrator = await database.connect(MIGRATOR_ROLE);
     const migrations = await loadShippedMigrations();
+    const runtime = await database.connect(RUNTIME_ROLE);
+    await migrate(migrator, migrations.slice(0, 24));
+    // The files exist at 0024 and their grants come with 0025.
+    const early = await missingFunctions(runtime, 10_000);
+    expect(early.absent).toContain("function weft.price_withdraw(");
+    expect(early.noGrant).toContain("weft_jobs function weft.file_abandon(p_file uuid)");
+    const first = await startLog(database);
+    expect(first, "one line at 0024").toHaveLength(1);
+    expect(first[0]).toMatch(
+      /^weft: migrations not finished, missing function weft.* \+\d+; no grant: weft_/,
+    );
+
     await migrate(migrator, migrations.slice(0, 129));
-    const url = database.urlFor(BUSINESS_ROLE);
-    const refused = (await poolRefusal(url, { role: BUSINESS_ROLE })) as UnsafeConnectionError;
-    expect(refused).toMatchObject({ name: "UnsafeConnectionError", behind: true });
-    const missing =
-      "the migrations of this version are not all applied: the database has no function ";
-    expect(refused.problems.map((problem) => problem.split("(")[0]).sort()).toEqual(
+    const late = await readDatabaseStatus(runtime);
+    expect(late.migrations).toMatchObject({ applied: 129, upToDate: false });
+    expect(late.functions.noGrant).toBe("");
+    expect(late.functions.absent.match(/function weft\.\w+/g)).toEqual(
       ["price_link", "price_withdraw", "quote_line_add_checked", "quote_line_offer"].map(
-        (name) => `${missing}weft.${name}`,
+        (name) => `function weft.${name}`,
       ),
     );
-    expect(refused.message).toContain(refused.problems[0]);
-    // Migration 0130 gives nothing to this role, so the status page still counts the migrations.
-    const runtime = createPool(database.urlFor(RUNTIME_ROLE));
-    try {
-      expect(await readDatabaseStatus(runtime)).toMatchObject({
-        migrations: { applied: 129, total: migrations.length, upToDate: false },
-      });
-    } finally {
-      await runtime.end();
-    }
-    // The same address works once the update is finished.
+    expect(await startLog(database), "one line at 0129").toEqual([
+      `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
+    ]);
     await migrate(migrator, migrations);
-    expect(await poolRefusal(url, { role: BUSINESS_ROLE })).toBeUndefined();
+    expect((await readDatabaseStatus(runtime)).functions).toEqual({ absent: "", noGrant: "" });
+    expect(await startLog(database), "finished").toEqual([]);
   }, 30_000);
 
   // Shared-runner CI duration reached 4410 ms, including database creation.

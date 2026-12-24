@@ -19,6 +19,7 @@ import {
   UnsafeConnectionError,
 } from "@weft/core";
 import type { Metadata } from "next";
+import { Fragment } from "react";
 import type { Locale } from "../../i18n/locale";
 import { requestLocale } from "../../i18n/request";
 import { type MessageKey, type Translate, translator } from "../../i18n/translate";
@@ -49,7 +50,7 @@ type Ping =
 type Check =
   | { state: "not-configured" }
   | { state: "unreachable" }
-  | { state: "refused" | "behind" }
+  | { state: "refused" }
   | { state: "ready"; status: DatabaseStatus; installation: Installation; ping: Ping };
 
 async function checkInstallation(status: DatabaseStatus): Promise<Installation> {
@@ -90,8 +91,7 @@ async function checkDatabase(): Promise<Check> {
   } catch (error) {
     // Log the reason on the server only; the page says no more than the state.
     console.error(`status page: database check failed: ${(error as Error).message}`);
-    if (!(error instanceof UnsafeConnectionError)) return { state: "unreachable" };
-    return { state: error.behind ? "behind" : "refused" };
+    return { state: error instanceof UnsafeConnectionError ? "refused" : "unreachable" };
   }
   return {
     state: "ready",
@@ -105,7 +105,6 @@ const MESSAGES: Record<Exclude<Check["state"], "ready">, MessageKey> = {
   "not-configured": "status.notConfigured",
   unreachable: "status.unreachable",
   refused: "status.refused",
-  behind: "status.behind",
 };
 
 /** Date and time in UTC, named as such: sites have their own time zones only from S18. */
@@ -190,6 +189,19 @@ export default async function StatusPage() {
             migrations,
           )}
         </dd>
+        {(["absent", "noGrant"] as const).map(
+          (kind) =>
+            status.functions[kind] && (
+              <Fragment key={kind}>
+                <dt>
+                  {t(
+                    `status.functions.${kind === "noGrant" && !status.migrations.upToDate ? "noGrantYet" : kind}`,
+                  )}
+                </dt>
+                <dd>{status.functions[kind]}</dd>
+              </Fragment>
+            ),
+        )}
         <dt>{t("status.rowLevelSecurity")}</dt>
         <dd>
           {t(

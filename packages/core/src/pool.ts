@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import pg from "pg";
 import { ASSISTANT_ROLE, RUNTIME_ROLE } from "./roles.ts";
-import { assertRuntimeConnection } from "./session.ts";
+import { assertRuntimeConnection, missingFunctions } from "./session.ts";
 
 export interface PoolOptions {
   /** The role every connection must be: weft_runtime (default), weft_jobs, weft_business, weft_assistant or weft_indexer. */
@@ -16,8 +16,6 @@ export interface PoolOptions {
   onIdleError?: (error: Error) => void;
   /** Most connections open at once. Defaults to 10. */
   max?: number;
-  /** For a step of the installer that runs before the last migrations: functions may be missing. */
-  behind?: boolean;
 }
 
 /** The waits of the runtime pool, so a database that stops answering fails fast. */
@@ -30,6 +28,20 @@ export const POOL_TIMEOUTS = Object.freeze({
 function logIdleError(error: Error): void {
   // The message of a pg error names no password or connection string.
   console.error(`weft: an idle database connection failed: ${error.message}`);
+}
+
+/** One line for each process, on its first connection, also when a bundler copies this module. */
+const REPORTED = Symbol.for("weft.missing-functions");
+async function reportMissingFunctions(client: pg.ClientBase): Promise<void> {
+  const once = globalThis as { [REPORTED]?: boolean };
+  if (once[REPORTED]) return;
+  once[REPORTED] = true;
+  const { absent, noGrant } = await missingFunctions(client);
+  if (absent)
+    console.error(
+      `weft: migrations not finished, missing ${absent}; no grant: ${noGrant || "none"}`,
+    );
+  else if (noGrant) console.error(`weft: grant missing: ${noGrant}`);
 }
 
 /**
@@ -53,7 +65,8 @@ export function createPool(connectionString: string, options: PoolOptions = {}):
         ? 5000
         : (options.statementTimeoutMillis ?? POOL_TIMEOUTS.statementTimeoutMillis),
     query_timeout: options.queryTimeoutMillis ?? POOL_TIMEOUTS.queryTimeoutMillis,
-    onConnect: (client) => assertRuntimeConnection(client, role, options.behind),
+    onConnect: (client) =>
+      assertRuntimeConnection(client, role).then(() => reportMissingFunctions(client)),
   });
   const onIdleError = options.onIdleError ?? logIdleError;
   pool.on("error", (error) => onIdleError(error));

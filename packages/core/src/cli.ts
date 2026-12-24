@@ -173,7 +173,7 @@ async function main(command: string | undefined): Promise<void> {
         console.log(await assistantDemo());
         return;
       }
-      const pool = createPool(requireEnv("WEFT_DATABASE_URL"), { behind: true });
+      const pool = createPool(requireEnv("WEFT_DATABASE_URL"));
       const companyId = requireEnv("WEFT_COMPANY_ID");
       try {
         const result = await loadFixture(pool, companyId);

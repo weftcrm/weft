@@ -11,7 +11,6 @@
 // - holds, or through PUBLIC can use, any privilege on an object of the database
 //   that the migrations do not grant it (grants.ts): a table, view, sequence,
 //   column or function, or default privileges for future objects;
-// - lacks a function that the migrations grant it: one is not applied, or a grant was revoked;
 // - starts with a tenant context: weft.company_id set by a default of the role,
 //   of the database, of the role in the database, or by the connection options.
 //   The policies read that setting, so a preset company would make its rows
@@ -23,20 +22,14 @@ import { INDEXER_ROLE } from "./roles.ts";
 
 type Queryable = Pick<pg.ClientBase, "query">;
 
-const MISSING = "the migrations of this version are not all applied: the database has no ";
-const REVOKED = "a grant was revoked or its migration is not applied: the role has no EXECUTE on ";
-
 /** A connection refused by the runtime check. The problems name roles, never secrets. */
 export class UnsafeConnectionError extends Error {
   readonly problems: readonly string[];
-  /** The database misses a function of this version: its migrations are not all applied. */
-  readonly behind: boolean;
 
   constructor(role: string, problems: string[]) {
     super(`refused a database connection that is not a plain ${role}: ${problems.join("; ")}`);
     this.name = "UnsafeConnectionError";
     this.problems = problems;
-    this.behind = problems.some((problem) => problem.startsWith(MISSING));
   }
 }
 
@@ -110,7 +103,7 @@ const USER_NAMESPACES = `
  * Membership is refused separately, so these are all the privileges the role can use.
  * A function without an ACL has the default one, which lets PUBLIC execute it.
  */
-const GRANTS = `
+const SESSION_GRANTS = `
   with me as (
     select oid from pg_catalog.pg_roles where rolname = session_user
   ), spaces as (${USER_NAMESPACES}
@@ -146,16 +139,13 @@ const GRANTS = `
       from pg_catalog.pg_default_acl d
       left join pg_catalog.pg_namespace n on n.oid = d.defaclnamespace
      cross join lateral pg_catalog.aclexplode(d.defaclacl) a
-  )`;
-const SESSION_GRANTS = `${GRANTS}
+  )
   select object || ': ' || privilege_type as grant,
          grantee = 0 as public,
          is_grantable as grantable
     from grants
    where grantee = 0 or grantee = (select oid from me)
    order by 1, 2`;
-/** The owner of a function holds it, so this finds them all. */
-const FUNCTIONS = `${GRANTS} select distinct object as name from grants where object like 'function %'`;
 
 /** The tenant context a session starts with, and the defaults that set weft settings. */
 const SESSION_CONTEXT = `
@@ -181,8 +171,8 @@ export async function sessionGrants(db: Queryable): Promise<SessionGrant[]> {
   return (await db.query<SessionGrant>(SESSION_GRANTS)).rows;
 }
 
-/** What makes this connection unsafe for `role`, or nothing. `behind`: functions may be missing. */
-export async function runtimeConnectionProblems(db: Queryable, role: string, behind = false) {
+/** What makes this connection unsafe for `role`, or nothing. */
+export async function runtimeConnectionProblems(db: Queryable, role: string): Promise<string[]> {
   const result = await db.query<SessionFacts>(SESSION_FACTS, [role === INDEXER_ROLE]);
   const facts = result.rows[0];
   if (facts === undefined) return ["the session could not be inspected"];
@@ -219,23 +209,13 @@ export async function runtimeConnectionProblems(db: Queryable, role: string, beh
   }
 
   const intended = new Set(INTENDED_GRANTS[role] ?? []);
-  const grants = await sessionGrants(db);
-  for (const held of grants) {
+  for (const held of await sessionGrants(db)) {
     if (held.public) problems.push(`PUBLIC holds ${held.grant}, which no migration grants`);
     else if (role === INDEXER_ROLE && held.grant.startsWith("table weft_index.keys: ")) continue;
     else if (held.grantable) problems.push(`the role holds ${held.grant} with grant option`);
     else if (!intended.has(held.grant)) {
       problems.push(`the role holds ${held.grant}, which no migration grants`);
     }
-  }
-
-  // Another role is refused above: what it lacks says nothing.
-  for (const held of grants) intended.delete(held.grant);
-  const lacking = [...intended].filter((grant) => grant.startsWith("function "));
-  if (!behind && facts.session_user === role && lacking.length > 0) {
-    const known = (await db.query<{ name: string }>(FUNCTIONS)).rows.map((row) => row.name);
-    for (const name of lacking.map((grant) => grant.replace(": EXECUTE", "")))
-      problems.push(`${known.includes(name) ? REVOKED : MISSING}${name}`);
   }
 
   const context = (
@@ -253,7 +233,34 @@ export async function runtimeConnectionProblems(db: Queryable, role: string, beh
 }
 
 /** Throws UnsafeConnectionError unless this connection is a plain `role`. */
-export async function assertRuntimeConnection(db: Queryable, role: string, behind = false) {
-  const problems = await runtimeConnectionProblems(db, role, behind);
+export async function assertRuntimeConnection(db: Queryable, role: string): Promise<void> {
+  const problems = await runtimeConnectionProblems(db, role);
   if (problems.length > 0) throw new UnsafeConnectionError(role, problems);
+}
+
+/**
+ * What the lists of all roles name and the database does not give: functions it does not have, and
+ * functions without their grant. Never a reason to refuse a connection. Only `limit` are named.
+ */
+export async function missingFunctions(db: Queryable, limit = 10) {
+  const { rows } = await db.query<{ name: string; found: boolean }>(
+    `select distinct case when p.oid is null then '' else l.role || ' ' end
+            || pg_catalog.split_part(g.name, ':', 1) as name, p.oid is not null as found
+       from pg_catalog.jsonb_each($1) l(role, grants)
+       join pg_catalog.pg_roles r on r.rolname = l.role
+      cross join pg_catalog.jsonb_array_elements_text(l.grants) g(name)
+       left join (select f.oid, 'function ' || n.nspname || '.' || f.proname || '('
+              || pg_catalog.pg_get_function_identity_arguments(f.oid) || '): EXECUTE' as name
+         from pg_catalog.pg_proc f join (${USER_NAMESPACES}) n on n.oid = f.pronamespace) p using (name)
+      where g.name like 'function %'
+        and pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE') is not true order by 1`,
+    [JSON.stringify(INTENDED_GRANTS)],
+  );
+  const list = (found: boolean) => {
+    const names = rows.filter((row) => row.found === found).map((row) => row.name);
+    return (
+      names.slice(0, limit).join(", ") + (names.length > limit ? ` +${names.length - limit}` : "")
+    );
+  };
+  return { absent: list(false), noGrant: list(true) };
 }

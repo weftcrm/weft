@@ -1358,6 +1358,47 @@ it("follows a signed update and refuses to add or drop the check of a kind", asy
   expect(await verdict("raw"), "open again").toBe("allowed");
 });
 
+it("saves nothing when the function of the save has no grant or does not exist", async () => {
+  const quote = await draft("Senza funzione");
+  await plain(quote);
+  const data = shelf("oak", 80, whole("raw"));
+  const seen = await preview(quote, data);
+  const add10 =
+    "weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,text,jsonb)";
+  const written = async () =>
+    (
+      await admin.query(
+        `select (select count(*)::int from weft.quote_lines) lines,(select count(*)::int from weft.quote_line_facts) facts,
+          (select count(*)::int from weft.team_effects) effects`,
+      )
+    ).rows[0];
+  const before = await written();
+  for (const [name, take, give] of [
+    [
+      "no grant",
+      `revoke execute on function ${add10} from weft_business`,
+      `grant execute on function ${add10} to weft_business`,
+    ],
+    [
+      "no function",
+      `alter function ${add10} rename to quote_line_add_away`,
+      `alter function ${add10.replace("add_checked", "add_away")} rename to quote_line_add_checked`,
+    ],
+  ] as const) {
+    await admin.query(take);
+    try {
+      expect(await outcome(add(quote, data, { seen })), name).not.toBe("saved");
+      expect(await written(), name).toEqual(before);
+      // Every other save keeps working.
+      expect(await outcome(plain(await draft("Altro"))), name).toBe("saved");
+      Object.assign(before, await written());
+    } finally {
+      await admin.query(give);
+    }
+  }
+  expect(await outcome(add(quote, data, { seen })), "back").toBe("saved");
+});
+
 it("knows every function that writes a line, a price or a line kind", async () => {
   const { rows } = await admin.query(
     `select p.proname from pg_proc p where p.pronamespace='weft'::regnamespace
