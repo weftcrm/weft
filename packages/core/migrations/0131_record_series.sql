@@ -122,8 +122,10 @@ alter table weft.plugin_record_runs force row level security;
 -- one snapshot, and a right that went away in between gives nothing.
 -- It starts from the links of the contact, never from the prefix: the records of other people
 -- cost nothing. The fences and the setting keep this order with any statistics.
-create function weft.plugin_record_series(p_token bytea,p_plugin text,p_target uuid,p_resource text,p_prefix text)
-returns jsonb language plpgsql volatile security definer set search_path='' set enable_seqscan=off as $$
+-- Internal: the same statement also gives the IDs of the records, for a caller in the database
+-- that must check them again later. No role of the application may execute it.
+create function weft.record_series(p_token bytea,p_plugin text,p_target uuid,p_resource text,p_prefix text)
+returns jsonb language plpgsql volatile set search_path='' set enable_seqscan=off as $$
 declare
   tenant uuid:=weft.require_company();
   viewer uuid:=weft.require_full_person();
@@ -160,7 +162,7 @@ begin
         where l.company_id=tenant and l.subject_id=p.id offset 0) s
       where s.kind='plugin' and s.ended_at is null and (select open from gate)
   ), page as materialized (
-    select d.record_key,d.label,d.value,d.version from own
+    select d.id,d.record_key,d.label,d.value,d.version from own
       cross join lateral (select c.* from weft.plugin_company_records c where c.id=own.record_id offset 0) d
       where d.company_id=tenant and d.plugin=card.id and not d.company_scoped and d.resource=p_resource
         and d.record_key collate "C">=p_prefix and d.record_key collate "C"<p_prefix||'{'
@@ -172,12 +174,20 @@ begin
       when count(*)>99 then '{"status":"too_many_records"}' else jsonb_build_object('status','ok',
       'items',coalesce(jsonb_agg((select jsonb_object_agg(key,value) from jsonb_each(to_jsonb(d)) where key=any(readable))
         order by d.record_key collate "C"),'[]'),
+      'ids',coalesce(jsonb_agg(d.id order by d.record_key collate "C"),'[]'),
       -- Only inside a numbering in which this viewer already reads a record of this contact.
       'highest',(select r.run||r.last from weft.plugin_record_runs r where r.company_id=tenant and r.plugin=card.id
         and r.resource=p_resource and r.run=p_prefix and exists(select from page o where weft.record_run(o.record_key)=p_prefix))) end
     into answer from page d;
   return answer;
 end $$;
+revoke all on function weft.record_series(bytea,text,uuid,text,text) from public;
+
+-- What a plugin gets: the same answer without the IDs.
+create function weft.plugin_record_series(p_token bytea,p_plugin text,p_target uuid,p_resource text,p_prefix text)
+returns jsonb language sql volatile security definer set search_path='' as $$
+  select weft.record_series(p_token,p_plugin,p_target,p_resource,p_prefix)-'ids'
+$$;
 revoke all on function weft.plugin_record_series(bytea,text,uuid,text,text) from public;
 grant execute on function weft.plugin_record_series(bytea,text,uuid,text,text) to weft_business;
 

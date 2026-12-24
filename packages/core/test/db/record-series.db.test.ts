@@ -8,6 +8,7 @@ import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
 import type { PluginContextTarget } from "../../src/index.ts";
 import {
+  ASSISTANT_ROLE,
   BUSINESS_ROLE,
   changePlugin,
   createContact,
@@ -15,10 +16,12 @@ import {
   createOwner,
   createPerson,
   createSite,
+  INDEXER_ROLE,
   installPlugin,
   issueInstallCode,
   issuePluginContext,
   JOBS_ROLE,
+  MIGRATOR_ROLE,
   mergeContacts,
   personRights,
   RUNTIME_ROLE,
@@ -320,9 +323,14 @@ async function work(plugin: Installed, subject: string, resource: string) {
     let answer: unknown;
     for (let warm = 0; warm < 6; warm++)
       answer = (await client.query<{ answer: unknown }>(call, values)).rows[0]?.answer;
-    const plan = (await client.query(`explain (analyze, buffers, format json) ${call}`, values))
-      .rows[0]["QUERY PLAN"][0].Plan;
-    return { answer, pages: plan["Shared Hit Blocks"] + plan["Shared Read Blocks"] };
+    // An autovacuum may empty those caches before one of the measures: the smallest is the work.
+    const pages: number[] = [];
+    for (let measure = 0; measure < 3; measure++) {
+      const plan = (await client.query(`explain (analyze, buffers, format json) ${call}`, values))
+        .rows[0]["QUERY PLAN"][0].Plan;
+      pages.push(plan["Shared Hit Blocks"] + plan["Shared Read Blocks"]);
+    }
+    return { answer, pages: Math.min(...pages) };
   });
 }
 
@@ -359,6 +367,65 @@ it("gives the records of the prefix in the order of the key, and only them", asy
   ]);
   expect(highest(wide)).toBeNull();
   expect(await open.series(STEPS, "lesson-2_")).toEqual(EMPTY);
+});
+
+/** Calls a function of the series in the database, as the job of this contact does. */
+const direct = (plugin: Installed, token: string, subject: string, fn: string) =>
+  asViewer(business, company, owner, async (client) => {
+    const hash = createHash("sha256").update(token, "ascii").digest();
+    const values = [hash, plugin.name, subject, STEPS, RUN];
+    return (await client.query(`select weft.${fn}($1,$2,$3,$4,$5) answer`, values)).rows[0].answer;
+  });
+
+it("keeps the IDs of the records inside the database", async () => {
+  const plugin = await install(card("com.example.ids"));
+  const subject = await person("IDs sample");
+  await records(plugin, STEPS, [subject], numbers(1, 3).reverse());
+  const ids = (
+    await admin.query<{ id: string }>(
+      "select id from weft.plugin_company_records where plugin=$1 order by record_key",
+      [plugin.id],
+    )
+  ).rows.map((row) => row.id);
+  const { token } = await job(plugin, subject);
+  const answer = await direct(plugin, token, subject, "plugin_record_series");
+  expect(Object.keys(answer).sort(), "public answer").toEqual(["highest", "items", "status"]);
+  for (const item of answer.items) expect(Object.keys(item).sort()).toEqual([...ALL].sort());
+  for (const id of ids) expect(JSON.stringify(answer)).not.toContain(id);
+  // Another function of the database gets the same answer and the IDs, in the same order.
+  const signature = "weft.sample_series(bytea,text,uuid,text,text)";
+  await admin.query(`create function ${signature} returns jsonb language sql security definer
+    set search_path='' as 'select weft.record_series($1,$2,$3,$4,$5)'`);
+  try {
+    await admin.query(`alter function ${signature} owner to ${MIGRATOR_ROLE}`);
+    await admin.query(`grant execute on function ${signature} to ${BUSINESS_ROLE}`);
+    expect(await direct(plugin, token, subject, "sample_series")).toEqual({ ...answer, ids });
+  } finally {
+    await admin.query(`drop function ${signature}`);
+  }
+});
+
+it("refuses the function with the IDs to every role of the application", async () => {
+  const may = await admin.query<{ role: string; inner: boolean; outer: boolean }>(
+    `select rolname role,
+        has_function_privilege(oid,'weft.record_series(bytea,text,uuid,text,text)','execute') inner,
+        has_function_privilege(oid,'weft.plugin_record_series(bytea,text,uuid,text,text)','execute') outer
+      from pg_roles where rolname like 'weft\\_%' and rolname<>$1`,
+    [MIGRATOR_ROLE],
+  );
+  const roles = (key: "inner" | "outer") =>
+    may.rows.filter((row) => row[key]).map((row) => row.role);
+  expect(may.rows.map((row) => row.role)).toEqual(
+    expect.arrayContaining([RUNTIME_ROLE, BUSINESS_ROLE, JOBS_ROLE, ASSISTANT_ROLE, INDEXER_ROLE]),
+  );
+  expect(roles("inner"), "internal function").toEqual([]);
+  expect(roles("outer")).toEqual([BUSINESS_ROLE]);
+  const plugin = await install(card("com.example.internal"));
+  const subject = await person("Internal sample");
+  const { token } = await job(plugin, subject);
+  await expect(direct(plugin, token, subject, "record_series")).rejects.toMatchObject({
+    code: "42501",
+  });
 });
 
 it("refuses above 99 records and never cuts the list", async () => {

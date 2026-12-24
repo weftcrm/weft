@@ -3,7 +3,7 @@
 // MUTANT_SUITE=record-series scripts/record-mutants.sh.
 import type { RecordMutant } from "./record-permission.mutants.ts";
 
-const series = "weft.plugin_record_series(bytea,text,uuid,text,text)";
+const series = "weft.record_series(bytea,text,uuid,text,text)";
 const keep = "weft.keep_record_run()";
 const forget = "weft.forget_record_run()";
 const leave = "weft.forget_lost_numbers()";
@@ -34,8 +34,10 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     ORDER,
     "records",
     series,
-    `order by d.record_key collate "C"),'[]')`,
-    `order by d.record_key collate "C" desc),'[]')`,
+    `where key=any(readable))
+        order by d.record_key collate "C"`,
+    `where key=any(readable))
+        order by d.record_key collate "C" desc`,
   ),
   prefix: mutant(
     ORDER,
@@ -98,6 +100,21 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     series,
     "unsupported_type",
     "denied",
+  ),
+  ids: mutant(
+    "keeps the IDs of the records inside the database",
+    "public answer",
+    "weft.plugin_record_series(bytea,text,uuid,text,text)",
+    "-'ids'",
+    "",
+  ),
+  internal: mutant(
+    "refuses the function with the IDs to every role of the application",
+    "internal function",
+    series,
+    "end $function$",
+    `end $function$;
+grant execute on function ${series} to weft_business`,
   ),
   budget: mutant(CLOSED, "budget", series, "calls_used=calls_used+1", "calls_used=calls_used"),
   access: mutant(
