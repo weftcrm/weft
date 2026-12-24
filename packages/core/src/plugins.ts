@@ -62,6 +62,7 @@ export const PLUGIN_ANSWERS = [
   "install_conflict",
   "version_not_newer",
   "restore_would_widen_access",
+  "record_access_fixed",
   "invalid_transition",
   "invalid",
   "missing",
@@ -151,6 +152,9 @@ async function transition(work: () => Promise<{ rows: { answer: PluginAnswer }[]
     if (code(error) === "42501") return { answer: "denied" as const };
     // The database refuses a card that erases less without the owner's acceptance.
     if (code(error) === "WPE01") return { answer: "erasure_review" as const };
+    // A type is reserved from its declaration or never.
+    if (error instanceof Error && error.message === "reserved record access is fixed")
+      return { answer: "record_access_fixed" as const };
     if (code(error) === "WEFT_CONTENT") {
       const message = error instanceof Error ? error.message : "";
       return {
