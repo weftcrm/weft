@@ -815,7 +815,7 @@ const { items, highest } = await client.readSeries({
 
 The RPC method is `records.series`, and it costs one of the 16 calls. It works only for the types in `companyRecordTypes` that have subjects: a type in `recordTypes` answers `unsupported_type`, and Weft keeps no numbering for it. An [interactive operation](#interactive-operations) reaches none of these types, so there the call is always `denied`.
 
-**What you get.** `items` holds every record of that type whose key starts with the prefix, in which the contact of the job is a subject, and which `readRecord` would give to the same person. The database checks the rights and the consent and reads the records and `highest` in one moment. A write that lands during the call is either all in or all out, and a right taken away before that moment gives `denied`. The order is the order of the key, byte by byte, so write the numbers with the same count of digits (`001`, not `1`). Each record has `record_key` and those of `label`, `value` and `version` that the manifest may read. Without a read grant on `record_key` the answer is `denied`.
+**What you get.** `items` holds every record of that type whose key starts with the prefix, in which the contact of the job is a subject, and which `readRecord` would give to the same person. The database checks the rights and the consent and reads the records and `highest` in one moment. A write that lands during the call is either all in or all out, and a right on the contact, the plugin or the type taken away before that moment gives `denied`. When the person may no longer read one single record, only that record is missing from `items`. The order is the order of the key, byte by byte, so write the numbers with the same count of digits (`001`, not `1`). Each record has `record_key` and those of `label`, `value` and `version` that the manifest may read. Without a read grant on `record_key` the answer is `denied`.
 
 **The prefix.** It has 2 to 62 characters. It is the start of a key and ends with `-` or `_`, so `visit-1_` never picks up `visit-10_`. Keys hold only `a-z`, `0-9`, `-` and `_`, up to 63 characters. A colon is not possible.
 
@@ -854,7 +854,7 @@ Between the loss of a record and the erasure of its person, Weft remembers whose
 
 **Two people in one visit.** A record bound to both contacts is in the series of each. Records bound to one of them are only in the series of that one: read the other in a job of its own.
 
-The test harness checks the prefix, the type and the grant on `record_key`. Your `handle` returns `{ items, highest }`.
+The test harness checks the prefix, the type and the grant on `record_key`. It answers `unsupported_type` like Weft, and `grant` where the manifest makes Weft answer `denied`. Your `handle` returns `{ items, highest }`.
 
 ## Company records
 

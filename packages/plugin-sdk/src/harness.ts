@@ -221,6 +221,23 @@ export function createTestHarness(options?: {
       const permitted = action
         ? emptyList
         : !emptyList && (!checked?.ok || granted(checked.manifest, request));
+      if (
+        !permitted &&
+        !action &&
+        !displayOnly &&
+        request.method === "records.series" &&
+        checked?.ok &&
+        checked.manifest.data.adds.recordTypes.includes(String(request.params.resource))
+      ) {
+        return {
+          id,
+          ok: false,
+          error: {
+            code: "unsupported_type",
+            message: "Only company record types with subjects have a series.",
+          },
+        };
+      }
       if (!permitted || (displayOnly && !isDisplayRead(request.method))) {
         return {
           id,

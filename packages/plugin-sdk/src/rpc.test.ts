@@ -630,18 +630,18 @@ describe("paged reads, versioned writes, and call budget", () => {
       });
     }
     // The key is part of every record of a series. Only company types with subjects have one.
-    for (const changed of [
-      { ...company, grants: [{ resource, op: "read", fields: ["label", "value"] }] },
-      { ...company, companySchemas: { [resource]: { scope: "company" } } },
-      {},
-    ]) {
+    for (const [changed, code] of [
+      [{ ...company, grants: [{ resource, op: "read", fields: ["label", "value"] }] }, "grant"],
+      [{ ...company, companySchemas: { [resource]: { scope: "company" } } }, "grant"],
+      [{}, "unsupported_type"],
+    ] as const) {
       const host = createTestHarness({
         manifest: { ...shelfManifest, data: { ...data, ...changed } },
         handle,
       });
       await expect(
         host.run((c) => c.readSeries({ resource, prefix: "visit-1_" })),
-      ).rejects.toMatchObject({ code: "grant" });
+      ).rejects.toMatchObject({ code });
     }
   });
 
