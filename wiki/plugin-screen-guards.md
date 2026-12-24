@@ -94,7 +94,17 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `unsigned-screens`    | A card without a signed package cannot have screens.                  | PostgreSQL 19 |
 | `absent-file`         | A declared file is in the package.                                    | PostgreSQL 19 |
 | `text-of-a-file`      | A file can be shown unchanged.                                        | PostgreSQL 19 |
+| `price-amount`        | A new amount is saved only on the price that the person saw.          | PostgreSQL 19 |
+| `price-restore`       | A price goes back on sale only as the person saw it.                  | PostgreSQL 19 |
+| `price-withdraw`      | A price is withdrawn only as the person saw it.                       | PostgreSQL 19 |
+| `price-link`          | A price is linked only as the person saw it.                          | PostgreSQL 19 |
+| `price-state`         | A new amount does not put a withdrawn price back on sale.             | PostgreSQL 19 |
+| `price-same`          | A second press of the same button says that nothing was saved.        | PostgreSQL 19 |
+| `price-controls`      | The page offers a withdrawal only to who may withdraw.                | PostgreSQL 19 |
+| `price-once`          | A price with an article is not offered for another one.               | PostgreSQL 19 |
 | `card-operation`      | A screen names only interactive operations.                           | manifest      |
 | `card-tab`            | The plugin has the tab that opens the screen.                         | manifest      |
 | `card-twice`          | A screen id appears once.                                             | manifest      |
 | `closing-tag`         | A file cannot end the element around it.                              | manifest      |
+
+The rows that begin with `price-` belong to the page of the price lists and use the same script. All eight were caught on 2026-12-24.

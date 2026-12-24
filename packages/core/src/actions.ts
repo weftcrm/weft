@@ -156,6 +156,11 @@ export interface ActionOutcome<Output = unknown> {
    * plugins is a later decision.
    */
   readonly follow?: readonly ActionFollow[];
+  /**
+   * Everything is already as the call asks. A statement of the handler removed the
+   * attempt, so the call ends with no fact. Not for a follow, and nothing else may change.
+   */
+  readonly unchanged?: true;
 }
 
 /** An action as its module declares it: what it is, and the handler that carries it out. */

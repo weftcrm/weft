@@ -822,7 +822,15 @@ describe("what a print shows", () => {
       (row) => row.id === second.priceId,
     );
     if (!price) throw new Error("the chair has no price");
-    await setPrice(business, second.id, second.owner, price.priceListId, price.variantId, 99_900n);
+    await setPrice(
+      business,
+      second.id,
+      second.owner,
+      price.priceListId,
+      price.variantId,
+      99_900n,
+      price,
+    );
     try {
       const again = await printQuote(business, second.id, second.owner, quote, "it", root);
       expect(again).toMatchObject({ id: before.id, sha256: before.sha256 });
@@ -834,6 +842,7 @@ describe("what a print shows", () => {
         price.priceListId,
         price.variantId,
         12_000n,
+        { ...price, amountMinor: 99_900n },
       );
     }
   });

@@ -1361,9 +1361,21 @@ The text of a line has one limit, 500 characters for the whole sentence. The car
 
 **A missing function is a notice, not a refusal.** A role that holds more than its list is still refused. A function of the list that the database does not have, or that a role cannot execute, leaves the connection open: a new app must keep serving what works while an update is not finished. `missingFunctions` reads the lists of all roles with one query, and any role can ask. `/stato` names the functions and says which of the two cases it is. The log has one line for each process, with its first connection. Both name ten functions and count the rest. The call of such a function fails in its own transaction and writes nothing. We first refused the connection. That closed every page during an update, so it was dropped.
 
-Known limits: no page uses these functions yet. The link between a price and an article never moves. A plugin without a signed package cannot use rules: its lines are always refused.
+Known limits: the lines have no page yet. The link between a price and an article never moves. A plugin without a signed package cannot use rules: its lines are always refused.
 
 **Reason:** A wrong combination that reaches production costs more than a refused line. A rule that the database reads from a signed card has one place, no waiting and no second copy.
+
+## The page of the price lists (0136_catalog_line_kinds)
+
+The page of the price lists sends the price that it showed, its amount, its state and its article, together with each change: a new amount, a withdrawal, a return to sale and a link. `weft.price_seen` compares it inside the transaction that saves, under the lock of the company that every change of the catalogue takes. When the price is different by then, nothing is written and the page shows the present one. **Reason:** two people work on the same list before a new season, and the second save would undo the first without a word. A comparison before the transaction decides nothing, because two saves in the same instant would both pass it.
+
+A change that finds the price as it asks saves nothing and leaves no fact, also when two people press at the same moment. `weft.price_seen` sees it under the same lock and removes the call that was opened for it, and the action answers `unchanged`. **Reason:** a second press of the same button is not a change, and the history would show one. A confirmed request of an assistant keeps its fact, because the confirmation needs an end.
+
+A new amount never puts a withdrawn price back on sale: that is a change of its own, and it needs the permission to delete in the catalogue. The form **Set price** sends no price that the person saw, so it adds the first price of a variant in a list and changes none. The assistant has its own comparison: the confirmation keeps the price that the person approved, and the change is refused when that price is another one under the same lock.
+
+One article has one price on sale in the whole company, not one for each list. **Reason:** a line of a plugin names the article and not the list, so a second price would leave the choice to chance.
+
+The page takes the names of the articles from the database ([0136](../packages/core/migrations/0136_catalog_line_kinds.sql)), which gives only the fields that name an article, and only to a person who may read the prices. **Reason:** reading the card itself needs the rights of the owner over plugins, and a person who may read a price must be able to read what it is for. The table loads whole and searches in the browser: 200 prices are one page of about 320 KB before compression, and the search then needs no request.
 
 ## Plugin records read as a series (0133_record_series)
 

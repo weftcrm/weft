@@ -17,6 +17,8 @@ const SCRIPT = "apps/web/lib/plugin-screen/page-script.ts";
 const HOST = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/route.ts";
 const CHECK = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/check/route.ts";
 const TABS = "apps/web/app/contacts/[id]/plugin-tabs/route.ts";
+const PRICES = "apps/web/app/vendite/price-lists/";
+const CATALOG = "packages/core/src/catalog-actions.ts";
 const DOCUMENT = "apps/web/app/plugins/[pluginId]/screens/[screen]/route.ts";
 const CORE = "packages/core/src/";
 const PERSON = "packages/core/migrations/0135_interactive_person.sql";
@@ -26,6 +28,8 @@ const CARD = "packages/plugin-manifest/src/";
 /** Where the tests of a row are: the package, its class and its file. */
 const web = ["apps/web", "engines", "test/screens/plugin-screen.engines.test.ts"];
 const route = ["apps/web", "db", "test/db/published-plugins.db.test.ts"];
+const prices = ["apps/web", "db", "test/db/price-lists.db.test.ts"];
+const checked = ["packages/core", "db", "test/db/checked-lines.db.test.ts"];
 const db = ["packages/core", "db", "test/db/plugin-interactive.db.test.ts"];
 const card = ["packages/plugin-manifest", "unit", "src/screens.test.ts"];
 const inEngine = (engine, title) => `plugin screen in ${engine}\\W+${title}`;
@@ -638,6 +642,71 @@ const rows = {
     "screens of the sample plugin",
   ],
 
+  // Each change of a price without the question whether it is still the one that the person saw.
+  "price-amount": [
+    [
+      [
+        CATALOG,
+        'if (await requireSeen(data, call, next)) return UNCHANGED;\n    const written = await data.run<{ previous: string[] | null }>("set_price"',
+        'const written = await data.run<{ previous: string[] | null }>("set_price"',
+      ],
+    ],
+    checked,
+    "changes a price only while",
+  ],
+  "price-restore": [
+    [
+      [
+        CATALOG,
+        "if (seen === undefined) throw",
+        "if (seen?.withdrawn) return;\n  if (seen === undefined) throw",
+      ],
+    ],
+    checked,
+    "changes a price only while",
+  ],
+  "price-withdraw": [
+    [
+      [
+        CATALOG,
+        'if (await requireSeen(data, call, next)) return UNCHANGED;\n    const written = await data.run<{ previous: string[] | null }>("withdraw_price"',
+        'const written = await data.run<{ previous: string[] | null }>("withdraw_price"',
+      ],
+    ],
+    checked,
+    "changes a price only while",
+  ],
+  "price-link": [
+    [
+      [
+        CATALOG,
+        'await requireSeen(data, call);\n    const written = await data.run<{ previous: string[] | null }>("link_price"',
+        'const written = await data.run<{ previous: string[] | null }>("link_price"',
+      ],
+    ],
+    checked,
+    "changes a price only while",
+  ],
+  "price-state": [
+    [[PRICES + "actions.ts", '{ ...asked.seen, withdrawn: asked.do === "restore" }', "asked.seen"]],
+    prices,
+    "changes a price from the amount",
+  ],
+  "price-same": [
+    [[PRICES + "actions.ts", 'saved ? DONE[asked.do] : "price_same"', "DONE[asked.do]"]],
+    prices,
+    "changes a price from the amount",
+  ],
+  "price-controls": [
+    [[PRICES + "page.tsx", "withdraw={writable && controls.withdrawPrice}", "withdraw={writable}"]],
+    prices,
+    "shows each price with its article",
+  ],
+  "price-once": [
+    [[PRICES + "table.tsx", "withdraw && !row.linked && kinds.length > 0", "withdraw"]],
+    prices,
+    "shows each price with its article",
+  ],
   "card-operation": [
     [
       [
