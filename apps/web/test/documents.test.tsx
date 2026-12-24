@@ -243,6 +243,24 @@ it("asks about all that it listed, for the person who opened the page", async ()
   });
 });
 
+it("stays closed when a question would start before React shows the refusal", async () => {
+  const { place } = await start();
+  await submit("preview");
+  await replyAction(0, pdf("first"));
+  await ask();
+  // React commits at the end of act, so the event falls between the refusal and the closed page.
+  await act(async () => {
+    checks[0]?.answer(no());
+    for (let turn = 0; turn < 3; turn++) await new Promise((next) => setImmediate(next));
+    expect(place.innerHTML, "not committed yet").toContain("pdf-first");
+    window.dispatchEvent(new Event("online"));
+  });
+  await replyCheck(1, yes());
+  expect(place.innerHTML).not.toMatch(/pdf-first|<form/);
+  expect(place.textContent).toContain("Load the page again");
+  expect(checks, "no question after a refusal").toHaveLength(1);
+});
+
 it("starts from zero for another quote of the same person", async () => {
   const { place, show } = await start();
   await submit("preview");

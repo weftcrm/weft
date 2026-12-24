@@ -155,8 +155,9 @@ function Block({ quote, person, list, it, order, lines, accepted }: DocumentsPro
     })
       .then(async (response) => response.ok && (await response.json()).open === true)
       .catch(() => false);
-    asking.current = false;
-    setAccess(yes ? { yes: link } : { closed: true });
+    // Closed is final: no question starts after a refusal, and no answer leaves that state.
+    asking.current = !yes;
+    setAccess((now) => (now.closed ? now : yes ? { yes: link } : { closed: true }));
   });
   useEffect(() => {
     const ask = () => void check();
