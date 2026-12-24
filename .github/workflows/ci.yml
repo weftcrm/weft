@@ -999,7 +999,7 @@ jobs:
         env:
           LOAD: ${{ !matrix.over_earlier && 'sales' || '' }}
         run: bash apps/web/test/install/check-instance.sh head
-      - name: Restrict the launcher mounts to MCP on the upgraded instance
+      - name: Restrict the launcher mounts to the web app and MCP on the upgraded instance
         if: ${{ matrix.over_earlier }}
         run: |
           set -euo pipefail
@@ -1009,12 +1009,30 @@ jobs:
             (.Mounts | sort_by(.Destination) | map([.Source, .Destination, .RW])) ==
               [[$root + "/artefacts", $root + "/artefacts", true],
                [$root + "/channel", $root + "/channel", false]]' >/dev/null
-          sudo docker exec weft-mcp-1 sh -ec '
-            test "$(id -u)" -ne 0
-            test ! -e /var/run/docker.sock
-            test ! -e /var/lib/weft-plugin-launcher/channel/launcher.sock
-            test -w "$WEFT_PLUGIN_ARTEFACT_STORE"'
-          for service in app db edge retain work; do
+          # The web app has other mounts of its own: exactly these come from the launcher.
+          sudo docker inspect weft-app-1 | jq -e --arg root "$root" '
+            .[0] | .HostConfig.GroupAdd == ["61004"] and (.HostConfig.Privileged | not) and
+            ((.HostConfig.CapAdd // []) == []) and
+            (.Mounts | map(select(.Source | startswith($root))) | sort_by(.Destination) |
+              map([.Source, .Destination, .RW])) ==
+              [[$root + "/artefacts", $root + "/artefacts", true],
+               [$root + "/channel", $root + "/channel", false],
+               [$root + "/trust", $root + "/trust", false]]' >/dev/null
+          for service in app mcp; do
+            sudo docker exec "weft-$service-1" sh -ec '
+              test "$(id -u)" -ne 0
+              test ! -e /var/run/docker.sock
+              test ! -e /var/lib/weft-plugin-launcher/channel/launcher.sock
+              test ! -w /var/lib/weft-plugin-launcher/channel
+              test -w "${WEFT_INTERACTIVE_PLUGIN_STORE:-$WEFT_PLUGIN_ARTEFACT_STORE}"'
+          done
+          # Only interactive operations read these names. The ordinary ones would open more.
+          sudo docker exec weft-app-1 sh -ec '
+            test -z "${WEFT_PLUGIN_ARTEFACT_STORE:-}${WEFT_PRIVATE_PLUGIN_KEYS:-}"
+            test ! -w "$(dirname "$WEFT_INTERACTIVE_PLUGIN_KEYS")"'
+          sudo docker exec weft-mcp-1 sh -ec \
+            'test -z "${WEFT_INTERACTIVE_PLUGIN_STORE:-}${WEFT_INTERACTIVE_PLUGIN_KEYS:-}"'
+          for service in db edge retain work; do
             sudo docker inspect "weft-$service-1" | jq -e --arg root "$root" '
               .[0] | (.Mounts | all(.Source | startswith($root) | not)) and
               ((.HostConfig.GroupAdd // []) | index("61004") | not)' >/dev/null

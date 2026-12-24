@@ -65,6 +65,8 @@ jobs:
           test -z "$(docker ps -aq --filter label=org.weftcrm.weft.barrier=native)"
       - name: Verify that cleanup preserves concurrent image pulls
         run: bash packages/core/test/barrier/image-cleanup.sh
+      - name: Verify that cleanup accepts a removal in progress and refuses a container that stays
+        run: bash packages/core/test/barrier/container-cleanup.sh
       - name: Run the native suite and verify its evidence and cleanup
         run: |
           set -euo pipefail
@@ -126,6 +128,8 @@ jobs:
           test ! -e /run/systemd/system/weftplugins.slice
           test -z "$(docker ps -aq --filter label=org.weftcrm.weft.barrier=native)"
           test -z "$(docker network ls -q --filter label=org.weftcrm.weft.barrier=native)"
+      - name: Remove real plugin containers twice at the same time, 30 times
+        run: bash packages/core/test/barrier/container-cleanup.sh weft-plugin-barrier-runtime:ci-measured
       - name: Verify the native deadline and cleanup after a service crash
         run: |
           set -euo pipefail

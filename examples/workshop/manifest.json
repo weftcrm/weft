@@ -10,7 +10,7 @@
   "providesCapabilities": {},
   "data": {
     "adds": {
-      "recordTypes": ["workshop.sheet"],
+      "recordTypes": ["workshop.sheet", "workshop.estimate"],
       "numberSeries": ["workshop"],
       "companyRecordTypes": ["workshop.stock"]
     },
@@ -24,6 +24,21 @@
         "resource": "workshop.sheet",
         "op": "create",
         "fields": ["record_key", "label", "value"]
+      },
+      {
+        "resource": "workshop.estimate",
+        "op": "read",
+        "fields": ["value", "version"]
+      },
+      {
+        "resource": "workshop.estimate",
+        "op": "create",
+        "fields": ["record_key", "label", "value"]
+      },
+      {
+        "resource": "workshop.estimate",
+        "op": "update",
+        "fields": ["value"]
       },
       {
         "resource": "workshop.stock",
@@ -51,6 +66,32 @@
       "version": 1,
       "risk": "internal_write",
       "effects": ["records.write"]
+    },
+    {
+      "id": "workshop.estimate",
+      "version": 1,
+      "risk": "internal_write",
+      "effects": ["records.read", "records.write"],
+      "interactive": {
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["width", "pieces"],
+          "properties": {
+            "width": { "type": "number", "minimum": 10, "maximum": 500 },
+            "pieces": { "type": "integer", "minimum": 1, "maximum": 20 }
+          }
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["millimetres"],
+          "properties": {
+            "millimetres": { "type": "number", "minimum": 0, "maximum": 100000 },
+            "previous": { "type": "number", "minimum": 0, "maximum": 100000 }
+          }
+        }
+      }
     }
   ],
   "events": {

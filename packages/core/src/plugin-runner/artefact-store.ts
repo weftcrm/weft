@@ -30,6 +30,14 @@ export function artefactPath(store: string, digest: string) {
   return join(store, `${validateArtefactDigest(digest)}.mjs`);
 }
 
+/** A signed review is far smaller. */
+export const MAX_APPROVAL_BYTES = 16 * 1024;
+
+/** The signed review of the bundle with this digest. The launcher reads it beside the bundle. */
+export function approvalPath(store: string, digest: string) {
+  return join(store, `${validateArtefactDigest(digest)}.approval.json`);
+}
+
 function isInsideDirectory(candidate: string, parent: string): boolean {
   const rel = relative(parent, candidate);
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
@@ -85,6 +93,32 @@ export async function writeArtefact(
     const target = artefactPath(store, digest);
     await rename(pending, target);
     return target;
+  } finally {
+    await rm(stage, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
+/**
+ * Put the signed review of a bundle beside it, for the launcher. The database holds the original,
+ * so this is written at the installation and again whenever a load finds another text.
+ */
+export async function writeApproval(
+  store: string,
+  digest: string,
+  approval: unknown,
+  checkoutRoot = repositoryRoot(),
+): Promise<void> {
+  const target = approvalPath(store, digest);
+  await assertExternalArtefactStore(store, checkoutRoot);
+  const bytes = Buffer.from(JSON.stringify(approval));
+  if (bytes.length > MAX_APPROVAL_BYTES) throw new ArtefactMismatch("Invalid approval size");
+  const present = await readArtefactFile(target, MAX_APPROVAL_BYTES).catch(() => undefined);
+  if (present?.equals(bytes)) return;
+  const stage = await mkdtemp(join(store, `.${digest}-`));
+  try {
+    const pending = approvalPath(stage, digest);
+    await writeFile(pending, bytes, { flag: "wx", mode: 0o444 });
+    await rename(pending, target);
   } finally {
     await rm(stage, { recursive: true, force: true }).catch(() => undefined);
   }

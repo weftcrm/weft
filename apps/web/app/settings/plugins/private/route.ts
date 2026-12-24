@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import {
-  configuredPrivateTrustConfig,
   inspectPrivatePluginPackage,
   installPrivatePlugin,
+  interactiveTrustConfig,
   listPlugins,
   MAX_PRIVATE_PACKAGE_BYTES,
 } from "@weft/core";
@@ -114,7 +114,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     const locale = localeOf(request.headers);
 
     if (operation === "inspect") {
-      const trust = await configuredPrivateTrustConfig();
+      const trust = await interactiveTrustConfig();
       const result = inspectPrivatePluginPackage(text, companyId, trust, locale, {
         previous: (id) =>
           installed.find((p) => p.plugin_id === id && p.state !== "uninstalled_retained")

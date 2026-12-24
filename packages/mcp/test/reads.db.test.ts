@@ -43,6 +43,7 @@ import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/co
 import { expect, it, vi } from "vitest";
 import { assistantFixture, fixtureCredential } from "../../core/src/assistant-demo.ts";
 import * as gate from "../../core/src/plugin-runner/gate.ts";
+import { queueTicket } from "../../core/src/plugin-runner/index.ts";
 import * as supervisor from "../../core/src/plugin-runner/supervisor.ts";
 import { admit, InvalidToken, session } from "../src/database.ts";
 import { modern } from "../src/protocol.ts";
@@ -445,6 +446,16 @@ it("runs Vendite plugin tools/call through the two-argument MCP transaction", as
         });
       }
       expect(vi.mocked(supervisor.startTargetSupervisor)).toHaveBeenCalledTimes(4);
+      // The queue counts the jobs of this plugin, and no wait is longer than the call may take.
+      const queues = vi
+        .mocked(supervisor.startTargetSupervisor)
+        .mock.calls.map(([config]) => config.queue);
+      const { plugin } = queueTicket("background", company, undefined, VENDITE_ID);
+      for (const queue of queues) {
+        expect(queue).toEqual({ kind: "background", plugin, waitMs: expect.any(Number) });
+        expect(queue?.waitMs).toBeGreaterThan(1);
+        expect(queue?.waitMs).toBeLessThanOrEqual(6_000);
+      }
       expect(run).toHaveBeenCalledTimes(4);
       expect(close).toHaveBeenCalledTimes(4);
       expect(started).toEqual([

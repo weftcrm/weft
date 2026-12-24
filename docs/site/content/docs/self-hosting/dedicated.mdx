@@ -162,7 +162,7 @@ Ports 465 and 2465 use TLS from the start. Every other port uses STARTTLS. The l
 
 Try it: ask for a new password for your own address on `/forgot-password`, and wait for the message. `weft logs --tail 50 work` names a setting that is wrong, never its value.
 
-For plugins, follow the measurement and launcher instructions in `deploy/test-server/README.md`. Set `WEFT_PLUGIN_BROKER_UID` only after them.
+For plugins, follow the measurement and launcher instructions in `deploy/test-server/README.md`. Set `WEFT_PLUGIN_BROKER_UID` only after them. The web app then gets the same package store, trust directory and launcher channel as on a test server, and only [interactive operations](/docs/developers/plugins#interactive-operations) use them. For signed private packages, put the public trust file in `/var/lib/weft-plugin-launcher/trust/private-plugin-keys.json`, owned by root and readable by everyone. `server.py` creates that directory when it is missing.
 
 ## Keep it running
 
@@ -358,7 +358,7 @@ This stops the web first, so the lists cannot change while you read them. It ask
 - **Which waiting work may go on.** It lists every job, timer, message and sequence that waited when the backup was made, and what had arrived but was not delivered yet: email, WhatsApp messages and attachments, leads. Each line has a number, the kind, the last 12 characters of its identifier in the database and the time in UTC with seconds. The line shows no content. The source may have done it already, and released work can reach a person twice: look at the provider first. Press Enter to cancel them all, or type numbers such as `1 3 5-9`, or `all`. If the list changed since you saw it, the command writes nothing and stops, and the next `review` shows the new list.
 - **Who may enter again.** Everybody, nobody or the numbers. Those people still need a new password and a new authenticator. A person you leave out stays deactivated, and so does every owner you did not admit. An owner can reactivate a person later in Settings, but not before the review is closed.
 
-Backups, synchronizations and requested erasures go on during the review. No message leaves, no job starts, no file is indexed and nothing else expires.
+Backups, synchronizations and requested erasures go on during the review. No message leaves, no job starts, no interactive plugin operation runs or saves, no file is indexed and nothing else expires.
 
 ### Step 2: everybody
 
@@ -380,7 +380,7 @@ The copy has the last known state of these: dismissed users, roles, permissions 
 
 These things are not in the archive:
 
-- **Private plugin packages.** Keep a copy of `/var/lib/weft-plugin-launcher/artefacts` and install the launcher again.
+- **Private plugin packages.** Keep a copy of `artefacts` and `trust` in `/var/lib/weft-plugin-launcher`, and install the launcher again.
 - **Business changes after the backup**, and people created after it. Compare messages, letters and payments with the provider.
 - **The certificate.** The edge asks for a new one.
 

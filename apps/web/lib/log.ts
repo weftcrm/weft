@@ -91,6 +91,7 @@ export const ERROR_NAMES: ReadonlySet<string> = new Set([
   "InstallCodeRefusedError",
   "CompanySetUpError",
   "TwoFactorKeyError",
+  "UnsafeConnectionError",
 ]);
 
 /** PostgreSQL SQLSTATEs sign-in can meet: connection, access, schema, conflicts, limits. */
@@ -163,6 +164,12 @@ export function logEvent(event: LogEvent, error?: unknown): void {
   const shown = (LOG_EVENTS as readonly string[]).includes(event) ? event : "other";
   const codes = errorCodes(error);
   console.error(codes === "" ? `weft: ${shown}` : `weft: ${shown} ${codes}`);
+}
+
+/** Logs one of our events with the names of the settings that hold nothing usable, never a value. */
+export function logSettings(event: LogEvent, found: Readonly<Record<`WEFT_${string}`, unknown>>) {
+  const names = Object.keys(found).filter((name) => !found[name as `WEFT_${string}`]);
+  console.error(`weft: ${event} setting=${names.join(",")}`);
 }
 
 const LEVELS = new Set(["debug", "info", "warn", "error"]);
