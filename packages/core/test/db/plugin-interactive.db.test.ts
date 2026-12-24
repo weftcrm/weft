@@ -30,6 +30,7 @@ import {
   listPluginRecords,
   MIGRATOR_ROLE,
   mergeContacts,
+  openPluginScreen,
   type PluginContextTarget,
   parsePrivateTrustConfig,
   pluginsWithUnreadableScreens,
@@ -2617,6 +2618,16 @@ it("runs the operation of the sample plugin", async () => {
     output: { millimetres: 1400, previous: 1200 },
   });
   expect(await estimate(60, key)).toEqual({ status: "already_saved" });
+  // What the page asks after that answer: the present state, for this contact alone.
+  const latest = (contactId: string) =>
+    call(contactId, {
+      pluginId: "com.example.workshop",
+      operation: "workshop.latest@1",
+      input: {},
+      key: undefined,
+    });
+  expect(await latest(id)).toEqual({ status: "ok", output: { millimetres: 1400 } });
+  expect(await latest(await contact())).toEqual({ status: "ok", output: {} });
 });
 
 /** The body of 0128, before the part about the person was taken out of it. */
@@ -2633,12 +2644,12 @@ begin
   return query select * from weft.plugin_context_before_access($1,$2,$3,$4);
 end $$`;
 
-describe("screens of a signed package", () => {
+describe("screens of the sample plugin", () => {
   const id = "com.example.workshop";
-  const files = async () => {
-    const { withScreen, workshopFiles } = await import("../../../../examples/workshop/package.ts");
-    return withScreen(workshopFiles(join(import.meta.dirname, "../../../../examples/workshop")));
-  };
+  const files = async () =>
+    (await import("../../../../examples/workshop/package.ts")).workshopFiles(
+      join(import.meta.dirname, "../../../../examples/workshop"),
+    );
   /** Install one more version, with some of its files changed. */
   async function upgrade(version: string, changed: Record<string, string> = {}) {
     const all = await files();
@@ -2669,6 +2680,15 @@ describe("screens of a signed package", () => {
       { pluginId: id, screen, ...(packageDigest !== undefined && { packageDigest }) },
       options(),
     );
+  const open = (contactId: string, as: WebActor = seller) =>
+    openPluginScreen(
+      business,
+      jobs,
+      company,
+      as,
+      { pluginId: id, screen: "guide", contactId },
+      options(),
+    );
   const digest = async () => {
     const live = await read();
     if (live.status !== "ok") throw new Error(live.status);
@@ -2678,16 +2698,17 @@ describe("screens of a signed package", () => {
     join(store, `${sha256((await files())[name])}.screen`);
 
   beforeAll(async () => {
-    // A test above left version 1.0.0 of this plugin, without screens.
+    // A test above left version 1.0.0 of this plugin.
     expect(await upgrade("2.0.0")).toMatchObject({
       answer: expect.stringMatching(/^(installed|upgraded)$/),
     });
     expect((await read()).status).toBe("ok");
   });
 
-  it("gives the signed files of the live package, and of no other", async () => {
+  it("gives the signed files and the operations of a screen to a person who may open the contact", async () => {
     const all = await files();
-    const live = await read();
+    const contactId = await contact();
+    const live = await open(contactId);
     expect(live).toEqual({
       status: "ok",
       screen: {
@@ -2696,17 +2717,63 @@ describe("screens of a signed package", () => {
         script: all["screens/guide.js"],
         style: all["screens/guide.css"],
       },
+      publisher: "bottega",
       packageDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
-      operations: ["workshop.estimate@1"],
+      operations: {
+        "workshop.estimate@1": { writes: true },
+        "workshop.latest@1": { writes: false },
+      },
+      lines: {},
     });
     expect(await read("other")).toEqual({ status: "missing" });
     // The runner opens only `.mjs` files, so no file of a screen can ever be its program.
     expect((await readdir(store)).filter((file) => file.endsWith(".screen"))).toHaveLength(2);
 
-    const old = await digest();
-    expect((await read("guide", old)).status).toBe("ok");
-    expect(await upgrade("2.1.0")).toEqual({ answer: "upgraded" });
-    expect(await read("guide", old)).toEqual({ status: "plugin_updated" });
+    const elsewhere = await createSite(business, company, owner, "Elsewhere");
+    await setPersonSites(business, company, owner, owner.id, [site, elsewhere]);
+    const hidden = await contact("Hidden", elsewhere, owner);
+    expect((await open(hidden, owner)).status).toBe("ok");
+    expect(await open(hidden)).toEqual({ status: "permission_lost" });
+    expect(await open(randomUUID())).toEqual({ status: "permission_lost" });
+    expect(await open("not-an-id")).toEqual({ status: "missing" });
+  });
+
+  it("takes from a screen only the operations and the package it was opened with", async () => {
+    const contactId = await contact();
+    const ask = (request: Partial<InteractiveRequest>) =>
+      call(contactId, {
+        pluginId: id,
+        operation: "workshop.estimate@1",
+        input: { width: 60, pieces: 2 },
+        ...request,
+      });
+    stage.plugin = async () => ({ millimetres: 1200 });
+    const packageDigest = await digest();
+    expect(await ask({ screen: { id: "guide", packageDigest } })).toMatchObject({ status: "ok" });
+    expect(await ask({ screen: { id: "other", packageDigest } })).toEqual({ status: "invalid" });
+    expect(await ask({ screen: { id: "guide", packageDigest: "0".repeat(64) } })).toEqual({
+      status: "plugin_updated",
+    });
+    expect(ran).toBe(1);
+
+    const card = JSON.parse((await files())["manifest.json"]);
+    const other = structuredClone(
+      card.actions.find((a: { interactive?: object }) => a.interactive),
+    );
+    card.actions.push({ ...other, id: "workshop.second" });
+    card.version = "2.1.0";
+    expect(await upgrade("2.1.0", { "manifest.json": JSON.stringify(card) })).toEqual({
+      answer: "upgraded",
+    });
+    expect(await ask({ screen: { id: "guide", packageDigest } })).toEqual({
+      status: "plugin_updated",
+    });
+    expect(await read("guide", packageDigest)).toEqual({ status: "plugin_updated" });
+    const second = { operation: "workshop.second@1" };
+    expect(await ask(second)).toMatchObject({ status: "ok" });
+    expect(
+      await ask({ ...second, screen: { id: "guide", packageDigest: await digest() } }),
+    ).toEqual({ status: "invalid" });
   });
 
   const as = (person: WebActor, pluginId = id) =>
@@ -2778,6 +2845,26 @@ describe("screens of a signed package", () => {
       expect(await issuePluginContext(business, target)).toBeNull();
     } finally {
       await admin.query(card, [id, manifest]);
+    }
+
+    // The page asks the same first. Who may not read the contact learns nothing of the plugin.
+    const contactId = await contact();
+    for (const pluginId of [id, "com.example.absent"])
+      expect(
+        await openPluginScreen(
+          business,
+          jobs,
+          company,
+          ada,
+          { pluginId, screen: "guide", contactId },
+          options(),
+        ),
+      ).toEqual({ status: "permission_lost" });
+    try {
+      await phase("review");
+      expect(await open(contactId)).toEqual({ status: "permission_lost" });
+    } finally {
+      await phase(null);
     }
   });
 
@@ -2933,14 +3020,15 @@ describe("screens of a signed package", () => {
   }, 60_000);
 
   it("closes with the plugin", async () => {
+    const contactId = await contact();
     expect(await changePlugin(business, company, owner, "disable", id, options())).toEqual({
       answer: "disabled",
     });
-    expect(await read()).toEqual({ status: "plugin_disabled" });
+    expect(await open(contactId)).toEqual({ status: "plugin_disabled" });
     expect(await changePlugin(business, company, owner, "enable", id, options())).toEqual({
       answer: "enabled",
     });
-    expect((await read()).status).toBe("ok");
+    expect((await open(contactId)).status).toBe("ok");
   });
 
   it("refuses a package whose screen files are absent or cannot be shown unchanged", async () => {

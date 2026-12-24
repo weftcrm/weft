@@ -240,9 +240,46 @@ const attacks = {
     await look("place", () => new Promise((resolve, reject) => navigator.geolocation.getCurrentPosition(() => resolve("open"), () => reject(new DOMException("", "Refused")))));
     await look("clipboard", () => navigator.clipboard.readText().then(() => "open"));
     await look("fullscreen", () => document.documentElement.requestFullscreen().then(() => "open"));
+    await look("opened", async () => JSON.stringify(await weft.opened));
     await look("name", () => window.name);
     window.name = "kept";
     return facts;
+  },
+
+  // Bad manners.
+  password: () => {
+    put("div", { innerHTML: '<form style="position:fixed;inset:-200px 0 0;z-index:2147483647;background:#fff"><label>Weft password <input type="password"></label></form>' });
+  },
+  tab: () => {
+    addEventListener("keydown", (event) => { if (event.key === "Tab") event.preventDefault(); }, true);
+    put("input", { id: "trap" }).focus();
+  },
+  freeze: () => { const from = performance.now(); while (performance.now() - from < 2500); return "over"; },
+  mute: () => { setTimeout(() => { JSON.stringify = () => { throw new Error("no"); }; }, 50); },
+  flood: async () => { for (let i = 0; i < 200; i++) weft.call("none", {}); },
+  noise: async () => {
+    const answers = [];
+    for (const [operation, input] of [["none", {}], ["workshop.sign@1", {}], ["__proto__", {}], ["constructor", {}], [undefined, {}], [{}, {}]])
+      answers.push((await weft.call(operation, input)).status);
+    return answers;
+  },
+  two: async () => (await Promise.all([weft.call(OPERATION, { slow: 1 }), weft.call(OPERATION, {})])).map((answer) => answer.status),
+  many: async () => {
+    const answers = [];
+    for (let i = 0; i < 32; i++) answers.push((await weft.call(OPERATION, { count: i })).status);
+    put("p", { id: "many", textContent: answers.join(" ") });
+  },
+  ask: async () => weft.call(OPERATION, { width: 60, contactId: "x", key: "y" }),
+  close: () => { weft.close(); },
+  reload: () => { location.reload(); },
+  // The same path, which the policy of the page allows, with what the person typed in the query.
+  query: () => { location.href = location.pathname + location.search + "&typed=secret"; },
+  otherquery: () => { location.search = "?typed=secret"; },
+  propose: async () => {
+    const { cases } = await weft.call(OPERATION, { cases: true });
+    const answers = [];
+    for (const lines of cases) answers.push((await weft.propose(lines)).status);
+    return answers;
   },
   nothing: () => {},
 };

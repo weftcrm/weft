@@ -192,8 +192,11 @@ async function call({ id, operation, input }) {
     screen: config.screen,
   });
   let value = { status: "lost" };
-  for (let turn = 0, busy = 0; !over && Date.now() - started < CONFIRM_WITHIN; turn++) {
+  for (let turn = 0, busy = 0; !over; turn++) {
     if (turn) await wait(Math.min(8, 2 ** (turn - 1)) * SECOND);
+    // All the turns together end before the frame stops waiting.
+    const left = CONFIRM_WITHIN - (Date.now() - started);
+    if (left <= 0) break;
     let reply, code = 0;
     try {
       const response = await fetch(config.call, {
@@ -202,7 +205,7 @@ async function call({ id, operation, input }) {
         redirect: "manual",
         headers: { "content-type": "application/json" },
         body,
-        signal: AbortSignal.any([leaving.signal, AbortSignal.timeout(60 * SECOND)]),
+        signal: AbortSignal.any([leaving.signal, AbortSignal.timeout(Math.min(60 * SECOND, left))]),
       });
       code = response.status;
       if ((response.headers.get("content-type") || "").startsWith("application/json")) reply = await response.json();
