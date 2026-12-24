@@ -11,6 +11,7 @@ import {
   type ViewSlot,
 } from "@weft/plugin-ui";
 import { formatManifestIssue, type ManifestIssue } from "./errors.ts";
+import { checkLineRules, type LineCheck } from "./line-check.ts";
 import { type McpCard, registerMcpName, validMcpCard, validResponseSchema } from "./mcp-schema.ts";
 import {
   type CapabilityName,
@@ -66,6 +67,8 @@ export interface LineKind {
   readonly capability?: CapabilityName;
   readonly version?: string;
   readonly itemRef?: "price" | "text";
+  /** Rules the database applies to every line of this kind. Private signed packages only. */
+  readonly check?: LineCheck;
 }
 
 export interface FieldGrant {
@@ -772,6 +775,21 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
     }
   }
   const lineKinds = new Set(manifest.data.adds.lineKinds.map((entry) => entry.key));
+  for (const [index, kind] of manifest.data.adds.lineKinds.entries()) {
+    if (!kind.check) continue;
+    const path = `manifest.data.adds.lineKinds[${index}]`;
+    // Sales stays the provider of quotes: a checked kind only needs it.
+    if (
+      kind.capability !== "sales.quotes" ||
+      kind.version === undefined ||
+      kind.itemRef !== "price" ||
+      manifest.requiresCapabilities?.["sales.quotes"] === undefined ||
+      manifest.providesCapabilities["sales.quotes"] !== undefined
+    )
+      return { code: "value", path: `${path}.check` };
+    const issue = checkLineRules(kind.check, `${path}.check`);
+    if (issue) return issue;
+  }
   const declaredActions = new Set(
     manifest.actions.map((action) => `${action.id}@${action.version}`),
   );

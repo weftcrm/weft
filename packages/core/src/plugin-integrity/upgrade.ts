@@ -99,7 +99,10 @@ export function additiveUpgrade(before: PluginManifest, after: PluginManifest) {
         before.data.companySchemas?.[type]?.scope === after.data.companySchemas?.[type]?.scope,
     ) &&
     before.data.adds.lineKinds.every((kind) =>
-      after.data.adds.lineKinds.some((next) => isDeepStrictEqual(kind, next)),
+      // The rules of a checked kind may change; whether it is checked may not.
+      after.data.adds.lineKinds.some((next) =>
+        isDeepStrictEqual(kind, kind.check && next.check ? { ...next, check: kind.check } : next),
+      ),
     ) &&
     before.data.grants.every(
       (grant) =>

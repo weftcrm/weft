@@ -37,7 +37,8 @@ import {
   sampleConsentCard,
   type TestDatabase,
 } from "../../src/testing.ts";
-import { applyMutant } from "./record-series.mutants.ts";
+import { applyMutant } from "./record-permission.mutants.ts";
+import { RECORD_MUTANTS } from "./record-series.mutants.ts";
 
 const company = randomUUID();
 const hash = async () => "hash-of-the-fixture-password";
@@ -104,7 +105,7 @@ beforeAll(async () => {
   await setPersonRoles(business, company, owner, id, [reader]);
   await setPersonSites(business, company, owner, id, [site]);
   seller = await actor(id);
-  await applyMutant(admin, process.env.WEFT_RECORD_MUTANT);
+  await applyMutant(admin, RECORD_MUTANTS, process.env.WEFT_RECORD_MUTANT);
 }, 60_000);
 
 // Each test starts with no live plugin context: a person may hold only a few.
@@ -720,7 +721,7 @@ it("follows the plugin when it goes, and starts from the records that a migratio
     );
   // The fill of the migration, from its own file, gives what the triggers kept.
   const file = readFileSync(
-    new URL("../../migrations/0130_record_series.sql", import.meta.url),
+    new URL("../../migrations/0131_record_series.sql", import.meta.url),
     "utf8",
   );
   const fill = /insert into weft\.plugin_record_runs\(company_id[\s\S]*?group by [^;]*;/.exec(file);

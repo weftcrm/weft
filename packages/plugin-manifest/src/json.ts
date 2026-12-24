@@ -51,7 +51,14 @@ export function parseBoundedJson(
                     stack[4]?.key === "blocks" &&
                     stack[6]?.key === "when"
                   ? 10
-                  : MAX_MANIFEST_DEPTH;
+                  : // The rules of a line kind: check.parts.layouts[].when.field.in
+                    manifest &&
+                      stack[0]?.key === "data" &&
+                      stack[1]?.key === "adds" &&
+                      stack[2]?.key === "lineKinds" &&
+                      stack[4]?.key === "check"
+                    ? 12
+                    : MAX_MANIFEST_DEPTH;
         if (stack.length >= limit) return refused({ code: "depth", path });
         stack.push(token === "{" ? { keys: new Set() } : null);
       } else if (token === "}" || token === "]") {

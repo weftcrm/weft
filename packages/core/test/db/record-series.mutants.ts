@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Mutants of records.series (0130), one for each rule. Run them with
+// Mutants of records.series (0131), one for each rule. Run them with
 // MUTANT_SUITE=record-series scripts/record-mutants.sh.
-import type pg from "pg";
-import { applyRecordMutant, mutant, type RecordMutant } from "./record-permission.mutants.ts";
+import type { RecordMutant } from "./record-permission.mutants.ts";
 
 const series = "weft.plugin_record_series(bytea,text,uuid,text,text)";
 const keep = "weft.keep_record_run()";
@@ -23,7 +22,10 @@ const HIGHEST =
 const WITHDRAWN =
   "stops at once when consent is withdrawn, then keeps no number of the erased records";
 
-export const MUTANTS: Readonly<Record<string, RecordMutant>> = {
+const mutant = (test: string, fails: string, fn: string, from: string, to: string) =>
+  ({ test, fails, fn, from, to }) satisfies RecordMutant;
+
+export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   order: mutant(
     ORDER,
     "records",
@@ -168,6 +170,3 @@ export const MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "if false then",
   ),
 };
-
-export const applyMutant = (admin: pg.Client | pg.Pool, name: string | undefined) =>
-  applyRecordMutant(admin, name, MUTANTS);

@@ -23,6 +23,7 @@ import {
   streamOf,
 } from "../../../../../lib/files";
 import { logEvent } from "../../../../../lib/log";
+import { lineNotice } from "../../../../../lib/quote-line";
 import { ForbiddenError, requirePerson } from "../../../../../lib/visitor";
 
 export const dynamic = "force-dynamic";
@@ -92,6 +93,8 @@ export async function POST(
     if (error instanceof FileInputError) return result("sheet");
     if (error instanceof QuoteSalesOffError) return result("sales_off");
     if (error instanceof QuoteDeniedError) return result("denied");
+    const line = lineNotice(error);
+    if (line) return result(line);
     if (error instanceof QuoteIncompleteError) return result(error.problem);
     if (error instanceof QuoteInputError) return result("invalid");
     logEvent("quote.failed", error);

@@ -31,10 +31,10 @@ const CARD = "refuses a card that names a reserved type anywhere but in its decl
 const FIXED = "fixes a reserved type when it is declared";
 const STOPPED = "closes a reserved type to everybody while its plugin is off, damaged or removed";
 
-export const mutant = (test: string, fails: string, fn: string, from: string, to: string) =>
+const mutant = (test: string, fails: string, fn: string, from: string, to: string) =>
   ({ test, fails, fn, from, to }) satisfies RecordMutant;
 
-export const MUTANTS: Readonly<Record<string, RecordMutant>> = {
+export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   template: mutant(
     "gives the permission to the owner and offers it for a custom role only",
     "owner template",
@@ -172,10 +172,13 @@ export const MUTANTS: Readonly<Record<string, RecordMutant>> = {
   ),
 };
 
-export async function applyRecordMutant(
+export const applyRecordMutant = (admin: pg.Client | pg.Pool, name: string | undefined) =>
+  applyMutant(admin, RECORD_MUTANTS, name);
+
+export async function applyMutant(
   admin: pg.Client | pg.Pool,
+  mutants: Readonly<Record<string, RecordMutant>>,
   name: string | undefined,
-  mutants = MUTANTS,
 ) {
   if (!name) return;
   const change = mutants[name];

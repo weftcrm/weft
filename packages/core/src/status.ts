@@ -11,6 +11,7 @@
 //   with BYPASSRLS.
 import type pg from "pg";
 import { MIGRATIONS, type MigrationEntry } from "./manifest.ts";
+import { missingFunctions } from "./session.ts";
 
 export interface DatabaseStatus {
   postgresMajor: number;
@@ -32,6 +33,8 @@ export interface DatabaseStatus {
     /** At least one table, every table protected, and no bypass. */
     active: boolean;
   };
+  /** Functions this code needs: absent from the database, or without their grant. */
+  functions: Awaited<ReturnType<typeof missingFunctions>>;
 }
 
 type Queryable = Pick<pg.ClientBase, "query">;
@@ -101,5 +104,6 @@ export async function readDatabaseStatus(
       roleCanBypass,
       active: tableCount > 0 && protectedTables === tableCount && !roleCanBypass,
     },
+    functions: await missingFunctions(db),
   };
 }

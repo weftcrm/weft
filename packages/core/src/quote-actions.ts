@@ -33,6 +33,8 @@ export interface QuoteLineAddInput {
   readonly quantity: number;
   readonly category: string | null;
   readonly discountBps: number;
+  /** A line of a kind with declared rules: what weft.quote_line_offer takes, then the summary seen. */
+  readonly checked?: readonly unknown[];
 }
 
 export interface QuoteLineKindInput {
@@ -85,9 +87,17 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<QuoteLineAddInput> = {
   content: KEEP,
   statements: {
     add_line: "select weft.quote_line_add($1, $2, $3, $4, $5, $6, $7, $8, $9) as previous",
+    add_checked:
+      "select weft.quote_line_add_checked($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10::jsonb) as previous",
   },
   async run(data, call) {
     await requireSalesBarrier();
+    const { lineId, checked } = call.input;
+    if (checked) {
+      const values = [call.callId, lineId, call.target.id, ...checked];
+      const saved = await data.run<{ previous: string[] | null }>("add_checked", values);
+      return { content: { previous: saved.rows[0]?.previous ?? [] } };
+    }
     const written = await data.run<{ previous: string[] | null }>("add_line", [
       call.callId,
       call.input.lineId,
