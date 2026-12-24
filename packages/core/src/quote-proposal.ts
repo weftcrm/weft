@@ -169,6 +169,12 @@ export async function previewQuoteProposal(
   }
 }
 
+/**
+ * The identifier of a proposal in its one form. The identifiers of its lines are made from this
+ * text, and the database takes a UUID in capital letters as the same one.
+ */
+const proposalOf = (id: unknown): string => uuidOf(id, "a proposal").toLowerCase();
+
 /** The identifier of a proposed line. It names no destination, so a proposal has one place. */
 function lineId(proposal: string, index: number): string {
   const bytes = createHash("sha256")
@@ -192,7 +198,7 @@ export async function proposalPlace(
   actor: PersonActor,
   id: unknown,
 ): Promise<ProposalPlace | null> {
-  const first = lineId(uuidOf(id, "a proposal"), 0);
+  const first = lineId(proposalOf(id), 0);
   return asViewer(pool, companyId, actor, async (client) => {
     const sql = "select weft.quote_proposal_place($1) as place";
     return (
@@ -225,7 +231,7 @@ export async function createQuoteWithLines(
   lines: readonly SeenLine[],
 ): Promise<{ readonly quoteId: string } | { readonly used: ProposalPlace }> {
   try {
-    const id = uuidOf(save.id, "a proposal");
+    const id = proposalOf(save.id);
     const contactId = uuidOf(save.contactId, "a contact");
     const draft = optionalUuid(save.quoteId, "a quote");
     if (lines.length < 1 || lines.length > MAX_PROPOSED_LINES)

@@ -1637,6 +1637,11 @@ it("saves a proposal in one place of the company, also when its lines are delete
     await removeQuoteLine(business, company, seller, home, one);
   expect(await keep(id, PAIR, elsewhere), "deleted").toEqual(place);
   expect(await lines(), "nothing written").toEqual([0, 0, 0]);
+  // The same identifier in capital letters is the same proposal.
+  expect(await keep(id.toUpperCase(), PAIR, elsewhere), "other letters").toEqual(place);
+  expect(await proposalPlace(business, company, seller, id.toUpperCase()), "its place").toEqual(
+    place.used,
+  );
   // A person who may not read that quote learns that the proposal is spent, and not where.
   const stranger = await actor(
     await createPerson(

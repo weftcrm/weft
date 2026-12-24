@@ -10,7 +10,7 @@ node scripts/screen-mutants.mjs second-policy guard-webrtc
 
 The attribute `sandbox` of the frame repeats the header, and the tests also run without the attribute: `sandbox` and `own-origin` change the header alone. Where two guards stop the same thing, the row removes both, because one alone changes nothing that a test can see: `guard-webrtc` and `guard-history` also remove the check in front of the publisher's script, `guard-links` and `guard-new-names` also remove the check at the end of the guard, `guard-checks-itself` weakens both checks of the guard, and `only-weft-page` also removes `frame-ancestors`.
 
-**Measured on 2026-12-24:** all 98 rows were caught, in the engine or on the server in the last column. After the proposals went behind the gate of the page, the 35 rows that change the script of the page were run again. On macOS the WebKit rows need an unlocked screen: WebKit draws no frame behind a locked one.
+**Measured on 2026-12-24:** all 100 rows were caught, in the engine or on the server in the last column. After the proposals went behind the gate of the page, the 35 rows that change the script of the page were run again. On macOS the WebKit rows need an unlocked screen: WebKit draws no frame behind a locked one.
 
 | Row                   | What it protects                                                      | Measured in   |
 | --------------------- | --------------------------------------------------------------------- | ------------- |
@@ -89,6 +89,8 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `offer-form`          | The server takes a kind and data, and nothing beside them.            | PostgreSQL 19 |
 | `offer-size`          | A proposal has at most 4,000 characters.                              | PostgreSQL 19 |
 | `offer-reopened`      | The address of a saved proposal says where its lines are.             | PostgreSQL 19 |
+| `offer-first`         | The link to the quote stays when nobody can add lines any more.       | PostgreSQL 19 |
+| `offer-letters`       | One identifier in capital and small letters is one proposal.          | PostgreSQL 19 |
 | `offer-waits`         | A changed summary waits for the person.                               | PostgreSQL 19 |
 | `offer-twice`         | The same proposal is saved once, and the answer says where.           | PostgreSQL 19 |
 | `offer-total`         | A save needs the total of the whole quote that the page showed.       | PostgreSQL 19 |

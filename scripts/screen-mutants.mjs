@@ -448,6 +448,28 @@ const rows = {
     offer,
     "saves a proposal once",
   ],
+  "offer-first": [
+    [
+      [
+        QUOTE + "page.tsx",
+        "  if (used)\n",
+        '  const line = { quantity: "1", category: null, discount: "" };\n  const box = { id: proposal, contactId: contact, quoteId: "", discount: "", lines: lines.map((one) => ({ ...one, ...line })) };\n  if (used && !("problem" in (await showProposal(pool, company, person, box, locale))))\n',
+      ],
+    ],
+    offer,
+    "saves a proposal once",
+  ],
+  "offer-letters": [
+    [
+      [
+        CORE + "quote-proposal.ts",
+        'uuidOf(id, "a proposal").toLowerCase()',
+        'uuidOf(id, "a proposal")',
+      ],
+    ],
+    lines,
+    "saves a proposal in one place",
+  ],
   "offer-waits": [
     [
       [

@@ -35,7 +35,8 @@ export default async function NewQuotePage({
   const person = await viewer();
   const pool = businessPool();
   const company = instanceCompanyId();
-  const { contact, proposal, lines: written } = await searchParams;
+  const { contact, proposal: named, lines: written } = await searchParams;
+  const proposal = typeof named === "string" ? named.toLowerCase() : named;
   const lines = parseProposal(written);
   const uuid = (value: unknown): value is string => typeof value === "string" && UUID.test(value);
   const page = (intro: ReactNode, children: ReactNode) => (
@@ -62,6 +63,13 @@ export default async function NewQuotePage({
     );
   if (!person || !pool || !company) return refused(t("quotes.proposal.unavailable"));
   if (!uuid(contact) || !uuid(proposal) || !lines) return refused(t("quotes.proposal.invalid"));
+  // A saved proposal shows its quote to who may read it, also when nobody can add lines any more.
+  const used = await proposalPlace(pool, company, person, proposal);
+  if (used)
+    return page(
+      <a href={`/contacts/${contact}`}>{t("plugins.screen.back")}</a>,
+      <ProposalUsed locale={locale} used={usedProposal(t, used)} />,
+    );
   const request: BoxRequest = {
     id: proposal,
     contactId: contact,
@@ -69,15 +77,9 @@ export default async function NewQuotePage({
     discount: "",
     lines: lines.map((line) => ({ ...line, quantity: "1", category: null, discount: "" })),
   };
-  // The rights on the contact and on its quotes come first: without them nothing else is read.
+  // The rights on the contact and on its quotes: without them nothing else is read.
   const shown = await showProposal(pool, company, person, request, locale);
   if ("problem" in shown) return refused(shown.problem);
-  const used = await proposalPlace(pool, company, person, proposal);
-  if (used)
-    return page(
-      <a href={`/contacts/${contact}`}>{t("plugins.screen.back")}</a>,
-      <ProposalUsed locale={locale} used={usedProposal(t, used)} />,
-    );
   const [read, quotes] = await Promise.all([
     readContactFor(person, contact),
     contactQuotesWhenReady(pool, company, person, contact),

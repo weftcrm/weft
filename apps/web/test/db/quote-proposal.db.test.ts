@@ -395,6 +395,23 @@ it("saves a proposal once and puts the quote in the place of its address", async
   expect(again).toContain("This proposal is saved already. It can be saved once.");
   expect(again).toMatch(new RegExp(`<a href="${quote.href}">[^<]+ · Entrance</a>`));
   expect(again).not.toContain("<form");
+  // The same identifier in capital letters is the same proposal.
+  const capitals = href.replace(request.id, request.id.toUpperCase());
+  expect(capitals).not.toBe(href);
+  expect(await open(capitals)).toBe(again);
+  // Who may read the quote keeps the link without the right to make quotes, and with Sales off.
+  expect(await open(href, reader)).toContain(`<a href="${quote.href}">`);
+  const admin = await db.connect("admin");
+  await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+  // The plugins that need Sales go off with it, so all of them come back together.
+  const turn = (state: string) => admin.query("update weft.plugins set state = $1", [state]);
+  await turn("disabled");
+  try {
+    expect(await open(href)).toBe(again);
+    expect(await open(href.replace(request.id, randomUUID()))).toContain("Sales is off");
+  } finally {
+    await turn("enabled");
+  }
 
   as(reader);
   expect(await saveProposalAction({ ...save, id: randomUUID() })).toEqual({
