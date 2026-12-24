@@ -106,6 +106,8 @@ export interface InteractiveWork {
   readonly signal: AbortSignal;
   /** The operation hands over a personal document. */
   readonly document?: boolean;
+  /** Set when the document needs a name that the person may not read. Nothing was started. */
+  hidden?: boolean;
   /** The plugin may run from now on, so the call is no longer one that never started. */
   started(): void;
   result(value: unknown): void;
@@ -533,6 +535,10 @@ async function startPluginRunner(
           if (!start || (work.purpose !== undefined && !start.proof))
             throw new RunnerError("context_denied");
           const { names, ...held } = start;
+          if (names === null) {
+            work.hidden = true;
+            throw new RunnerError("context_denied");
+          }
           work.start = held;
           work.started();
           emit({

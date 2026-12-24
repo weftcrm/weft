@@ -40,6 +40,7 @@ const STATUS: Readonly<Record<InteractiveRefusal, number>> = {
   plugin_updated: 409,
   conflict: 409,
   document_limit: 409,
+  names_hidden: 403,
   key_reused: 409,
   // The person has left: nobody reads this one.
   cancelled: 499,

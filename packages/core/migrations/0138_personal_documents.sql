@@ -295,8 +295,10 @@ begin
   review:=review or exists(select from weft.personal_documents d where d.company_id=tenant and d.contact=any(visible));$part$);
 end $$;
 
--- What a job knows when it starts. An operation that makes a document can ask for three names, as
--- Weft shows them. They come from the statement that proves the right and the consent.
+-- What a job knows when it starts. The proof is the one of a consent that may be used at that
+-- moment: a decision that waits closes it too. An operation that makes a document can ask for three
+-- names. Each is what the person who asks may read on the page of the contact, and `names` is null
+-- when one of them is hidden. They come from the statement that proves the right and the consent.
 create or replace function weft.interactive_start(p_token bytea,p_plugin text,p_target uuid) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
 declare ctx weft.plugin_contexts; answer jsonb;
@@ -304,10 +306,14 @@ begin
   ctx := weft.interactive_enter(p_token,p_plugin,p_target);
   if ctx.id is null then return null; end if;
   select jsonb_build_object('site',c.site_id,'proof',held.proof)||case when held.named
-      then jsonb_build_object('names',jsonb_build_object('contact',c.name,'site',s.name,'operator',u.name))
+      then jsonb_build_object('names',case when shown.contact is not null and shown.site is not null
+        and shown.operator is not null then to_jsonb(shown) end)
       else '{}' end into answer
-    from weft.contacts c join weft.sites s on s.company_id=c.company_id and s.id=c.site_id
-      join weft_auth.users u on u.id=ctx.person
+    from weft.contacts c
+      cross join lateral (select weft.site_name_for(ctx.person,c.site_id) site,
+        weft.person_name_for(ctx.person,ctx.person) operator,
+        case when 'name'=any(weft.visible_fields(ctx.person,'contact',c.id,array[c.site_id],c.assignee))
+          then c.name end contact) shown
       left join lateral (
         select jsonb_build_object('key',proof.record_key,'evidence',evidence) proof,
           a ? 'document' and a->'names'='true' named from weft.plugins p
@@ -321,6 +327,7 @@ begin
           cross join lateral jsonb_build_object('state',state.id,'version',state.version,
             'proof',proof.id,'proofVersion',proof.version) evidence
           where p.company_id=ctx.company_id and p.plugin_id=p_plugin
+            and weft.consent_live(p_token,p_plugin,p_target,p_target,a->>'purpose')='yes'
             and weft.valid_evidence(p_target,a->>'purpose',evidence)
           order by proof.record_key collate "C",state.id limit 1) held on true
     where ctx.person=weft.require_web_credential() and c.company_id=ctx.company_id and c.id=p_target

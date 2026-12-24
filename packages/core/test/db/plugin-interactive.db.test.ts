@@ -3045,6 +3045,93 @@ describe("a personal document", () => {
     expect(ran).toBe(0);
   });
 
+  /** Runs with the name of a contact, of a branch or of a person hidden from everybody's role. */
+  const hiding = async (resource: string) => {
+    const { rows: grants } = await admin.query<{ id: string; fields: string[] }>(
+      "select * from weft.role_grants where resource=$1 and operation='read' and 'name'=any(fields)",
+      [resource],
+    );
+    expect(grants.length).toBeGreaterThan(0);
+    // A grant without a field cannot exist, so the one that had only the name goes.
+    const set = async (keep: (field: string) => boolean) => {
+      for (const grant of grants) {
+        const fields = grant.fields.filter(keep);
+        await admin.query("delete from weft.role_grants where id=$1", [grant.id]);
+        if (fields.length > 0)
+          await admin.query(
+            "insert into weft.role_grants select * from jsonb_populate_record(null::weft.role_grants,$1)",
+            [JSON.stringify({ ...grant, fields })],
+          );
+      }
+    };
+    return { hide: () => set((field) => field !== "name"), show: () => set(() => true) };
+  };
+
+  it.each(["contact", "site", "user"])(
+    "starts nothing for a document whose name of the %s is hidden from the person",
+    async (resource) => {
+      const id = await agreed("Dario Segreto");
+      const signed = { operation: "panels.signed@1" } as const;
+      const { hide, show } = await hiding(resource);
+      let waited = false;
+      try {
+        await hide();
+        stage.plugin = async () => tree();
+        stage.waiting = async () => {
+          waited = true;
+        };
+        ran = 0;
+        expect(await call(id, signed)).toEqual({ status: "names_hidden" });
+        // Not even a place in the queue. Another document needs no name.
+        expect([ran, waited]).toEqual([0, false]);
+        expect((await call(id, report)).status).toBe("ok");
+        await show();
+        // The right goes while the call waits, and then while the plugin works.
+        ran = 0;
+        until("waiting", hide);
+        expect(await call(id, signed)).toEqual({ status: "names_hidden" });
+        expect(ran).toBe(0);
+        await show();
+        until("finished", hide);
+        stage.plugin = async () => tree();
+        expect(await call(id, signed)).toEqual({ status: "permission_lost" });
+        expect(ran).toBe(1);
+        expect(await stored(id)).toHaveLength(1);
+      } finally {
+        await show();
+      }
+    },
+  );
+
+  it("gives no proof and no names while a decision about the consent waits", async () => {
+    const id = await agreed("Dario Segreto");
+    const start = () =>
+      within(id, "panels.signed@1", (target, token) => interactiveStart(business, target, token));
+    const { rows: people } = await admin.query("select name from weft_auth.users where id=$1", [
+      seller.id,
+    ]);
+    expect(await start()).toMatchObject({
+      proof: { key: expect.any(String) },
+      names: { contact: "Dario Segreto", operator: people[0].name },
+    });
+    await admin.query(
+      `insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status,reason)
+       values($1,$2,$3,'x','suggestions','withdrawal','review','withdrawer_unknown')`,
+      [company, id, await installation()],
+    );
+    try {
+      expect(await start()).toEqual({ site, proof: null });
+      ran = 0;
+      expect(await call(id, { operation: "panels.signed@1" })).toEqual({
+        status: "consent_missing",
+      });
+      expect(ran).toBe(0);
+    } finally {
+      await admin.query("delete from weft.purpose_erasures where subject_id=$1", [id]);
+    }
+    expect(await start()).toMatchObject({ names: { contact: "Dario Segreto" } });
+  });
+
   it("reads the three names only with the right, the consent and a card that may have them", async () => {
     const id = await agreed("Dario Segreto");
     const named = async (operation: string, by: WebActor = seller) =>

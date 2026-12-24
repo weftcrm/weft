@@ -243,6 +243,7 @@ Weft remembers a key for thirty days, with the plugin, the contact, the person, 
 | `plugin_disabled`, `plugin_updated`, `plugin_invalid` | 409 | The plugin changed or cannot be verified. |
 | `conflict` | 409 | A record changed after the plugin read it. |
 | `document_limit` | 409 | The contact already has 20 [personal documents](#personal-documents). |
+| `names_hidden` | 403 | The document needs a [name](#names-in-the-document) that the role of this person hides. The plugin did not start. Somebody who can read the names of the contact, of the branch and of the people can make it. |
 | `key_reused` | 409 | This person used the key for another call. |
 | `failed`, `invalid_output` | 502 | The plugin started, and then stopped, answered outside its schema, or the server was too slow to finish the call. Nothing was saved. For a personal document, `problem` says what is wrong and where. |
 | `unavailable` | 503 | The runner is not installed or not approved, or it is closed until it proves that nothing of an earlier job is left. |
@@ -525,7 +526,9 @@ A document can name the person it is for, the branch and the person who made it.
 "names": { "contact": "Dana Reyes", "site": "Main street", "operator": "Sam Hall" }
 ```
 
-- They are the names that Weft shows at that moment: the contact, the branch of the contact and the person who asks. Weft reads them together with the right of that person and the live consent. Without one of the two there are no names, and the job does not start.
+- They are the names that the person who asks can read in Weft at that moment: the contact, the branch of the contact and their own. Weft reads them together with the right of that person and the live consent. Without one of the two, also while a withdrawal waits for a decision, there are no names, and the job does not start.
+- If the role of the person hides one of the three names, the call answers `names_hidden` before your plugin starts. You never get an empty name. If a name is hidden while the plugin works, nothing is saved and the call answers `permission_lost`.
+- Whoever may open the document later reads the names in it, also a person whose role hides them on the contact.
 - Only an operation with `document` can ask for them, and it may not declare `records.write`. Weft refuses the package otherwise. Your records and the answer to your page are the two ways out of a job, and this way neither of them can hold a name. Save the records of the visit with another operation, and read them in this one.
 - The permission summary tells the owner that the operation gets the three names.
 - Put them in the document and nowhere else. They stay there as they were, also when a name changes later or while your program works, and they go away with the document.

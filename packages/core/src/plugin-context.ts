@@ -352,8 +352,13 @@ export interface InteractiveStart {
     /** The ids and versions of the proof and of its state. Another record can have the same key. */
     readonly evidence: unknown;
   } | null;
-  /** Only for an operation that makes a document and asks for them. */
-  readonly names?: { readonly contact: string; readonly site: string; readonly operator: string };
+  /** Only for an operation that makes a document and asks for them. Null when the person who asks
+   * may not read one of the three. */
+  readonly names?: {
+    readonly contact: string;
+    readonly site: string;
+    readonly operator: string;
+  } | null;
 }
 /** The start of an interactive operation, or null when the person has no right on the contact. */
 export async function interactiveStart(
@@ -947,6 +952,8 @@ export async function checkInteractive(
           const values = [hash, target.pluginId, target.targetId];
           const now = (await client.query<{ start: InteractiveStart | null }>(START, values))
             .rows[0]?.start;
+          // The person lost the right to read one of the names that the document now holds.
+          if (now?.names === null) throw new CommitRefusedError("denied");
           // The contact moved to another branch, or the consent holds with another proof or ended and
           // came back. The same call can start again with what holds now. A name may change: the
           // document keeps the one it was made with.

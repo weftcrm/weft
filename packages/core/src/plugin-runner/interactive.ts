@@ -16,6 +16,7 @@ import { hasContact } from "../contacts.ts";
 import {
   checkInteractive,
   type FrozenDocument,
+  interactiveStart,
   issuePluginContext,
   mayIssuePluginContext,
   PluginContextContendedError,
@@ -75,6 +76,8 @@ export type InteractiveRefusal =
   | "failed"
   | "invalid_output"
   | "conflict"
+  /** The document needs a name that this person may not read. Nothing ran. */
+  | "names_hidden"
   /** This contact has as many personal documents as Weft keeps. */
   | "document_limit"
   | "key_reused"
@@ -284,6 +287,16 @@ async function interactive(
   if (before === null || before.answer?.status === "permission_lost") return lost();
   if (before.answer) return before.answer;
   if (!(await mayUseOther())) return refused("permission_lost");
+  // Asked again at the start, because a right can go while the call waits.
+  if (
+    card.names &&
+    (
+      await withContext(business, target, (token) =>
+        interactiveStart(business, target, token, { signal, statementTimeoutMs: READ_MS }),
+      )
+    )?.names === null
+  )
+    return refused("names_hidden");
 
   let produced: { value: unknown } | undefined;
   const staged: PluginRecordWrite[] = [];
@@ -332,6 +345,7 @@ async function interactive(
   signal.throwIfAborted();
   // Certain, also when the start was on its way: the launcher kept it from the plugin.
   if (outcome === "not_started") started(false);
+  if (work.hidden) return refused("names_hidden");
   if (outcome === null || outcome === "context_denied") return lost();
   if (outcome === "plugin_changed") return refused("plugin_updated");
   // The server was full or too slow, and nothing of the plugin ran.
