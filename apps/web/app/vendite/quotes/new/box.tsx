@@ -313,7 +313,7 @@ export function ProposalBox({
             aria-disabled={!ready || saving}
             aria-busy={saving}
           >
-            {t(request.quoteId ? "quotes.proposal.addToDraft" : "quotes.create")}
+            {t(request.quoteId ? "quotes.proposal.addToDraft" : "quotes.proposal.save")}
           </button>
         </div>
       </footer>

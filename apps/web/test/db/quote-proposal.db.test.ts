@@ -331,7 +331,7 @@ it("shows the proposed lines in the words of the card, and checks the address ag
     "Showroom prices · 122.00 EUR",
     "Total 244.00 EUR",
     "Net 200.00 EUR · VAT 44.00 EUR",
-    "Add quote",
+    "Save quote",
   ])
     expect(page, text).toContain(text);
 

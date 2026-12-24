@@ -9183,7 +9183,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         );
       }
       // Keyboard only: a wrong quantity, a right one, then Enter saves the summary of now.
-      const save = box.getByRole("button", { name: "Aggiungi preventivo" });
+      const save = box.getByRole("button", { name: "Salva preventivo" });
       await box.getByLabel("Quantità").focus();
       await page.keyboard.press("ControlOrMeta+a");
       await page.keyboard.type("0");
