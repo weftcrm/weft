@@ -1,13 +1,17 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: AGPL-3.0-only
 # Only on an empty, disposable CI runner. Drop only the project this test created.
+# Links, codes and the secret of the review go to private files, never to the log.
+#   restore-test.sh RELEASE POSTGRES_IMAGE NODE
 set -euo pipefail
 trap 'echo "failed on line $LINENO" >&2' ERR
 test "${GITHUB_ACTIONS:-}" = true
 test -z "$(docker ps -aq --filter label=com.docker.compose.project=weft)"
 test -z "$(docker volume ls -q --filter name=^weft_)"
-export WEFT_RELEASE=$1 WEFT_SITE_ADDRESS=weft.example.org WEFT_EDGE_TLS=admin@example.org
+export WEFT_RELEASE=$1 WEFT_SITE_ADDRESS=weft.example.org WEFT_EDGE_TLS=internal
 export WEFT_COMPANY_NAME=Sample
+node=$3
+docker compose version
 root=$(mktemp -d /root/recovery.XXXXXX)
 export WEFT_HOME=$root/settings WEFT_BACKUPS=$root/archives WEFT_HEADS=$root/witness
 target=$root/target.sock
@@ -20,8 +24,10 @@ cleanup() {
   if test -n "${daemon:-}"; then
     DOCKER_HOST=unix://$target docker ps -aq | DOCKER_HOST=unix://$target xargs -r docker rm -f >/dev/null || true
     kill "$daemon" && wait "$daemon" || true
-    iptables -D DOCKER-USER -i br-+ -o br-+ -j ACCEPT || true
   fi
+  ip netns del weft-drill 2>/dev/null || true
+  rm -f /usr/local/bin/docker
+  deploy/production/isolate.sh off || true
   if test -f "$WEFT_HOME/compose.override.yaml"; then dc down -v; fi
   for path in "$WEFT_BACKUPS" "$WEFT_HEADS"; do
     if mountpoint -q "$path"; then umount "$path"; fi
@@ -37,7 +43,7 @@ closed() {
   test "$(echo "select count(*) from pg_roles where rolname like 'weft_%' and rolname <> 'weft_migrator' and rolcanlogin" | sql)" = 0
 }
 running() { dc ps --services --status running | sort | xargs; }
-all='app db edge mcp retain work' web='app db edge'
+all='app db edge mcp retain work' web='app db edge retain'
 logins() { echo "select string_agg(rolname,' ' order by rolname) from pg_roles where rolname like 'weft_%' and rolcanlogin" | sql; }
 shows() {
   local text=$1 out
@@ -54,12 +60,54 @@ fails() {
   if [[ $out != *"Weft refused: "*"$why"* ]]; then echo "refused for another reason: $*: $out" >&2; exit 1; fi
 }
 refused() { fails "$1" server "${@:2}" </dev/null; }
-# No public port, DNS, ACME, provider or outbound network. These edits are
-# confined to the runner, and every fresh target writes its files again.
-isolate() {
-  sed -i 's/tls {$WEFT_EDGE_TLS}/tls internal/' "$WEFT_HOME/Caddyfile"
+# No public port, DNS, ACME, provider or outbound network. This runner reaches
+# the edge on its bridge. Every fresh target writes its files again.
+offline() {
   sed -i '/^  edge:$/a\    ports: !reset []' "$WEFT_HOME/compose.override.yaml"
-  printf '\nnetworks:\n  public:\n    internal: true\n' >> "$WEFT_HOME/compose.override.yaml"
+  sed -i '/^  public:$/a\    internal: true' "$WEFT_HOME/compose.override.yaml"
+}
+isolation() { ${inside:-} deploy/production/isolate.sh "$@"; }
+edge() { docker inspect -f '{{(index .NetworkSettings.Networks "weft_public").IPAddress}}' "$(dc ps -q edge)"; }
+# A person in a real browser. The JSON of the secrets goes to its stdin.
+browser() { "$node" deploy/production/restore-browser.mjs "$1" "$(edge)" "$root/session.json"; }
+secret() { tr -d '\r' <"$1" | sed -nE "s/$2/\1/p" | tail -1; }
+fresh_link() { secret "$1" '^(https:\/\/weft\.example\.org\/reset-password#token=wpr_[A-Za-z0-9_-]{43})$'; }
+# Every route of the application, by its files, and one that nobody wrote.
+routes() {
+  find apps/web/app \( -name page.tsx -o -name route.ts -o -name route.tsx \) -printf '/%P\n' |
+    sed -E 's|/[^/]*$||; s|/\([^)]*\)||g; s|\[[^]]*\]|sample|g; s|^$|/|' | sort -u
+  printf '%s\n' /mcp /.well-known/oauth-protected-resource/mcp /api/auth/sign-in/email /_next/static/sample \
+    "/$(head -c 9 /dev/urandom | base64 | tr '+/' ab)"
+}
+ask() {
+  curl -s --cacert "$root/authority" --resolve "weft.example.org:443:$address" --max-time 20 \
+    -o /dev/null -w '%{http_code}\n' "$@"
+}
+gated() {
+  local path address count=0
+  address=$(edge)
+  dc cp edge:/data/caddy/pki/authorities/local/root.crt "$root/authority" >/dev/null
+  while read -r path; do
+    for method in GET POST; do
+      test "$(ask -X "$method" "https://weft.example.org$path")" = 401
+    done
+    count=$((count + 1))
+  done < <(routes)
+  test "$count" -gt 70
+  test "$(ask -u review:sample https://weft.example.org/sign-in)" = 401
+  printf 'user = "review:%s"\n' "$gate" >"$root/curl"
+  test "$(ask -K "$root/curl" https://weft.example.org/sign-in)" = 200
+  # The app has no port of its own and no network with a way out.
+  test "$(docker inspect -f '{{json .HostConfig.PortBindings}} {{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' \
+    "$(dc ps -q app)")" = '{} weft_internal'
+  test "$(docker network inspect -f '{{.Internal}}' weft_internal)" = true
+  echo "$count routes closed without the secret"
+}
+# The real command runs or not, and its answer is lost.
+breaks() {
+  printf '#!/bin/sh\ncase "$*" in *"recovery.mjs %s"*) %s exit 1 ;; esac\nexec /usr/bin/docker "$@"\n' \
+    "$1" "${2:-}" >/usr/local/bin/docker
+  chmod 755 /usr/local/bin/docker
 }
 # The answers of a person at a terminal, one per line.
 person() { ${inside:-} script -qec "python3 -B deploy/production/server.py $*" /dev/null; }
@@ -69,7 +117,7 @@ server install
 closed
 # Exercise deliberate opening on the blank source only.
 dc down
-isolate
+offline
 dc up -d --wait db
 person open --allow-delivery </dev/null
 test "$(running)" = "$all"
@@ -84,18 +132,23 @@ done
 test "$(health)" = unhealthy
 echo 'alter role weft_assistant login' | sql
 server sync
+# The first owner comes in through the page, and keeps a session.
+password=$(openssl rand -hex 16)
+docker exec -t -w /srv/weft/packages/core "$(dc ps -q app)" node src/cli.ts install-code >"$root/code"
+code=$(secret "$root/code" '^  ([0-9A-Z]{5}(-[0-9A-Z]{5}){4})$')
+test -n "$code"
+printf '{"password":"%s","code":"%s"}' "$password" "$code" | browser setup
 server seal
 closed
 company=$(echo 'select id from weft.companies' | sql)
 sql <<SQL
 set weft.company_id='$company';
-insert into weft_auth.users(name,email) values ('Operator','operator@example.org'),
+insert into weft_auth.users(name,email) values ('Second','second@example.org'),
  ('Gone','gone@example.org'),('Colleague','colleague@example.org');
-insert into weft_auth.accounts(user_id,account_id,provider_id,password) select id,id::text,'credential','old' from weft_auth.users;
+insert into weft_auth.accounts(user_id,account_id,provider_id,password) select id,id::text,'credential','old'
+ from weft_auth.users where name<>'Operator';
 insert into weft.user_roles(company_id,user_id,role_id) select '$company',u.id,r.id from weft_auth.users u,weft.roles r
- where u.name='Operator' and r.ready_key='owner';
-insert into weft_auth.sessions(user_id,token,expires_at,first_factor,credential_version)
- select id,'sample',now()+interval '1 day','password',1 from weft_auth.users where name='Gone';
+ where u.name='Second' and r.ready_key='owner';
 insert into weft.sites(company_id,name) values ('$company','Sample');
 insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by)
  select '$company',gen_random_uuid(),'person',label,s.id,u.id,u.id from weft_auth.users u,
@@ -130,6 +183,10 @@ objects() { docker volume inspect -f '{{.Mountpoint}}' weft_file_objects; }
 for text in erase keep; do
   printf '%s' "$text" >"$(objects)/$company/$(printf '%s' "$text" | sha256sum | cut -d' ' -f1)"
 done
+# A second owner has a link that nobody used yet.
+echo second@example.org | person owner >"$root/link"
+old_link=$(fresh_link "$root/link")
+test -n "$old_link"
 shows '2 privacy request(s) wait' backup
 file=$(basename "$WEFT_BACKUPS"/*.weft)
 # Exercise the exact replay functions before taking down the source. Keep
@@ -166,9 +223,10 @@ decided() {
   closed
   test "$(echo "select count(*) from weft.contacts where erased_at is not null" | sql)" = 1
   test "$(echo "select consent_purpose from weft.private_assets where revoked_at is null" | sql)" = other
-  test "$(echo "select name from weft_auth.users where deactivated_at is null" | sql)" = Operator
+  test "$(echo "select count(*) from weft_auth.users where deactivated_at is null" | sql)" = 0
   test "$(echo "select count(*) from weft_auth.sessions" | sql)" = 0
-  test "$(echo "select name from weft_auth.users where deactivated_at='infinity'" | sql)" = Colleague
+  test "$(echo "select name from weft_auth.users where deactivated_at='infinity' order by name" | sql | xargs)" = 'Colleague Operator Second'
+  test "$(echo "select obj_description('weft_meta'::regnamespace)" | sql)" = review
   # STOP reaches every number of that person, and nobody else.
   test "$(echo "select string_agg(right(n,1),'' order by n) from unnest(array['390000000001','390000000002',
     '390000000003','390000000004','390000000005']) n where weft.wa_opposed('$company','p:'||n)" | sql)" = 1235
@@ -193,24 +251,31 @@ test "$(running)" = "$all"
 test "$(ls "$WEFT_BACKUPS"/*.weft | wc -l)" = 2
 test -z "$(find "$WEFT_HOME" "$WEFT_BACKUPS" "$WEFT_HEADS" -name '.weft-*')"
 server sync
-# A drill beside the open source: another Docker daemon, whose containers have
-# no way out, and the folders of the source read-only. Not a byte of them changes.
+# A drill beside the open source: another Docker daemon in its own network,
+# and the folders of the source read-only. Not a byte of them changes.
 tree() {
   find "$WEFT_HOME" "$WEFT_BACKUPS" "$WEFT_HEADS" -printf '%p %m %s %T@\n' | sort
   find "$WEFT_HOME" "$WEFT_BACKUPS" "$WEFT_HEADS" -type f -exec sha256sum {} + | sort
 }
-dockerd -H "unix://$target" --data-root "$root/target" --exec-root "$root/exec" --pidfile "$root/target.pid" \
-  --containerd-namespace weft-target --containerd-plugins-namespace weft-target-plugins \
-  --bridge none --iptables=false --ip6tables=false --ip-masq=false >"$root/target.log" 2>&1 &
+ip netns add weft-drill
+ip -n weft-drill link set lo up
+ip -n weft-drill link add lan type dummy
+ip -n weft-drill addr add 198.51.100.1/24 dev lan
+ip -n weft-drill -6 addr add 2001:db8:1::1/64 dev lan nodad
+ip -n weft-drill link set lan up
+ip -n weft-drill route add default via 198.51.100.2
+ip -n weft-drill -6 route add default via 2001:db8:1::2
+nsenter --net=/run/netns/weft-drill dockerd -H "unix://$target" --data-root "$root/target" --exec-root "$root/exec" \
+  --pidfile "$root/target.pid" --containerd-namespace weft-target --containerd-plugins-namespace weft-target-plugins \
+  --bridge none >"$root/target.log" 2>&1 &
 daemon=$!
-iptables -I DOCKER-USER -i br-+ -o br-+ -j ACCEPT
 for _ in {1..60}; do
   if docker -H "unix://$target" info >/dev/null 2>&1; then break; fi
   sleep 1
 done
 docker save "weft-app:$WEFT_RELEASE" | docker -H "unix://$target" load -q
 elsewhere() {
-  env WEFT_DRILL="$root/drill" unshare --mount bash -ec '
+  env WEFT_DRILL="$root/drill" nsenter --net=/run/netns/weft-drill unshare --mount bash -ec '
     mount --bind "$1" "$(readlink -f /var/run/docker.sock)"
     for place in "$WEFT_HOME" "$WEFT_BACKUPS" "$WEFT_HEADS"; do
       mount --bind "$place" "$place"
@@ -221,6 +286,9 @@ elsewhere() {
 }
 tree >"$root/before"
 inside=elsewhere
+refused 'run isolate.sh on' restore "$number" --drill
+isolation on "weft-app:$WEFT_RELEASE"
+test "$(isolation check)" = on
 shows 'Drill passed' restore "$number" --drill
 (export DOCKER_HOST=unix://$target && decided)
 shows "drill of $number" status
@@ -236,11 +304,12 @@ shows "drill of $number" status
 kill "$daemon"
 wait "$daemon" || true
 daemon=
-iptables -D DOCKER-USER -i br-+ -o br-+ -j ACCEPT
 # The machine is lost while the source is open, after its last synchronization.
 fails 'Weft is open here. Run seal first' person empty "$number" </dev/null
 last=$(server status | sed -n 's/.*last synchronization //p')
 dc down -v
+refused 'run isolate.sh on' restore "$number"
+isolation on "weft-app:$WEFT_RELEASE"
 refused 'rights head unsealed' restore "$number"
 refused 'requires an interactive terminal' restore "$number" --accept-gap
 end=${last:0:17}59Z
@@ -248,48 +317,58 @@ if test "$end" = "$last"; then end=$(date -u -d "$last + 1 second" +%FT%TZ); fi
 printf '%s\n' "${last:0:16}Z" "$last/$end" | person restore "$number" --accept-gap
 decided
 shows "without the decisions of $last/$end from archive $number" status
-isolate
-# Step 1: only the web, only for an owner with a new sign-in.
+offline
+# Step 1: only the web, behind the secret, for an owner with a new sign-in.
+fails 'run isolate.sh off' person open --review </dev/null
+isolation off
 fails 'the review of this restored copy is not closed' person open --allow-delivery </dev/null
-person open --review </dev/null
-test "$(running)" = "$web"
-test "$(logins)" = 'weft_business weft_migrator weft_runtime'
-for call in 'weft_business; select weft.team_reactivate_person(gen_random_uuid(),gen_random_uuid())' \
-  'weft_business; select weft.sms_webhook_load()' 'weft_runtime; select weft.oauth_client(gen_random_uuid())'; do
-  if out=$(echo "set role $call" | sql 2>&1); then exit 1; fi
-  [[ $out == *'permission denied for function'* ]]
+opens() {
+  person open --review </dev/null >"$root/open"
+  gate=$(secret "$root/open" '^  password +([A-Za-z0-9_-]{32})$')
+  test -n "$gate"
+  test "$(running)" = "$web"
+}
+opens
+if grep -rqF "$gate" "$WEFT_HOME" "$WEFT_BACKUPS" "$WEFT_HEADS"; then exit 1; fi
+test "$(logins)" = 'weft_business weft_jobs weft_migrator weft_runtime'
+gated
+printf '{"gate":"%s","password":"%s","oldLink":"%s"}' "$gate" "$password" "$old_link" | browser refused
+# The erasure that waited goes on, and nothing else does.
+for _ in {1..90}; do
+  if test "$(echo "select status from weft.purpose_erasures" | sql)" = done; then break; fi
+  sleep 1
 done
-if out=$(echo "insert into weft_auth.sessions(user_id,token,expires_at,first_factor,credential_version)
-  select id,'no',now()+interval '1 day','password',credential_version from weft_auth.users where name='Colleague'" | sql 2>&1); then exit 1; fi
-[[ $out == *deactivated* ]]
-dc exec -T app node -e 'fetch("http://127.0.0.1:3000/sign-in").then(async (r) => { console.log(r.status); process.exit(r.status < 500 ? 0 : 1); })'
+test "$(echo "select status from weft.purpose_erasures" | sql)" = done
+waiting() { echo "select (select state from weft.jobs where kind='sample.outside')||' '||(select state from weft.external_effects)" | sql; }
+test "$(waiting)" = 'queued pending'
 server sync
 server backup
 test "$(running)" = "$web"
 refused 'close the review of this copy before an update' update
 fails 'no owner has a complete sign-in in this copy' person review </dev/null
-printf '%s\n' 1 operator@example.org | person owner | tee "$root/owner"
-grep -q 'https://weft.example.org/reset-password#token=wpr_' "$root/owner"
-test "$(echo "select distinct password from weft_auth.accounts a join weft_auth.users u on u.id=a.user_id where name='Operator'" | sql)" = 'reset required'
-sql <<SQL
-begin;
-insert into weft_auth.two_factors(user_id,secret) select id,decode(repeat('01',48),'hex') from weft_auth.users where name='Operator';
-update weft_auth.users set two_factor_enabled=true where name='Operator';
-insert into weft_auth.sessions(user_id,token,expires_at,first_factor,second_factor_at,credential_version)
- select id,'sample',now()+interval '1 day','password',now(),credential_version from weft_auth.users where name='Operator';
-commit;
-SQL
-printf '%s\n' '' '' 1 'CLOSE THE REVIEW' | person review | tee "$root/review"
-grep -q '1 job: sample.outside' "$root/review"
-grep -q '1 message: sample' "$root/review"
+test "$(running)" = "$web"
+echo operator@example.org | person owner >"$root/link"
+new_password=$(openssl rand -hex 16)
+printf '{"gate":"%s","link":"%s","newPassword":"%s"}' "$gate" "$(fresh_link "$root/link")" "$new_password" | browser enter
+# The answer of the last transaction is lost: nothing starts, and the database
+# says what happened.
+breaks close '/usr/bin/docker "$@";'
+if printf '%s\n' '' 1 'CLOSE THE REVIEW' | person review >"$root/review" 2>&1; then exit 1; fi
+rm /usr/local/bin/docker
+grep -q 'job: sample.outside' "$root/review"
+grep -q 'message: sample' "$root/review"
+grep -q 'Dismissed, owners included: Second' "$root/review"
+grep -q 'Next: seal, then open --allow-delivery' "$root/review"
 closed
-test "$(echo "select string_agg(name,' ' order by name) from weft_auth.users where deactivated_at is null" | sql)" = 'Colleague Operator'
-test "$(echo "select (select state from weft.jobs where kind='sample.outside')||' '||(select state from weft.external_effects)" | sql)" = 'dead failed'
-test "$(echo "select status from weft.purpose_erasures" | sql)" = queued
-# Step 2: everything else.
 fails 'no review to do' person open --review </dev/null
+server seal
+test "$(echo "select string_agg(name,' ' order by name) from weft_auth.users where deactivated_at is null" | sql)" = 'Colleague Operator'
+test "$(waiting)" = 'dead failed'
+# Step 2: everything else, without the secret and with the same session.
 person open --allow-delivery </dev/null
 test "$(running)" = "$all"
+test ! -e "$WEFT_HOME/gate"
+echo '{}' | browser home
 test "$(logins)" = 'weft_assistant weft_business weft_indexer weft_jobs weft_migrator weft_runtime'
 # The replacement is the source now. An older head cannot replace its seal.
 server seal
@@ -300,8 +379,15 @@ cp "$WEFT_HEADS/$company.head" "$root/sealed.head"
 hostname | person empty "$number"
 test -z "$(docker volume ls -q --filter name=^weft_)"
 cp "$root/old.head" "$WEFT_HEADS/$company.head"
+isolation on "weft-app:$WEFT_RELEASE"
 refused 'a newer rights journal exists' restore "$number"
 cp "$root/sealed.head" "$WEFT_HEADS/$company.head"
+# A restore that stops halfway, and the way back it prints.
+breaks replay
+if server restore "$number" >"$root/half" 2>&1; then exit 1; fi
+rm /usr/local/bin/docker
+grep -q 'Next: empty unfinished, then the same restore' "$root/half"
+hostname | person empty unfinished
 server restore "$number"
 decided
 shows "restore of $number" status
