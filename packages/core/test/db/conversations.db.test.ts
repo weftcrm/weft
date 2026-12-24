@@ -335,6 +335,104 @@ describe("conversations on PostgreSQL (S83)", () => {
     ).toBeNull();
   });
 
+  it("checks the access once for each unread alert, also without statistics", async () => {
+    const contact = (siteId: string) =>
+      createContact(business, COMPANY, owner, {
+        kind: "person",
+        name: "Alert Fixture",
+        siteId,
+        source: "website",
+      });
+    const near = await contact(milanoSiteId);
+    const far = await contact(torinoSiteId);
+    const tables = ["conversation_threads", "conversation_alerts"];
+    const before = await listConversationAlerts(business, COMPANY, giulia);
+    // 400 threads that Giulia may open and 5 that she may not. Of her alerts, 6 are unread and
+    // one of these is on a thread that she may not open. Two have the same time.
+    await admin.query("begin");
+    await admin.query("set local session_replication_role = replica");
+    await admin.query(
+      `insert into weft.conversation_threads(company_id, channel_id, contact_id, received_by, external_thread_id)
+       select $1, (select id from weft.conversation_channels where company_id=$1 and kind='simulated' limit 1),
+         case when n <= 400 then $2::uuid else $3::uuid end, $4, 'alert-fixture-' || n
+       from generate_series(1, 405) n`,
+      [COMPANY, near, far, owner.id],
+    );
+    await admin.query(
+      `insert into weft.conversation_alerts(company_id, recipient_id, thread_id, unread_count, read_at, created_at)
+       select $1, r.id, t.id, n, case when r.id=$2 and (n <= 5 or n = 401) then null else now() end,
+         '2100-01-01'::timestamptz + (n / 2) * interval '1 minute'
+       from weft.conversation_threads t, unnest(array[$2, $3]::uuid[]) r(id),
+         lateral (select replace(t.external_thread_id, 'alert-fixture-', '')::int as n) x
+       where t.external_thread_id like 'alert-fixture-%'`,
+      [COMPANY, giulia.id, owner.id],
+    );
+    await admin.query("commit");
+    try {
+      for (const table of tables) {
+        await admin.query(`alter table weft.${table} set (autovacuum_enabled = false)`);
+        await admin.query("select pg_clear_relation_stats('weft', $1)", [table]);
+        await admin.query("delete from pg_statistic where starelid = $1::regclass", [
+          `weft.${table}`,
+        ]);
+      }
+      const expected = (
+        await admin.query(
+          `select a.id from weft.conversation_alerts a join weft.conversation_threads t on t.id=a.thread_id
+           where a.recipient_id=$1 and a.read_at is null and t.contact_id=$2
+             and t.external_thread_id like 'alert-fixture-%'
+           order by a.created_at desc, a.id`,
+          [giulia.id, near],
+        )
+      ).rows.map(({ id }) => id);
+      expect(expected).toHaveLength(5);
+      // Only connections that open from now on count the calls of a function.
+      await admin.query(`alter database ${database.name} set track_functions = 'pl'`);
+      const counting = database.pool(BUSINESS_ROLE, 1);
+      const list = (setting?: string) =>
+        asViewer(counting, COMPANY, giulia, async (client) => {
+          if (setting) await client.query(`set local ${setting} = off`);
+          // The view adds up the calls of the connection, so only the difference counts.
+          const calls = async () =>
+            (
+              await client.query<{ calls: number }>(
+                `select coalesce(sum(calls), 0)::int as calls from pg_stat_xact_user_functions
+                 where schemaname='weft' and funcname='conversation_thread_visible'`,
+              )
+            ).rows[0]?.calls ?? 0;
+          const start = await calls();
+          const { rows } = await client.query("select * from weft.conversation_alerts_list()");
+          return { ids: rows.map(({ id }) => id), calls: (await calls()) - start };
+        });
+      const unread = (
+        await admin.query(
+          "select from weft.conversation_alerts where recipient_id=$1 and read_at is null",
+          [giulia.id],
+        )
+      ).rowCount;
+      // A plan is a choice of the planner, so the test also takes away its best ones.
+      for (const setting of [undefined, "enable_hashjoin", "enable_indexscan", "enable_nestloop"]) {
+        const { ids, calls } = await list(setting);
+        expect(ids, setting).toEqual([...expected, ...before.map(({ id }) => id)]);
+        expect(calls, setting).toBe(unread);
+      }
+      expect((await listConversationAlerts(business, COMPANY, owner)).map(({ id }) => id)).toEqual(
+        expect.not.arrayContaining(expected),
+      );
+    } finally {
+      await admin.query(`alter database ${database.name} reset track_functions`);
+      for (const table of tables)
+        await admin.query(`alter table weft.${table} reset (autovacuum_enabled)`);
+      await admin.query(
+        `delete from weft.conversation_alerts a using weft.conversation_threads t
+         where t.id=a.thread_id and t.external_thread_id like 'alert-fixture-%'`,
+      );
+      await admin.query(
+        "delete from weft.conversation_threads where external_thread_id like 'alert-fixture-%'",
+      );
+    }
+  });
+
   it("detects cross-site duplicates with minimal notice and enforces idempotent replies", async () => {
     await createContact(business, COMPANY, luca, {
       kind: "person",

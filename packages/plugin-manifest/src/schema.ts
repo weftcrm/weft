@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import { VIEW_CONTENT_SCHEMA, VIEW_SLOT_SCHEMA } from "@weft/plugin-ui";
+import { importsSchema } from "./imports.ts";
 import { interactiveDefs, interactiveSchema } from "./interactive.ts";
 import { LINE_CHECK_SCHEMA } from "./line-check.ts";
 import { mcpCardSchema, responseSchema } from "./mcp-schema.ts";
@@ -512,6 +513,7 @@ export const MANIFEST_SCHEMA = freezeTree({
     },
     personalDocuments: personalDocumentsSchema,
     screens: screensSchema(text(ACTION_REF_PATTERN, MAX_NAME_LENGTH + 11)),
+    imports: importsSchema(pluginDotted, text(ACTION_REF_PATTERN, MAX_NAME_LENGTH + 11)),
     connectors: {
       type: "array",
       maxItems: 32,

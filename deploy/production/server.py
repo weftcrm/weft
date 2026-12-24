@@ -442,6 +442,10 @@ def restore(archive, journal, receipt, notices):
             out.flush()
             os.fsync(out.fileno())
     verify_files()
+    # The archive holds no statistics. Without them a page can take many seconds,
+    # and autovacuum may not measure these tables before a person opens it.
+    phase = "database statistics"
+    sql("analyze")
     require(isolation() == "on", "the isolation ended during the restore")
     with publish(home / "notices") as out:
         out.write(encode(notices))

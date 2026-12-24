@@ -100,6 +100,14 @@ export function lineRefusal(error: unknown): QuoteLineRefusedError | null {
   return code === "P3941" ? new QuoteLineRefusedError(detail) : null;
 }
 
+/** The customer already has this quote: an open link, a sent letter, a started signature, an order. */
+export class QuoteHeldError extends Error {
+  constructor() {
+    super("the customer already has this quote");
+    this.name = "QuoteHeldError";
+  }
+}
+
 export class QuoteTaxError extends Error {
   constructor() {
     super("A ready tax regime is required for a new quote");
@@ -191,7 +199,7 @@ export interface QuoteLineInput {
   readonly discountBps?: unknown;
 }
 
-function titleOf(value: unknown): string {
+export function titleOf(value: unknown): string {
   if (typeof value !== "string" || !TITLE.test(value) || value.trim() === "") {
     throw new QuoteInputError("a quote title is 1 to 80 characters without controls");
   }
@@ -216,19 +224,19 @@ function kindOf(value: unknown): string {
   return value;
 }
 
-function uuidOf(value: unknown, name: string): string {
+export function uuidOf(value: unknown, name: string): string {
   if (typeof value !== "string" || !UUID.test(value)) {
     throw new QuoteInputError(`${name} is required`);
   }
   return value;
 }
 
-function optionalUuid(value: unknown, name: string): string | null {
+export function optionalUuid(value: unknown, name: string): string | null {
   if (value === null || value === undefined || value === "") return null;
   return uuidOf(value, name);
 }
 
-function discountOf(value: unknown = 0): number {
+export function discountOf(value: unknown = 0): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 10000) {
     throw new QuoteInputError("a discount is 0 to 10000 basis points");
   }
@@ -259,6 +267,7 @@ export function refusal(error: unknown): never {
   if (code === "P3901") throw new QuoteIncompleteError("empty");
   if (code === "P3902") throw new QuoteIncompleteError("no_totals");
   if (code === "P3601") throw new QuoteTaxError();
+  if (code === "P3942") throw new QuoteHeldError();
   if (
     code === "23505" &&
     typeof cause === "object" &&
@@ -350,7 +359,7 @@ export interface CheckedLineInput {
   readonly language: "it" | "en";
 }
 
-const offerValues = (line: CheckedLineInput) => [
+export const offerValues = (line: CheckedLineInput) => [
   kindOf(line.kind),
   JSON.stringify(line.data ?? null),
   quantityOf(line.quantity),

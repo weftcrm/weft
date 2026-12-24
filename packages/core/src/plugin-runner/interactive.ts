@@ -26,7 +26,7 @@ import {
   releasePluginContext,
 } from "../plugin-context.ts";
 import { integrityUnavailable } from "../plugin-integrity/index.ts";
-import { interactiveSettings, interactiveTrustConfig } from "../plugin-integrity/private.ts";
+import { pluginSettings, pluginTrustConfig } from "../plugin-integrity/private.ts";
 import { isOtherContact } from "../plugin-screen.ts";
 import { loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
 import { repositoryRoot } from "../repository-root.ts";
@@ -108,10 +108,12 @@ const OPEN_CODES: ReadonlySet<string> = new Set([
   "unsupported_platform",
 ]);
 
-function unavailable(code: string): InteractiveAnswer {
-  // The code can be any text that came from the socket of the launcher.
-  const reason = OPEN_CODES.has(code) ? code : "other";
-  console.error("weft plugin runner: interactive operation unavailable", reason);
+/** The code can be any text that came from the socket of the launcher. */
+export const openReason = ({ code }: { readonly code: string }) =>
+  OPEN_CODES.has(code) ? code : "other";
+
+function unavailable(error: { readonly code: string }): InteractiveAnswer {
+  console.error("weft plugin runner: interactive operation unavailable", openReason(error));
   return { status: "unavailable" };
 }
 
@@ -170,7 +172,7 @@ export async function runInteractiveOperation(
     if (error instanceof PluginContextContendedError) return busy();
     if (!(error instanceof RunnerError)) throw error;
     if (error.code === "runner_busy" || error.code === "not_started") return busy();
-    return unavailable(error.code);
+    return unavailable(error);
   }
 }
 
@@ -190,7 +192,7 @@ async function interactive(
   // Before anything about the plugin: without this right there is one answer for every request.
   if (!(await hasContact(business, companyId, actor, contactId))) return refused("permission_lost");
   if (!isPluginId(pluginId) || typeof operation !== "string") return refused("invalid");
-  const settings = interactiveSettings();
+  const settings = pluginSettings();
   const store = options.store ?? settings.store;
   if (!store) {
     integrityUnavailable("private_artefact_store", undefined, "WEFT_INTERACTIVE_PLUGIN_STORE");
@@ -199,10 +201,11 @@ async function interactive(
   const trusted: PrivatePluginOptions = {
     ...options,
     store,
-    trust: options.trust !== undefined ? options.trust : await interactiveTrustConfig(),
+    trust: options.trust !== undefined ? options.trust : await pluginTrustConfig(),
   };
   const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, { ...trusted, operation });
   if (!pkg) return refused("plugin_disabled");
+  if (pkg.answer === "restore_review") return refused("permission_lost");
   if (pkg.answer !== "verified" || !pkg.digest) return refused("plugin_invalid");
   const { screen } = request;
   // A page drawn from another package may not speak for this one.
@@ -275,6 +278,7 @@ async function interactive(
       return refused("permission_lost");
     const live = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
     if (!live) return refused("plugin_disabled");
+    if (live.answer === "restore_review") return refused("permission_lost");
     if (live.answer !== "verified") return refused("plugin_invalid");
     if (live.revision !== pkg.revision) return refused("plugin_updated");
     return (await withContext(business, target, settled)) ?? refused("permission_lost");
@@ -353,7 +357,7 @@ async function interactive(
     return refused("busy");
   // The runner could not start the plugin, or could not prove that it cleaned up after it.
   if (["runner_unavailable", "cleanup_failed", "barrier_unavailable"].includes(outcome))
-    return unavailable(outcome);
+    return unavailable({ code: outcome });
   // The runner stops an answer larger than its frame before anybody can read it.
   if (template && outcome === "size")
     return { status: "invalid_output", problem: { code: "too_large", path: "document" } };

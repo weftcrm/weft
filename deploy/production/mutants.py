@@ -272,6 +272,8 @@ MUTANTS = {STORAGE: [
      'does not match "the isolation ended during the restore'),
     ("isolation_holds_to_the_end", 'require(isolation() == "on", "the isolation', 'require(True, "the isolation',
      "Closed not raised : expected: the isolation ended during the restore"),
+    ("restore_measures_the_tables", '    sql("analyze")\n', "",
+     "('sql', 'analyze') is not in list"),
     ("review_defaults", 'item["id"][-12:], ', "",
      "1. message: a 000000000001"),
     ("review_defaults", '"time unknown")[:19]', '"time unknown")[:16]',

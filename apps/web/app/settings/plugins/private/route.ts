@@ -2,9 +2,9 @@
 import {
   inspectPrivatePluginPackage,
   installPrivatePlugin,
-  interactiveTrustConfig,
   listPlugins,
   MAX_PRIVATE_PACKAGE_BYTES,
+  pluginTrustConfig,
 } from "@weft/core";
 import { formatManifestIssue } from "@weft/plugin-manifest";
 import type { NextRequest } from "next/server";
@@ -85,7 +85,7 @@ export async function POST(request: NextRequest): Promise<Response> {
     const locale = localeOf(request.headers);
 
     if (operation === "inspect") {
-      const trust = await interactiveTrustConfig();
+      const trust = await pluginTrustConfig();
       const result = inspectPrivatePluginPackage(text, companyId, trust, locale, {
         previous: (id) =>
           installed.find((p) => p.plugin_id === id && p.state !== "uninstalled_retained")

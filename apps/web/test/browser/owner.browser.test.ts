@@ -98,6 +98,7 @@ import {
   issueInstallCode,
   JOBS_ROLE,
   listConnectors,
+  listPrices,
   loadPrintFonts,
   mailSetup,
   openImportSession,
@@ -139,9 +140,8 @@ import {
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { PRESETS, themeVariables } from "@weft/theme";
 import pg from "pg";
-import { workshopFiles } from "../../../../examples/workshop/package.ts";
+import { withImport, withShelf, workshopFiles } from "../../../../examples/workshop/package.ts";
 import { samplePdf } from "../../../../packages/core/test/knowledge-pdf-fixture.ts";
-import { withShelfLines } from "../shelf-lines";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { type ReleaseRoot, releaseRoot } from "./release-root";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
@@ -8306,6 +8306,43 @@ async function holdAnswer(page: Page) {
   };
 }
 
+/** Imports a settings file of the sample with the keyboard, and has a wrong one refused. */
+async function importRates(page: Page): Promise<void> {
+  const part = page.getByRole("region", { name: "Importa un file" });
+  const explanation = part.getByRole("heading", { name: "2. Spiegazione" });
+  const exam = async (rates: object) => {
+    await part.getByLabel(/File di impostazioni/).setInputFiles({
+      name: "rates.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(rates, null, 2)),
+    });
+    await part.getByLabel(/File di impostazioni/).focus();
+    await page.keyboard.press("Tab");
+    await expect(part.getByRole("button", { name: "Esamina il file" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(explanation).toBeFocused();
+  };
+  await exam({ version: 1, oak: -42.5, ash: 38, hour: 30 });
+  await expect(part.getByRole("listitem")).toHaveText([
+    "Frassino, al metro, riga 4",
+    "Ora di lavoro, riga 5",
+    "Rovere, al metro, riga 3: Scrivi un numero maggiore di zero.",
+  ]);
+  await expect(part.getByRole("button", { name: /Importa la versione/ })).toHaveCount(0);
+  await expectAccessible(page, "a refused settings file");
+
+  await exam({ version: 1, oak: 42.5, ash: 38, hour: 30 });
+  await expectAccessible(page, "an examined settings file");
+  await page.keyboard.press("Tab");
+  await expect(part.getByRole("button", { name: "Importa la versione 1" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(part.getByRole("status")).toHaveText("Versione 1 importata.");
+  await expect(part.getByRole("heading", { name: "Importa un file" })).toBeFocused();
+  await expect(part.getByText(/^Tariffe di laboratorio, versione 1: Marco, /)).toBeVisible();
+  expect(new URL(page.url()).search).not.toMatch(/42|rates/);
+  expect(await page.content()).not.toContain("42.5");
+}
+
 test("S42 accepts a sale across two sites on a fresh install", async ({ browser }) => {
   test.setTimeout(150_000);
   const company = randomUUID();
@@ -8411,9 +8448,9 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         return new URL(page.url()).pathname;
       });
     await test.step("interactive workshop in contact, menu and live quote line", async () => {
-      const files = withShelfLines(
-        workshopFiles(join(PACKAGE, "../../examples/workshop"), executable),
-      );
+      const sample = join(PACKAGE, "../../examples/workshop");
+      const plain = withShelf(sample, workshopFiles(sample, executable));
+      const files = executable ? withImport(plain) : plain;
       if (executable) {
         const manifest = JSON.parse(files["manifest.json"]);
         manifest.actions.push({ id: "workshop.supplier", version: 1, risk: "read", effects: [] });
@@ -8443,6 +8480,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await install.getByRole("button", { name: "Installa plugin privato" }).click();
       await expectAt(admin, /pluginAnswer=installed/);
       if (executable) {
+        await importRates(admin);
         await admin.goto("/vendite/share");
         const settings = admin.locator("[data-document-settings]");
         await settings.locator("select").selectOption({ index: 1 });
@@ -9187,6 +9225,105 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await action("Rimetti in vendita").press("Enter");
       await expect(said).toContainText("di nuovo in vendita");
       await expect(row).toHaveCount(0);
+    });
+    await test.step("Giulia proposes a shelf from the screen and saves the quote by keyboard", async () => {
+      // The owner has just priced this shelf and linked it.
+      await page.setViewportSize({ width: 820, height: 1180 });
+      const opens = async () => {
+        await page.goto(contact);
+        await page.getByRole("link", { name: "Scegli una mensola" }).click();
+        await expect(page).toHaveTitle("Scegli una mensola · Weft");
+        return page.frameLocator("iframe");
+      };
+      const screen = await opens();
+      const propose = screen.getByRole("button", { name: "Proponi per il preventivo" });
+      // No price for this width: Weft says so in its bar, and the screen stays.
+      await screen.getByLabel("Larghezza").fill("90");
+      await propose.tap();
+      await expect(page.locator("#note")).toContainText("non ha un prezzo nel listino");
+      await expect(screen.getByText("Weft dice il motivo in alto.")).toBeVisible();
+      await screen.getByLabel("Larghezza").fill("80");
+      await propose.tap();
+      await expectAt(page, /\/vendite\/quotes\/new\?/);
+      expect(decodeURIComponent(page.url())).not.toMatch(/Anna|Bianchi/);
+      const box = page.getByRole("form", { name: "Righe da salvare" });
+      await expect(box.getByRole("listitem", { name: "Riga 1: Mensola" })).toBeVisible();
+      await expect(box.getByRole("status")).toContainText("Totale 122,00 EUR");
+      await expect(box.getByText("Da completare")).toBeVisible();
+      await expectAccessible(page, "a proposal before the save");
+      for (const width of [1280, 820, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      }
+      // Keyboard only: a wrong quantity, a right one, then Enter saves the summary of now.
+      const address = page.url();
+      const save = box.getByRole("button", { name: "Salva preventivo" });
+      await box.getByLabel("Quantità").focus();
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.type("0");
+      await expect(box.getByRole("alert")).toContainText("Controlla i numeri");
+      await expect(save).toHaveAttribute("aria-disabled", "true");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.type("2");
+      await expect(box.getByRole("status")).toContainText("Totale 244,00 EUR");
+      await expect(box.getByRole("alert")).toHaveCount(0);
+      await expect(save).toHaveAttribute("aria-disabled", "false");
+      await page.keyboard.press("Enter");
+      await expectAt(page, /\/vendite\/quotes\/[a-f0-9-]{36}\?code=proposed$/);
+      await expect(page.getByText("Le righe proposte sono in questo preventivo.")).toBeVisible();
+      await expect(page.locator("tr[data-line]")).toHaveCount(1);
+      // Back goes past the proposal, to the screen.
+      await page.goBack();
+      await expect(page).toHaveTitle("Scegli una mensola · Weft");
+
+      // The address of a saved proposal says where its lines are, and offers no second save.
+      const saved = page.getByRole("status").filter({ hasText: "Si salva una volta sola." });
+      await page.goto(address);
+      await expect(saved.getByRole("link")).toHaveAttribute(
+        "href",
+        /\/vendite\/quotes\/[a-f0-9-]{36}$/,
+      );
+      await expect(box).toHaveCount(0);
+      await expectAccessible(page, "a proposal that is saved already");
+
+      // For a draft the total is the one of the whole quote. Another tab saves the same proposal
+      // first: this one writes nothing, says where the lines are and moves the focus there.
+      const third = await opens();
+      await third.getByRole("button", { name: "Proponi per il preventivo" }).tap();
+      await expectAt(page, /\/vendite\/quotes\/new\?/);
+      const tab = await browser.newContext({
+        locale: "it-IT",
+        storageState: await page.context().storageState(),
+      });
+      const other = await tab.newPage();
+      await other.goto(page.url());
+      await box.getByLabel("Aggiungi a").selectOption({ index: 1 });
+      await expect(box.getByRole("status")).toContainText(
+        "Totale del preventivo dopo il salvataggio 366,00 EUR",
+      );
+      await expect(box.getByRole("status")).toContainText("Totale prima: 244,00 EUR");
+      await expect(box.getByRole("status")).toContainText("Righe proposte: 122,00 EUR");
+      await expectAccessible(page, "a proposal for a draft");
+      await other.getByRole("button", { name: "Salva preventivo" }).click();
+      await expectAt(other, /\/vendite\/quotes\/[a-f0-9-]{36}\?code=proposed$/);
+      await tab.close();
+      await box.getByRole("button", { name: "Aggiungi al preventivo" }).press("Enter");
+      await expect(saved).toBeFocused();
+      await expect(saved.getByRole("link")).toHaveCount(1);
+
+      // A removed line leaves the focus on the heading of the box, and nothing to save.
+      const second = await opens();
+      await second.getByRole("button", { name: "Proponi per il preventivo" }).tap();
+      await expectAt(page, /\/vendite\/quotes\/new\?/);
+      await box.getByRole("button", { name: "Rimuovi riga" }).press("Enter");
+      await expect(box.getByRole("heading", { level: 2 })).toBeFocused();
+      await expect(box.getByText("Non è rimasta nessuna riga.")).toBeVisible();
+      await expect(save).toHaveAttribute("aria-disabled", "true");
+      await box.getByRole("link", { name: "Non salvare" }).click();
+      await expectAt(page, new RegExp(`${contact}$`));
     });
     await test.step("the owner imports a file of prices by keyboard, once", async () => {
       const rows = [

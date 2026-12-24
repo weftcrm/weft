@@ -158,6 +158,30 @@ for await (const line of lines) {
     process.stdout.write(JSON.stringify({ type: "done", token, result }) + "\n");
     break;
   }
+  // The owner imports the rates. This check gets the file and the last imported version, and names
+  // only what the card declares: a field, a line of the file, a reason.
+  if (input.operation === "workshop.check_rates@1") {
+    const { file, current } = input.context;
+    const lines = file.split("\n");
+    const at = (field) => {
+      const line = lines.findIndex((text) => text.includes(`"${field}"`)) + 1;
+      return { field, ...(line && { line }) };
+    };
+    const { version: _, ...rates } = JSON.parse(file);
+    const fields = ["oak", "ash", "hour"];
+    const result = { new: [], changed: [], refused: [] };
+    if (Object.keys(rates).some((name) => !fields.includes(name)))
+      result.refused.push({ code: "unknown_field" });
+    for (const field of fields) {
+      const rate = rates[field];
+      if (typeof rate !== "number" || rate <= 0)
+        result.refused.push({ code: "not_a_rate", ...at(field) });
+      else if (current?.[field] === undefined) result.new.push(at(field));
+      else if (current[field] !== rate) result.changed.push(at(field));
+    }
+    process.stdout.write(JSON.stringify({ type: "done", token, result }) + "\n");
+    break;
+  }
   // Test packages opt in to these read-only actions on the same workshop.
   if (input.operation === "workshop.supplier@1" || input.operation === "workshop.order@1") {
     const { sheet, order } = input.context;

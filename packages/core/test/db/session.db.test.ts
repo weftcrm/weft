@@ -200,7 +200,7 @@ describe("runtime connection check", () => {
     expect(late.migrations).toMatchObject({ applied: 129, upToDate: false });
     expect(late.functions.noGrant).toBe("");
     const { absent } = await missingFunctions(runtime, 10_000);
-    // The database sorts the names by its own collation, which changes from one server to another.
+    // The database sorts these names by its own collation, so the test sorts them again.
     expect(absent.match(/function weft\.\w+/g)?.sort()).toEqual(
       [
         "catalog_line_kinds",
@@ -219,19 +219,25 @@ describe("runtime connection check", () => {
         "personal_document_read",
         "personal_document_remove",
         "personal_document_save",
-        "personal_documents_of",
         "personal_document_use",
+        "personal_documents_of",
+        "plugin_import_lock",
+        "plugin_import_record",
+        "plugin_import_version",
+        "plugin_imports",
         "plugin_record_series",
+        "plugin_records_start",
         "price_link",
         "price_seen",
         "price_withdraw",
         "quote_line_add_checked",
         "quote_line_offer",
-      ]
-        .map((name) => `function weft.${name}`)
-        .sort(),
+        "quote_proposal",
+        "quote_proposal_place",
+        "quote_proposal_start",
+      ].map((name) => `function weft.${name}`),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+14$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+22$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);

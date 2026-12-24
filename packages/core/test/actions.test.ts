@@ -403,6 +403,7 @@ describe("action registry", () => {
       "core.plugin.record.reviewed@1",
       "core.plugin.record.updated@1",
       "core.plugin.restored@1",
+      "core.plugin.settings_imported@1",
       "core.plugin.suspended@1",
       "core.plugin.uninstalled@1",
       "core.plugin.write_disabled@1",

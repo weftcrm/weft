@@ -6,7 +6,6 @@ import {
   issuePluginContext,
   listContactPrivateAssets,
   listConversationThreads,
-  listPluginScreens,
   loadOfficialPlugin,
   loadPrivatePlugin,
   logPluginReloadRefusal,
@@ -58,20 +57,19 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         const verified =
           (await loadOfficialPlugin(host, company, tab.pluginId, publisher)) ??
           (await loadPrivatePlugin(host, company, tab.pluginId, publisher));
-        if (verified && verified.answer !== "verified") {
-          // A published installation runs no code in a tab. A screen still opens from there.
-          const found = await listPluginScreens(host, company, tab.pluginId);
-          if (!found) return null;
-          const { title, screens } = found;
-          const { messages } = tab.content;
-          return { pluginId: tab.pluginId, content: { title, messages, blocks: [] }, screens };
-        }
+        if (verified && verified.answer !== "verified") return null;
+        // When the job of the tab cannot run, its screens still open from there.
+        let links: typeof tab | null = null;
         if (verified !== undefined) {
           const view = verified.manifest.ui.find(({ slot: declared }) => declared === slot);
           if (!view?.content || !isDeepStrictEqual(tab.content, view.content)) return null;
           tab = { ...tab, content: view.content };
           const screens = verified.manifest.screens?.map(({ id, title }) => ({ id, title }));
-          if (screens) tab = { ...tab, ...{ screens } };
+          if (screens) {
+            tab = { ...tab, ...{ screens } };
+            const { title, messages } = tab.content;
+            links = { ...tab, content: { title, messages, blocks: [] } };
+          }
         }
         if (tab.pluginId === CONVERSATIONS_ID && publisher === "weft") {
           const { rows } = await listConversationThreads(pool, company, person, { contactId: id });
@@ -155,10 +153,10 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
             try {
               return host && (await runHostedPlugin(pool, host, { target, token })) === "complete"
                 ? tab
-                : null;
+                : links;
             } catch (error) {
               logEvent("plugin_slot.runner-failed", error);
-              return null;
+              return links;
             }
           }
           const name = await projectPluginContact(pool, target, token, ["name"]);

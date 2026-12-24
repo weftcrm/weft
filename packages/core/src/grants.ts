@@ -109,6 +109,9 @@ export const QUOTE_JOBS_GRANTS: readonly string[] = [
 
 const WEB_QUOTE = [
   "function weft.catalog_line_kinds(): EXECUTE",
+  "function weft.quote_proposal_place(p_line uuid): EXECUTE",
+  "function weft.quote_proposal_start(p_quote uuid, p_contact uuid, p_line uuid): EXECUTE",
+  "function weft.quote_proposal(p_contact uuid, p_quote uuid, p_discount integer, p_language text, p_lines jsonb): EXECUTE",
   "function weft.quote_line_offer(p_quote uuid, p_kind text, p_data jsonb, p_quantity integer, p_category text, p_discount integer, p_language text): EXECUTE",
   "function weft.quote_line_add_checked(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_data jsonb, p_quantity integer, p_category text, p_discount integer, p_language text, p_seen jsonb): EXECUTE",
   "function weft.sales_bind(p_plugin text, cap text, p_failed boolean): EXECUTE",
@@ -352,6 +355,7 @@ const WEB_PLUGINS = [
   "function weft.plugin_context_project(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_fields text[]): EXECUTE",
   "function weft.plugin_context_release(p_hash bytea): EXECUTE",
   "function weft.plugin_runner_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
+  "function weft.plugin_records_start(p_token bytea, p_plugin text, p_target uuid): EXECUTE",
   "function weft.plugin_runner_records_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
   "function weft.review_record(p_kind text, p_id uuid, p_reason text): EXECUTE",
   "function weft.add_subject_text(p_call uuid, p_contact uuid, p_policy jsonb, p_body text, p_kind text, p_local text, p_assignee uuid): EXECUTE",
@@ -362,6 +366,10 @@ const WEB_PLUGINS = [
   "function weft.plugin_record_series(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_prefix text): EXECUTE",
   "function weft.plugin_record_write(p_token bytea, p_plugin text, p_target uuid, p_op text, p_resource text, p_record_key text, p_fields jsonb, p_expected_version integer, p_idempotency_key uuid): EXECUTE",
   "function weft.plugin_record_undo(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_record_key text, p_fact_id uuid): EXECUTE",
+  "function weft.plugin_import_lock(p_plugin text, p_revision uuid): EXECUTE",
+  "function weft.plugin_import_record(p_plugin text, p_kind text, p_version integer): EXECUTE",
+  "function weft.plugin_import_version(p_plugin text, p_kind text, p_version integer): EXECUTE",
+  "function weft.plugin_imports(p_plugin text): EXECUTE",
   "function weft.plugin_data_get(p_plugin_id text, p_resource text, p_key text): EXECUTE",
   "function weft.plugin_data_put(p_plugin_id text, p_resource text, p_key text, p_label text, p_value jsonb): EXECUTE",
   "function weft.plugin_search(p_plugin_id text, p_prefix text): EXECUTE",

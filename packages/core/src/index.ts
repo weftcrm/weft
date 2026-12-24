@@ -502,7 +502,6 @@ export {
   createPrivatePluginPackage,
   encodePrivateTrustConfig,
   inspectPrivatePluginPackage,
-  interactiveTrustConfig,
   MAX_APPROVAL_WINDOW_MS,
   MAX_PRIVATE_PACKAGE_BYTES,
   MAX_TRUST_CONFIG_BYTES,
@@ -515,6 +514,8 @@ export {
   type PrivateVerificationCode,
   type PrivateVerificationResult,
   parsePrivateTrustConfig,
+  pluginSettings,
+  pluginTrustConfig,
   readPrivateTrustConfig,
   type SignedPrivateApproval,
   signPrivateApproval,
@@ -525,6 +526,7 @@ export {
 } from "./plugin-integrity/private.ts";
 export { sweepOfficialPluginStages } from "./plugin-integrity/stages.ts";
 export { archivedSheets, lineFlows, pluginFlow } from "./plugin-runner/flow.ts";
+export type { ImportFinding, ImportFindings } from "./plugin-runner/import-check.ts";
 export { runHostedPlugin } from "./plugin-runner/index.ts";
 export {
   type InteractiveAnswer,
@@ -533,8 +535,14 @@ export {
   runInteractiveOperation,
 } from "./plugin-runner/interactive.ts";
 export {
+  type ImportAnswer,
+  importPluginSettings,
+  listPluginImports,
+  mayImportSettings,
+  type PluginImport,
+} from "./plugin-runner/settings-import.ts";
+export {
   type LivePluginScreen,
-  listPluginScreens,
   openPluginScreen,
   type PluginScreenRequest,
   pluginsWithUnreadableScreens,
@@ -1111,6 +1119,22 @@ export {
   salesPrintInput,
 } from "./quote-print.ts";
 export {
+  createQuoteWithLines,
+  MAX_PROPOSAL_CHARS,
+  type OfferedLine,
+  type ProposalPlace,
+  type ProposalSave,
+  type ProposedLine,
+  parseProposal,
+  previewQuoteProposal,
+  proposalPlace,
+  type QuoteProposal,
+  QuoteTotalError,
+  type SeenLine,
+  type SeenTotal,
+  seenTotal,
+} from "./quote-proposal.ts";
+export {
   type ConfirmSignatureResult,
   closeSignature,
   confirmSignature,
@@ -1140,6 +1164,7 @@ export {
   changeQuoteRule,
   createOrder,
   createQuote,
+  type LineLabel,
   type LineSummary,
   lineRefusal,
   listQuoteLineKinds,
@@ -1153,6 +1178,7 @@ export {
   type Quote,
   QuoteDeniedError,
   type QuoteDocument,
+  QuoteHeldError,
   QuoteIncompleteError,
   QuoteInputError,
   type QuoteLine,

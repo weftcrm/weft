@@ -7,6 +7,7 @@ import {
   checkStoredManifest,
   isPluginId,
   MAX_MANIFEST_BYTES,
+  type ManifestImport,
   type ManifestIssue,
   type ManifestPersonalDocument,
   type ManifestScreen,
@@ -34,13 +35,11 @@ import {
   officialPluginPath,
 } from "./plugin-integrity/index.ts";
 import {
-  configuredPrivateTrustConfig,
-  interactiveSettings,
-  interactiveTrustConfig,
   type PrivateReviewMode,
   type PrivateTrustConfig,
+  pluginSettings,
+  pluginTrustConfig,
   screenText,
-  trustServes,
   verifyPrivatePluginPackage,
   verifyStoredManifestBinding,
   verifyStoredPrivateApproval,
@@ -100,6 +99,7 @@ export const PLUGIN_ANSWERS = [
   "consent_required",
   "screens_unsigned",
   "documents",
+  "imports_unsigned",
 ] as const;
 export type PluginAnswer = (typeof PLUGIN_ANSWERS)[number];
 export type PluginInstallResult =
@@ -111,6 +111,11 @@ export interface PrivatePluginInstallationInfo {
   readonly comparisonManifest?: PluginManifest;
   /** The ids of its full page screens. Absent when it has none. */
   readonly screens?: readonly string[];
+  /** The settings files that the owner can import. Absent when it has none. */
+  readonly imports?: readonly Pick<
+    ManifestImport,
+    "id" | "title" | "versions" | "maxBytes" | "fields" | "refusals"
+  >[];
   readonly publisher_key: string;
   readonly package_digest: string;
   readonly code_digest: string | null;
@@ -241,6 +246,8 @@ async function installCard(client: pg.PoolClient, manifest: PluginManifest) {
   if (taxPackDeclaresCode(manifest)) return answer("content_refused");
   // A card alone has no signed files, so it cannot say what its pages would show.
   if (manifest.screens || manifest.personalDocuments) return answer("screens_unsigned");
+  // Nor does it have the code that checks a file.
+  if (manifest.imports) return answer("imports_unsigned");
   const official = officialPlugin(manifest.id, manifest.publisher);
   let document: unknown;
   if (official && providesTaxRegime(manifest)) {
@@ -346,11 +353,11 @@ export interface PrivatePluginOptions {
   readonly acceptWeakerErasure?: boolean;
 }
 
-/** What installing, enabling or restoring a private package, or showing a screen, may use. */
-export async function installationSettings(options: PrivatePluginOptions) {
+/** What a private package may use here: the options of the caller, then the settings. */
+async function installationSettings(options: PrivatePluginOptions) {
   return {
-    trust: options.trust !== undefined ? options.trust : await interactiveTrustConfig(),
-    store: options.store ?? interactiveSettings().store,
+    trust: options.trust !== undefined ? options.trust : await pluginTrustConfig(),
+    store: options.store ?? pluginSettings().store,
   };
 }
 
@@ -581,7 +588,7 @@ export async function restorePlugin(
       if (!supportsEngine(row.manifest.engines.weft)) return answer("engine_mismatch");
       const { trust, store } = await installationSettings(options);
       if (
-        !trustServes(trust, row.manifest, row.code_digest) ||
+        !trust ||
         !verifyStoredPrivateApproval(
           row.approval,
           {
@@ -719,8 +726,7 @@ export async function changePlugin(
               if (barrier !== "barrier_ready") return answer("denied");
             }
             const { trust, store } = await installationSettings(options);
-            if (!trustServes(trust, priv.verified_manifest, priv.code_digest))
-              return answer(integrityUnavailable("private_trust").answer);
+            if (!trust) return answer(integrityUnavailable("private_trust").answer);
             const checkedApproval = verifyStoredPrivateApproval(
               priv.approval,
               {
@@ -842,13 +848,16 @@ export async function loadPrivatePlugin(
   if (publisher !== null && officialPlugin(id, publisher)) return undefined;
   if (!host) return undefined;
   const live = await withCompany(host, companyId, async (client) => {
-    const result = await client.query<LivePrivatePackageRow>(
-      "select * from weft.plugin_private_live($1, $2)",
+    const result = await client.query<LivePrivatePackageRow & { under_review: boolean }>(
+      `select *, coalesce(obj_description(to_regnamespace('weft_meta'),'pg_namespace'),'open')<>'open'
+         as under_review from weft.plugin_private_live($1, $2)`,
       [id, publisher],
     );
     return result.rows[0];
   });
   if (!live) return undefined;
+  // No code of a plugin runs in a restored copy before an owner closes its review.
+  if (live.under_review && live.code_digest !== null) return { answer: "restore_review" } as const;
 
   const livePublisher = live.manifest.publisher;
   const quarantine = () =>
@@ -877,7 +886,7 @@ export async function loadPrivatePlugin(
     return { answer: INTEGRITY_REFUSAL } as const;
   }
 
-  const trust = options.trust !== undefined ? options.trust : await configuredPrivateTrustConfig();
+  const { trust, store } = await installationSettings(options);
   if (!trust) return integrityUnavailable("private_trust");
 
   const checkedApproval = verifyStoredPrivateApproval(
@@ -905,7 +914,6 @@ export async function loadPrivatePlugin(
     if (barrier !== "barrier_ready") {
       return { answer: barrier } as const;
     }
-    const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
     if (!store) return integrityUnavailable("private_artefact_store");
     try {
       await verifyStoredArtefact(store, live.code_digest, checkoutRoot);
@@ -929,7 +937,6 @@ export async function loadPrivatePlugin(
   let screen: PluginScreen | undefined;
   let template: DocumentTemplate | undefined;
   if (declared || document) {
-    const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
     if (!store) return integrityUnavailable("private_artefact_store");
     try {
       if (declared) screen = await readScreen(store, declared, live.digests, checkoutRoot);
@@ -978,6 +985,18 @@ export async function listPlugins(
             ...(row.previous ? { previousVersion: row.previous } : {}),
             ...(row.verified_manifest.screens && {
               screens: row.verified_manifest.screens.map(({ id }) => id),
+            }),
+            ...(row.verified_manifest.imports && {
+              imports: row.verified_manifest.imports.map(
+                ({ id, title, versions, maxBytes, fields, refusals }) => ({
+                  id,
+                  title,
+                  ...(versions && { versions }),
+                  maxBytes,
+                  fields,
+                  refusals,
+                }),
+              ),
             }),
             publisher_key: row.publisher_key,
             package_digest: row.package_digest,

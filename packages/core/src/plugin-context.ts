@@ -346,6 +346,8 @@ const START = "select weft.interactive_start($1,$2,$3) as start";
 export interface InteractiveStart {
   /** The branch of the contact. A contact always has exactly one. */
   readonly site: string;
+  /** The contacts merged into this one, at every level, that own a record this job can read. */
+  readonly mergedFrom: readonly string[];
   /** The record that proves the live consent, or null. The plugin sees only its key. */
   readonly proof: {
     readonly key: string;
@@ -376,6 +378,27 @@ export async function interactiveStart(
         (await client.query<{ start: InteractiveStart | null }>(START, values)).rows[0]?.start ??
         null
       );
+    },
+    bounds,
+  );
+}
+
+/** What Weft tells an ordinary records job when it starts, or null without a live context. */
+export async function recordsStart(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  bounds?: PluginCallBounds,
+): Promise<Pick<InteractiveStart, "mergedFrom"> | null> {
+  return asPluginViewer(
+    pool,
+    target,
+    async (client) => {
+      const answer = await client.query<{ start: Pick<InteractiveStart, "mergedFrom"> | null }>(
+        "select weft.plugin_records_start($1,$2,$3) as start",
+        [tokenDigest(token), target.pluginId, target.targetId],
+      );
+      return answer.rows[0]?.start ?? null;
     },
     bounds,
   );
@@ -952,13 +975,13 @@ export async function checkInteractive(
           const values = [hash, target.pluginId, target.targetId];
           const now = (await client.query<{ start: InteractiveStart | null }>(START, values))
             .rows[0]?.start;
+          const { names, ...held } = now ?? {};
           // The person lost the right to read one of the names that the document now holds.
-          if (now?.names === null) throw new CommitRefusedError("denied");
+          if (names === null) throw new CommitRefusedError("denied");
           // The contact moved to another branch, or the consent holds with another proof or ended and
-          // came back. The same call can start again with what holds now. A name may change: the
-          // document keeps the one it was made with.
-          if (!now || !isDeepStrictEqual({ site: now.site, proof: now.proof }, start))
-            throw new CommitRefusedError("timeout");
+          // came back, or a contact was merged or separated. The same call can start again with what
+          // holds now. A name may change: the document keeps the one it was made with.
+          if (!isDeepStrictEqual(held, start)) throw new CommitRefusedError("timeout");
         }
         for (const write of writes ?? []) {
           bounds?.signal?.throwIfAborted();

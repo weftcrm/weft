@@ -66,6 +66,7 @@ export {
   type ManifestErrorCode,
   type ManifestIssue,
 } from "./errors.ts";
+export { MAX_IMPORT_BYTES, MAX_IMPORTS, type ManifestImport } from "./imports.ts";
 export {
   type InteractiveCard,
   type InteractiveObject,

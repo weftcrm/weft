@@ -24,9 +24,9 @@ let confirmedAt = Date.now(), nextCheck = 0, grace = 0, asking = false, silent =
 let messages = [], calls = [], calling = false;
 // The page lives in periods. Whatever covers, hides or closes something starts the next one: open
 // requests stop, the name leaves the document, and an answer to an older period is thrown away.
-// A proposal is answered at once, in the period of its message. A period is good after a good check
-// of the rights. The first one is good from the start: the server checked them to give this page.
-// After the end there is no new signal, so nothing can leave.
+// A proposal belongs to the period of its message, and an older one opens no page. A period is good
+// after a good check of the rights. The first one is good from the start: the server checked them to
+// give this page. After the end there is no new signal, so nothing can leave.
 let period = 0, good = true, stop = new AbortController(), wanted = false, named = false;
 function next() {
   period++;
@@ -66,6 +66,8 @@ const marked = () => {
 let second, taken = false, choosing = false, asked, declined = 0, search = 0;
 const post = (message) => port && port.postMessage(JSON.stringify(message));
 const say = (text) => { if (el("status").textContent !== text) el("status").textContent = text; };
+// What Weft says about a proposal. It stays until the next one: the rights are asked more often.
+const note = (text) => { el("note").textContent = text; };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // The frame is out of sight under the words of the cover and under the window.
@@ -95,6 +97,7 @@ function end(reason) {
   port = frame = undefined;
   mark("");
   say("");
+  note("");
   for (const id of ["who", "name", "other", "add", "choose"]) if (el(id)) el(id).remove();
   el("stage").hidden = true;
   el("reason").textContent = config.text.ended[reason];
@@ -345,9 +348,8 @@ function receive({ data }) {
   if (type === "close") return end("closed");
   if (!ready) return;
   if (type === "call") call(message);
+  if (type === "propose") propose(message);
   if (type === "askSecond") askSecond(message.id);
-  // No page of Weft takes the lines yet. The one that will must check them again on the server.
-  if (type === "propose") post({ type: "answer", id: message.id, answer: { status: proposed(message.lines) ? "unavailable" : "invalid" } });
 }
 
 const closed = (value, rules) =>
@@ -371,6 +373,41 @@ const proposed = (lines) =>
     return closed(data, fields) && Array.isArray(given) && given.length > 0 && given.length <= 8 && given.every((part) => closed(part, parts));
   });
 
+// Calls and proposals share one budget and one turn. The answer is a refusal, or nothing.
+function refused() {
+  const now = Date.now();
+  calls = calls.filter((at) => now - at < 60 * SECOND);
+  if (calls.length >= 30) return { status: "limited" };
+  if (calling) return { status: "busy" };
+  calls.push(now);
+  calling = true;
+}
+
+// The server checks the lines again and says where the page with them is, or why there is none.
+// The reason is for the person, in Weft's bar. The screen learns only the status. Nothing is saved.
+async function propose({ id, lines }) {
+  const answer = (status) => post({ type: "answer", id, answer: { status } });
+  if (!proposed(lines)) return answer("invalid");
+  const no = refused();
+  if (no) return answer(no.status);
+  note("");
+  const mine = period;
+  const body = JSON.stringify({ package: config.screen.packageDigest, lines });
+  let { reply, code } = await leave(config.propose, () => body, Date.now() + 30 * SECOND);
+  if (over) return;
+  calling = false;
+  // That page shows the name. After "Shared screen" or a return, only a new press may open it.
+  if (period !== mine) reply = undefined, code = 0;
+  const { status, text, href } = reply || { status: code === 403 ? "session" : "unavailable", text: config.text.lost };
+  if (status === "ok") {
+    answer("opened");
+    return location.assign(href);
+  }
+  if (text) note(text);
+  answer(status === "session" ? "permission_lost" : status);
+  if (!["refused", "invalid", "busy", "unavailable"].includes(status)) check();
+}
+
 // Weft adds the contact and, for a call that may write, the key. The screen cannot choose them: it
 // names a place. A call is about one contact, and names the other one only so that Weft asks for
 // the right on both.
@@ -378,12 +415,9 @@ async function call({ id, operation, input, person }) {
   const answer = (value) => post({ type: "answer", id, answer: value });
   if (!Object.hasOwn(config.operations, operation)) return answer({ status: "invalid" });
   if (person === "second" && !second) return answer({ status: "no_second" });
+  const no = refused();
+  if (no) return answer(no);
   const started = Date.now();
-  calls = calls.filter((at) => started - at < 60 * SECOND);
-  if (calls.length >= 30) return answer({ status: "limited" });
-  if (calling) return answer({ status: "busy" });
-  calls.push(started);
-  calling = true;
   const key = config.operations[operation].writes ? { key: crypto.randomUUID() } : {};
   const gone = () => person === "second" && !second;
   // Made for each try, because the second place can become empty in between.

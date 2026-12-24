@@ -212,6 +212,7 @@ function manifest(version: string) {
           purpose: "suggestions",
           document: "report",
           names: true,
+          linked: ["panels.shared"],
           outputSchema: undefined,
         }),
         effects: ["records.read"],
@@ -551,6 +552,7 @@ it("answers a read and a write, and keeps no answer", async () => {
       recordId: id,
       operatorId: seller.id,
       siteId: site,
+      mergedFrom: [],
       values: { width: 21 },
     },
   ]);
@@ -3120,7 +3122,7 @@ describe("a personal document", () => {
       [company, id, await installation()],
     );
     try {
-      expect(await start()).toEqual({ site, proof: null });
+      expect(await start()).toEqual({ site, mergedFrom: [], proof: null });
       ran = 0;
       expect(await call(id, { operation: "panels.signed@1" })).toEqual({
         status: "consent_missing",
@@ -3130,6 +3132,34 @@ describe("a personal document", () => {
       await admin.query("delete from weft.purpose_erasures where subject_id=$1", [id]);
     }
     expect(await start()).toMatchObject({ names: { contact: "Dario Segreto" } });
+  });
+
+  it("gives the names and the merged contacts in the same start, and compares the second ones", async () => {
+    const [id, absorbed] = [await agreed("Dario Segreto"), await contact("Dario Vecchio")];
+    await outside(absorbed, "panels.shared", "before-the-merge", "linked", [absorbed]);
+    await mergeContacts(business, company, owner, id, absorbed);
+    let frame: unknown;
+    stage.plugin = async (input) => {
+      frame = input;
+      return tree();
+    };
+    const signed = { operation: "panels.signed@1" } as const;
+    expect(await call(id, signed)).toMatchObject({ status: "ok" });
+    expect(frame).toMatchObject({
+      mergedFrom: [absorbed],
+      names: { contact: "Dario Segreto" },
+    });
+    expect(await stored(id)).toHaveLength(1);
+
+    // A separation while the plugin works: this document would speak of somebody else too.
+    stage.after = async () => {
+      stage.after = async () => {};
+      await unmergeContacts(business, company, owner, id, absorbed);
+    };
+    expect(await call(id, signed)).toEqual({ status: "failed" });
+    expect(await stored(id)).toHaveLength(1);
+    expect(await call(id, signed)).toMatchObject({ status: "ok" });
+    expect(frame).toMatchObject({ mergedFrom: [], names: { contact: "Dario Segreto" } });
   });
 
   it("reads the three names only with the right, the consent and a card that may have them", async () => {

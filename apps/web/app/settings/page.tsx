@@ -437,6 +437,7 @@ export default async function SettingsPage({
               failures={plugins.failures}
               screenless={plugins.screenless}
               documents={plugins.documents}
+              imports={plugins.imports}
               barrier={plugins.barrier}
               answer={query.pluginAnswer}
               issue={query.pluginIssue}

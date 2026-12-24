@@ -211,9 +211,15 @@ An interactive operation is for a plugin screen where a person answers a questio
 
 ### In a published installation
 
-The Docker installation opens the runner to this kind of operation alone. There, a private package with code is installed only if it declares `interactive` on an action, and only that action runs. Contact tabs, menu views, record actions, plugin records, flows, documents, contact events and assistant tools of a package with code stay closed, and no job or event starts for them. A separate change will first close five known gaps in the checks of these older entries, and then open them.
+*From migration `0141_older_plugin_entries`.* The Docker installation with the [plugin launcher](/docs/self-hosting/docker-compose#optional-plugin-launcher) runs a signed private package on every entry: interactive operations, the check of an [imported settings file](#import-a-settings-file), contact tabs, menu views, record actions, plugin records, flows, documents and contact events. Each entry asks for the same three things first: the signed barrier report of this server belongs to the installed release, the stored bundle has the digest that was reviewed, and the plugin is on. Without one of them the entry answers that the plugin is not available, and no job starts.
 
-The web app gets its store and trust file under the names `WEFT_INTERACTIVE_PLUGIN_STORE` and `WEFT_INTERACTIVE_PLUGIN_KEYS`, which nothing else reads. An installation that sets `WEFT_PLUGIN_ARTEFACT_STORE` and `WEFT_PRIVATE_PLUGIN_KEYS` itself, for development or for a test, runs code on every entry as before. Packages without code are not affected.
+Two entries stay closed there. Assistants run no private code, because MCP gets no trust file. The action that lists products with the code of the official Sales plugin does not run either, because it reads other settings.
+
+The web app gets its store and trust file under the names `WEFT_INTERACTIVE_PLUGIN_STORE` and `WEFT_INTERACTIVE_PLUGIN_KEYS`. The names are from the time when only interactive operations read them. An installation that sets `WEFT_PLUGIN_ARTEFACT_STORE` and `WEFT_PRIVATE_PLUGIN_KEYS` itself, for development or for a test, works as before.
+
+People and events share the one runner of the server. A person who waits goes first. When the queue is full, or the wait is over, a tab is left out or shows only the links of its screens, an action, a flow or a document answers that it is not available, and an event is written in the log as failed. Weft does not send that event again.
+
+While a restored copy is under review, no entry runs a package with code.
 
 ### Call it from a page
 
@@ -252,7 +258,7 @@ After a lost connection, or any `5xx`, repeat a write with the same key. Do not 
 
 ### Write the handler
 
-The start frame has `input.operation`, `input.recordId` (the contact), `input.operatorId` (the person who asks), `input.siteId` (the branch of the contact) and `input.values`. An operation with a `purpose` also gets `input.proofId`: the key of the record that proves the live consent. A contact always has exactly one branch, so `siteId` is never empty. Weft gives these ids, so a record can say who made it, in which branch and on which consent. Never take them from the page. The names behind the ids are not in the frame, except for an operation that makes a [personal document](#names-in-the-document) and asks for them. Call `records.list`, `records.read`, `records.series` and `records.write` as in any records job. Finish with `{ "type": "done", "token": "…", "result": { … } }`.
+The start frame has `input.operation`, `input.recordId` (the contact), `input.operatorId` (the person who asks), `input.siteId` (the branch of the contact), `input.mergedFrom` (the [contacts merged into it](#merged-contacts)) and `input.values`. An operation with a `purpose` also gets `input.proofId`: the key of the record that proves the live consent. A contact always has exactly one branch, so `siteId` is never empty. Weft gives these ids, so a record can say who made it, in which branch and on which consent. Never take them from the page. The names behind the ids are not in the frame, except for an operation that makes a [personal document](#names-in-the-document) and asks for them. Call `records.list`, `records.read`, `records.series` and `records.write` as in any records job. Finish with `{ "type": "done", "token": "…", "result": { … } }`.
 
 - The job sees only this plugin's records whose one person is that contact. A record shared with another person is absent from lists and reads as `missing`. A write to it is not saved, and the call answers `conflict`.
 - Weft keeps the ids of the records that the job read, also from catalogues. Before the answer leaves, it proves, at one moment, that the person and the consent still hold and that the operation may still read each one. If one is now shared, removed, replaced under the same key or of a type that the operation may not read, nothing is saved and there is no output. A value that changed is no reason to refuse.
@@ -299,7 +305,7 @@ People go first. After three people in a row, a waiting background job takes the
 
 ### Compatibility
 
-- `names` is optional and new with `0138_personal_documents`. A card without it gets the same start frame as before. An older Weft refuses a card with `names` as an unknown property.
+- `names` is optional and new with `0143_personal_documents`. A card without it gets the same start frame as before. An older Weft refuses a card with `names` as an unknown property.
 - `linked` is optional. A card without it reaches the same records as before, and its owner approves the same text. An older Weft refuses a card with `linked` as an unknown property.
 - The start frame has three new fields, `operatorId`, `siteId` and, with a `purpose`, `proofId`. A handler that reads only the fields it knows needs no change.
 - From `0137_linked_records`, an operation with a `purpose` answers `failed` when the proof of the consent, or its state, is replaced or changed during the job. Before, it was not compared.
@@ -309,6 +315,37 @@ People go first. After three people in a row, a waiting background job takes the
 - A saved key is still found after an update of the plugin, and in a copy restored from a backup that holds the write. Removing the plugin with its data forgets its keys.
 - Signed private packages that are already installed keep working. Weft writes their review next to the bundle when it installs or loads them, and the launcher asks for it before it runs the code. On a server with your own configuration, MCP writes it too, so a package that only assistants use keeps working after the upgrade. MCP must be able to write to the store for that.
 - In a published installation, private code through assistants is not available, as before.
+
+#### From `0141_older_plugin_entries`
+
+These rules apply to the older entries on every installation. A card needs no change, and stored records do not change.
+
+- A records context of a contact reaches a company record with people only while that contact is one of its people, also after a merge. Before, a record of another contact could be read, changed or linked by its key when the person had the right to see it. It now answers `denied`. Open the context on a contact of the record.
+- `consentStatus(purpose, subject)` answers only for the contact of the context. Another UUID gets the same denial as a contact that is missing.
+- A write of a record, an undo, a number, an anchor or the confirmation of a flow is saved only while the web session is open. If the session ends first, nothing is saved.
+- `POST /plugins/<pluginId>/actions` and `/flow` accept only the content type `application/json`, and answer 415 to any other. The forms of Weft already send it.
+- The receipt of a write with an `idempotencyKey` now has a random salt, and is deleted when the contact is erased. A write from before the update is still recognised. The old receipts do not say whose they are, so the first erasure of any contact deletes all of them. A repeat of such an old write then answers `record_exists` or `version_conflict` in place of `replayed`, and never writes twice.
+- In a published installation, a package with code whose card has contact tabs, actions, flows or events starts to run them after the update. Turn the plugin off first if you do not want this.
+
+#### From `0142_merged_contacts`
+
+- The start frame of a records job and of an interactive operation has one new field, `mergedFrom`. It is always there. A handler that reads only the fields it knows needs no change. A handler that refuses unknown fields in its input must accept this one before you update Weft.
+- An interactive operation answers `failed` when this list changes during the job, for example because a contact with records that the job can read is merged or separated. Before, it could save.
+- On an older Weft the field is missing. Treat that as "not known", not as "nobody".
+
+## Merged contacts
+
+*From migration `0142_merged_contacts`.* When two contacts are merged, the records of the absorbed one stay on it, and a job of the remaining contact reads them too. If your plugin writes the contact in its values, or keeps a numbered series for each contact, it finds there the id of the absorbed contact. `input.mergedFrom` says that this id is the same person:
+
+```json
+{ "operation": "core.plugin.records@1", "recordId": "<contact>", "mergedFrom": ["<absorbed contact>"] }
+```
+
+- The list has the absorbed contacts at every level, in a fixed order. It is empty when there are none, and in a job of the company.
+- It names an absorbed contact only when this job can read at least one record of it, by the same rule as `records.read` and `records.series`. An interactive operation counts only the types that it names in `linked`. So every absorbed owner of a record that you read is in the list.
+- So it leaves out a contact without records, one in a branch where the person does not work, with every contact that was merged into that one, and one whose records are closed to the person for another reason, for example because a colleague was in charge of it. Weft does not say that something is missing. A record whose contact is neither `recordId` nor in the list belongs to somebody you do not know: do not use it.
+- Weft makes the list when the job starts. After a separation the next job no longer has that contact. A records job that already runs may hold the old list for up to 30 seconds, but it cannot read the records of the separated contact any more.
+- The list does not join two series. Numbers that both contacts used are two series of one person. Keep them apart by the contact in the value.
 
 ## Plugin screens
 
@@ -335,7 +372,7 @@ Only a signed private package can carry a screen. Declare it next to `ui`:
 - Sign both files in the package. There is one script and one style sheet. Bundle everything into them: images and fonts as `data:` addresses.
 - The files are UTF-8 text. The script cannot contain `</script` or `<!--`, and the style cannot contain `</style`.
 - The package limits apply, so heavy images do not fit. There is no other way to load them yet.
-- The [Docker installation](/docs/self-hosting/docker-compose) installs a package with screens when the package has code with an interactive operation, as for every private package there. The contact tab then shows the links of the screens and nothing else, because the rest of the tab stays closed there.
+- The [Docker installation](/docs/self-hosting/docker-compose) installs a package with screens when the package has code with an interactive operation, as for every private package there. When the code of the contact tab cannot run at that moment, the tab shows only the links of its screens.
 
 [`examples/workshop`](https://github.com/weftcrm/weft/tree/main/examples/workshop) has a complete screen.
 
@@ -416,7 +453,23 @@ This goes on from the example above. Like `weft.call`, `weft.propose` always end
 
 - Send 1 to 8 lines. Each has `kind` and `data` and nothing else. `data` holds the fields of `check`, and `parts` with 1 to 8 parts when the kind has parts.
 - Weft refuses the whole proposal, with `invalid`, when one field is not in the card or one value is not allowed there. There is no place for a name, a contact, a price, a discount, a tax, a quantity or free text. A person decides those in Weft.
-- **No page of Weft takes the lines yet.** A proposal in the right form answers `unavailable`, and nothing is saved. Keep the choice on the screen and tell the person to write the quote in Weft. The page that takes the lines will check them again in the database.
+- Weft checks the lines on the server with the rules of the signed card, the price list and the rights of the person. If they pass, it opens the page of a new quote with the lines in a box of their own. A person reads the summary there, may change the quantity, the VAT category and the discounts, and saves. **The proposal saves nothing**, and `opened` does not mean that a quote exists.
+- If they do not pass, no page opens. Weft writes the reason in its own bar, for the person. The screen learns only the status, never the reason or the price.
+- The page of the quote is a form that is already filled in. Its address is not signed, and Weft does not tell the person that your plugin or your screen vouches for the lines. The rights, the card and the prices are checked again at the save.
+- A proposal is saved once in the whole company. Each new `weft.propose` makes a new one, so after a save the person proposes again from the screen.
+- A proposal can have 4,000 characters, measured on the JSON text of its lines. It uses the same limits as `weft.call`: one at a time, and 30 a minute for both together.
+
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| `opened` | Weft is opening the page with the lines. Your screen closes. | Nothing. |
+| `refused` | The combination is not allowed or withdrawn, it has no price, or the person cannot write quotes. | Keep the choice on the screen. Weft has told the person why. |
+| `invalid` | A field, a value or the size is not allowed by the card. | Correct the script. |
+| `busy` | Another call or proposal is running. | Wait for its answer. |
+| `limited` | More than 30 calls and proposals in a minute. | Wait. |
+| `unavailable` | Weft could not check the lines, or the person left the tab and returned, or selected **Shared screen**, before the answer. | Keep the choice and let the person try again. |
+| `permission_lost`, `plugin_disabled`, `plugin_invalid`, `plugin_updated` | The person or the package can no longer use the screen. | Nothing. Weft closes the screen. |
+
+Treat any other status as `unavailable`. The page of the quote shows the name of the contact, as every quote does. Tell the person before you propose if your screen is made to be shared on a television.
 
 ### A second contact
 
@@ -455,7 +508,7 @@ The frame has no origin, no cookie, no storage and no device. It cannot make req
 
 Weft closes the screen and says why when:
 
-- the session, the role or the place no longer allows it, or the plugin is disabled, removed or updated. Weft checks at each call, every 30 seconds and when the person comes back to the tab. After a return the screen stays covered, and no call leaves, until a check that began after the return says yes;
+- the session, the role or the place no longer allows it, or the plugin is disabled, removed or updated. Weft checks at each call, every 30 seconds and when the person comes back to the tab. After a return the screen stays covered, and no call or proposal leaves, until a check that began after the return says yes;
 - Weft could not confirm any of this for two minutes. During a shorter loss of connection the screen stays open;
 - the page does not answer for 10 seconds or loads a second document;
 - the page sends more than 60 messages in 10 seconds. Every message counts: each `weft.call`, `weft.askSecond`, `weft.propose` and `weft.close`, the first message when the screen opens, and the answer that `weft` gives by itself to Weft's check, once a second. Plan for about 45 of your own;
@@ -483,7 +536,110 @@ Tell the owner of the installation about these limits. They are the reason why s
 - After an update, an open screen closes and says that the plugin changed. The person opens it again and gets the new version. Calls of the old version are refused.
 - `weft` is the name of the object that Weft gives the script. Do not declare your own `weft`.
 - Browsers must send the `Sec-Fetch-Dest` and `Sec-Fetch-Site` headers, as Chrome and Edge 80, Firefox 90 and Safari 16.4 and later do. The address of the server must use `https`.
+- `weft.propose` opens the page of a quote from `0138_quote_proposal`. An older Weft with screens answers `unavailable` to a proposal in the right form, so keep the choice on the screen for that answer. The form of the lines did not change. A screen that treats an unknown status as `unavailable` needs no change.
 - Test on the tablet that people will use. Weft tests the frame in Chromium, Firefox and WebKit on a computer, not on a real iPad and not with VoiceOver.
+
+## Import a settings file
+
+Some settings are a whole file that the owner prepares on a computer, for example a price table. A signed private package can declare up to 8 kinds of such a file. The owner chooses the file in **Settings → Plugins**, reads what changes and confirms. Weft keeps it as the value of one [company record](#records-without-subjects) of your plugin.
+
+The file is one JSON object with a whole number `version` at the top, from 1 to 2147483647. Weft reads the version itself. The rest is yours to define.
+
+Weft keeps every number exactly as the file writes it, or refuses the file and names the line. `1.0` and `1e3` are other ways to write `1` and `1000`, and they pass. A number with more digits than a JavaScript number holds, such as `0.1234567890123456789`, does not. Write such a value as a string.
+
+Declare the kinds next to `actions`:
+
+```json
+"imports": [
+  {
+    "id": "rates",
+    "title": { "en": "Workshop rates", "it": "Tariffe di laboratorio" },
+    "resource": "workshop.rates",
+    "key": "current",
+    "maxBytes": 4096,
+    "check": "workshop.check_rates@1",
+    "fields": { "oak": { "en": "Oak, per metre", "it": "Rovere, al metro" } },
+    "refusals": {
+      "not_a_rate": { "en": "Write a number greater than zero.", "it": "Scrivi un numero maggiore di zero." }
+    }
+  }
+]
+```
+
+- `resource` and `key` name the record that the file fills. The type is in `companyRecordTypes` of the same card, with `"scope": "company"`. It is not `immutable`, unless the kind [keeps its versions](#keep-every-version). Its `access` is absent or `"owner"`: **a `plugin.reserved` type cannot be imported.** Two kinds cannot fill the same record.
+- The card grants `read` with `value` and `version`, `create` with `record_key`, `label` and `value`, and `update` with `value` on that type. A kind that keeps its versions needs no `update`.
+- `maxBytes` is at most 16,384. The value must also fit 16,384 bytes as the database stores it.
+- `check` is an action of the card with the risk `read`, no effects, no calls and no `record`, `mcp` or `interactive`.
+- `fields` has at most 64 names, each with words of up to 60 characters. `refusals` has at most 32 codes, each with a sentence of up to 200. Codes use small letters, digits and `_`.
+
+### Keep every version
+
+By default an import replaces the content of one record. If your plugin must read an old document again with the settings of its time, add `versions` and make the type `immutable`:
+
+```json
+"key": "version_",
+"versions": { "digits": 7, "downFrom": 1000000 }
+```
+
+Each import then creates a new record, and no import ever changes one. `key` is the start of the key of the record, and the number follows with exactly `digits` figures, from 1 to 10:
+
+- Without `downFrom`, the number is the version: version 12 goes to `version_0000012`, and a list of the records gives the oldest first.
+- With `downFrom`, the number is `downFrom` less the version: version 12 goes to `version_0999988`, and a list gives the newest first. `downFrom` is at most 1 followed by `digits` zeros.
+
+A kind that keeps its versions is the only one of its type. The rest of the key follows the rules of every record key: 63 characters at most.
+
+**Your own records count.** The current version is the highest in the whole type, whoever wrote it. Weft reads it from the `version` in the value and from the number of a key in this form, and takes the higher. So records that an older form of your plugin wrote stay valid, also with another key or without `version` in the value. The check receives such a value as `current`, so it must accept the forms of the past. Do not keep records of another sort in the type: a `version` in them would count.
+
+**Holes stay holes.** A new version can skip numbers. A skipped number is lower than the current version, so it cannot be imported later. The same holds for an older version, also with its own values.
+
+**There is no limit on the count**, only on the number: `digits` figures, or `downFrom`, and never above 2147483647. Weft refuses a higher version. Choose enough room. An update of the plugin may change the rule, and the records under the older keys still count through the `version` in their value. Weft reads every record of the type at each exam. With values of 15 KB this took about 30 milliseconds for 1,000 versions and a quarter of a second for 10,000, on a development computer.
+
+### Write the check
+
+Weft starts the bundle in the same isolated runner as every operation. The start frame has `input.operation` and `input.context`:
+
+- `file`: the text of the file. It is valid JSON with a valid version.
+- `current`: the value that the record holds now, or `null`. For a kind that keeps its versions, it is the record with the highest version. It is the record of this kind, of your own plugin: the check needs it to say what changes.
+
+The check gets nothing else. Every call to the host is refused, also a read, and a check that made one has no valid answer. Finish with `{ "type": "done", "token": "…", "result": … }`, where the result has exactly these three lists of at most 200 entries each:
+
+```json
+{
+  "new": [{ "field": "oak", "line": 3 }],
+  "changed": [],
+  "refused": [{ "code": "not_a_rate", "field": "oak", "line": 3 }]
+}
+```
+
+`field` is a name from `fields`, and `line` a line of the file. `line` is optional everywhere, and `field` only in `refused`. Weft shows your words from the card. **One entry with anything else, such as free text, a value or a name that the card does not declare, drops the whole answer.** One entry in `refused` refuses the whole file. The check also runs when nothing is new or changed, so three empty lists are a valid answer.
+
+### What Weft does
+
+1. **Exam.** Weft reads the version, compares the file with the current record and runs the check. It saves nothing.
+2. **Explanation.** The owner sees the names of the fields that are new, changed or refused, never a value.
+3. **Confirmation.** The browser sends the file again with the digest of the exam. Weft repeats the whole exam. It writes the record and one line of the history in one transaction, and only if the file, the package and the current record are the same as before.
+
+| The file | Answer |
+| --- | --- |
+| has the version and the values of the record | already imported, nothing changes |
+| has the version of the record and other values | refused |
+| has a lower version | refused |
+| has a higher version | examined |
+
+A write of your plugin to the same record counts as a change. A record without a valid `version` counts as version 0. Read the record in your operations with `records.read`, as any other.
+
+Weft proves the owner, the session, the second factor and the installed plugin right before the file goes to the check, and again before the answer leaves. If the plugin changed meanwhile, the owner gets no explanation and examines the file again.
+
+The history keeps who, when, the kind and the version of the file, for 365 days. It keeps no file name, digest or value.
+
+### Compatibility
+
+- A plugin without `imports` needs no change.
+- A signed update cannot add `immutable` to a type or take it away: Weft answers `migration_invalid`. So a kind that replaces today and must keep its versions tomorrow needs a new type.
+- An older Weft refuses a card with `imports` as an unknown property. Declare the first Weft plugin engine you tested in `engines.weft`.
+- A card with `imports` that is not in a signed private package is refused.
+- The import needs migration `0139_settings_import` and an isolated runner that is ready.
+- The [Docker installation](/docs/self-hosting/docker-compose) also installs a package with code when it declares `imports`, and runs the check there. Its other entries stay closed.
 
 ## Personal documents
 
@@ -884,7 +1040,8 @@ stable error code without record data.
   (writes currently require contact `update` on `notes`), optimistic
   version, contact-scoped key uniqueness, and plugin manifest grants on
   every call, recording user-attributed audit facts. Merged contacts keep
-  their plugin records on the absorbed contact row.
+  their plugin records on the absorbed contact row. `input.mergedFrom` names
+  the [absorbed contacts](#merged-contacts).
 - An event invocation has `input.operation` set to
   `core.contact.created@1`, with `input.fact` and `input.fields.contact_id`.
   The token expires within 30 seconds. Only the addressed installation
@@ -1047,7 +1204,7 @@ Add `content.flow` to a format 2 view. Weft renders the steps, validates each su
 
 Start with a `step`. Group choices, numbers with units and bounds, short text and notes under localized labels. Use `protected` for controls that require consent. Include a summary or table and a preview for printable flows. A `side` groups print fields. Shared fields repeat on each side.
 
-Reference read actions for `calculate` and optional `inspect`. Contact and quote flows require an internal write action for `confirm`, a record type with create and read grants on `value`, and a declared number series. Flow actions cannot declare calls, an MCP entry or a separate record binding. `POST /plugins/[pluginId]/flow` requires a same-origin request and a signed-in web session. It is excluded from agent delegation and MCP.
+Reference read actions for `calculate` and optional `inspect`. Contact and quote flows require an internal write action for `confirm`, a record type with create and read grants on `value`, and a declared number series. Flow actions cannot declare calls, an MCP entry or a separate record binding. `POST /plugins/[pluginId]/flow` requires a same-origin request, the content type `application/json` and a signed-in web session. It is excluded from agent delegation and MCP.
 
 For a manifest-only projection use `binding: "fields"`. To run the Workshop calculation, remove that binding from all three flows, increment the version and sign both the manifest and `plugin.mjs`. The executable version needs a verified runner.
 
@@ -1147,7 +1304,9 @@ From `0130_checked_lines`, a signed private package can declare which lines of i
 - **When the plugin cannot answer.** Weft says that the plugin is off, damaged or no longer has the kind, and refuses the line, its revision and the acceptance. Removing the line and cancelling the quote always work. A quote without such lines never depends on the plugin.
 - **Updates.** A signed update may change the rules. The new rules apply from the next check, also to drafts. A kind has rules from its first declaration or never: an update answers `migration_invalid`, and an installation or a restore over a known kind answers `line_check_fixed`. This stays true after the plugin and its data are removed. A price keeps its article when `item` changes. A draft with that price is then refused at every step with the problem `article`, so withdraw the price, link a new one and add the line again. A kind declared later never changes the lines that a quote already holds.
 
-The owner links a price to an article in **Sales**, **Price lists**. To link many at once, the owner imports [a file of prices](/docs/sales/price-lists#import-prices-from-a-file): give them the `kind` and the `item` of each article. That page builds its form from the names, values and limits of the `item` fields on your card, so write them for a person. It needs `0136_catalog_line_kinds`, and the card does not change. An article has one price on sale in the whole company, not one for each price list: a second one is refused with `price_taken`. `linkPrice` and `withdrawPrice` take the price that the person saw and refuse with `price_changed` when it is another one by then. `setPrice` and `withdrawPrice` answer `false` when the price is already as they ask: nothing is saved, and the history gets no entry. The core functions are `previewCheckedQuoteLine`, `addQuoteLine`, `linkPrice`, `withdrawPrice` and `listPricedKinds`, which gives the fields of an article. The lines themselves have no page yet.
+A [plugin screen](#propose-lines-for-a-quote) can propose these lines, and Weft shows them in a box on the page of a new quote, with the summary, before anything is saved. The core functions of that page are `previewQuoteProposal` and `createQuoteWithLines`. The second takes the identifier of the proposal and the total from the page. It writes nothing when the total is another one, when the customer already has the draft, or when the proposal is saved already; then it answers with the place of the first save. To write one line into a saved draft there are `previewCheckedQuoteLine` and `addQuoteLine`.
+
+The owner links a price to an article in **Sales**, **Price lists**. To link many at once, the owner imports [a file of prices](/docs/sales/price-lists#import-prices-from-a-file): give them the `kind` and the `item` of each article. That page builds its form from the names, values and limits of the `item` fields on your card, so write them for a person. It needs `0136_catalog_line_kinds`, and the card does not change. An article has one price on sale in the whole company, not one for each price list: a second one is refused with `price_taken`. `linkPrice` and `withdrawPrice` take the price that the person saw and refuse with `price_changed` when it is another one by then. `setPrice` and `withdrawPrice` answer `false` when the price is already as they ask: nothing is saved, and the history gets no entry. The core functions are `previewCheckedQuoteLine`, `addQuoteLine`, `linkPrice`, `withdrawPrice` and `listPricedKinds`, which gives the fields of an article.
 
 `previewCheckedQuoteLine` takes the kind, the `data`, the quantity, the category, the discount of the line and the language. It saves nothing. It returns the summary of the line: `priceId`, `listId`, `amountMinor`, `currency`, `vatIncluded`, `category`, `rateBps`, `quantity`, `discountBps`, `quoteDiscountBps`, `text`, `netMinor`, `vatMinor` and `grossMinor`. Show the summary, then call `addQuoteLine` with the same request and the summary in `seen`, unchanged. Weft makes the summary again with the same function, and saves the line only if every part is equal. If one part differs, it saves nothing and refuses with `summary_changed`. The `summary` of the error is the one of now, to show again.
 
@@ -1302,9 +1461,9 @@ await client.writeRecord(resource, "update", { value: { count: 2 } }, "box", {
 
 Creation requires a read grant on at least one supported field, a create grant and write access to every proposed subject, including the context contact. Omit the idempotency key. A repeat returns `record_exists` only to an authorized writer. Choose an unpredictable key such as a random UUID. Never derive it from personal data. An exclusive create can succeed on a free key and return `denied` on an inaccessible key, so anyone allowed to create can infer a collision.
 
-Reads and updates check the authenticated person's current notes permissions, site and assignment on at least one stored link. Restricted text requires assignment on that link. Missing and inaccessible keys both return `denied` for reads and updates. On `version_conflict`, read again before deciding whether to retry.
+The contact of the records context must be one of the people of the record. Reads and updates also check the authenticated person's current notes permissions, site and assignment on at least one stored link. Restricted text requires assignment on that link. Missing and inaccessible keys both return `denied` for reads and updates. On `version_conflict`, read again before deciding whether to retry.
 
-Use `client.writeRecord(resource, "link", { subject: contactId }, key, { expectedVersion })` or `"unlink"`. Both require a dedicated grant such as `{ "resource": "bottega.shelf", "op": "link", "fields": ["subject"] }`, write access to the named contact and a writable active link. A stale link or unlink returns `denied` unless the plugin can read `version`. Each successful change advances the version and records a fact. The final link cannot be removed. Ended links remain in history and confer no access.
+Use `client.writeRecord(resource, "link", { subject: contactId }, key, { expectedVersion })` or `"unlink"`. Both require a dedicated grant such as `{ "resource": "bottega.shelf", "op": "link", "fields": ["subject"] }`, write access to the named contact and a writable active link. A stale link or unlink returns `denied` unless the plugin can read `version`. Each successful change advances the version and records a fact. The final link cannot be removed. Ended links remain in history and confer no access. With this grant a plugin can add or remove any person that the user may write on. From the context of the current contact it still reads nothing that belongs only to that other person.
 
 After migration `0087_import_dates`, existing plugins that change links must declare the new grant. An `update` grant on `value` alone no longer permits either link operation. Set `data.companySchemas[resource].immutable` to `true` to prevent changes to the stored `value` after creation, even with an explicit update grant. A separate label update remains possible with the corresponding grant.
 
@@ -1377,7 +1536,7 @@ Declare two company record types and these entries inside `data`. Public fields 
 }
 ```
 
-For each subject of a `consent` original, link both records to that subject. Store the proof key in `ref`, the declared purpose in `use` and a boolean in `withdrawn`. Grant read on the proof version and update on the state value for binding and revocation. Grant `link` on `subject` for each type whose links can change. Use the records context with file access and assignment across all subjects.
+For each subject of a `consent` original, link both records to that subject, and bind it in a records context of that contact: a context binds only the evidence of its own contact. Store the proof key in `ref`, the declared purpose in `use` and a boolean in `withdrawn`. Grant read on the proof version and update on the state value for binding and revocation. Grant `link` on `subject` for each type whose links can change. Use the records context with file access and assignment across all subjects.
 
 ```ts
 await client.writeRecord("sample.state", "bindAsset", {
@@ -1428,7 +1587,7 @@ The host API `consentOptions` returns the installation, purpose, current status 
 
 Finish importing the eligible contacts before calling `declareHistoricalConsent`. Pass `{ subjects, sha256 }` after the import credentials on the first call. Include only eligible subjects, all imported in that session. The host verifies membership and the fingerprint. The first successful call seals the only roster allowed for the company, even after the session closes. Subsequent calls in that session may omit the roster. A successful call returns its hexadecimal digest. A rejected declaration returns false or raises a session error. Its SHA-256 covers the sorted, distinct lowercase canonical UUIDs joined with commas in UTF-8. Provide that session’s credentials, an owner web session with second factor and a reason. Later rows and later sessions cannot extend or reuse the roster. A decision or withdrawal closes the declaration and retains its history. Old originals stay readable only while the declaration is open, or after a yes on the card that asked about those old data, and only until the next no or withdrawal. The host records that yes only when the answered ticket showed the declared card, writes that ticket’s own receipt, and binds the yes only to that receipt and respondent. If that receipt is missing, the old originals stay closed. The yes counts only while that respondent is still entitled. Majority is read from that receipt and checked before any later answer. If the child turns 18, or the parent or guardian changes, the old originals close until the person entitled now says yes on a card about those old data. If a child answered by an only parent has a second family link, including a sibling or a link already present, the only-parent yes is no longer current. The old originals close and stay closed until a new yes on the card about those old data. An ordinary yes, a renewal, a parent or guardian yes on the ordinary card, or a manual proof covers new data only and does not reopen old originals. A merge keeps the more cautious result: a no, refusal or withdrawal anywhere in the contacts already merged into either side clears the declared yes of all of them and closes every open declaration in that tree. The close is recorded as merged, because the person did not answer that card. Separating the contacts does not restore the declared yes or reopen the declaration. `declareHistoricalConsent` refuses a contact whose merge tree, now or in the past, contains a no or a withdrawal for that purpose. Person export includes `declaredYesAt` and the stored declared variant. Erasure removes both. A declaration already closed with a yes before this rule stays closed. Compare `declaredYesAt` values with `Date.parse`, not as strings. Losing the receipt of the declared yes closes the old originals, even without a no or withdrawal.
 
-In a direct web records session, `client.consentStatus(purpose, subject?)` returns only the requested contact’s status for a purpose configured by the plugin. Values are `yes` (valid proof), `declared`, `no`, `revoked`, `renew` (majority) and `none`. A first refusal or a refusal following only a declaration returns `no`. Refusal or withdrawal after valid proof for the same person, installation and purpose returns `revoked`. Neither permits access. Omit the UUID for the current contact. The host checks each requested contact separately. Missing and unreadable contacts produce the same denial. A closed subject link can establish past proof but cannot authorize access. Losing proof without a contrary decision leaves an open declaration or `none`. Pending rights requests for the subject or any receipt responder suppress the SDK consent methods, historical access and the web panel. They also block historical declarations and the issuance, opening and answering of tickets, including tickets for a different responder. Cancellation remains available. New refusals record whether proof existed at the decision. A later invalid proof cannot turn that refusal into a withdrawal. For older refusals, link creation times are unavailable and the host can only infer prior proof from surviving links. An inaccessible purpose fails the call. This method, `client.hasInternalDeclaration(purpose)` and `client.hasDeclaredHistory(purpose)` restrict subsequent operations to display reads. `hasDeclaredHistory` returns `{ declaredYesAt, declarationOpen }` for the current contact. `declaredYesAt` is the moment of the yes on the declared card, or null. `declarationOpen` is true only while that declaration is still open. After a no or withdrawal both values are empty, even if a later ordinary yes is recorded. `declaredYesAt` is also empty when the respondent who gave that yes is no longer entitled. The call is display-only and is not evidence.
+In a direct web records session, `client.consentStatus(purpose, subject?)` returns only the requested contact’s status for a purpose configured by the plugin. Values are `yes` (valid proof), `declared`, `no`, `revoked`, `renew` (majority) and `none`. A first refusal or a refusal following only a declaration returns `no`. Refusal or withdrawal after valid proof for the same person, installation and purpose returns `revoked`. Neither permits access. Omit the UUID, or give the one of the current contact. Any other contact, missing or not, produces the same denial. A closed subject link can establish past proof but cannot authorize access. Losing proof without a contrary decision leaves an open declaration or `none`. Pending rights requests for the subject or any receipt responder suppress the SDK consent methods, historical access and the web panel. They also block historical declarations and the issuance, opening and answering of tickets, including tickets for a different responder. Cancellation remains available. New refusals record whether proof existed at the decision. A later invalid proof cannot turn that refusal into a withdrawal. For older refusals, link creation times are unavailable and the host can only infer prior proof from surviving links. An inaccessible purpose fails the call. This method, `client.hasInternalDeclaration(purpose)` and `client.hasDeclaredHistory(purpose)` restrict subsequent operations to display reads. `hasDeclaredHistory` returns `{ declaredYesAt, declarationOpen }` for the current contact. `declaredYesAt` is the moment of the yes on the declared card, or null. `declarationOpen` is true only while that declaration is still open. After a no or withdrawal both values are empty, even if a later ordinary yes is recorded. `declaredYesAt` is also empty when the respondent who gave that yes is no longer entitled. The call is display-only and is not evidence.
 
 For a purpose with `internalDeclaration: true`, pass `purpose: "consent"` and `consent: { historyPlugin: installationUuid, purpose: "archive" }` to the private asset importer. Replace `archive` with that purpose. Each subject must have an open declaration, a recorded yes on the card about those old data that no later no or withdrawal has cleared and whose respondent is still entitled, or valid proof for a new original. A manual proof, an ordinary yes, or a parent or guardian yes on the ordinary card closes the declaration and does not reopen declared originals. The assigned web viewer needs site membership and file access for every subject. Open the consent question on the contact page and choose **Scarica originale** to download the stored file for viewing or reprinting. The core checks again at listing, preview, download and every 64 KiB, including when reopening an original to print. A yes on the card about the old data takes effect without reimport. A later ordinary yes, a parent or guardian yes on the ordinary card, or a manual proof does not reopen originals that a no or withdrawal closed. A private download link requires the issuing user’s credentials. A closed subject link or a merged subject blocks the entire historical file. The declaration does not transfer to the surviving contact. Each declared preview or download records one `core.asset.declared_read` without filenames, attributed to the first declared subject in UUID order. Listing and opening the panel do not record reads.
 

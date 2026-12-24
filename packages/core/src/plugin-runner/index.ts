@@ -28,6 +28,7 @@ import {
   projectPluginEventForDispatch,
   readPluginRecord,
   readPluginSeries,
+  recordsStart,
   undoPluginRecord,
   writePluginRecord,
 } from "../plugin-context.ts";
@@ -37,9 +38,11 @@ import {
   officialCodePlugins,
   officialPlugin,
 } from "../plugin-integrity/index.ts";
+import { pluginSettings } from "../plugin-integrity/private.ts";
 import { sweepOfficialPluginStages } from "../plugin-integrity/stages.ts";
 import { loadOfficialPlugin, loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
 import { repositoryRoot } from "../repository-root.ts";
+import { MCP_LAUNCHER_SOCKET } from "./launcher-protocol.ts";
 import type { QueueTicket } from "./launcher-queue.ts";
 import { DIGEST } from "./linux.ts";
 import { object, RunnerError, request, TOKEN, UUID } from "./protocol.ts";
@@ -219,20 +222,35 @@ type PrivateAction = {
   operation: string;
   packageDigest: string;
   values: Readonly<Record<string, unknown>>;
-  interaction?: { context: unknown; result: (value: unknown) => void };
+  interaction?: {
+    context: unknown;
+    result: (value: unknown) => void;
+    /** Calls `give` to send the context, or throws. Without it the context leaves at once. */
+    handOver?: (give: () => void) => Promise<void>;
+  };
 };
+
+type HostedWork =
+  | { target: PluginContextTarget; token: string }
+  | { companyId: string; fact: string }
+  | PrivateAction;
+
+/** A person waits for a tab, an action, a flow or a document. Nobody waits for an event. */
+function hostedTicket(work: HostedWork): QueueTicket {
+  if ("fact" in work) return queueTicket("background", work.companyId);
+  const { companyId, actor, pluginId } = "target" in work ? work.target : work;
+  return queueTicket("person", companyId, actor.id, pluginId);
+}
 
 /** Contact, action and event hosts share the target gate. No development fallback. */
 export async function runHostedPlugin(
   business: pg.Pool,
   jobs: pg.Pool,
-  work:
-    | { target: PluginContextTarget; token: string }
-    | { companyId: string; fact: string }
-    | PrivateAction,
+  work: HostedWork,
   options: PrivatePluginOptions = {},
 ) {
-  const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+  const settings = pluginSettings();
+  const store = options.store ?? settings.store;
   if (!store) return "unavailable";
   if (
     "fact" in work &&
@@ -245,6 +263,9 @@ export async function runHostedPlugin(
       privateOptions: options,
       artefactStore: store,
       artefacts: {},
+      // The published store belongs to the persistent launcher, which has its own socket.
+      ...(options.store === undefined &&
+        settings.published && { socketPath: MCP_LAUNCHER_SOCKET, queue: hostedTicket(work) }),
     },
     { business, jobs },
   );
@@ -527,11 +548,13 @@ async function startPluginRunner(
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
           const recordId = target.targetId;
-          if (!work) return emit({ operation: target.operation, recordId });
-          const start = await interactiveStart(pools.business, target, token, {
-            signal,
-            statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS,
-          });
+          const bounds = { signal, statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS };
+          if (!work) {
+            const start = await recordsStart(pools.business, target, token, bounds);
+            if (!start) throw new RunnerError("context_denied");
+            return emit({ operation: target.operation, recordId, mergedFrom: start.mergedFrom });
+          }
+          const start = await interactiveStart(pools.business, target, token, bounds);
           if (!start || (work.purpose !== undefined && !start.proof))
             throw new RunnerError("context_denied");
           const { names, ...held } = start;
@@ -546,6 +569,7 @@ async function startPluginRunner(
             recordId,
             operatorId: target.actor.id,
             siteId: start.site,
+            mergedFrom: start.mergedFrom,
             ...(start.proof && { proofId: start.proof.key }),
             ...(names && { names }),
             values: work.input,
@@ -959,15 +983,18 @@ async function startPluginRunner(
         current,
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
-          emit(
-            submission
-              ? {
-                  operation,
-                  values: submission.values,
-                  ...(submission.interaction && { context: submission.interaction.context }),
-                }
-              : { operation },
-          );
+          const give = () =>
+            emit(
+              submission
+                ? {
+                    operation,
+                    values: submission.values,
+                    ...(submission.interaction && { context: submission.interaction.context }),
+                  }
+                : { operation },
+            );
+          const handOver = submission?.interaction?.handOver;
+          await (handOver ? handOver(give) : give());
         },
         ...(submission?.interaction && { result: submission.interaction.result }),
         async call(raw, signal) {

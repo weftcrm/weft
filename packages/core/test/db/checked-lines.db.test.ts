@@ -28,6 +28,7 @@ import {
   createPrivatePluginPackage,
   createProduct,
   createQuote,
+  createQuoteWithLines,
   createSite,
   createVariant,
   decideShareText,
@@ -47,8 +48,11 @@ import {
   openShareDownload,
   openSignature,
   parsePrivateTrustConfig,
+  parseProposal,
   previewCheckedQuoteLine,
+  previewQuoteProposal,
   previewQuoteShareDocument,
+  proposalPlace,
   QuoteLineRefusedError,
   RUNTIME_ROLE,
   readOrder,
@@ -58,9 +62,12 @@ import {
   restorePlugin,
   reviseOrder,
   reviseQuote,
+  revokeQuoteShare,
+  type SeenTotal,
   SMS_ID,
   saveSmsSettings,
   saveSmsTemplate,
+  seenTotal,
   selectRegime,
   sendSignatureCode,
   setPersonRoles,
@@ -1632,6 +1639,515 @@ it("keeps the inner functions away from every runtime role", async () => {
       (proname) => ({ proname, rolname: "weft_business" }),
     ),
   );
+});
+
+// ---- Lines that a plugin screen proposes, before a quote exists (0138) ----
+
+const box = (lines: CheckedLineInput[], more: object = {}, by = seller) =>
+  previewQuoteProposal(business, company, by, { contactId: contact, ...more }, lines);
+/** Saves the lines with the summaries that the box shows now. */
+async function keep(id: string, lines: CheckedLineInput[], more: object = {}, by = seller) {
+  const shown = await box(lines, more, by);
+  return createQuoteWithLines(
+    business,
+    company,
+    by,
+    { id, contactId: contact, title: "Proposta", total: seenTotal(shown.totals), ...more },
+    lines.map((one, n) => ({ ...one, seen: shown.lines[n]?.summary as LineSummary })),
+  );
+}
+const halves = (left: string, right: string) => [
+  { part: "left", finish: left },
+  { part: "right", finish: right },
+];
+const PAIR = [
+  line(shelf("oak", 100, halves("oil", "later")), { quantity: 2 }),
+  line(shelf("pine", 80, whole("raw")), { discountBps: 1_000 }),
+];
+const count = async (table: string, where = "true", values: unknown[] = []) =>
+  Number(
+    (await admin.query(`select count(*) from weft.${table} where ${where}`, values)).rows[0]?.count,
+  );
+
+it("shows a proposal without a quote exactly as the save then writes it", async () => {
+  const before = [await count("quotes"), await count("action_attempts")];
+  const shown = await box(PAIR);
+  expect([await count("quotes"), await count("action_attempts")], "saves nothing").toEqual(before);
+  expect(shown.lines[0]).toMatchObject({
+    name: { it: "Mensola", en: "Shelf" },
+    list: "Listino",
+    open: true,
+    summary: { text: "Mensola Rovere 100 cm; Sinistra: Olio; Destra: Da scegliere" },
+  });
+  expect(shown.lines[1]?.open).toBe(false);
+  expect(
+    shown.lines[0]?.choices.map(({ part, name, value }) => [part?.en, name.en, value.en]),
+  ).toEqual([
+    [undefined, "Model", "Oak"],
+    [undefined, "Width", "100"],
+    ["Left", "Finish", "Oil"],
+    ["Right", "Finish", "To choose"],
+  ]);
+  expect(shown.totals.payableMinor).toBe(49_000n);
+  const id = randomUUID();
+  expect(await keep(id, PAIR)).toEqual({ quoteId: id });
+  const doc = await readQuoteDocument(business, company, seller, id);
+  expect(doc?.totals, "the same total").toEqual(shown.totals);
+  expect(doc?.lines.map((one) => one.body)).toEqual(shown.lines.map((one) => one.summary?.text));
+  // A category that this quote does not have gives the first one, and the box shows it.
+  const other = await box([{ ...(PAIR[1] as CheckedLineInput), category: "none" }]);
+  expect(other.lines[0]?.summary?.category, "category").toBe("standard");
+  // A line can still be taken back by itself, as any other line.
+  await removeQuoteLine(business, company, seller, id, doc?.lines[0]?.id);
+  expect(await text(id)).toHaveLength(1);
+});
+
+it("makes one quote of one proposal, whoever taps twice", async () => {
+  const id = randomUUID();
+  const before = await count("document_numbers");
+  const both = await Promise.all([keep(id, PAIR), keep(id, PAIR), keep(id, PAIR)]);
+  expect(
+    both.filter((one) => "quoteId" in one),
+    "one save",
+  ).toEqual([{ quoteId: id }]);
+  const place = { used: { quote: expect.objectContaining({ id, title: "Proposta" }) } };
+  expect(
+    both.filter((one) => "used" in one),
+    "the others",
+  ).toEqual([place, place]);
+  expect(await keep(id, PAIR), "later").toEqual(place);
+  expect(await text(id), "the lines once").toHaveLength(2);
+  expect(await count("document_numbers"), "one number").toBe(before + 1);
+  // The same id is spent for every contact.
+  const { rows } = await admin.query("select site_id from weft.contacts where id=$1", [contact]);
+  const other = await createContact(business, company, seller, {
+    kind: "person",
+    name: "Bruno Verdi",
+    siteId: rows[0]?.site_id,
+  });
+  expect(await keep(id, PAIR, { contactId: other }), "another contact").toEqual(place);
+});
+
+it("saves all the lines of a proposal or none", async () => {
+  const shown = await box(PAIR);
+  const seen = shown.lines.map((one) => one.summary as LineSummary);
+  const save = (id: string, summaries: LineSummary[], lines = PAIR) =>
+    createQuoteWithLines(
+      business,
+      company,
+      seller,
+      { id, contactId: contact, title: "Tutto o niente", total: seenTotal(shown.totals) },
+      lines.map((one, n) => ({ ...one, seen: summaries[n] as LineSummary })),
+    );
+  const numbers = await count("document_numbers");
+  const id = randomUUID();
+  const [first, second] = seen as [LineSummary, LineSummary];
+  const error = await save(id, [first, { ...second, grossMinor: "1" }]).catch((caught) => caught);
+  expect(error, "changed").toMatchObject({ problem: "summary_changed", summary: second });
+  const bad = line(shelf("pine", 80, whole("oil")));
+  expect(await outcome(save(id, seen, [PAIR[0] as CheckedLineInput, bad])), "refused").toBe(
+    "combination Whole",
+  );
+  expect(await count("quotes", "id=$1", [id]), "no quote").toBe(0);
+  expect(await count("document_numbers"), "no number").toBe(numbers);
+  expect(await outcome(save(id, seen)), "the same proposal").toBe("saved");
+});
+
+it("adds a proposal to a draft of the same contact, once", async () => {
+  const quote = await draft("Aperto");
+  await plain(quote);
+  const id = randomUUID();
+  expect(await keep(id, PAIR, { quoteId: quote })).toEqual({ quoteId: quote });
+  const place = { used: { quote: expect.objectContaining({ id: quote, title: "Aperto" }) } };
+  expect(await keep(id, PAIR, { quoteId: quote }), "again").toEqual(place);
+  expect(await text(quote)).toHaveLength(3);
+  const { rows } = await admin.query("select site_id from weft.contacts where id=$1", [contact]);
+  const other = await createContact(business, company, seller, {
+    kind: "person",
+    name: "Carla Neri",
+    siteId: rows[0]?.site_id,
+  });
+  const target = { contactId: other, quoteId: quote };
+  expect(await outcome(box(PAIR, target)), "shown to another contact").toBe("QuoteDeniedError");
+  const shown = await box(PAIR);
+  const seen = shown.lines.map((one) => one.summary as LineSummary);
+  const save = (more: object) =>
+    createQuoteWithLines(
+      business,
+      company,
+      seller,
+      { id: randomUUID(), contactId: contact, total: seenTotal(shown.totals), ...more },
+      PAIR.map((one, n) => ({ ...one, seen: seen[n] as LineSummary })),
+    );
+  expect(await outcome(save(target)), "saved to another contact").toBe("QuoteDeniedError");
+  await cancelQuote(business, company, seller, quote);
+  expect(await outcome(box(PAIR, { quoteId: quote })), "cancelled").toBe("QuoteDeniedError");
+  expect(await outcome(save({ quoteId: quote })), "cancelled save").not.toBe("saved");
+});
+
+it("saves a proposal in one place of the company, also when its lines are deleted", async () => {
+  const id = randomUUID();
+  const [first, second] = [await draft("Primo"), await draft("Secondo")];
+  // Three tabs with the same proposal, each with another destination.
+  const tabs = await Promise.all([
+    keep(id, PAIR, { quoteId: first }),
+    keep(id, PAIR, { quoteId: second }),
+    keep(id, PAIR),
+  ]);
+  const [won, ...more] = tabs.flatMap((one) => ("quoteId" in one ? [one.quoteId] : []));
+  expect([typeof won, more], "one place").toEqual(["string", []]);
+  const home = won as string;
+  const lines = async () =>
+    (await Promise.all([first, second, id].map(text))).map((all) => all?.length ?? 0);
+  expect(
+    (await lines()).reduce((sum, n) => sum + n),
+    "the lines once",
+  ).toBe(2);
+  const place = { used: { quote: expect.objectContaining({ id: home }) } };
+  const elsewhere = { quoteId: home === first ? second : first };
+  expect(await keep(id, PAIR, elsewhere), "another draft").toEqual(place);
+  for (const { id: one } of await stored(home))
+    await removeQuoteLine(business, company, seller, home, one);
+  expect(await keep(id, PAIR, elsewhere), "deleted").toEqual(place);
+  expect(await lines(), "nothing written").toEqual([0, 0, 0]);
+  // The same identifier in capital letters is the same proposal.
+  expect(await keep(id.toUpperCase(), PAIR, elsewhere), "other letters").toEqual(place);
+  expect(await proposalPlace(business, company, seller, id.toUpperCase()), "its place").toEqual(
+    place.used,
+  );
+  // A person who may not read that quote learns that the proposal is spent, and not where.
+  const stranger = await actor(
+    await createPerson(
+      business,
+      company,
+      owner,
+      { name: "Elena", email: "elena@example.test" },
+      hash,
+    ),
+  );
+  expect(await proposalPlace(business, company, stranger, id), "hidden").toEqual({ quote: null });
+  expect(await proposalPlace(business, company, seller, randomUUID()), "not saved").toBeNull();
+});
+
+it("finds a proposal that was saved and deleted while the second save waited", async () => {
+  const id = randomUUID();
+  const quote = await draft("Attesa");
+  await keep(id, PAIR, { quoteId: quote });
+  const saved = await stored(quote);
+  for (const one of saved) await removeQuoteLine(business, company, seller, quote, one.id);
+  const [line] = saved;
+  const swap = (from: string, to: string) =>
+    admin.query("update weft.quote_line_facts set line_id=$2 where line_id=$1", [from, to]);
+  // The first save is not there yet when the second one looks, and is there when it has the lock.
+  const other = randomUUID();
+  await swap(line?.id, other);
+  await admin.query("begin");
+  let second: Promise<unknown>;
+  try {
+    await admin.query("select weft.lock_team($1)", [company]);
+    await swap(other, line?.id);
+    second = keep(id, PAIR);
+    await vi.waitFor(
+      async () => {
+        const { rows } = await admin.query(
+          "select from pg_locks where locktype='advisory' and not granted and database=(select oid from pg_database where datname=current_database())",
+        );
+        expect(rows).toHaveLength(1);
+      },
+      { timeout: 10_000 },
+    );
+  } finally {
+    await admin.query("commit");
+  }
+  expect(await second, "under the lock").toEqual({
+    used: { quote: expect.objectContaining({ id: quote }) },
+  });
+  expect(await count("quotes", "id=$1", [id])).toBe(0);
+});
+
+it("adds no proposal to a quote that the customer already has", async () => {
+  const { quote, issue, opens } = await supplierQuote(shelf("oak", 80, whole("oil")));
+  const target = { quoteId: quote };
+  const early = await box(PAIR, target, owner);
+  expect(early.drafts, "offered").toContain(quote);
+  const { url } = await issue();
+  expect(await opens(url)).toBe(true);
+  const id = randomUUID();
+  const save = () =>
+    createQuoteWithLines(
+      business,
+      company,
+      owner,
+      { id, contactId: contact, total: seenTotal(early.totals), ...target },
+      PAIR.map((one, n) => ({ ...one, seen: early.lines[n]?.summary as LineSummary })),
+    );
+  // The page was open before the link: only the check under the lock can stop this one.
+  expect(await outcome(save()), "save").toBe("QuoteHeldError");
+  expect(await outcome(box(PAIR, target, owner)), "shown").toBe("QuoteHeldError");
+  expect((await box(PAIR, {}, owner)).drafts, "not offered").not.toContain(quote);
+  expect(await text(quote), "the lines").toHaveLength(1);
+  expect(await opens(url), "the link").toBe(true);
+  // When the link is closed the same proposal can go in.
+  await revokeQuoteShare(business, company, owner, quote);
+  expect((await box(PAIR, {}, owner)).drafts, "offered again").toContain(quote);
+  expect(await outcome(save()), "after the link").toBe("saved");
+  // A letter counts from the moment it leaves, also when nobody knows whether it arrived.
+  const letter = await draft("Lettera");
+  const written = { quoteId: letter };
+  const open = await box(PAIR, written);
+  for (const state of ["approved", "sending", "uncertain", "sent"]) {
+    await admin.query(
+      `insert into weft.quote_letters(company_id,quote_id,revision,body,body_hash,send_state)
+       values ($1,$2,1,'Buongiorno',sha256('a'),$3)
+       on conflict (company_id,quote_id) do update set send_state=excluded.send_state`,
+      [company, letter, state],
+    );
+    const left = state !== "approved";
+    expect((await box(PAIR)).drafts.includes(letter), `letter ${state}`).toBe(!left);
+    expect(await outcome(box(PAIR, written)), `letter ${state} shown`).toBe(
+      left ? "QuoteHeldError" : "saved",
+    );
+  }
+  const late = createQuoteWithLines(
+    business,
+    company,
+    seller,
+    { id: randomUUID(), contactId: contact, total: seenTotal(open.totals), ...written },
+    PAIR.map((one, n) => ({ ...one, seen: open.lines[n]?.summary as LineSummary })),
+  );
+  expect(await outcome(late), "letter save").toBe("QuoteHeldError");
+  expect(await text(letter), "no line after the letter").toEqual([]);
+  // An open request to sign, and then an order.
+  const signed = await draft("Firma");
+  await add(signed, shelf("oak", 80, whole("raw")));
+  await admin.query("begin");
+  try {
+    await admin.query(
+      `insert into weft.quote_signing_requests(company_id,id,quote_id,revision,number,document,document_digest,
+         locale,consent_text,text_digest,signer_id,signer_name,adult_confirmed_by,channel_id,phone_key,
+         phone_country,phone_last4,salesperson,token_hash,expires_at)
+       values ($1,gen_random_uuid(),$2,1,'1','{}',sha256('a'),'it','a',sha256('a'),$3,'Anna',$4,gen_random_uuid(),
+         sha256('a'),'IT','2233',$4,sha256('b'),clock_timestamp()+interval '1 minute')`,
+      [company, signed, contact, seller.id],
+    );
+    const held = await admin.query(
+      "select weft.quote_with_customer(q) as held from weft.quotes q where id=$1",
+      [signed],
+    );
+    expect(held.rows[0]?.held, "signature").toBe(true);
+  } finally {
+    await admin.query("rollback");
+  }
+  expect(await outcome(accept(signed))).toBe("saved");
+  expect(await outcome(box(PAIR, { quoteId: signed })), "accepted").toBe("QuoteHeldError");
+});
+
+it("shows the total that the whole quote has after the save", async () => {
+  // Always the same quotes: a small generator with a fixed start.
+  let state = 7;
+  const pick = <T>(from: readonly T[]): T => {
+    state = (state * 48_271) % 2_147_483_647;
+    return from[state % from.length] as T;
+  };
+  const articles = [65, 66, 67].map((width) => ({ model: "oak", width }));
+  for (const [n, item] of articles.entries())
+    await priced(`oak ${item.width}`, [1n, 3n, 9_999n][n] as bigint, item);
+  const cent = await priced("Un centesimo", 1n);
+  const discounts = [0, 1, 333, 1_250, 5_000, 9_999];
+  let moved = 0;
+  try {
+    for (const rule of ["after_tax", "before_tax", "none"] as const) {
+      await changeQuoteRule(business, company, owner, rule);
+      for (let round = 0; round < 8; round++) {
+        const quote = await draft("Totale", rule === "none" ? 0 : pick(discounts.slice(1)));
+        const { categories = [] } =
+          (await readQuoteDocument(business, company, seller, quote))?.tax ?? {};
+        expect(new Set(categories.map((one) => one.rate_bps)).size, "rates").toBeGreaterThan(1);
+        const category = () => pick(categories).id;
+        const amounts = () => ({
+          category: category(),
+          quantity: pick([1, 2, 7]),
+          discountBps: pick(discounts),
+        });
+        for (let i = pick([0, 1, 2, 3]); i > 0; i--)
+          await addQuoteLine(business, company, seller, quote, {
+            kind: "vendite.product",
+            priceId: pick([cent, common]),
+            body: "Riga",
+            ...amounts(),
+          });
+        const lines = Array.from({ length: pick([1, 2, 3]) }, () =>
+          line({ ...pick(articles), parts: whole("raw") }, amounts()),
+        );
+        const name = `${rule} ${round}`;
+        const before = (await readQuoteDocument(business, company, seller, quote))?.totals;
+        const shown = await box(lines, { quoteId: quote });
+        expect(shown.before, "the total before").toEqual(before);
+        expect(await outcome(keep(randomUUID(), lines, { quoteId: quote })), name).toBe("saved");
+        const after = (await readQuoteDocument(business, company, seller, quote))?.totals;
+        expect(shown.totals, "the total of the saved quote").toEqual(after);
+        const alone = shown.lines.reduce(
+          (sum, one) => sum + BigInt(one.summary?.grossMinor ?? 0),
+          0n,
+        );
+        if (after?.payableMinor !== (before?.payableMinor ?? 0n) + alone) moved++;
+      }
+    }
+  } finally {
+    await changeQuoteRule(business, company, owner, "none");
+  }
+  expect(moved, "quotes where the sum of the parts is another number").toBeGreaterThan(3);
+}, 30_000);
+
+it("saves nothing when the total of the draft is not the one that was shown", async () => {
+  const quote = await draft("Due persone");
+  const shown = await box(PAIR, { quoteId: quote });
+  expect([shown.before?.payableMinor, shown.totals.payableMinor]).toEqual([0n, 49_000n]);
+  await plain(quote);
+  const save = (total: SeenTotal) =>
+    createQuoteWithLines(
+      business,
+      company,
+      seller,
+      { id: randomUUID(), contactId: contact, quoteId: quote, total },
+      PAIR.map((one, n) => ({ ...one, seen: shown.lines[n]?.summary as LineSummary })),
+    );
+  expect(await outcome(save(seenTotal(shown.totals))), "another total").toBe("QuoteTotalError");
+  expect(await text(quote), "nothing added").toHaveLength(1);
+  const now = await box(PAIR, { quoteId: quote });
+  expect([now.before?.payableMinor, now.totals.payableMinor]).toEqual([3_000n, 52_000n]);
+  expect(await outcome(save(seenTotal(now.totals))), "read again").toBe("saved");
+});
+
+it("says why a proposed line cannot be saved and never repeats its text", async () => {
+  const word = "Anna Bianchi";
+  const missing = line(shelf("oak", 63, whole("raw")));
+  const lines = [
+    line({ ...shelf("oak", 80, whole("raw")), note: word }),
+    line(shelf(word, 80, whole(word))),
+    line({ model: "oak", width: 80, parts: word }),
+    line(shelf("pine", 80, whole("oil"))),
+    missing,
+    line(shelf("oak", 80, whole("raw")), { kind: "unknown.kind" }),
+  ];
+  const shown = await box(lines);
+  expect(shown.lines.map((one) => one.refusal?.problem)).toEqual([
+    "field",
+    "value",
+    "parts",
+    "combination",
+    "price_missing",
+    "plugin_off",
+  ]);
+  expect(JSON.stringify(shown.lines), "no text of the proposal").not.toContain(word);
+  expect(shown.totals.payableMinor).toBe(0n);
+  await priced("oak 63", 5_000n, { model: "oak", width: 63 });
+  expect((await box([missing])).lines[0]?.summary?.amountMinor, "with a price").toBe("5000");
+  await withdrawPrice(business, company, owner, price("oak 63").id, await seen(price("oak 63").id));
+  expect((await box([missing])).lines[0]?.refusal?.problem, "withdrawn").toBe("price_withdrawn");
+  await admin.query("update weft.plugins set state='disabled' where plugin_id=$1", [PLUGIN]);
+  expect((await box(PAIR)).lines.map((one) => one.refusal?.problem)).toEqual([
+    "plugin_off",
+    "plugin_off",
+  ]);
+});
+
+it("shows and saves a proposal only for a person who may quote for the contact", async () => {
+  const clerk = await actor(
+    await createPerson(
+      business,
+      company,
+      owner,
+      { name: "Sandro", email: "sandro@example.test" },
+      hash,
+    ),
+  );
+  expect(await outcome(box(PAIR, {}, clerk)), "no role").toBe("QuoteDeniedError");
+  // This person may create quotes and read the catalogue, and not change the lines of a quote.
+  const site = (await admin.query("select site_id from weft.contacts where id=$1", [contact]))
+    .rows[0]?.site_id;
+  await setPersonSites(business, company, owner, clerk.id, [site]);
+  const read = { fields: ["title", "lines"], scope: "site" as const };
+  const may = async (name: string, more: object[]) => {
+    const role = await createCustomRole(business, company, owner, {
+      name,
+      required: false,
+      bundles: [
+        { resource: "contact", operation: "read", fields: ["name"], scope: "site" },
+        { resource: "quote", operation: "read", ...read },
+        ...more,
+      ],
+    } as never);
+    await setPersonRoles(business, company, owner, clerk.id, [role]);
+  };
+  const catalog = {
+    resource: "catalog",
+    operation: "read",
+    fields: ["name", "amount", "currency", "vat_included", "regime"],
+    scope: "all",
+  };
+  const create = { resource: "quote", operation: "create", fields: ["title"], scope: "site" };
+  const change = { resource: "quote", operation: "update", fields: ["lines"], scope: "site" };
+  await may("Titoli", [catalog, create]);
+  expect(await outcome(box(PAIR, {}, clerk)), "no lines").toBe("QuoteDeniedError");
+  await may("Righe", [catalog, change]);
+  expect(await outcome(box(PAIR, {}, clerk)), "no quotes").toBe("QuoteDeniedError");
+  await may("Senza listino", [create, change]);
+  expect(await outcome(box(PAIR, {}, clerk)), "no prices").toBe("QuoteDeniedError");
+  await may("Tutto", [catalog, create, change]);
+  expect(await outcome(box(PAIR, {}, clerk)), "all").toBe("saved");
+  const far = await createSite(business, company, owner, "Altra sede");
+  await setPersonSites(business, company, owner, clerk.id, [far]);
+  expect(await outcome(box(PAIR, {}, clerk)), "another branch").toBe("QuoteDeniedError");
+  expect(await outcome(box(PAIR, { contactId: randomUUID() })), "no contact").toBe(
+    "QuoteDeniedError",
+  );
+});
+
+it("applies the discount of a new quote by the rule of the company", async () => {
+  const one = [line(shelf("oak", 80, whole("raw")))];
+  await changeQuoteRule(business, company, owner, "none");
+  expect(await outcome(box(one, { discountBps: 1_000 })), "no discount rule").toBe(
+    "QuoteInputError",
+  );
+  await changeQuoteRule(business, company, owner, "before_tax");
+  try {
+    const shown = await box(one, { discountBps: 1_000 });
+    expect(shown.lines[0]?.summary).toMatchObject({ grossMinor: "18000", quoteDiscountBps: 1_000 });
+    const id = randomUUID();
+    await keep(id, one, { discountBps: 1_000 });
+    const doc = await readQuoteDocument(business, company, seller, id);
+    expect(doc?.totals?.payableMinor).toBe(18_000n);
+    expect(await outcome(box(one, { discountBps: 10_001 })), "over the limit").toBe(
+      "QuoteInputError",
+    );
+  } finally {
+    await changeQuoteRule(business, company, owner, "none");
+  }
+});
+
+it("reads a proposal only in its one form", () => {
+  const one = { kind: KIND, data: { model: "oak" } };
+  const read = (value: unknown) => parseProposal(JSON.stringify(value));
+  expect(read([one])).toEqual([one]);
+  expect(read(Array(8).fill(one))).toHaveLength(8);
+  for (const bad of [
+    [],
+    Array(9).fill(one),
+    one,
+    [null],
+    [[one]],
+    [{ kind: KIND }],
+    [{ ...one, price: 1 }],
+    [{ kind: 1, data: {} }],
+    [{ kind: KIND, data: [] }],
+    [{ kind: KIND, data: "x" }],
+  ])
+    expect(read(bad), JSON.stringify(bad)).toBeNull();
+  expect(parseProposal("{")).toBeNull();
+  expect(parseProposal(undefined)).toBeNull();
+  const long = [{ kind: KIND, data: { model: "x".repeat(4_000) } }];
+  expect(read(long), "too long").toBeNull();
 });
 
 it("names the articles of a price in the words of the card, to who may read prices", async () => {

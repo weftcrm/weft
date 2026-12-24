@@ -57,8 +57,8 @@ h1:focus,h2:focus{outline:none}
 button,a{display:inline-flex;align-items:center;min-height:44px;padding:0 .75rem;border:1px solid transparent;border-radius:var(--corner);background:none;color:var(--text-primary);font:inherit;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
 :focus-visible{outline:3px solid var(--focus-ring);outline-offset:-3px}
 @media(min-width:64em){header{flex-wrap:nowrap;column-gap:.5rem}header>*{flex:none}h1,#by,#who,#other{flex:0 1 auto;min-width:2rem}header button,header a{padding-inline:.5rem}}
-#status{margin:0;background:var(--warning-soft);color:var(--warning-text);text-align:center}
-#status:not(:empty){padding:.5rem}
+#status,#note{margin:0;background:var(--warning-soft);color:var(--warning-text);text-align:center}
+:is(#status,#note):not(:empty){padding:.5rem}
 main{display:flex;flex:1 0 60%;position:relative}
 #stage{flex:1;display:flex}
 #cover{position:absolute;inset:0;display:grid;place-content:center;margin:0;background:var(--bg-surface);font-size:1.125rem}
@@ -112,7 +112,7 @@ function html(
     : "";
   const body = `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"><title>${escapeHtml(parts.title)} · Weft</title><style nonce="${nonce}">${STYLE}</style></head><body>
 <header><strong>Weft</strong>${parts.bar}<a href="${back}">${e("plugins.screen.leave")}</a></header>
-<p id="status" role="status"></p>
+<p id="status" role="status"></p><p id="note" role="status"></p>
 <main><section id="stage"${ending ? " hidden" : ""}><p id="cover">${e("plugins.screen.opening")}</p><noscript>${e("plugins.screen.noScript")}</noscript></section>${parts.window ?? ""}
 <section id="ended"${ending ? "" : " hidden"}><h2 id="reason" tabindex="-1">${ending ? e(`plugins.screen.ended.${ending}`) : ""}</h2>${config ? `<button id="again" type="button">${e("plugins.screen.again")}</button>` : ""}<a href="${back}">${e("plugins.screen.back")}</a></section></main>
 <a class="last" href="${back}">${e("plugins.screen.leave")}</a>
@@ -161,6 +161,7 @@ export function screenPage(page: ScreenPage): Response {
     frame: `${frame}?package=${live.packageDigest}`,
     frameTitle: t("plugins.screen.frame", { title }),
     check: `${here}/check`,
+    propose: `${here}/propose`,
     contacts: `${here}/second`,
     call: `/plugins/${encodeURIComponent(pluginId)}/interactive`,
     contactId,

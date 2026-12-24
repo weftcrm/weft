@@ -145,8 +145,12 @@ const SHIPPED = [
   "0135_interactive_person",
   "0136_catalog_line_kinds",
   "0137_linked_records",
-  "0138_personal_documents",
-  "0139_personal_document_page",
+  "0138_quote_proposal",
+  "0139_settings_import",
+  "0140_conversation_alerts",
+  "0141_older_plugin_entries",
+  "0142_merged_contacts",
+  "0143_personal_documents",
 ];
 
 const databases: TestDatabase[] = [];
