@@ -6,6 +6,7 @@ import {
   checkManifestJson,
   checkStoredManifest,
   isPluginId,
+  MAX_MANIFEST_BYTES,
   type ManifestIssue,
   type ManifestScreen,
   type ManifestView,
@@ -168,6 +169,14 @@ async function transition(work: () => Promise<{ rows: { answer: PluginAnswer }[]
       return { answer: "record_access_fixed" as const };
     if (error instanceof Error && error.message === "the check of a line kind is fixed")
       return { answer: "line_check_fixed" as const };
+    // A database from before migration 0132 holds cards up to 64 KiB. An installation gets the
+    // same answer from the function; an update meets the table.
+    if (
+      code(error) === "23514" &&
+      (error as { constraint?: unknown }).constraint ===
+        "private_plugin_packages_manifest_text_check"
+    )
+      return { answer: "invalid" as const };
     if (code(error) === "WEFT_CONTENT") {
       const message = error instanceof Error ? error.message : "";
       return {
@@ -285,12 +294,19 @@ function refuseIntegrity(client: pg.PoolClient, id: string, publisher: string, b
   );
 }
 
-function refusePrivateIntegrity(
+/** The database lets only code that can read the stored card judge it damaged. */
+const readsCards = (client: pg.PoolClient) =>
+  client.query("select pg_catalog.set_config('weft.card_bytes', $1, true)", [
+    String(MAX_MANIFEST_BYTES),
+  ]);
+
+async function refusePrivateIntegrity(
   client: pg.PoolClient,
   id: string,
   publisher: string,
   badPackage = true,
 ) {
+  await readsCards(client);
   return client.query<{ answer: PluginAnswer }>(
     "select weft.plugin_private_refuse($1, $2, $3) as answer",
     [id, publisher, badPackage],
@@ -798,13 +814,14 @@ export async function loadPrivatePlugin(
 
   const livePublisher = live.manifest.publisher;
   const quarantine = () =>
-    withCompany(host, companyId, (client) =>
-      client.query("select weft.plugin_private_quarantine($1, $2, $3)", [
+    withCompany(host, companyId, async (client) => {
+      await readsCards(client);
+      await client.query("select weft.plugin_private_quarantine($1, $2, $3)", [
         id,
         livePublisher,
         live.revision,
-      ]),
-    );
+      ]);
+    });
 
   // Recompute sha256(manifest_text) and package_digest and verify the stored
   // card matches the cryptographically bound manifest covered by the approval.

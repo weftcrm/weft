@@ -56,7 +56,7 @@ node packages/plugin-manifest/src/bin.ts plugin check packages/plugin-manifest/f
 node packages/plugin-manifest/src/bin.ts plugin check packages/plugin-manifest/fixtures/vendite.manifest.json --lang en
 ```
 
-The same command is available as `weft plugin check <path>` when the package executable is on your path. On Linux and macOS, it reads a regular file up to 64 KiB. Use a path without symlinks or parent traversal. The Vendite example explains which contact fields it reads, which quote fields it creates, which event it emits, its action's risk and core call, and which capabilities it provides. The summary labels the publisher as a plugin declaration.
+The same command is available as `weft plugin check <path>` when the package executable is on your path. On Linux and macOS, it reads a regular file up to 128 KiB. Use a path without symlinks or parent traversal. The Vendite example explains which contact fields it reads, which quote fields it creates, which event it emits, its action's risk and core call, and which capabilities it provides. The summary labels the publisher as a plugin declaration.
 
 An action reference in `actions[].calls` uses `id@version`. The summary identifies a `core.` reference such as `core.contact.read@1` as a core action. The core will admit the call later. See the [plugin developer guide](../../docs/site/content/docs/developers/plugins.mdx).
 

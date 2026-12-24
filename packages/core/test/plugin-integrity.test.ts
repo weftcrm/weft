@@ -117,13 +117,13 @@ it("refuses missing, extra, linked and noncanonical release entries", async () =
 
 it("checks file, package, path and count limits at the limit and one beyond", async () => {
   const manifest = join(release, "manifest.json");
-  await writeFile(manifest, Buffer.alloc(65_536));
+  await writeFile(manifest, Buffer.alloc(131_072));
   const manifestBytes: number[] = [];
   await readPackage(release, ["manifest.json"], async (_path, data) => {
     manifestBytes.push(data.length);
   });
-  expect(manifestBytes).toEqual([65_536]);
-  await writeFile(manifest, Buffer.alloc(65_537));
+  expect(manifestBytes).toEqual([131_072]);
+  await writeFile(manifest, Buffer.alloc(131_073));
   await expect(readPackage(release, ["manifest.json"], async () => {})).rejects.toThrow(
     "Invalid artefact file",
   );
