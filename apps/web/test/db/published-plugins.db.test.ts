@@ -1240,7 +1240,7 @@ it("imports a settings file for the owner with the second factor, and for nobody
     },
   ]);
   // The published store belongs to the persistent launcher.
-  expect(started).toEqual([`rates.check@1 at ${ROOT}/channel/launcher.sock`]);
+  expect(started).toEqual([`rates.check@1 at ${LAUNCHER}, for a person`]);
   expect(await send(marco, exam.digest)).toEqual([200, { status: "imported", version: 1 }]);
   expect(await send(marco, exam.digest)).toEqual([200, { status: "already_imported", version: 1 }]);
   const page = await readPluginsFor(owner);
