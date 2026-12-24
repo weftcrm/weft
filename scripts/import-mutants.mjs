@@ -350,6 +350,16 @@ runMutants({
     form,
     "examines, explains with the focus",
   ],
+  "job-unstarted": [
+    [[IMPORT, ' || outcome === "not_started"', ""]],
+    db,
+    "when the job ends before the check starts",
+  ],
+  "launcher-unstarted": [
+    [[IMPORT, ' || error.code === "not_started"', ""]],
+    db,
+    "when the launcher is too slow to take the job",
+  ],
   "page-focus-stays": [
     [[FORM, "if (digest !== undefined) heading.current?.focus();", ""]],
     form,

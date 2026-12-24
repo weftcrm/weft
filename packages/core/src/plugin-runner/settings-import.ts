@@ -286,7 +286,9 @@ async function runCheck(db: Db, prepared: Prepared): Promise<unknown> {
         },
       },
     });
-    if (outcome === "runner_busy" || outcome === "busy") throw new ImportEnded("busy");
+    // The server was full or too slow, and nothing of the plugin ran.
+    if (outcome === "runner_busy" || outcome === "busy" || outcome === "not_started")
+      throw new ImportEnded("busy");
     return outcome === "complete" ? produced : undefined;
   } finally {
     await runner.close();
@@ -398,7 +400,7 @@ function confirm(
 function ended(error: unknown): ImportAnswer {
   if (error instanceof ImportEnded) return error.answer;
   if (!(error instanceof RunnerError)) throw error;
-  if (error.code === "runner_busy") return { status: "busy" };
+  if (error.code === "runner_busy" || error.code === "not_started") return { status: "busy" };
   console.error("weft plugin runner: settings import unavailable", openReason(error));
   return { status: "unavailable" };
 }

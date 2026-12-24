@@ -87,6 +87,8 @@ const stage: {
   before: () => Promise<void>;
   check: (input: Input, rpc: Rpc) => Promise<unknown>;
   after: () => Promise<void>;
+  /** Ends the job with this code before the check gets its start frame. */
+  unstarted?: string | undefined;
 } = {
   before: async () => {},
   check: sample,
@@ -242,6 +244,7 @@ beforeAll(async () => {
         if (!(await work.current(signal))) return "context_denied";
         let input: unknown;
         await stage.before();
+        if (stage.unstarted) return stage.unstarted;
         try {
           await work.start((value) => {
             input = value;
@@ -275,6 +278,7 @@ beforeEach(async () => {
   stage.before = async () => {};
   stage.check = sample;
   stage.after = async () => {};
+  stage.unstarted = undefined;
   seen = [];
   await admin.query("delete from weft.plugin_company_records where resource='workshop.rates'");
   await admin.query("set session_replication_role=replica");
@@ -616,6 +620,42 @@ describe("import of a settings file", () => {
     }
     expect(await record()).toBeUndefined();
     expect(await facts()).toEqual([]);
+  });
+
+  it("answers busy when the job ends before the check starts, and imports once when asked again", async () => {
+    const { digest } = await exam(rates(1));
+    seen = [];
+    stage.unstarted = "not_started";
+    for (const known of [undefined, digest])
+      expect(await send(rates(1), known)).toEqual({ status: "busy" });
+    expect(seen).toEqual([]);
+    expect(await record()).toBeUndefined();
+    expect(await facts()).toEqual([]);
+    stage.unstarted = undefined;
+    expect(await send(rates(1), digest)).toEqual({ status: "imported", version: 1 });
+    expect(await facts()).toHaveLength(1);
+  });
+
+  it("answers busy when the launcher is too slow to take the job, and imports once when asked again", async () => {
+    const { digest } = await exam(rates(1));
+    seen = [];
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (const known of [undefined, digest]) {
+        vi.mocked(supervisor.startTargetSupervisor).mockRejectedValueOnce(
+          new RunnerError("not_started"),
+        );
+        expect(await send(rates(1), known)).toEqual({ status: "busy" });
+      }
+      expect(log).not.toHaveBeenCalled();
+    } finally {
+      log.mockRestore();
+    }
+    expect(seen).toEqual([]);
+    expect(await record()).toBeUndefined();
+    expect(await facts()).toEqual([]);
+    expect(await send(rates(1), digest)).toEqual({ status: "imported", version: 1 });
+    expect(await facts()).toHaveLength(1);
   });
 
   it("proves the session, the owner and the plugin in the statement that needs them", async () => {
