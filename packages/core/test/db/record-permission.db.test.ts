@@ -135,9 +135,13 @@ function card(pluginId: string, version: string, stock: { access?: Access } | nu
     ...(stock === null ? {} : { [STOCK]: { scope: "company", ...stock } }),
     [TOOLS]: { scope: "company" },
   };
+  // The type with people, and the action that names it, are not part of these tests.
+  manifest.actions = manifest.actions.filter(({ id }: { id: string }) => id !== "workshop.fit");
   const all = ["record_key", "label", "value"];
   manifest.data.grants = [
-    ...manifest.data.grants.filter((g: { resource: string }) => g.resource !== STOCK),
+    ...manifest.data.grants.filter(
+      ({ resource }: { resource: string }) => resource !== STOCK && resource !== "workshop.fitting",
+    ),
     ...types.flatMap((resource) => [
       { resource, op: "read", fields: [...all, "version"] },
       { resource, op: "create", fields: all },

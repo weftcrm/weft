@@ -255,8 +255,12 @@ describe("interactive operations", () => {
         issues: [refused],
       });
       // A type of the contact needs no name here.
-      const adds = { ...links().adds, recordTypes: ["panels.answer"] };
-      expect(code(linking(["panels.answer"], { adds }))).toBe("reference");
+      const own = {
+        adds: { ...links().adds, recordTypes: ["panels.answer"] },
+        grants: [...grants, { resource: "panels.answer", op: "read", fields: ["value"] }],
+      };
+      expect(code(linking(["panels.link0"], own))).toBe("ok");
+      expect(code(linking(["panels.answer"], own))).toBe("reference");
     });
 
     it("names a type of a purpose only in an operation of that purpose", () => {

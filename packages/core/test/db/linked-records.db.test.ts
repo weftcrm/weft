@@ -495,6 +495,28 @@ it("tells the operation who asks, and which record proves the consent", async ()
   ]);
 });
 
+it("starts nothing when no record proves the consent any more", async () => {
+  const id = await agreed();
+  // The consent can end between its check and the question for its proof.
+  const name = "weft.interactive_proof(bytea,text,uuid)";
+  const whole = await admin.query<{ def: string }>(
+    "select pg_get_functiondef($1::regprocedure) as def",
+    [name],
+  );
+  const def = whole.rows[0]?.def ?? "";
+  await admin.query(def.replace("return answer;", "return null;"));
+  try {
+    expect(await call(id, "visits.show@1"), "no proof").toMatchObject({
+      status: "permission_lost",
+    });
+    expect(seen).toEqual([]);
+  } finally {
+    await admin.query(def);
+  }
+  await call(id, "visits.show@1");
+  expect(seen).toHaveLength(1);
+});
+
 it.each([STEP, JOINT])("treats a %s of two people as a key never used", async (resource) => {
   const id = await agreed();
   const other = await contact("Bruno Verdi");
