@@ -14,7 +14,7 @@ import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../lib/database";
 import { logEvent, logSettings } from "../../../../lib/log";
 import { ForbiddenError, requirePerson } from "../../../../lib/visitor";
-import { readBoundedText } from "../../read-body";
+import { isJson, readBoundedText } from "../../read-body";
 
 export const dynamic = "force-dynamic";
 
@@ -47,15 +47,6 @@ const STATUS: Readonly<Record<InteractiveRefusal, number>> = {
   busy: 503,
   unavailable: 503,
 };
-
-/**
- * Whether the body says that it is JSON. A form of another page cannot send this type without a
- * question from the browser first, so it is a second guard beside the origin.
- */
-function isJson(request: Request): boolean {
-  const type = request.headers.get("content-type") ?? "";
-  return type.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
-}
 
 function reply(answer: InteractiveAnswer, status?: number): Response {
   return Response.json(answer, {

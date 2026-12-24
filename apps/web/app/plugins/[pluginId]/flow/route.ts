@@ -6,7 +6,7 @@ import { authSettings } from "../../../../lib/auth";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../lib/database";
 import { ForbiddenError, requirePerson } from "../../../../lib/visitor";
-import { readBoundedText } from "../../read-body";
+import { isJson, readBoundedText } from "../../read-body";
 
 function json(body: object, status: number) {
   return Response.json(body, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -18,6 +18,7 @@ export async function POST(
   try {
     if (!sameOrigin(request.headers, authSettings().baseURL))
       return json({ status: "permission_lost" }, 403);
+    if (!isJson(request)) return json({ status: "invalid" }, 415);
     const person = await requirePerson(request.headers);
     const pool = businessPool(),
       host = pluginHostPool(),

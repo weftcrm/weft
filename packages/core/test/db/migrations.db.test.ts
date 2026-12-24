@@ -146,6 +146,7 @@ const SHIPPED = [
   "0136_catalog_line_kinds",
   "0137_linked_records",
   "0138_conversation_alerts",
+  "0139_older_plugin_entries",
 ];
 
 const databases: TestDatabase[] = [];

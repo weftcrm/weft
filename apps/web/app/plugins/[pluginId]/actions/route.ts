@@ -57,7 +57,7 @@ function codePointLength(value: string): number {
   return count;
 }
 
-import { readBoundedText } from "../../read-body";
+import { isJson, readBoundedText } from "../../read-body";
 
 function validateValues(
   fields: readonly FieldBlock[],
@@ -109,6 +109,7 @@ export async function POST(
   if (!sameOrigin(request.headers, origin)) {
     return json({ status: "forbidden" }, 403);
   }
+  if (!isJson(request)) return json({ status: "invalid" }, 415);
 
   let person: Awaited<ReturnType<typeof requirePerson>>;
   try {

@@ -1147,6 +1147,15 @@ it("fences runner event delivery and replays one audited mutation", async () => 
   const last = randomUUID();
   expect(await write("First", tokenHash, "saluti.greeting", last, "last")).toBe("saved");
   expect(await write("First", tokenHash, "saluti.greeting", last, "last")).toBe("replayed");
+  expect(
+    (
+      await admin.query(
+        `select r.contact=f.target_id as own from weft.plugin_write_receipts r, weft.audit_facts f
+          where r.idempotency_key=$1 and f.id=$2`,
+        [last, fact],
+      )
+    ).rows,
+  ).toEqual([{ own: true }]);
   expect(await write("First", tokenHash, "saluti.greeting", randomUUID(), "over")).toBe(
     "receipt_limit",
   );
@@ -2711,6 +2720,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0134_sheet_access.sql",
     "packages/core/migrations/0135_interactive_person.sql",
     "packages/core/migrations/0137_linked_records.sql",
+    "packages/core/migrations/0139_older_plugin_entries.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -5232,8 +5242,14 @@ it("shares one company record across contacts and protects concurrent writes and
   });
   expect(await northView.joint()).toEqual({ status: "denied" });
   expect(await changes.joint()).toMatchObject({ status: "ok" });
+  // A context of a third contact reaches neither record, also when the person may read them all.
+  const third = await context(owner, c);
+  expect(await third.read("open")).toEqual({ status: "denied" });
+  expect(await third.joint()).toEqual({ status: "denied" });
+  expect(await third.number(false, ticket)).toEqual({ status: "denied" });
+  expect(await third.update("open")).toEqual({ status: "denied" });
   // Reuse a context on a retained site. Both visibility modes require every site.
-  const ownerView = await context(owner, c);
+  const ownerView = await context(owner, a);
   expect(await ownerView.read("open")).toEqual(shared);
   expect(await ownerView.joint()).toMatchObject({ status: "ok" });
   expect(await ownerView.number(false, ticket)).toEqual({ status: "ok", number: 1 });
@@ -5242,7 +5258,7 @@ it("shares one company record across contacts and protects concurrent writes and
   expect(await ownerView.joint()).toEqual({ status: "denied" });
   expect(await ownerView.number(false, ticket)).toEqual({ status: "denied" });
   expect(await ownerView.change("unlink", a, 2, resource, "open")).toEqual({ status: "denied" });
-  expect(await ownerView.create("cross", [c, b], true)).toEqual({ status: "denied" });
+  expect(await ownerView.create("cross", [a, b], true)).toEqual({ status: "denied" });
   await setPersonSites(business, company, owner, owner.id, [north, south]);
   expect(await ownerView.read("open")).toEqual(shared);
   const neighbor = await createContact(business, company, sales, {
@@ -8399,11 +8415,9 @@ it("records one consent answer and rejects stale links and declarations as evide
   expect(await liveConsent(business, display, contextToken, "suggestions")).toBe("declared");
   const otherStatus = (id: string) =>
     liveConsent(business, display, contextToken, "suggestions", undefined, id);
-  expect(await otherStatus(child)).toBe("renew");
-  expect(await otherStatus(randomUUID())).toBeNull();
-  await assign(child, sales.id);
+  // A context answers for its own contact only, also when the person may read the other one.
+  expect(await otherStatus(legacy)).toBe("declared");
   expect(await otherStatus(child)).toBeNull();
-  await assign(child, owner.id);
   const caller = { ...display, pluginId: "com.example.courses-caller" };
   expect(
     await installPlugin(business, company, owner, JSON.stringify({ ...card, id: caller.pluginId })),
