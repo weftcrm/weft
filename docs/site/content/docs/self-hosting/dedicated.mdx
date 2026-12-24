@@ -13,7 +13,7 @@ Use one dedicated Linux machine for one company. The scripts use the [Compose se
 
 You need root on a systemd Linux with rootful Docker Engine 26 or newer, Compose 2, Buildx, local Docker volumes, Git, Bash, curl, util-linux, rsync, nftables, cryptsetup, Python 3 and the distribution's `python3-cryptography`. Encrypt every disk, including swap. Leave free space for the images, the database, the files and two more copies of one archive. A restore also needs twice the size of one archive beside the settings, and memory for the largest single file: Weft reads each file whole.
 
-Every command first asks the installed Compose to check the files of Weft, before it changes anything. The rehearsal in CI uses Compose 2.38.2 and prints it.
+Three commands ask the installed Compose to check the files of their release. `install` and `restore` do it before they create anything. `update` does it after it stopped Weft and made the backup, and before it changes the database. The other commands do not check, and `init` does not either. The rehearsal in CI uses Compose 2.38.2 and prints it.
 
 You need three places. They must be three different filesystems.
 
@@ -33,9 +33,25 @@ ls -l /dev/disk/by-id
 deploy/production/prepare-disk.sh /dev/disk/by-id/CHANGE-ME
 ```
 
-Run it in the release checkout. It takes only a whole disk that is not mounted, has no partitions and is **blank**. Blank means that the first and the last 64 MiB hold only zeros, and also 512 samples of 1 MiB between them. The script does not read the rest, so data that sits only between the samples is not seen: name a disk you know. After you type the name again, it repeats every check, then encrypts the disk, mounts it on `/mnt/weft-backups` and writes `/etc/crypttab` and `/etc/fstab`. The machine opens the disk alone at each start, with a key on its own encrypted system disk. The passphrase you choose opens the disk on another machine. Keep it with the recovery key.
+Run it in the release checkout. It takes only a whole disk that is not mounted, has no partitions and is **blank**. Blank means that the first and the last 64 MiB hold only zeros, and also 512 samples of 1 MiB between them. The script does not read the rest, so data that sits only between the samples is not seen: name a disk you know. It then shows the path, the size, the model and the serial number, and asks you to type the path again. **Everything on that disk will be lost.** After your answer it repeats every check, looks one last time that it is the same disk, encrypts it, mounts it on `/mnt/weft-backups` and writes `/etc/crypttab` and `/etc/fstab`. The machine opens the disk alone at each start, with a key on its own encrypted system disk. The passphrase you choose opens the disk on another machine. Keep it with the recovery key.
 
-A used disk is refused, also when it shows no filesystem. If nobody needs what is on it, wipe it on purpose with the command that the refusal prints. **That command deletes everything on the disk for good.** If the script stops halfway, run the same command again. It adds only what is missing and never formats twice.
+A used disk is refused, also when it shows no filesystem. If nobody needs what is on it, wipe it on purpose with the command that the refusal prints. **That command deletes everything on the disk for good.** If the script stops halfway, run the same command again. It adds only what is missing, and it never formats a disk that was mounted. If it stopped in the middle of the encryption, it says so and prints a command that clears the beginning of the disk. If it stopped in the middle of the formatting, it formats again, because nothing was stored yet.
+
+### Open the backup disk of a lost machine
+
+The disk is already encrypted, so do not wipe it. On the new machine, create a key and add it with the passphrase you kept. Then the same script finds its own key, mounts the disk and changes nothing on it:
+
+```sh
+(set -e
+disk=/dev/disk/by-id/CHANGE-ME
+umask 077
+head -c 64 /dev/urandom > /etc/weft-backups.key
+cryptsetup luksAddKey "$disk" /etc/weft-backups.key
+deploy/production/prepare-disk.sh "$disk")
+```
+
+### The witness
+
 
 The witness needs a filesystem with locks and durable writes. A small NFS version 4 export over a private network works. On the other machine, with your own addresses:
 
@@ -243,9 +259,9 @@ install -d -m 700 /root/drill /root/drill/home /root/drill/backups /root/drill/b
   /root/drill/witness /root/drill/place
 ```
 
-The script puts its own firewall table in place in one step, so there is no moment without rules, and then proves it with test packets, IPv4 and IPv6. `restore` refuses to start without this proof. `isolate.sh check` prints `on` or `off`. Run `on` again after a restart: the rules end there.
+The script puts its own firewall table in place in one step, so there is no moment without rules, and then proves it with test packets, IPv4 and IPv6. `restore` refuses to start without this proof, and proves it again for the networks it creates, before its first process starts. `isolate.sh check` prints `off` without rules, `on` when they are proved for every network of Weft, and `unproved` in between. `restore` accepts only `on`, and `open` only `off`. Run `on` again after a restart: the rules end there.
 
-It covers the containers of Weft, towards other machines and towards this one. It does not cover other containers, programs on the machine itself, or the Docker daemon, which still resolves names and pulls images.
+It covers the networks that Docker created for Weft, towards other machines and towards this one. It does not cover other containers, programs on the machine itself, or the Docker daemon, which still resolves names and pulls images.
 
 On the source, copy one archive, the witness and the settings. Copy the witness before the journal. Use the number printed by `backup`.
 
@@ -310,7 +326,7 @@ A restored copy opens in two steps. The database says in which step it is, and e
 "$server" open --review
 ```
 
-The command prints a name and a password, only once. The edge asks for them before **every** address of Weft: pages, public forms, links, webhooks and assistants. Without them nothing answers, so nothing outside can reach this copy. Give them only to the owners. If they are lost, run `seal` and then `open --review` again: it makes new ones, and the old ones stop. Weft keeps only a hash.
+The command prints a name and a password, only once. The edge asks for them before **every** address of Weft: pages, public forms, links, webhooks and assistants. Without them the edge answers `401` by itself and Weft never sees the request. An address with `http` only redirects to `https`. A certificate error in the browser comes before the question and means something else: the DNS record or a port is wrong, see `weft logs edge`. Give them only to the owners. If they are lost, run `seal` and then `open --review` again: it makes new ones, and the old ones stop. Weft keeps only a hash.
 
 After a restore **everybody is suspended, the owners too**. You decide at the terminal who is still an owner.
 
@@ -325,7 +341,8 @@ After a restore **everybody is suspended, the owners too**. You decide at the te
 3. Read the lines that `restore` printed. `status` repeats them. They can say:
    - **Waiting for a holder.** Contacts, records, tasks, conversations or mailboxes belonged to a person this copy does not know. A technical person with this name has them now. Nobody can sign in as that person, and Weft gives them to nobody by itself. Assign them again.
    - **Credentials forgotten.** The copy deleted every key and token towards an outside service: direct AI, calendars, connectors, Meta, SMS, WhatsApp, and the keys of systems that send to Weft. It told no provider. When the machine was lost or stolen, revoke the old ones yourself on the page of each provider.
-   - Someone changed the password or the authenticator after the backup. After the opening those people ask for a new password by email, so configure mail first.
+   - **Settings left empty.** `restore` kept in `weft.env` only what opens the data and runs the server: keys, database, address, certificate, image and memory. Everything else is empty now, because it may reach an outside service: mail, calendars, the AI executor, plugins. It prints the names, never the values. After the review type again only what you still want, with new credentials where you can.
+   - **A new password for everybody.** The passwords and authenticators of the archive do not work any more. After the opening the people you admit ask for a new password on the sign-in page, so set up mail first.
    - A contact said STOP from a number this copy does not have. Do not add that number without asking.
    - Written reasons of decisions about original files are only on the lost machine.
 4. Close the review in a terminal:
@@ -336,10 +353,10 @@ After a restore **everybody is suspended, the owners too**. You decide at the te
 
 This stops the web first, so the lists cannot change while you read them. It asks two things.
 
-- **Which waiting work may go on.** It lists every job, timer, message and sequence that waited when the backup was made, with its number. The source may have done it already, and released work can reach a person twice: look at the provider first. Press Enter to cancel them all, or type numbers such as `1 3 5-9`, or `all`. If the list changed since you saw it, the command writes nothing and stops, and the next `review` shows the new list.
-- **Who may enter again.** Everybody, nobody or the numbers. A person you leave out stays deactivated, and so does every owner you did not admit. An owner can reactivate a person later in Settings.
+- **Which waiting work may go on.** It lists every job, timer, message and sequence that waited when the backup was made, and what had arrived but was not delivered yet: email, WhatsApp messages and attachments, leads. Each line has a number, the kind, the last 12 characters of its identifier in the database and the time in UTC with seconds. The line shows no content. The source may have done it already, and released work can reach a person twice: look at the provider first. Press Enter to cancel them all, or type numbers such as `1 3 5-9`, or `all`. If the list changed since you saw it, the command writes nothing and stops, and the next `review` shows the new list.
+- **Who may enter again.** Everybody, nobody or the numbers. Those people still need a new password and a new authenticator. A person you leave out stays deactivated, and so does every owner you did not admit. An owner can reactivate a person later in Settings, but not before the review is closed.
 
-Backups, synchronizations and requested erasures go on during the review. No message leaves, no job starts and no file is indexed.
+Backups, synchronizations and requested erasures go on during the review. No message leaves, no job starts, no file is indexed and nothing else expires.
 
 ### Step 2: everybody
 
@@ -347,7 +364,7 @@ Backups, synchronizations and requested erasures go on during the review. No mes
 "$server" open --allow-delivery
 ```
 
-The edge does not ask for the secret any more, and people sign in again. Everything that connects Weft to the outside starts off, because Weft cannot know what you revoked after the backup. Turn on again only what you still want, in Settings:
+Fill the mail settings in `weft.env` before this command: people need them for their new password. The edge does not ask for the secret any more. Everything that connects Weft to the outside starts off, because Weft cannot know what you revoked after the backup. Turn on again only what you still want, in Settings:
 
 - Assistants, and the personal AI account of each person.
 - Connectors, with their delegations. Enter their keys again, and create new keys for what sends data to Weft.
@@ -397,13 +414,14 @@ With a number, the command first proves that you can come back: it opens and rea
 
 ## After an interruption
 
-A power cut, a full disk or a closed terminal can stop any command. Nothing opens by itself afterwards, except a source that was open before a failed `backup`. Run `status`, or read the line `Next:` that the failed command printed. If `status` cannot run, find the state here.
+A power cut, a full disk or a closed terminal can stop any command. Nothing opens by itself afterwards, except a source that was open before a failed `backup`. Run `status` and do what its line `Next:` says, in that order. Every command that fails prints the same line. It prints one in every state of the machine, also when the rest of `status` cannot be read.
 
 | What stopped | State found | Next command |
 | --- | --- | --- |
-| `prepare-disk.sh` | Any | The same command. It goes on where it stopped. |
-| `install` or `restore` | `ready` was never written. Nobody opened this copy. | `empty unfinished`, then the same command again. |
+| `prepare-disk.sh` | Any | The same command. It goes on where it stopped, or prints what to clear first. |
+| `install` or `restore` | `ready` was never written. Nobody opened this copy. | `empty unfinished`, then the same command again. An `install` that had already written its first witness needs only `seal` and `open --allow-delivery`. |
 | `restore --drill` | The same | `empty unfinished`, then the drill again. |
+| `restore`, after its end | Closed, and still cut off | `isolate.sh off`, then `open --review` |
 | `open --review` | In review, and the web is not running | `open --review` again. It makes a new secret. |
 | `owner` | In review or open. The link was not shown. | `owner` again. The first link stops. |
 | `review`, before the decision was written | In review and closed | `seal`, `open --review`, then `review` again. The owners you admitted and their work are still there. |
@@ -428,8 +446,9 @@ Never restore again to repair an opening or a review. A new restore loses what t
 | `missing file` or `file and record disagree` | A published file is missing or damaged on the Docker disk. Check that disk. Do not delete the record. |
 | `missing or stale recovery approval` | Run `seal`, then the opening of its step. |
 | `the containers may reach other machines` | Run `isolate.sh on` with the image. After a restart, run it again. |
+| `the containers of this copy are not cut off`, `the isolation ended during the restore` | Run `isolate.sh on` with the image and read its error. Then follow the line `Next:`. |
 | `the containers are cut off from every network` | Run `isolate.sh off`. |
-| `failed during the check of the Compose files` | Install a Compose version that this guide names. Nothing was changed. |
+| `failed during the check of the Compose files` | Install a Compose version that this guide names. `install` and `restore` created nothing. After `update`, Weft is closed and the database is unchanged: run `update` again. |
 | `operator attention required` | Read the lines with `WARNING` above it. A receipt that cannot be read counts too. |
 | `rights head unsealed` | The source did not stop cleanly. Seal it, or see [the lost machine](#when-the-machine-is-lost). |
 | `a newer rights journal exists` | This witness is old. Find the newest one. |
