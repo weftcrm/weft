@@ -683,9 +683,9 @@ const { items, highest } = await client.readSeries({
 
 The RPC method is `records.series`, and it costs one of the 16 calls. It works for the types in `recordTypes` and for the types in `companyRecordTypes` that have subjects. Types with `scope: "company"` have no series.
 
-**What you get.** `items` holds every record of that type whose key starts with the prefix, in which the contact of the job is a subject, and which `readRecord` would give to the same person. The database reads them all in one moment, so a write that lands during the call is either all in or all out. The order is the order of the key, byte by byte, so write the numbers with the same count of digits (`001`, not `1`). Each record has `record_key` and those of `label`, `value` and `version` that the manifest may read. Without a read grant on `record_key` the answer is `denied`.
+**What you get.** `items` holds every record of that type whose key starts with the prefix, in which the contact of the job is a subject, and which `readRecord` would give to the same person. The database checks the rights and the consent and reads the records and `highest` in one moment. A write that lands during the call is either all in or all out, and a right taken away before that moment gives `denied`. The order is the order of the key, byte by byte, so write the numbers with the same count of digits (`001`, not `1`). Each record has `record_key` and those of `label`, `value` and `version` that the manifest may read. Without a read grant on `record_key` the answer is `denied`.
 
-**The prefix.** It is the start of a key and ends with `-` or `_`, so `visit-1_` never picks up `visit-10_`. Keys hold only `a-z`, `0-9`, `-` and `_`, up to 63 characters. A colon is not possible.
+**The prefix.** It has 2 to 62 characters. It is the start of a key and ends with `-` or `_`, so `visit-1_` never picks up `visit-10_`. Keys hold only `a-z`, `0-9`, `-` and `_`, up to 63 characters. A colon is not possible.
 
 **Refusals.** The list is never cut. A call that cannot give everything gives nothing:
 
@@ -706,7 +706,18 @@ For the first two, use a longer prefix, such as one side of the visit at a time.
 
 For a type in `recordTypes` the numbering belongs to one contact. For a type in `companyRecordTypes` it belongs to the company, as its keys do, so two contacts of one visit share it when they share the prefix. Start such keys with a value nobody can guess, and never with personal data.
 
-The number says something only while its records exist. It goes away with the last record of the numbering, and with the plugin. When a withdrawal of consent or an erasure removes records, the number goes back to the highest record that remains. From then on `highest` no longer shows an earlier loss in that numbering. Numbers start from the records present when the migration runs, and a restored copy has the numbers of its backup.
+**How long the number lasts.** The number says something only while its numbering has records. It goes away with the last one. Numbers start from the records present when the migration runs, and a restored copy has the numbers of its backup.
+
+| What happens | What `highest` says afterwards |
+| --- | --- |
+| One record is lost | The number stays. |
+| A person is erased, or withdraws the consent for that type | A number that came from a record of that person goes, also when the record was lost before. The number goes back to the highest record that remains, so it no longer shows an earlier loss, and a plugin may use a number again. A number that came from somebody else's record stays. |
+| The plugin is removed, and restored within 720 hours | Records and numbers are as they were. |
+| The plugin is removed, and the 720 hours pass | Records and numbers are deleted for good. A later installation starts empty. |
+
+Between the loss of a record and the erasure of its person, Weft remembers whose record gave the number. The **Export personal data** file counts these numbers under `recordSeries`, with the plugin and the type and without the key.
+
+**Time.** A call works on the records of the contact of the job. Records of other people under the same prefix do not slow it down. Records of this contact that the operator may not see, because of a second subject, still take a little time each.
 
 **Two people in one visit.** A record bound to both contacts is in the series of each. Records bound to one of them are only in the series of that one: read the other in a job of its own.
 

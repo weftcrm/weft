@@ -295,6 +295,45 @@ const queue = (plugin: Installed, subject: string) =>
     [subject, plugin.id],
   );
 
+/** Many records at once: the links are written without the triggers of a person's own save. */
+async function crowd(plugin: Installed, resource: string, subjects: string[], keys: string[]) {
+  if (resource === NOTES) return records(plugin, resource, subjects, keys);
+  await records(plugin, resource, [], keys);
+  await admin.query("set session_replication_role=replica");
+  try {
+    await admin.query(
+      `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+         select $1,'plugin',d.id,s,'plugin','Step',false from weft.plugin_company_records d, unnest($4::uuid[]) s
+          where d.plugin=$2 and d.resource=$3 and d.record_key=any($5)`,
+      [company, plugin.id, resource, subjects, keys],
+    );
+  } finally {
+    await admin.query("reset session_replication_role");
+  }
+}
+
+/** The answer of one call and the pages that PostgreSQL touched for it, nested functions included. */
+async function work(plugin: Installed, subject: string, resource: string) {
+  const open = await job(plugin, subject);
+  const values = [
+    createHash("sha256").update(open.token, "ascii").digest(),
+    plugin.name,
+    subject,
+    resource,
+    RUN,
+  ];
+  return asViewer(business, company, owner, async (client) => {
+    const call = "select weft.plugin_record_series($1,$2,$3,$4,$5) answer";
+    // The first calls fill the caches of the session.
+    let answer: unknown;
+    for (let warm = 0; warm < 6; warm++)
+      answer = (await client.query<{ answer: unknown }>(call, values)).rows[0]?.answer;
+    const plan = (await client.query(`explain (analyze, buffers, format json) ${call}`, values))
+      .rows[0]["QUERY PLAN"][0].Plan;
+    return { answer, pages: plan["Shared Hit Blocks"] + plan["Shared Read Blocks"] };
+  });
+}
+
 const STORES = [NOTES, STEPS] as const;
 
 it("gives the records of the prefix in the order of the key, and only them", async () => {
@@ -869,4 +908,162 @@ it("reads 99 records well inside the time of one call", { timeout: 60_000 }, asy
       `records.series of 99 ${type}: median ${times[6]!.toFixed(1)} ms, worst ${times[11]!.toFixed(1)} ms`,
     );
   }
+});
+
+it("gives no record when the right goes away between the first check and the read", async () => {
+  const subject = await person("Revoked sample");
+  const second = await person("Revoked second");
+  const changes: [
+    string,
+    readonly string[],
+    (plugin: Installed) => Promise<unknown>,
+    () => Promise<unknown>,
+  ][] = [
+    [
+      "right taken away",
+      STORES,
+      () => admin.query("update weft.contacts set site_id=$2 where id=$1", [subject, away]),
+      () => admin.query("update weft.contacts set site_id=$2 where id=$1", [subject, site]),
+    ],
+    ["consent withdrawn", [NOTES], (plugin) => queue(plugin, subject), sweep],
+  ];
+  const holder = await db.connect("admin");
+  try {
+    for (const [index, [name, types, change, after]] of changes.entries()) {
+      const plugin = await install(card(`com.example.revoked${index}`));
+      await records(plugin, NOTES, [subject], numbers(1, 2));
+      // The viewer reads the second person too, so the record alone would stay visible.
+      await records(plugin, STEPS, [subject, second], numbers(1, 2));
+      for (const type of types) {
+        const open = await job(plugin, subject);
+        expect(keysOf(await open.series(type))).toEqual(numbers(1, 2));
+        // Another session holds the row of the job, so the call waits after its first check.
+        await holder.query("begin");
+        await holder.query(
+          "select from weft.plugin_contexts where expires_at>clock_timestamp() for update",
+        );
+        const { pid } = (await holder.query("select pg_backend_pid() pid")).rows[0];
+        const reading = readPluginSeries(business, open.where, open.token, type, RUN, {
+          statementTimeoutMs: 10_000,
+        });
+        await expect
+          .poll(
+            async () =>
+              (
+                await admin.query(
+                  "select from pg_stat_activity where $1::int=any(pg_blocking_pids(pid))",
+                  [pid],
+                )
+              ).rowCount,
+            { timeout: 8_000 },
+          )
+          .toBe(1);
+        await change(plugin);
+        await holder.query("commit");
+        expect(await reading, `${name} ${type}`).toEqual(DENIED);
+        await after();
+      }
+    }
+  } finally {
+    await holder.query("rollback");
+    await holder.end();
+  }
+});
+
+it("does the same work whatever the number of hidden records", { timeout: 60_000 }, async () => {
+  const plugin = await install(card("com.example.work"));
+  const subject = await person("Work sample");
+  const empty = await person("Work empty");
+  const hidden = await person("Work hidden", away);
+  for (const type of STORES) {
+    await records(plugin, type, [subject], numbers(1, 5));
+    await records(plugin, type, [hidden], [`${RUN}9999`]);
+  }
+  const measure = async () => {
+    await admin.query(
+      "analyze weft.plugin_data, weft.plugin_company_records, weft.record_subjects, weft.plugin_record_runs",
+    );
+    const seen = [];
+    for (const type of STORES)
+      for (const who of [subject, empty]) seen.push(await work(plugin, who, type));
+    return seen;
+  };
+  const alone = await measure();
+  for (const type of STORES)
+    for (let part = 0; part < 4; part++)
+      await crowd(
+        plugin,
+        type,
+        [hidden],
+        Array.from({ length: 1000 }, (_, i) => `${RUN}${1000 + part * 1000 + i}`),
+      );
+  const crowded = await measure();
+  expect(crowded.map((one) => one.answer)).toEqual(alone.map((one) => one.answer));
+  // A bigger index may be a level deeper; nothing else may grow.
+  for (const [index, one] of crowded.entries())
+    expect(one.pages - alone[index]!.pages, "pages of hidden records").toBeLessThan(60);
+});
+
+it("keeps no number of a lost record after its person is gone", async () => {
+  const plugin = await install(card("com.example.residue"));
+  const other = await person("Residue other");
+  const third = await person("Residue third");
+  await records(plugin, STEPS, [other], numbers(1, 1));
+  const seen = async (prefix = RUN) =>
+    highest(await (await job(plugin, other)).series(STEPS, prefix));
+  // A withdrawal, with no record left to erase.
+  const withdrawn = await person("Residue withdrawn");
+  await records(plugin, STEPS, [withdrawn], numbers(9, 9));
+  await lose(plugin, STEPS, `${RUN}009`);
+  expect(await seen()).toBe(`${RUN}009`);
+  await queue(plugin, withdrawn);
+  await sweep();
+  expect(await seen(), "withdrawn").toBe(`${RUN}001`);
+  // The number of somebody else's lost record stays.
+  const kept = "lesson-7_";
+  await records(plugin, STEPS, [other], [`${kept}001`]);
+  await records(plugin, STEPS, [withdrawn], [`${kept}005`]);
+  await records(plugin, STEPS, [third], [`${kept}012`]);
+  await lose(plugin, STEPS, `${kept}012`);
+  await lose(plugin, STEPS, `${kept}005`);
+  // The erasure of the whole person, who shared the record and had absorbed another card.
+  const erased = await person("Residue erased");
+  const absorbed = await person("Residue absorbed");
+  await records(plugin, STEPS, [absorbed, third], numbers(8, 8));
+  await lose(plugin, STEPS, `${RUN}008`);
+  await records(plugin, STEPS, [erased], [`${kept}011`]);
+  await lose(plugin, STEPS, `${kept}011`);
+  await mergeContacts(business, company, owner, erased, absorbed);
+  expect(await seen()).toBe(`${RUN}008`);
+  // Until then the export of the person counts the number, without the key.
+  expect(await personRights(business, company, owner, erased, "export"), "exported").toMatchObject({
+    data: { recordSeries: [{ plugin: plugin.name, type: STEPS, numbers: 1 }] },
+  });
+  await admin.query("update weft.contacts set erased_at=clock_timestamp() where id=$1", [erased]);
+  expect(await seen(), "erased").toBe(`${RUN}001`);
+  expect(await seen(kept), "of another person").toBe(`${kept}012`);
+});
+
+it("erases with the person the number of a record that was lost before", async () => {
+  const plugin = await install(card("com.example.leaving"));
+  const other = await person("Leaving other");
+  const subject = await person("Leaving sample");
+  await records(plugin, STEPS, [other], numbers(1, 1));
+  await records(plugin, STEPS, [subject], numbers(9, 9));
+  await lose(plugin, STEPS, `${RUN}009`);
+  // No record is left, so nothing holds the erasure for a review.
+  expect(await personRights(business, company, owner, subject, "erase")).toEqual({ review: false });
+  expect(await runs(plugin), "leaving").toEqual([
+    { resource: STEPS, run: RUN, last: "001", live: 1 },
+  ]);
+  // A kept record goes with the person after its links, so an erasure needs no link.
+  await records(plugin, STEPS, [], numbers(9, 9));
+  await admin.query("begin");
+  await admin.query("select weft.purpose_engine_begin()");
+  await lose(plugin, STEPS, `${RUN}009`);
+  await admin.query("select weft.purpose_engine_end(true)");
+  await admin.query("commit");
+  expect(await runs(plugin), "erased without a link").toEqual([
+    { resource: STEPS, run: RUN, last: "001", live: 1 },
+  ]);
 });

@@ -6,6 +6,7 @@ import type { RecordMutant } from "./record-permission.mutants.ts";
 const series = "weft.plugin_record_series(bytea,text,uuid,text,text)";
 const keep = "weft.keep_record_run()";
 const forget = "weft.forget_record_run()";
+const leave = "weft.forget_lost_numbers()";
 
 const ORDER = "gives the records of the prefix in the order of the key, and only them";
 const LIMIT = "refuses above 99 records and never cuts the list";
@@ -21,6 +22,9 @@ const HIGHEST =
   "keeps the highest number after a record is lost, and says it only to who reads the numbering";
 const WITHDRAWN =
   "stops at once when consent is withdrawn, then keeps no number of the erased records";
+const REVOKED = "gives no record when the right goes away between the first check and the read";
+const WORK = "does the same work whatever the number of hidden records";
+const RESIDUE = "keeps no number of a lost record after its person is gone";
 
 const mutant = (test: string, fails: string, fn: string, from: string, to: string) =>
   ({ test, fails, fn, from, to }) satisfies RecordMutant;
@@ -45,8 +49,8 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     ORDER,
     "records",
     series,
-    "<p_prefix||'{'\n          and weft.purpose_subjects",
-    "<'z'\n          and weft.purpose_subjects",
+    "<p_prefix||'{'\n          and weft.company_link",
+    "<'z'\n          and weft.company_link",
   ),
   prefix_shape: mutant(
     "refuses a prefix that is not the start of a numbering",
@@ -77,15 +81,15 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     SUBJECT,
     "left",
     series,
-    "and weft.purpose_subjects(d.id) && (select weft.purpose_tree(p_target))",
-    "",
+    "l.company_id=tenant and l.subject_id=p.id",
+    "l.company_id=tenant",
   ),
   merged: mutant(
     SUBJECT,
     "merged",
     series,
-    "(select weft.purpose_tree(p_target))",
-    "array[p_target]",
+    "unnest(weft.purpose_tree(p_target))",
+    "unnest(array[p_target])",
   ),
   context: mutant(
     CLOSED,
@@ -114,8 +118,8 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     WITHDRAWN,
     "waiting",
     series,
-    "if weft.purpose_stopped(card.id,p_resource,array[p_target]) then",
-    "if false then",
+    "and not weft.purpose_stopped(card.id,p_resource,array[p_target])",
+    "",
   ),
   shared: mutant(
     "hides a shared record while the erasure of its other person waits",
@@ -147,26 +151,49 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "where weft.record_run(o.record_key)=p_prefix",
     "",
   ),
-  lost: mutant(HIGHEST, "lost", forget, "if weft.purpose_engine_active() then", "if true then"),
+  same_rights: mutant(
+    REVOKED,
+    "right taken away course.notes",
+    series,
+    "(weft.plugin_context_for(p_token,viewer,p_plugin,'core.plugin.records@1',p_target,clock_timestamp())).id is not null\n      and viewer=",
+    "viewer=",
+  ),
+  hidden_work: mutant(
+    WORK,
+    "pages of hidden records",
+    series,
+    "l.ended_at from weft.record_subjects l\n        where l.company_id=tenant and l.subject_id=p.id offset 0) s\n      where ",
+    "l.ended_at,l.subject_id from weft.record_subjects l\n        where l.company_id=tenant offset 0) s\n      where s.subject_id=p.id and ",
+  ),
+  residue: mutant(RESIDUE, "withdrawn", leave, "r.lost && weft.purpose_tree(person)", "false"),
+  residue_merged: mutant(RESIDUE, "erased", leave, "weft.purpose_tree(person)", "array[person]"),
+  residue_other: mutant(
+    RESIDUE,
+    "exported",
+    forget,
+    "case when r.last<>number then r.lost when erasing",
+    "case when erasing",
+  ),
+  lost: mutant(HIGHEST, "lost", forget, "erasing and r.last=number", "r.last=number"),
   lower: mutant(
     HIGHEST,
     "lower",
     keep,
-    "case when excluded.last::numeric>r.last::numeric then excluded.last else r.last end",
-    "excluded.last",
+    "last=case when excluded.last::numeric>=r.last::numeric then excluded.last else r.last end",
+    "last=excluded.last",
   ),
   numeric: mutant(
     HIGHEST,
     "numeric",
     keep,
-    "excluded.last::numeric>r.last::numeric",
-    "excluded.last>r.last",
+    "last=case when excluded.last::numeric>=r.last::numeric",
+    "last=case when excluded.last>=r.last",
   ),
   erased: mutant(
-    WITHDRAWN,
-    "after the sweep",
+    "erases with the person the number of a record that was lost before",
+    "erased without a link",
     forget,
-    "if weft.purpose_engine_active() then",
-    "if false then",
+    "erasing and r.last=number",
+    "false",
   ),
 };
