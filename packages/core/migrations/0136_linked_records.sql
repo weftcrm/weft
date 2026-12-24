@@ -81,7 +81,8 @@ begin
 end $$;
 
 -- The right on a record of `linked` is on the record, not on its type. A read proves it in an earlier
--- statement and only by key, so it is proved here again, on the row that gives the value.
+-- statement and only by key, so it is proved here again, on the row that gives the value. So is the
+-- web session, which can end between the two.
 create or replace function weft.interactive_page(ctx weft.plugin_contexts,p_plugin text,p_resource text,p_fields text[],
   p_record_key text,p_after text,p_limit integer) returns jsonb
 language sql stable set search_path='' as $$
@@ -95,7 +96,8 @@ language sql stable set search_path='' as $$
           and r.plugin=p.id and r.resource=p_resource and r.company_scoped<>ctx.call_linked
           and case when ctx.call_linked then weft.interactive_own(ctx,r) else ctx.call_target=p.company_id end
       ) d
-      where p.company_id=ctx.company_id and p.plugin_id=p_plugin and (p_record_key is null or d.record_key=p_record_key)
+      where ctx.person=weft.require_web_credential() and p.company_id=ctx.company_id and p.plugin_id=p_plugin
+        and (p_record_key is null or d.record_key=p_record_key)
         and (p_after is null or d.record_key collate "C">p_after collate "C")
       order by d.record_key collate "C" limit p_limit+1
   ), counted as (
@@ -186,8 +188,8 @@ begin
   return answer;
 end $$;
 
--- What Weft itself tells an operation when it starts, in the one statement that proves the right on
--- the contact. 'site' is the branch of the contact, which always has exactly one. 'proof' is the
+-- What Weft itself tells an operation when it starts, in the one statement that proves the web
+-- session and the right on the contact. 'site' is the branch of the contact, which always has exactly one. 'proof' is the
 -- record that proves the live consent of the operation's purpose, the first by key when there are
 -- more: its key, for the plugin, and what weft.valid_evidence weighs, for the host. Another record
 -- can take the key, and a consent can end and come back, so the key alone names no proof. It is
@@ -213,7 +215,7 @@ begin
       where p.company_id=ctx.company_id and p.plugin_id=p_plugin
         and weft.valid_evidence(p_target,a->>'purpose',evidence)
       order by proof.record_key collate "C",state.id limit 1)) into answer
-    from weft.contacts c where c.company_id=ctx.company_id and c.id=p_target
+    from weft.contacts c where ctx.person=weft.require_web_credential() and c.company_id=ctx.company_id and c.id=p_target
       and (weft.plugin_context_for(p_token,ctx.person,p_plugin,'core.plugin.records@1',p_target,clock_timestamp())).id is not null;
   perform weft.interactive_leave(ctx.id);
   return answer;

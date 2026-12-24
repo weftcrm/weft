@@ -2172,14 +2172,18 @@ it("takes for a page only the records of its own scope, type and key", async () 
     );
   }
   await admin.query("reset session_replication_role");
-  // The administrator has no row policy, so the statement alone decides.
+  // The administrator has no row policy, so the statement alone decides. It asks for a live session.
+  const root = new pg.Pool({ connectionString: db.adminUrl, max: 1 });
   const page = async (target: string, resource: string, key: string | null = null) =>
     (
-      await admin.query<{ page: { items: { record_key: string }[]; ids: string[] } }>(
-        `select weft.interactive_page(jsonb_populate_record(null::weft.plugin_contexts,
-          jsonb_build_object('company_id',$1::uuid,'target',$2::uuid,'call_target',$3::uuid,'call_linked',false)),
+      await asViewer(root, company, seller, (client) =>
+        client.query<{ page: { items: { record_key: string }[]; ids: string[] } }>(
+          `select weft.interactive_page(jsonb_populate_record(null::weft.plugin_contexts,
+          jsonb_build_object('company_id',$1::uuid,'target',$2::uuid,'call_target',$3::uuid,'call_linked',false,
+            'person',$7::uuid)),
           $4,$5,array['record_key'],$6,null,50) as page`,
-        [company, id, target, PLUGIN, resource, key],
+          [company, id, target, PLUGIN, resource, key, seller.id],
+        ),
       )
     ).rows[0]?.page.items
       .map((item) => item.record_key)
@@ -2201,6 +2205,7 @@ it("takes for a page only the records of its own scope, type and key", async () 
       expect(await read("scope-c")).toMatchObject({ status: "missing" });
     });
   } finally {
+    await root.end();
     await admin.query("set session_replication_role=replica");
     for (const table of ["plugin_company_records", "plugin_data"])
       await admin.query(`delete from weft.${table} where record_key like 'scope-%'`);

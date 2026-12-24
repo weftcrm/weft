@@ -42,8 +42,10 @@ export interface PluginInteractiveInput<Values = Readonly<Record<string, unknown
   recordId: string;
   /** The person who asks, given by Weft. */
   operatorId: string;
-  /** The branch of the contact, given by Weft. A contact always has exactly one. If it changes
-   * during the job, nothing is saved and the page gets `busy`. */
+  /** The branch of the contact, given by Weft. A contact always has exactly one. Weft
+   * compares it at the start and at the end: if it is different, nothing is saved and the page gets
+   * `busy`. A contact that went to another branch and came back during the job is in the same
+   * branch, and the call may save. */
   siteId: string;
   /** Only with a `purpose`: the key of the record that proves the contact's live consent. */
   proofId?: string;

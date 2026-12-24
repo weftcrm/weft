@@ -22,6 +22,9 @@ const ALONE = "creates only for the contact alone, and changes nothing";
 const AGAIN = "proves again that the operation names the type of a record";
 const RACE =
   "answers as for a key never used when a visits.joint gives its key to a restricted record during the read";
+const SESSION = (name: string) =>
+  `gives nothing when the session ends between the statements of a ${name}`;
+const VIEWER = "ctx.person=weft.require_web_credential()";
 const ending = (name: string) =>
   `gives no answer from a record that ${name} after records.series of a show`;
 
@@ -162,4 +165,6 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     ")).id is not null;",
     ")).id is not null or true;",
   ),
+  session: mutant(SESSION("start"), "ended session", start, VIEWER, "true"),
+  session_page: mutant(SESSION("read"), "ended session", page, VIEWER, "true"),
 };

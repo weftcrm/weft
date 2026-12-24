@@ -26,6 +26,7 @@ import {
   issueInstallCode,
   issuePluginContext,
   JOBS_ROLE,
+  listPluginRecords,
   mergeContacts,
   type PluginContextTarget,
   parsePrivateTrustConfig,
@@ -39,7 +40,11 @@ import {
   setPersonSites,
   withCompany,
 } from "../../src/index.ts";
-import { checkInteractive, type PluginRecordWrite } from "../../src/plugin-context.ts";
+import {
+  checkInteractive,
+  interactiveStart,
+  type PluginRecordWrite,
+} from "../../src/plugin-context.ts";
 import { RunnerError } from "../../src/plugin-runner/errors.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import * as supervisor from "../../src/plugin-runner/supervisor.ts";
@@ -347,6 +352,8 @@ async function within<T>(
   use: (rules: {
     read: (resource: string, key: string) => ReturnType<typeof readPluginRecord>;
     series: (resource: string, prefix: string) => ReturnType<typeof readPluginSeries>;
+    list: (resource: string) => ReturnType<typeof listPluginRecords>;
+    start: () => ReturnType<typeof interactiveStart>;
     check: (job: {
       read?: string[];
       writes?: PluginRecordWrite[];
@@ -372,6 +379,9 @@ async function within<T>(
       token: createHash("sha256").update(token, "ascii").digest(),
       read: (resource, key) => readPluginRecord(business, target, token, resource, key, ALL),
       series: (resource, prefix) => readPluginSeries(business, target, token, resource, prefix),
+      list: (resource) =>
+        listPluginRecords(business, target, token, { resource, fields: ["value"] }),
+      start: () => interactiveStart(business, target, token),
       async check({ read = [], writes }) {
         const live = await admin.query(
           `select k.version,p.manifest,k.code_digest digest from weft.plugins p join weft.private_plugin_packages k
@@ -538,17 +548,67 @@ it.each([
 
 it("tells the branch only to a person who may open the contact at that moment", async () => {
   const id = await contact();
-  await within(id, "visits.look@1", async ({ token }) => {
-    const start = () =>
-      asViewer(business, company, seller, async (client) => {
-        const sql = "select weft.interactive_start($1,$2,$3) as start";
-        return (await client.query(sql, [token, PLUGIN, id])).rows[0]?.start;
-      });
+  await within(id, "visits.look@1", async ({ start }) => {
     expect(await start()).toEqual({ site, proof: null });
     await move(id, closedBranch);
     expect(await start(), "closed branch").toBeNull();
   });
 });
+
+it.each(["start", "read", "list", "series"] as const)(
+  "gives nothing when the session ends between the statements of a %s",
+  async (name) => {
+    const id = await contact();
+    await records(JOINT, [id], ["end_01"], "mine");
+    await records(ROOMS, [], ["end_01"], "blue");
+    const visitor = await actor(seller.id);
+    const hold = 4245;
+    // The call waits after it proved the session and before the statement that gives the value.
+    const opened = "old.call_xact is null and new.call_xact is not null";
+    await admin.query(`create function weft.fixture_pause() returns trigger language plpgsql as $$
+        begin perform pg_advisory_xact_lock(${hold}); return null; end $$;
+      create trigger fixture_pause after update on weft.plugin_contexts for each row
+        when (${name === "start" ? opened : "new.calls_used>old.calls_used"})
+        execute function weft.fixture_pause()`);
+    const answers: unknown[] = [];
+    try {
+      const job = within(
+        id,
+        "visits.keep@1",
+        async ({ start, read, list, series }) => {
+          const ask = {
+            start,
+            read: () => read(JOINT, "end_01"),
+            list: () => list(ROOMS),
+            series: () => series(JOINT, "end_"),
+          }[name];
+          answers.push(JSON.stringify(await ask()));
+          await admin.query("select pg_advisory_lock($1)", [hold]);
+          const asking = ask();
+          await vi.waitFor(async () => {
+            const waits =
+              "select 1 from pg_locks where locktype='advisory' and objid=$1 and not granted";
+            expect((await admin.query(waits, [hold])).rowCount).toBe(1);
+          });
+          const end = "delete from weft_auth.sessions where token=$1";
+          await admin.query(end, [visitor.credential.session]);
+          await admin.query("select pg_advisory_unlock($1)", [hold]);
+          answers.push(await asking);
+        },
+        visitor,
+      );
+      // Without a session nobody can release the context either.
+      await expect(job).rejects.toThrow("the session does not prove a person");
+    } finally {
+      await admin.query("select pg_advisory_unlock_all()");
+      await admin.query(`drop trigger fixture_pause on weft.plugin_contexts;
+        drop function weft.fixture_pause()`);
+      await admin.query("delete from weft.plugin_company_records where record_key='end_01'");
+    }
+    expect(answers[0]).toMatch(/mine|blue|"site"/);
+    expect(answers[1], "ended session").toEqual(name === "start" ? null : NEVER);
+  },
+);
 
 it("starts nothing when no record proves the consent any more", async () => {
   const id = await agreed();
