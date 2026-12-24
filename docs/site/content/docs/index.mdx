@@ -33,16 +33,16 @@ This is an early version. Today Weft has:
 - notifications: a bell in the main menu when a teammate assigns you a task, and an email that links back to Weft when you turn it on;
 - appearance: light, dark or system colours for each person, keyboard shortcuts with a command bar and a switch for single-key shortcuts, a layout for phones, and a company appearance (action colour, font, text size, corners) that only the owner changes, with a contrast check that the database enforces too;
 - a disk cap, 5 GB on a new instance, that only the owner can raise, with an alert before it;
-- an install script for a test server with Docker Compose;
+- an install script for a test server with Docker Compose, and [commands for one dedicated server](/docs/self-hosting/dedicated) with encrypted backups and a rehearsed restore;
 - a status page, `/stato`, that shows whether the database is ready;
 - checking and explaining plugin manifests, installing, disabling, removing and restoring declarative plugins, and displaying tabs from enabled plugins on contact pages;
-- products, variants and euro price lists, with VAT included or excluded; the line preview waits until the selected tax regime is ready; the Italy and San Marino packs ship as data, and San Marino stays unverified until the owner records the check; a deal belongs to one contact, and a won deal makes that contact a customer; draft quotes take a number, have revisions and print as an A4 PDF; an [order](/docs/sales/quotes#orders) keeps the accepted quote’s totals and has its own number and revisions;
+- products, variants and euro price lists, with VAT included or excluded; the line preview waits until the selected tax regime is ready; the Italy and San Marino packs ship as data, and San Marino stays unverified until the owner records the check; a deal belongs to one contact, and a won deal makes that contact a customer; draft quotes take a number, have revisions and print as an A4 PDF; a customer accepts on paper or [signs on a tablet with a code sent by SMS](/docs/sales/quotes#signing-on-a-tablet-with-an-sms-code); an [order](/docs/sales/quotes#orders) keeps the accepted quote’s totals and has its own number and revisions;
 - the official Sales plugin, installed on the first full session of a plugin manager only when an enabled pack provides `tax.regime` version 1 and has its regime document stored, otherwise answering `capability_missing`, and left off until the barrier report allows it; its four actions still answer that they are not ready;
 - editing contact phone numbers and defining and editing custom fields on contacts.
 
 When Sales is enabled, the barrier report is `barrier_ready`, and the artefact store is set, the web app starts the target runner for a declared Sales action. Until then that action does not run plugin code. Dedicated Linux engineering hosts and Linux CI can still run plugin code.
 
-Owners can manage [AI credits](/docs/team/ai-credits). Editing other basic contact details, deleting contacts and live AI providers are still to come.
+Owners can manage [AI credits](/docs/team/ai-credits) and connect an AI provider with the company's own key. Each person can connect a [personal AI subscription](/docs/team/personal-ai) when the installation has the optional executor. Editing other basic contact details and deleting contacts are still to come.
 
 The interface is in English and Italian. Weft follows the language of the browser, and uses English when the browser asks for neither. In **Settings**, a person can pick the language; Weft remembers that choice in that browser.
 
@@ -66,14 +66,14 @@ The interface is in English and Italian. Weft follows the language of the browse
 - [Meta Lead Ads](/docs/crm/meta-leads) covers direct signed Page events, form mapping, duplicate review and recovery every 15 minutes.
 - [SMS service delivery](/docs/crm/sms) covers timed verification codes, owner-approved fixed service templates, EU provider delivery, spend caps, rate limits and signed delivery webhooks.
 - [Google Calendar](/docs/crm/google-calendar): connect your primary calendar, sync assigned appointments and review conflicting changes.
-- [Conversations](/docs/crm/conversations): channel inbox, conversation email, WhatsApp Business, shared templates, quick replies, message visibility and archive imports.
+- [Conversations](/docs/crm/conversations): channel inbox, conversation email, WhatsApp Business, WhatsApp Web with appointment reminders, shared templates, quick replies, message visibility and archive imports.
 - [Contacts](/docs/crm/contacts): the list and its filters, adding a contact, a contact's page, its status and its notes, possible duplicates and merging two contacts, calls, meetings and tasks with the agenda, and who sees what.
 - [Record types](/docs/crm/record-types) covers the Visita demo, schema limits, additive versions and record history.
 - [Products](/docs/sales/products): products and variants.
 - [Deals](/docs/sales/deals): stages, the board, and a won deal making a contact a customer.
-- [Quotes](/docs/sales/quotes): a draft quote for one contact, line kinds, and a line that names a price-list item by id.
+- [Quotes](/docs/sales/quotes): a draft quote for one contact, line kinds, a line that names a price-list item by id, acceptance on paper or with a code sent by SMS, orders, the cover letter and the supplier link.
 - [Numbering](/docs/sales/numbering): quote and order series, prefixes and formats, gap-free numbers, cancellation and revisions.
-- [Print](/docs/sales/print): the A4 PDF of a quote, the company details and terms of sale boxes, and the same file for the same revision.
+- [Print](/docs/sales/print): the A4 PDF of a quote, the company details and terms of sale boxes, the same file for the same revision, and plugin documents.
 - [Price lists](/docs/sales/price-lists): euro lists, VAT included or excluded, and the line preview.
 - [Tax regime](/docs/sales/tax): one regime per company, the Italy and San Marino packs, and the unverified mark.
 - [Company knowledge](/docs/team/knowledge) covers owner review, internal and public audiences, PDF limits and live citations.
@@ -84,7 +84,7 @@ The interface is in English and Italian. Weft follows the language of the browse
 - [Plugins](/docs/developers/plugins): the plugin card, `weft plugin check` and the plugin SDK.
 - [Assistants](/docs/agents) points at connection, the tool catalogue, confirmations, security and examples. No live client is recorded as verified.
 - [Connect an assistant](/docs/agents/connect) explains discovery, public-client OAuth, `POST /mcp` and the request limits. Assistants stay disabled until an owner turns them on. The client table is empty. Claude is not verified.
-- [Assistant tool catalogue](/docs/agents/tools) explains read access, immediate changes and changes that need approval, including the two optional read-only Sales lists.
+- [Assistant tool catalogue](/docs/agents/tools) explains read access, immediate changes and changes that need approval, including the four optional read-only Sales lists.
 - [Confirmations](/docs/agents/confirmations) explains `request_key`, polling `confirmation_result` and the 15-minute review in Weft.
 - [Assistant security](/docs/agents/security) explains the public-client limit and untrusted CRM data.
 - [Assistant examples](/docs/agents/examples) shows sample calls. They are not a live-client result.
