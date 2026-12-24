@@ -72,6 +72,8 @@ The manifest check is syntactic. A DNS name can resolve to a private or loopback
 
 In Settings, the owner connects an enabled installation to the declared origin or enters one for `configured-at-install`. Verify the displayed origin before entering a Bearer token. Rotation keeps that origin and replaces the opaque reference. Disconnect to change the origin. Successful changes record the actor, installation, connector name and operation in history. The audit entry contains neither the token nor its reference. Disabling blocks use, and uninstalling or replacing the manifest removes stored credentials.
 
+**A secret goes only in the vault.** Never put a key, a token, a password or an address that contains one in the manifest, in plugin data, in records or in settings. When a company restores a backup, Weft forgets every credential of the vault, so that the copy cannot act outside. It does not look for credentials in the JSON of a plugin: one hidden there would still work in the copy.
+
 The manifest's `secretRef` names a slot, never a credential. The core binds each encrypted token to the company, installation, connector, slot, origin, reference and key identifier. For boolean delivery, the internal dispatcher checks an owner web session, the current reference, the method, the literal route and the body limit. It releases the database connection before DNS and checks the live reference again after resolution. Revocation blocks new requests but cannot recall a request already authorized. Bodies must be JSON. The dispatcher injects authorization itself, makes one attempt with a five-second timeout and returns only success or failure. A timeout can leave the outcome unknown. Check the provider before marking an uncertain effect verified. No plugin RPC or assistant tool grants access to the vault.
 
 ### Bounded connector replies
@@ -234,7 +236,7 @@ Weft remembers a key for thirty days, with the plugin, the contact, the person, 
 | `already_saved` | 200 | This key was saved before. There is no `output`. |
 | `busy` | 503 | The queue is full or the wait is over. Nothing was saved. Try again after `Retry-After`. |
 | `invalid` | 400 | The request does not match the declaration. |
-| `permission_lost` | 403 | The session, the role or the place does not allow it, or a record that the job read is no longer open to it. |
+| `permission_lost` | 403 | The session, the role or the place does not allow it, or a record that the job read is no longer open to it. A restored copy answers this to every call until its review is closed. |
 | `consent_missing` | 409 | There is no live consent for the declared purpose, or this person may not read it. |
 | `plugin_disabled`, `plugin_updated`, `plugin_invalid` | 409 | The plugin changed or cannot be verified. |
 | `conflict` | 409 | A record changed after the plugin read it. |
@@ -283,7 +285,7 @@ People go first. After three people in a row, a waiting background job takes the
 - A plugin that does not declare `interactive` needs no change. Its card, its stored records and its jobs behave as before, except that a second job now waits where it was refused with `runner_busy`.
 - An older Weft refuses a card with `interactive` as an unknown property. Declare the first Weft plugin engine you tested in `engines.weft`.
 - Within one action version, keep the input and output compatible. To change the contract, declare a new version of the action.
-- A saved key is still found after an update of the plugin. Removing the plugin with its data forgets its keys.
+- A saved key is still found after an update of the plugin, and in a copy restored from a backup that holds the write. Removing the plugin with its data forgets its keys.
 - Signed private packages that are already installed keep working. Weft writes their review next to the bundle when it installs or loads them, and the launcher asks for it before it runs the code. On a server with your own configuration, MCP writes it too, so a package that only assistants use keeps working after the upgrade. MCP must be able to write to the store for that.
 - In a published installation, private code through assistants is not available, as before.
 

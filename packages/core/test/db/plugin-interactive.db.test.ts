@@ -27,6 +27,7 @@ import {
   issuePluginContext,
   JOBS_ROLE,
   listPluginRecords,
+  MIGRATOR_ROLE,
   mergeContacts,
   type PluginContextTarget,
   parsePrivateTrustConfig,
@@ -53,6 +54,8 @@ import { RunnerError } from "../../src/plugin-runner/errors.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { MAX_INTERACTIVE_READ, MAX_INTERACTIVE_WRITES } from "../../src/plugin-runner/index.ts";
 import * as supervisor from "../../src/plugin-runner/supervisor.ts";
+import { type RightsReplica, replayRights, replicateRights } from "../../src/restore.ts";
+import { coreStores } from "../../src/rights.ts";
 import {
   createTestDatabase,
   openFullSession,
@@ -973,6 +976,72 @@ it.each(moments)("drops a call whose plugin is disabled while it is %s", async (
   }
 });
 
+const phase = (text: string | null) =>
+  admin.query(`comment on schema weft_meta is ${text === null ? "null" : `'${text}'`}`);
+it("serves nothing while a restored copy is under review", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  stage.plugin = saving;
+  expect((await call(id, { key })).status).toBe("ok");
+  const before = [await rows(id), await receipts(id)];
+  const denied = { status: "permission_lost" };
+  try {
+    // A phase that nobody knows counts as a review.
+    for (const closed of ["review", "unknown-example"]) {
+      await phase(closed);
+      expect(await call(id, price), closed).toEqual(denied);
+      expect(await call(id, { input: { width: 9 } }), closed).toEqual(denied);
+      expect(await call(id, { key }), closed).toEqual(denied);
+    }
+    expect([opened, ran]).toEqual([1, 1]);
+    expect([await rows(id), await receipts(id)]).toEqual(before);
+    // The key that the archive holds is still known after the opening.
+    await phase("open");
+    expect(await call(id, { key })).toEqual({ status: "already_saved" });
+    expect((await call(id, price)).status).toBe("ok");
+  } finally {
+    await phase(null);
+  }
+});
+
+it.each(moments)("drops a call when a review begins while it is %s", async (moment) => {
+  const id = await contact();
+  until(moment, () => phase("review"));
+  try {
+    expect(await call(id)).toEqual({ status: "permission_lost" });
+    expect([await rows(id), await receipts(id)]).toEqual([[], []]);
+    expect(ran).toBe(moment === "waiting" ? 0 : 1);
+  } finally {
+    await phase(null);
+  }
+});
+
+it("forgets the key of a person whose erasure an older copy takes from the journal", async () => {
+  const [gone, kept] = [await contact("Elena Blu"), await contact("Dario Verdi")];
+  const keys = { [gone]: randomUUID(), [kept]: randomUUID() };
+  // A record of the plugin would keep the person for a decision of the owner.
+  stage.plugin = async () => ({});
+  for (const id of [gone, kept]) expect((await call(id, { key: keys[id] })).status).toBe("ok");
+  const migrator = db.pool(MIGRATOR_ROLE);
+  let entries: Parameters<RightsReplica["replicate"]>[1] = [];
+  const replica: RightsReplica = {
+    async replicate(_, all) {
+      entries = all;
+    },
+    async verifiedSnapshot() {
+      return { entries, head: entries.length };
+    },
+  };
+  await replicateRights(migrator, company, replica);
+  // This database is the archive. The person was erased after it was made.
+  const ordinal = entries.length + 1;
+  entries = [...entries, { id: randomUUID(), ordinal, operation: 1, subject: gone }];
+  await replayRights(migrator, company, replica, coreStores, new Map());
+  expect(await receipts(gone)).toEqual([]);
+  expect(await receipts(kept)).toHaveLength(1);
+  expect(await call(kept, { key: keys[kept] })).toEqual({ status: "already_saved" });
+});
+
 it.each(moments)("drops a call whose consent is withdrawn while it is %s", async (moment) => {
   const id = await contact();
   const health = { operation: "panels.fit@1" };
@@ -1450,7 +1519,7 @@ it("answers no record that it cannot name to the host", async () => {
   const reader = await source("interactive_record_read");
   await admin.query(page.replace("p.plugin_id=p_plugin", "p.plugin_id=p_plugin and false"));
   try {
-    expect(await read()).toEqual(["denied", "ok"]);
+    expect(await read()).toEqual(["missing", "ok"]);
   } finally {
     await admin.query(page);
   }

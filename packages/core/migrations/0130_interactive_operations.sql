@@ -79,13 +79,21 @@ create policy plugin_interactive on weft.plugin_data as restrictive for all
     else contact_id=(select weft.interactive_contact())
       and weft.interactive_alone(id,(select weft.interactive_contact())) end);
 
+-- Whether calls are served at all. A restored copy under review starts no job and saves nothing
+-- that a job made. The console of the operator declares the phase, and one that nobody knows
+-- counts as a review. An installation without that console has no phase.
+create function weft.interactive_open() returns boolean language sql stable set search_path='' as $$
+  select coalesce(obj_description('weft_meta'::regnamespace,'pg_namespace'),'open')='open'
+$$;
+revoke all on function weft.interactive_open() from public;
+
 create function weft.interactive_issue(
   p_hash bytea, p_plugin text, p_target uuid, p_publisher text, p_action text
 ) returns boolean language plpgsql volatile security definer set search_path='' as $$
 declare company uuid:=weft.require_company();
 begin
   perform weft.require_web_credential();
-  if p_action is null or p_target is null or p_target=company or not exists(select from weft.plugins p
+  if not weft.interactive_open() or p_action is null or p_target is null or p_target=company or not exists(select from weft.plugins p
       where p.company_id=company and p.plugin_id=p_plugin and p.state='enabled'
         and weft.interactive_action(p.manifest,p_action) is not null)
     or weft.plugin_context_issue(p_hash,p_plugin,'core.plugin.records@1',p_target,null,null,p_publisher) is not true
@@ -111,6 +119,7 @@ declare
   action jsonb;
   scope text:='contact';
 begin
+  if not weft.interactive_open() then return null; end if;
   if p_write then perform weft.lock_team(company); end if;
   select p.manifest into card from weft.plugins p
     where p.company_id=company and p.plugin_id=p_plugin and p.state='enabled' for share;
@@ -196,7 +205,7 @@ begin
   answer := weft.plugin_record_read(p_token,p_plugin,ctx.call_target,p_resource,p_record_key,p_fields);
   if answer->>'status'='ok' then
     page := weft.interactive_page(ctx,p_plugin,p_resource,p_fields,p_record_key,null,1);
-    answer := case when page#>'{items,0}' is null then '{"status":"denied"}'
+    answer := case when page#>'{items,0}' is null then '{"status":"missing"}'
       else jsonb_build_object('status','ok','record',page#>'{items,0}','ids',page->'ids') end;
   end if;
   perform weft.interactive_leave(ctx.id);

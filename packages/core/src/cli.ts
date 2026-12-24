@@ -71,9 +71,9 @@ import pg from "pg";
 import { checkAiBudget } from "./ai/budget.ts";
 import { cleanupPersonalAccounts } from "./ai/personal.ts";
 import { calendarTick, runCalendar } from "./calendar.ts";
-import { sweepStoredFiles } from "./files.ts";
+import { dropStoredBytes, sweepStoredFiles } from "./files.ts";
 import { loadFixture } from "./fixture.ts";
-import { createPool } from "./index.ts";
+import { createPool, withCompany } from "./index.ts";
 import {
   deliverPendingEffects,
   type EffectAdapter,
@@ -90,6 +90,7 @@ import { sweepNotifications } from "./notifications.ts";
 import { CompanySetUpError, INSTALL_CODE_VALID_HOURS, issueInstallCode } from "./owner.ts";
 import { sweepPlugins, sweepPurposeErasures } from "./plugins.ts";
 import { deliverPush, pushSettings, runPush } from "./push-worker.ts";
+import { mayExpire } from "./recovery-review.ts";
 import { INDEXER_ROLE, JOBS_ROLE, provisionDatabase, provisionRoles, ROLES } from "./roles.ts";
 
 function requireEnv(name: string): string {
@@ -281,8 +282,11 @@ async function main(command: string | undefined): Promise<void> {
       const companyId = requireEnv("WEFT_COMPANY_ID");
       const pool = createPool(requireEnv("WEFT_JOBS_DATABASE_URL"), { role: JOBS_ROLE, max: 2 });
       const sweep = async () => {
+        // Unknown counts as a review: then nothing expires.
+        let review = true;
         try {
-          await sweepStoredFiles(pool, companyId);
+          review = !(await withCompany(pool, companyId, mayExpire));
+          await (review ? dropStoredBytes : sweepStoredFiles)(pool, companyId);
         } catch (error) {
           // The code only: a message can carry a path, and a connection
           // failure can carry the database URL.
@@ -291,6 +295,15 @@ async function main(command: string | undefined): Promise<void> {
           console.error(`weft worker: file retention could not finish${detail}`);
           if (once) throw new Error("file retention could not finish");
         }
+        try {
+          await sweepPurposeErasures(pool, companyId);
+        } catch {
+          console.error("weft worker: purpose erasure could not finish");
+          if (once) throw new Error("purpose erasure could not finish");
+        }
+        // A restored copy under review only finishes its erasures. Nothing expires
+        // before somebody has decided what goes on.
+        if (review) return;
         // Old and read notifications (S24), with mail on or off. A no-op
         // until migration 0028 grants it.
         try {
@@ -310,12 +323,6 @@ async function main(command: string | undefined): Promise<void> {
         } catch {
           console.error("weft worker: plugin retention could not finish");
           if (once) throw new Error("plugin retention could not finish");
-        }
-        try {
-          await sweepPurposeErasures(pool, companyId);
-        } catch {
-          console.error("weft worker: purpose erasure could not finish");
-          if (once) throw new Error("purpose erasure could not finish");
         }
       };
       try {
