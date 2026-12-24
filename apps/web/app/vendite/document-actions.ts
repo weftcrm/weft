@@ -90,9 +90,10 @@ export async function documentAction(_: DocumentState, data: FormData): Promise<
       return { message: it ? "Verifica registrata." : "Review saved." };
     }
     if (mode === "original")
-      return originalDocument(client, quote, id).catch(() => ({
-        message: it ? "Documento non disponibile." : "Document unavailable.",
-      }));
+      return originalDocument(client, quote, id).then(
+        (original) => ({ ...original, id }),
+        () => ({ message: it ? "Documento non disponibile." : "Document unavailable." }),
+      );
     const supplier = data.has("line");
     if (mode === "confirm") {
       const result = await confirmPluginDocument(client, quote, id, supplier);

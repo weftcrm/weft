@@ -84,6 +84,11 @@ function Editor({
   const key = useRef("");
   const uncertain = useRef(false);
   const lock = useRef(false);
+  // A refusal or another choice makes the requests already sent old: their answers, late or
+  // failed, never write into the page.
+  const era = useRef(0);
+  // The last request of proposals that has no answer yet.
+  const proposing = useRef<object>(undefined);
   const title = useId();
   const t = translator(locale);
   const label = (k: string) =>
@@ -116,6 +121,15 @@ function Editor({
   const structured = usesStructure(flow);
   // The server decides what is shown and saved; the browser repeats it only to draw.
   const owners = fieldPersons(flow);
+  // Fields whose answer is a sheet or a record that the page reads from elsewhere.
+  const sources = new Set(
+    flow.blocks.flatMap((b) => (b.component === "sheet" || b.component === "pick" ? [b.name] : [])),
+  );
+  const choices = new Set(
+    flow.blocks.flatMap((b) =>
+      ["sheet", "pick", "person", "choice"].includes(b.component) ? [b.name] : [],
+    ),
+  );
   const closed = new Set<string>();
   if (state?.people)
     for (const b of flow.blocks) {
@@ -154,6 +168,8 @@ function Editor({
   }
   function update(name: string, v: FlowValues[string], proposed = false) {
     change();
+    // Typed text is not a choice: no request reads the text of its own step.
+    if (choices.has(name)) era.current++;
     // Another person: the sheets chosen for the previous one, and their pages, go.
     const stale = flow.blocks.flatMap((b) =>
       b.component === "sheet" && b.name && values[name] !== v && owners.get(b.name) === name
@@ -170,9 +186,34 @@ function Editor({
     setDecisions({});
     const { [name]: _, ...rest } = origins;
     setOrigins(proposed ? { ...rest, [name]: "proposed" } : rest);
+    // Proposals still on their way are asked again. A chosen sheet or record asks by itself.
+    if (choices.has(name) && !sources.has(name) && proposing.current)
+      void propose(step, structured ? shownValues(flow, manual, next, closed) : next);
+  }
+  // What came from a chosen sheet or record leaves the page with the right to read it.
+  // Answers that the person typed stay.
+  function forget() {
+    key.current = "";
+    proposing.current = undefined;
+    setValues((all) =>
+      Object.fromEntries(Object.entries(all).filter(([k]) => !sources.has(k) && !origins[k])),
+    );
+    setOrigins({});
+    setProposals({});
+    setLists({});
+    setNames({});
+    setDecisions({});
+    setApproved(false);
+    setStep(0);
+    setState((now) => {
+      if (!now) return now;
+      const { output: _, sources: __, picked: ___, basis: ____, ...rest } = now;
+      return rest;
+    });
   }
   // One page of choices, or the proposals of one step, without touching the draft.
   async function ask(phase: "list" | "propose", extra: object): Promise<Reply | undefined> {
+    const sent = era.current;
     try {
       const response = await fetch("/plugins/" + encodeURIComponent(pluginId) + "/flow", {
         method: "POST",
@@ -191,12 +232,15 @@ function Editor({
         }),
       });
       const next = (await response.json()) as Reply;
-      if (!ref.current) return;
+      if (!ref.current || sent !== era.current) return;
       if (next.status === "ok") return next;
       if (next.status === "invalid" && next.field) invalid(next.field);
-      else setError(next.status);
+      else {
+        era.current++;
+        setError(next.status);
+      }
     } catch {
-      setError("unavailable");
+      if (sent === era.current) setError("unavailable");
     }
   }
   async function browse(name: string, query: string, page: number) {
@@ -217,7 +261,11 @@ function Editor({
       .indexOf(blocks[begin ?? -1] ?? ({} as FlowBlock));
     const own = blocks.slice((begin ?? 0) + 1, pages[page + 1]);
     if (at < 0 || !own.some((b) => b.prefill || (flow.propose && b.name))) return;
+    const request = {};
+    proposing.current = request;
     const next = await ask("propose", { step: at, values: current });
+    if (proposing.current !== request) return;
+    proposing.current = undefined;
     if (next?.proposals) setProposals(next.proposals);
   }
   function invalid(name: string) {
@@ -244,6 +292,9 @@ function Editor({
     if (phase === "confirm" && !key.current) key.current = crypto.randomUUID();
     uncertain.current = phase === "confirm";
     let renewing = false;
+    const sent = era.current;
+    // A receipt is always read, and an opened page is authorized again as a whole.
+    const old = () => phase !== "confirm" && phase !== "open" && sent !== era.current;
     try {
       const send = async (phase: Phase) => {
         const response = await fetch("/plugins/" + encodeURIComponent(pluginId) + "/flow", {
@@ -257,8 +308,14 @@ function Editor({
             target: { ...target, sheet: selected || target.sheet },
             phase,
             ...(phase !== "open" && { mode: state?.mode, stamp: state?.stamp }),
-            // A check reads the consent of the people chosen now, and only that.
-            ...(phase === "check" && structured && { values: answers }),
+            // A check reads again the consent of the people chosen now and the access to
+            // the chosen sheets and records. A signed sheet keeps its own copy of those.
+            ...(phase === "check" &&
+              structured && {
+                values: signed
+                  ? Object.fromEntries(Object.entries(answers).filter(([k]) => !sources.has(k)))
+                  : answers,
+              }),
             ...((phase === "confirm" || phase === "calculate") && {
               values: answers,
               decisions: phase === "confirm" ? decisions : {},
@@ -279,11 +336,12 @@ function Editor({
         return (await response.json()) as Reply;
       };
       let next = await send(phase);
-      if (!ref.current) return;
+      if (!ref.current || old()) return;
       // Never replay a calculation across consent boundaries. Open a freshly
       // authorized view and carry only an unsigned, unprotected manual draft.
       if (state && next.status === "consent_missing" && phase !== "open") {
         renewing = true;
+        era.current++;
         uncertain.current = false;
         setPending(true);
         if (!manual) {
@@ -336,6 +394,8 @@ function Editor({
           setDirty(false);
           setCompare(false);
         }
+        if (next.status !== "unavailable") era.current++;
+        if (next.status === "source_unavailable") forget();
         if (!check || next.status !== "unavailable") setError(next.status);
         return;
       }
@@ -376,6 +436,7 @@ function Editor({
         setSheet(selected);
         setCompare(keep);
         if (!keep) {
+          era.current++;
           setValues(next.saved?.values ?? {});
           setOrigins({});
           setProposals({});
@@ -394,7 +455,7 @@ function Editor({
       }
       requestAnimationFrame(() => heading.current?.focus());
     } catch {
-      if (!check || renewing) setError("unavailable");
+      if ((!check && !old()) || renewing) setError("unavailable");
     } finally {
       lock.current = false;
       if (!check || renewing) setPending(false);

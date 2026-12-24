@@ -34,6 +34,7 @@ export const coreStores = [
   "documentChecks",
   "documentShares",
   "purchaseChoices",
+  "recordSeries",
 ] as const;
 
 export function rightsRegistry(required: readonly string[], handlers: readonly RightsHandler[]) {
@@ -74,7 +75,7 @@ export async function personRights(
     const run = rightsRegistry(
       coreStores,
       Object.keys(row)
-        .filter((key) => key !== "review")
+        .filter((key) => key !== "review" && key !== "omitted")
         .map((module) => ({
           module,
           async handle() {
@@ -87,7 +88,13 @@ export async function personRights(
         })),
     );
     const result = await run({ operation: "export", subject: { kind: "contact", id: subject } });
-    return { ...result, review: row.review !== false || result.review };
+    // Documents that the reader may not open are left out. It never says which or how many.
+    const omitted = row.omitted === true;
+    return {
+      ...result,
+      review: row.review !== false || result.review || omitted,
+      ...(omitted && { omitted }),
+    };
   }).catch((error: unknown) => {
     // During a rolling upgrade the contact page must still work on the old
     // schema. Only the availability probe may treat this missing function as off.

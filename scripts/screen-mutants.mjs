@@ -14,7 +14,7 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const FRAME = "apps/web/lib/plugin-screen/frame.ts";
 const DOCUMENT = "apps/web/app/plugins/[pluginId]/screens/[screen]/route.ts";
 const CORE = "packages/core/src/";
-const PERSON = "packages/core/migrations/0133_interactive_person.sql";
+const PERSON = "packages/core/migrations/0135_interactive_person.sql";
 const GUIDE = "docs/site/content/docs/developers/plugins.mdx";
 const CARD = "packages/plugin-manifest/src/";
 

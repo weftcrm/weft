@@ -83,6 +83,20 @@ function granted(manifest: PluginManifest, request: RpcRequest): boolean {
     const ref = params.ref;
     return typeof ref === "string" && manifest.actions.some((action) => action.calls.includes(ref));
   }
+  if (request.method === "records.series") {
+    const resource = String(params.resource);
+    return (
+      manifest.data.adds.companyRecordTypes?.includes(resource) === true &&
+      manifest.data.companySchemas?.[resource]?.scope !== "company" &&
+      manifest.data.grants.some(
+        (g) =>
+          g.resource === resource &&
+          g.op === "read" &&
+          "fields" in g &&
+          g.fields.includes("record_key"),
+      )
+    );
+  }
   const resource = params.resource;
   const company =
     typeof resource === "string" && manifest.data.adds.companyRecordTypes?.includes(resource);
@@ -207,6 +221,23 @@ export function createTestHarness(options?: {
       const permitted = action
         ? emptyList
         : !emptyList && (!checked?.ok || granted(checked.manifest, request));
+      if (
+        !permitted &&
+        !action &&
+        !displayOnly &&
+        request.method === "records.series" &&
+        checked?.ok &&
+        checked.manifest.data.adds.recordTypes.includes(String(request.params.resource))
+      ) {
+        return {
+          id,
+          ok: false,
+          error: {
+            code: "unsupported_type",
+            message: "Only company record types with subjects have a series.",
+          },
+        };
+      }
       if (!permitted || (displayOnly && !isDisplayRead(request.method))) {
         return {
           id,

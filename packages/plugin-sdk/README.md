@@ -8,6 +8,7 @@ Methods:
 
 - `records.list` — paged read of a declared resource with `fields`, optional `limit` (1–50) and `cursor` (or empty `{}` for read-only assistant list actions)
 - `records.read` — one resource, one record, the fields named in the call
+- `records.series` — `readSeries({ resource, prefix })`: every record of the current contact, in a company record type with subjects, whose key starts with the prefix, up to 99, in one moment, with the highest number ever used
 - `records.write` — `create` or `update` (with optional `expectedVersion` for optimistic concurrency and `idempotencyKey`), with the fields named in the call
 - `actions.call` — an action named `<id>@<version>`, the same form as S03
 
