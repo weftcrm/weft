@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The first step of a restored copy: what waits, who may enter, and the way in
 // that the console gives to an owner.
-import { randomUUID } from "node:crypto";
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
+import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { promisify } from "node:util";
 import type pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { MIGRATOR_ROLE, RUNTIME_ROLE, withCompany } from "../../src/index.ts";
+import { fileObjectPath } from "../../src/files.ts";
+import { JOBS_ROLE, MIGRATOR_ROLE, RUNTIME_ROLE, withCompany } from "../../src/index.ts";
 import { createOwner, issueInstallCode } from "../../src/owner.ts";
 import { completePasswordReset, resetLinkKey } from "../../src/password-reset.ts";
 import {
@@ -33,14 +39,14 @@ let runtime: pg.Pool;
 
 // One waiting row of each kind, and the internal work beside it.
 const RESTORED = `
+  insert into weft_auth.users(id,name,email,technical,deactivated_at) values ('${custodian}','Waiting for a holder','${CUSTODY}',true,now());
   insert into weft_auth.users(id,name,email,deactivated_at) values
     ('${olga}','Olga','olga@example.org','infinity'),('${otto}','Otto','otto@example.org','infinity'),('${anna}','Anna','anna@example.org','infinity'),
-    ('${bruno}','Bruno','bruno@example.org','infinity'),
-    ('${custodian}','Waiting for a holder','${CUSTODY}',now());
+    ('${bruno}','Bruno','bruno@example.org','infinity');
   insert into weft_auth.two_factors(user_id,secret) values ('${olga}',decode(repeat('01',48),'hex'));
   update weft_auth.users set two_factor_enabled=true where id='${olga}';
   insert into weft_auth.accounts(user_id,account_id,provider_id,password)
-    select id,id::text,'credential','old' from weft_auth.users;
+    select id,id::text,'credential','old' from weft_auth.users where not technical;
   insert into weft.user_roles(company_id,user_id,role_id) select '${company}',p::uuid,id from weft.roles,unnest(array['${olga}','${otto}']) p where ready_key='owner';
   insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id)
     select '${company}','${contact}','person','Mara','${site}','${custodian}','${olga}',id from weft.contact_statuses limit 1;
@@ -54,17 +60,24 @@ const RESTORED = `
     ('${company}','mail.three','{"template":"task_assigned"}','three','pending');
   insert into weft.conversation_messages(company_id,thread_id,channel_id,direction,delivery_status,body,origin,label)
     values ('${company}',gen_random_uuid(),gen_random_uuid(),'outbound','queued','Sample','whatsapp','sample');
+  insert into weft.conversation_messages(company_id,thread_id,channel_id,direction,delivery_status,body,origin,label,wa_media,wa_filename)
+    values ('${company}',gen_random_uuid(),gen_random_uuid(),'inbound','received','Photo','whatsapp','sample','77','photo.png');
+  insert into weft.connector_inbox(company_id,plugin,connector,action,event_id,reference,payload,mail_pending)
+    values ('${company}',gen_random_uuid(),'conversation_mail','receive','one',gen_random_uuid(),'{"to":"box@example.org"}',true),
+      ('${company}',gen_random_uuid(),'other','receive','two',gen_random_uuid(),'{}',false);
   insert into weft.conversation_sequence_enrollments(company_id,sequence_id,contact_id,thread_id,author_id,channel_kind,line_key,current_step,state,next_due_at,step_snapshot,name_snapshot)
     values ('${company}',gen_random_uuid(),'${contact}',gen_random_uuid(),'${olga}','email','main',1,'active',now(),'[]','Sample');
   insert into weft.plugin_jobs(company_id,plugin,job_key) values ('${company}',gen_random_uuid(),'nightly');
   insert into weft.wa_events(company_id,fingerprint,account,phone_id,external_id,payload) values ('${company}',sha256('e'),'one','two','three','{}');
-  insert into weft.meta_requests(company_id,lead_key,lead) values ('${company}',sha256('l'),'4');`;
+  insert into weft.meta_requests(company_id,lead_key,lead,page,form) values ('${company}',sha256('l'),'4','1','2');`;
 
 const LEFT = `select 'job' as what,kind||' '||state as v from weft.jobs
   union all select 'outbox',kind||' '||(dispatched_at is null) from weft.outbox
   union all select 'timer',state from weft.schedules
   union all select 'effect',effect_key||' '||state from weft.external_effects
-  union all select 'message',delivery_status from weft.conversation_messages
+  union all select 'message',delivery_status from weft.conversation_messages where direction='outbound'
+  union all select 'attachment',concat_ws(' ',wa_media,wa_filename,mail_skipped::text) from weft.conversation_messages where direction='inbound'
+  union all select 'email '||event_id,mail_pending||' '||octet_length(payload) from weft.connector_inbox
   union all select 'sequence',state from weft.conversation_sequence_enrollments
   union all select 'plugin',state from weft.plugin_jobs
   union all select 'received',(payload is not null)::text from weft.wa_events
@@ -179,6 +192,114 @@ it("knows every table where work waits for a worker", async () => {
   );
 });
 
+// Every column that marks a row as waiting, due, taken or tried, whoever
+// consumes it: a worker, a page or a setting. One of a listed source must be in
+// its condition or in what cancels it, unless it is here with the reason.
+const MARKS: Record<string, string> = {
+  "says when or how often a listed row was tried": `
+    conversation_messages.wa_retry conversation_messages.wa_attempts conversation_messages.web_attempt external_effects.lease_owner
+    external_effects.lease_expires_at external_effects.claim_token jobs.available_at jobs.attempts meta_requests.due
+    meta_requests.attempts wa_events.media_retry wa_events.media_attempts`,
+  "is what a listed row carries":
+    "external_effects.payload jobs.payload outbox.payload schedules.payload schedules.next_run_at",
+  "is history, which nothing consumes":
+    "connector_inbox.payload plugin_sheets.payload sales_revisions.payload",
+  "is the agenda of a person": "activities.scheduled_at activities.scheduled_local",
+  "is a conversation that a person answers":
+    "conversation_threads.awaiting_reply conversation_threads.claimed_by conversation_threads.waiting_since",
+  "belongs to what the restore ends or disconnects": `
+    action_attempts.lease_expires_at action_attempts.lease_owner ai_accounts.retry_at assistant_confirmation_steps.claimed
+    automation_rules.next_due push_queue.attempts push_queue.available push_queue.claim push_queue.queued sms_codes.attempts
+    sms_codes.max_attempts`,
+  "is a finished or lost call": "direct_calls.lease_until",
+  "is erasure": "audit_retention.next_pass file_byte_drops.retry_after",
+  "is a setting": "web_reminder_sites.plan_at",
+};
+it("knows every mark of waiting work, whatever consumes it", async () => {
+  const { rows } = await migrator.query<{ name: string }>(
+    `select c.relname||'.'||a.attname as name from pg_class c join pg_attribute a on a.attrelid=c.oid and a.attnum>0 and not attisdropped
+       where c.relnamespace='weft'::regnamespace and c.relkind='r'
+         and a.attname~'(^due|lease|claim|available|^next|retry|queued|attempt|run_at|plan_at|scheduled|dispatched|pending|waiting|awaiting|media$|^payload|^lead$)'`,
+  );
+  const covered = (name: string) => {
+    const [table = "", column = ""] = name.split(".");
+    return (
+      table in OUTSIDE ||
+      WAITING.some(
+        ({ from, when, cancel }) =>
+          from === `weft.${table}` && new RegExp(`\\b${column}\\b`).test(`${when} ${cancel}`),
+      )
+    );
+  };
+  expect(
+    rows
+      .map((row) => row.name)
+      .filter((name) => !covered(name))
+      .sort(),
+  ).toEqual(
+    Object.values(MARKS)
+      .flatMap((names) => names.trim().split(/\s+/))
+      .filter((name) => !covered(name))
+      .sort(),
+  );
+});
+
+// Who consumes each source, with the words it takes a row by. "web" is a page or
+// a setting: saving a mailbox delivers the mail that waited for it.
+const CONSUMERS: [from: string, by: string, words: string, taken?: string][] = [
+  ["weft.jobs", "claim_job", "state='queued'"],
+  ["weft.outbox", "dispatch_outbox", "dispatched_at is null"],
+  ["weft.schedules", "fire_schedules", "state='active'"],
+  ["weft.external_effects", "claim_effect", "state='pending'"],
+  ["weft.conversation_messages", "mail_claim (web)", "delivery_status='queued'"],
+  [
+    "weft.conversation_messages",
+    "wa_worker",
+    "wa_media is not null and direction='inbound' and not imported",
+  ],
+  ["weft.connector_inbox", "mail_configure (web)", "mail_pending"],
+  ["weft.conversation_sequence_enrollments", "conversation_sequences_prepare", "state='active'"],
+  ["weft.wa_events", "wa_manage (web)", "payload is not null"],
+  ["weft.meta_requests", "meta_job", "using(company_id,page,form)", "page is not null"],
+];
+it("leaves nothing that a worker, a page or a setting would consume", async () => {
+  // Nothing takes a plugin job from its table: the plugin's own life ends it.
+  expect(new Set([...CONSUMERS.map(([from]) => from), "weft.plugin_jobs"])).toEqual(
+    new Set(WAITING.map((source) => source.from)),
+  );
+  for (const [, by, words] of CONSUMERS) {
+    const { rows } = await migrator.query<{ body: string }>(
+      "select prosrc as body from pg_proc where pronamespace='weft'::regnamespace and proname=$1",
+      [by.split(" ")[0]],
+    );
+    const plain = (text = "") =>
+      text
+        .replace(/\s+/g, " ")
+        .replace(/ ?= ?/g, "=")
+        .replace(/\b\w\./g, "");
+    expect(plain(rows[0]?.body), by).toContain(plain(words));
+  }
+  await trial(async (client) => {
+    const consumed = async () => {
+      const counts: number[] = [];
+      for (const [from, , words, taken = words] of CONSUMERS) {
+        const { rows } = await client.query<{ n: number }>(
+          `select count(*)::integer as n from ${from} r where ${taken}
+             and coalesce(to_jsonb(r)->>'kind','')<>all($1::text[])`,
+          [INTERNAL],
+        );
+        counts.push(rows[0]?.n ?? -1);
+      }
+      return counts;
+    };
+    expect((await consumed()).every((n) => n > 0)).toBe(true);
+    await setPhase(client, "review");
+    await enter(client);
+    await closeReview(client, company, await decide(client, null));
+    expect(await consumed()).toEqual(CONSUMERS.map(() => 0));
+  });
+});
+
 it("shows each waiting row, the people, and what waits for a holder", async () => {
   await trial(async (client) => {
     const review = await readReview(client);
@@ -191,12 +312,14 @@ it("shows each waiting row, the people, and what waits for a holder", async () =
       "message: task_assigned",
       "message: task_assigned",
       "conversation message: whatsapp",
+      "RECEIVED attachment: whatsapp",
+      "RECEIVED email: email",
       "sequence: email",
       "plugin job: nightly",
       "RECEIVED message: whatsapp",
       "RECEIVED lead: meta",
     ]);
-    expect(new Set(review.waiting.map((item) => item.id)).size).toBe(12);
+    expect(new Set(review.waiting.map((item) => item.id)).size).toBe(14);
     expect(review.people.map((person) => person.name)).toEqual(["Anna", "Bruno"]);
     expect(review.owners.map((person) => [person.name, person.active])).toEqual([
       ["Olga", false],
@@ -210,9 +333,12 @@ it("shows each waiting row, the people, and what waits for a holder", async () =
 const left = async (client: pg.ClientBase) =>
   (await client.query<{ what: string; v: string }>(LEFT)).rows.map((row) => `${row.what} ${row.v}`);
 const DONE = [
+  "attachment {67108865}",
   "effect mail.one failed",
   "effect mail.three failed",
   "effect mail.two failed",
+  "email one false 0",
+  "email two false 2",
   "job core.password_reset.requested dead",
   "job core.ping queued",
   "job sample.later dead",
@@ -329,7 +455,7 @@ it("writes the phase with the decision or not at all", async () => {
     expect(await inReview(client)).toBe(false);
     await client.query("rollback to savepoint decision");
     expect(await inReview(client)).toBe(true);
-    expect((await readReview(client)).waiting).toHaveLength(12);
+    expect((await readReview(client)).waiting).toHaveLength(14);
   });
   expect(await inReview(migrator as unknown as pg.ClientBase)).toBe(false);
 });
@@ -412,3 +538,67 @@ it("lets a new person become the owner when no owner is left", async () => {
     await expect(renewOwner(client, olga, SECRET, PAGE)).rejects.toThrow("Not an owner");
   });
 });
+
+it("only finishes the erasures while a copy is under review", async () => {
+  const root = await mkdtemp(join(tmpdir(), "weft-retain-"));
+  const sha = createHash("sha256").update("erased").digest();
+  const object = fileObjectPath(root, company, sha);
+  const admin = await db.connect("admin");
+  await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+  await admin.query("set session_replication_role=replica");
+  const retain = () =>
+    promisify(execFile)(process.execPath, ["src/cli.ts", "retain", "--once"], {
+      cwd: join(import.meta.dirname, "../.."),
+      env: {
+        PATH: process.env.PATH ?? "",
+        WEFT_JOBS_DATABASE_URL: db.urlFor(JOBS_ROLE),
+        WEFT_COMPANY_ID: company,
+        WEFT_FILE_ROOT: root,
+      },
+    });
+  // One row of each kind that expires, and one erasure in progress of each kind.
+  const kept = async () =>
+    (
+      await admin.query(
+        `select (select count(*)::integer from weft.notifications) as notices,(select count(*)::integer from weft.file_capabilities) as links,
+           (select count(*)::integer from weft.plugins) as plugins,(select mail_pending from weft.connector_inbox where event_id='one') as mail,
+           (select payload is not null from weft.wa_events) as whatsapp,
+           (select count(*)::integer from weft.file_byte_drops) as bytes,(select status from weft.purpose_erasures) as erasure`,
+      )
+    ).rows[0];
+  try {
+    await mkdir(dirname(object), { recursive: true });
+    await writeFile(object, "erased");
+    await admin.query(`
+      insert into weft.notifications(company_id,id,recipient,kind,subject_id,in_bell,emailed,created_at)
+        values ('${company}',gen_random_uuid(),'${olga}','mail_blocked',gen_random_uuid(),true,false,now()-interval '91 days');
+      insert into weft.file_capabilities(company_id,file_id,token_hash,expires_at,created_by) values ('${company}',gen_random_uuid(),sha256('f'),now()-interval '1 day','${olga}');
+      insert into weft.plugins(company_id,plugin_id,manifest,state,retain_until) values ('${company}','com.example.gone','{"id":"com.example.gone"}','uninstalled_retained',now()-interval '1 day');
+      update weft.connector_inbox set mail_expiry=now()-interval '2 days',mail_warned=now()-interval '2 days' where event_id='one';
+      update weft.wa_events set created_at=now()-interval '60 days',warned_at=now()-interval '2 days';
+      insert into weft.file_byte_drops(company_id,sha256) values ('${company}',decode('${sha.toString("hex")}','hex'));
+      insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status)
+        values ('${company}','${contact}',gen_random_uuid(),'Archive','archive','owner','running');`);
+    const before = await kept();
+    expect(before).toMatchObject({ mail: true, whatsapp: true, bytes: 1, erasure: "running" });
+    await withCompany(migrator, company, (client) => setPhase(client, "review"));
+    await retain();
+    expect(await kept()).toEqual({
+      ...before,
+      bytes: 0,
+      erasure: expect.not.stringMatching("running"),
+    });
+    await expect(access(object)).rejects.toThrow("ENOENT");
+    await withCompany(migrator, company, (client) => setPhase(client, "open"));
+    await retain();
+    expect(await kept()).toMatchObject({
+      notices: 0,
+      links: 0,
+      plugins: 0,
+      mail: false,
+      whatsapp: false,
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}, 60_000);

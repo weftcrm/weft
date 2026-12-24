@@ -1208,10 +1208,24 @@ export async function sweepStoredFiles(
       }
     }
   }
+  await dropStoredBytes(pool, company, base);
+  if (failed) throw new FileStoreError();
+}
+
+/** Removes the bytes of the files whose rows are already gone. */
+export async function dropStoredBytes(
+  pool: pg.Pool,
+  companyId: string,
+  root = fileRoot(),
+): Promise<void> {
+  const base = assertFileRoot(root);
+  const company = requireUuid(companyId);
+  if (company === null) throw new FileStoreError();
+  let failed = false;
   const pending = await withCompany(pool, company, (client) =>
     client.query<{ sha256: unknown }>(
       "select file_pending_drops as sha256 from weft.file_pending_drops($1)",
-      [batch],
+      [FILE_LIMITS.sweepBatch],
     ),
   );
   for (const row of pending.rows) {

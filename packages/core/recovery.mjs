@@ -77,7 +77,7 @@ try {
       {
         keepReviews: true,
         async settle(client) {
-          notices = await applyState(client, snapshot.state, snapshot.gap === true);
+          notices = await applyState(client, snapshot.state);
           await setPhase(client, "review");
         },
       },

@@ -70,7 +70,7 @@ export const HELD: Held[] = [
   { table: "mailboxes", column: "operator_id", key: "channel_id", site: true },
 ];
 const heldName = (held: Held) => `${held.table}.${held.column}`;
-/** Nobody can sign in with this address, which no mail server can have. */
+/** The address of the technical holder, which no mail server can have. */
 export const CUSTODY = "custody@weft.invalid";
 
 /** Whole ids of 16 bytes, each one once in its column. */
@@ -88,7 +88,7 @@ const holders = (site: boolean): Check => {
 
 const SECTIONS: Record<string, Check> = {
   version: (value) => value === STATE_VERSION,
-  users: map(id, tuple(count, optional(hash), flag)),
+  users: map(id, tuple(count, flag)),
   roles: list(pair),
   sites: list(pair),
   locations: list(id),
@@ -183,7 +183,7 @@ const STOPPED = `
   select distinct p.contact from peers p join opposed o on o.k=weft.wa_key(weft.require_company(),p.peer)
     where weft.wa_opposed(weft.require_company(),p.peer)`;
 
-type Row = { id: string; kind: string; version: number };
+type Row = { id: string; kind: string };
 
 /** The present holder and location of every row, 16 bytes each. */
 async function holdings(client: pg.ClientBase, held: Held) {
@@ -212,8 +212,7 @@ export async function currentState(client: pg.ClientBase): Promise<RecoveryState
   const { rows } = await client.query<{ state: RecoveryState }>(`
     select jsonb_build_object(
       'version',${STATE_VERSION},
-      'users',(select coalesce(jsonb_object_agg(u.id,jsonb_build_array(u.credential_version,encode(sha256(f.secret),'hex'),${PRESENT})),'{}')
-        from weft_auth.users u left join weft_auth.two_factors f on f.user_id=u.id),
+      'users',(select coalesce(jsonb_object_agg(u.id,jsonb_build_array(u.credential_version,${PRESENT})),'{}') from weft_auth.users u),
       'roles',(select coalesce(jsonb_agg(user_id||' '||role_id),'[]') from weft.user_roles),
       'sites',(select coalesce(jsonb_agg(user_id||' '||site_id),'[]') from weft.user_sites),
       'locations',(select coalesce(jsonb_agg(id),'[]') from weft.sites),
@@ -311,12 +310,7 @@ const CLOSE = [
  * Inside the transaction of an offline copy, after the rights replay. Returns
  * what the person who opens the copy must read: counts and opaque ids only.
  */
-export async function applyState(
-  client: pg.ClientBase,
-  state: unknown,
-  /** Decisions are missing: nobody knows which password changed. */
-  gap = false,
-): Promise<string[]> {
+export async function applyState(client: pg.ClientBase, state: unknown): Promise<string[]> {
   checkState(state);
   const notices: string[] = [];
   const run = async (sql: string, key: string) =>
@@ -334,14 +328,22 @@ export async function applyState(
     );
   for (const sql of CLOSE) await client.query(sql);
 
-  await run(
-    `update weft_auth.users set deactivated_at=clock_timestamp(),credential_version=credential_version+1
-       where deactivated_at is null and not coalesce(($1::jsonb->id::text->>2)::boolean,false)`,
+  // Nobody comes back by inheritance. The console admits the owners one by one
+  // and then names the others, and an archived sign-in opens nothing. The
+  // version is later than both histories, so no older archive looks unchanged.
+  const back = await run(
+    `update weft_auth.users u set credential_version=greatest(u.credential_version,coalesce(($1::jsonb->u.id::text->>0)::integer,0))+1,
+       deactivated_at=case when ($1::jsonb->u.id::text->>1)::boolean then '${SUSPENDED}'
+         else coalesce(nullif(u.deactivated_at,'${SUSPENDED}'),clock_timestamp()) end
+       where not technical returning id,case when deactivated_at='${SUSPENDED}' then 'back' end as kind`,
     "users",
   );
-  await run(
-    "update weft_auth.users set deactivated_at=null where deactivated_at is not null and ($1::jsonb->id::text->>2)::boolean",
-    "users",
+  const people = back.map((person) => person.id);
+  await resetFactor(client, people);
+  await voidPasswords(client, people);
+  note(
+    back.filter((person) => person.kind),
+    "person(s) need a new password and a new authenticator before they enter. The console gives the link to an owner. The others ask for it on the sign-in page after the opening, so set up email again first.",
   );
   // A location made after the backup holds what was moved there.
   await run(
@@ -387,34 +389,6 @@ export async function applyState(
   );
   await assign(client, state, note);
 
-  // Someone who changed a password or an authenticator may have done it because
-  // the old one was known to somebody else.
-  const changed = await run(
-    `select u.id,case when encode(sha256(f.secret),'hex') is distinct from p.value->>1 then 'both' else 'password' end as kind,
-       (p.value->>0)::integer as version from jsonb_each($1::jsonb) p join weft_auth.users u on u.id=p.key::uuid
-       left join weft_auth.two_factors f on f.user_id=u.id
-       where u.deactivated_at is null and (${gap} or u.credential_version<>(p.value->>0)::integer
-         or encode(sha256(f.secret),'hex') is distinct from p.value->>1) order by u.id`,
-    "users",
-  );
-  await resetFactor(
-    client,
-    changed.filter((user) => user.kind === "both").map((user) => user.id),
-  );
-  // Later than both histories, so no older archive can look unchanged.
-  await client.query(
-    `update weft_auth.users u set credential_version=greatest(u.credential_version,p.version)+1
-       from unnest($1::uuid[],$2::integer[]) p(id,version) where u.id=p.id`,
-    [changed.map((user) => user.id), changed.map((user) => user.version)],
-  );
-  await voidPasswords(
-    client,
-    changed.map((user) => user.id),
-  );
-  note(
-    changed,
-    "person(s) need a new password, because it changed after the backup or nobody knows. They ask for it by email after the opening.",
-  );
   await run(
     `insert into weft.mail_oppositions(company_id,address) select weft.require_company(),decode(p,'hex')
        from jsonb_array_elements_text($1::jsonb) p on conflict do nothing`,
@@ -472,11 +446,6 @@ export async function applyState(
     "ended",
   );
   await originals(client, run, note);
-
-  // Nobody comes back by inheritance. The console admits the owners one by one.
-  await client.query(
-    `update weft_auth.users set deactivated_at='${SUSPENDED}' where deactivated_at is null`,
-  );
   return notices;
 }
 
@@ -499,23 +468,15 @@ export async function voidPasswords(client: pg.ClientBase, people: string[]) {
   );
 }
 
-/**
- * The technical person who keeps what has no known holder. It has no sign-in,
- * no role and no location, so nobody sees more before the work is assigned.
- */
+/** The one row that keeps what has no known holder. The database never lets it be a person. */
 async function custodian(client: pg.ClientBase): Promise<string> {
   await client.query(
-    `insert into weft_auth.users(name,email,deactivated_at) values ('Waiting for a holder','${CUSTODY}',clock_timestamp())
-       on conflict(email) do nothing`,
+    `insert into weft_auth.users(name,email,technical,deactivated_at)
+       select 'Waiting for a holder','${CUSTODY}',true,clock_timestamp() where weft.technical_holder() is null`,
   );
-  const { rows } = await client.query<{ id: string }>(
-    `update weft_auth.users set deactivated_at=clock_timestamp() where email='${CUSTODY}' returning id`,
-  );
-  const id = rows[0]?.id;
-  if (!id) throw new Error("No custody");
-  for (const table of ["weft.user_roles", "weft.user_sites", "weft_auth.accounts"])
-    await client.query(`delete from ${table} where user_id=$1`, [id]);
-  return id;
+  const { rows } = await client.query<{ id: string }>("select weft.technical_holder() as id");
+  if (!rows[0]?.id) throw new Error("No custody");
+  return rows[0].id;
 }
 
 async function assign(
@@ -537,7 +498,9 @@ async function assign(
          where n.id=t.${key} and (t.${column}${site ? ",t.site_id" : ",1"}) is distinct from (n.holder${site ? ",n.site" : ",1"})
          returning n.id,case when n.holder=$4 then 'kept' end as kind`,
       [
-        ...unpack((state.held as Record<string, Record<string, string>>)[heldName(held)] ?? {}),
+        ...unpack(
+          (state.held as Record<string, unknown>)[heldName(held)] as Record<string, string>,
+        ),
         keeper,
       ],
     );
