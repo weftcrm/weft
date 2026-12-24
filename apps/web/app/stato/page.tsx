@@ -19,6 +19,7 @@ import {
   UnsafeConnectionError,
 } from "@weft/core";
 import type { Metadata } from "next";
+import { Fragment } from "react";
 import type { Locale } from "../../i18n/locale";
 import { requestLocale } from "../../i18n/request";
 import { type MessageKey, type Translate, translator } from "../../i18n/translate";
@@ -188,6 +189,19 @@ export default async function StatusPage() {
             migrations,
           )}
         </dd>
+        {(["absent", "noGrant"] as const).map(
+          (kind) =>
+            status.functions[kind] && (
+              <Fragment key={kind}>
+                <dt>
+                  {t(
+                    `status.functions.${kind === "noGrant" && !status.migrations.upToDate ? "noGrantYet" : kind}`,
+                  )}
+                </dt>
+                <dd>{status.functions[kind]}</dd>
+              </Fragment>
+            ),
+        )}
         <dt>{t("status.rowLevelSecurity")}</dt>
         <dd>
           {t(

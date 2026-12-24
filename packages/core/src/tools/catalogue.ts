@@ -760,8 +760,8 @@ export const exclusions = [
     "saveRecordAction",
   ),
   exclude(
-    "Create products, variants and price lists, verify tax regimes and configure stages in Weft.",
-    "catalog.price_list_created catalog.product_created catalog.regime_checked catalog.variant_created deal_stage.changed deal_stage.created deal_stage.moved",
+    "Create products, variants and price lists, withdraw prices, verify tax regimes and configure stages in Weft.",
+    "catalog.price_linked catalog.price_list_created catalog.price_withdrawn catalog.product_created catalog.regime_checked catalog.variant_created deal_stage.changed deal_stage.created deal_stage.moved",
     "createPriceListAction createProductAction createVariantAction checkRegimeAction createDealStageAction renameDealStageAction moveDealStageAction",
   ),
   exclude(

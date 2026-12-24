@@ -2,6 +2,7 @@
 
 import { VIEW_CONTENT_SCHEMA, VIEW_SLOT_SCHEMA } from "@weft/plugin-ui";
 import { interactiveDefs, interactiveSchema } from "./interactive.ts";
+import { LINE_CHECK_SCHEMA } from "./line-check.ts";
 import { mcpCardSchema, responseSchema } from "./mcp-schema.ts";
 import {
   ACTION_REF_PATTERN,
@@ -385,6 +386,7 @@ export const MANIFEST_SCHEMA = freezeTree({
                   capability: capabilityNames,
                   version: text(PROVIDED_VERSION_PATTERN, 29),
                   itemRef: { enum: ["price", "text"] },
+                  check: LINE_CHECK_SCHEMA,
                 },
               },
             },

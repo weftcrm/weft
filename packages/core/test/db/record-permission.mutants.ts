@@ -5,7 +5,7 @@
 // caught only when the assertion with its message is the one that fails.
 import type pg from "pg";
 
-interface RecordMutant {
+export interface RecordMutant {
   /** Function to change, as `weft.name(argument types)`. */
   readonly fn: string;
   readonly from: string;
@@ -172,9 +172,16 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   ),
 };
 
-export async function applyRecordMutant(admin: pg.Client | pg.Pool, name: string | undefined) {
+export const applyRecordMutant = (admin: pg.Client | pg.Pool, name: string | undefined) =>
+  applyMutant(admin, RECORD_MUTANTS, name);
+
+export async function applyMutant(
+  admin: pg.Client | pg.Pool,
+  mutants: Readonly<Record<string, RecordMutant>>,
+  name: string | undefined,
+) {
   if (!name) return;
-  const change = RECORD_MUTANTS[name];
+  const change = mutants[name];
   if (!change) throw Error(`unknown mutant ${name}`);
   const found = await admin.query<{ def: string }>(
     "select pg_get_functiondef(to_regprocedure($1)) as def",

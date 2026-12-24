@@ -6,7 +6,11 @@
 
 Apply [0127](../packages/core/migrations/0127_web_reminders.sql) with old processes stopped, then refresh the Linux barrier report. The owner can turn on [appointment reminders](../docs/site/content/docs/crm/conversations.mdx#appointment-reminders) per line: one fixed message for each future meeting, call or scheduled after-sales visit, through the existing scheduler. The official WhatsApp Business plugin does not send these reminders.
 
-As of 2026-12-16, the public install pages name the upgrade span through S47. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+As of 2026-12-24, the public install pages name the upgrade span through S47. [Next](#next) names the last migration on `main`. The work is split into slices, numbered S01 onwards. The current goal is the core plus a minimal Sales plugin.
+
+## Dedicated server
+
+Weft can run on one dedicated Linux machine with the [operator commands](../docs/site/content/docs/self-hosting/dedicated.mdx) in [`deploy/production`](../deploy/production/server.py): encrypted backups of the database with its files, a separate rights journal, restore drills, and a restored copy that opens in two steps. Apply [0129](../packages/core/migrations/0129_technical_holder.sql) and refresh the Linux barrier report. Containers run without spare privileges. The reasons are in [Decisions](./decisions.md#dedicated-machine-recovery) and the CI jobs in [Testing](./testing.md#ci). Not tried yet: a real deployment, an update between two production releases, and a server with the optional plugin launcher.
 
 ## Purpose erasure
 
@@ -106,6 +110,10 @@ For personal data requests, include `calendar_accounts` (person, identity hash, 
 
 [Migration 0128](../packages/core/migrations/0128_record_permission.sql) lets a company-scoped plugin type use `access: "plugin.reserved"`, next to `"owner"`. The owner gives the permission in a custom role from Settings, and it opens the reserved company data of every installed plugin, only for direct reads in a web session. Flows, sheets, selectors and documents cannot name such a type, assistants and MCP clients never read it, and only the owner writes it. No screen shows it to these people yet. The choice is fixed when the type is declared. Apply the migration with old processes stopped, then refresh the Linux barrier report. See [Let a few people read a record type](../docs/site/content/docs/developers/plugins.mdx#let-a-few-people-read-a-record-type).
 
+## Quote lines with declared rules
+
+[Migration 0130](../packages/core/migrations/0130_checked_lines.sql) lets a signed private package declare the allowed lines of its own kind as data. The database checks each line when it is saved, copied into a revision, accepted, signed or sent to a supplier, and runs no plugin code. The price comes from the price list, where a price can name one article and can be withdrawn. The functions have no page yet: the proposal from a plugin view and the screens are the next slice. Apply the migration with old processes stopped, then refresh the Linux barrier report. See [Quote lines with declared rules](../docs/site/content/docs/developers/plugins.mdx#quote-lines-with-declared-rules).
+
 ## Surplus Intelligence
 
 Apply [0108](../packages/core/migrations/0108_ai_provider_events.sql) and refresh the Linux barrier report. The optional official plugin uses the same vault and decision history as Orbio. A failed identity check suspends the selection and raises an owner bell notification in one transaction. See [setup and limitations](../docs/site/content/docs/team/ai-credits.mdx#surplus-intelligence). Structured health requests require a separate owner decision and two live consent bindings per subject. See the [caller contract](../docs/site/content/docs/developers/plugins.mdx#structured-health-requests). Run the plugin unit suite, the core AI database suite and the sealed owner browser suite with synthetic transport. No live service or agent tool is required.
@@ -120,7 +128,7 @@ Run the Orbio package tests, core AI and migration tests and sealed owner browse
 
 The workspace pins `undici@7.30.5` with SHA-512 integrity in the lockfile. This clears all 18 Undici advisories, including six high severity findings. Both `pnpm audit` and `pnpm audit --prod` still report one low severity finding, [GHSA-848j-6mx2-7j84](https://github.com/advisories/GHSA-848j-6mx2-7j84), for `elliptic@6.6.1` via `@phala/dcap-qvl@0.6.5`. No audit exclusions apply.
 
-Rechecked on 2026-12-22 against the GitHub advisory, npm registry and `pnpm audit --prod`. The latest release is still 6.6.1. We accept this single finding temporarily because no patched release is available and the installed verifier uses Elliptic only for public signature verification. In `@phala/dcap-qvl/src/crypto-compat.js`, the browser branch calls `keyFromPublic` and `key.verify`. The Node server uses `crypto.createVerify`. This integration never signs with Elliptic or passes it Weft private keys.
+Rechecked on 2026-12-24 against the GitHub advisory, npm registry and `pnpm audit --prod`. The latest release is still 6.6.1. We accept this single finding temporarily because no patched release is available and the installed verifier uses Elliptic only for public signature verification. In `@phala/dcap-qvl/src/crypto-compat.js`, the browser branch calls `keyFromPublic` and `key.verify`. The Node server uses `crypto.createVerify`. This integration never signs with Elliptic or passes it Weft private keys.
 
 Recheck the call path and advisory before the first owner enables health data with the synthetic Incognito test and at every SDK or verifier update. Remove the exception once a compatible update fixes or removes the dependency, both audits are clean and simulated attestation tests pass. Reassess immediately if the verifier starts using private keys or signing.
 

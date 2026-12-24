@@ -56,6 +56,24 @@ it("only accepts additions declared by the card and preserves stable bindings", 
       companySchemas: { "prices.list": { scope: "company" as const, access: "owner" as const } },
     },
   };
+  // The rules of a checked line kind may change. Whether it is checked may not.
+  const lines = (check?: object, more: object = {}) =>
+    ({
+      ...card,
+      data: {
+        ...card.data,
+        adds: {
+          ...card.data.adds,
+          lineKinds: [{ key: "a.line", ...more, ...(check && { check }) }],
+        },
+      },
+    }) as unknown as typeof card;
+  expect(additiveUpgrade(lines({ rows: [1] }), lines({ rows: [2] }))).toBe(true);
+  expect(additiveUpgrade(lines({ rows: [1] }), lines({ rows: [2] }, { printable: true }))).toBe(
+    false,
+  );
+  expect(additiveUpgrade(lines({ rows: [1] }), lines())).toBe(false);
+  expect(additiveUpgrade(lines(), lines({ rows: [1] }))).toBe(false);
   expect(additiveUpgrade(standalone, restricted)).toBe(true);
   expect(additiveUpgrade(restricted, standalone)).toBe(false);
   expect(additiveUpgrade(shared, standalone)).toBe(false);

@@ -9,6 +9,7 @@ import {
   previewQuoteShareDocument,
   QuoteDeniedError,
   QuoteInputError,
+  QuoteLineRefusedError,
   QuoteSalesOffError,
   revokeQuoteShare,
   saveQuoteLetter,
@@ -36,6 +37,7 @@ function uuid(value: string): string | undefined {
 function refused(error: unknown): string {
   if (error instanceof QuoteSalesOffError) return "sales_off";
   if (error instanceof QuoteDeniedError) return "denied";
+  if (error instanceof QuoteLineRefusedError) return "share_line";
   if (error instanceof QuoteInputError) {
     if (error.message === "letter send refused: quote") return "letter_changed";
     if (error.message === "letter send refused: mail") return "letter_thread";

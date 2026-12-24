@@ -56,7 +56,10 @@ Each lesson comes from a gap that review or testing found. The fixes are on `mai
 
 ## Dependencies
 
-- **Skip a release that is less than a day old.** pnpm 12.30.1 keeps the default `minimumReleaseAge` of 1440 minutes. This repository does not set that number. [`pnpm-workspace.yaml`](../pnpm-workspace.yaml) sets no `minimumReleaseAgeExclude`, so the default policy applies with no exceptions. On 2026-12-13 that window left `@biomejs/biome` at 2.6.10, because 2.6.11 had been published inside the previous 24 hours. The upgrade to 2.6.11 landed on 2026-12-14 once that window passed. The root [`package.json`](../package.json) and [`biome.json`](../biome.json) are on 2.6.11.
+- **Skip a release that is less than a day old.** pnpm 12.30.1 waits 1440 minutes by default (`minimumReleaseAge`) before it takes a new release for a version range. This repository does not set that number. [`pnpm-workspace.yaml`](../pnpm-workspace.yaml) sets no `minimumReleaseAgeExclude`, so there are no exceptions. The default is not strict: when you ask for an exact version that is too new, pnpm installs it and adds it to `minimumReleaseAgeExclude`. Check that a dependency update leaves that file unchanged. The root [`package.json`](../package.json) and [`biome.json`](../biome.json) are on Biome 2.6.12, since 2026-12-24.
+- **`pnpm outdated` lists only direct dependencies.** Packages that arrive through another package can be behind while the list is empty. `pnpm outdated -r` still shows `typescript` 6.0.3 in the three MIT plugin packages, which is [on purpose](./decisions.md#typescript-603-in-the-mit-plugin-packages). To see what changed in indirect packages, read the diff of `pnpm-lock.yaml` after an update.
+- **Changing the lockfile makes the runner report stale.** `pnpm-lock.yaml` is part of the [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), so any change of dependencies, development tools included, changes it. A server that runs plugins with code needs a new signed barrier report for the installed revision.
+- **A job that fails in a few seconds without a log is explained by its annotations.** It may have stopped before its first step, so there is no output to read. Open the summary of the run, or call `gh api repos/{owner}/{repo}/check-runs/<job id>/annotations`, before looking for a fault in the code.
 
 ## Draft quotes
 
