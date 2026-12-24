@@ -40,6 +40,12 @@ services:
       retries: 6
   edge:
     mem_limit: ${WEFT_EDGE_MEMORY:-256m}
+    environment:
+      WEFT_GATE: ${WEFT_GATE-}
+    volumes:
+      # The operator chooses the file by the phase the database declares. The
+      # default is the closed one, which does not start without its hash.
+      - ./${WEFT_EDGE_FILE:-Caddyfile.review}:/etc/caddy/Caddyfile:ro
     depends_on:
       app:
         condition: service_healthy
@@ -57,3 +63,12 @@ services:
     environment:
       WEFT_COMPANY_ID: ${WEFT_COMPANY_ID:?missing WEFT_COMPANY_ID}
       WEFT_DATABASE_URL: postgres://weft_runtime:${WEFT_RUNTIME_PASSWORD:?missing WEFT_RUNTIME_PASSWORD}@db:5432/weft
+
+# isolate.sh knows the networks of this project by these names.
+networks:
+  internal:
+    driver_opts:
+      com.docker.network.bridge.name: weft-internal
+  public:
+    driver_opts:
+      com.docker.network.bridge.name: weft-public
