@@ -845,7 +845,7 @@ it("rechecks stored version, action, slot and capability contracts before loadin
         "manifest.ui[2].slot",
       ],
       [{ ui: {} }, "type", "manifest.ui"],
-      [{ unknown: "x".repeat(131_073) }, "size", "manifest"],
+      [{ unknown: "x".repeat(262_145) }, "size", "manifest"],
     ] as const) {
       refused.mockClear();
       await write({ ...card, ...patch });
@@ -935,7 +935,7 @@ it("returns the first eight enabled declarations for the proved viewer", async (
   ).toEqual({ answer: "installed" });
   try {
     await admin.query(
-      "update weft.plugins set manifest = manifest || jsonb_build_object('unknown', repeat('x', 131073)) where company_id = $1 and plugin_id = $2",
+      "update weft.plugins set manifest = manifest || jsonb_build_object('unknown', repeat('x', 262145)) where company_id = $1 and plugin_id = $2",
       [other, oversized],
     );
     expect(await listed()).toEqual(pluginIds.slice(1));
@@ -2706,7 +2706,9 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0129_technical_holder.sql",
     "packages/core/migrations/0130_checked_lines.sql",
     "packages/core/migrations/0131_interactive_operations.sql",
-    "packages/core/migrations/0132_sheet_access.sql",
+    "packages/core/migrations/0132_larger_card.sql",
+    "packages/core/migrations/0133_record_series.sql",
+    "packages/core/migrations/0134_sheet_access.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6884,6 +6886,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.plugin_sheets":
       "Restricted plugin subject links require export and erasure review. Signed sheets survive purge. S69a redacts protected values on health withdrawal.",
     "weft.plugin_numbers": "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_record_runs":
+      "The highest number of a record numbering. It goes with the last record, and an erasure lowers it.",
     "weft.plugin_write_receipts":
       "Plugin transport and installation state, no core subject mapping",
     "weft.plugins": "Plugin transport and installation state, no core subject mapping",

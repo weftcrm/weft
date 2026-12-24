@@ -34,6 +34,7 @@ export const coreStores = [
   "documentChecks",
   "documentShares",
   "purchaseChoices",
+  "recordSeries",
 ] as const;
 
 export function rightsRegistry(required: readonly string[], handlers: readonly RightsHandler[]) {

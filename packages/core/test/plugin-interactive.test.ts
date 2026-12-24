@@ -140,7 +140,13 @@ it("asks the database for a consent only in a read, for its own contact and purp
   expect(ask({ purpose: "archive" })).toBe("denied");
   expect(ask(own, { writes: true })).toBe("denied");
   expect(ask({}, { purpose: undefined })).toBe("denied");
-  for (const method of ["consent.declared", "consent.history", "actions.call", "numbers.read"])
+  for (const method of [
+    "consent.declared",
+    "consent.history",
+    "actions.call",
+    "numbers.read",
+    "records.series",
+  ])
     expect(ask(own, {}, method), method).toBe("denied");
 });
 

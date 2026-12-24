@@ -335,7 +335,7 @@ it("fits a five step line with two sides of twelve fields in the manifest limits
     `line manifest: ${blocks.length} blocks, ${bytes} bytes, ${each.toFixed(2)} ms per check`,
   );
   expect(blocks.length).toBeLessThanOrEqual(FLOW_LIMITS.blocks / 2);
-  expect(bytes).toBeLessThan(MAX_MANIFEST_BYTES / 2);
+  expect(bytes).toBeLessThan(MAX_MANIFEST_BYTES / 4);
   expect(each).toBeLessThan(50);
 });
 

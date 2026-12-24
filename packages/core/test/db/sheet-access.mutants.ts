@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Mutants of the access to what a confirmed sheet leaves behind (0132).
+// Mutants of the access to what a confirmed sheet leaves behind (0134).
 // MUTANT_SUITE=sheet-access scripts/record-mutants.sh runs them.
 import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
 

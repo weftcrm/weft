@@ -2,7 +2,12 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { isPluginId, type PluginManifest, pluginRecordPurposes } from "@weft/plugin-manifest";
-import { isDisplayRead, type RpcRequest, type RpcResponse } from "@weft/plugin-sdk";
+import {
+  checkedResponse,
+  isDisplayRead,
+  type RpcRequest,
+  type RpcResponse,
+} from "@weft/plugin-sdk";
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import { type RecordPolicy, recordPolicy } from "../authorize.ts";
@@ -20,6 +25,7 @@ import {
   projectPluginContact,
   projectPluginEventForDispatch,
   readPluginRecord,
+  readPluginSeries,
   undoPluginRecord,
   writePluginRecord,
 } from "../plugin-context.ts";
@@ -56,9 +62,15 @@ function hash(token: string): Buffer {
   return createHash("sha256").update(token, "ascii").digest();
 }
 
-function denied(call: RpcRequest, code = "denied"): RpcResponse {
-  return { id: call.id, ok: false, error: { code, message: "The call was refused." } };
+function denied(call: RpcRequest, code = "denied", message = "The call was refused."): RpcResponse {
+  return { id: call.id, ok: false, error: { code, message } };
 }
+
+const SERIES_REFUSALS: Readonly<Record<string, string>> = {
+  unsupported_type: "Only company record types with subjects have a series.",
+  too_many_records: "More than 99 records start with this prefix. Use a longer prefix.",
+  too_large: "These records do not fit in one message (64 KiB, 16 levels). Use a longer prefix.",
+};
 
 async function bounded(client: pg.PoolClient, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -597,6 +609,29 @@ async function startPluginRunner(
             return found.status === "ok"
               ? { id: call.id, ok: true, result: found.record }
               : denied(call, found.status);
+          }
+          if (call.method === "records.series") {
+            const series = await readPluginSeries(
+              pools.business,
+              target,
+              token,
+              String(call.params.resource),
+              String(call.params.prefix),
+              bounds,
+            );
+            signal.throwIfAborted();
+            if (series.status === "timeout") throw new RunnerError("timeout");
+            if (series.status !== "ok")
+              return denied(call, series.status, SERIES_REFUSALS[series.status]);
+            const { items, highest } = series;
+            try {
+              return checkedResponse(
+                { id: call.id, ok: true, result: { items, highest } },
+                call.id,
+              );
+            } catch {
+              return denied(call, "too_large", SERIES_REFUSALS.too_large);
+            }
           }
           if (call.method === "connectors.call" || call.method === "connectors.status") {
             const scope = {
