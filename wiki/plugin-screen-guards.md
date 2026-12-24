@@ -10,7 +10,7 @@ node scripts/screen-mutants.mjs second-policy guard-webrtc
 
 The attribute `sandbox` of the frame repeats the header, and the tests also run without the attribute: `sandbox` and `own-origin` change the header alone. Where two guards stop the same thing, the row removes both, because one alone changes nothing that a test can see: `guard-webrtc` and `guard-history` also remove the check in front of the publisher's script, `guard-links` and `guard-new-names` also remove the check at the end of the guard, `guard-checks-itself` weakens both checks of the guard, and `only-weft-page` also removes `frame-ancestors`.
 
-**Measured on 2026-12-24:** all 80 rows were caught, in the engine or on the server in the last column. On macOS the WebKit rows need an unlocked screen: WebKit draws no frame behind a locked one.
+**Measured on 2026-12-24:** all 92 rows were caught, in the engine or on the server in the last column. On macOS the WebKit rows need an unlocked screen: WebKit draws no frame behind a locked one.
 
 | Row                   | What it protects                                                      | Measured in   |
 | --------------------- | --------------------------------------------------------------------- | ------------- |
