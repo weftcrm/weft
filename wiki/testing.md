@@ -260,7 +260,10 @@ launcher and crash-cleanup control on Ubuntu 26.04 with Docker 29 and Compose
 5. The three pinned inputs stay in Docker's shared cache. The full-run image
 inventory allows only those three pins and the measured runtime as additions,
 and the crash control preserves its entire starting inventory. A Docker double
-checks that cleanup preserves a pin after a competing re-pull. The target-mode
+checks that cleanup preserves a pin after a competing re-pull. Another gives the
+answers of `docker rm`: a removal in progress passes only when the container is
+gone within the limit, and a container that stays fails. The job then removes
+30 real containers twice at the same time. The target-mode
 canary uses a private pipe and a throwaway key. The test checks that its
 evidence cannot verify against the enrolled key or reach disk.
 CI uses a fixture key. In production the target signs the verdict only after
