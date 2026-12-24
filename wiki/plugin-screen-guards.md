@@ -113,7 +113,7 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `offer-waits`         | A changed summary waits for the person.                               | PostgreSQL 19 |
 | `offer-twice`         | The same proposal is saved once, and the answer says where.           | PostgreSQL 19 |
 | `offer-total`         | A save needs the total of the whole quote that the page showed.       | PostgreSQL 19 |
-| `published-tab`       | A published installation shows only the links of the tab.             | PostgreSQL 19 |
+| `published-tab`       | A tab whose job cannot run shows only the links of its screens.       | PostgreSQL 19 |
 | `served-package`      | The document and the check belong to the package that was asked for.  | PostgreSQL 19 |
 | `contact-opening`     | Without the contact, the opening and the check say one thing.         | PostgreSQL 19 |
 | `contact-call`        | Without the contact, a call says one thing.                           | PostgreSQL 19 |

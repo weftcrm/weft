@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { isJson } from "../../plugins/read-body";
 import { runVendite } from "../run";
 
 const MAX_BODY = 4096;
@@ -19,6 +20,7 @@ function answer(code: string, status = statusFor(code)): Response {
 
 /** The RPC boundary. It reads at most 4096 bytes, then returns one code. */
 export async function POST(request: Request): Promise<Response> {
+  if (!isJson(request)) return answer("invalid", 415);
   const declared = request.headers.get("content-length");
   if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_BODY)) {
     return answer("invalid", 400);

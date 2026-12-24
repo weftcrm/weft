@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Mutants of the linked record types of interactive operations (0137), one for each rule. Run
+// Mutants of the linked record types of interactive operations (0137) and of the
+// contacts merged into the one of a job (0142), one for each rule. Run
 // them with MUTANT_SUITE=linked-records scripts/record-mutants.sh.
 import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
 
@@ -14,6 +15,14 @@ const write = "weft.interactive_record_write(bytea,text,uuid,text,text,text,json
 const series = "weft.interactive_record_series(bytea,text,uuid,text,text)";
 const start = "weft.interactive_start(bytea,text,uuid)";
 
+const merged = "weft.merged_from(weft.plugin_contexts)";
+const reads = "weft.context_reads(weft.plugin_contexts,weft.plugins,weft.plugin_company_records)";
+
+const LIST =
+  "tells a job the contacts merged into its own, at every level, that the person may see";
+const EXACT = "names an absorbed contact exactly when the job reads a record of it";
+const ONLY = "names an absorbed contact only for the records that this operation can read";
+const LIVE = "gives the list only to the live context of that contact";
 const SAVES = "saves a step for the contact, and reads it back alone and in its series";
 const SHARED = "treats a visits.step of two people as a key never used";
 const LINKS = "counts a link that ended, and joins the contacts that were merged";
@@ -29,6 +38,73 @@ const ending = (name: string) =>
   `gives no answer from a record that ${name} after records.series of a show`;
 
 export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
+  merged_level: mutant(
+    LIST,
+    "every level",
+    merged,
+    "unnest(weft.purpose_tree(ctx.target)) m(id)",
+    "(select id from weft.contacts where merged_into=ctx.target) m(id)",
+  ),
+  merged_self: mutant(LIST, "every level", merged, "m.id<>ctx.target", "true"),
+  merged_ended: mutant(ONLY, "ended link", merged, "and s.ended_at is null", ""),
+  merged_link: mutant(
+    EXACT,
+    "seller, ordinary",
+    reads,
+    "weft.company_link(ctx.person,d.id,false) is not null",
+    "true",
+  ),
+  // The rule of the review: the contact is visible, not its records.
+  merged_visible: mutant(
+    EXACT,
+    "seller, restricted",
+    merged,
+    "where m.id<>ctx.target",
+    `join weft.contacts c on c.id=m.id where weft.company_contact_allowed(ctx.person,c,false,false)
+      and m.id<>ctx.target`,
+  ),
+  merged_alone: mutant(
+    ONLY,
+    "two people",
+    reads,
+    "weft.interactive_alone(d.id,ctx.target)",
+    "true",
+  ),
+  merged_type: mutant(
+    ONLY,
+    "a type that the other operation does not name",
+    reads,
+    "='linked')",
+    " is distinct from 'none')",
+  ),
+  merged_declared: mutant(
+    ONLY,
+    "a type that the card does not read",
+    reads,
+    "weft.company_declared(card.manifest,d.resource,'read',array[f])",
+    "true",
+  ),
+  merged_stopped: mutant(
+    ONLY,
+    "stopped by an erasure",
+    reads,
+    "not weft.purpose_stopped(card.id,d.resource,weft.purpose_subjects(d.id)||ctx.target)",
+    "true",
+  ),
+  merged_context: mutant(
+    LIVE,
+    "interactive context",
+    "weft.plugin_records_start(bytea,text,uuid)",
+    "ctx.id is not null",
+    "true",
+  ),
+  merged_during: mutant(
+    "saves nothing when contacts are merged or separated during the job",
+    "merged",
+    start,
+    "'mergedFrom',weft.merged_from(ctx)",
+    "'mergedFrom','[]'::jsonb",
+  ),
   listed: mutant(TYPES, "not listed", scope, "action->'linked' ? resource", "true"),
   evidence: mutant(
     TYPES,

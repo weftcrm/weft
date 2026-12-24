@@ -34,7 +34,6 @@ import {
   setPersonRoles,
   withCompany,
 } from "../../src/index.ts";
-import { trustServes } from "../../src/plugin-integrity/private.ts";
 import { RunnerError } from "../../src/plugin-runner/errors.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { readImportFile } from "../../src/plugin-runner/import-check.ts";
@@ -847,14 +846,6 @@ describe("import of a settings file", () => {
         refusals: card.imports[0].refusals,
       },
     ]);
-    // The published application serves code only for an operation or an import that a person starts.
-    if (!trust) throw new Error("No trust");
-    const serves = { ...trust, serves: "interactive" } as const;
-    const plain = card.actions.filter((action: object) => !("interactive" in action));
-    expect(trustServes(serves, { ...card, actions: plain }, "code")).toBe(true);
-    expect(trustServes(serves, { ...card, actions: plain, imports: undefined }, "code")).toBe(
-      false,
-    );
   });
 });
 

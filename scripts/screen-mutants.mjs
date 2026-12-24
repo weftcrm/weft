@@ -783,7 +783,7 @@ const rows = {
   "published-tab": [
     [[TABS, "content: { title, messages, blocks: [] }", "content: tab.content"]],
     ["apps/web", "db", "test/db/published-plugins.db.test.ts"],
-    "opens only the interactive operation",
+    "any entry of a published installation: runner busy",
   ],
 
   "served-package": [

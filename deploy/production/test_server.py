@@ -385,6 +385,13 @@ class Machine(unittest.TestCase):
         self.assertIn("Check the sample", self.weft("review", tty=True, answers=[CLOSE]))
         self.assertNotIn("Check the sample", self.open())
 
+    def test_restore_measures_the_tables(self):
+        self.weft("backup")
+        self.calls.clear()
+        self.restore()
+        measured = self.calls.index(("sql", "analyze"))
+        self.assertLess(self.calls.index(("replay",)), measured, "measured before the last change")
+
     # The first step of a restored copy.
     def test_review_opens_only_the_web(self):
         self.weft("backup")

@@ -147,6 +147,9 @@ const SHIPPED = [
   "0137_linked_records",
   "0138_quote_proposal",
   "0139_settings_import",
+  "0140_conversation_alerts",
+  "0141_older_plugin_entries",
+  "0142_merged_contacts",
 ];
 
 const databases: TestDatabase[] = [];

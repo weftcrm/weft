@@ -5,9 +5,9 @@
 # its directory read-only, and the store for verified bundles. Neither gets the Docker socket,
 # the signing key or a new Linux capability.
 #
-# The web app gets the store and the keys under names that only interactive operations read, and
-# the installation of a package that has one. Under the ordinary names of MCP, a private package
-# with code could also open contact tabs, record actions, flows and events. Do not add them here.
+# The web app runs signed private packages with these two names, on every entry. They also say
+# that the launcher is the persistent one, on the socket of this directory. The ordinary names
+# select a launcher of another kind: do not add them here. MCP has no keys on purpose.
 services:
   app:
     group_add:

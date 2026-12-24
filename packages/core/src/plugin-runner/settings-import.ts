@@ -12,7 +12,7 @@ import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import { asViewer, ViewerMismatchError } from "../contacts.ts";
 import { integrityUnavailable } from "../plugin-integrity/index.ts";
-import { interactiveSettings, interactiveTrustConfig } from "../plugin-integrity/private.ts";
+import { pluginSettings, pluginTrustConfig } from "../plugin-integrity/private.ts";
 import { loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
 import { repositoryRoot } from "../repository-root.ts";
 import {
@@ -300,13 +300,13 @@ async function prepare(db: Db, request: ImportRequest, options: PrivatePluginOpt
   const { business, jobs, companyId, actor } = db;
   const { pluginId } = request;
   if (!isPluginId(pluginId)) throw new ImportEnded("plugin_unavailable");
-  const settings = interactiveSettings();
+  const settings = pluginSettings();
   const store = options.store ?? settings.store;
   if (!store) {
     integrityUnavailable("private_artefact_store", undefined, "WEFT_INTERACTIVE_PLUGIN_STORE");
     throw new ImportEnded("unavailable");
   }
-  const trust = options.trust !== undefined ? options.trust : await interactiveTrustConfig();
+  const trust = options.trust !== undefined ? options.trust : await pluginTrustConfig();
   const trusted = { ...options, store, trust };
   const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
   if (pkg?.answer !== "verified" || !pkg.digest) throw new ImportEnded("plugin_unavailable");

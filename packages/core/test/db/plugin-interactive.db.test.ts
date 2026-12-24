@@ -474,6 +474,7 @@ it("answers a read and a write, and keeps no answer", async () => {
       recordId: id,
       operatorId: seller.id,
       siteId: site,
+      mergedFrom: [],
       values: { width: 21 },
     },
   ]);

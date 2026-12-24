@@ -1147,6 +1147,15 @@ it("fences runner event delivery and replays one audited mutation", async () => 
   const last = randomUUID();
   expect(await write("First", tokenHash, "saluti.greeting", last, "last")).toBe("saved");
   expect(await write("First", tokenHash, "saluti.greeting", last, "last")).toBe("replayed");
+  expect(
+    (
+      await admin.query(
+        `select r.contact=f.target_id as own from weft.plugin_write_receipts r, weft.audit_facts f
+          where r.idempotency_key=$1 and f.id=$2`,
+        [last, fact],
+      )
+    ).rows,
+  ).toEqual([{ own: true }]);
   expect(await write("First", tokenHash, "saluti.greeting", randomUUID(), "over")).toBe(
     "receipt_limit",
   );
@@ -2713,6 +2722,8 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0137_linked_records.sql",
     "packages/core/migrations/0138_quote_proposal.sql",
     "packages/core/migrations/0139_settings_import.sql",
+    "packages/core/migrations/0141_older_plugin_entries.sql",
+    "packages/core/migrations/0142_merged_contacts.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -4014,25 +4025,35 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     });
   expect(await rewriteProof(1)).toEqual({ status: "denied" });
   const asset = blocked.targetId;
-  const bind = (
+  // A context binds the evidence of its own contact only.
+  const bind = async (
     subject: string,
     expectedVersion = 1,
     purpose = "archive",
     proofVersion = 1,
     assetId = asset,
-  ) =>
-    write({
+    context = subject,
+  ) => {
+    const where = { ...target, targetId: context };
+    const token = context === target.targetId ? bearer : await issuePluginContext(business, where);
+    if (!token) throw new Error("Missing context");
+    return writePluginRecord(business, where, token, {
       op: "bindAsset",
       resource: state,
       recordKey: "decision",
       expectedVersion,
       fields: { subject, asset: assetId, proof: "document", proofVersion, purpose },
     });
+  };
   const issue = () => issueAssetLink(business, company, sales, asset);
   expect(await bind(target.targetId, 1, "other")).toEqual({ status: "denied" });
   expect(await bind(target.targetId)).toMatchObject({ status: "saved" });
   expect(await issue()).toBeUndefined();
-  expect(await bind(subjects[1] as string)).toMatchObject({ status: "saved" });
+  const partner = subjects[1] as string;
+  expect(await bind(partner, 1, "archive", 1, asset, target.targetId), "other person").toEqual({
+    status: "denied",
+  });
+  expect(await bind(partner)).toMatchObject({ status: "saved" });
   const old = (await issue())?.split("#")[1];
   if (!old) throw new Error("Missing link");
   const open = (token: string) => openAssetDownload(business, company, sales, asset, token);
@@ -5234,8 +5255,14 @@ it("shares one company record across contacts and protects concurrent writes and
   });
   expect(await northView.joint()).toEqual({ status: "denied" });
   expect(await changes.joint()).toMatchObject({ status: "ok" });
+  // A context of a third contact reaches neither record, also when the person may read them all.
+  const third = await context(owner, c);
+  expect(await third.read("open")).toEqual({ status: "denied" });
+  expect(await third.joint()).toEqual({ status: "denied" });
+  expect(await third.number(false, ticket)).toEqual({ status: "denied" });
+  expect(await third.update("open")).toEqual({ status: "denied" });
   // Reuse a context on a retained site. Both visibility modes require every site.
-  const ownerView = await context(owner, c);
+  const ownerView = await context(owner, a);
   expect(await ownerView.read("open")).toEqual(shared);
   expect(await ownerView.joint()).toMatchObject({ status: "ok" });
   expect(await ownerView.number(false, ticket)).toEqual({ status: "ok", number: 1 });
@@ -5244,7 +5271,7 @@ it("shares one company record across contacts and protects concurrent writes and
   expect(await ownerView.joint()).toEqual({ status: "denied" });
   expect(await ownerView.number(false, ticket)).toEqual({ status: "denied" });
   expect(await ownerView.change("unlink", a, 2, resource, "open")).toEqual({ status: "denied" });
-  expect(await ownerView.create("cross", [c, b], true)).toEqual({ status: "denied" });
+  expect(await ownerView.create("cross", [a, b], true)).toEqual({ status: "denied" });
   await setPersonSites(business, company, owner, owner.id, [north, south]);
   expect(await ownerView.read("open")).toEqual(shared);
   const neighbor = await createContact(business, company, sales, {
@@ -5294,7 +5321,11 @@ it("shares one company record across contacts and protects concurrent writes and
   expect(await changes.change("unlink", a, 1)).toEqual({ status: "denied" });
   expect(await changes.change("link", remote, 1)).toEqual({ status: "denied" });
   expect(await northView.change("link", b, 1)).toEqual({ status: "denied" });
-  const concurrent = await Promise.all([changes.change("link", b, 1), second.change("link", b, 1)]);
+  // The context of a contact that the record does not name yet cannot add it. Both callers below are
+  // on a contact of the record, so the order in which they arrive does not matter.
+  expect(await second.change("link", b, 1)).toEqual({ status: "denied" });
+  const rival = await context(sales, a, db.pool(BUSINESS_ROLE, 1));
+  const concurrent = await Promise.all([changes.change("link", b, 1), rival.change("link", b, 1)]);
   expect(concurrent.map((r) => r.status).sort()).toEqual(["saved", "version_conflict"]);
   expect(await southView.read("links")).toEqual({ status: "denied" });
   expect(await changes.change("unlink", b, 2)).toMatchObject({ status: "saved", version: 3 });
@@ -8401,11 +8432,9 @@ it("records one consent answer and rejects stale links and declarations as evide
   expect(await liveConsent(business, display, contextToken, "suggestions")).toBe("declared");
   const otherStatus = (id: string) =>
     liveConsent(business, display, contextToken, "suggestions", undefined, id);
-  expect(await otherStatus(child)).toBe("renew");
-  expect(await otherStatus(randomUUID())).toBeNull();
-  await assign(child, sales.id);
+  // A context answers for its own contact only, also when the person may read the other one.
+  expect(await otherStatus(legacy)).toBe("declared");
   expect(await otherStatus(child)).toBeNull();
-  await assign(child, owner.id);
   const caller = { ...display, pluginId: "com.example.courses-caller" };
   expect(
     await installPlugin(business, company, owner, JSON.stringify({ ...card, id: caller.pluginId })),
