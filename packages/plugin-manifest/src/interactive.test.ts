@@ -168,11 +168,13 @@ describe("interactive operations", () => {
         },
       });
       // The same card without `reads` is fine, so the level alone refuses it.
-      expect(code(card({}, {}, {}, catalogues(leveled("owner"))))).toBe("ok");
+      for (const access of ["owner", "plugin.reserved"]) {
+        expect(code(card({}, {}, {}, catalogues(leveled(access)))), access).toBe("ok");
+        expect(code(reading(["panels.stock"], leveled(access))), access).toBe("reference");
+      }
       expect(checkManifest(reading(["panels.stock"], leveled("owner")))).toMatchObject({
-        issues: [{ code: "reference", path: "manifest.actions[0].interactive.reads[0]" }],
+        issues: [{ path: "manifest.actions[0].interactive.reads[0]" }],
       });
-      expect(code(reading(["panels.stock"], leveled("plugin.reserved")))).not.toBe("ok");
     });
   });
 

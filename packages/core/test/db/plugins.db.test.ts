@@ -2702,7 +2702,8 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0125_plugin_documents.sql",
     "packages/core/migrations/0126_original_owner.sql",
     "packages/core/migrations/0127_web_reminders.sql",
-    "packages/core/migrations/0128_interactive_operations.sql",
+    "packages/core/migrations/0128_record_permission.sql",
+    "packages/core/migrations/0129_interactive_operations.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -8440,7 +8441,7 @@ it("records one consent answer and rejects stale links and declarations as evide
     // wraps both to also close a value whose owner nobody can tell.
     "flow_source_before_purpose",
     "import_original",
-    // 0128: the state of one purpose, for the contact of an interactive call.
+    // 0129: the state of one purpose, for the contact of an interactive call.
     "interactive_consent",
     "internal_asset",
     "sheet_open_payload_before_purpose",

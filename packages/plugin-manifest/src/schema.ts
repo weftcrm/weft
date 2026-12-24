@@ -179,7 +179,7 @@ export const MANIFEST_SCHEMA = freezeTree({
             additionalProperties: false,
             properties: {
               scope: { const: "company" },
-              access: { const: "owner" },
+              access: { enum: ["owner", "plugin.reserved"] },
               immutable: { type: "boolean" },
               visibility: { enum: ["any", "all"] },
               publicFields: {

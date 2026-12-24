@@ -1288,3 +1288,17 @@ The published web app joins the launcher's group and mounts its channel read-onl
 Two limits are accepted. The launcher reads no database, so it does not know which installation approved the package, and an old approved package can run until its reviewer or publisher key is withdrawn. The launcher carries input and output in its memory, as before, and never writes them.
 
 **Reason:** the web app is published and can write to the store, so the store alone proves nothing. The socket can start approved code inside the measured limits and nothing else. The Docker socket would give control of the host.
+
+## Company records read with a permission (0128_record_permission)
+
+**2026-12-24.** [Migration 0128](../packages/core/migrations/0128_record_permission.sql) adds one value to `access` in `data.companySchemas`: `"plugin.reserved"`, next to the `"owner"` of 0101. The list is closed, in the manifest schema and in the database, so no permission given for something else opens company data. The permission belongs only to the owner's ready role, and `weft.team_templates` offers it for custom roles. It is of the company, not of a site, and one for every plugin. The Team screen says so.
+
+A reserved type is read only directly. `weft.record_type_open` holds the rule for contexts, reads and lists: an open type, or, while the plugin is enabled and intact, the owner or an active person in a web session with the permission. The state of the plugin comes first, for the owner too. The database trusts the verdict of the host on the package, as for every plugin. `weft.owner_record` answers yes for both levels and the records of both carry `owner_only`, so every other path treats a reserved type as one of the owner's, history included. A transaction with a repeatable snapshot gives the permission nothing. Only the owner writes.
+
+Reserved data feeds no copy that Weft makes. `weft.plugin_card_before_purpose` and the validator refuse a manifest that names a reserved type outside its declaration, its grants and `purposeErasure`, an owner-only flow included. Two earlier versions let flows read these types and gave each sheet, document and link a list of what it was made from. Two reviews showed that every new copy and every new surface needed its own rule. Without copies there is no provenance, no backfill and no approval, and an installation without `plugin.reserved` keeps the data, plans and answers it had, apart from one grant of the owner's role and one column with a constant default.
+
+The choice is fixed at the first declaration. `weft.keep_record_access` compares the old card, the new card and the `reserved` mark of the kept records, which outlives a card that drops the type. No table of levels exists: a type that never held a record, was dropped and is declared again counts as new. Moves between no level and `owner` stay those of 0101.
+
+Known limits: no screen or web route issues a company context yet, so the permission has no page. Weft checks the declared sources and not what plugin code does with a value it read.
+
+**Reason:** Some company data must reach the few people who prepare production without making them owners. A permission in the existing role model needs no second list of people, and a type that cannot be copied needs one check, at the read.
