@@ -416,7 +416,7 @@ With a number, the command first proves that you can come back: it opens and rea
 
 ## After an interruption
 
-A power cut, a full disk or a closed terminal can stop any command. Nothing opens by itself afterwards, except a source that was open before a failed `backup`. Run `status` and do what its line `Next:` says, in that order. Every command that fails prints the same line. It prints one in every state of the machine, also when the rest of `status` cannot be read.
+A power cut, a full disk or a closed terminal can stop any command. Nothing opens by itself afterwards, except a source that was open before a failed `backup`. Run `status` and do what its line `Next:` says, in that order. Every command that fails prints the same line. It prints one in every state of the machine, also when the rest of `status` cannot be read. After a restart, first check that the three folders are mounted in their places. When one is missing, `status` stops before it reads anything and says so: mount the original again, then run `status` again. The copy goes on from where it was, without a new restore.
 
 | What stopped | State found | Next command |
 | --- | --- | --- |

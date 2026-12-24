@@ -90,7 +90,7 @@ import { sweepNotifications } from "./notifications.ts";
 import { CompanySetUpError, INSTALL_CODE_VALID_HOURS, issueInstallCode } from "./owner.ts";
 import { sweepPlugins, sweepPurposeErasures } from "./plugins.ts";
 import { deliverPush, pushSettings, runPush } from "./push-worker.ts";
-import { inReview } from "./recovery-review.ts";
+import { mayExpire } from "./recovery-review.ts";
 import { INDEXER_ROLE, JOBS_ROLE, provisionDatabase, provisionRoles, ROLES } from "./roles.ts";
 
 function requireEnv(name: string): string {
@@ -285,7 +285,7 @@ async function main(command: string | undefined): Promise<void> {
         // Unknown counts as a review: then nothing expires.
         let review = true;
         try {
-          review = await withCompany(pool, companyId, inReview);
+          review = !(await withCompany(pool, companyId, mayExpire));
           await (review ? dropStoredBytes : sweepStoredFiles)(pool, companyId);
         } catch (error) {
           // The code only: a message can carry a path, and a connection

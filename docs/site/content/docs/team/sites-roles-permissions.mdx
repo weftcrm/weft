@@ -82,7 +82,15 @@ After a merge, Weft checks the sites of the original contacts and the surviving 
 
 In **Settings**, open **Team** and select **Create role**. Give the role a name and choose whether it requires two-step sign-in. Select at least one permission. For each permission, select the fields and choose all records, the person's sites or their own records. An unchecked group grants nothing. Save the role, then assign it to people under **Roles**.
 
-Each group comes from one permission of Site manager, Sales, Warehouse or Read only. The database refuses any group that combines fields beyond a single such permission. Custom roles cannot assign roles or change two-step policies. Creating a role leaves the five ready roles unchanged.
+Each group comes from one permission of Site manager, Sales, Warehouse or Read only. The database refuses any group that combines fields beyond a single such permission. One more group, **Plugins**, comes from none of them and gives [reserved company data](#reserved-company-data). Custom roles cannot assign roles or change two-step policies. Creating a role leaves the five ready roles unchanged.
+
+### Reserved company data
+
+A plugin can keep company data that only the owner and the people with a permission read, such as the recipes of a workshop. The field **Reserved company data** in the group **Plugins** gives that permission. It opens the reserved company data of every installed plugin, now and in the future, not of one plugin. It counts for the whole company: it cannot be limited to a site or to a person’s own records, and a person keeps it when you change their sites. It lets people read, never change. Data that a plugin keeps for the owner alone stays closed.
+
+This version has no page that shows reserved company data to these people. A plugin cannot use it in its flows, sheets or documents.
+
+Remove the role or deactivate the person, and the server refuses their next request. While a plugin is disabled, failed its verification or is removed, its reserved data is closed to everybody, the owner included. The owner still reads the history of those records. A plugin flow that is already open asks the server again when the person returns to it and, while it is visible, every 15 seconds, or every 3 seconds when it needs consent and a recipient is selected. It clears itself when access is gone.
 
 ## How a permission works
 

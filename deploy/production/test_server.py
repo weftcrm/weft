@@ -695,8 +695,79 @@ class Machine(unittest.TestCase):
                     self.assertEqual((self.services, self.isolation), (set(server.SERVICES), "off"))
             tried += 1
         self.assertEqual(tried, 2 * 3 * 7 * 2 * 2 * 3 * 5)
-        self.assertEqual([step for _, step in server.NEXT if step not in used],
+        self.assertEqual([step for _, step in server.NEXT[1:] if step not in used],
                          ["restore --drill", "copy the receipt to the source, then empty"])
+
+    def unread(self):
+        """Every way in which status stops before it can read the state of a machine."""
+        env = dict(WEFT_HOME=self.home, WEFT_BACKUPS=self.backups, WEFT_HEADS=self.heads)
+
+        @contextlib.contextmanager
+        def away(path):
+            aside = path.with_name(path.name + ".aside")
+            path.rename(aside)
+            yield
+            aside.rename(path)
+
+        @contextlib.contextmanager
+        def instead(path, text):
+            before = path.read_bytes()
+            path.write_text(text)
+            yield
+            path.write_bytes(before)
+
+        @contextlib.contextmanager
+        def held():
+            with (self.heads / ".lock").open("a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                yield
+
+        @contextlib.contextmanager
+        def folder(path):
+            path.unlink()
+            path.mkdir()
+            yield
+            path.rmdir()
+            path.touch()
+
+        settings, keyfile = self.home / "weft.env", self.home / "backup.key"
+        return [("one filesystem", patch.object(self, "devices", "one"), {}),
+                *[(name + " unnamed", contextlib.nullcontext(), {name: ""}) for name in env],
+                *[(name + " away", away(path), {}) for name, path in env.items()],
+                ("settings away", away(settings), {}), ("key away", away(keyfile), {}),
+                ("bad line", instead(settings, "sample\n"), {}), ("no value", instead(settings, ""), {}),
+                ("bad key", instead(keyfile, "short"), {}), ("bad number", contextlib.nullcontext(), dict(WEFT_KEEP="x")),
+                ("lock held", held(), dict(WEFT_WAIT_SECONDS="0")), ("lock is a folder", folder(self.heads / ".lock"), {}),
+                ("no commit", patch.object(self, "release", ""), {}),
+                ("not root", patch.object(os, "geteuid", lambda: 1), {})]
+
+    def test_status_before_the_state(self):
+        """What is missing comes back, and the same database goes on to its second opening."""
+        self.weft("backup")
+        self.restore()
+        self.isolation, seen, stops = "on", [], 0
+        self.calls.clear()
+        while seen[-1:] != ["nothing, Weft is open"]:
+            for name, broken, env in self.unread():
+                before = self.tree(), set(self.services)
+                with self.subTest(name, after=seen[-1:]):
+                    with broken, self.assertRaises((Closed, OSError)):
+                        self.weft("status", **env)
+                    self.assertEqual(re.findall("Next: (.*)", self.out), [server.NEXT[0][1]])
+                    self.assertNotIn("restore", self.out)
+                    self.assertEqual((self.tree(), set(self.services)), before)
+                    stops += 1
+            with contextlib.suppress(Closed):
+                self.weft("status")
+            self.assertNotIn(self.next, seen, "a circle")
+            seen.append(self.next)
+            if self.next != "nothing, Weft is open":
+                self.follow(self.next)
+        self.assertEqual(seen, ["isolate.sh off, then open --review", "owner for every owner who may enter, then review",
+                                "open --allow-delivery", "nothing, Weft is open"])
+        self.assertEqual(stops, 4 * 17)
+        self.assertFalse({"replay", "install", "volume"} & {word for call in self.changes for word in call})
+        self.assertTrue(self.running)
 
     def test_next_step_of_an_overtaken_copy(self):
         self.weft("backup")
