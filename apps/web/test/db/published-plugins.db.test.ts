@@ -7,7 +7,7 @@
 //
 // The people and the company are fictional; addresses use example.test.
 import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -581,6 +581,12 @@ async function assistant() {
   );
 }
 
+/** The signed reviews in the store, which let the launcher run a bundle. */
+const reviews = async () =>
+  (await readdir(join(directory, "store")))
+    .filter((name) => name.endsWith(".approval.json"))
+    .map((name) => join(directory, "store", name));
+
 const price = () =>
   interactive(
     ask(`/plugins/${PANELS}/interactive`, {
@@ -616,8 +622,11 @@ it("opens only the interactive operation to a package with code in a published i
   expect(started).toEqual([]);
   expect(await traces()).toEqual(before);
 
+  // Not even the review that the launcher asks for: MCP leaves the store as it is.
+  await Promise.all((await reviews()).map((path) => rm(path)));
   use(published.mcp);
   expect(await assistant()).toBe("context_denied");
+  expect(await reviews()).toEqual([]);
 
   use(published.app);
   const response = await price();

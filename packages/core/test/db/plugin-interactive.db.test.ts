@@ -402,6 +402,7 @@ async function outside(
       ...(subjects && { policy: { subjects } }),
     }),
   ).toMatchObject({ status: "saved" });
+  await releasePluginContext(business, target, token);
 }
 const catalogue = async (resource: string, recordKey: string, value: unknown) =>
   admin.query(
@@ -409,10 +410,10 @@ const catalogue = async (resource: string, recordKey: string, value: unknown) =>
      values($1,$2,$3,$4,$4,$5,true) on conflict do nothing`,
     [company, await installation(), resource, recordKey, JSON.stringify(value)],
   );
-/** A context of one interactive operation, as the runner gets it, for the database rules alone. */
+/** A context of one interactive operation, or an ordinary one, for the database rules alone. */
 async function within<T>(
   contactId: string,
-  operation: string,
+  operation: string | undefined,
   use: (target: PluginContextTarget, token: string) => Promise<T>,
   by: WebActor = seller,
 ): Promise<T> {
@@ -423,7 +424,7 @@ async function within<T>(
     publisher: "bottega",
     operation: "core.plugin.records@1",
     targetId: contactId,
-    interactive: operation,
+    ...(operation && { interactive: operation }),
   };
   const token = await issuePluginContext(business, target);
   if (!token) throw new Error("No context");
@@ -1347,7 +1348,7 @@ it("enters a call only for its own person, session, plugin, contact and time", a
           ["interactive_record_list($1,$2,$3,'panels.stock',null,5,null)", []],
           ["interactive_record_read($1,$2,$3,'panels.stock','oak',null)", []],
           ["interactive_runner_person($1,$2,$3,$4,$5,$6)", [digest, publisher, version]],
-          ["interactive_readable($1,$2,$3,'{}')", []],
+          ["interactive_live($1,$2,$3,$4,$5,$6,'{}')", [digest, publisher, version]],
         ];
         for (const [part, more] of parts) {
           await client.query(`select weft.${part}`, [hash, PLUGIN, id, ...more]);
@@ -1438,23 +1439,20 @@ it("answers no record that it cannot name to the host", async () => {
       ).status,
     ]);
   expect(await read()).toEqual(["ok", "ok"]);
-  // As if the record went away between the answer and its id.
+  // As if the record went away between the two reads of one call.
   const source = async (name: string) =>
     (
       await admin.query<{ sql: string }>("select pg_get_functiondef($1::regproc) as sql", [
         `weft.${name}`,
       ])
     ).rows[0]?.sql as string;
-  const ids = await source("interactive_ids");
+  const page = await source("interactive_page");
   const reader = await source("interactive_record_read");
-  await admin.query(
-    `create or replace function weft.interactive_ids(ctx weft.plugin_contexts,p_plugin text,p_resource text,keys text[])
-     returns uuid[] language sql stable set search_path='' as 'select null::uuid[]'`,
-  );
+  await admin.query(page.replace("p.plugin_id=p_plugin", "p.plugin_id=p_plugin and false"));
   try {
-    expect(await read()).toEqual(["denied", "denied"]);
+    expect(await read()).toEqual(["denied", "ok"]);
   } finally {
-    await admin.query(ids);
+    await admin.query(page);
   }
   expect(await read()).toEqual(["ok", "ok"]);
   // And the host passes on no record that came without its id.
@@ -1467,9 +1465,7 @@ it("answers no record that it cannot name to the host", async () => {
     });
     return {};
   };
-  await admin.query(
-    reader.replace("jsonb_build_object('ids',to_jsonb(ids))", "jsonb_build_object('none',1)"),
-  );
+  await admin.query(reader.replace("'ids',page->'ids'", "'none',1"));
   try {
     await call(id, price);
     expect(answer).toMatchObject({ ok: false });
@@ -1574,6 +1570,7 @@ const endings: Record<string, (id: string, other: string) => Promise<unknown>> =
     admin.query("delete from weft.plugin_data where record_key='own' and resource=$1", [
       "panels.estimate",
     ]),
+  "is replaced under the same key": (id) => replace("panels.estimate", "own", "theirs", id),
   "is stopped by an erasure": async (id) =>
     admin.query(
       `insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status)
@@ -1594,6 +1591,19 @@ const share = async (recordKey: string, id: string, other: string, client: pg.Cl
   );
   expect(rowCount).toBe(1);
 };
+/** Another record takes the key of this one, as after an import. */
+async function replace(resource: string, recordKey: string, value: string, contactId?: string) {
+  const table = contactId ? "plugin_data" : "plugin_company_records";
+  await admin.query(
+    `do $$ declare old jsonb; begin
+       delete from weft.${table} d where resource='${resource}' and record_key='${recordKey}'
+         and to_jsonb(d)->>'contact_id' is not distinct from ${contactId ? `'${contactId}'` : "null"}
+         returning to_jsonb(d) into strict old;
+       insert into weft.${table} select * from jsonb_populate_record(null::weft.${table},
+         old||jsonb_build_object('id',gen_random_uuid(),'value','${value}'));
+     end $$`,
+  );
+}
 const readsBoth = async (_input: unknown, rpc: Rpc) => {
   const own = await rpc("records.read", {
     resource: "panels.estimate",
@@ -1745,6 +1755,259 @@ it("proves again the type of a record that was read", async () => {
     await admin.query("update weft.plugins set manifest=$2 where plugin_id=$1", [PLUGIN, stored]);
     await admin.query("reset session_replication_role");
   }
+});
+
+/** While `held` is set, the ordinary reads wait after they found their rows. */
+const HOLD = 4243;
+async function pausedReads(use: () => Promise<void>) {
+  const ordinary = {
+    plugin_record_read: "bytea,text,uuid,text,text,text[]",
+    plugin_record_list: "bytea,text,uuid,text,text[],integer,text",
+  };
+  for (const [name, types] of Object.entries(ordinary)) {
+    const values = types.split(",").map((_, n) => `$${n + 1}`);
+    await admin.query(`alter function weft.${name}(${types}) rename to fixture_${name};
+      create function weft.${name}(${types}) returns jsonb language plpgsql volatile as $$
+      declare answer jsonb;
+      begin
+        answer := weft.fixture_${name}(${values});
+        perform pg_advisory_xact_lock(${HOLD});
+        return answer;
+      end $$`);
+  }
+  try {
+    await use();
+  } finally {
+    await admin.query("select pg_advisory_unlock_all()");
+    for (const [name, types] of Object.entries(ordinary))
+      await admin.query(`drop function weft.${name}(${types});
+        alter function weft.fixture_${name}(${types}) rename to ${name}`);
+  }
+}
+
+it.each(
+  (["read", "list"] as const).flatMap((method) =>
+    (["a record of the contact", "a catalogue"] as const).flatMap((kind) =>
+      (["read", "write"] as const).map((operation) => [method, kind, operation] as const),
+    ),
+  ),
+)(
+  "names the row that it answers with: %s of %s that is replaced meanwhile, for a %s",
+  async (method, kind, operation) => {
+    const id = await contact();
+    const own = kind === "a record of the contact";
+    const [resource, key] = own ? ["panels.estimate", "own"] : ["panels.stock", "oak"];
+    await admin.query("delete from weft.plugin_data where record_key='own'");
+    await admin.query("delete from weft.plugin_company_records where resource='panels.stock'");
+    if (own) await outside(id, resource, key, "gone");
+    else await catalogue(resource, key, "gone");
+    await pausedReads(async () => {
+      stage.plugin = async (_input, rpc) => {
+        await admin.query("select pg_advisory_lock($1)", [HOLD]);
+        const reading =
+          method === "read"
+            ? rpc("records.read", { resource, recordId: key, fields: ["value"] })
+            : rpc("records.list", { resource, fields: ["value"] });
+        expect(await blocked()).toContain(`interactive_record_${method}`);
+        await replace(resource, key, "present", own ? id : undefined);
+        await admin.query("select pg_advisory_unlock($1)", [HOLD]);
+        const reply = await reading;
+        if (!reply.ok) throw new Error(reply.error.code);
+        const found = reply.result as { value: string; items: { value: string }[] };
+        const value = method === "read" ? found.value : found.items[0]?.value;
+        if (operation === "write") await saving({ values: { width: 1, value } }, rpc);
+        return { text: value };
+      };
+      // The id that the last check proves belongs to this value, so the row that is gone
+      // cannot leave under the id of the other one.
+      expect(await call(id, operation === "read" ? price : {})).toEqual({
+        status: "ok",
+        output: { text: "present" },
+      });
+      if (operation === "write")
+        expect((await rows(id)).find((r) => r.record_key === "latest")?.value).toMatchObject({
+          value: "present",
+        });
+    });
+  },
+);
+
+// Two rights that never held together: one ends in the moment that the other begins.
+const exchanges = {
+  "the consent": {
+    read: "panels.look@1",
+    write: "panels.fit@1",
+    async before(id: string) {
+      await consent(id, "yes");
+      await outside(id, "panels.estimate", "own", "mine");
+    },
+    job: (rpc: Rpc) =>
+      rpc("records.read", { resource: "panels.estimate", recordId: "own", fields: ["value"] }),
+    lose: (id: string, other: string) => share("own", id, other),
+    async exchange(id: string, other: string) {
+      await consent(id, "no");
+      await admin.query("delete from weft.record_subjects where subject_id=$1", [other]);
+    },
+    status: "consent_missing",
+  },
+  "the place of the person": {
+    read: "panels.price@1",
+    write: "panels.save@1",
+    before: () => catalogue("panels.stock", "oak", "beam"),
+    job: (rpc: Rpc) =>
+      rpc("records.read", { resource: "panels.stock", recordId: "oak", fields: ["value"] }),
+    lose: () =>
+      admin.query(
+        `create table weft.fixture_oak as select * from weft.plugin_company_records where record_key='oak';
+         delete from weft.plugin_company_records where record_key='oak'`,
+      ),
+    async exchange() {
+      await setPersonSites(business, company, owner, seller.id, []);
+      await admin.query("insert into weft.plugin_company_records select * from weft.fixture_oak");
+    },
+    status: "permission_lost",
+  },
+};
+it.each(
+  Object.entries(exchanges).flatMap(([name, exchange]) =>
+    (["read", "write"] as const).map((kind) => [name, kind, exchange] as const),
+  ),
+)("weighs %s and the records of a %s at one moment", async (_name, kind, exchange) => {
+  const id = await contact();
+  const other = await contact("Bruno Verdi");
+  await admin.query("delete from weft.plugin_data where record_key='own'");
+  await exchange.before(id);
+  // The last check waits where it closes its first look at the call.
+  await admin.query(`create function weft.fixture_hold() returns trigger language plpgsql as $$
+    begin perform pg_advisory_xact_lock(${HOLD}); return new; end $$;
+    create trigger fixture_hold before update on weft.plugin_contexts for each row
+      when (old.call_xact is not null and new.call_xact is null) execute function weft.fixture_hold()`);
+  try {
+    stage.plugin = async (_input, rpc) => {
+      expect(await exchange.job(rpc)).toMatchObject({ ok: true });
+      return { text: "mine" };
+    };
+    stage.after = async () => {
+      stage.after = async () => {};
+      await exchange.lose(id, other);
+      await admin.query("select pg_advisory_lock($1)", [HOLD]);
+    };
+    const answer = call(id, {
+      operation: exchange[kind],
+      ...(kind === "read" && { key: undefined }),
+    });
+    expect(await blocked()).toContain("interactive_check");
+    // A call that saves holds the company, so the change itself has to wait for it.
+    let changed = false;
+    const change = exchange.exchange(id, other).then(() => {
+      changed = true;
+    });
+    if (kind === "read") await change;
+    else await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(changed).toBe(kind === "read");
+    await admin.query("select pg_advisory_unlock($1)", [HOLD]);
+    // Whether the change that waited has ended when a save asks for the reason is a matter of luck.
+    expect(["permission_lost", exchange.status]).toContain((await answer).status);
+    await change;
+    expect(await receipts(id)).toEqual([]);
+  } finally {
+    await admin.query("select pg_advisory_unlock_all()");
+    await admin.query(`drop function if exists weft.fixture_hold() cascade;
+      drop table if exists weft.fixture_oak`);
+    await setPersonSites(business, company, owner, seller.id, [site]);
+  }
+});
+
+it("pages the records of a call exactly like the ordinary list", async () => {
+  const id = await contact();
+  // Four of the first values do not fit in one page of 48 KiB. The last ones fit together.
+  for (const [n, size] of [13_000, 13_000, 13_000, 13_000, 9, 9, 9].entries())
+    await outside(id, "panels.estimate", `page-${n}`, "x".repeat(size));
+  const pages = async (target: PluginContextTarget, token: string, limit: number) => {
+    const all: unknown[] = [];
+    let cursor: string | null | undefined;
+    do {
+      const page = await listPluginRecords(business, target, token, {
+        resource: "panels.estimate",
+        fields: ["record_key", "value", "version"],
+        limit,
+        ...(cursor && { cursor }),
+      });
+      if (page.status !== "ok") throw new Error(page.status);
+      cursor = page.nextCursor;
+      all.push([page.items, cursor]);
+      if (page.ids) expect(page.ids).toHaveLength(page.items.length);
+    } while (cursor);
+    return all;
+  };
+  for (const limit of [2, 6, 7, 50]) {
+    const [interactive, ordinary] = [
+      await within(id, "panels.price@1", (target, token) => pages(target, token, limit)),
+      await within(id, undefined, (target, token) => pages(target, token, limit)),
+    ];
+    expect(interactive, `limit ${limit}`).toEqual(ordinary);
+    expect(interactive.length, `limit ${limit}`).toBeGreaterThan(1);
+  }
+  // A value that fits its column can be longer than a page as text. It makes a page of its own.
+  await admin.query("update weft.plugin_data set value=$1 where record_key='page-0'", [
+    JSON.stringify("\u0001".repeat(10_000)),
+  ]);
+  const first = await within(id, "panels.price@1", (target, token) => pages(target, token, 50));
+  expect((first[0] as [unknown[]])[0]).toHaveLength(1);
+});
+
+it("keeps the plugin as it is until a read or an answer about the consent ends", async () => {
+  const id = await contact();
+  await consent(id, "yes");
+  await outside(id, "panels.estimate", "own", "mine");
+  const parts = {
+    "interactive_record_list($1,$2,$3,'panels.estimate',array['value'],5,null)": "panels.look@1",
+    "interactive_record_read($1,$2,$3,'panels.estimate','own',array['value'])": "panels.look@1",
+    "interactive_consent($1,$2,$3,$3,'suggestions')": "panels.look@1",
+  };
+  const other = await db.connect("admin");
+  try {
+    await other.query("set lock_timeout='100ms'");
+    // An upgrade writes this row. It would change the rules between two steps of one call.
+    const upgrade = () =>
+      other.query("update weft.plugins set state=state where plugin_id=$1", [PLUGIN]);
+    await expect(upgrade()).resolves.toBeDefined();
+    for (const [part, operation] of Object.entries(parts))
+      await within(id, operation, async (target, token) => {
+        await asViewer(business, company, target.actor, async (client) => {
+          const { rows } = await client.query<{ answer: unknown }>(
+            `select weft.${part} as answer`,
+            [createHash("sha256").update(token).digest(), PLUGIN, id],
+          );
+          expect(JSON.stringify(rows[0]?.answer), part).toMatch(/mine|yes/);
+          await expect(upgrade(), part).rejects.toMatchObject({ code: "55P03" });
+        });
+      });
+    await expect(upgrade()).resolves.toBeDefined();
+  } finally {
+    await other.end();
+  }
+});
+
+it("weighs the rights of a call with stable functions alone, which share one snapshot", async () => {
+  const reached = await admin.query<{ name: string; volatility: string }>(
+    `with recursive source as (
+       select p.oid,p.proname,p.provolatile,p.prosrc from pg_proc p
+         where p.pronamespace in ('weft'::regnamespace,'weft_auth'::regnamespace)
+     ), walk as (
+       select s.* from source s where s.proname in ('consent_live','interactive_readable','plugin_context_for')
+         or exists(select from pg_policies l where l.schemaname='weft' and l.cmd in ('ALL','SELECT')
+           and l.tablename in ('plugin_data','plugin_company_records','plugins','plugin_contexts','contacts','record_subjects')
+           and l.qual ~ ('[.]'||s.proname||'[(]'))
+       union
+       select s.* from walk w join source s on w.prosrc ~ ('[.]'||s.proname||'[(]')
+     ) select proname as name,provolatile as volatility from walk order by 1`,
+  );
+  const names = reached.rows.map(({ name }) => name);
+  expect(names).toEqual(
+    expect.arrayContaining(["consent_status", "interactive_scope", "subjects_visible"]),
+  );
+  expect(reached.rows.filter(({ volatility }) => volatility === "v")).toEqual([]);
 });
 
 it("stops at a bounded number of records, before the plugin sees one more", async () => {
