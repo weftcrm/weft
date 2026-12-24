@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { constants } from "node:fs";
 import { access, open, readdir, readFile, rm, rmdir, stat, statfs } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
 import { artefactPath, readArtefactFile, sha256 } from "./artefact-store.ts";
 import { RunnerError } from "./errors.ts";
@@ -23,6 +24,9 @@ export const BROKER_TASKS = 4;
 /** Its value names one process of the launcher. */
 export const LAUNCHER_LABEL = "org.weftcrm.weft.launcher";
 const MIB = 1024 * 1024;
+const DOCKER_MS = 5_000;
+/** A repeated cleanup starts no further step after this time. */
+export const CLEANUP_MS = 10_000;
 
 export function engineering(mode: unknown): void {
   if (process.platform !== "linux") throw new RunnerError("unsupported_platform");
@@ -31,13 +35,48 @@ export function engineering(mode: unknown): void {
   }
 }
 
+/** Docker commands that create a container and have not ended, by the name of the container. */
+const creating = new Map<string, Promise<void>>();
+
+async function within(work: Promise<unknown>, code: string): Promise<void> {
+  const stop = new AbortController();
+  const late = sleep(DOCKER_MS, undefined, { signal: stop.signal }).then(() => {
+    throw new RunnerError(code);
+  });
+  try {
+    await Promise.race([work, late]);
+  } finally {
+    stop.abort();
+    late.catch(() => undefined);
+  }
+}
+
+/**
+ * Gives up after the same time as every Docker command, but leaves the client alive. Docker goes
+ * on with a creation whose client was killed, and only the end of the client tells that the
+ * container can no longer appear after a cleanup.
+ */
+export async function createContainer(name: string, options: readonly string[]): Promise<void> {
+  const client = exec(DOCKER, [...DOCKER_HOST, ...options], {
+    env: ENV as unknown as NodeJS.ProcessEnv,
+    maxBuffer: 128 * 1024,
+  });
+  const ended = client.then(
+    () => undefined,
+    () => undefined,
+  );
+  creating.set(name, ended);
+  void ended.then(() => creating.delete(name));
+  await within(client, "runtime_timeout");
+}
+
 /** `runtime_timeout` when Docker did not end the command in time, for example on a busy disk. */
 export async function docker(args: readonly string[]): Promise<string> {
   const { stdout } = await exec(DOCKER, [...DOCKER_HOST, ...args], {
     // Next's ProcessEnv requires NODE_ENV. The child still receives only PATH and LANG.
     env: ENV as unknown as NodeJS.ProcessEnv,
     maxBuffer: 128 * 1024,
-    timeout: 5_000,
+    timeout: DOCKER_MS,
   }).catch((error: { killed?: boolean; code?: unknown }) => {
     // Too much output also kills the client, and says so in its code.
     if (error.killed && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
@@ -127,7 +166,9 @@ export async function probe(limits: Limits, image: string): Promise<void> {
     if (imageInfo.Id !== image || Object.keys(imageInfo.Config?.Volumes ?? {}).length) {
       throw new RunnerError("barrier_unavailable");
     }
-  } catch {
+  } catch (error) {
+    // A slow Docker says nothing against the barrier, and no lease was given yet.
+    if (error instanceof RunnerError && error.code === "runtime_timeout") throw error;
     throw new RunnerError("barrier_unavailable");
   }
 }
@@ -320,6 +361,7 @@ function goneGroup(error: unknown): boolean {
 
 export async function cleanContainer(name: string): Promise<void> {
   if (!NAME.test(name)) throw new RunnerError("cleanup_failed");
+  await within(creating.get(name) ?? Promise.resolve(), "cleanup_failed");
   const id = await docker(["ps", "-aq", "--no-trunc", "--filter", `name=^/?${name}$`]);
   if (!id) return;
   if (!DIGEST.test(id)) throw new RunnerError("cleanup_failed");
@@ -348,6 +390,10 @@ export async function waitForEmptyGroup(scope: string): Promise<void> {
  * of these runs. A process that still lives in the slice under any other name is a refusal.
  */
 export async function cleanLeftovers(launcher: string, left: ReadonlyMap<string, string>) {
+  const end = Date.now() + CLEANUP_MS;
+  const inTime = () => {
+    if (Date.now() >= end) throw new RunnerError("cleanup_failed");
+  };
   const own = async () =>
     (
       await docker([
@@ -366,11 +412,21 @@ export async function cleanLeftovers(launcher: string, left: ReadonlyMap<string,
     const broker = `/sys/fs/cgroup/system.slice/${name}-broker.scope`;
     await killGroup(broker);
     await waitForEmptyGroup(broker);
+    // Waits for a creation that has not ended, so that the lists below are complete.
+    await cleanContainer(name);
+    inTime();
   }
-  for (const name of await own()) await cleanContainer(name);
+  for (const name of await own()) {
+    inTime();
+    await cleanContainer(name);
+  }
+  inTime();
   if ((await own()).length > 0) throw new RunnerError("cleanup_failed");
   for (const entry of await readdir(GROUP))
-    if (/^docker-[0-9a-f]{64}\.scope$/.test(entry)) await waitForEmptyGroup(join(GROUP, entry));
+    if (/^docker-[0-9a-f]{64}\.scope$/.test(entry)) {
+      inTime();
+      await waitForEmptyGroup(join(GROUP, entry));
+    }
   for (const directory of left.values()) await rm(directory, { recursive: true, force: true });
 }
 

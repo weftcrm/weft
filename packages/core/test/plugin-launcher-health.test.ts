@@ -4,15 +4,19 @@ import type * as Files from "node:fs/promises";
 import { mkdtemp, readdir, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type * as Timers from "node:timers/promises";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LauncherHealth, RETRY_CLEANUP_MS } from "../src/plugin-runner/launcher-health.ts";
 import {
+  cleanContainer,
   cleanLeftovers,
   containerOptions,
+  createContainer,
   DEFAULT_LIMITS,
   docker,
   GROUP,
   LAUNCHER_LABEL,
+  probe,
 } from "../src/plugin-runner/linux.ts";
 
 /** A Docker with containers and their labels. While `slow` holds, its client never ends. */
@@ -22,7 +26,19 @@ const host = vi.hoisted(() => ({
   commands: [] as string[],
   containers: new Map<string, string>(),
   scopes: [] as string[],
+  /** Ends a creation that Docker still works on, as its client sees it. */
+  created: undefined as undefined | (() => void),
 }));
+
+// The limits are the real ones, a hundred times shorter.
+vi.mock("node:timers/promises", async (original) => {
+  const real = await original<typeof Timers>();
+  return {
+    ...real,
+    setTimeout: (ms: number, value: unknown, options: object) =>
+      real.setTimeout(ms / 100, value, options),
+  };
+});
 
 vi.mock("node:child_process", async (original) => {
   const real = await original<typeof ChildProcess>();
@@ -32,6 +48,13 @@ vi.mock("node:child_process", async (original) => {
     execFile(_file: string, all: string[], options: { timeout: number }, done: Done) {
       const args = all.slice(2);
       host.commands.push(args.join(" "));
+      if (args[0] === "create") {
+        host.created = () => {
+          host.containers.set(mine, label(own));
+          done(null, { stdout: "" });
+        };
+        return undefined;
+      }
       // A real process, so that the error is the one that Node gives for a time limit.
       if (host.slow)
         return real.execFile("/bin/sleep", ["60"], { timeout: options.timeout / 100 }, (error) =>
@@ -55,11 +78,22 @@ vi.mock("node:fs/promises", async (original) => {
   return {
     ...real,
     readdir: vi.fn(async (path: string) => (path === GROUP ? host.scopes : real.readdir(path))),
-    readFile: vi.fn(async (path: string, ...rest: []) =>
-      host.scopes.some((scope) => path === join(GROUP, scope, "cgroup.events"))
-        ? "populated 1\nfrozen 0"
-        : real.readFile(path, ...rest),
+    statfs: vi.fn(async (path: string) =>
+      path === GROUP ? { type: 0x63677270 } : real.statfs(path),
     ),
+    access: vi.fn(async () => undefined),
+    readFile: vi.fn(async (path: string, ...rest: []) => {
+      if (host.scopes.some((scope) => path === join(GROUP, scope, "cgroup.events")))
+        return "populated 1\nfrozen 0";
+      const { totalMemoryMiB, totalTasks, totalCpuPercent } = DEFAULT_LIMITS;
+      const slice: Record<string, string> = {
+        "cpu.max": `${totalCpuPercent * 1_000} 100000`,
+        "memory.max": String(totalMemoryMiB * 1024 * 1024),
+        "memory.swap.max": "0",
+        "pids.max": String(totalTasks),
+      };
+      return slice[path.replace(`${GROUP}/`, "")] ?? real.readFile(path, ...rest);
+    }),
   };
 });
 
@@ -69,7 +103,13 @@ const foreign = "weft-plugin-00000000-0000-4000-8000-000000000002";
 const label = (launcher: string) => `${LAUNCHER_LABEL}=${launcher}`;
 
 beforeEach(() => {
-  Object.assign(host, { slow: false, keeps: false, commands: [], scopes: [] });
+  Object.assign(host, {
+    slow: false,
+    keeps: false,
+    commands: [],
+    scopes: [],
+    created: undefined,
+  });
   host.containers = new Map([
     [mine, label(own)],
     [foreign, label("another-launcher")],
@@ -87,7 +127,7 @@ it("labels a container with its launcher, before the image", () => {
 
 it("tells a Docker that is too slow from a Docker that refuses", async () => {
   host.slow = true;
-  await expect(docker(["create"])).rejects.toMatchObject({ code: "runtime_timeout" });
+  await expect(docker(["info"])).rejects.toMatchObject({ code: "runtime_timeout" });
 });
 
 it("removes only the containers of this launcher and the folder of the run", async () => {
@@ -161,4 +201,61 @@ it("starts one cleanup for many requests, and refuses them all when it fails", a
   expect(answers.every(({ status }) => status === "rejected")).toBe(true);
   await expect(health.recover()).rejects.toMatchObject({ code: "runner_unavailable" });
   expect(clean).toHaveBeenCalledTimes(1);
+});
+
+it("says that Docker was too slow before the lease, apart from a barrier that is wrong", async () => {
+  vi.stubGlobal("process", Object.assign(Object.create(process), { getuid: () => 0 }));
+  const image = `sha256:${"5".repeat(64)}`;
+  try {
+    // This Docker answers at once, with facts that are not the ones of the barrier.
+    await expect(probe(DEFAULT_LIMITS, image)).rejects.toMatchObject({
+      code: "barrier_unavailable",
+    });
+    expect(host.commands).toEqual(["info --format {{json .}}"]);
+    host.slow = true;
+    await expect(probe(DEFAULT_LIMITS, image)).rejects.toMatchObject({ code: "runtime_timeout" });
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
+
+it("proves nothing before a creation that was too slow has ended", async () => {
+  host.containers.delete(mine);
+  const directory = await mkdtemp(join(tmpdir(), "weft-leftover-"));
+  const health = new LauncherHealth(
+    (left) => cleanLeftovers(own, left),
+    () => {},
+  );
+  await expect(
+    createContainer(mine, containerOptions(mine, "image", "/plugin.mjs", DEFAULT_LIMITS, own)),
+  ).rejects.toMatchObject({ code: "runtime_timeout" });
+  // Docker lists no container yet, and would make one later.
+  await expect(cleanContainer(mine)).rejects.toMatchObject({ code: "cleanup_failed" });
+  health.close(mine, directory);
+  await expect(health.recover()).rejects.toMatchObject({ code: "runner_unavailable" });
+  expect(() => health.requireOpen()).toThrow("runner_unavailable");
+
+  host.created?.();
+  vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + RETRY_CLEANUP_MS });
+  await health.recover();
+  health.requireOpen();
+  expect(host.containers.has(mine)).toBe(false);
+});
+
+it("ends a cleanup that takes too long, and stays closed", async () => {
+  const names = Array.from(
+    { length: 3 },
+    (_, n) => `weft-plugin-00000000-0000-4000-8000-0000000000b${n}`,
+  );
+  host.containers = new Map(names.map((name) => [name, label(own)]));
+  const start = Date.now();
+  let steps = 0;
+  // Each look at the clock is four seconds later than the one before.
+  vi.spyOn(Date, "now").mockImplementation(() => start + 4_000 * steps++);
+  try {
+    await expect(cleanLeftovers(own, new Map())).rejects.toMatchObject({ code: "cleanup_failed" });
+  } finally {
+    vi.mocked(Date.now).mockRestore();
+  }
+  expect(host.containers.size).toBe(1);
 });

@@ -675,10 +675,10 @@ it("saves one of two equal calls that run together", async () => {
     await both;
     return result;
   };
-  // The second one waits for the first in the database. On a slow machine that can be `busy`.
+  // The second one waits for the first in the database. On a slow machine it can run out of time.
   const patient = async () => {
     let answer = await call(id, { key });
-    while (answer.status === "busy") answer = await call(id, { key });
+    while (answer.status === "busy" || answer.status === "failed") answer = await call(id, { key });
     return answer;
   };
   const answers = await Promise.all([patient(), patient()]);
@@ -1963,10 +1963,10 @@ it.each(
     (["read", "write"] as const).map((kind) => [name, kind, exchange] as const),
   ),
 )("weighs %s and the records of a %s at one moment", async (_name, kind, exchange) => {
-  // On a slow machine the host reaches its own short limits first and answers `busy`, which decides
+  // On a slow machine the host reaches its own short limits first and answers `failed`, which decides
   // nothing: the same exchange starts again with another contact.
-  let status = "busy";
-  while (status === "busy") status = await atOneMoment(kind, exchange);
+  let status = "failed";
+  while (status === "failed") status = await atOneMoment(kind, exchange);
   // Whether the change that waited has ended when a save asks for the reason is a matter of luck.
   expect(["permission_lost", exchange.status]).toContain(status);
 });
@@ -2000,7 +2000,7 @@ async function atOneMoment(
     const waiting = await blocked(answer);
     if (waiting === undefined) {
       const { status } = await answer;
-      expect(status, "an answer before the exchange").toBe("busy");
+      expect(status, "an answer before the exchange").toBe("failed");
       return status;
     }
     expect(waiting).toContain("interactive_check");
@@ -2463,6 +2463,34 @@ it("answers failed for a plugin that started and broke, and saves nothing twice"
   expect(await call(id, { key })).toMatchObject({ status: "ok" });
   expect(await call(id, { key })).toEqual({ status: "already_saved" });
   expect(ran).toBe(broken.length + 1);
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("never answers busy after the plugin started, and saves nothing twice", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  stage.plugin = saving;
+  const holder = await db.connect("admin");
+  // The plugin ended well, and then the database is too slow to save.
+  stage.after = async () => {
+    stage.after = async () => {};
+    await holder.query("begin");
+    await holder.query("lock table weft.interactive_receipts in access exclusive mode");
+  };
+  expect(await call(id, { key })).toEqual({ status: "failed" });
+  await holder.query("rollback");
+  expect(ran).toBe(1);
+  expect(await rows(id)).toEqual([]);
+  expect(await receipts(id)).toEqual([]);
+  // The same lock before the start is still a call that can be sent again.
+  await holder.query("begin");
+  await holder.query("lock table weft.interactive_receipts in access exclusive mode");
+  expect(await call(id, { key })).toEqual({ status: "busy" });
+  await holder.query("rollback");
+  expect(ran).toBe(1);
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
   expect(await rows(id)).toHaveLength(1);
   expect(await receipts(id)).toHaveLength(1);
 });

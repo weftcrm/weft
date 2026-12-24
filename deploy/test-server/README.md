@@ -308,7 +308,8 @@ When the launcher cannot prove that it removed a finished job, for example
 because the disk is so busy that Docker does not answer in five seconds, it
 closes and runs no code. The next request repeats the cleanup, one at a time and
 at most once every ten seconds, and only for containers with the label of this
-launcher. It works again only after the proof that nothing is left. Read when it
+launcher. It works again only after the proof that nothing is left and that
+Docker is no longer creating a container. Read when it
 closed and when it worked again:
 
 ```sh

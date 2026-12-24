@@ -31,6 +31,7 @@ import {
   cleanLeftovers,
   containerOptions,
   copyArtefact,
+  createContainer,
   DOCKER,
   DOCKER_HOST,
   docker,
@@ -182,8 +183,10 @@ async function run(
     if (!(await approvedCode(runtime.store, copied, trust)))
       throw new RunnerError("unapproved_artefact");
     signal.throwIfAborted();
-    await docker(containerOptions(name, runtime.image, path, limits, instance));
+    await createContainer(name, containerOptions(name, runtime.image, path, limits, instance));
     signal.throwIfAborted();
+    // Another job of the same lease may have closed the launcher in the meantime.
+    health.requireOpen();
     const plugin = spawn(DOCKER, [...DOCKER_HOST, "start", "-ai", name], {
       env: ENV,
       stdio: ["pipe", "pipe", "ignore"],
@@ -193,6 +196,7 @@ async function run(
     plugin.stdin.on("error", () => undefined);
     await verifyContainer(name, limits);
     signal.throwIfAborted();
+    health.requireOpen();
     const brokerScope = `/sys/fs/cgroup/system.slice/${name}-broker.scope`;
 
     const broker = spawn(

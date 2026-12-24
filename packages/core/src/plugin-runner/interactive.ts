@@ -134,13 +134,19 @@ export async function runInteractiveOperation(
   options: PrivatePluginOptions = {},
 ): Promise<InteractiveAnswer> {
   const { signal } = request;
+  let started = false;
+  // `busy` promises that the plugin did not start, whatever was too slow after it did.
+  const busy = (): InteractiveAnswer => ({ status: started ? "failed" : "busy" });
   try {
-    return await interactive(business, jobs, companyId, actor, request, options);
+    const answer = await interactive(business, jobs, companyId, actor, request, options, () => {
+      started = true;
+    });
+    return answer.status === "busy" ? busy() : answer;
   } catch (error) {
     if (signal.aborted) return { status: "cancelled" };
-    if (error instanceof PluginContextContendedError) return { status: "busy" };
+    if (error instanceof PluginContextContendedError) return busy();
     if (!(error instanceof RunnerError)) throw error;
-    if (error.code === "runner_busy" || error.code === "not_started") return { status: "busy" };
+    if (error.code === "runner_busy" || error.code === "not_started") return busy();
     return unavailable(error.code);
   }
 }
@@ -152,6 +158,7 @@ async function interactive(
   actor: PersonActor,
   request: InteractiveRequest,
   options: PrivatePluginOptions,
+  started: () => void,
 ): Promise<InteractiveAnswer> {
   const { pluginId, contactId, operation, signal } = request;
   const refused = (status: InteractiveRefusal) => ({ status }) as const;
@@ -248,6 +255,7 @@ async function interactive(
     reads: card.reads ?? [],
     ...(card.purpose !== undefined && { purpose: card.purpose }),
     signal,
+    started,
     result(value) {
       produced = { value };
     },

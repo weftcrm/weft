@@ -241,7 +241,7 @@ Weft remembers a key for thirty days, with the plugin, the contact, the person, 
 | `plugin_disabled`, `plugin_updated`, `plugin_invalid` | 409 | The plugin changed or cannot be verified. |
 | `conflict` | 409 | A record changed after the plugin read it. |
 | `key_reused` | 409 | This person used the key for another call. |
-| `failed`, `invalid_output` | 502 | The plugin started, and then stopped or answered outside its schema. Nothing was saved. |
+| `failed`, `invalid_output` | 502 | The plugin started, and then stopped, answered outside its schema, or the server was too slow to finish the call. Nothing was saved. |
 | `unavailable` | 503 | The runner is not installed or not approved, or it is closed until it proves that nothing of an earlier job is left. |
 
 After a lost connection, or any `5xx`, repeat a write with the same key. Do not make a new one.
