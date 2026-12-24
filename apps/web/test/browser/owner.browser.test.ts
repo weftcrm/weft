@@ -8835,6 +8835,9 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await open();
         await expect(file).toHaveCount(1);
         await expect(gone).toHaveCount(0);
+        // The rest of the preview is still on the page: an answer that is not used leaves it.
+        const kept = documents.getByText(/^Campi esclusi · /);
+        const fields = (await kept.textContent()) ?? "";
         const refusedOpening = await holdOpening();
         await open();
         await refusedOpening.answered;
@@ -8847,6 +8850,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await expect(documents.locator("button[aria-busy=true]")).toHaveCount(0);
         await expect(file).toHaveCount(0);
         await expect(gone).toHaveCount(1);
+        await expect(kept).toHaveText(fields);
         // The second request waits for the first one, so the page shows the first answer, if at
         // all, while the second is still held.
         const first = await holdOpening();
@@ -8858,6 +8862,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await second.answered;
         await expect(file).toHaveCount(0);
         await expect(gone).toHaveCount(1);
+        await expect(kept).toHaveText(fields);
         await second.release();
         await expect(file).toHaveCount(1);
         await expect(gone).toHaveCount(0);

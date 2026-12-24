@@ -35,7 +35,8 @@ language sql stable set search_path='' as $$
       and (h.generation=s.generation or h.purchase_current)))
 $$;
 
--- A sheet with all its people, not only the first one.
+-- A sheet with all its people, not only the first one. The list, the history and the repeated
+-- id all ask here. The links of the sheet name its people; an older row has no other list.
 create function weft.sheet_open(viewer uuid, h weft.plugin_sheets) returns boolean
 language sql stable set search_path='' as $$
   select weft.sheets_open(viewer,h.subject_id,h.subject_id||array(select r.subject_id from weft.record_subjects r
@@ -129,11 +130,11 @@ begin
       '''bound'',weft.document_bound(q.id)',
       '''bound'',exists(select from weft.plugin_sheets f where f.company_id=tenant
         and f.target->>''slot''=''sales.quote.line'' and f.target->>''quote''=q.id::text
-        and weft.sheets_open(viewer,q.contact_id,f.purchase_people||f.subject_id,array[f.id]))'),
+        and weft.sheet_open(viewer,f))'),
     ('weft.plugin_document(text,uuid,jsonb,bytea)',
       'and f.generation::text=config->>''generation'')',
       'and f.generation::text=config->>''generation''
-          and weft.sheets_open(viewer,q.contact_id,f.purchase_people||f.subject_id,array[f.id]))'),
+          and weft.sheet_open(viewer,f))'),
     ('weft.plugin_document(text,uuid,jsonb,bytea)',
       'and weft.quote_share_live(s))',
       'and weft.quote_share_live(s) and weft.share_open(viewer,s))'),

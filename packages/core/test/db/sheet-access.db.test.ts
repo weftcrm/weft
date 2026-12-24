@@ -963,7 +963,12 @@ it("gives the same answer in every reader for each right that is taken away", as
   const flow = await install("com.example.table");
   const table: Record<string, unknown> = {};
   const expected: Record<string, unknown> = {};
-  for (const who of [await salesperson("Table"), owner]) {
+  const clerk = await salesperson("Table");
+  const cases = [clerk, owner].flatMap((who) => [
+    { who, old: false },
+    { who, old: true },
+  ]);
+  for (const { who, old } of cases) {
     const other = who === owner ? seller : owner;
     let confirmation = "";
     const made = await production({
@@ -986,6 +991,13 @@ it("gives the same answer in every reader for each right that is taken away", as
     vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
     const own = await person("Table own", who);
     const sheets = [made.sheet, confirmation];
+    // An older sheet has its people in its links only, not in the row.
+    if (old)
+      await fixture(
+        "update weft.plugin_sheets set purchase_people=null where id=any($1::uuid[])",
+        [sheets],
+        false,
+      );
 
     const readers = async () => {
       // Each round asks with an id that was never refused before.
@@ -997,7 +1009,10 @@ it("gives the same answer in every reader for each right that is taken away", as
       );
       const facts = await history(who, "contact", contact);
       const file = await files(who, contact, asset).catch(() => ({ listed: false, read: false }));
-      const listed = await list(who, made.quote).catch(() => ({ lines: [] as string[] }));
+      const listed = await list(who, made.quote).catch(() => ({
+        lines: [] as string[],
+        bound: false,
+      }));
       const target = { slot: "contact.detail.tab", contact: own };
       const repeated = await flow.call(who, target, {
         ...(await flow.open(who, target)),
@@ -1012,6 +1027,7 @@ it("gives the same answer in every reader for each right that is taken away", as
       const ids = (archived.rows[0].items as { id: string }[]).map((item) => item.id);
       const answers: Record<string, boolean> = {
         list: listed.lines.includes(made.line),
+        bound: listed.bound,
         file: file.listed,
         bytes: file.read,
         confirmation: facts.includes("core.plugin.record.created"),
@@ -1062,7 +1078,7 @@ it("gives the same answer in every reader for each right that is taken away", as
       lines: quoteRight("lines"),
       sheet: { take: () => access("owner"), give: () => access(null) },
     };
-    const name = who === owner ? "owner" : "salesperson";
+    const name = (who === owner ? "owner" : "salesperson") + (old ? ", older sheet" : "");
     const all = (open: boolean, seen: object) =>
       Object.fromEntries(Object.keys(seen).map((reader) => [reader, open]));
     const whole = await readers();

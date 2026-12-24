@@ -113,12 +113,14 @@ export function Documents({ quote, list, it, order, lines, accepted }: Documents
   const [file, setFile] = useState<{ id: string; pdf: string }>();
   const [removed, setRemoved] = useState(false);
   // Every request and every refusal takes the next number. A document that arrives under an
-  // earlier number is old: it is not shown, and the message about the refusal stays.
+  // earlier number is old: it changes nothing, so the message about the refusal stays, and so
+  // does the preview with its excluded fields. An answer without a document is never old: it
+  // says what happened, and the link of an issue is shown only once.
   const turn = useRef(0);
   const [state, send] = useActionState(
-    async (_: Omit<DocumentState, "pdf">, request: { turn: number; data: FormData }) => {
+    async (previous: Omit<DocumentState, "pdf">, request: { turn: number; data: FormData }) => {
       const { pdf, ...rest } = await documentAction({}, request.data);
-      if (request.turn !== turn.current) return pdf ? {} : rest;
+      if (request.turn !== turn.current) return pdf ? previous : rest;
       startTransition(() => {
         setFile(pdf && rest.id ? { id: rest.id, pdf } : undefined);
         setRemoved(false);

@@ -14,7 +14,7 @@ const reader = "weft.record_history_for_s20(text,uuid,uuid)";
 const person = "weft.person_request(uuid,text)";
 const visible = "weft.history_fact_visible(uuid,text,uuid,text[],weft.audit_facts,boolean)";
 
-const sheets = "weft.sheets_open(viewer,q.contact_id,f.purchase_people||f.subject_id,array[f.id])";
+const sheets = "weft.sheet_open(viewer,f)";
 
 const FILES = "keeps the supplier PDF of an owner flow out of the contact's files";
 const OPEN = "leaves the supplier PDF of an open flow to whoever may open its sheet";
@@ -84,6 +84,13 @@ export const MUTANTS: Readonly<Record<string, RecordMutant>> = {
     api,
     `config->>'generation'\n          and ${sheets}`,
     "config->>'generation' and true",
+  ),
+  bound_people: mutant(
+    TABLE,
+    "readers",
+    api,
+    `=q.id::text\n        and ${sheets}`,
+    "=q.id::text and weft.sheets_open(viewer,q.contact_id,f.purchase_people||f.subject_id,array[f.id])",
   ),
   links: mutant(LIST, "reserved list", api, "and weft.share_open(viewer,s)", ""),
   ordinary: mutant(LIST, "ordinary link", "weft.quote_share_for(uuid)", "and line_id is null", ""),
