@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 import type { DocumentList, documentSettings } from "@weft/core";
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Input } from "../../ui/input";
 import { Submit } from "../../ui/submit";
-import { documentAction } from "./document-actions";
+import { type DocumentState, documentAction } from "./document-actions";
 
 export function DocumentSettings({
   it,
@@ -98,35 +98,126 @@ export function DocumentSettings({
   );
 }
 
-export function Documents({
-  quote,
-  list,
-  it,
-  order,
-  lines,
-  accepted,
-}: {
+interface DocumentsProps {
   quote: string;
+  person: string;
   list: DocumentList;
   it: boolean;
   order?: string;
   lines?: string[];
   accepted?: boolean;
-}) {
-  const [state, action] = useActionState(documentAction, {});
+}
+
+type Issue = { list: DocumentList; url: string | undefined };
+type Answer = { state: DocumentState; list: DocumentList; issue: Issue | undefined };
+
+/** What the block holds belongs to one person and one quote. Another one starts from zero. */
+export function Documents(props: DocumentsProps) {
+  return <Block key={`${props.person} ${props.quote}`} {...props} />;
+}
+
+function Block({ quote, person, list, it, order, lines, accepted }: DocumentsProps) {
+  // While the block shows or waits for a file, a pending confirmation or a link, it asks whether
+  // the person may still open all that it listed. A refusal closes it until the page is loaded
+  // again. A link is shown only after a yes to a question asked after its issue.
+  const [access, setAccess] = useState<{ closed?: true; yes?: Issue | undefined }>({});
+  const [{ state, issue, ...from }, send, waiting] = useActionState(
+    async (previous: Answer, form: FormData): Promise<Answer> => {
+      const state = await documentAction({}, form);
+      const done = !state.pdf && (state.url || state.id);
+      const kept = form.get("mode") === "revoke" ? undefined : previous.issue;
+      return { state, list, issue: done ? { list, url: state.url } : kept };
+    },
+    { state: {}, list, issue: undefined },
+  );
+  const link = issue?.url ? issue : undefined;
+  const held = [waiting && list, state.pdf && from.list, link?.list].filter((l) => !!l);
+  const asking = useRef(false);
+  // A plain request, one at a time: a server action would make the person's actions wait. Any
+  // answer that is not a yes is a refusal: a no, an ended session, an error or 20 seconds.
+  const check = useEffectEvent(async () => {
+    if (access.closed || asking.current || !held.length || document.visibilityState !== "visible")
+      return;
+    asking.current = true;
+    const yes = await fetch("/vendite/quotes/document", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({
+        quote,
+        person,
+        lines: held.flatMap((l) => l.lines),
+        originals: held.flatMap((l) => l.originals),
+        writes: held.some((l) => l.suppliers),
+      }),
+    })
+      .then(async (response) => response.ok && (await response.json()).open === true)
+      .catch(() => false);
+    // Closed is final: no question starts after a refusal, and no answer leaves that state.
+    asking.current = !yes;
+    setAccess((now) => (now.closed ? now : yes ? { yes: link } : { closed: true }));
+  });
+  useEffect(() => {
+    const ask = () => void check();
+    const timer = setInterval(ask, 15000);
+    const stop = new AbortController();
+    for (const event of ["focus", "online", "pageshow", "visibilitychange"])
+      window.addEventListener(event, ask, { signal: stop.signal });
+    return () => {
+      clearInterval(timer);
+      stop.abort();
+    };
+  }, []);
+  // At once when an issue ends, or right after the question that was then on its way.
+  useEffect(() => {
+    if (link && access.yes !== link) check();
+  }, [link, access]);
+  const heading = (
+    <h2 className="room__heading">
+      {order
+        ? it
+          ? "Documento d’ordine"
+          : "Order document"
+        : it
+          ? "File per il fornitore"
+          : "Supplier file"}
+    </h2>
+  );
+  if (access.closed)
+    return (
+      <section className="room__section" data-plugin-documents="">
+        {heading}
+        {issue ? (
+          <p role="status">
+            {it
+              ? "Il documento potrebbe essere stato emesso. "
+              : "The document may have been issued. "}
+            {order
+              ? it
+                ? "Chi ha ancora accesso lo trova nell’elenco."
+                : "A person who still has access finds it in the list."
+              : it
+                ? "Il link non è mostrato qui. Chi ha ancora accesso lo trova nell’elenco e da lì può creare un nuovo link, che chiude quello precedente."
+                : "The link is not shown here. A person who still has access finds it in the list and can create a new link there, which closes the previous one."}
+          </p>
+        ) : null}
+        <p role="status">
+          {it
+            ? "Il documento non è più in questa pagina. Ricarica la pagina."
+            : "The document is no longer on this page. Load the page again."}
+        </p>
+        <button type="button" className="button" onClick={() => window.location.reload()}>
+          {it ? "Ricarica la pagina" : "Load the page again"}
+        </button>
+      </section>
+    );
   const hidden = <input type="hidden" name="quote" value={quote} />;
   if (!list.active && !list.originals.length) return null;
   return (
     <section className="room__section" data-plugin-documents="">
-      <h2 className="room__heading">
-        {order
-          ? it
-            ? "Documento d’ordine"
-            : "Order document"
-          : it
-            ? "File per il fornitore"
-            : "Supplier file"}
-      </h2>
+      {heading}
       {order ? (
         <>
           {list.active && list.fiscal?.revision === order ? (
@@ -141,7 +232,7 @@ export function Documents({
                     ? "Da verificare"
                     : "Pending"}
               </summary>
-              <form action={action}>
+              <form action={send}>
                 {hidden}
                 <input type="hidden" name="mode" value="verify" />
                 <input type="hidden" name="order" value={order} />
@@ -169,7 +260,7 @@ export function Documents({
             </details>
           ) : null}
           {list.active ? (
-            <form action={action}>
+            <form action={send}>
               {hidden}
               <input type="hidden" name="order" value={order} />
               <input type="hidden" name="mode" value="preview" />
@@ -177,7 +268,7 @@ export function Documents({
             </form>
           ) : null}
           {list.originals.map((id) => (
-            <form key={id} action={action}>
+            <form key={id} action={send}>
               {hidden}
               <input type="hidden" name="mode" value="original" />
               <input type="hidden" name="id" value={id} />
@@ -189,7 +280,7 @@ export function Documents({
         <>
           {lines?.map((line, i) =>
             !list.lines.includes(line) ? null : (
-              <form key={line} className="quote-actions" action={action}>
+              <form key={line} className="quote-actions" action={send}>
                 {hidden}
                 <input type="hidden" name="line" value={line} />
                 <input type="hidden" name="mode" value="preview" />
@@ -212,10 +303,16 @@ export function Documents({
               </form>
             ),
           )}
-          {list.links.length ? (
-            <form action={action}>
+          {/* Never depends on the links this person sees: that would say that others exist. */}
+          {accepted ? (
+            <form action={send}>
               {hidden}
               <input type="hidden" name="mode" value="revoke" />
+              <p className="field__hint">
+                {it
+                  ? "La revoca chiude tutti i link di questo preventivo, anche quello del preventivo intero e quelli che potresti non vedere."
+                  : "Revoking closes every link of this quote, including the link of the whole quote and links that you may not see."}
+              </p>
               <Submit label={it ? "Revoca tutti i link" : "Revoke all links"} />
             </form>
           ) : null}
@@ -242,7 +339,7 @@ export function Documents({
       ) : null}
       {state.reference ? <p>{state.reference}</p> : null}
       {state.pendingIssue && (order || accepted) ? (
-        <form action={action}>
+        <form action={send}>
           {hidden}
           <input type="hidden" name="mode" value="confirm" />
           <input type="hidden" name="id" value={state.id} />
@@ -250,9 +347,9 @@ export function Documents({
           <Submit primary label={it ? "Conferma emissione" : "Confirm issue"} />
         </form>
       ) : null}
-      {state.url ? (
+      {link && access.yes === link ? (
         <p className="form__notice">
-          {it ? "Copia ora il link." : "Copy the link now."} <code>{state.url}</code>
+          {it ? "Copia ora il link." : "Copy the link now."} <code>{link.url}</code>
         </p>
       ) : null}
     </section>

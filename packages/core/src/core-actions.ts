@@ -2094,6 +2094,8 @@ const CORE = createActionRegistry([
         version: 1,
         target: "contact",
         allow: { system: [], grant: { resource: "contact", operation: "read", fields: ["files"] } },
+        // The details name the file, so that the history can ask for its access.
+        ...(event === "declared_read" ? {} : { content: { keepDays: 365 } }),
         undo: { kind: "none", reason: "Original access is recorded by the file service." },
         async run() {
           throw new Error("Use the file service");

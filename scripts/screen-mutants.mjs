@@ -19,7 +19,7 @@ const CHECK = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/check/rout
 const TABS = "apps/web/app/contacts/[id]/plugin-tabs/route.ts";
 const DOCUMENT = "apps/web/app/plugins/[pluginId]/screens/[screen]/route.ts";
 const CORE = "packages/core/src/";
-const PERSON = "packages/core/migrations/0133_interactive_person.sql";
+const PERSON = "packages/core/migrations/0135_interactive_person.sql";
 const GUIDE = "docs/site/content/docs/developers/plugins.mdx";
 const CARD = "packages/plugin-manifest/src/";
 

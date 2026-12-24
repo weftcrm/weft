@@ -588,6 +588,7 @@ describe("auth acceptance gate on the web", () => {
       "/vendite/action",
       "/vendite/quotes/[id]/accept",
       "/vendite/quotes/[id]/sign",
+      "/vendite/quotes/document",
       "/vendite/quotes/letter",
       "/vendite/quotes/print",
     ]);

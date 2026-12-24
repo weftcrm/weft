@@ -329,7 +329,13 @@ export default async function QuoteEditorPage({
           <span>{t("quotes.revision.label", { n: String(order.revision) })}</span>
         </p>
         {documents ? (
-          <Documents list={documents} it={locale === "it"} order={order.id} quote={id} />
+          <Documents
+            list={documents}
+            person={person.id}
+            it={locale === "it"}
+            order={order.id}
+            quote={id}
+          />
         ) : null}
         <Payments
           view={payments}
@@ -522,9 +528,12 @@ export default async function QuoteEditorPage({
         current={named?.id}
         printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
       />
-      {documents?.bound && letter?.canWrite ? (
+      {documents &&
+      letter?.canWrite &&
+      (documents.bound || (documents.active && quote.status === "accepted")) ? (
         <Documents
           list={documents}
+          person={person.id}
           quote={id}
           lines={document.lines.map((l) => l.id)}
           accepted={quote.status === "accepted"}

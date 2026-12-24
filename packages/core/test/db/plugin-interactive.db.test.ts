@@ -2631,7 +2631,7 @@ it("runs the operation of the sample plugin", async () => {
 });
 
 /** The body of 0128, before the part about the person was taken out of it. */
-const RIGHTS_BEFORE_0133 = `create function weft.rights_before_0133(
+const RIGHTS_BEFORE_0135 = `create function weft.rights_before_0135(
   p_person uuid,p_chain text[],p_operation text,p_target uuid
 ) returns table(fields text[],revisions uuid[]) language plpgsql stable set search_path='' as $$
 begin
@@ -2944,7 +2944,7 @@ describe("screens of the sample plugin", () => {
     expect(await as(ada)).toBe("ok");
   }, 30_000);
 
-  it("leaves the rights of every plugin context as they were before 0133", async () => {
+  it("leaves the rights of every plugin context as they were before 0135", async () => {
     const person = (await newcomer("Ada")).id;
     const far = await createSite(business, company, owner, "Milano");
     const [near, other, own, merged] = [
@@ -2966,7 +2966,7 @@ describe("screens of the sample plugin", () => {
     await admin.query("begin");
     try {
       await admin.query("select set_config('weft.company_id',$1,true)", [company]);
-      await admin.query(RIGHTS_BEFORE_0133);
+      await admin.query(RIGHTS_BEFORE_0135);
       await admin.query("update weft.contacts set site_id=$2 where id=$1", [other, far]);
       await admin.query("update weft.contacts set assignee=$2 where id=$1", [own, person]);
       await admin.query("update weft.contacts set merged_into=$2 where id=$1", [merged, near]);
@@ -3002,7 +3002,7 @@ describe("screens of the sample plugin", () => {
                    (array[$3::text,'com.example.off']),(array['com.example.none']),(array[$3::text,'com.example.none']),
                    (array['com.example.absent']),('{}'::text[])) chains(chain),
                  lateral (select
-                   (select array_agg(r::text) from weft.rights_before_0133($1,chain,operation,target) r) old,
+                   (select array_agg(r::text) from weft.rights_before_0135($1,chain,operation,target) r) old,
                    (select array_agg(r::text) from weft.plugin_context_rights($1,chain,operation,target) r) new) both_ways`,
             [person, [near, other, own, merged, company, randomUUID()], PLUGIN, id],
           );
