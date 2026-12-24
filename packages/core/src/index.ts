@@ -514,6 +514,7 @@ export {
 } from "./plugin-integrity/private.ts";
 export { sweepOfficialPluginStages } from "./plugin-integrity/stages.ts";
 export { archivedSheets, lineFlows, pluginFlow } from "./plugin-runner/flow.ts";
+export type { ImportFinding, ImportFindings } from "./plugin-runner/import-check.ts";
 export { runHostedPlugin } from "./plugin-runner/index.ts";
 export {
   type InteractiveAnswer,
@@ -521,6 +522,13 @@ export {
   type InteractiveRequest,
   runInteractiveOperation,
 } from "./plugin-runner/interactive.ts";
+export {
+  type ImportAnswer,
+  importPluginSettings,
+  listPluginImports,
+  mayImportSettings,
+  type PluginImport,
+} from "./plugin-runner/settings-import.ts";
 export {
   type LivePluginScreen,
   openPluginScreen,
@@ -1099,6 +1107,22 @@ export {
   salesPrintInput,
 } from "./quote-print.ts";
 export {
+  createQuoteWithLines,
+  MAX_PROPOSAL_CHARS,
+  type OfferedLine,
+  type ProposalPlace,
+  type ProposalSave,
+  type ProposedLine,
+  parseProposal,
+  previewQuoteProposal,
+  proposalPlace,
+  type QuoteProposal,
+  QuoteTotalError,
+  type SeenLine,
+  type SeenTotal,
+  seenTotal,
+} from "./quote-proposal.ts";
+export {
   type ConfirmSignatureResult,
   closeSignature,
   confirmSignature,
@@ -1128,6 +1152,7 @@ export {
   changeQuoteRule,
   createOrder,
   createQuote,
+  type LineLabel,
   type LineSummary,
   lineRefusal,
   listQuoteLineKinds,
@@ -1141,6 +1166,7 @@ export {
   type Quote,
   QuoteDeniedError,
   type QuoteDocument,
+  QuoteHeldError,
   QuoteIncompleteError,
   QuoteInputError,
   type QuoteLine,

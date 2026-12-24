@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Mutants of what the older entries of a plugin may reach (0139), one for each guard. Run them
+// Mutants of what the older entries of a plugin may reach (0141), one for each guard. Run them
 // with MUTANT_SUITE=older-entries scripts/record-mutants.sh.
 import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
 

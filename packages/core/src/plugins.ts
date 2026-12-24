@@ -7,6 +7,7 @@ import {
   checkStoredManifest,
   isPluginId,
   MAX_MANIFEST_BYTES,
+  type ManifestImport,
   type ManifestIssue,
   type ManifestScreen,
   type ManifestView,
@@ -91,6 +92,7 @@ export const PLUGIN_ANSWERS = [
   "private_identity_mismatch",
   "consent_required",
   "screens_unsigned",
+  "imports_unsigned",
 ] as const;
 export type PluginAnswer = (typeof PLUGIN_ANSWERS)[number];
 export type PluginInstallResult =
@@ -102,6 +104,11 @@ export interface PrivatePluginInstallationInfo {
   readonly comparisonManifest?: PluginManifest;
   /** The ids of its full page screens. Absent when it has none. */
   readonly screens?: readonly string[];
+  /** The settings files that the owner can import. Absent when it has none. */
+  readonly imports?: readonly Pick<
+    ManifestImport,
+    "id" | "title" | "versions" | "maxBytes" | "fields" | "refusals"
+  >[];
   readonly publisher_key: string;
   readonly package_digest: string;
   readonly code_digest: string | null;
@@ -232,6 +239,8 @@ async function installCard(client: pg.PoolClient, manifest: PluginManifest) {
   if (taxPackDeclaresCode(manifest)) return answer("content_refused");
   // A card alone has no signed files, so it cannot say what its screens would show.
   if (manifest.screens) return answer("screens_unsigned");
+  // Nor does it have the code that checks a file.
+  if (manifest.imports) return answer("imports_unsigned");
   const official = officialPlugin(manifest.id, manifest.publisher);
   let document: unknown;
   if (official && providesTaxRegime(manifest)) {
@@ -932,6 +941,18 @@ export async function listPlugins(
             ...(row.previous ? { previousVersion: row.previous } : {}),
             ...(row.verified_manifest.screens && {
               screens: row.verified_manifest.screens.map(({ id }) => id),
+            }),
+            ...(row.verified_manifest.imports && {
+              imports: row.verified_manifest.imports.map(
+                ({ id, title, versions, maxBytes, fields, refusals }) => ({
+                  id,
+                  title,
+                  ...(versions && { versions }),
+                  maxBytes,
+                  fields,
+                  refusals,
+                }),
+              ),
             }),
             publisher_key: row.publisher_key,
             package_digest: row.package_digest,

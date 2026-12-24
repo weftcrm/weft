@@ -1,21 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { QuoteLineRefusedError } from "@weft/core";
+import type { Translate } from "../i18n/translate";
 
 /** One notice for each thing a person can do about a refused line. */
-const NOTICES: Readonly<Record<string, string>> = {
+const NOTICES = {
   open: "line_open",
   incomplete: "line_open",
   withdrawn: "line_withdrawn",
+  price_missing: "line_price_missing",
   price_withdrawn: "line_price_withdrawn",
+  summary_changed: "line_summary_changed",
   article: "line_article",
   proposal: "line_proposal",
   plugin_off: "line_plugin_off",
   plugin_damaged: "line_plugin_damaged",
   plugin_changed: "line_plugin_changed",
-};
+} as const;
+const noticeOf = (problem: string) =>
+  Object.hasOwn(NOTICES, problem) ? NOTICES[problem as keyof typeof NOTICES] : "line_refused";
 
 /** The notice of a refused line and its position, as the quote page reads them. */
 export function lineNotice(error: unknown): string | undefined {
   if (!(error instanceof QuoteLineRefusedError)) return undefined;
-  return `${NOTICES[error.problem] ?? "line_refused"}&line=${error.line ?? ""}`;
+  return `${noticeOf(error.problem)}&line=${error.line ?? ""}`;
 }
+
+/** What a person can do about line number `line` of a proposal. */
+export const lineSentence = (t: Translate, problem: string, line: number): string =>
+  t(`quotes.notice.${noticeOf(problem)}`, { line: String(line) });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// What the older entries of a plugin (cards, actions, flows, events) may reach (0139): the
+// What the older entries of a plugin (cards, actions, flows, events) may reach (0141): the
 // records and the consent of their contact alone, no write after the session ended, and receipts
-// that say nothing of a value. The database starts before 0139. Synthetic data only.
+// that say nothing of a value. The database starts before 0141. Synthetic data only.
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type pg from "pg";
@@ -80,7 +80,7 @@ let other: pg.Client;
 let owner: WebActor;
 let site: string;
 let plugin: string;
-/** A keyed write from before 0139. */
+/** A keyed write from before 0141. */
 let old: { contact: string; write: PluginRecordWrite; digest: Buffer };
 
 const actor = async (id: string): Promise<WebActor> => ({
@@ -175,7 +175,7 @@ beforeAll(async () => {
   await migrate(
     migrator,
     migrations,
-    migrations.findIndex((m) => m.name === "0139_older_plugin_entries"),
+    migrations.findIndex((m) => m.name === "0141_older_plugin_entries"),
   );
   business = db.pool(BUSINESS_ROLE);
   jobs = db.pool(JOBS_ROLE);

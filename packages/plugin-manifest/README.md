@@ -52,6 +52,15 @@ lists its operations. With `people: 2` a screen can also work on a second contac
 which a person chooses in the host's own window, and the summary says so. A checker
 that does not know `screens` or `people` refuses the card.
 
+`imports` declares up to eight kinds of settings file that the owner imports from the
+browser. A kind has an `id`, a `title` in English and Italian, the company record it
+fills (`resource` and `key`), its limit `maxBytes` (16,384 at most), the read action
+that checks it (`check`), and the closed lists of `fields` and `refusals` that the
+check may name, each with its words in both languages. The type is a company type of
+the same card, not immutable and not `plugin.reserved`, and the card grants read
+(`value`, `version`), create (`record_key`, `label`, `value`) and update (`value`)
+on it. A checker that does not know `imports` refuses the card.
+
 ## Explain a card
 
 From the repository root:

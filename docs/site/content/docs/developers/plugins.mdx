@@ -211,7 +211,7 @@ An interactive operation is for a plugin screen where a person answers a questio
 
 ### In a published installation
 
-*From migration `0139_older_plugin_entries`.* The Docker installation with the [plugin launcher](/docs/self-hosting/docker-compose#optional-plugin-launcher) runs a signed private package on every entry: interactive operations, contact tabs, menu views, record actions, plugin records, flows, documents and contact events. Each entry asks for the same three things first: the signed barrier report of this server belongs to the installed release, the stored bundle has the digest that was reviewed, and the plugin is on. Without one of them the entry answers that the plugin is not available, and no job starts.
+*From migration `0141_older_plugin_entries`.* The Docker installation with the [plugin launcher](/docs/self-hosting/docker-compose#optional-plugin-launcher) runs a signed private package on every entry: interactive operations, the check of an [imported settings file](#import-a-settings-file), contact tabs, menu views, record actions, plugin records, flows, documents and contact events. Each entry asks for the same three things first: the signed barrier report of this server belongs to the installed release, the stored bundle has the digest that was reviewed, and the plugin is on. Without one of them the entry answers that the plugin is not available, and no job starts.
 
 Two entries stay closed there. Assistants run no private code, because MCP gets no trust file. The action that lists products with the code of the official Sales plugin does not run either, because it reads other settings.
 
@@ -313,7 +313,7 @@ People go first. After three people in a row, a waiting background job takes the
 - Signed private packages that are already installed keep working. Weft writes their review next to the bundle when it installs or loads them, and the launcher asks for it before it runs the code. On a server with your own configuration, MCP writes it too, so a package that only assistants use keeps working after the upgrade. MCP must be able to write to the store for that.
 - In a published installation, private code through assistants is not available, as before.
 
-#### From `0139_older_plugin_entries`
+#### From `0141_older_plugin_entries`
 
 These rules apply to the older entries on every installation. A card needs no change, and stored records do not change.
 
@@ -430,7 +430,23 @@ This goes on from the example above. Like `weft.call`, `weft.propose` always end
 
 - Send 1 to 8 lines. Each has `kind` and `data` and nothing else. `data` holds the fields of `check`, and `parts` with 1 to 8 parts when the kind has parts.
 - Weft refuses the whole proposal, with `invalid`, when one field is not in the card or one value is not allowed there. There is no place for a name, a contact, a price, a discount, a tax, a quantity or free text. A person decides those in Weft.
-- **No page of Weft takes the lines yet.** A proposal in the right form answers `unavailable`, and nothing is saved. Keep the choice on the screen and tell the person to write the quote in Weft. The page that takes the lines will check them again in the database.
+- Weft checks the lines on the server with the rules of the signed card, the price list and the rights of the person. If they pass, it opens the page of a new quote with the lines in a box of their own. A person reads the summary there, may change the quantity, the VAT category and the discounts, and saves. **The proposal saves nothing**, and `opened` does not mean that a quote exists.
+- If they do not pass, no page opens. Weft writes the reason in its own bar, for the person. The screen learns only the status, never the reason or the price.
+- The page of the quote is a form that is already filled in. Its address is not signed, and Weft does not tell the person that your plugin or your screen vouches for the lines. The rights, the card and the prices are checked again at the save.
+- A proposal is saved once in the whole company. Each new `weft.propose` makes a new one, so after a save the person proposes again from the screen.
+- A proposal can have 4,000 characters, measured on the JSON text of its lines. It uses the same limits as `weft.call`: one at a time, and 30 a minute for both together.
+
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| `opened` | Weft is opening the page with the lines. Your screen closes. | Nothing. |
+| `refused` | The combination is not allowed or withdrawn, it has no price, or the person cannot write quotes. | Keep the choice on the screen. Weft has told the person why. |
+| `invalid` | A field, a value or the size is not allowed by the card. | Correct the script. |
+| `busy` | Another call or proposal is running. | Wait for its answer. |
+| `limited` | More than 30 calls and proposals in a minute. | Wait. |
+| `unavailable` | Weft could not check the lines, or the person left the tab and returned, or selected **Shared screen**, before the answer. | Keep the choice and let the person try again. |
+| `permission_lost`, `plugin_disabled`, `plugin_invalid`, `plugin_updated` | The person or the package can no longer use the screen. | Nothing. Weft closes the screen. |
+
+Treat any other status as `unavailable`. The page of the quote shows the name of the contact, as every quote does. Tell the person before you propose if your screen is made to be shared on a television.
 
 ### A second contact
 
@@ -469,7 +485,7 @@ The frame has no origin, no cookie, no storage and no device. It cannot make req
 
 Weft closes the screen and says why when:
 
-- the session, the role or the place no longer allows it, or the plugin is disabled, removed or updated. Weft checks at each call, every 30 seconds and when the person comes back to the tab. After a return the screen stays covered, and no call leaves, until a check that began after the return says yes;
+- the session, the role or the place no longer allows it, or the plugin is disabled, removed or updated. Weft checks at each call, every 30 seconds and when the person comes back to the tab. After a return the screen stays covered, and no call or proposal leaves, until a check that began after the return says yes;
 - Weft could not confirm any of this for two minutes. During a shorter loss of connection the screen stays open;
 - the page does not answer for 10 seconds or loads a second document;
 - the page sends more than 60 messages in 10 seconds. Every message counts: each `weft.call`, `weft.askSecond`, `weft.propose` and `weft.close`, the first message when the screen opens, and the answer that `weft` gives by itself to Weft's check, once a second. Plan for about 45 of your own;
@@ -497,7 +513,110 @@ Tell the owner of the installation about these limits. They are the reason why s
 - After an update, an open screen closes and says that the plugin changed. The person opens it again and gets the new version. Calls of the old version are refused.
 - `weft` is the name of the object that Weft gives the script. Do not declare your own `weft`.
 - Browsers must send the `Sec-Fetch-Dest` and `Sec-Fetch-Site` headers, as Chrome and Edge 80, Firefox 90 and Safari 16.4 and later do. The address of the server must use `https`.
+- `weft.propose` opens the page of a quote from `0138_quote_proposal`. An older Weft with screens answers `unavailable` to a proposal in the right form, so keep the choice on the screen for that answer. The form of the lines did not change. A screen that treats an unknown status as `unavailable` needs no change.
 - Test on the tablet that people will use. Weft tests the frame in Chromium, Firefox and WebKit on a computer, not on a real iPad and not with VoiceOver.
+
+## Import a settings file
+
+Some settings are a whole file that the owner prepares on a computer, for example a price table. A signed private package can declare up to 8 kinds of such a file. The owner chooses the file in **Settings → Plugins**, reads what changes and confirms. Weft keeps it as the value of one [company record](#records-without-subjects) of your plugin.
+
+The file is one JSON object with a whole number `version` at the top, from 1 to 2147483647. Weft reads the version itself. The rest is yours to define.
+
+Weft keeps every number exactly as the file writes it, or refuses the file and names the line. `1.0` and `1e3` are other ways to write `1` and `1000`, and they pass. A number with more digits than a JavaScript number holds, such as `0.1234567890123456789`, does not. Write such a value as a string.
+
+Declare the kinds next to `actions`:
+
+```json
+"imports": [
+  {
+    "id": "rates",
+    "title": { "en": "Workshop rates", "it": "Tariffe di laboratorio" },
+    "resource": "workshop.rates",
+    "key": "current",
+    "maxBytes": 4096,
+    "check": "workshop.check_rates@1",
+    "fields": { "oak": { "en": "Oak, per metre", "it": "Rovere, al metro" } },
+    "refusals": {
+      "not_a_rate": { "en": "Write a number greater than zero.", "it": "Scrivi un numero maggiore di zero." }
+    }
+  }
+]
+```
+
+- `resource` and `key` name the record that the file fills. The type is in `companyRecordTypes` of the same card, with `"scope": "company"`. It is not `immutable`, unless the kind [keeps its versions](#keep-every-version). Its `access` is absent or `"owner"`: **a `plugin.reserved` type cannot be imported.** Two kinds cannot fill the same record.
+- The card grants `read` with `value` and `version`, `create` with `record_key`, `label` and `value`, and `update` with `value` on that type. A kind that keeps its versions needs no `update`.
+- `maxBytes` is at most 16,384. The value must also fit 16,384 bytes as the database stores it.
+- `check` is an action of the card with the risk `read`, no effects, no calls and no `record`, `mcp` or `interactive`.
+- `fields` has at most 64 names, each with words of up to 60 characters. `refusals` has at most 32 codes, each with a sentence of up to 200. Codes use small letters, digits and `_`.
+
+### Keep every version
+
+By default an import replaces the content of one record. If your plugin must read an old document again with the settings of its time, add `versions` and make the type `immutable`:
+
+```json
+"key": "version_",
+"versions": { "digits": 7, "downFrom": 1000000 }
+```
+
+Each import then creates a new record, and no import ever changes one. `key` is the start of the key of the record, and the number follows with exactly `digits` figures, from 1 to 10:
+
+- Without `downFrom`, the number is the version: version 12 goes to `version_0000012`, and a list of the records gives the oldest first.
+- With `downFrom`, the number is `downFrom` less the version: version 12 goes to `version_0999988`, and a list gives the newest first. `downFrom` is at most 1 followed by `digits` zeros.
+
+A kind that keeps its versions is the only one of its type. The rest of the key follows the rules of every record key: 63 characters at most.
+
+**Your own records count.** The current version is the highest in the whole type, whoever wrote it. Weft reads it from the `version` in the value and from the number of a key in this form, and takes the higher. So records that an older form of your plugin wrote stay valid, also with another key or without `version` in the value. The check receives such a value as `current`, so it must accept the forms of the past. Do not keep records of another sort in the type: a `version` in them would count.
+
+**Holes stay holes.** A new version can skip numbers. A skipped number is lower than the current version, so it cannot be imported later. The same holds for an older version, also with its own values.
+
+**There is no limit on the count**, only on the number: `digits` figures, or `downFrom`, and never above 2147483647. Weft refuses a higher version. Choose enough room. An update of the plugin may change the rule, and the records under the older keys still count through the `version` in their value. Weft reads every record of the type at each exam. With values of 15 KB this took about 30 milliseconds for 1,000 versions and a quarter of a second for 10,000, on a development computer.
+
+### Write the check
+
+Weft starts the bundle in the same isolated runner as every operation. The start frame has `input.operation` and `input.context`:
+
+- `file`: the text of the file. It is valid JSON with a valid version.
+- `current`: the value that the record holds now, or `null`. For a kind that keeps its versions, it is the record with the highest version. It is the record of this kind, of your own plugin: the check needs it to say what changes.
+
+The check gets nothing else. Every call to the host is refused, also a read, and a check that made one has no valid answer. Finish with `{ "type": "done", "token": "…", "result": … }`, where the result has exactly these three lists of at most 200 entries each:
+
+```json
+{
+  "new": [{ "field": "oak", "line": 3 }],
+  "changed": [],
+  "refused": [{ "code": "not_a_rate", "field": "oak", "line": 3 }]
+}
+```
+
+`field` is a name from `fields`, and `line` a line of the file. `line` is optional everywhere, and `field` only in `refused`. Weft shows your words from the card. **One entry with anything else, such as free text, a value or a name that the card does not declare, drops the whole answer.** One entry in `refused` refuses the whole file. The check also runs when nothing is new or changed, so three empty lists are a valid answer.
+
+### What Weft does
+
+1. **Exam.** Weft reads the version, compares the file with the current record and runs the check. It saves nothing.
+2. **Explanation.** The owner sees the names of the fields that are new, changed or refused, never a value.
+3. **Confirmation.** The browser sends the file again with the digest of the exam. Weft repeats the whole exam. It writes the record and one line of the history in one transaction, and only if the file, the package and the current record are the same as before.
+
+| The file | Answer |
+| --- | --- |
+| has the version and the values of the record | already imported, nothing changes |
+| has the version of the record and other values | refused |
+| has a lower version | refused |
+| has a higher version | examined |
+
+A write of your plugin to the same record counts as a change. A record without a valid `version` counts as version 0. Read the record in your operations with `records.read`, as any other.
+
+Weft proves the owner, the session, the second factor and the installed plugin right before the file goes to the check, and again before the answer leaves. If the plugin changed meanwhile, the owner gets no explanation and examines the file again.
+
+The history keeps who, when, the kind and the version of the file, for 365 days. It keeps no file name, digest or value.
+
+### Compatibility
+
+- A plugin without `imports` needs no change.
+- A signed update cannot add `immutable` to a type or take it away: Weft answers `migration_invalid`. So a kind that replaces today and must keep its versions tomorrow needs a new type.
+- An older Weft refuses a card with `imports` as an unknown property. Declare the first Weft plugin engine you tested in `engines.weft`.
+- A card with `imports` that is not in a signed private package is refused.
+- The import needs migration `0139_settings_import` and an isolated runner that is ready.
+- The [Docker installation](/docs/self-hosting/docker-compose) also installs a package with code when it declares `imports`, and runs the check there. Its other entries stay closed.
 
 ## Private assistant writes
 
@@ -936,7 +1055,9 @@ From `0130_checked_lines`, a signed private package can declare which lines of i
 - **When the plugin cannot answer.** Weft says that the plugin is off, damaged or no longer has the kind, and refuses the line, its revision and the acceptance. Removing the line and cancelling the quote always work. A quote without such lines never depends on the plugin.
 - **Updates.** A signed update may change the rules. The new rules apply from the next check, also to drafts. A kind has rules from its first declaration or never: an update answers `migration_invalid`, and an installation or a restore over a known kind answers `line_check_fixed`. This stays true after the plugin and its data are removed. A price keeps its article when `item` changes. A draft with that price is then refused at every step with the problem `article`, so withdraw the price, link a new one and add the line again. A kind declared later never changes the lines that a quote already holds.
 
-The owner links a price to an article in **Sales**, **Price lists**. To link many at once, the owner imports [a file of prices](/docs/sales/price-lists#import-prices-from-a-file): give them the `kind` and the `item` of each article. That page builds its form from the names, values and limits of the `item` fields on your card, so write them for a person. It needs `0136_catalog_line_kinds`, and the card does not change. An article has one price on sale in the whole company, not one for each price list: a second one is refused with `price_taken`. `linkPrice` and `withdrawPrice` take the price that the person saw and refuse with `price_changed` when it is another one by then. `setPrice` and `withdrawPrice` answer `false` when the price is already as they ask: nothing is saved, and the history gets no entry. The core functions are `previewCheckedQuoteLine`, `addQuoteLine`, `linkPrice`, `withdrawPrice` and `listPricedKinds`, which gives the fields of an article. The lines themselves have no page yet.
+A [plugin screen](#propose-lines-for-a-quote) can propose these lines, and Weft shows them in a box on the page of a new quote, with the summary, before anything is saved. The core functions of that page are `previewQuoteProposal` and `createQuoteWithLines`. The second takes the identifier of the proposal and the total from the page. It writes nothing when the total is another one, when the customer already has the draft, or when the proposal is saved already; then it answers with the place of the first save. To write one line into a saved draft there are `previewCheckedQuoteLine` and `addQuoteLine`.
+
+The owner links a price to an article in **Sales**, **Price lists**. To link many at once, the owner imports [a file of prices](/docs/sales/price-lists#import-prices-from-a-file): give them the `kind` and the `item` of each article. That page builds its form from the names, values and limits of the `item` fields on your card, so write them for a person. It needs `0136_catalog_line_kinds`, and the card does not change. An article has one price on sale in the whole company, not one for each price list: a second one is refused with `price_taken`. `linkPrice` and `withdrawPrice` take the price that the person saw and refuse with `price_changed` when it is another one by then. `setPrice` and `withdrawPrice` answer `false` when the price is already as they ask: nothing is saved, and the history gets no entry. The core functions are `previewCheckedQuoteLine`, `addQuoteLine`, `linkPrice`, `withdrawPrice` and `listPricedKinds`, which gives the fields of an article.
 
 `previewCheckedQuoteLine` takes the kind, the `data`, the quantity, the category, the discount of the line and the language. It saves nothing. It returns the summary of the line: `priceId`, `listId`, `amountMinor`, `currency`, `vatIncluded`, `category`, `rateBps`, `quantity`, `discountBps`, `quoteDiscountBps`, `text`, `netMinor`, `vatMinor` and `grossMinor`. Show the summary, then call `addQuoteLine` with the same request and the summary in `seen`, unchanged. Weft makes the summary again with the same function, and saves the line only if every part is equal. If one part differs, it saves nothing and refuses with `summary_changed`. The `summary` of the error is the one of now, to show again.
 

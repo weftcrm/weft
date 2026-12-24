@@ -38,6 +38,13 @@ rect {
   fill: var(--wood);
   stroke: var(--ink);
 }
+rect.pine {
+  opacity: 0.7;
+}
+rect.later {
+  stroke-dasharray: 3 2;
+  fill: none;
+}
 section {
   display: grid;
   gap: 1.25rem;
@@ -55,6 +62,19 @@ input {
   width: 100%;
   min-height: 48px;
   accent-color: var(--wood);
+}
+label {
+  display: grid;
+  gap: 0.25rem;
+}
+select {
+  min-height: 48px;
+  border: 2px solid var(--ink);
+  border-radius: 0.5rem;
+  padding: 0 0.75rem;
+  color: inherit;
+  background: var(--paper);
+  font: inherit;
 }
 button {
   min-width: 56px;
@@ -74,6 +94,7 @@ button.ask {
   background: var(--ink);
 }
 button:focus-visible,
+select:focus-visible,
 input:focus-visible {
   outline: 3px solid var(--wood);
   outline-offset: 3px;

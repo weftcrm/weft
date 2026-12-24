@@ -65,6 +65,7 @@ import { POST as pluginFlow } from "../../app/plugins/[pluginId]/flow/route";
 import { POST as interactive } from "../../app/plugins/[pluginId]/interactive/route";
 import { GET as screenFrame } from "../../app/plugins/[pluginId]/screens/[screen]/route";
 import { readPluginsFor } from "../../app/settings/plugins";
+import { POST as importSettings } from "../../app/settings/plugins/import/route";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
 import { SCREEN_HEADERS as SENT } from "../../lib/plugin-screen/frame";
 import { pluginMenuShell } from "../../lib/plugins-menu";
@@ -392,7 +393,11 @@ beforeAll(async () => {
       }, signal);
       const place = config.queue ? `, for a ${config.queue.kind}` : "";
       started.push(`${operation} at ${config.socketPath ?? OWN}${place}`);
-      work.result?.({ note: "done" });
+      work.result?.(
+        operation === "rates.check@1"
+          ? { new: [{ field: "oak", line: 1 }], changed: [], refused: [] }
+          : { note: "done" },
+      );
       return "complete";
     },
     async close() {},
@@ -1147,4 +1152,99 @@ it("installs any signed private package in a published installation", async () =
   expect(await install({ ...saluti, id: "com.example.late", publisher: "bottega" })).toEqual({
     answer: "private_trust_unavailable",
   });
+});
+
+it("imports a settings file for the owner with the second factor, and for nobody else", async () => {
+  use(published.app);
+  const RATES = "com.example.rates";
+  const manifest = {
+    ...saluti,
+    id: RATES,
+    publisher: "bottega",
+    events: { emits: [], subscribes: [] },
+    ui: [],
+    data: {
+      ...saluti.data,
+      search: [],
+      adds: { companyRecordTypes: ["rates.table"] },
+      companySchemas: { "rates.table": { scope: "company", access: "owner" } },
+      grants: [
+        { resource: "rates.table", op: "read", fields: ["value", "version"] },
+        { resource: "rates.table", op: "create", fields: ["record_key", "label", "value"] },
+        { resource: "rates.table", op: "update", fields: ["value"] },
+      ],
+    },
+    actions: [{ id: "rates.check", version: 1, risk: "read", effects: [] }],
+    imports: [
+      {
+        id: "rates",
+        title: { en: "Rates", it: "Tariffe" },
+        resource: "rates.table",
+        key: "current",
+        maxBytes: 1024,
+        check: "rates.check@1",
+        fields: { oak: { en: "Oak", it: "Rovere" } },
+        refusals: {},
+      },
+    ],
+  };
+  expect(await install(manifest)).toEqual({ answer: "installed" });
+  const file = '{"version": 1, "oak": 918273.5}';
+  const send = async (as: string, digest?: string, plugin = RATES) => {
+    const form = new FormData();
+    form.set("plugin", plugin);
+    form.set("kind", "rates");
+    form.set("file", new File([file], "secret-name.json"));
+    if (digest !== undefined) form.set("digest", digest);
+    resetFakeRequest();
+    fakeRequest.headers.set("cookie", as);
+    const response = await importSettings(
+      new NextRequest(`${BASE}/settings/plugins/import`, {
+        method: "POST",
+        headers: { origin: BASE, cookie: as },
+        body: form,
+      }),
+    );
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const body = await response.text();
+    expect(body).not.toMatch(/918273|secret-name/);
+    return [response.status, body && JSON.parse(body)];
+  };
+  const marco = await signIn("marco@example.test");
+  const factor = async (at: string) => {
+    await admin.query("set session_replication_role=replica");
+    const { rowCount } = await admin.query(
+      `update weft_auth.sessions set second_factor_at=${at} where user_id=$1`,
+      [owner.id],
+    );
+    await admin.query("set session_replication_role=origin");
+    expect(rowCount).toBeGreaterThan(0);
+  };
+  await factor("null");
+  // One answer, whether the plugin exists or not: a seller, and an owner without the second factor.
+  for (const as of [cookie, marco])
+    for (const plugin of [RATES, "com.example.none"])
+      expect(await send(as, undefined, plugin)).toEqual([403, ""]);
+  expect(started).toEqual([]);
+  expect((await readPluginsFor(seller))?.imports.size ?? 0).toBe(0);
+
+  await factor("now()");
+  const [status, exam] = await send(marco);
+  expect([status, exam]).toEqual([
+    200,
+    {
+      status: "examined",
+      version: 1,
+      digest: expect.any(String),
+      findings: { new: [{ field: "oak", line: 1 }], changed: [], refused: [] },
+    },
+  ]);
+  // The published store belongs to the persistent launcher.
+  expect(started).toEqual([`rates.check@1 at ${ROOT}/channel/launcher.sock`]);
+  expect(await send(marco, exam.digest)).toEqual([200, { status: "imported", version: 1 }]);
+  expect(await send(marco, exam.digest)).toEqual([200, { status: "already_imported", version: 1 }]);
+  const page = await readPluginsFor(owner);
+  expect([...(page?.imports ?? [])]).toEqual([
+    [RATES, [{ kind: "rates", version: 1, person: "Marco", importedAt: expect.any(Date) }]],
+  ]);
 });
