@@ -182,12 +182,12 @@ const rows = {
     [
       [
         GUIDE,
-        "weft.opened.then(async ({ locale, colorScheme }) => {",
-        "weft.opened.then(({ locale, colorScheme }) => {",
+        "weft.opened.then(async ({ locale, colorScheme, view }) => {",
+        "weft.opened.then(({ locale, colorScheme, view }) => {",
       ],
     ],
     web,
-    inEngine("chromium", "runs the example of the guide"),
+    inEngine("chromium", "runs the examples of the guide"),
   ],
   "call-late": [
     [[FRAME, "  early.delete(id);\n", ""]],

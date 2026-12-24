@@ -116,6 +116,7 @@ const stage = {
   document: (html: string) => html,
   answer: async (_call: Call, _attack: string): Promise<Response> =>
     Response.json({ status: "failed" }),
+  asked: [] as string[],
   frames: [] as { url: string; headers: IncomingMessage["headers"] }[],
   /** How many times the document itself went out. */
   given: 0,
@@ -135,6 +136,7 @@ const listen = (of: Server | TcpServer) =>
 const TOOTHLESS = GUARD.replace(/const names = [\s\S]*?\n\nlet port/, "let port");
 
 async function handle(request: NextRequest): Promise<Response> {
+  stage.asked.push(request.nextUrl.search);
   const refused = await proxy(request);
   if (refused) return refused;
   const { pathname } = request.nextUrl;
@@ -253,10 +255,12 @@ const SHELF = {
     item: ["model", "width"],
     parts: {
       names: { left: name("Left"), right: name("Right") },
-      fields: [{ key: "finish", name: name("Finish"), values: { raw: name("Raw") } }],
+      fields: [
+        { key: "finish", name: name("Finish"), values: { raw: name("Raw"), oil: name("Oil") } },
+      ],
       layouts: [{ parts: ["left", "right"], when: {} }],
     },
-    rows: [{ when: { finish: { in: ["raw"] } } }],
+    rows: [{ when: { finish: { in: ["raw", "oil"] } } }],
   },
 };
 
@@ -422,6 +426,7 @@ beforeEach(() => {
     headersAlone: false,
     document: (html: string) => html,
     answer: async () => Response.json({ status: "failed" }),
+    asked: [],
     frames: [],
     given: 0,
     checks: 0,
@@ -813,7 +818,8 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     expect(await reason(close?.page as Page)).toMatch(/has closed/);
     // The policy compares the path and not the query, so any second document ends the view.
     for (const { page } of again) expect(await reason(page)).toMatch(/broke a rule/);
-    expect(stage.frames.filter(({ url }) => url.endsWith("typed=secret"))).toHaveLength(2);
+    // What the script wrote there has reached Weft, and Weft alone: the guide says so.
+    expect(stage.asked.filter((query) => query.endsWith("typed=secret"))).toHaveLength(2);
   }, 25_000);
 
   it("does not open by itself again after a freeze that ended with the tab", async () => {
@@ -908,7 +914,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
       }),
       { params: Promise.resolve({ pluginId: PLUGIN, screen: "guide" }) },
     );
-    expect(frame.status).toBe(409);
+    expect(frame.status).toBe(404);
   }, 15_000);
 
   it("asks every thirty seconds, and stays open on a weak network for two minutes", async () => {
@@ -1061,11 +1067,12 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     expect(await ended(page).isVisible()).toBe(false);
   }, 20_000);
 
-  it("runs the example of the guide as it is written", async () => {
+  it("runs the examples of the guide as they are written", async () => {
     const guide = (await readFile(GUIDE, "utf8")).split("\n## Plugin screens\n")[1] ?? "";
-    const example = /\n```js\n([\s\S]*?)\n```/.exec(guide)?.[1];
-    if (!example) throw new Error("The guide has no example");
-    await install(example);
+    const section = guide.split("\n## ")[0] ?? "";
+    const examples = [...section.matchAll(/\n```js\n([\s\S]*?)\n```/g)].map(([, code]) => code);
+    expect(examples).toHaveLength(2);
+    await install(examples.join("\n"));
     const calls: Call[] = [];
     stage.answer = async (call) => {
       calls.push(call);
@@ -1077,6 +1084,9 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await page.goto(base + path);
     await inside(page).getByText("1200 mm").waitFor();
     expect(calls).toMatchObject([{ operation: OPERATION, input: { width: 60, pieces: 2 } }]);
+    await inside(page).getByRole("button", { name: "Propose" }).click();
+    // The right form of the lines. No page takes them yet.
+    await inside(page).getByText("unavailable").waitFor();
     await inside(page).getByRole("button", { name: "Close" }).click();
     expect(await reason(page)).toMatch(/has closed/);
     expect(errors).toEqual([]);
