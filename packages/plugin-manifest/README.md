@@ -48,7 +48,9 @@ it can ask for. The host shows it in an isolated frame, and only from a signed
 private package. `screenFile(path)` gives the path inside the package, and
 `screenFileProblem(kind, text)` tells whether a file could end the element the
 host puts it in. The approval summary says that the publisher draws the page and
-lists its operations. A checker that does not know `screens` refuses the card.
+lists its operations. With `people: 2` a screen can also work on a second contact,
+which a person chooses in the host's own window, and the summary says so. A checker
+that does not know `screens` or `people` refuses the card.
 
 ## Explain a card
 

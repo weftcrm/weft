@@ -20,6 +20,7 @@ const WEB_CATALOG = [
   "function weft.catalog_price_list_create(p_call uuid, p_id uuid, p_name text, p_currency text, p_vat_included boolean): EXECUTE",
   "function weft.catalog_price_set(p_call uuid, p_list uuid, p_variant uuid, p_amount bigint): EXECUTE",
   "function weft.price_link(p_call uuid, p_price uuid, p_kind text, p_item jsonb): EXECUTE",
+  "function weft.price_seen(p_call uuid, p_price uuid, p_list uuid, p_variant uuid, p_amount bigint, p_withdrawn boolean, p_kind text, p_next bigint, p_gone boolean): EXECUTE",
   "function weft.price_withdraw(p_call uuid, p_price uuid): EXECUTE",
   "function weft.catalog_regime_select(p_call uuid, p_regime text): EXECUTE",
   "function weft.catalog_regime_check(p_call uuid, p_plugin text): EXECUTE",
@@ -107,6 +108,7 @@ export const QUOTE_JOBS_GRANTS: readonly string[] = [
 ];
 
 const WEB_QUOTE = [
+  "function weft.catalog_line_kinds(): EXECUTE",
   "function weft.quote_line_offer(p_quote uuid, p_kind text, p_data jsonb, p_quantity integer, p_category text, p_discount integer, p_language text): EXECUTE",
   "function weft.quote_line_add_checked(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_data jsonb, p_quantity integer, p_category text, p_discount integer, p_language text, p_seen jsonb): EXECUTE",
   "function weft.sales_bind(p_plugin text, cap text, p_failed boolean): EXECUTE",

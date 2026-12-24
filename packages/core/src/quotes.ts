@@ -53,7 +53,7 @@ export class QuoteIncompleteError extends Error {
   }
 }
 
-type LineLabel = { readonly it: string; readonly en: string };
+export type LineLabel = { readonly it: string; readonly en: string };
 
 /**
  * All that sets a checked line, made by the database before the save and again by the save.
