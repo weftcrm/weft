@@ -9,6 +9,8 @@ export interface QueueTicket {
   readonly kind: "person" | "background";
   readonly caller?: string;
   readonly plugin?: string;
+  /** The longest wait that still leaves this caller time for its job. The limits stay above it. */
+  readonly waitMs?: number;
 }
 
 export const QUEUE_LIMITS = Object.freeze({
@@ -104,7 +106,10 @@ export class LauncherQueue {
       const stopped = () => leave("stopped");
       const timer = setTimeout(
         () => leave("runner_busy"),
-        ticket.kind === "person" ? this.#limits.personWaitMs : this.#limits.backgroundWaitMs,
+        Math.min(
+          ticket.kind === "person" ? this.#limits.personWaitMs : this.#limits.backgroundWaitMs,
+          ticket.waitMs ?? Number.POSITIVE_INFINITY,
+        ),
       );
       const settle = () => {
         clearTimeout(timer);

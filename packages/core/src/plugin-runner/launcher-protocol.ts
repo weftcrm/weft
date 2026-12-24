@@ -18,7 +18,7 @@ export type LaunchRequest =
   | { type: "run"; lease: string; installation: string; digest: string };
 
 function ticket(value: unknown): QueueTicket {
-  const { kind, caller, plugin, ...rest } = value as Record<string, unknown>;
+  const { kind, caller, plugin, waitMs, ...rest } = value as Record<string, unknown>;
   const label = (entry: unknown): entry is string | undefined =>
     entry === undefined || (typeof entry === "string" && DIGEST.test(entry));
   if (
@@ -27,10 +27,17 @@ function ticket(value: unknown): QueueTicket {
     !label(plugin) ||
     // Without a label the limit of one person could not hold.
     (kind === "person" && caller === undefined) ||
+    (waitMs !== undefined &&
+      !(Number.isSafeInteger(waitMs) && Number(waitMs) >= 1 && Number(waitMs) <= 60_000)) ||
     Object.keys(rest).length
   )
     throw new Error();
-  return { kind, ...(caller && { caller }), ...(plugin && { plugin }) };
+  return {
+    kind,
+    ...(caller && { caller }),
+    ...(plugin && { plugin }),
+    ...(waitMs !== undefined && { waitMs: Number(waitMs) }),
+  };
 }
 
 export function launchRequest(frame: Buffer): LaunchRequest {

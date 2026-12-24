@@ -56,6 +56,8 @@ type Broker = {
   token: string;
   input: string;
   signal: AbortSignal;
+  /** The `performance.now()` after which nobody takes the answer. */
+  expires: number;
   call(raw: unknown): Promise<RpcResponse>;
 };
 
@@ -226,6 +228,7 @@ export async function runAssistantRead(
       token,
       input,
       signal,
+      expires,
       call,
     });
   } finally {

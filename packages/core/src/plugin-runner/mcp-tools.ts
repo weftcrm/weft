@@ -13,6 +13,7 @@ import { type ApprovedRead, verifyPrivate, writeTool } from "./assistant-write.t
 export type { WriteBinding } from "./assistant-write.ts";
 
 import { type AssistantTransaction, runAssistantRead } from "./assistant-read.ts";
+import { queueTicket } from "./index.ts";
 import { MCP_LAUNCHER_SOCKET } from "./launcher-protocol.ts";
 import { RunnerError } from "./protocol.ts";
 import { startTargetSupervisor, targetLauncherReady } from "./supervisor.ts";
@@ -34,6 +35,20 @@ async function approved(transaction: AssistantTransaction, requested?: string) {
         )
       ).rows,
   );
+}
+/** What a job and the checks of its answer may still need after the wait. */
+const JOB_RESERVE_MS = 4_000;
+/** The part of the caller's own time that it may spend in the queue. */
+export const queueWait = (expires: number, now = performance.now()): number =>
+  Math.max(1, Math.floor(expires - now - JOB_RESERVE_MS));
+
+/** A busy server can be asked again soon. An unavailable plugin cannot. */
+export function toolError(
+  error: unknown,
+): "plugin_result_withdrawn" | "plugin_busy" | "plugin_unavailable" {
+  const code = error instanceof RunnerError ? error.code : undefined;
+  if (code === "plugin_result_withdrawn") return code;
+  return code === "runner_busy" || code === "busy" ? "plugin_busy" : "plugin_unavailable";
 }
 const names = new Set([
   "sales.quotes.list",
@@ -176,7 +191,10 @@ export function pluginMcpTools(
                       artefactStore: store,
                       signal: broker.signal,
                       socketPath,
-                      queue: { kind: "background" },
+                      queue: {
+                        ...queueTicket("background", company, undefined, plugin),
+                        waitMs: queueWait(broker.expires),
+                      },
                     });
                     try {
                       let output: unknown;
@@ -209,12 +227,7 @@ export function pluginMcpTools(
                 );
                 return { output } as const;
               } catch (error) {
-                return {
-                  error:
-                    error instanceof RunnerError && error.code === "plugin_result_withdrawn"
-                      ? "plugin_result_withdrawn"
-                      : "plugin_unavailable",
-                } as const;
+                return { error: toolError(error) } as const;
               }
             },
           },

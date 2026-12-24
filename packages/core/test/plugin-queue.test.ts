@@ -131,6 +131,24 @@ it("ends a wait with a refusal that can be retried", async () => {
   expect(t.ran).toEqual(["holder", "again"]);
 });
 
+it("ends a wait at the time that the caller has left, and never after its own limit", async () => {
+  const t = table();
+  t.enter("holder", person(0));
+  t.enter("short", { ...background, waitMs: 2_000 });
+  t.enter("long", { ...person(1), waitMs: 60_000 });
+  await vi.advanceTimersByTimeAsync(1_999);
+  expect(t.refused).toEqual([]);
+  await vi.advanceTimersByTimeAsync(1);
+  expect(t.refused).toEqual(["short:runner_busy"]);
+  await vi.advanceTimersByTimeAsync(QUEUE_LIMITS.personWaitMs - 2_000);
+  expect(t.refused).toEqual(["short:runner_busy", "long:runner_busy"]);
+  await t.leave("holder");
+  // A free runner needs no wait at all.
+  t.enter("late", { ...background, waitMs: 1 });
+  await settled();
+  expect(t.ran).toEqual(["holder", "late"]);
+});
+
 it("drops a caller that leaves and never runs it", async () => {
   const t = table();
   t.enter("holder", person(0));
@@ -224,7 +242,13 @@ it("reads a closed ticket and still accepts a core that sends none", () => {
   };
   const read = (value: object) => launchRequest(Buffer.from(encode(value)));
   expect(read(open)).toEqual(open);
-  for (const queue of [person(1), background, { ...background, plugin: label(3) }])
+  for (const queue of [
+    person(1),
+    background,
+    { ...background, plugin: label(3) },
+    { ...person(1), waitMs: 1 },
+    { ...background, waitMs: 60_000 },
+  ])
     expect(read({ ...open, queue })).toEqual({ ...open, queue });
   for (const queue of [
     null,
@@ -235,6 +259,10 @@ it("reads a closed ticket and still accepts a core that sends none", () => {
     { kind: "person", caller: "marco@example.test" },
     { ...person(1), plugin: "com.example.workshop" },
     { ...background, priority: 1 },
+    { ...background, waitMs: 0 },
+    { ...background, waitMs: 60_001 },
+    { ...background, waitMs: 1.5 },
+    { ...background, waitMs: "9" },
   ])
     expect(() => read({ ...open, queue }), JSON.stringify(queue)).toThrow("invalid_launch_request");
   expect(() => read({ ...open, type: "check", queue: background })).toThrow(
