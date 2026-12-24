@@ -519,6 +519,12 @@ export {
   runInteractiveOperation,
 } from "./plugin-runner/interactive.ts";
 export {
+  type LivePluginScreen,
+  readPluginScreen,
+  type ScreenAnswer,
+  type ScreenRefusal,
+} from "./plugin-screen.ts";
+export {
   changePlugin,
   installOfficialPlugin,
   installPlugin,

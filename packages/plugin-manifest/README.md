@@ -39,6 +39,14 @@ company catalogues of the plugin, without an access level, that it only reads. `
 schema)` checks and copies one side of a call. A checker that does not know
 `interactive` refuses the card as an unknown property.
 
+`screens` declares up to four full page views that the publisher draws with one
+script and one style sheet of the package. Each names the interactive operations
+it can ask for. The host shows it in an isolated frame, and only from a signed
+private package. `screenFile(path)` gives the path inside the package, and
+`screenFileProblem(kind, text)` tells whether a file could end the element the
+host puts it in. The approval summary says that the publisher draws the page and
+lists its operations. A checker that does not know `screens` refuses the card.
+
 ## Explain a card
 
 From the repository root:

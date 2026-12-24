@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
 import pg from "pg";
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
 import {
   answerConsent,
@@ -21,6 +21,7 @@ import {
   encodePrivateTrustConfig,
   type InteractiveRequest,
   inspectPrivatePluginPackage,
+  installPlugin,
   installPrivatePlugin,
   issueConsent,
   issueInstallCode,
@@ -32,8 +33,10 @@ import {
   type PluginContextTarget,
   parsePrivateTrustConfig,
   RUNTIME_ROLE,
+  readPluginScreen,
   readRoles,
   releasePluginContext,
+  restorePlugin,
   runInteractiveOperation,
   setPersonRoles,
   setPersonSites,
@@ -50,6 +53,7 @@ import {
   readPluginRecord,
   writePluginRecord,
 } from "../../src/plugin-context.ts";
+import { sha256 } from "../../src/plugin-runner/artefact-store.ts";
 import { RunnerError } from "../../src/plugin-runner/errors.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { MAX_INTERACTIVE_READ, MAX_INTERACTIVE_WRITES } from "../../src/plugin-runner/index.ts";
@@ -2610,4 +2614,147 @@ it("runs the operation of the sample plugin", async () => {
     output: { millimetres: 1400, previous: 1200 },
   });
   expect(await estimate(60, key)).toEqual({ status: "already_saved" });
+});
+
+describe("screens of a signed package", () => {
+  const id = "com.example.workshop";
+  const files = async () => {
+    const { withScreen, workshopFiles } = await import("../../../../examples/workshop/package.ts");
+    return withScreen(workshopFiles(join(import.meta.dirname, "../../../../examples/workshop")));
+  };
+  /** Install one more version, with some of its files changed. */
+  async function upgrade(version: string, changed: Record<string, string> = {}) {
+    const all = await files();
+    const card = JSON.parse(all["manifest.json"]);
+    const raw = JSON.stringify(
+      createPrivatePluginPackage({
+        companyId: company,
+        files: { ...all, "manifest.json": JSON.stringify({ ...card, version }), ...changed },
+        publisherPrivateKey: publisher.privateKey,
+        reviewerPrivateKey: reviewer.privateKey,
+      }),
+    );
+    const preview = inspectPrivatePluginPackage(raw, company, trust, "en");
+    if (!preview.ok) return preview;
+    return installPrivatePlugin(
+      business,
+      company,
+      owner,
+      raw,
+      preview.preview.consentDigest,
+      options(),
+    );
+  }
+  const read = (screen = "guide", packageDigest?: string) =>
+    readPluginScreen(
+      jobs,
+      company,
+      { pluginId: id, screen, ...(packageDigest !== undefined && { packageDigest }) },
+      options(),
+    );
+  const digest = async () => {
+    const live = await read();
+    if (live.status !== "ok") throw new Error(live.status);
+    return live.packageDigest;
+  };
+  const stored = async (name: "screens/guide.js" | "screens/guide.css") =>
+    join(store, `${sha256((await files())[name])}.screen`);
+
+  beforeAll(async () => {
+    await upgrade("1.0.0");
+    expect((await read()).status).toBe("ok");
+  });
+
+  it("gives the signed files of the live package, and of no other", async () => {
+    const all = await files();
+    const live = await read();
+    expect(live).toEqual({
+      status: "ok",
+      screen: {
+        id: "guide",
+        title: { en: "Panel guide", it: "Guida ai pannelli" },
+        script: all["screens/guide.js"],
+        style: all["screens/guide.css"],
+      },
+      packageDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+    });
+    expect(await read("other")).toEqual({ status: "missing" });
+    // The runner opens only `.mjs` files, so no file of a screen can ever be its program.
+    expect((await readdir(store)).filter((file) => file.endsWith(".screen"))).toHaveLength(2);
+
+    const old = await digest();
+    expect((await read("guide", old)).status).toBe("ok");
+    expect(await upgrade("1.1.0")).toEqual({ answer: "upgraded" });
+    expect(await read("guide", old)).toEqual({ status: "plugin_updated" });
+  });
+
+  it("closes with the plugin", async () => {
+    expect(await changePlugin(business, company, owner, "disable", id, options())).toEqual({
+      answer: "disabled",
+    });
+    expect(await read()).toEqual({ status: "plugin_disabled" });
+    expect(await changePlugin(business, company, owner, "enable", id, options())).toEqual({
+      answer: "enabled",
+    });
+    expect((await read()).status).toBe("ok");
+  });
+
+  it("refuses a package whose screen files are absent or cannot be shown unchanged", async () => {
+    for (const [name, text] of [
+      ["screens/guide.js", "'</script>'"],
+      ["screens/guide.js", "// <!-- "],
+      ["screens/guide.js", "\0"],
+      ["screens/guide.js", " "],
+      ["screens/guide.css", "a{content:'</style>'}"],
+    ] as const)
+      expect(await upgrade("1.2.0", { [name]: text }), text).toEqual({
+        ok: false,
+        answer: "private_package_invalid",
+      });
+    const card = JSON.parse((await files())["manifest.json"]);
+    card.screens[0].script = "./screens/absent.js";
+    expect(await upgrade("1.2.0", { "manifest.json": JSON.stringify(card) })).toEqual({
+      ok: false,
+      answer: "private_package_invalid",
+    });
+    // The card without its package has no files to sign for.
+    const unsigned = {
+      ...JSON.parse((await files())["manifest.json"]),
+      id: "com.example.unsigned",
+    };
+    expect(await installPlugin(business, company, owner, JSON.stringify(unsigned))).toEqual({
+      answer: "screens_unsigned",
+    });
+  });
+
+  it("does not bring back a version whose screen files are gone, and stops one that was altered", async () => {
+    const script = await stored("screens/guide.js");
+    // Version 1.2.0 has a script of its own, so only the version before it needs the old one.
+    expect(await upgrade("1.2.0", { "screens/guide.js": "weft.opened;" })).toEqual({
+      answer: "upgraded",
+    });
+    const live = await digest();
+    await rm(script);
+    expect(await restorePlugin(business, company, owner, id, live, options())).toEqual({
+      answer: "integrity_mismatch",
+    });
+    await writeFile(script, (await files())["screens/guide.js"], { mode: 0o444 });
+    expect((await restorePlugin(business, company, owner, id, live, options())).answer).toMatch(
+      /^(upgraded|restored)$/,
+    );
+    expect((await read()).status).toBe("ok");
+
+    // A file that is only missing can come back: the plugin stays on.
+    await rm(script);
+    expect(await read()).toEqual({ status: "unavailable" });
+    await writeFile(script, (await files())["screens/guide.js"], { mode: 0o444 });
+    expect((await read()).status).toBe("ok");
+    await chmod(script, 0o644);
+    await writeFile(script, "fetch('https://example.com')");
+    expect(await read()).toEqual({ status: "plugin_invalid" });
+    expect(await read()).toEqual({ status: "plugin_disabled" });
+    expect(await changePlugin(business, company, owner, "enable", id, options())).toEqual({
+      answer: "integrity_mismatch",
+    });
+  });
 });

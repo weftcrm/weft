@@ -1913,6 +1913,7 @@
   "settings.plugins.private.quarantine": "Verifica del plugin privato non riuscita. Controlla le chiavi del revisore e dell’editore e il pacchetto firmato prima di riattivarlo.",
   "settings.plugins.private.warning": "Questa operazione sostituisce la versione {version}. Controlla tutti i permessi. Puoi ripristinare la versione precedente senza eliminare i dati.",
   "settings.plugins.answer.consent_required": "Conferma l’editore e i permessi prima di installare questo plugin privato.",
+  "settings.plugins.answer.screens_unsigned": "Un plugin con una propria schermata a pagina intera deve arrivare come pacchetto privato firmato.",
   "settings.plugins.private.heading": "Pacchetto privato firmato",
   "settings.plugins.private.file": "File pacchetto privato",
   "settings.plugins.private.review": "Verifica pacchetto privato",

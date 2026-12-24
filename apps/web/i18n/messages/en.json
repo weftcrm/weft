@@ -1913,6 +1913,7 @@
   "settings.plugins.private.quarantine": "This private plugin failed verification. Check the reviewer and publisher keys and the signed package before enabling it again.",
   "settings.plugins.private.warning": "This replaces version {version}. Review all permissions. You can restore the previous version without deleting records.",
   "settings.plugins.answer.consent_required": "Confirm the publisher and permissions before installing this private plugin.",
+  "settings.plugins.answer.screens_unsigned": "A plugin with its own full page screen must come as a signed private package.",
   "settings.plugins.private.heading": "Signed private package",
   "settings.plugins.private.file": "Private package file",
   "settings.plugins.private.review": "Review private package",

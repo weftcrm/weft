@@ -63,6 +63,7 @@ import { POST as openModel } from "../../app/files/model/route";
 import { POST as pluginAction } from "../../app/plugins/[pluginId]/actions/route";
 import { POST as pluginFlow } from "../../app/plugins/[pluginId]/flow/route";
 import { POST as interactive } from "../../app/plugins/[pluginId]/interactive/route";
+import { GET as screenFrame } from "../../app/plugins/[pluginId]/screens/[screen]/route";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
 import { pluginMenuShell } from "../../lib/plugins-menu";
 import { fakeRequest, resetFakeRequest } from "../fake-request";
@@ -195,6 +196,15 @@ const panels = {
     record("panels.note", "create"),
     ...["read", "create", "update", "undo"].map((op) => record("panels.card", op)),
   ],
+  screens: [
+    {
+      id: "guide",
+      title: { en: "Guide", it: "Guida" },
+      script: "./screens/guide.js",
+      style: "./screens/guide.css",
+      operations: ["panels.price@1"],
+    },
+  ],
   ui: ["contact.detail.tab", "app.menu"].map((slot) => ({
     slot,
     kind: "declarative",
@@ -254,6 +264,10 @@ function pack(manifest: object, code: string | null = "export {};\n") {
       files: {
         "manifest.json": JSON.stringify(manifest),
         ...(code !== null && { "plugin.mjs": code }),
+        ...("screens" in manifest && {
+          "screens/guide.js": "weft.opened;",
+          "screens/guide.css": "body { margin: 0 }",
+        }),
       },
       publisherPrivateKey: publisher.privateKey,
       reviewerPrivateKey: reviewer.privateKey,
@@ -616,6 +630,20 @@ const price = () =>
     params({ pluginId: PANELS }),
   );
 
+/** What the frame of the screen gets. It runs in the browser, never in the runner. */
+const screen = async () => {
+  const { rows } = await admin.query<{ digest: string }>(
+    `select k.package_digest as digest from weft.private_plugin_packages k
+     join weft.plugins p on p.company_id=k.company_id and p.id=k.plugin where p.plugin_id=$1`,
+    [PANELS],
+  );
+  const request = ask(`/plugins/${PANELS}/screens/guide?package=${rows[0]?.digest}`);
+  request.headers.set("sec-fetch-dest", "iframe");
+  request.headers.set("sec-fetch-site", "same-origin");
+  const response = await screenFrame(request, params({ pluginId: PANELS, screen: "guide" }));
+  return [response.status, (await response.text()).includes("weft.opened;")];
+};
+
 it("reads the settings that each published installation gives to the web app and to MCP", () => {
   const store = join(directory, "store");
   for (const name of Object.keys(DEPLOYMENTS)) {
@@ -673,6 +701,9 @@ it.each(Object.keys(DEPLOYMENTS))(
     expect(started).toEqual([
       "panels.price@1 at /var/lib/weft-plugin-launcher/channel/launcher.sock",
     ]);
+    expect(await screen()).toEqual([200, true]);
+    use({});
+    expect(await screen()).toEqual([503, false]);
   },
 );
 
