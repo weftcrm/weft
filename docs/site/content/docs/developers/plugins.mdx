@@ -295,7 +295,7 @@ A plugin screen is a full page that you draw with your own script and style, for
 
 This version checks, signs, stores and isolates screens. **No page of Weft opens one yet**, so a person does not see them.
 
-Weft gives the files of a screen only to a person with a full web session and a right to read contacts, while the plugin is on. Every other request gets the same answer, 404 with no text, so it does not say whether the plugin is there. The address never contains the contact, because your script can read its own address. The page that opens a screen, and each call, check the right on that one contact.
+Weft gives the files of a screen only to a person with a full web session and a right to read contacts, while the plugin is on. Every other request of a signed-in person gets the same answer, 404 with no text, so it does not say whether the plugin is there. Without a full session, Weft answers as it does for every page. The address never contains the contact, because your script can read its own address. The page that opens a screen, and each call, check the right on that one contact.
 
 Only a signed private package can carry a screen. Declare it next to `ui`:
 
@@ -366,7 +366,7 @@ The frame has no origin, no cookie, no storage and no device. It cannot make req
 Tell the owner of the installation about these limits. They are the reason why screens need a signed package from a publisher the owner trusts.
 
 - **Data can leave by a way that nobody knows yet.** The policy of the frame stops every request that Weft could measure, except one: in WebKit, the engine of Safari (measured in version 27.2), a link with `rel="preconnect"` opens a connection to any host against the policy. One host name carries a few characters, and a script can ask for many hosts, so the amount would have no limit. Weft's guard removes every known way to write such a link, and nothing stands behind the guard. Chromium 161 and Firefox 162 made no such connection. A screen knows what the person types and what its operations answer, so answer only what the screen needs.
-- **The frame can load its own address again.** The page around the frame allows that one path, and a browser does not compare what follows the `?`. A script could write data there: it reaches only the Weft server, but the server can keep addresses in its log. The address never redirects. The page that opens screens, in a later version, must end the screen at any second load.
+- **The frame can load its own address again.** The page around the frame allows that one path, and a browser does not compare what follows the `?`. A script could write data there: it reaches only the Weft server, but the server can keep addresses in its log. This address never redirects a person with a session. Without one, Weft sends the frame to its sign-in page, as it does for every page, and never copies what was in the address. The page that opens screens, in a later version, must end the screen at any second load.
 - **A long loop freezes the page**, with Weft's own part of it, until the person closes the tab. Keep each piece of work short.
 - **A screen can hold the Tab key.** Do not do it. A person can always leave by touch, or with the browser.
 - **A screen can draw a false password field.** What a person types can reach your own records. Never draw such a field.
