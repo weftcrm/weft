@@ -855,6 +855,26 @@ it("runs a package from before the upgrade on the first call of an assistant", a
     await expect(readFile(review)).rejects.toMatchObject({ code: "ENOENT" });
 
     vi.stubEnv("WEFT_PRIVATE_PLUGIN_KEYS", path);
+    // A stored review that the reviewer did not sign gives no tool and no file either.
+    const keep = async (approval: object) => {
+      await f.admin.query("set session_replication_role=replica");
+      await f.admin.query("update weft.private_plugin_packages set approval=$2 where plugin=$1", [
+        setting.installation,
+        approval,
+      ]);
+      await f.admin.query("reset session_replication_role");
+    };
+    await keep({
+      ...signed,
+      approval: {
+        ...signed.approval,
+        reviewMode: signed.approval.reviewMode === "manual" ? "automatic" : "manual",
+      },
+    });
+    expect(await find()).toEqual([]);
+    await expect(readFile(review)).rejects.toMatchObject({ code: "ENOENT" });
+    await keep(signed);
+
     const [tool] = await find();
     expect(await tool?.call({})).toEqual({
       output: { references: [{ id: greeting, label: "Example" }] },

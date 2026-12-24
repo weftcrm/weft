@@ -995,6 +995,21 @@ it("serves nothing while a restored copy is under review", async () => {
     }
     expect([opened, ran]).toEqual([1, 1]);
     expect([await rows(id), await receipts(id)]).toEqual(before);
+    // The database refuses a new context, and every use of one from before the review, on its own.
+    await phase("open");
+    await within(id, "panels.price@1", async (target, token) => {
+      const list = () =>
+        listPluginRecords(business, target, token, {
+          resource: "panels.estimate",
+          fields: ["value"],
+        });
+      const check = async () =>
+        checkInteractive(business, target, token, await liveCheck(), { read: [] });
+      expect([(await list()).status, await check()]).toEqual(["ok", "ready"]);
+      await phase("review");
+      expect(await issuePluginContext(business, target)).toBeNull();
+      expect([(await list()).status, await check()]).toEqual(["denied", "denied"]);
+    });
     // The key that the archive holds is still known after the opening.
     await phase("open");
     expect(await call(id, { key })).toEqual({ status: "already_saved" });
@@ -1987,6 +2002,43 @@ it.each(
   }
 });
 
+it("weighs the right on the person again beside the records, not only before them", async () => {
+  const id = await contact();
+  await catalogue("panels.stock", "oak", "beam");
+  const [live] = (
+    await admin.query<{ sql: string }>(
+      "select pg_get_functiondef('weft.interactive_live'::regproc) as sql",
+    )
+  ).rows as [{ sql: string }];
+  const found = "if found then";
+  expect(live.sql.split(found)).toHaveLength(2);
+  // The last check waits between its first look at the person and the query that decides.
+  await admin.query(
+    live.sql.replace(found, `${found} perform pg_advisory_xact_lock_shared(${HOLD});`),
+  );
+  try {
+    stage.plugin = async (_input, rpc) => {
+      expect(
+        await rpc("records.read", { resource: "panels.stock", recordId: "oak", fields: ["value"] }),
+      ).toMatchObject({ ok: true });
+      return { text: "beam" };
+    };
+    stage.after = async () => {
+      stage.after = async () => {};
+      await admin.query("select pg_advisory_lock($1)", [HOLD]);
+    };
+    const answer = call(id, price);
+    expect(await blocked()).toContain("interactive_check");
+    await setPersonSites(business, company, owner, seller.id, []);
+    await admin.query("select pg_advisory_unlock($1)", [HOLD]);
+    expect(await answer).toEqual({ status: "permission_lost" });
+  } finally {
+    await admin.query("select pg_advisory_unlock_all()");
+    await admin.query(live.sql);
+    await setPersonSites(business, company, owner, seller.id, [site]);
+  }
+});
+
 it("pages the records of a call exactly like the ordinary list", async () => {
   const id = await contact();
   // Four of the first values do not fit in one page of 48 KiB. The last ones fit together.
@@ -2023,6 +2075,78 @@ it("pages the records of a call exactly like the ordinary list", async () => {
   ]);
   const first = await within(id, "panels.price@1", (target, token) => pages(target, token, 50));
   expect((first[0] as [unknown[]])[0]).toHaveLength(1);
+});
+
+it("takes for a page only the records of its own scope, type and key", async () => {
+  const [id, other] = [await contact(), await contact()];
+  await outside(id, "panels.estimate", "scope-a", "first");
+  await outside(id, "panels.estimate", "scope-b", "second");
+  await outside(id, "panels.health", "scope-c", "another type");
+  await outside(other, "panels.estimate", "scope-d", "another contact");
+  const plugin = await installation();
+  // Rows that no card allows today, as an older card could have left them.
+  const left = (resource: string, key: string, whole: boolean) =>
+    admin.query(
+      `insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value,company_scoped)
+       values($1,$2,$3,$4,$4,'"company"',$5)`,
+      [company, plugin, resource, key, whole],
+    );
+  await left("panels.estimate", "scope-e", true);
+  await left("panels.stock", "scope-f", true);
+  await left("panels.stock", "scope-g", false);
+  // And rows of another plugin and of another company, without the keys that forbid them.
+  await admin.query("set session_replication_role=replica");
+  for (const [n, [tenant, owned]] of [
+    [company, randomUUID()],
+    [randomUUID(), plugin],
+  ].entries()) {
+    const values = [tenant, owned, `scope-x${n}`];
+    await admin.query(
+      `insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value,company_scoped)
+       values($1,$2,'panels.stock',$3,$3,'1',true)`,
+      values,
+    );
+    await admin.query(
+      `insert into weft.plugin_data(company_id,plugin,contact_id,resource,record_key,label,value)
+       values($1,$2,$4,'panels.estimate',$3,$3,'1')`,
+      [...values, id],
+    );
+  }
+  await admin.query("reset session_replication_role");
+  // The administrator has no row policy, so the statement alone decides.
+  const page = async (target: string, resource: string, key: string | null = null) =>
+    (
+      await admin.query<{ page: { items: { record_key: string }[]; ids: string[] } }>(
+        `select weft.interactive_page(jsonb_populate_record(null::weft.plugin_contexts,
+          jsonb_build_object('company_id',$1::uuid,'target',$2::uuid,'call_target',$3::uuid)),
+          $4,$5,array['record_key'],$6,null,50) as page`,
+        [company, id, target, PLUGIN, resource, key],
+      )
+    ).rows[0]?.page.items
+      .map((item) => item.record_key)
+      .filter((name) => name.startsWith("scope-"));
+  try {
+    expect(await page(id, "panels.estimate")).toEqual(["scope-a", "scope-b"]);
+    expect(await page(company, "panels.stock")).toEqual(["scope-f"]);
+    expect(await page(id, "panels.estimate", "scope-b")).toEqual(["scope-b"]);
+    expect(await page(id, "panels.estimate", "scope-d")).toEqual([]);
+    expect(await page(id, "panels.estimate", "scope-c")).toEqual([]);
+    // And a read answers with the record that it asked for, not with the first one.
+    await within(id, "panels.price@1", async (target, token) => {
+      const read = (key: string) =>
+        readPluginRecord(business, target, token, "panels.estimate", key, ["record_key", "value"]);
+      expect(await read("scope-b")).toMatchObject({
+        status: "ok",
+        record: { record_key: "scope-b", value: "second" },
+      });
+      expect(await read("scope-c")).toMatchObject({ status: "missing" });
+    });
+  } finally {
+    await admin.query("set session_replication_role=replica");
+    for (const table of ["plugin_company_records", "plugin_data"])
+      await admin.query(`delete from weft.${table} where record_key like 'scope-%'`);
+    await admin.query("reset session_replication_role");
+  }
 });
 
 it("keeps the plugin as it is until a read or an answer about the consent ends", async () => {
