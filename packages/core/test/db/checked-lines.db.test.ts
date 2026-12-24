@@ -1,0 +1,1462 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Quote lines of a kind whose rules a plugin declares in its signed card. The database
+// checks them for every writer. Synthetic data only.
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { checkManifestJson, lineText } from "@weft/plugin-manifest";
+import type pg from "pg";
+import { afterAll, beforeAll, beforeEach, expect, it, type MockInstance, vi } from "vitest";
+import { asViewer } from "../../src/contacts.ts";
+import {
+  acceptQuote,
+  addQuoteLine,
+  BUSINESS_ROLE,
+  type CheckedLineInput,
+  cancelQuote,
+  changePlugin,
+  changeQuoteRule,
+  confirmSignature,
+  createContact,
+  createCustomRole,
+  createOrder,
+  createOwner,
+  createPerson,
+  createPriceList,
+  createPrivatePluginPackage,
+  createProduct,
+  createQuote,
+  createSite,
+  createVariant,
+  decideShareText,
+  encodePrivateTrustConfig,
+  inspectPrivatePluginPackage,
+  installOfficialPlugin,
+  installPrivatePlugin,
+  issueInstallCode,
+  issueQuoteShare,
+  type LineSummary,
+  linkPrice,
+  listPlugins,
+  listPrices,
+  listQuoteLineKinds,
+  listShareFreeTexts,
+  openShareDownload,
+  openSignature,
+  parsePrivateTrustConfig,
+  previewCheckedQuoteLine,
+  previewQuoteShareDocument,
+  QuoteLineRefusedError,
+  RUNTIME_ROLE,
+  readOrder,
+  readQuoteDocument,
+  readRoles,
+  removeQuoteLine,
+  restorePlugin,
+  reviseOrder,
+  reviseQuote,
+  SMS_ID,
+  saveSmsSettings,
+  saveSmsTemplate,
+  selectRegime,
+  sendSignatureCode,
+  setPersonRoles,
+  setPersonSites,
+  setPrice,
+  signatureOptions,
+  startQuoteSignature,
+  VENDITE_ID,
+  withCompany,
+  withdrawPrice,
+} from "../../src/index.ts";
+import * as gate from "../../src/plugin-runner/gate.ts";
+import type { WebActor } from "../../src/testing.ts";
+import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { LINE_MUTANTS } from "./checked-lines.mutants.ts";
+import { applyMutant } from "./record-permission.mutants.ts";
+
+const company = randomUUID();
+const hash = async () => "hash-of-the-fixture-password";
+const KIND = "carpentry.shelf";
+const PLUGIN = "com.example.shelves";
+const publisher = generateKeyPairSync("ed25519");
+const reviewer = generateKeyPairSync("ed25519");
+const trust = parsePrivateTrustConfig(
+  encodePrivateTrustConfig({
+    reviewerActive: reviewer.publicKey,
+    publishers: { bottega: [publisher.publicKey] },
+  }),
+);
+
+let db: TestDatabase;
+let runtime: pg.Pool;
+let business: pg.Pool;
+let admin: pg.Client;
+let owner: WebActor;
+let seller: WebActor;
+let contact: string;
+let root: string;
+let list: string;
+let product: string;
+let barrier: MockInstance<typeof gate.targetBarrierStatus>;
+/** Prices by article: "oak 80" and so on. */
+const prices = new Map<string, { id: string; variant: string }>();
+let common: string;
+
+async function actor(personId: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id: personId,
+    credential: { kind: "web" as const, session: await openFullSession(db, personId) },
+  };
+}
+
+const both = (it: string, en = it) => ({ it, en });
+
+/** One shelf up to 90 cm, two halves above. Paint needs a colour; "to choose" stays open. */
+const RULES = {
+  name: both("Mensola", "Shelf"),
+  text: both("Mensola {model} {width} cm", "Shelf {model} {width} cm"),
+  fields: [
+    {
+      key: "model",
+      name: both("Modello", "Model"),
+      values: { oak: both("Rovere", "Oak"), pine: both("Pino", "Pine") },
+    },
+    { key: "width", name: both("Larghezza", "Width"), min: 60, max: 120 },
+  ],
+  item: ["model", "width"],
+  parts: {
+    names: {
+      whole: both("Intera", "Whole"),
+      left: both("Sinistra", "Left"),
+      right: both("Destra", "Right"),
+    },
+    fields: [
+      {
+        key: "finish",
+        name: both("Finitura", "Finish"),
+        values: {
+          raw: both("Grezza", "Raw"),
+          oil: both("Olio", "Oil"),
+          paint: both("Vernice", "Paint"),
+          later: both("Da scegliere", "To choose"),
+        },
+      },
+      {
+        key: "colour",
+        name: both("Colore", "Colour"),
+        values: { white: both("Bianco", "White"), red: both("Rosso", "Red") },
+      },
+    ],
+    layouts: [
+      { parts: ["whole"], when: { width: { min: 60, max: 90 } } },
+      { parts: ["left", "right"], when: { width: { min: 91, max: 120 } } },
+    ],
+  },
+  rows: [
+    { when: { finish: { in: ["raw"] } } },
+    { when: { finish: { in: ["oil"] }, model: { in: ["oak"] } } },
+    { when: { finish: { in: ["paint"] }, colour: { in: ["white", "red"] } } },
+    { when: { finish: { in: ["later"] } }, is: "open" },
+    { when: { colour: { in: ["red"] }, model: { in: ["pine"] } }, is: "withdrawn" },
+  ],
+};
+type Rules = typeof RULES;
+
+/** `check`: null for no line kind, false for a kind without rules. */
+function card(version: string, check: unknown = RULES, id = PLUGIN, key = KIND) {
+  return {
+    format: 2,
+    id,
+    version,
+    publisher: "bottega",
+    engines: { weft: ">=0.1.1 <1.0.0" },
+    requiresCapabilities: { "sales.quotes": "1.0.0" },
+    providesCapabilities: {},
+    data: {
+      adds: {
+        recordTypes: [],
+        lineKinds:
+          check === null
+            ? []
+            : [
+                {
+                  key,
+                  schema: "./schemas/shelf.json",
+                  capability: "sales.quotes",
+                  version: "1.0.0",
+                  printable: true,
+                  itemRef: "price",
+                  ...(check === false ? {} : { check }),
+                },
+              ],
+      },
+      grants: [],
+      export: false,
+      search: [],
+    },
+    actions: [],
+    events: { emits: [], subscribes: [] },
+    ui: [],
+  };
+}
+
+async function install(manifest: ReturnType<typeof card>) {
+  const checked = checkManifestJson(JSON.stringify(manifest));
+  if (!checked.ok) throw Error(JSON.stringify(checked.issues));
+  const raw = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: company,
+      files: { "manifest.json": JSON.stringify(manifest), "schemas/shelf.json": "{}" },
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
+  const seen = inspectPrivatePluginPackage(raw, company, trust, "en");
+  if (!seen.ok) throw Error(JSON.stringify(seen));
+  return installPrivatePlugin(business, company, owner, raw, seen.preview.consentDigest, { trust });
+}
+
+const changed = (change: (rules: Rules) => void) => {
+  const rules = structuredClone(RULES);
+  change(rules);
+  return rules;
+};
+
+async function priced(
+  name: string,
+  amount: bigint,
+  item?: Record<string, string | number>,
+  on = list,
+) {
+  const variant = await createVariant(business, company, owner, product, name);
+  await setPrice(business, company, owner, on, variant, amount);
+  const found = (await listPrices(business, company, owner)).find((p) => p.variantId === variant);
+  if (!found) throw Error("missing price");
+  if (item) await linkPrice(business, company, owner, found.id, KIND, item);
+  prices.set(name, { id: found.id, variant });
+  return found.id;
+}
+const price = (name: string) => {
+  const found = prices.get(name);
+  if (!found) throw Error(`no price ${name}`);
+  return found;
+};
+
+beforeAll(async () => {
+  db = await createTestDatabase();
+  runtime = db.pool(RUNTIME_ROLE);
+  business = db.pool(BUSINESS_ROLE);
+  admin = await db.connect("admin");
+  root = await mkdtemp(path.join(tmpdir(), "weft-lines-"));
+  barrier = vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+  await withCompany(runtime, company, (client) =>
+    client.query("insert into weft.companies (id, name) values ($1, 'Bottega')", [company]),
+  );
+  const code = await issueInstallCode(runtime, company);
+  owner = await actor(
+    await createOwner(runtime, company, { code, name: "Marta", email: "marta@example.test" }, hash),
+  );
+  const site = await createSite(business, company, owner, "Laboratorio");
+  await setPersonSites(business, company, owner, owner.id, [site]);
+  await installOfficialPlugin(business, company, owner, "com.weft.tax-it");
+  await installOfficialPlugin(business, company, owner, VENDITE_ID);
+  await selectRegime(business, company, owner, "it");
+  const sales = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+  if (!sales) throw Error("missing sales role");
+  const id = await createPerson(
+    business,
+    company,
+    owner,
+    { name: "Giulia", email: "giulia@example.test" },
+    hash,
+  );
+  await setPersonRoles(business, company, owner, id, [sales.id]);
+  await setPersonSites(business, company, owner, id, [site]);
+  seller = await actor(id);
+  contact = await createContact(business, company, seller, {
+    kind: "person",
+    name: "Anna Bianchi",
+    siteId: site,
+  });
+  expect(await install(card("1.0.0"))).toEqual({ answer: "installed" });
+  product = await createProduct(business, company, owner, "Mensola");
+  list = await createPriceList(business, company, owner, "Listino", "EUR", true);
+  common = await priced("Consegna", 3_000n);
+  for (const model of ["oak", "pine"])
+    for (const width of [80, 100])
+      await priced(`${model} ${width}`, model === "oak" ? 20_000n : 10_000n, { model, width });
+  await applyMutant(admin, LINE_MUTANTS, process.env.WEFT_RECORD_MUTANT);
+}, 120_000);
+
+afterAll(async () => {
+  barrier?.mockRestore();
+  await db?.drop();
+  if (root) await rm(root, { recursive: true, force: true });
+});
+
+// Every test starts with the plugin on, intact and with the first rules.
+beforeEach(async () => {
+  await admin.query("begin");
+  const rules = JSON.stringify(card("1.0.0"));
+  await admin.query(
+    "update weft.plugins set state='enabled',integrity_failed=false,retain_until=null,manifest=$2 where plugin_id=$1",
+    [PLUGIN, rules],
+  );
+  await admin.query("update weft.private_plugin_packages set manifest=$2 where plugin_id=$1", [
+    PLUGIN,
+    rules,
+  ]);
+  await admin.query("commit");
+});
+
+/** Changes the rules as a signed update leaves them: the same card in both tables. */
+async function rules(check: unknown) {
+  const manifest = JSON.stringify(card("1.0.1", check));
+  for (const table of ["private_plugin_packages", "plugins"])
+    await admin.query(`update weft.${table} set manifest=$2 where plugin_id=$1`, [
+      PLUGIN,
+      manifest,
+    ]);
+}
+
+type Part = Record<string, unknown>;
+const whole = (finish: string, more: Part = {}) => [{ part: "whole", finish, ...more }];
+const shelf = (model: string, width: number, parts: Part[]) => ({ model, width, parts });
+
+type More = Partial<CheckedLineInput> & { seen?: LineSummary; change?: Partial<LineSummary> };
+const line = (data: unknown, more: Partial<CheckedLineInput> = {}): CheckedLineInput => ({
+  kind: KIND,
+  data,
+  quantity: 1,
+  category: "standard",
+  language: "it",
+  ...more,
+});
+const preview = (quote: string, data: unknown, more: Partial<CheckedLineInput> = {}, by = seller) =>
+  previewCheckedQuoteLine(business, company, by, quote, line(data, more));
+
+const draft = (title = "Mensole", discountBps = 0) =>
+  createQuote(business, company, seller, contact, title, null, discountBps);
+/** Sends back the summary the server made. When there is none the save must refuse by itself. */
+async function add(quote: string, data: unknown, more: More = {}, person = seller) {
+  const { change, seen, ...rest } = more;
+  const shown = seen ?? (await preview(quote, data, rest, person).catch(() => null));
+  return addQuoteLine(business, company, person, quote, {
+    ...line(data, rest),
+    seen: (shown && { ...shown, ...change }) as LineSummary,
+  });
+}
+const plain = (quote: string, priceId: string | null = common, kind = "vendite.product") =>
+  addQuoteLine(business, company, seller, quote, {
+    kind,
+    priceId,
+    category: priceId ? "standard" : null,
+    body: "Consegna",
+    quantity: 1,
+  });
+const text = async (quote: string) =>
+  (await readQuoteDocument(business, company, seller, quote))?.lines.map((line) => line.body);
+const stored = async (quote: string) =>
+  (
+    await admin.query(
+      "select id,kind,checked,body,data,unit_minor::int unit,price_id from weft.quote_lines where quote_id=$1 order by position",
+      [quote],
+    )
+  ).rows;
+const status = async (quote: string) =>
+  (await admin.query("select status from weft.quotes where id=$1", [quote])).rows[0]?.status;
+
+/** The refusal in short: "problem line part field", or "saved". */
+async function outcome(work: Promise<unknown>): Promise<string> {
+  try {
+    await work;
+    return "saved";
+  } catch (error) {
+    if (error instanceof QuoteLineRefusedError)
+      return [error.problem, error.line, error.part?.en, error.field?.en]
+        .filter((item) => item !== null && item !== undefined)
+        .join(" ");
+    return (error as Error).name;
+  }
+}
+
+/** A new revision, or a failed assertion with this name. */
+async function revise(quote: string, name: string): Promise<string> {
+  let next = "";
+  const work = reviseQuote(business, company, seller, quote).then((id) => {
+    next = id;
+  });
+  expect(await outcome(work), name).toBe("saved");
+  return next;
+}
+
+const SHEET = Buffer.concat([
+  Buffer.from(
+    '--sheet\r\nContent-Disposition: form-data; name="file"; filename="signed.pdf"\r\nContent-Type: application/pdf\r\n\r\n',
+  ),
+  Buffer.from("%PDF-1.4\n%%EOF"),
+  Buffer.from("\r\n--sheet--\r\n"),
+]);
+const accept = (quote: string) =>
+  acceptQuote(
+    runtime,
+    business,
+    company,
+    seller,
+    quote,
+    (async function* () {
+      yield SHEET;
+    })(),
+    "multipart/form-data; boundary=sheet",
+    root,
+  );
+
+/** One statement of the migrator inside a transaction that ends as the app's would. */
+async function direct(sql: string, values: unknown[]): Promise<string> {
+  await admin.query("begin");
+  try {
+    await admin.query(sql, values);
+    await admin.query("set constraints all immediate");
+    return "saved";
+  } catch (error) {
+    const found = error as pg.DatabaseError;
+    return found.code === "P3941" ? JSON.parse(found.detail ?? "{}").problem : `${found.code}`;
+  } finally {
+    await admin.query("rollback");
+  }
+}
+
+it("saves a checked line with the text of the card and the price of the list", async () => {
+  const quote = await draft();
+  await add(quote, shelf("oak", 80, whole("oil")));
+  await add(
+    quote,
+    shelf("pine", 100, [
+      { part: "right", finish: "raw" },
+      { part: "left", finish: "paint", colour: "white" },
+    ]),
+    { language: "en", quantity: 2 },
+  );
+  await plain(quote);
+  const [first, second, third] = await stored(quote);
+  expect(first).toMatchObject({
+    body: "Mensola Rovere 80 cm; Intera: Olio",
+    unit: 20_000,
+    price_id: price("oak 80").id,
+    data: shelf("oak", 80, whole("oil")),
+  });
+  // The parts follow the card, whatever the order of the proposal.
+  expect(second).toMatchObject({
+    body: "Shelf Pine 100 cm; Left: Paint · White; Right: Raw",
+    unit: 10_000,
+  });
+  expect(third).toMatchObject({ body: "Consegna", data: null });
+  expect(await outcome(accept(quote))).toBe("saved");
+  expect(await status(quote)).toBe("accepted");
+});
+
+it("refuses a line that is not allowed and says why", async () => {
+  const quote = await draft();
+  const halves = (left: Part, right: Part = { finish: "raw" }) => [
+    { part: "left", ...left },
+    { part: "right", ...right },
+  ];
+  const cases: [string, unknown][] = [
+    ["combination Whole", shelf("pine", 80, whole("oil"))],
+    ["combination Right", shelf("pine", 100, halves({ finish: "raw" }, { finish: "oil" }))],
+    ["combination Whole", shelf("oak", 80, whole("raw", { colour: "white" }))],
+    ["withdrawn Whole", shelf("pine", 80, whole("paint", { colour: "red" }))],
+    ["withdrawn Whole", shelf("pine", 80, whole("raw", { colour: "red" }))],
+    ["incomplete Whole Colour", shelf("oak", 80, whole("paint"))],
+    ["incomplete Whole Finish", shelf("oak", 80, [{ part: "whole" }])],
+    ["incomplete Width", { model: "oak", parts: whole("raw") }],
+    ["value Model", shelf("ash", 80, whole("raw"))],
+    ["value Width", shelf("oak", 121, whole("raw"))],
+    ["value Width", { ...shelf("oak", 80, whole("raw")), width: "80" }],
+    ["value Width", shelf("oak", 80.5, whole("raw"))],
+    ["value Whole Finish", shelf("oak", 80, whole("gold"))],
+    ["parts", shelf("oak", 80, halves({ finish: "raw" }))],
+    ["parts", shelf("oak", 100, whole("raw"))],
+    [
+      "parts",
+      shelf("oak", 100, [
+        { part: "left", finish: "raw" },
+        { part: "left", finish: "raw" },
+      ]),
+    ],
+    ["parts", shelf("oak", 80, [...whole("raw"), ...whole("raw")])],
+    ["parts", { ...shelf("oak", 80, []), parts: "whole" }],
+    ["parts", { ...shelf("oak", 80, []), parts: ["whole"] }],
+    ["field", { model: "oak", width: 80 }],
+    ["field", { ...shelf("oak", 80, whole("raw")), price: 100 }],
+    ["field", { ...shelf("oak", 80, whole("raw")), discount: 10 }],
+    ["field Whole", shelf("oak", 80, whole("raw", { note: "free text" }))],
+    ["price_missing", shelf("oak", 81, whole("raw"))],
+  ];
+  for (const [why, data] of cases)
+    expect(await outcome(add(quote, data)), JSON.stringify(data)).toBe(why);
+  expect(
+    await outcome(add(quote, shelf("oak", 80, whole("raw")), { change: { amountMinor: "19999" } })),
+    "another price",
+  ).toBe("summary_changed");
+  expect(await stored(quote)).toEqual([]);
+});
+
+it("keeps an open line in a draft that nobody can accept, sign or send", async () => {
+  const quote = await draft();
+  await plain(quote);
+  const line = await add(quote, shelf("oak", 80, whole("later")));
+  expect((await text(quote))?.[1]).toBe("Mensola Rovere 80 cm; Intera: Da scegliere");
+  expect(await outcome(accept(quote)), "accept").toBe("open 2 Whole");
+  const early = asViewer(business, company, seller, (client) =>
+    client.query("select weft.quote_can_accept($1)", [quote]),
+  ).then(
+    () => "may accept",
+    (error: pg.DatabaseError) => error.code,
+  );
+  expect(await early, "before the upload").toBe("P3941");
+  expect((await signatureOptions(business, company, seller, quote))?.problem, "sign").toBe("lines");
+  const share = () =>
+    asViewer(business, company, seller, async (client) => {
+      await client.query("select weft.quote_share_source($1)", [quote]);
+    }).then(
+      () => "sent",
+      (error: pg.DatabaseError) => error.detail,
+    );
+  expect(await share(), "send").toContain('"problem": "open"');
+  // Whatever function moves the quote, the row itself refuses.
+  expect(
+    await direct("update weft.quotes set status='accepted' where id=$1", [quote]),
+    "status",
+  ).toBe("open");
+  // The open line can be copied, and it still blocks the revision.
+  const next = await reviseQuote(business, company, seller, quote);
+  expect(await outcome(accept(next)), "revision").toBe("open 2 Whole");
+  const copied = (await stored(next))[1];
+  await removeQuoteLine(business, company, seller, next, copied?.id);
+  expect(line).not.toBe(copied?.id);
+  expect(await outcome(accept(next)), "removed").toBe("saved");
+});
+
+/** A quote for the supplier with one checked line, and what its page needs to send it. */
+async function supplierQuote(data: unknown) {
+  const quote = await createQuote(business, company, owner, contact, "Fornitore");
+  await add(quote, data, {}, owner);
+  for (const item of (await listShareFreeTexts(business, company, owner, quote))?.texts ?? [])
+    await decideShareText(business, company, owner, quote, { hash: item.hash, choice: "include" });
+  const { revision, hash: shown } = await previewQuoteShareDocument(
+    business,
+    company,
+    owner,
+    quote,
+  );
+  const issue = () => issueQuoteShare(business, company, owner, quote, { revision, hash: shown });
+  const opens = async (link: string) => {
+    const url = new URL(link, "https://weft.example.test");
+    const file = url.searchParams.get("file") ?? "";
+    return (
+      (await openShareDownload(business, company, file, url.hash.slice(1), randomUUID())) !==
+      undefined
+    );
+  };
+  return { quote, issue, opens };
+}
+
+it("closes the supplier link of a draft whose line is no longer allowed", async () => {
+  const { quote, issue, opens } = await supplierQuote(shelf("oak", 80, whole("oil")));
+  const { url } = await issue();
+  expect(await opens(url), "allowed").toBe(true);
+  await rules(changed((r) => r.rows.splice(1, 1)));
+  expect(await opens(url), "link").toBe(false);
+  const raw = asViewer(business, company, owner, (client) =>
+    client.query("select weft.quote_share_source($1)", [quote]),
+  ).then(
+    () => "sent",
+    (error: pg.DatabaseError) => error.code,
+  );
+  expect(await raw, "source").toBe("P3941");
+  expect(await outcome(issue()), "issue").toBe("combination 1 Whole");
+});
+
+it("keeps the old supplier link when the plugin stops while the new file is made", async () => {
+  const { quote, issue, opens } = await supplierQuote(shelf("oak", 80, whole("oil")));
+  const { url } = await issue();
+  const links = async () =>
+    (
+      await admin.query(
+        "select s.id,s.revoked_at,s.expires_at,a.link_hash from weft.quote_shares s join weft.private_assets a on a.id=s.asset_id where s.quote_id=$1",
+        [quote],
+      )
+    ).rows;
+  const before = await links();
+  // The last question to the barrier comes after the file is made and before the link is issued.
+  let asked = 0;
+  barrier.mockImplementation(async () => {
+    asked++;
+    if (asked === 2)
+      await admin.query("update weft.plugins set state='disabled' where plugin_id=$1", [PLUGIN]);
+    return "barrier_ready";
+  });
+  const answer = await outcome(issue());
+  barrier.mockResolvedValue("barrier_ready");
+  expect(answer, "issued").toBe("plugin_off 1");
+  expect(await links(), "links").toEqual(before);
+  await admin.query("update weft.plugins set state='enabled' where plugin_id=$1", [PLUGIN]);
+  expect(await opens(url), "old link").toBe(true);
+});
+
+it("says that the plugin is off, damaged or changed, and never blocks other quotes", async () => {
+  const mixed = await draft();
+  await add(mixed, shelf("oak", 80, whole("raw")));
+  const other = await draft("Altro");
+  await plain(other);
+  const states: [string, string][] = [
+    ["plugin_off", "state='disabled'"],
+    ["plugin_off", "state='uninstalled_retained',retain_until=now()+interval '9 days'"],
+    ["plugin_damaged", "integrity_failed=true"],
+    ["plugin_damaged", 'manifest=manifest||\'{"version":"9.0.0"}\''],
+  ];
+  for (const [why, change] of states) {
+    await admin.query(`update weft.plugins set ${change} where plugin_id=$1`, [PLUGIN]);
+    expect(await outcome(add(mixed, shelf("oak", 80, whole("raw")))), change).toBe(why);
+    expect(await outcome(accept(mixed)), `accept ${change}`).toBe(`${why} 1`);
+    expect(await outcome(reviseQuote(business, company, seller, mixed)), `revise ${change}`).toBe(
+      `${why} 1`,
+    );
+    // A quote without checked lines goes through every step.
+    const quote = await draft(change.slice(0, 40));
+    await plain(quote);
+    await plain(quote, null, "vendite.note");
+    const next = await revise(quote, `other ${change}`);
+    expect(await outcome(accept(next)), `other ${change}`).toBe("saved");
+    // Removing the line and cancelling the quote are always possible.
+    const held = await draft("Da togliere");
+    await admin.query(
+      "update weft.plugins set state='enabled',integrity_failed=false,retain_until=null,manifest=$2 where plugin_id=$1",
+      [PLUGIN, JSON.stringify(card("1.0.0"))],
+    );
+    const line = await add(held, shelf("oak", 80, whole("raw")));
+    const cancelled = await draft("Da annullare");
+    await add(cancelled, shelf("oak", 80, whole("raw")));
+    await admin.query(`update weft.plugins set ${change} where plugin_id=$1`, [PLUGIN]);
+    expect(
+      await outcome(removeQuoteLine(business, company, seller, held, line)),
+      `remove ${change}`,
+    ).toBe("saved");
+    expect(
+      await outcome(cancelQuote(business, company, seller, cancelled)),
+      `cancel ${change}`,
+    ).toBe("saved");
+    await admin.query(
+      "update weft.plugins set state='enabled',integrity_failed=false,retain_until=null,manifest=$2 where plugin_id=$1",
+      [PLUGIN, JSON.stringify(card("1.0.0"))],
+    );
+  }
+  await rules(null);
+  expect(await outcome(accept(mixed)), "kind gone").toBe("plugin_changed 1");
+  expect(await outcome(accept(other)), "other quote").toBe("saved");
+});
+
+it("lets no other writer save a checked line or use its price", async () => {
+  const quote = await draft();
+  await add(quote, shelf("oak", 80, whole("raw")));
+  const [line] = await stored(quote);
+  const oak = price("oak 80").id;
+  // The form for a line written by hand, with the kind, with the price and with both.
+  expect(await outcome(plain(quote, oak, KIND)), "hand kind").toBe("proposal 2");
+  expect(await outcome(plain(quote, oak)), "hand price").toBe("proposal 2");
+  expect(await outcome(plain(quote, common, KIND)), "hand other price").toBe("proposal 2");
+  const kinds = await listQuoteLineKinds(business, company, seller);
+  expect(
+    kinds?.map((kind) => kind.key),
+    "form",
+  ).not.toContain(KIND);
+  // An order amended by hand.
+  const accepted = await draft("Ordine");
+  await add(accepted, shelf("oak", 80, whole("raw")));
+  await accept(accepted);
+  const order = await createOrder(business, company, seller, accepted);
+  const amend = (kind: string, priceId: string) =>
+    outcome(
+      reviseOrder(business, company, seller, accepted, order, {
+        kind,
+        priceId,
+        category: "standard",
+        body: "Mensola",
+        quantity: 1,
+      }),
+    );
+  expect(await amend(KIND, common), "order kind").toBe("order");
+  expect(await amend("vendite.product", oak), "order price").toBe("order");
+  expect(await amend("vendite.product", common), "order other").toBe("saved");
+  // Direct SQL with the role of the app reaches no table and no inner function.
+  for (const sql of [
+    "update weft.quote_lines set body='x'",
+    "insert into weft.quote_lines(company_id) values (gen_random_uuid())",
+    "update weft.prices set withdrawn_at=null",
+    "update weft.quote_line_kinds set checked=false",
+    `select weft.quote_line_add_base(gen_random_uuid(),gen_random_uuid(),gen_random_uuid(),'${KIND}',null,'x',1,null,0)`,
+    `select weft.line_check('{}','{}')`,
+    "update weft.quote_lines set checked=false",
+  ])
+    expect(
+      await asViewer(business, company, seller, (client) => client.query(sql)).then(
+        () => "done",
+        (error: pg.DatabaseError) => error.code,
+      ),
+      sql,
+    ).toBe("42501");
+  // The owner of the tables meets the same rule at the end of the transaction.
+  const change = (set: string, ...values: unknown[]) =>
+    direct(`update weft.quote_lines set ${set} where id=$1`, [line?.id, ...values]);
+  expect(await change("body='Mensola Rovere 80 cm; Intera: Olio'"), "text").toBe("altered");
+  expect(await change("unit_minor=1"), "amount").toBe("altered");
+  expect(await change("price_id=$2", price("oak 100").id), "price").toBe("article");
+  expect(await change("data=null"), "no data").toBe("proposal");
+  expect(await change("data=null,checked=false"), "no class").toBe("proposal");
+  expect(await change("checked=false"), "class").toBe("saved");
+  expect(await change("kind='vendite.product',data=null"), "kind").toBe("proposal");
+  expect(await change("data=jsonb_set(data,'{parts,0,finish}','\"oil\"')"), "data").toBe("altered");
+  expect(await change("data=jsonb_set(data,'{parts,0,finish}','\"gold\"')"), "value").toBe("value");
+  expect(await change("quantity=2"), "allowed").toBe("saved");
+  // A session with no company, or with another one, meets the rule of the company of the line.
+  const late = (kind: string) =>
+    direct(
+      `insert into weft.quote_lines(company_id,id,quote_id,position,kind,body,quantity)
+      select company_id,gen_random_uuid(),quote_id,90,$2,'Tardi',1 from weft.quote_lines where id=$1`,
+      [line?.id, kind],
+    );
+  try {
+    for (const session of ["", randomUUID()]) {
+      await admin.query("select set_config('weft.company_id',$1,false)", [session]);
+      expect(await late(KIND), "outside").toBe("proposal");
+      expect(await late("vendite.note"), "outside plain").toBe("saved");
+    }
+  } finally {
+    await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+  }
+});
+
+it("saves only a line equal in every part to the summary made before the save", async () => {
+  const data = shelf("oak", 75, whole("raw"));
+  const two = { quantity: 2, discountBps: 1_000 };
+  const amounts = async (quote: string) =>
+    (
+      await admin.query(
+        `select unit_minor::int unit,vat_included,category,rate_bps rate,quantity,discount_bps discount,
+            net_minor::int net,vat_minor::int vat,gross_minor::int gross
+          from weft.quote_lines where quote_id=$1 order by position`,
+        [quote],
+      )
+    ).rows;
+  const id = await priced("oak 75", 20_000n, { model: "oak", width: 75 });
+  const same = await priced("oak 75 plain", 20_000n);
+  const quote = await draft("Riassunto");
+  const shown = await preview(quote, data, two);
+  expect(shown).toEqual({
+    priceId: id,
+    listId: list,
+    amountMinor: "20000",
+    currency: "EUR",
+    vatIncluded: true,
+    category: "standard",
+    rateBps: 2_200,
+    quantity: 2,
+    discountBps: 1_000,
+    quoteDiscountBps: 0,
+    text: "Mensola Rovere 75 cm; Intera: Grezza",
+    netMinor: "29508",
+    vatMinor: "6492",
+    grossMinor: "36000",
+  });
+  expect(await stored(quote), "a summary saves nothing").toEqual([]);
+  const refused = async (work: Promise<unknown>) => {
+    const error = await work.then(
+      () => "saved",
+      (caught: unknown) => caught,
+    );
+    return error instanceof QuoteLineRefusedError ? [error.problem, error.summary] : error;
+  };
+  // Any part that is not the one of now stops the save, and so does a part missing or added.
+  const other: LineSummary = {
+    priceId: price("oak 80").id,
+    listId: randomUUID(),
+    amountMinor: "19999",
+    currency: "USD",
+    vatIncluded: false,
+    category: "reduced",
+    rateBps: 1_000,
+    quantity: 3,
+    discountBps: 0,
+    quoteDiscountBps: 500,
+    text: "Mensola Rovere 75 cm; Intera: Olio",
+    netMinor: "29509",
+    vatMinor: "6491",
+    grossMinor: "36001",
+  };
+  expect(Object.keys(other).sort()).toEqual(Object.keys(shown).sort());
+  for (const key of Object.keys(other) as (keyof LineSummary)[]) {
+    const { [key]: _, ...missing } = shown;
+    for (const seen of [{ ...shown, [key]: other[key] }, missing as LineSummary])
+      expect(await refused(add(quote, data, { ...two, seen })), key).toEqual([
+        "summary_changed",
+        shown,
+      ]);
+  }
+  const more = { ...shown, note: "x" } as LineSummary;
+  expect(await refused(add(quote, data, { ...two, seen: more })), "added").toEqual([
+    "summary_changed",
+    shown,
+  ]);
+  // The same summary with another request: each part of the request is in the summary.
+  const lower = (
+    await admin.query<{ id: string; rate: number }>(
+      `select c->>'id' id,(c->>'rate_bps')::int rate from weft.quotes q, jsonb_array_elements(q.tax_snapshot->'categories') c
+        where q.id=$1 and c->>'rate_bps'<>'2200' limit 1`,
+      [quote],
+    )
+  ).rows[0]!;
+  const requests: [string, Partial<CheckedLineInput>, Partial<LineSummary>][] = [
+    ["pieces", { quantity: 3 }, { quantity: 3, grossMinor: "54000" }],
+    ["line discount", { discountBps: 0 }, { discountBps: 0, grossMinor: "40000" }],
+    ["both", { quantity: 3, discountBps: 0 }, { quantity: 3, grossMinor: "60000" }],
+    ["tax", { category: lower.id }, { category: lower.id, rateBps: lower.rate }],
+    ["language", { language: "en" }, { text: "Shelf Oak 75 cm; Whole: Raw" }],
+  ];
+  for (const [name, change, now] of requests)
+    expect(await refused(add(quote, data, { ...two, ...change, seen: shown })), name).toMatchObject(
+      ["summary_changed", now],
+    );
+  expect(
+    await refused(add(quote, shelf("oak", 75, whole("oil")), { ...two, seen: shown })),
+    "article",
+  ).toMatchObject(["summary_changed", { text: other.text }]);
+  expect(await stored(quote), "nothing saved").toEqual([]);
+  // The line holds the amounts of the summary, and they are those of an ordinary line.
+  const ordinary = (target: string) =>
+    addQuoteLine(business, company, seller, target, {
+      kind: "vendite.product",
+      priceId: same,
+      category: "standard",
+      body: "Uguale",
+      ...two,
+    });
+  await add(quote, data, { ...two, seen: shown });
+  await ordinary(quote);
+  const line = {
+    unit: 20_000,
+    vat_included: true,
+    category: "standard",
+    rate: 2_200,
+    quantity: 2,
+    discount: 1_000,
+    net: 29_508,
+    vat: 6_492,
+    gross: 36_000,
+  };
+  expect(await amounts(quote), "saved").toEqual([line, line]);
+  // A saved line is not edited. Another quantity is a new line, with a summary of its own.
+  const [first] = await stored(quote);
+  await removeQuoteLine(business, company, seller, quote, first.id);
+  expect(await refused(add(quote, data, { ...two, quantity: 3, seen: shown })), "again").toEqual([
+    "summary_changed",
+    await preview(quote, data, { ...two, quantity: 3 }),
+  ]);
+  // The discount of the quote is in the line, or under the other rule only in the summary.
+  await changeQuoteRule(business, company, owner, "after_tax");
+  const after = await draft("Sconto dopo", 500);
+  await changeQuoteRule(business, company, owner, "before_tax");
+  expect(await preview(after, data, two), "after tax").toEqual({ ...shown, quoteDiscountBps: 500 });
+  const reduced = await draft("Sconto", 500);
+  const less = await preview(reduced, data, two);
+  expect(less, "before tax").toMatchObject({
+    quoteDiscountBps: 500,
+    netMinor: "28033",
+    grossMinor: "34200",
+  });
+  expect(await refused(add(reduced, data, { ...two, seen: shown })), "quote discount").toEqual([
+    "summary_changed",
+    less,
+  ]);
+  await add(reduced, data, { ...two, seen: less });
+  await ordinary(reduced);
+  const [checked, plainLine] = await amounts(reduced);
+  expect(checked, "with a quote discount").toEqual(plainLine);
+  // The same amount on a list without VAT is another total: it needs a new summary.
+  await withdrawPrice(business, company, owner, id);
+  const listId = await createPriceList(business, company, owner, "Netto", "EUR", false);
+  const priceId = await priced("oak 75 net", 20_000n, { model: "oak", width: 75 }, listId);
+  const net = {
+    ...shown,
+    listId,
+    priceId,
+    vatIncluded: false,
+    netMinor: "36000",
+    vatMinor: "7920",
+    grossMinor: "43920",
+  };
+  const later = await draft("Da rivedere");
+  expect(await refused(add(later, data, { ...two, seen: shown })), "net list").toEqual([
+    "summary_changed",
+    net,
+  ]);
+  expect(await stored(later), "nothing saved").toEqual([]);
+  await add(later, data, { ...two, seen: net });
+  expect(await amounts(later)).toMatchObject([{ net: 36_000, vat: 7_920, gross: 43_920 }]);
+});
+
+it("shows a summary only to a person who may add the line", async () => {
+  const quote = await draft("Riservato");
+  const data = shelf("oak", 80, whole("raw"));
+  const clerk = await createPerson(
+    business,
+    company,
+    owner,
+    { name: "Piero", email: "piero@example.test" },
+    hash,
+  );
+  expect(await outcome(preview(quote, data, {}, await actor(clerk))), "no role").toBe(
+    "QuoteDeniedError",
+  );
+  expect(await outcome(preview(randomUUID(), data)), "no quote").toBe("QuoteDeniedError");
+  expect(await outcome(preview(quote, data, { category: "none" })), "category").toBe(
+    "QuoteInputError",
+  );
+  expect(await outcome(preview(quote, shelf("pine", 80, whole("oil")))), "rules").toBe(
+    "combination Whole",
+  );
+});
+
+it("gives one answer on every way when the plugin changes the article of a draft", async () => {
+  const vault = process.env.WEFT_VAULT_KEY;
+  process.env.WEFT_VAULT_KEY = randomBytes(32).toString("hex");
+  try {
+    const settings = { business, companyId: company, actor: owner };
+    expect((await installOfficialPlugin(business, company, owner, SMS_ID)).answer).toBe(
+      "installed",
+    );
+    await saveSmsSettings(settings, {
+      provider: "seven",
+      apiKey: "simulated-api-key-123456",
+      webhookSecret: "simulated-webhook-secret-123456",
+      allowedCountries: ["IT"],
+      dailySpendCapCents: 10_000,
+      estimatedCostCents: 10,
+      maxPerActorHour: 200,
+      maxPerPhoneHour: 20,
+      maxPerPhoneDay: 50,
+      maxPerActorDay: 500,
+      maxPerSiteHour: 200,
+      maxPerCompanyHour: 200,
+      phoneCooldownSeconds: 0,
+      codeTtlSeconds: 300,
+      maxCodeAttempts: 3,
+    });
+    await saveSmsTemplate(settings, {
+      key: "quote_signature",
+      kind: "verification_code",
+      body: "Codice per firmare il preventivo: {{code}}.",
+    });
+    const channel = (
+      await admin.query(
+        "insert into weft.contact_channels(company_id,contact_id,kind,value) values ($1,$2,'phone','+39 340 111 2233') returning id",
+        [company, contact],
+      )
+    ).rows[0].id;
+    let code = "";
+    const transport = async (request: { body: string }) => {
+      code = JSON.parse(request.body).text.match(/\b([0-9]{6})\b/)[1];
+      return {
+        status: 200,
+        body: JSON.stringify({
+          success: "100",
+          total_price: 0.08,
+          messages: [{ id: `sim-${randomUUID()}`, parts: 1, price: 0.08, success: true }],
+        }),
+      };
+    };
+    const start = (quote: string) =>
+      startQuoteSignature(business, company, seller, {
+        quote,
+        signer: contact,
+        phone: channel,
+        locale: "it",
+        adultConfirmed: true,
+      });
+    const quote = await draft("Articolo");
+    await add(quote, shelf("oak", 80, whole("raw")));
+    const same = await draft("Stesso articolo");
+    await add(same, shelf("oak", 80, whole("raw")));
+    const { token } = await start(quote);
+    expect(await openSignature(business, company, token), "tablet").toMatchObject({
+      state: "open",
+    });
+    await sendSignatureCode(business, company, token, transport as never);
+    // The order of the fields is not the article. Another set of fields is another article.
+    await rules(changed((r) => r.item.reverse()));
+    await revise(same, "same article");
+    await rules(changed((r) => (r.item = ["model"])));
+    const next = async (work: Promise<unknown>) => (await outcome(work)).replace(/ 1$/, "");
+    expect(await next(reviseQuote(business, company, seller, quote)), "revision").toBe("article");
+    expect(await next(accept(quote)), "paper").toBe("article");
+    expect((await signatureOptions(business, company, seller, quote))?.problem, "options").toBe(
+      "lines",
+    );
+    expect(await next(start(quote)), "start").toBe("SignatureUnavailableError");
+    const verified = await confirmSignature(business, company, token, code);
+    expect(verified, "code").toMatchObject({ ok: false, reason: "lines" });
+    expect(await openSignature(business, company, token), "screen").not.toMatchObject({
+      state: "open",
+    });
+    expect(
+      await direct("update weft.quotes set status='accepted' where id=$1", [quote]),
+      "row",
+    ).toBe("article");
+    expect(await status(quote)).toBe("draft");
+    // Back to the article of the line: the same draft goes through, at its saved amount.
+    await rules(RULES);
+    expect(await outcome(accept(quote)), "allowed again").toBe("saved");
+  } finally {
+    if (vault === undefined) delete process.env.WEFT_VAULT_KEY;
+    else process.env.WEFT_VAULT_KEY = vault;
+  }
+  // Only paper and the code accept a quote, and no assistant holds a way to do it or to revise.
+  const { rows } = await admin.query(
+    `select p.proname,has_function_privilege('weft_assistant',p.oid,'execute') assistant from pg_proc p
+      where p.pronamespace='weft'::regnamespace and (p.proname='quote_revise'
+        or p.prosrc ~* 'update\\s+weft\\.quotes\\M[^;]*status\\s*=\\s*''accepted''') order by 1`,
+  );
+  expect(rows).toEqual(
+    ["quote_accept", "quote_revise", "quote_sign"].map((proname) => ({
+      proname,
+      assistant: false,
+    })),
+  );
+});
+
+it("never judges a free line by a kind that is declared later", async () => {
+  const old = "carpentry.later";
+  const id = "com.example.later";
+  // One draft for each state of the plugin, written before the kind exists.
+  const drafts = new Map<string, string>();
+  for (const state of ["enabled", "disabled"]) {
+    const quote = await draft(state);
+    await plain(quote, null, old);
+    await plain(quote);
+    drafts.set(state, quote);
+  }
+  expect(await install(card("1.0.0", RULES, id, old))).toEqual({ answer: "installed" });
+  for (const [state, quote] of drafts) {
+    await admin.query("update weft.plugins set state=$2 where plugin_id=$1", [id, state]);
+    const next = await revise(quote, `copy ${state}`);
+    const [copy, second] = await stored(next);
+    expect(copy, state).toMatchObject({ kind: old, checked: false, data: null });
+    // No new free line of that kind: by hand, in the place of the old one, or by direct SQL.
+    const hand = (priceId: string | null) => outcome(plain(next, priceId, old));
+    expect(await hand(common), `price ${state}`).toBe("proposal 3");
+    expect(await hand(null), `text ${state}`).toBe("QuoteInputError");
+    const set = "update weft.quote_lines set kind=$2,price_id=null where id=$1";
+    const other = await draft("Altro tipo");
+    await plain(other, null, "carpentry.other");
+    const [free] = await stored(other);
+    expect(await direct(set, [free.id, old]), `kind ${state}`).toBe("proposal");
+    const insert = `insert into weft.quote_lines(company_id,id,quote_id,position,kind,body,quantity,checked)
+      values ($1,gen_random_uuid(),$2,9,$3,'Libera',1,false)`;
+    expect(await direct(insert, [company, next, old]), `insert ${state}`).toBe("proposal");
+    // Nothing else changes for the quote that holds the old line.
+    await removeQuoteLine(business, company, seller, next, second.id);
+    expect(await outcome(plain(next)), `ordinary ${state}`).toBe("saved");
+    expect(await outcome(accept(next)), `accept ${state}`).toBe("saved");
+  }
+});
+
+it("writes, saves and compares a text in one form", async () => {
+  for (const text of ["a", " a", "a ", "  a  b  ", "\u00a0a\u00a0", "a\u3000"])
+    expect(
+      (await admin.query("select weft.quote_line_text($1) t", [text])).rows[0].t,
+      JSON.stringify(text),
+    ).toBe(lineText(text));
+  await rules(
+    changed((r) => {
+      r.text = both("  Mensola {model} {width} cm", " Shelf {model} {width} cm ");
+      r.parts.fields[0]!.values.raw = both(" Grezza ", "Raw  ");
+    }),
+  );
+  const quote = await draft("Spazi");
+  expect(await outcome(add(quote, shelf("pine", 80, whole("raw")))), "it").toBe("saved");
+  expect(await outcome(add(quote, shelf("pine", 80, whole("raw")), { language: "en" })), "en").toBe(
+    "saved",
+  );
+  expect(await text(quote)).toEqual([
+    "Mensola Pino 80 cm; Intera:  Grezza",
+    "Shelf Pine 80 cm ; Whole: Raw",
+  ]);
+  expect(await outcome(accept(await revise(quote, "copy"))), "accept").toBe("saved");
+});
+
+it("saves the longest text a signed card can write and refuses a card that writes a longer one", async () => {
+  const names = (text: string) => both(text.repeat(40));
+  /** Three parts with the longest names: the whole text has 500 characters, plus `extra`. */
+  const sized = (extra: number, before = "", after = "") =>
+    changed((r) => {
+      const head = `🪵${"T".repeat(72 + extra - after.length)}`;
+      r.text = both(`${before}${head}{model} {width} cm${after}`);
+      r.fields[0]!.values!.oak = names("M");
+      r.fields[1]!.max = 99;
+      r.parts.names = { whole: names("W"), left: names("L"), right: names("R") };
+      r.parts.fields[0]!.values.paint = names("F");
+      r.parts.fields[1]!.values.white = names("C");
+      r.parts.layouts = [
+        { parts: ["whole", "left", "right"], when: { width: { min: 60, max: 99 } } },
+      ];
+    });
+  const inspected = (check: unknown) => {
+    const files = {
+      "manifest.json": JSON.stringify(card("1.0.1", check)),
+      "schemas/shelf.json": "{}",
+    };
+    const keys = {
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    };
+    try {
+      const signed = createPrivatePluginPackage({ companyId: company, files, ...keys });
+      return inspectPrivatePluginPackage(JSON.stringify(signed), company, trust, "en").ok;
+    } catch {
+      return false;
+    }
+  };
+  const longest = shelf(
+    "oak",
+    80,
+    ["whole", "left", "right"].map((part) => ({ part, finish: "paint", colour: "white" })),
+  );
+  // Spaces at the two ends are not saved. Spaces before the first part are in the text.
+  for (const [before, after] of [
+    ["", ""],
+    ["   ", ""],
+    ["", "   "],
+  ] as const) {
+    const name = JSON.stringify([before, after]);
+    expect(inspected(sized(0, before, after)), `500 ${name}`).toBe(true);
+    expect(inspected(sized(1, before, after)), `501 ${name}`).toBe(false);
+    await rules(sized(0, before, after));
+    const quote = await draft("Lungo");
+    expect(await outcome(add(quote, longest)), `save ${name}`).toBe("saved");
+    const { rows } = await admin.query(
+      "select char_length(body) n from weft.quote_lines where quote_id=$1",
+      [quote],
+    );
+    expect(rows, name).toEqual([{ n: 500 }]);
+  }
+});
+
+it("reads the card once for a quote, and never for ordinary lines", async () => {
+  const ordinary = await draft("Ordinario");
+  const checked = await draft("Controllato");
+  for (let n = 0; n < 3; n++) {
+    await plain(ordinary);
+    await add(checked, shelf("oak", 80, whole("raw")));
+  }
+  /** Calls of the inner functions while this statement runs and its triggers fire. */
+  const calls = async (sql: string, values: unknown[]) => {
+    await admin.query("begin");
+    try {
+      await admin.query("set local track_functions='all'");
+      await admin.query(sql, values);
+      await admin.query("set constraints all immediate");
+      const { rows } = await admin.query(
+        `select f.name,coalesce(calls,0)::int n from unnest(array['line_rules','quote_line_class','quote_line_guard']) f(name)
+          left join pg_stat_xact_user_functions s on s.schemaname='weft' and s.funcname=f.name`,
+      );
+      return Object.fromEntries(rows.map((row) => [row.name, row.n]));
+    } finally {
+      await admin.query("rollback");
+    }
+  };
+  const copy = `insert into weft.quote_lines(company_id,id,quote_id,position,kind,price_id,body,quantity,unit_minor,
+      vat_included,category,rate_bps,discount_bps,net_minor,vat_minor,gross_minor,data)
+    select company_id,gen_random_uuid(),quote_id,position+10,kind,price_id,body,quantity,unit_minor,
+      vat_included,category,rate_bps,discount_bps,net_minor,vat_minor,gross_minor,data
+    from weft.quote_lines where quote_id=$1`;
+  const judge = "select weft.quote_lines_problem($1)";
+  expect(await calls(copy, [ordinary]), "ordinary lines").toEqual({
+    line_rules: 0,
+    quote_line_class: 3,
+    quote_line_guard: 0,
+  });
+  expect(await calls(judge, [ordinary]), "ordinary quote").toMatchObject({ line_rules: 0 });
+  expect(await calls(judge, [checked]), "checked quote").toMatchObject({ line_rules: 1 });
+});
+
+it("copies a line into a revision and checks it with the rules of that day", async () => {
+  const quote = await draft();
+  await add(quote, shelf("oak", 80, whole("oil")));
+  await setPrice(business, company, owner, list, price("oak 80").variant, 25_000n);
+  const second = await revise(quote, "new price");
+  expect(await stored(second), "copy").toMatchObject([
+    { unit: 20_000, data: shelf("oak", 80, whole("oil")) },
+  ]);
+  // Labels may change: the text that was offered stays.
+  await rules(
+    changed((r) => {
+      r.fields[0]!.values!.oak = both("Quercia", "Oak wood");
+    }),
+  );
+  const third = await revise(second, "new labels");
+  expect(await text(third), "text").toEqual(["Mensola Rovere 80 cm; Intera: Olio"]);
+  await rules(changed((r) => r.rows.splice(1, 1)));
+  expect(await outcome(reviseQuote(business, company, seller, third)), "revise").toBe(
+    "combination 1 Whole",
+  );
+  expect(await outcome(accept(third)), "accept").toBe("combination 1 Whole");
+  await setPrice(business, company, owner, list, price("oak 80").variant, 20_000n);
+});
+
+it("withdraws a price without touching the quotes that hold it", async () => {
+  await priced("oak 90", 20_000n, { model: "oak", width: 90 });
+  const { id, variant } = price("oak 90");
+  const data = shelf("oak", 90, whole("raw"));
+  const [held, sold] = [await draft("Bozza"), await draft("Venduto")];
+  await add(held, data);
+  await add(sold, data);
+  await accept(sold);
+  expect(await outcome(withdrawPrice(business, company, seller, id)), "seller").toBe(
+    "CatalogDeniedError",
+  );
+  await withdrawPrice(business, company, owner, id);
+  expect((await listPrices(business, company, seller)).find((p) => p.id === id)).toMatchObject({
+    withdrawn: true,
+    line: { kind: KIND, item: { model: "oak", width: 90 } },
+  });
+  expect(await outcome(add(held, data)), "new line").toBe("price_withdrawn");
+  const next = await revise(held, "withdrawn copy");
+  expect(await outcome(accept(next)), "draft").toBe("saved");
+  expect(await stored(next)).toMatchObject([{ unit: 20_000 }]);
+  expect(await status(sold)).toBe("accepted");
+  expect(
+    (await readOrder(business, company, seller, sold))?.document ??
+      (await createOrder(business, company, seller, sold)),
+  ).toBeTruthy();
+  // A withdrawn price of any other product takes no new line either.
+  const ordinary = await draft("Ordinaria");
+  await plain(ordinary);
+  await withdrawPrice(business, company, owner, common);
+  expect(await outcome(accept(await revise(ordinary, "ordinary copy"))), "ordinary").toBe("saved");
+  const quote = await draft();
+  expect(await outcome(plain(quote)), "other product").toBe("price_withdrawn 1");
+  // Only who may withdraw puts it back on sale: a person who sets prices does not.
+  const catalog = (operation: "read" | "update") =>
+    ({ resource: "catalog", operation, fields: ["amount"], scope: "all" }) as const;
+  const clerk = await createPerson(
+    business,
+    company,
+    owner,
+    { name: "Paolo", email: "paolo@example.test" },
+    hash,
+  );
+  await setPersonRoles(business, company, owner, clerk, [
+    await createCustomRole(business, company, owner, {
+      name: "Listini",
+      required: false,
+      bundles: [catalog("update")],
+    }),
+  ]);
+  const sets = async (name: string, amount: bigint) =>
+    outcome(setPrice(business, company, await actor(clerk), list, price(name).variant, amount));
+  expect(await sets("pine 100", 10_000n), "clerk sets").toBe("saved");
+  expect(await sets("Consegna", 3_000n), "clerk back").toBe("CatalogDeniedError");
+  await setPrice(business, company, owner, list, price("Consegna").variant, 3_000n);
+  expect(await outcome(plain(quote)), "back").toBe("saved");
+  await setPrice(business, company, owner, list, variant, 21_000n);
+  expect(await outcome(add(quote, data)), "back on sale").toBe("saved");
+  expect(await stored(quote)).toMatchObject([{ unit: 3_000 }, { unit: 21_000 }]);
+});
+
+it("links a price to one article once", async () => {
+  const id = await priced("oak 70", 100n);
+  const link = (priceId: string, item: Record<string, string | number>, person = owner) =>
+    outcome(linkPrice(business, company, person, priceId, KIND, item));
+  expect(await link(id, { model: "oak", width: 70 }, seller), "seller").toBe("CatalogDeniedError");
+  for (const item of [
+    { model: "oak" },
+    { model: "oak", width: 500 },
+    { model: "ash", width: 70 },
+    { model: "oak", width: 70, finish: "raw" },
+  ])
+    expect(await link(id, item as never), JSON.stringify(item)).toBe("CatalogInputError");
+  expect(await link(id, { model: "oak", width: 80 }), "taken").toBe("price_taken");
+  expect(await link(id, { model: "oak", width: 70 })).toBe("saved");
+  expect(await link(id, { model: "oak", width: 71 }), "again").toBe("CatalogInputError");
+  // The withdrawn price of an article that has another one stays withdrawn.
+  await withdrawPrice(business, company, owner, id);
+  await priced("oak 70 bis", 200n, { model: "oak", width: 70 });
+  expect(
+    await outcome(setPrice(business, company, owner, list, price("oak 70").variant, 100n)),
+    "two on sale",
+  ).toBe("price_taken");
+});
+
+it("follows a signed update and refuses to add or drop the check of a kind", async () => {
+  const id = "com.example.update";
+  const kind = "carpentry.table";
+  const version = (number: string, check: unknown) => card(number, check, id, kind);
+  expect(await install(version("1.0.0", RULES))).toEqual({ answer: "installed" });
+  const verdict = async (finish: string) =>
+    (
+      await admin.query("select weft.line_check(weft.line_rules($1),$2) v", [
+        kind,
+        JSON.stringify(shelf("pine", 80, whole(finish))),
+      ])
+    ).rows[0].v.problem ?? "allowed";
+  expect(await verdict("oil")).toBe("combination");
+  const wider = changed((r) => {
+    r.rows[1] = { when: { finish: { in: ["oil"] }, model: { in: ["oak", "pine"] } } };
+  });
+  expect(await install(version("1.1.0", wider)), "new rules").toEqual({ answer: "upgraded" });
+  expect(await verdict("oil"), "updated").toBe("allowed");
+  const digest = (await listPlugins(business, company, owner))?.find((p) => p.plugin_id === id)
+    ?.privatePackage?.package_digest;
+  expect(
+    await restorePlugin(business, company, owner, id, digest ?? "", { trust }),
+    "previous version",
+  ).toEqual({ answer: "restored" });
+  expect(await verdict("oil"), "restored").toBe("combination");
+  expect(await install(version("1.2.0", false)), "dropped").toEqual({
+    answer: "migration_invalid",
+  });
+  // Removed with its data: the kind stays closed, and only a checked kind takes it back.
+  await changePlugin(business, company, owner, "uninstall", id);
+  expect(await verdict("raw"), "removed").toBe("plugin_off");
+  expect(await install(version("1.3.0", RULES)), "back").toEqual({ answer: "restored" });
+  await changePlugin(business, company, owner, "uninstall", id);
+  await admin.query(
+    "update weft.plugins set retain_until=now()-interval '1 day' where plugin_id=$1",
+    [id],
+  );
+  await admin.query("select weft.plugin_purge(p,null) from weft.plugins p where plugin_id=$1", [
+    id,
+  ]);
+  expect(await verdict("raw"), "purged").toBe("plugin_off");
+  const bare = card("2.0.0", false, id, kind);
+  expect(
+    await install({
+      ...bare,
+      requiresCapabilities: {} as never,
+      providesCapabilities: { "sales.quotes": "1.0.0" },
+    } as never),
+    "other card",
+  ).toEqual({ answer: "line_check_fixed" });
+  expect(await verdict("raw"), "still closed").toBe("plugin_off");
+  expect(await install(version("2.0.0", RULES)), "installed again").toEqual({
+    answer: "installed",
+  });
+  expect(await verdict("raw"), "open again").toBe("allowed");
+});
+
+it("saves nothing when the function of the save has no grant or does not exist", async () => {
+  const quote = await draft("Senza funzione");
+  await plain(quote);
+  const data = shelf("oak", 80, whole("raw"));
+  const seen = await preview(quote, data);
+  const add10 =
+    "weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,text,jsonb)";
+  const written = async () =>
+    (
+      await admin.query(
+        `select (select count(*)::int from weft.quote_lines) lines,(select count(*)::int from weft.quote_line_facts) facts,
+          (select count(*)::int from weft.team_effects) effects`,
+      )
+    ).rows[0];
+  const before = await written();
+  for (const [name, take, give] of [
+    [
+      "no grant",
+      `revoke execute on function ${add10} from weft_business`,
+      `grant execute on function ${add10} to weft_business`,
+    ],
+    [
+      "no function",
+      `alter function ${add10} rename to quote_line_add_away`,
+      `alter function ${add10.replace("add_checked", "add_away")} rename to quote_line_add_checked`,
+    ],
+  ] as const) {
+    await admin.query(take);
+    try {
+      expect(await outcome(add(quote, data, { seen })), name).not.toBe("saved");
+      expect(await written(), name).toEqual(before);
+      // Every other save keeps working.
+      expect(await outcome(plain(await draft("Altro"))), name).toBe("saved");
+      Object.assign(before, await written());
+    } finally {
+      await admin.query(give);
+    }
+  }
+  expect(await outcome(add(quote, data, { seen })), "back").toBe("saved");
+});
+
+it("knows every function that writes a line, a price or a line kind", async () => {
+  const { rows } = await admin.query(
+    `select p.proname from pg_proc p where p.pronamespace='weft'::regnamespace
+        and p.prosrc ~* '(insert into|update|delete from)\\s+(weft\\.)?(quote_lines|prices|quote_line_kinds)\\M'
+      order by 1`,
+  );
+  // Each writer of lines meets the guard; a new one is reviewed before it enters this list.
+  expect(rows.map((row) => row.proname)).toEqual([
+    "catalog_price_set",
+    "price_link",
+    "price_withdraw",
+    "quote_line_add_base",
+    "quote_line_add_checked",
+    "quote_line_insert",
+    "quote_line_kinds_seed",
+    "quote_line_remove",
+    "quote_revise",
+  ]);
+  const { rows: grants } = await admin.query(
+    `select r.rolname,c.relname from pg_class c cross join pg_roles r
+        cross join unnest(array['insert','update','delete','truncate']) p
+      where c.oid=any(array['weft.quote_lines','weft.prices','weft.quote_line_kinds']::regclass[])
+        and r.rolname like 'weft\\_%' and r.rolname<>'weft_migrator' and has_table_privilege(r.oid,c.oid,p)`,
+  );
+  expect(grants).toEqual([]);
+});
+
+it("keeps the inner functions away from every runtime role", async () => {
+  const { rows } = await admin.query(
+    `select p.proname,r.rolname from pg_proc p cross join pg_roles r
+      where p.pronamespace='weft'::regnamespace and r.rolname like 'weft\\_%' and r.rolname<>'weft_migrator'
+        and has_function_privilege(r.oid,p.oid,'execute') and p.proname=any($1) order by 1,2`,
+    [
+      [
+        "line_check",
+        "line_match",
+        "line_refuse",
+        "line_rules",
+        "line_value",
+        "price_link",
+        "price_owned",
+        "price_withdraw",
+        "quote_accept_guard",
+        "quote_line_add_base",
+        "quote_line_add_checked",
+        "quote_line_class",
+        "quote_line_guard",
+        "quote_line_insert",
+        "quote_line_offer",
+        "quote_line_text",
+        "quote_lines_problem",
+        "quote_lines_ready",
+      ],
+    ],
+  );
+  expect(rows).toEqual(
+    ["price_link", "price_withdraw", "quote_line_add_checked", "quote_line_offer"].map(
+      (proname) => ({ proname, rolname: "weft_business" }),
+    ),
+  );
+});

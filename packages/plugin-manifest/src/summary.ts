@@ -562,6 +562,19 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
         ? `Aggiunge il tipo di riga ${key}${printable ? " (stampabile)" : " (senza stampa dichiarata)"}.`
         : `Adds line kind ${key}${printable ? " (printable)" : " (no printing declared)"}.`,
     );
+    if (kind.check) {
+      const names = joinList(
+        [...kind.check.fields, ...(kind.check.parts?.fields ?? [])].map((field) =>
+          declared(field.name[lang]),
+        ),
+        lang,
+      );
+      sentences.push(
+        lang === "it"
+          ? `Weft controlla ogni riga ${key} con le regole di questo pacchetto. Ogni riga conserva solo questi dati: ${names}.`
+          : `Weft checks every line ${key} with the rules of this package. Each line keeps only this data: ${names}.`,
+      );
+    }
   }
   for (const connector of manifest.connectors) {
     sentences.push(...connectorSentences(connector, lang));

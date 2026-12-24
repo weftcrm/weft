@@ -49,6 +49,7 @@ export type SignatureProblem =
   | "contact"
   | "state"
   | "totals"
+  | "lines"
   | "rights"
   | "signer"
   | "minor"

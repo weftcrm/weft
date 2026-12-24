@@ -28,6 +28,7 @@ import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
 import { logEvent } from "../../../lib/log";
 import { parseEuros } from "../../../lib/money";
+import { lineNotice } from "../../../lib/quote-line";
 import { refuseRestricted, requirePerson } from "../../../lib/visitor";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -72,9 +73,9 @@ function failPath(form: FormData, code: string): string {
   return `/vendite/quotes?${params.toString()}`;
 }
 
-function refused(
-  error: unknown,
-): "tax_required" | "number_taken" | "invalid" | "denied" | "sales_off" | "unavailable" {
+function refused(error: unknown): string {
+  const line = lineNotice(error);
+  if (line) return line;
   if (error instanceof QuoteSalesOffError) return "sales_off";
   if (error instanceof QuoteTaxError) return "tax_required";
   if (error instanceof QuoteNumberTakenError) return "number_taken";
@@ -260,7 +261,8 @@ export async function printQuoteAction(form: FormData): Promise<void> {
 
 function orderFailure(form: FormData, error: unknown) {
   const order = uuid(text(form, "order"));
-  return order ? `order_${refused(error)}&order=${order}` : refused(error);
+  if (!order) return refused(error);
+  return `order_${lineNotice(error) ? "invalid" : refused(error)}&order=${order}`;
 }
 
 export async function createOrderAction(form: FormData): Promise<void> {

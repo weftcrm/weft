@@ -531,6 +531,72 @@ Declare the matching record type in `data.adds.recordTypes` and a `read` grant i
 
 The official Sales package uses its built-in reader. For both readers, each line needs a saved kind and printable text. That text keeps lines readable even when the replacement does not own their kind. The host checks stored documents without passing their bytes to the plugin.
 
+### Quote lines with declared rules
+
+From `0130_checked_lines`, a signed private package can declare which lines of its own kind are allowed. Weft reads the rules from the signed card and the database checks every line it saves. No plugin code runs when a line is saved, so a slow or busy plugin cannot hold a quote. The card needs `"requiresCapabilities": { "sales.quotes": "^1" }`, and the kind needs `capability`, `version` and `"itemRef": "price"`. Sales stays the provider of quotes.
+
+```json
+{
+  "key": "workshop.shelf",
+  "schema": "./schemas/shelf.json",
+  "capability": "sales.quotes",
+  "version": "1.0.0",
+  "printable": true,
+  "itemRef": "price",
+  "check": {
+    "name": { "it": "Mensola", "en": "Shelf" },
+    "text": { "it": "Mensola {model} {width} cm", "en": "Shelf {model} {width} cm" },
+    "fields": [
+      {
+        "key": "model",
+        "name": { "it": "Modello", "en": "Model" },
+        "values": { "oak": { "it": "Rovere", "en": "Oak" }, "pine": { "it": "Pino", "en": "Pine" } }
+      },
+      { "key": "width", "name": { "it": "Larghezza", "en": "Width" }, "min": 60, "max": 120 }
+    ],
+    "item": ["model", "width"],
+    "parts": {
+      "names": { "left": { "it": "Sinistra", "en": "Left" }, "right": { "it": "Destra", "en": "Right" } },
+      "fields": [
+        {
+          "key": "finish",
+          "name": { "it": "Finitura", "en": "Finish" },
+          "values": {
+            "raw": { "it": "Grezza", "en": "Raw" },
+            "oil": { "it": "Olio", "en": "Oil" },
+            "later": { "it": "Da scegliere", "en": "To choose" }
+          }
+        }
+      ],
+      "layouts": [{ "parts": ["left", "right"], "when": { "width": { "min": 60, "max": 120 } } }]
+    },
+    "rows": [
+      { "when": { "finish": { "in": ["raw"] } } },
+      { "when": { "finish": { "in": ["oil"] }, "model": { "in": ["oak"] } } },
+      { "when": { "finish": { "in": ["later"] } }, "is": "open" }
+    ]
+  }
+}
+```
+
+- **Fields.** A field is a closed list (`values`) or a whole number from `min` to `max`. Free text is not possible. Do not declare personal data or measurements of a person: the owner reads the names of the fields before the installation. `parts` and `part` are reserved names.
+- **Article.** `item` lists the fields that name the article of the price list. The owner links each price to one article with `linkPrice`. The plugin never sends a price, a discount or a tax. A proposal with any undeclared field is refused.
+- **Rows.** Each part, or the line when it has no parts, needs a row that matches it. A part holds exactly the part fields that its row names. `"is": "open"` keeps the line in a draft. `"is": "withdrawn"` refuses it and wins over every other row. A combination without a row is refused.
+- **Text.** The database writes the line from `text` and the names of the values. Spaces at the start and at the end of the text are removed. The whole text can have 500 characters. The validator measures it in the form that Weft saves, with the longest value of each field, the highest number and the longest list of parts, separators and spaces included. It refuses a card that can write a longer text, so the signature check refuses it too.
+- **When Weft checks.** When a line is added or copied into a revision, and again when the quote is accepted, signed or sent to a supplier. An open line stops those three steps. An accepted quote is not judged again.
+- **When the plugin cannot answer.** Weft says that the plugin is off, damaged or no longer has the kind, and refuses the line, its revision and the acceptance. Removing the line and cancelling the quote always work. A quote without such lines never depends on the plugin.
+- **Updates.** A signed update may change the rules. The new rules apply from the next check, also to drafts. A kind has rules from its first declaration or never: an update answers `migration_invalid`, and an installation or a restore over a known kind answers `line_check_fixed`. This stays true after the plugin and its data are removed. A price keeps its article when `item` changes. A draft with that price is then refused at every step with the problem `article`, so withdraw the price, link a new one and add the line again. A kind declared later never changes the lines that a quote already holds.
+
+The core functions are `previewCheckedQuoteLine`, `addQuoteLine`, `linkPrice` and `withdrawPrice`. They have no page yet for these lines.
+
+`previewCheckedQuoteLine` takes the kind, the `data`, the quantity, the category, the discount of the line and the language. It saves nothing. It returns the summary of the line: `priceId`, `listId`, `amountMinor`, `currency`, `vatIncluded`, `category`, `rateBps`, `quantity`, `discountBps`, `quoteDiscountBps`, `text`, `netMinor`, `vatMinor` and `grossMinor`. Show the summary, then call `addQuoteLine` with the same request and the summary in `seen`, unchanged. Weft makes the summary again with the same function, and saves the line only if every part is equal. If one part differs, it saves nothing and refuses with `summary_changed`. The `summary` of the error is the one of now, to show again.
+
+This protects against a change between the view and the save. It is not a proof that a person looked.
+
+A saved line is not edited. To change its quantity or its discount, remove it and add it again: the new line needs a new summary too.
+
+A refusal is a `QuoteLineRefusedError` with the problem, the position of the line and the names of the part and the field. Assistants cannot add these lines, and the form for lines written by hand does not offer the kind or its prices.
+
 ## Subject policies
 
 For a contact-scoped `records.write` create, pass `policy` in the write options. Its `subjects` array holds 1 to 64 distinct contact UUIDs including the current contact. This metadata sits outside the record value. Updates and undo keep it intact. The same policy works when creating a contract record, adding a note or scheduling an activity through the core.

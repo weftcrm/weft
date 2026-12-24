@@ -64,7 +64,9 @@ export default async function PriceListsPage({
   const readiness = ready ? await catalogTaxReadiness(person) : "missing";
   const denied = readiness === "denied";
   const lists = ready && !denied ? await listPriceLists(pool, companyId, person) : [];
-  const prices = ready && !denied ? await listPrices(pool, companyId, person) : [];
+  const prices = (ready && !denied ? await listPrices(pool, companyId, person) : []).filter(
+    (price) => !price.withdrawn,
+  );
   const variants = ready && !denied ? await listVariants(pool, companyId, person) : [];
   const lines =
     ready && category !== undefined && readiness === "ready"

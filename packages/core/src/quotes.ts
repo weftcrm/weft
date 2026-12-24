@@ -53,6 +53,53 @@ export class QuoteIncompleteError extends Error {
   }
 }
 
+type LineLabel = { readonly it: string; readonly en: string };
+
+/**
+ * All that sets a checked line, made by the database before the save and again by the save.
+ * Amounts are minor units as text, so a page can send the summary back unchanged. `rateBps` is
+ * the rate of the category in this quote, `quoteDiscountBps` the discount of the whole quote.
+ */
+export type LineSummary = Readonly<
+  Record<"priceId" | "listId" | "currency" | "category" | "text", string> &
+    Record<"amountMinor" | "netMinor" | "vatMinor" | "grossMinor", string> &
+    Record<"rateBps" | "quantity" | "discountBps" | "quoteDiscountBps", number> & {
+      vatIncluded: boolean;
+    }
+>;
+
+/**
+ * A line of a kind with declared rules was refused, or keeps its quote a draft.
+ * The part and the field carry the names that the plugin declares.
+ */
+export class QuoteLineRefusedError extends Error {
+  readonly problem: string;
+  /** The position of the line in its quote, when it is already there. */
+  readonly line: number | null;
+  readonly part: LineLabel | null;
+  readonly field: LineLabel | null;
+  /** summary_changed only: the summary as it is now, to show again. */
+  readonly summary: LineSummary | null;
+
+  constructor(detail: string) {
+    super("the quote line was refused");
+    this.name = "QuoteLineRefusedError";
+    const found = JSON.parse(detail);
+    this.problem = found.problem;
+    this.line = found.line ?? null;
+    this.part = found.part ?? null;
+    this.field = found.field ?? null;
+    this.summary = found.summary ?? null;
+  }
+}
+
+/** The refusal in a database error, or null when the error is another one. */
+export function lineRefusal(error: unknown): QuoteLineRefusedError | null {
+  const cause = error instanceof ActionFailedError ? error.cause : error;
+  const { code, detail } = Object(cause);
+  return code === "P3941" ? new QuoteLineRefusedError(detail) : null;
+}
+
 export class QuoteTaxError extends Error {
   constructor() {
     super("A ready tax regime is required for a new quote");
@@ -205,6 +252,8 @@ export function refusal(error: unknown): never {
   if (cause instanceof QuoteSalesOffError || error instanceof QuoteSalesOffError) {
     throw new QuoteSalesOffError();
   }
+  const line = lineRefusal(cause);
+  if (line) throw line;
   const code =
     typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
   if (code === "P3901") throw new QuoteIncompleteError("empty");
@@ -290,12 +339,36 @@ function lineInput(line: QuoteLineInput) {
   };
 }
 
+export interface CheckedLineInput {
+  readonly kind: unknown;
+  /** The fields of the line, as the card of the plugin declares them. Never a price. */
+  readonly data: unknown;
+  readonly quantity: unknown;
+  readonly category: unknown;
+  readonly discountBps?: unknown;
+  /** The language of the saved text. */
+  readonly language: "it" | "en";
+}
+
+const offerValues = (line: CheckedLineInput) => [
+  kindOf(line.kind),
+  JSON.stringify(line.data ?? null),
+  quantityOf(line.quantity),
+  line.category,
+  discountOf(line.discountBps),
+  line.language,
+];
+
+/**
+ * Adds a line. One of a kind with declared rules carries `seen`, the summary that the page showed:
+ * the database makes it again and saves only if every part is equal.
+ */
 export async function addQuoteLine(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
   quoteId: unknown,
-  line: QuoteLineInput,
+  line: QuoteLineInput | (CheckedLineInput & { readonly seen: LineSummary }),
 ): Promise<string> {
   const id = randomUUID();
   try {
@@ -307,12 +380,35 @@ export async function addQuoteLine(
       via: "web",
       action: QUOTE_LINE_ADDED_REF,
       target: { kind: "quote", id: uuidOf(quoteId, "a quote") },
-      input: { lineId: id, ...lineInput(line) },
+      input:
+        "seen" in line
+          ? { lineId: id, checked: [...offerValues(line), JSON.stringify(line.seen ?? null)] }
+          : { lineId: id, ...lineInput(line) },
     });
   } catch (error) {
     refusal(error);
   }
   return id;
+}
+
+/** The summary of a checked line as a save would write it now. Saves nothing. */
+export async function previewCheckedQuoteLine(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+  line: CheckedLineInput,
+): Promise<LineSummary> {
+  try {
+    await requireSalesBarrier();
+    const values = [uuidOf(quoteId, "a quote"), ...offerValues(line)];
+    return await asViewer(pool, companyId, actor, async (client) => {
+      const sql = "select weft.quote_line_offer($1, $2, $3::jsonb, $4, $5, $6, $7) as offer";
+      return (await client.query(sql, values)).rows[0].offer;
+    });
+  } catch (error) {
+    refusal(error);
+  }
 }
 
 export async function removeQuoteLine(

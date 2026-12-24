@@ -37,7 +37,7 @@ import {
 } from "./quote-actions.ts";
 import { QuoteSalesOffError, requireSalesBarrier } from "./quote-gate.ts";
 import { printInputOf } from "./quote-print.ts";
-import { listQuotes, QuoteDeniedError, QuoteInputError } from "./quotes.ts";
+import { lineRefusal, listQuotes, QuoteDeniedError, QuoteInputError } from "./quotes.ts";
 
 export const SHARE_LIMITS = Object.freeze({
   defaultSeconds: 1800,
@@ -302,6 +302,8 @@ function shownOf(input: LetterShown): { revision: number; hash: Buffer } {
 function refuse(error: unknown): never {
   if (isSalesOff(error)) throw new QuoteSalesOffError();
   if (isDenied(error)) throw new QuoteDeniedError();
+  const line = lineRefusal(error);
+  if (line) throw line;
   if (sqlCode(error) === "22023") {
     for (const known of [
       "share field refused",

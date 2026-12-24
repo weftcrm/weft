@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import pg from "pg";
 import { ASSISTANT_ROLE, RUNTIME_ROLE } from "./roles.ts";
-import { assertRuntimeConnection } from "./session.ts";
+import { assertRuntimeConnection, missingFunctions } from "./session.ts";
 
 export interface PoolOptions {
   /** The role every connection must be: weft_runtime (default), weft_jobs, weft_business, weft_assistant or weft_indexer. */
@@ -30,6 +30,20 @@ function logIdleError(error: Error): void {
   console.error(`weft: an idle database connection failed: ${error.message}`);
 }
 
+/** One line for each process, on its first connection, also when a bundler copies this module. */
+const REPORTED = Symbol.for("weft.missing-functions");
+async function reportMissingFunctions(client: pg.ClientBase): Promise<void> {
+  const once = globalThis as { [REPORTED]?: boolean };
+  if (once[REPORTED]) return;
+  once[REPORTED] = true;
+  const { absent, noGrant } = await missingFunctions(client);
+  if (absent)
+    console.error(
+      `weft: migrations not finished, missing ${absent}; no grant: ${noGrant || "none"}`,
+    );
+  else if (noGrant) console.error(`weft: grant missing: ${noGrant}`);
+}
+
 /**
  * A connection pool for a runtime role. Every new connection must pass the runtime
  * check (session.ts) before anyone uses it, so a misconfigured connection string
@@ -51,7 +65,8 @@ export function createPool(connectionString: string, options: PoolOptions = {}):
         ? 5000
         : (options.statementTimeoutMillis ?? POOL_TIMEOUTS.statementTimeoutMillis),
     query_timeout: options.queryTimeoutMillis ?? POOL_TIMEOUTS.queryTimeoutMillis,
-    onConnect: (client) => assertRuntimeConnection(client, role),
+    onConnect: (client) =>
+      assertRuntimeConnection(client, role).then(() => reportMissingFunctions(client)),
   });
   const onIdleError = options.onIdleError ?? logIdleError;
   pool.on("error", (error) => onIdleError(error));
