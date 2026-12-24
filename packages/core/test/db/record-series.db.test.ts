@@ -42,6 +42,7 @@ import { RECORD_MUTANTS } from "./record-series.mutants.ts";
 
 const company = randomUUID();
 const hash = async () => "hash-of-the-fixture-password";
+/** Of one contact: it has no series. */
 const NOTES = "course.notes";
 const STEPS = "course.steps";
 const JOINT = "course.joint";
@@ -124,7 +125,7 @@ async function closeContexts() {
 
 type Fields = readonly string[];
 
-function card(id: string, fields: { notes?: Fields; steps?: Fields } = {}) {
+function card(id: string, steps: Fields = ALL) {
   const sample = sampleConsentCard();
   const grants = (resource: string, read: Fields, subjects: boolean) => [
     { resource, op: "create", fields: ["record_key", "label", "value"] },
@@ -139,8 +140,8 @@ function card(id: string, fields: { notes?: Fields; steps?: Fields } = {}) {
       ...sample.data,
       adds: { recordTypes: [NOTES], companyRecordTypes: [STEPS, JOINT, PROOF, STATE, ROOMS] },
       grants: [
-        ...grants(NOTES, fields.notes ?? ALL, false),
-        ...grants(STEPS, fields.steps ?? ALL, true),
+        ...grants(NOTES, ALL, false),
+        ...grants(STEPS, steps, true),
         ...grants(JOINT, ALL, true),
         ...grants(STATE, ALL, true),
         ...grants(ROOMS, ALL, false),
@@ -242,14 +243,6 @@ async function records(
   options: { restricted?: boolean; value?: unknown } = {},
 ) {
   const value = JSON.stringify(options.value ?? "kept");
-  if (resource === NOTES) {
-    await admin.query(
-      `insert into weft.plugin_data(company_id,plugin,resource,record_key,label,value,contact_id)
-       select $1,$2,$3,k,'Step',$4::jsonb,$5 from unnest($6::text[]) k`,
-      [company, plugin.id, resource, value, subjects[0], keys],
-    );
-    return;
-  }
   await admin.query(
     `with made as (insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value)
          select $1,$2,$3,k,'Step',$4::jsonb from unnest($5::text[]) k returning id)
@@ -261,7 +254,7 @@ async function records(
 
 const lose = (plugin: Installed, resource: string, key: string) =>
   admin.query(
-    `delete from ${resource === NOTES ? "weft.plugin_data" : "weft.plugin_company_records"}
+    `delete from weft.plugin_company_records
       where plugin=$1 and resource=$2 and record_key=$3`,
     [plugin.id, resource, key],
   );
@@ -297,7 +290,6 @@ const queue = (plugin: Installed, subject: string) =>
 
 /** Many records at once: the links are written without the triggers of a person's own save. */
 async function crowd(plugin: Installed, resource: string, subjects: string[], keys: string[]) {
-  if (resource === NOTES) return records(plugin, resource, subjects, keys);
   await records(plugin, resource, [], keys);
   await admin.query("set session_replication_role=replica");
   try {
@@ -334,60 +326,53 @@ async function work(plugin: Installed, subject: string, resource: string) {
   });
 }
 
-const STORES = [NOTES, STEPS] as const;
-
 it("gives the records of the prefix in the order of the key, and only them", async () => {
   const plugin = await install(card("com.example.order"));
   const subject = await person("Order sample");
   const other = await person("Other order sample");
   let open = await job(plugin, subject);
   for (const key of ["010", "002", "001"])
-    for (const type of STORES)
-      expect(
-        await open.create(type, RUN + key, { step: key }, type === STEPS ? [subject] : undefined),
-      ).toMatchObject({ status: "saved" });
-  const near = ["lesson-1_right_001", "lesson-10_left_001", "lesson-1_left-001"];
-  for (const type of STORES) {
-    await records(plugin, type, [subject], near);
-    await records(plugin, type, [other], ["lesson-1_left_777"]);
-    open = await job(plugin, subject);
-    expect(await open.series(type), "records").toEqual({
-      status: "ok",
-      items: ["001", "002", "010"].map((key) => ({
-        record_key: RUN + key,
-        label: "Step",
-        value: { step: key },
-        version: 1,
-      })),
-      // A number of the other contact counts only where the numbering is of the company.
-      highest: type === STEPS ? "lesson-1_left_777" : "lesson-1_left_010",
+    expect(await open.create(STEPS, RUN + key, { step: key }, [subject])).toMatchObject({
+      status: "saved",
     });
-    // A wider prefix reads more than one numbering, so it has no highest number.
-    const wide = await open.series(type, "lesson-1_");
-    expect(keysOf(wide), "wide prefix").toEqual([
-      "lesson-1_left-001",
-      ...["001", "002", "010"].map((key) => RUN + key),
-      "lesson-1_right_001",
-    ]);
-    expect(highest(wide)).toBeNull();
-    expect(await open.series(type, "lesson-2_")).toEqual(EMPTY);
-  }
+  const near = ["lesson-1_right_001", "lesson-10_left_001", "lesson-1_left-001"];
+  await records(plugin, STEPS, [subject], near);
+  await records(plugin, STEPS, [other], ["lesson-1_left_777"]);
+  open = await job(plugin, subject);
+  expect(await open.series(STEPS), "records").toEqual({
+    status: "ok",
+    items: ["001", "002", "010"].map((key) => ({
+      record_key: RUN + key,
+      label: "Step",
+      value: { step: key },
+      version: 1,
+    })),
+    // The numbering is of the company, so the number of the other contact counts.
+    highest: "lesson-1_left_777",
+  });
+  // A wider prefix reads more than one numbering, so it has no highest number.
+  const wide = await open.series(STEPS, "lesson-1_");
+  expect(keysOf(wide), "wide prefix").toEqual([
+    "lesson-1_left-001",
+    ...["001", "002", "010"].map((key) => RUN + key),
+    "lesson-1_right_001",
+  ]);
+  expect(highest(wide)).toBeNull();
+  expect(await open.series(STEPS, "lesson-2_")).toEqual(EMPTY);
 });
 
 it("refuses above 99 records and never cuts the list", async () => {
   const plugin = await install(card("com.example.limit"));
   const subject = await person("Limit sample");
   const hidden = await person("Hidden limit sample", away);
-  for (const type of STORES) {
-    await records(plugin, type, [subject], numbers(1, 99));
-    if (type === STEPS) await records(plugin, type, [subject, hidden], numbers(200, 210));
-    const full = await (await job(plugin, subject)).series(type);
-    expect(keysOf(full), "99 records").toEqual(numbers(1, 99));
-    await records(plugin, type, [subject], numbers(100, 100));
-    expect(await (await job(plugin, subject)).series(type), "100 records").toEqual({
-      status: "too_many_records",
-    });
-  }
+  await records(plugin, STEPS, [subject], numbers(1, 99));
+  await records(plugin, STEPS, [subject, hidden], numbers(200, 210));
+  const full = await (await job(plugin, subject)).series(STEPS);
+  expect(keysOf(full), "99 records").toEqual(numbers(1, 99));
+  await records(plugin, STEPS, [subject], numbers(100, 100));
+  expect(await (await job(plugin, subject)).series(STEPS), "100 records").toEqual({
+    status: "too_many_records",
+  });
 });
 
 it("refuses a prefix that is not the start of a numbering", async () => {
@@ -395,19 +380,19 @@ it("refuses a prefix that is not the start of a numbering", async () => {
   const subject = await person("Prefix sample");
   const open = await job(plugin, subject);
   for (const prefix of ["", "_", "lesson", "Lesson_", "lesson:", "%_", `a${"b".repeat(61)}_`]) {
-    expect(await open.series(NOTES, prefix)).toEqual({ status: "invalid" });
+    expect(await open.series(STEPS, prefix)).toEqual({ status: "invalid" });
     const direct = await asViewer(business, company, owner, (client) =>
       client.query("select weft.plugin_record_series($1,$2,$3,$4,$5) answer", [
         createHash("sha256").update(open.token, "ascii").digest(),
         plugin.name,
         subject,
-        NOTES,
+        STEPS,
         prefix,
       ]),
     );
     expect(direct.rows[0].answer, "database prefix").toEqual({ status: "invalid" });
   }
-  expect(await open.series(NOTES, `a${"b".repeat(60)}_`)).toEqual(EMPTY);
+  expect(await open.series(STEPS, `a${"b".repeat(60)}_`)).toEqual(EMPTY);
   // A refused prefix costs no call.
   expect(
     (
@@ -419,21 +404,30 @@ it("refuses a prefix that is not the start of a numbering", async () => {
 });
 
 it("gives only the fields that the card may read together with the key", async () => {
-  const plugin = await install(
-    card("com.example.fields", { notes: ["record_key", "version"], steps: ["label", "value"] }),
-  );
   const subject = await person("Fields sample");
-  for (const type of STORES) await records(plugin, type, [subject], numbers(1, 1));
-  const open = await job(plugin, subject);
-  expect(await open.series(NOTES), "fields").toEqual({
+  const plugin = await install(card("com.example.fields", ["record_key", "version"]));
+  await records(plugin, STEPS, [subject], numbers(1, 1));
+  expect(await (await job(plugin, subject)).series(STEPS), "fields").toEqual({
     status: "ok",
     items: [{ record_key: `${RUN}001`, version: 1 }],
     highest: `${RUN}001`,
   });
   // Without the right to read keys there is no series.
+  const keyless = await install(card("com.example.keyless", ["label", "value"]));
+  await records(keyless, STEPS, [subject], numbers(1, 1));
+  const open = await job(keyless, subject);
   expect(await open.read(STEPS, `${RUN}001`, ["label"])).toMatchObject({ status: "ok" });
   expect(await open.series(STEPS), "no key").toEqual(DENIED);
   expect(await open.series("course.unknown")).toEqual(DENIED);
+});
+
+it("refuses a type of one contact with its own reason, and keeps no number for it", async () => {
+  const plugin = await install(card("com.example.anchored"));
+  const open = await job(plugin, await person("Anchored sample"));
+  expect(await open.create(NOTES, `${RUN}001`, "kept")).toMatchObject({ status: "saved" });
+  expect(await open.read(NOTES, `${RUN}001`)).toMatchObject({ status: "ok" });
+  expect(await open.series(NOTES), "contact type").toEqual({ status: "unsupported_type" });
+  expect(await runs(plugin)).toEqual([]);
 });
 
 it("reads exactly what records.read gives, for each viewer and each state of the people", async () => {
@@ -443,7 +437,6 @@ it("reads exactly what records.read gives, for each viewer and each state of the
   const far = await person("Parity far", away);
   const assigned = await person("Parity assigned");
   await admin.query("update weft.contacts set assignee=$2 where id=$1", [assigned, seller.id]);
-  await records(plugin, NOTES, [subject], numbers(1, 2));
   await records(plugin, STEPS, [subject], numbers(1, 1));
   await records(plugin, STEPS, [subject, colleague], numbers(2, 2));
   await records(plugin, STEPS, [subject, far], numbers(3, 3));
@@ -455,7 +448,7 @@ it("reads exactly what records.read gives, for each viewer and each state of the
   const keys = ["001", "002", "003", "004", "005"];
   const seen: Record<string, string[]> = {};
   const compare = async (name: string, viewer = owner) => {
-    for (const type of [NOTES, STEPS, JOINT]) {
+    for (const type of [STEPS, JOINT]) {
       const { one, many } = await (await job(plugin, subject, viewer)).both(type, keys);
       expect(many, `parity ${name} ${type}`).toEqual(one);
       seen[`${name} ${type}`] = many.map((item) => String(item.record_key).slice(-3));
@@ -468,16 +461,12 @@ it("reads exactly what records.read gives, for each viewer and each state of the
   await compare("assigned", seller);
   // Each kind of hidden record was really there, so equal lists are not two empty lists.
   expect(seen).toEqual({
-    [`owner ${NOTES}`]: ["001", "002"],
     [`owner ${STEPS}`]: ["001", "002", "004", "005"],
     [`owner ${JOINT}`]: ["001", "002"],
-    [`seller ${NOTES}`]: ["001", "002"],
     [`seller ${STEPS}`]: ["001", "002", "005"],
     [`seller ${JOINT}`]: ["001", "002"],
-    [`not assigned ${NOTES}`]: ["001", "002"],
     [`not assigned ${STEPS}`]: ["001", "002"],
     [`not assigned ${JOINT}`]: ["001", "002"],
-    [`assigned ${NOTES}`]: ["001", "002"],
     [`assigned ${STEPS}`]: ["001", "002", "004", "005"],
     [`assigned ${JOINT}`]: ["001", "002", "003"],
   });
@@ -528,15 +517,12 @@ it("refuses with records.read when the job, the plugin or the person no longer a
   ];
   for (const [index, [name, change]] of situations.entries()) {
     const plugin = await install(card(`com.example.closing${index}`));
-    for (const type of STORES) await records(plugin, type, [subject], numbers(1, 1));
+    await records(plugin, STEPS, [subject], numbers(1, 1));
     const open = await job(plugin, subject);
-    for (const type of STORES)
-      expect(await open.series(type)).toMatchObject({ status: "ok", highest: `${RUN}001` });
+    expect(await open.series(STEPS)).toMatchObject({ status: "ok", highest: `${RUN}001` });
     await change(plugin);
-    for (const type of STORES) {
-      expect(await open.read(type, `${RUN}001`), `read ${name}`).toEqual(DENIED);
-      expect(await open.series(type), `series ${name}`).toEqual(DENIED);
-    }
+    expect(await open.read(STEPS, `${RUN}001`), `read ${name}`).toEqual(DENIED);
+    expect(await open.series(STEPS), `series ${name}`).toEqual(DENIED);
   }
   await admin.query("update weft.contacts set site_id=$2 where id=$1", [subject, site]);
   const plugin = await install(card("com.example.token"));
@@ -560,7 +546,7 @@ it("refuses with records.read when the job, the plugin or the person no longer a
   expect(await open.series(ROOMS), "company type").toEqual(DENIED);
   const rooms = await job(plugin, company);
   expect(await rooms.read(ROOMS, `${RUN}001`)).toEqual(DENIED);
-  for (const type of [NOTES, STEPS, ROOMS])
+  for (const type of [STEPS, ROOMS])
     expect(await rooms.series(type), "company job").toEqual(DENIED);
   const last = await job(plugin, subject);
   for (let call = 0; call < 16; call++) await last.series(STEPS);
@@ -571,21 +557,18 @@ it("refuses with records.read when the job, the plugin or the person no longer a
 it("asks the same functions as records.read: when one refuses, both refuse", async () => {
   const plugin = await install(card("com.example.wiring"));
   const subject = await person("Wiring sample");
-  for (const type of STORES) await records(plugin, type, [subject], numbers(1, 1));
-  const shared: [string, string, readonly string[]][] = [
-    ["weft.plugin_context_for(bytea,uuid,text,text,uuid,timestamptz)", "null", STORES],
-    ["weft.company_access(uuid,text,text)", "false", [STEPS]],
-    ["weft.company_only(jsonb,text)", "true", [STEPS]],
-    ["weft.company_declared(jsonb,text,text,text[])", "false", [STEPS]],
-    ["weft.plugin_record_declared(jsonb,text,text,text[])", "false", [NOTES]],
-    ["weft.company_link(uuid,uuid,boolean)", "null", [STEPS]],
-    ["weft.purpose_stopped(uuid,text,uuid[])", "true", STORES],
-    ["weft.subjects_visible(uuid,text,uuid,boolean)", "false", [NOTES]],
+  await records(plugin, STEPS, [subject], numbers(1, 1));
+  const shared: [string, string][] = [
+    ["weft.plugin_context_for(bytea,uuid,text,text,uuid,timestamptz)", "null"],
+    ["weft.company_access(uuid,text,text)", "false"],
+    ["weft.company_only(jsonb,text)", "true"],
+    ["weft.company_declared(jsonb,text,text,text[])", "false"],
+    ["weft.company_link(uuid,uuid,boolean)", "null"],
+    ["weft.purpose_stopped(uuid,text,uuid[])", "true"],
   ];
-  for (const [fn, refusal, types] of shared) {
+  for (const [fn, refusal] of shared) {
     const open = await job(plugin, subject);
-    for (const type of types)
-      expect(await open.series(type)).toMatchObject({ highest: `${RUN}001` });
+    expect(await open.series(STEPS)).toMatchObject({ highest: `${RUN}001` });
     const {
       def,
       kind,
@@ -603,15 +586,13 @@ it("asks the same functions as records.read: when one refuses, both refuse", asy
       def.replace(/AS \$function\$[\s\S]*\$function\$/, () => `AS $function$${body}$function$`),
     );
     try {
-      for (const type of types) {
-        const one = await open.read(type, `${RUN}001`);
-        expect(one.status, `read without ${fn}`).not.toBe("ok");
-        const many = await open.series(type);
-        expect(
-          many.status === "ok" ? [many.items, many.highest] : [[], null],
-          `series ${fn}`,
-        ).toEqual([[], null]);
-      }
+      const one = await open.read(STEPS, `${RUN}001`);
+      expect(one.status, `read without ${fn}`).not.toBe("ok");
+      const many = await open.series(STEPS);
+      expect(
+        many.status === "ok" ? [many.items, many.highest] : [[], null],
+        `series ${fn}`,
+      ).toEqual([[], null]);
     } finally {
       await admin.query(def);
     }
@@ -623,25 +604,23 @@ it("keeps the highest number after a record is lost, and says it only to who rea
   const subject = await person("Highest sample");
   const other = await person("Highest other");
   const hidden = await person("Highest hidden", away);
-  for (const type of STORES) {
-    await records(plugin, type, [subject], numbers(1, 5));
-    await lose(plugin, type, `${RUN}005`);
-    const open = await job(plugin, subject);
-    expect(await open.series(type), "lost").toMatchObject({ highest: `${RUN}005` });
-    expect(keysOf(await open.series(type))).toEqual(numbers(1, 4));
-    // The next number starts after the lost one; a lower one changes nothing.
-    await records(plugin, type, [subject], numbers(6, 6));
-    await lose(plugin, type, `${RUN}002`);
-    await records(plugin, type, [subject], numbers(2, 2));
-    expect(highest(await open.series(type)), "lower").toBe(`${RUN}006`);
-    // Numbers are compared as numbers, whatever the zeros in front.
-    await records(plugin, type, [subject], ["lesson-3_9", "lesson-3_10", "lesson-3_0007"]);
-    expect(highest(await open.series(type, "lesson-3_")), "numeric").toBe("lesson-3_10");
-  }
+  await records(plugin, STEPS, [subject], numbers(1, 5));
+  await lose(plugin, STEPS, `${RUN}005`);
+  let open = await job(plugin, subject);
+  expect(await open.series(STEPS), "lost").toMatchObject({ highest: `${RUN}005` });
+  expect(keysOf(await open.series(STEPS))).toEqual(numbers(1, 4));
+  // The next number starts after the lost one; a lower one changes nothing.
+  await records(plugin, STEPS, [subject], numbers(6, 6));
+  await lose(plugin, STEPS, `${RUN}002`);
+  await records(plugin, STEPS, [subject], numbers(2, 2));
+  expect(highest(await open.series(STEPS)), "lower").toBe(`${RUN}006`);
+  // Numbers are compared as numbers, whatever the zeros in front.
+  await records(plugin, STEPS, [subject], ["lesson-3_9", "lesson-3_10", "lesson-3_0007"]);
+  expect(highest(await open.series(STEPS, "lesson-3_")), "numeric").toBe("lesson-3_10");
   // Hidden records and records of others count, without a name, a content or how many.
   await records(plugin, STEPS, [subject, hidden], numbers(8, 8));
   await records(plugin, STEPS, [other], numbers(9, 9));
-  const open = await job(plugin, subject);
+  open = await job(plugin, subject);
   const answer = await open.series(STEPS);
   expect(answer, "hidden").toMatchObject({ highest: `${RUN}009` });
   expect(Object.keys(answer).sort()).toEqual(["highest", "items", "status"]);
@@ -676,7 +655,6 @@ it("stops at once when consent is withdrawn, then keeps no number of the erased 
     status: "saved",
   });
   expect(await open.create(STATE, "decision", state, [subject])).toMatchObject({ status: "saved" });
-  await records(plugin, NOTES, [subject], numbers(1, 3));
   await records(plugin, STEPS, [other], numbers(1, 1));
   await records(plugin, STEPS, [subject], numbers(2, 7));
   await records(plugin, STEPS, [subject], ["lesson-9_001"]);
@@ -692,11 +670,9 @@ it("stops at once when consent is withdrawn, then keeps no number of the erased 
     }),
   ).toMatchObject({ status: "saved" });
   // Before the sweep the records are still there, and nobody reads them any more.
-  expect(await runs(plugin)).toHaveLength(3);
-  for (const type of STORES) {
-    expect(await again.read(type, `${RUN}002`)).toEqual(DENIED);
-    expect(await again.series(type), "waiting").toEqual(DENIED);
-  }
+  expect(await runs(plugin)).toHaveLength(2);
+  expect(await again.read(STEPS, `${RUN}002`)).toEqual(DENIED);
+  expect(await again.series(STEPS), "waiting").toEqual(DENIED);
   await sweep();
   // The number goes back to the record of the other person, and the other rows are gone.
   expect(await runs(plugin), "after the sweep").toEqual([
@@ -722,11 +698,10 @@ it("leaves nothing of an erased person, and exports no number", async () => {
   const plugin = await install(card("com.example.erased"));
   const subject = await person("Erased sample");
   const other = await person("Erased other");
-  await records(plugin, NOTES, [subject], numbers(1, 3));
   await records(plugin, STEPS, [other], numbers(1, 1));
   await records(plugin, STEPS, [subject], numbers(2, 4));
   await records(plugin, STEPS, [subject], ["lesson-8_001"]);
-  await lose(plugin, NOTES, `${RUN}003`);
+  await lose(plugin, STEPS, `${RUN}004`);
   // The export names the plugin as a place to look at, as before: no key and no number.
   const exported = await personRights(business, company, owner, subject, "export");
   expect(JSON.stringify(exported)).not.toContain("lesson-");
@@ -735,7 +710,7 @@ it("leaves nothing of an erased person, and exports no number", async () => {
   expect(await personRights(business, company, owner, subject, "erase")).toMatchObject({
     review: true,
   });
-  expect(await runs(plugin)).toHaveLength(3);
+  expect(await runs(plugin)).toHaveLength(2);
   await queue(plugin, subject);
   await sweep();
   expect(await personRights(business, company, owner, subject, "resolve")).toMatchObject({
@@ -750,13 +725,12 @@ it("follows the plugin when it goes, and starts from the records that a migratio
   const plugin = await install(card("com.example.backfill"));
   const subject = await person("Backfill sample");
   const other = await person("Backfill other");
-  for (const type of STORES) await records(plugin, type, [subject], [...numbers(1, 3), "plain"]);
-  await records(plugin, NOTES, [other], numbers(1, 1));
+  await records(plugin, STEPS, [subject], [...numbers(1, 3), "plain"]);
   await records(plugin, STEPS, [other], ["lesson-3_10", "lesson-3_9"]);
   const all = () =>
     admin.query(
-      `select company_id,plugin,resource,contact_id,run,last,live from weft.plugin_record_runs
-        order by plugin,resource,contact_id,run`,
+      `select company_id,plugin,resource,run,last,live from weft.plugin_record_runs
+        order by plugin,resource,run`,
     );
   // The fill of the migration, from its own file, gives what the triggers kept.
   const file = readFileSync(
@@ -770,7 +744,7 @@ it("follows the plugin when it goes, and starts from the records that a migratio
     // Numbers of records that other tests lost are not in the records any more.
     await admin.query("delete from weft.plugin_record_runs where plugin<>$1", [plugin.id]);
     const kept = (await all()).rows;
-    expect(kept).toHaveLength(4);
+    expect(kept).toHaveLength(2);
     await admin.query("delete from weft.plugin_record_runs");
     await admin.query(fill[0]);
     await admin.query("delete from weft.plugin_record_runs where plugin<>$1", [plugin.id]);
@@ -849,7 +823,6 @@ it("reads the records and the number of one moment while two sessions write", as
 
 it("counts right when many sessions add and lose records of one numbering", async () => {
   const plugin = await install(card("com.example.writers"));
-  const subject = await person("Writers sample");
   const writers = await Promise.all(Array.from({ length: 4 }, () => db.connect("admin")));
   try {
     await Promise.all(
@@ -858,111 +831,97 @@ it("counts right when many sessions add and lose records of one numbering", asyn
         for (let step = 1; step <= 10; step++) {
           const key = RUN + String(w * 10 + step).padStart(3, "0");
           await writer.query(
-            `insert into weft.plugin_data(company_id,plugin,resource,record_key,label,value,contact_id)
-               values($1,$2,$3,$4,'Step','1',$5)`,
-            [company, plugin.id, NOTES, key, subject],
+            `insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value)
+               values($1,$2,$3,$4,'Step','1')`,
+            [company, plugin.id, STEPS, key],
           );
           if (step % 2 === 0)
-            await writer.query("delete from weft.plugin_data where plugin=$1 and record_key=$2", [
-              plugin.id,
-              key,
-            ]);
+            await writer.query(
+              "delete from weft.plugin_company_records where plugin=$1 and record_key=$2",
+              [plugin.id, key],
+            );
         }
       }),
     );
   } finally {
     for (const writer of writers) await writer.end();
   }
-  expect(await runs(plugin)).toEqual([{ resource: NOTES, run: RUN, last: "040", live: 20 }]);
+  expect(await runs(plugin)).toEqual([{ resource: STEPS, run: RUN, last: "040", live: 20 }]);
 });
 
 it("reads 99 records well inside the time of one call", { timeout: 60_000 }, async () => {
   const plugin = await install(card("com.example.speed"));
   const subject = await person("Speed sample");
-  const other = await person("Speed other");
   const value = { note: "x".repeat(300) };
-  for (const type of STORES) {
-    await records(plugin, type, [subject], numbers(1, 99), { value });
-    // Other numberings around it. Records without a person are enough for a company type.
-    await records(
-      plugin,
-      type,
-      type === NOTES ? [other] : [],
-      Array.from({ length: 5000 }, (_, i) => `lesson-${2 + (i % 50)}_left_${i}`),
-    );
+  await records(plugin, STEPS, [subject], numbers(1, 99), { value });
+  // Other numberings around it. Records without a person are enough.
+  await records(
+    plugin,
+    STEPS,
+    [],
+    Array.from({ length: 5000 }, (_, i) => `lesson-${2 + (i % 50)}_left_${i}`),
+  );
+  await admin.query("analyze weft.plugin_company_records, weft.record_subjects");
+  const times: number[] = [];
+  for (let round = 0; round < 12; round++) {
+    const open = await job(plugin, subject);
+    const started = performance.now();
+    const answer = await readPluginSeries(business, open.where, open.token, STEPS, RUN, {
+      statementTimeoutMs: 500,
+    });
+    times.push(performance.now() - started);
+    expect(keysOf(answer), "speed").toHaveLength(99);
   }
-  await admin.query("analyze weft.plugin_data, weft.plugin_company_records, weft.record_subjects");
-  for (const type of STORES) {
-    const times: number[] = [];
-    for (let round = 0; round < 12; round++) {
-      const open = await job(plugin, subject);
-      const started = performance.now();
-      const answer = await readPluginSeries(business, open.where, open.token, type, RUN, {
-        statementTimeoutMs: 500,
-      });
-      times.push(performance.now() - started);
-      expect(keysOf(answer), "speed").toHaveLength(99);
-    }
-    times.sort((a, b) => a - b);
-    console.info(
-      `records.series of 99 ${type}: median ${times[6]!.toFixed(1)} ms, worst ${times[11]!.toFixed(1)} ms`,
-    );
-  }
+  times.sort((a, b) => a - b);
+  console.info(
+    `records.series of 99 ${STEPS}: median ${times[6]!.toFixed(1)} ms, worst ${times[11]!.toFixed(1)} ms`,
+  );
 });
 
 it("gives no record when the right goes away between the first check and the read", async () => {
   const subject = await person("Revoked sample");
   const second = await person("Revoked second");
-  const changes: [
-    string,
-    readonly string[],
-    (plugin: Installed) => Promise<unknown>,
-    () => Promise<unknown>,
-  ][] = [
+  const changes: [string, (plugin: Installed) => Promise<unknown>, () => Promise<unknown>][] = [
     [
       "right taken away",
-      STORES,
       () => admin.query("update weft.contacts set site_id=$2 where id=$1", [subject, away]),
       () => admin.query("update weft.contacts set site_id=$2 where id=$1", [subject, site]),
     ],
-    ["consent withdrawn", [NOTES], (plugin) => queue(plugin, subject), sweep],
+    ["consent withdrawn", (plugin) => queue(plugin, subject), sweep],
   ];
   const holder = await db.connect("admin");
   try {
-    for (const [index, [name, types, change, after]] of changes.entries()) {
+    for (const [index, [name, change, after]] of changes.entries()) {
       const plugin = await install(card(`com.example.revoked${index}`));
-      await records(plugin, NOTES, [subject], numbers(1, 2));
       // The viewer reads the second person too, so the record alone would stay visible.
       await records(plugin, STEPS, [subject, second], numbers(1, 2));
-      for (const type of types) {
-        const open = await job(plugin, subject);
-        expect(keysOf(await open.series(type))).toEqual(numbers(1, 2));
-        // Another session holds the row of the job, so the call waits after its first check.
-        await holder.query("begin");
-        await holder.query(
-          "select from weft.plugin_contexts where expires_at>clock_timestamp() for update",
-        );
-        const { pid } = (await holder.query("select pg_backend_pid() pid")).rows[0];
-        const reading = readPluginSeries(business, open.where, open.token, type, RUN, {
-          statementTimeoutMs: 10_000,
-        });
-        await expect
-          .poll(
-            async () =>
-              (
-                await admin.query(
-                  "select from pg_stat_activity where $1::int=any(pg_blocking_pids(pid))",
-                  [pid],
-                )
-              ).rowCount,
-            { timeout: 8_000 },
-          )
-          .toBe(1);
-        await change(plugin);
-        await holder.query("commit");
-        expect(await reading, `${name} ${type}`).toEqual(DENIED);
-        await after();
-      }
+      const open = await job(plugin, subject);
+      expect(keysOf(await open.series(STEPS))).toEqual(numbers(1, 2));
+      // Another session holds the row of the job, so the call waits after its first check.
+      await holder.query("begin");
+      await holder.query(
+        "select from weft.plugin_contexts where expires_at>clock_timestamp() for update",
+      );
+      const { pid } = (await holder.query("select pg_backend_pid() pid")).rows[0];
+      const reading = readPluginSeries(business, open.where, open.token, STEPS, RUN, {
+        statementTimeoutMs: 10_000,
+      });
+      await expect
+        .poll(
+          async () =>
+            (
+              await admin.query(
+                "select from pg_stat_activity where $1::int=any(pg_blocking_pids(pid))",
+                [pid],
+              )
+            ).rowCount,
+          { timeout: 8_000 },
+        )
+        .toBe(1);
+      await change(plugin);
+      await holder.query("commit");
+      expect(await reading, name).toEqual(DENIED);
+      await after();
     }
   } finally {
     await holder.query("rollback");
@@ -975,28 +934,24 @@ it("does the same work whatever the number of hidden records", { timeout: 60_000
   const subject = await person("Work sample");
   const empty = await person("Work empty");
   const hidden = await person("Work hidden", away);
-  for (const type of STORES) {
-    await records(plugin, type, [subject], numbers(1, 5));
-    await records(plugin, type, [hidden], [`${RUN}9999`]);
-  }
+  await records(plugin, STEPS, [subject], numbers(1, 5));
+  await records(plugin, STEPS, [hidden], [`${RUN}9999`]);
   const measure = async () => {
     await admin.query(
-      "analyze weft.plugin_data, weft.plugin_company_records, weft.record_subjects, weft.plugin_record_runs",
+      "analyze weft.plugin_company_records, weft.record_subjects, weft.plugin_record_runs",
     );
     const seen = [];
-    for (const type of STORES)
-      for (const who of [subject, empty]) seen.push(await work(plugin, who, type));
+    for (const who of [subject, empty]) seen.push(await work(plugin, who, STEPS));
     return seen;
   };
   const alone = await measure();
-  for (const type of STORES)
-    for (let part = 0; part < 4; part++)
-      await crowd(
-        plugin,
-        type,
-        [hidden],
-        Array.from({ length: 1000 }, (_, i) => `${RUN}${1000 + part * 1000 + i}`),
-      );
+  for (let part = 0; part < 4; part++)
+    await crowd(
+      plugin,
+      STEPS,
+      [hidden],
+      Array.from({ length: 1000 }, (_, i) => `${RUN}${1000 + part * 1000 + i}`),
+    );
   const crowded = await measure();
   expect(crowded.map((one) => one.answer)).toEqual(alone.map((one) => one.answer));
   // A bigger index may be a level deeper; nothing else may grow.

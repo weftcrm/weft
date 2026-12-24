@@ -638,6 +638,10 @@ it("answers a series whole or refuses it with a reason, in the job of a contact 
     code: "too_many_records",
     message: "More than 99 records start with this prefix. Use a longer prefix.",
   });
+  expect(await refused({ status: "unsupported_type" })).toEqual({
+    code: "unsupported_type",
+    message: "Only company record types with subjects have a series.",
+  });
   const large = {
     code: "too_large",
     message: "These records do not fit in one message (64 KiB, 16 levels). Use a longer prefix.",

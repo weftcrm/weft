@@ -598,7 +598,10 @@ describe("paged reads, versioned writes, and call budget", () => {
     const resource = "bottega.shelf";
     const series = { items: [{ record_key: "visit-1_left_001" }], highest: "visit-1_left_002" };
     const handle = vi.fn((): unknown => series);
-    const harness = createTestHarness({ manifest: shelfManifest, handle });
+    const { data } = shelfManifest;
+    const company = { adds: { companyRecordTypes: [resource] }, search: [] };
+    const manifest = { ...shelfManifest, data: { ...data, ...company } };
+    const harness = createTestHarness({ manifest, handle });
     const client = createPluginClient(harness.transport, harness.token);
     await expect(client.readSeries({ resource, prefix: "visit-1_left_" })).resolves.toEqual(series);
     expect(harness.calls[0]).toMatchObject({
@@ -626,12 +629,11 @@ describe("paged reads, versioned writes, and call budget", () => {
         code: "protocol",
       });
     }
-    // The key is part of every record of a series; a type of the company has no contact.
-    const { data } = shelfManifest;
-    const company = { adds: { companyRecordTypes: [resource] }, search: [] };
+    // The key is part of every record of a series. Only company types with subjects have one.
     for (const changed of [
-      { grants: [{ resource, op: "read", fields: ["label", "value"] }] },
+      { ...company, grants: [{ resource, op: "read", fields: ["label", "value"] }] },
       { ...company, companySchemas: { [resource]: { scope: "company" } } },
+      {},
     ]) {
       const host = createTestHarness({
         manifest: { ...shelfManifest, data: { ...data, ...changed } },
@@ -641,13 +643,6 @@ describe("paged reads, versioned writes, and call budget", () => {
         host.run((c) => c.readSeries({ resource, prefix: "visit-1_" })),
       ).rejects.toMatchObject({ code: "grant" });
     }
-    const people = createTestHarness({
-      manifest: { ...shelfManifest, data: { ...data, ...company } },
-      handle,
-    });
-    await expect(
-      people.run((c) => c.readSeries({ resource, prefix: "visit-1_" })),
-    ).resolves.toEqual(series);
   });
 
   it("uses the same keyed RPC for company types and refuses ambiguous scope", async () => {

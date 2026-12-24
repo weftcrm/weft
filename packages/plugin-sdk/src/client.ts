@@ -59,7 +59,10 @@ export interface PluginClient {
   readonly remainingCalls: number;
   listRecords(options?: ListRecordsOptions): Promise<unknown>;
   readRecord(resource: string, recordId: string, fields: readonly string[]): Promise<unknown>;
-  /** One call, one moment: 0 to 99 records of the current contact, or a refusal. Never a cut list. */
+  /**
+   * One call, one moment: 0 to 99 records of the current contact, or a refusal. Never a cut list.
+   * Only for company record types with subjects.
+   */
   readSeries(input: { readonly resource: string; readonly prefix: string }): Promise<RecordSeries>;
   writeRecord(
     resource: string,

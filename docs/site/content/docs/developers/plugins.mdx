@@ -681,7 +681,7 @@ const { items, highest } = await client.readSeries({
 // highest: "visit-1_left_002", or null
 ```
 
-The RPC method is `records.series`, and it costs one of the 16 calls. It works for the types in `recordTypes` and for the types in `companyRecordTypes` that have subjects. Types with `scope: "company"` have no series.
+The RPC method is `records.series`, and it costs one of the 16 calls. It works only for the types in `companyRecordTypes` that have subjects: a type in `recordTypes` answers `unsupported_type`, and Weft keeps no numbering for it.
 
 **What you get.** `items` holds every record of that type whose key starts with the prefix, in which the contact of the job is a subject, and which `readRecord` would give to the same person. The database checks the rights and the consent and reads the records and `highest` in one moment. A write that lands during the call is either all in or all out, and a right taken away before that moment gives `denied`. The order is the order of the key, byte by byte, so write the numbers with the same count of digits (`001`, not `1`). Each record has `record_key` and those of `label`, `value` and `version` that the manifest may read. Without a read grant on `record_key` the answer is `denied`.
 
@@ -693,7 +693,8 @@ The RPC method is `records.series`, and it costs one of the 16 calls. It works f
 | --- | --- |
 | `too_many_records` | More than 99 records that this person may read start with the prefix. |
 | `too_large` | The answer does not fit in one message of 64 KiB and 16 levels. |
-| `denied`, `budget_exceeded` | As for `readRecord`. |
+| `unsupported_type` | The type is in `recordTypes`. |
+| `denied`, `budget_exceeded` | As for `readRecord`. A type with `scope: "company"` is `denied` too. |
 
 For the first two, use a longer prefix, such as one side of the visit at a time.
 
@@ -704,7 +705,7 @@ For the first two, use a longer prefix, such as one side of the visit at a time.
 - `visit-1_` reads the records of `visit-1_left_001` and `visit-1_right_001`, with `highest: null`. Ask for `visit-1_left_` to get the number.
 - `null` with an empty list means that there is nothing to say: never used, all lost, or not for this person. Save the number of steps you expect in a record of its own if you must tell these apart.
 
-For a type in `recordTypes` the numbering belongs to one contact. For a type in `companyRecordTypes` it belongs to the company, as its keys do, so two contacts of one visit share it when they share the prefix. Start such keys with a value nobody can guess, and never with personal data.
+The numbering belongs to the company, as the keys do, so two contacts of one visit share it when they share the prefix. Start such keys with a value nobody can guess, and never with personal data.
 
 **How long the number lasts.** The number says something only while its numbering has records. It goes away with the last one. Numbers start from the records present when the migration runs, and a restored copy has the numbers of its backup.
 
@@ -717,7 +718,7 @@ For a type in `recordTypes` the numbering belongs to one contact. For a type in 
 
 Between the loss of a record and the erasure of its person, Weft remembers whose record gave the number. The **Export personal data** file counts these numbers under `recordSeries`, with the plugin and the type and without the key.
 
-**Time.** A call works on the records of the contact of the job. Records of other people under the same prefix do not slow it down. Records of this contact that the operator may not see, because of a second subject, still take a little time each.
+**Time.** A call works on the records of the contact of the job. Records of other people under the same prefix do not slow it down. Limit: a record of this contact that the operator may not see, because of a second subject, still takes a little time, so with very many of them a slow call can hint that they exist, but not whose they are or what they hold.
 
 **Two people in one visit.** A record bound to both contacts is in the series of each. Records bound to one of them are only in the series of that one: read the other in a job of its own.
 

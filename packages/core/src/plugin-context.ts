@@ -390,7 +390,13 @@ export type PluginRecordSeriesResult =
       readonly highest: string | null;
     }
   | {
-      readonly status: "denied" | "invalid" | "budget_exceeded" | "too_many_records" | "timeout";
+      readonly status:
+        | "denied"
+        | "invalid"
+        | "unsupported_type"
+        | "budget_exceeded"
+        | "too_many_records"
+        | "timeout";
     };
 
 export type PluginRecordWriteResult =

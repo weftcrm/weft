@@ -64,6 +64,7 @@ function denied(call: RpcRequest, code = "denied", message = "The call was refus
 }
 
 const SERIES_REFUSALS: Readonly<Record<string, string>> = {
+  unsupported_type: "Only company record types with subjects have a series.",
   too_many_records: "More than 99 records start with this prefix. Use a longer prefix.",
   too_large: "These records do not fit in one message (64 KiB, 16 levels). Use a longer prefix.",
 };

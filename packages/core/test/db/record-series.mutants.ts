@@ -37,20 +37,12 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     `order by d.record_key collate "C"),'[]')`,
     `order by d.record_key collate "C" desc),'[]')`,
   ),
-  contact: mutant(ORDER, "records", series, "and d.contact_id=p_target ", ""),
-  prefix_contact: mutant(
+  prefix: mutant(
     ORDER,
     "records",
     series,
-    "<p_prefix||'{'\n      union all",
-    "<'z'\n      union all",
-  ),
-  prefix_company: mutant(
-    ORDER,
-    "records",
-    series,
-    "<p_prefix||'{'\n          and weft.company_link",
-    "<'z'\n          and weft.company_link",
+    "<p_prefix||'{'\n        and weft.company_link",
+    "<'z'\n        and weft.company_link",
   ),
   prefix_shape: mutant(
     "refuses a prefix that is not the start of a numbering",
@@ -63,13 +55,7 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   limit_low: mutant(LIMIT, "99 records", series, "count(*)>99", "count(*)>98"),
   silent_cut: mutant(LIMIT, "100 records", series, "limit 100", "limit 99"),
   fields: mutant(FIELDS, "fields", series, "where key=any(readable)", "where true"),
-  key: mutant(
-    FIELDS,
-    "no key",
-    series,
-    "'read',array['record_key',f])\n      else",
-    "'read',array[f])\n      else",
-  ),
+  key: mutant(FIELDS, "no key", series, "'read',array['record_key',f])", "'read',array[f])"),
   visibility: mutant(
     PARITY,
     "parity owner course.steps",
@@ -106,6 +92,13 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "",
   ),
   company_job: mutant(CLOSED, "company job", series, " or p_target=tenant", ""),
+  unsupported: mutant(
+    "refuses a type of one contact with its own reason, and keeps no number for it",
+    "contact type",
+    series,
+    "unsupported_type",
+    "denied",
+  ),
   budget: mutant(CLOSED, "budget", series, "calls_used=calls_used+1", "calls_used=calls_used"),
   access: mutant(
     WIRING,
@@ -153,7 +146,7 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   ),
   same_rights: mutant(
     REVOKED,
-    "right taken away course.notes",
+    "right taken away",
     series,
     "(weft.plugin_context_for(p_token,viewer,p_plugin,'core.plugin.records@1',p_target,clock_timestamp())).id is not null\n      and viewer=",
     "viewer=",
@@ -171,8 +164,8 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     RESIDUE,
     "exported",
     forget,
-    "case when r.last<>number then r.lost when erasing",
-    "case when erasing",
+    "lost=case when r.last=number then people else r.lost end",
+    "lost=people",
   ),
   lost: mutant(HIGHEST, "lost", forget, "erasing and r.last=number", "r.last=number"),
   lower: mutant(
