@@ -45,28 +45,30 @@ owned_containers() {
   done <<<"$named"
   sed '/^$/d' <<<"$labelled" | sort -u
 }
-containers_gone() {
-  local left
-  left=$(owned_containers) && [ -z "$left" ]
-}
 
 # Docker may still be ending a removal whose client was killed. Only that
-# answer is tolerated, and only if every container is gone within the limit.
+# answer, with the status of a refused docker rm, is tolerated, and only if
+# every container is gone within the limit. A listing that fails says nothing
+# about what is left, so it is never tried again.
 remove_containers() {
-  local list answer
+  local list answer attempt rc=0
   local -a owned
-  list=$(owned_containers) || return 1
+  list=$(owned_containers) || { printf 'weft barrier: container_list_failed\n' >&2; return 1; }
   if [ -z "$list" ]; then return 0; fi
   mapfile -t owned <<<"$list"
-  if ! answer=$(short_d rm -fv "${owned[@]}" 2>&1 >/dev/null) &&
-    grep -Evq '^Error response from daemon: removal of container [^ ]+ is already in progress$' <<<"$answer"; then
-    printf '%s\n' "$answer" >&2
+  answer=$(short_d rm -fv "${owned[@]}" 2>&1 >/dev/null) || rc=$?
+  if [ "$rc" != 0 ] && { [ "$rc" != 1 ] ||
+    grep -Evq '^Error response from daemon: removal of container [^ ]+ is already in progress$' <<<"$answer"; }; then
+    printf '%s\nweft barrier: container_removal_failed (%s)\n' "$answer" "$rc" >&2
     return 1
   fi
-  if ! ready 20 0.25 containers_gone; then
-    printf 'weft barrier: container_left\n' >&2
-    return 1
-  fi
+  for ((attempt=1; attempt<=20; attempt++)); do
+    list=$(owned_containers) || { printf 'weft barrier: container_list_failed\n' >&2; return 1; }
+    if [ -z "$list" ]; then return 0; fi
+    if [ "$attempt" -lt 20 ]; then sleep 0.25; fi
+  done
+  printf 'weft barrier: container_left\n' >&2
+  return 1
 }
 
 clean_docker() {

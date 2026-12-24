@@ -7,7 +7,7 @@ set -euo pipefail
 
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
-for name in owned_containers containers_gone remove_containers clean_docker ready; do
+for name in owned_containers remove_containers clean_docker; do
   sed -n "/^$name() {/,/^}/p" deploy/test-server/plugin-barrier.sh
 done >"$stage/functions"
 source "$stage/functions"
@@ -56,6 +56,10 @@ short_d() {
       local left
       left=$(cat "$stage/left")
       [ "$list_fails" = no ] || return 1
+      if [ -e "$stage/removals" ]; then
+        echo x >>"$stage/listings"
+        [ "$(wc -l <"$stage/listings")" -ne "$fail_at" ] || return 1
+      fi
       case "$*" in
         *name=weft-plugin-*)
           if [ "$left" -gt 0 ]; then echo "$fake_id $fake_name"; fi
@@ -72,22 +76,26 @@ short_d() {
     rm)
       printf '%s\n' "$*" >>"$stage/removals"
       echo "$fake_after" >"$stage/left"
-      if [ -n "$fake_answer" ]; then printf '%s\n' "$fake_answer" >&2; return 1; fi
+      if [ -n "$fake_answer" ]; then printf '%s\n' "$fake_answer" >&2; return "$fake_status"; fi
       ;;
     network) ;;
     *) fail unexpected_docker_request ;;
   esac
 }
-# expect RESULT AFTER ANSWER: "after" counts the listings that still show the
-# container once its removal was asked.
+# expect RESULT AFTER ANSWER [STATUS] [FAIL_AT]: "after" counts the checks that
+# still show the container once its removal was asked. Only the docker ps number
+# FAIL_AT after the removal fails: each check makes two, by name and by label.
+# RESULT is "passed" or the error that the cleanup reports.
 expect() {
   local result=passed
   fake_after=$2
   fake_answer=$3
-  rm -f "$stage/removals"
+  fake_status=${4:-1}
+  fail_at=${5:-0}
+  rm -f "$stage/removals" "$stage/listings"
   echo 1 >"$stage/left"
-  clean_docker 2>"$stage/stderr" || result=failed
-  [ "$result" = "$1" ] || fail "expected $1 with $2 listings after: $3"
+  clean_docker 2>"$stage/stderr" || result=$(sed -n 's/^weft barrier: \([a-z_]*\).*/\1/p' "$stage/stderr")
+  [ "$result" = "$1" ] || fail "expected $1, not $result, with $2 checks after, status $fake_status, failing list $fail_at: $3"
   [ "$list_fails" = yes ] || [ "$(cat "$stage/removals")" = "rm -fv $fake_id $database" ] || fail container_not_listed_once
 }
 busy="Error response from daemon: removal of container $fake_id is already in progress"
@@ -98,12 +106,23 @@ for after_listings in $(seq 0 15); do
   expect passed "$after_listings" "$busy"$'\n'"${busy/$fake_id/$database}"
 done
 # A container that stays, whatever Docker answered.
-expect failed 1000 "$busy"
-expect failed 1000 ''
+expect container_left 1000 "$busy"
+expect container_left 1000 ''
 # Any other refusal is a failure, also beside the tolerated one.
-expect failed 0 'Error response from daemon: cannot remove container: device or resource busy'
-expect failed 0 "$busy"$'\nError response from daemon: driver failed to remove root filesystem'
-expect failed 0 "$busy: driver failed"
+expect container_removal_failed 0 'Error response from daemon: cannot remove container: device or resource busy'
+expect container_removal_failed 0 "$busy"$'\nError response from daemon: driver failed to remove root filesystem'
+expect container_removal_failed 0 "$busy: driver failed"
+# The tolerated answer counts only with the status of a refused docker rm, not
+# when the client ran out of time (124), was killed (137) or ended otherwise.
+for status in 2 124 125 126 127 137 143; do
+  expect container_removal_failed 0 "$busy" "$status"
+done
+# One listing that fails during the wait is an error, although the next one
+# would show that nothing is left.
+for listing in 1 2 3 4; do
+  expect container_list_failed 1 "$busy" 1 "$listing"
+  expect container_list_failed 1 '' 1 "$listing"
+done
 list_fails=yes
-expect failed 0 ''
+expect container_list_failed 0 ''
 echo 'container cleanup: all answers checked'
