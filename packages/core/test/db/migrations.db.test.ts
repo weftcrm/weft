@@ -136,6 +136,7 @@ const SHIPPED = [
   "0126_original_owner",
   "0127_web_reminders",
   "0128_record_permission",
+  "0129_technical_holder",
 ];
 
 const databases: TestDatabase[] = [];

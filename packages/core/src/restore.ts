@@ -84,6 +84,15 @@ export async function replayRights(
   replica: RightsReplica,
   stores: readonly string[],
   extensions: ReadonlyMap<string, (entry: Entry) => Promise<void>>,
+  options: {
+    /**
+     * An item the erasure could not settle stays held for the owner, as it
+     * does on a live installation, instead of closing the restore.
+     */
+    keepReviews?: boolean;
+    /** Runs in the same transaction, after the last journal entry. */
+    settle?: (client: pg.PoolClient) => Promise<void>;
+  } = {},
 ) {
   if (
     coreStores.some((store) => !stores.includes(store)) ||
@@ -135,12 +144,12 @@ export async function replayRights(
             "Recover the declarations from the rights replica before opening this copy.",
         );
       }
-      if (!ready && entry.operation === 7)
+      if (!ready && entry.operation === 7 && !options.keepReviews)
         throw new PurposeRestoreClosed(
           "A restored item could not be erased for its purpose: the restore stays closed. " +
             "Repair the item in the offline copy and replay again.",
         );
-      if (!ready) throw new Error("Privacy review required");
+      if (!ready && entry.operation !== 7) throw new Error("Privacy review required");
       for (const apply of extensions.values()) await apply(entry);
     }
     // A reminder due before the restore may have gone in the lost timeline.
@@ -148,5 +157,6 @@ export async function replayRights(
       "select to_regprocedure('weft.web_reminder_restored()') is not null as ready",
     );
     if (reminders.rows[0]?.ready) await client.query("select weft.web_reminder_restored()");
+    await options.settle?.(client);
   });
 }
