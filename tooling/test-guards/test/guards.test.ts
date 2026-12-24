@@ -20,6 +20,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { publicEnvironment } from "../../../scripts/browser-environment.mjs";
 import { zipEntries } from "../../../scripts/scan-browser-artefact.mjs";
+import { HALVES, halfOf } from "../../../scripts/test-halves.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = join(HERE, "../../../scripts");
@@ -1374,6 +1375,21 @@ describe("run-tests", () => {
     expect(ran.map((own) => own.length)).toEqual([3, 2]);
     expect(ran.flat().sort()).toEqual(names);
 
+    // A file that Vitest leaves out fails its half, though the other half has other files.
+    const bin = join(root, "node_modules/.bin/vitest");
+    const script = readFileSync(bin, "utf8");
+    const dropped = `test/${ran[0]?.[0]}.db.test.ts`;
+    writeFileSync(bin, script.replace('"$@"', `"$@" --exclude "${dropped}"`));
+    const fewer = runTests(root, args(names.map(id)), { WEFT_TEST_HALF: "1" });
+    expect(fewer.output).toContain(`run-tests: half 1: ${dropped} did not run`);
+    expect(fewer.status).toBe(1);
+    // So does a file of the other half.
+    writeFileSync(bin, script.replace('"$@"', `"$@" "test/${ran[1]?.[0]}.db.test.ts"`));
+    const more = runTests(root, args(names.map(id)), { WEFT_TEST_HALF: "1" });
+    expect(more.output).toContain(`half 1: test/${ran[1]?.[0]}.db.test.ts is not of this half`);
+    expect(more.status).toBe(1);
+    writeFileSync(bin, script);
+
     // A required name that its file does not have fails the half that ran the file.
     const renamed = `test/${ran[1]?.[0]}.db.test.ts::renamed`;
     expect(runTests(root, args([renamed]), { WEFT_TEST_HALF: "1" }).status).toBe(0);
@@ -1388,6 +1404,30 @@ describe("run-tests", () => {
       expect(missing.status).toBe(1);
     }
   }, 60_000);
+
+  it("fails a half that has no file, before Vitest starts", () => {
+    const root = fakePackage((r) => reportWith(r, "test/a.db.test.ts", "a"));
+    write(root, "test/a.db.test.ts", "");
+    const args = ["--class", "db", "--require", "test/a.db.test.ts::a"];
+    expect(runTests(root, args, { WEFT_TEST_HALF: "1" }).status).toBe(0);
+    const empty = runTests(root, args, { WEFT_TEST_HALF: "2" });
+    expect(empty.output).toContain("run-tests: half 2 has no test file");
+    expect(empty.status).toBe(1);
+  });
+
+  it("gives every file of any list to exactly one half, whatever the order of the list", () => {
+    for (let count = 0; count <= 40; count++) {
+      const files = Array.from({ length: count }, (_, i) => ({
+        path: `test/${(i * 7) % 41}.db.test.ts`,
+        size: (i * i) % 5,
+      }));
+      const halves = HALVES.map((half) => halfOf(files, half));
+      expect(halves.flat().sort(), String(count)).toEqual(files.map(({ path }) => path).sort());
+      expect(Math.abs((halves[0]?.length ?? 0) - (halves[1]?.length ?? 0))).toBeLessThan(2);
+      expect(HALVES.map((half) => halfOf(files.toReversed(), half))).toEqual(halves);
+    }
+    expect(() => halfOf([], "3")).toThrow('unknown half "3"');
+  });
 
   it("refuses a half that is not 1 or 2, or of another class", () => {
     const root = fakePackage((r) => reportWith(r, "test/a.test.ts", "a"));

@@ -105,6 +105,12 @@ jobs:
         # 19 is the default; every test also runs on 18.
         postgres: ["19", "18"]
         half: ["1", "2"]
+    # Each half writes only its own, in its last step.
+    outputs:
+      half_19_1: ${{ steps.passed.outputs.half_19_1 }}
+      half_19_2: ${{ steps.passed.outputs.half_19_2 }}
+      half_18_1: ${{ steps.passed.outputs.half_18_1 }}
+      half_18_2: ${{ steps.passed.outputs.half_18_2 }}
     services:
       postgres:
         image: postgres:${{ matrix.postgres }}
@@ -150,11 +156,16 @@ jobs:
             "select bool_and(setting = 'off') from pg_settings where name in ('fsync','synchronous_commit','full_page_writes')" | grep -qx t
       - name: Database tests
         run: pnpm test:db
+      # Only after a success: a step without a condition is skipped after a failure.
+      - name: Say that this half passed
+        id: passed
+        run: echo "half_${PG_MAJOR}_${WEFT_TEST_HALF}=PostgreSQL $PG_MAJOR, half $WEFT_TEST_HALF" >> "$GITHUB_OUTPUT"
 
   # The required checks "PostgreSQL 19" and "PostgreSQL 18". They always run,
   # because GitHub counts a skipped required check as passed, and pass only when
-  # every half passed on both majors: one that failed, was cancelled at its
-  # limit or was skipped fails them.
+  # both halves of their major said that they passed. The result of all the
+  # halves together is not enough: it can be a success when one was cancelled
+  # before it started.
   postgres:
     name: PostgreSQL ${{ matrix.postgres }}
     needs: postgres-half
@@ -166,10 +177,14 @@ jobs:
       matrix:
         postgres: ["19", "18"]
     steps:
-      - name: Require every half of the database tests
+      - name: Require both halves of the database tests
         env:
-          HALVES: ${{ needs.postgres-half.result }}
-        run: test "$HALVES" = success
+          PG_MAJOR: ${{ matrix.postgres }}
+          HALF_1: ${{ needs.postgres-half.outputs[format('half_{0}_1', matrix.postgres)] }}
+          HALF_2: ${{ needs.postgres-half.outputs[format('half_{0}_2', matrix.postgres)] }}
+        run: |
+          test "$HALF_1" = "PostgreSQL $PG_MAJOR, half 1"
+          test "$HALF_2" = "PostgreSQL $PG_MAJOR, half 2"
 
   # The sealed browser tests: the ones that sign in or may meet a credential,
   # against this job's PostgreSQL and the app built here, with the secrets made

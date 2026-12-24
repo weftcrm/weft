@@ -65,11 +65,12 @@
 // missing, and the sealed job never runs it.
 //
 // WEFT_TEST_HALF ("1" or "2") runs one half of the database class, as CI does
-// in two parallel jobs. Vitest's --shard divides the files by a hash of their
-// paths, so every file is in exactly one half. A half answers for the required
-// tests of the files it ran; a required test of a file that did not run here
-// is the other half's, and fails this one too when the package has no such
-// file. Neither half alone is the suite: CI's required check needs both.
+// in two parallel jobs. scripts/test-halves.mjs gives every file of the package
+// to exactly one half. A half passes its own list to Vitest and fails when the
+// files that Vitest reports are not exactly that list, or when it is empty. It
+// answers for the required tests of its files; a required test of a file that
+// the package does not have fails both. Neither half alone is the suite: CI's
+// required check needs both.
 //
 // Usage: node ../../scripts/run-tests.mjs --class <unit|db|browser|engines> [--require "<file>::<full name>"]...
 import { spawnSync } from "node:child_process";
@@ -93,6 +94,7 @@ import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { browserEnvironment, playwrightLaunch, publicEnvironment } from "./browser-environment.mjs";
 import { inClass, publishes, TEST_CLASSES } from "./test-classes.mjs";
+import { HALVES, halfOf } from "./test-halves.mjs";
 
 const args = process.argv.slice(2);
 const required = [];
@@ -146,7 +148,7 @@ const runsSealed = browserRuns.includes("sealed");
 
 /** The half of the database class to run (see the header): both unless WEFT_TEST_HALF names one. */
 const half = process.env.WEFT_TEST_HALF;
-if (half !== undefined && (className !== "db" || !["1", "2"].includes(half))) {
+if (half !== undefined && (className !== "db" || !HALVES.includes(half))) {
   console.error(
     `run-tests: WEFT_TEST_HALF must be "1" or "2", with --class db only, or unset for the whole class, got "${half}" with --class ${className}`,
   );
@@ -213,6 +215,28 @@ function readReport(path, runner) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
+/** Every file of the class in the package, and those of this half: undefined without halves. */
+const allFiles = half === undefined ? undefined : classFiles();
+const halfFiles =
+  allFiles &&
+  halfOf(
+    allFiles.map((path) => ({ path, size: lstatSync(join(cwd, path)).size })),
+    half,
+  );
+if (halfFiles?.length === 0) {
+  console.error(`run-tests: half ${half} has no test file`);
+  process.exit(1);
+}
+
+/** What differs between the files that Vitest ran and the files of this half. */
+function halfProblems(ran) {
+  if (halfFiles === undefined) return [];
+  return [
+    ...halfFiles.filter((file) => !ran.includes(file)).map((file) => `${file} did not run`),
+    ...ran.filter((file) => !halfFiles.includes(file)).map((file) => `${file} is not of this half`),
+  ].map((problem) => `half ${half}: ${problem}`);
+}
+
 /** Vitest: the outcome of each test, from its JSON report. */
 function runVitest() {
   const output = join(process.cwd(), ".test-results", "vitest.json");
@@ -227,11 +251,11 @@ function runVitest() {
     "--reporter=default",
     "--reporter=json",
     `--outputFile.json=${output}`,
-    ...(half === undefined ? [] : [`--shard=${half}/2`]),
+    // Vitest reads a name as a part of a path, so each is given whole.
+    ...(halfFiles ?? []).map((file) => join(cwd, file)),
   ]);
   const results = readReport(output, "Vitest");
   return {
-    files: new Set(results.testResults.map((file) => fileOf(file.name))),
     tests: results.testResults.flatMap((file) =>
       file.assertionResults.map((test) => ({
         id: `${fileOf(file.name)}::${test.fullName}`,
@@ -241,7 +265,7 @@ function runVitest() {
     passed: results.numPassedTests,
     failed: results.numFailedTests,
     skipped: results.numPendingTests + results.numTodoTests,
-    problems: [],
+    problems: halfProblems(results.testResults.map((file) => fileOf(file.name))),
   };
 }
 
@@ -836,10 +860,9 @@ if (outcome.failed > 0) problems.push(`${outcome.failed} test(s) failed`);
 // the other job's to run.
 const ownKind = ({ file }) =>
   browserRuns.length !== 1 || (publishes(file) ? runsPublic : runsSealed);
-// With one half only, the required tests of a file that exists but did not run
-// here are the other half's.
-const inPackage = new Set(half === undefined ? [] : classFiles());
-const ownHalf = ({ file }) => half === undefined || outcome.files.has(file) || !inPackage.has(file);
+// With one half only, the required tests of the files of the other half are its own.
+const ownHalf = ({ file }) =>
+  allFiles === undefined || halfFiles.includes(file) || !allFiles.includes(file);
 const own = required.filter((test) => ownKind(test) && ownHalf(test));
 for (const { file, name } of own) {
   if (!passed.has(`${file}::${name}`))
