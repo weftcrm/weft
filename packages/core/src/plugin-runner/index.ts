@@ -16,6 +16,7 @@ import { asViewer, ViewerMismatchError } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import {
   declaredHistory,
+  interactiveProof,
   internalDeclaration,
   listPluginRecords,
   liveConsent,
@@ -97,6 +98,10 @@ export interface InteractiveWork {
   readonly purpose?: string;
   /** Company catalogues that the operation may read, and nothing else of the company. */
   readonly reads: readonly string[];
+  /** Types with subjects: it reads and creates only records of the contact alone. */
+  readonly linked: readonly string[];
+  /** Set when the job starts, for an operation with a purpose. */
+  proofId?: string;
   readonly signal: AbortSignal;
   result(value: unknown): void;
   /** Writes the plugin asked for. Nothing here reaches the database during the job. */
@@ -138,7 +143,7 @@ export function queueTicket(
 }
 
 /**
- * An interactive operation keeps to this plugin's records of one contact, and to the catalogues it
+ * An interactive operation keeps to this plugin's records of one contact, and to the types it
  * names. It has no connector, number, link or revert. The database holds the same rule for the
  * records; here a refused call also stays out of the staged writes.
  */
@@ -159,6 +164,7 @@ export function interactiveRefusal(
   if (
     call.method !== "records.list" &&
     call.method !== "records.read" &&
+    call.method !== "records.series" &&
     call.method !== "records.write"
   )
     return "denied";
@@ -167,14 +173,15 @@ export function interactiveRefusal(
   const purposes = pluginRecordPurposes(work.manifest, resource);
   if (purposes.size > 0 && !(work.purpose !== undefined && purposes.has(work.purpose)))
     return "denied";
-  const own = data.adds.recordTypes.includes(resource);
+  const linked = work.linked.includes(resource);
+  const own = linked || data.adds.recordTypes.includes(resource);
   if (call.method !== "records.write")
     return own || work.reads.includes(resource) ? undefined : "denied";
   const subjects = (policy as RecordPolicy | undefined)?.subjects;
   if (
     !work.writes ||
     !own ||
-    (op !== "create" && op !== "update") ||
+    (op !== "create" && (op !== "update" || linked)) ||
     // A record of this contact alone: no other person joins it here.
     (subjects !== undefined && subjects.length !== 1)
   )
@@ -512,11 +519,19 @@ async function startPluginRunner(
         ...(work && { signal: work.signal, result: work.result }),
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
-          emit(
-            work
-              ? { operation: work.operation, recordId: target.targetId, values: work.input }
-              : { operation: target.operation, recordId: target.targetId },
-          );
+          const recordId = target.targetId;
+          if (!work) return emit({ operation: target.operation, recordId });
+          if (work.purpose !== undefined) {
+            const proofId = await interactiveProof(pools.business, target, token, {
+              signal,
+              statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS,
+            });
+            if (proofId === null) throw new RunnerError("context_denied");
+            work.proofId = proofId;
+          }
+          const { operation, proofId, input: values } = work;
+          const operatorId = target.actor.id;
+          emit({ operation, recordId, operatorId, ...(proofId && { proofId }), values });
         },
         async call(raw, signal) {
           const call = request(raw, token);
@@ -623,6 +638,7 @@ async function startPluginRunner(
             if (series.status === "timeout") throw new RunnerError("timeout");
             if (series.status !== "ok")
               return denied(call, series.status, SERIES_REFUSALS[series.status]);
+            if (!remember(work, series.ids)) return denied(call, "budget_exceeded");
             const { items, highest } = series;
             try {
               return checkedResponse(

@@ -1,0 +1,772 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The types that an interactive operation names in `linked` (0135): it reaches the records whose
+// only person is the contact of the call, and creates such records. Synthetic data only.
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
+import type pg from "pg";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import {
+  answerConsent,
+  BUSINESS_ROLE,
+  createContact,
+  createCustomRole,
+  createOwner,
+  createPerson,
+  createPrivatePluginPackage,
+  createSite,
+  encodePrivateTrustConfig,
+  type InteractiveRequest,
+  inspectPrivatePluginPackage,
+  installPrivatePlugin,
+  issueConsent,
+  issueInstallCode,
+  issuePluginContext,
+  JOBS_ROLE,
+  mergeContacts,
+  type PluginContextTarget,
+  parsePrivateTrustConfig,
+  RUNTIME_ROLE,
+  readPluginRecord,
+  readPluginSeries,
+  readRoles,
+  releasePluginContext,
+  runInteractiveOperation,
+  setPersonRoles,
+  setPersonSites,
+  withCompany,
+} from "../../src/index.ts";
+import { checkInteractive, type PluginRecordWrite } from "../../src/plugin-context.ts";
+import { RunnerError } from "../../src/plugin-runner/errors.ts";
+import * as gate from "../../src/plugin-runner/gate.ts";
+import * as supervisor from "../../src/plugin-runner/supervisor.ts";
+import {
+  createTestDatabase,
+  openFullSession,
+  sampleConsentCard,
+  type TestDatabase,
+  type WebActor,
+} from "../../src/testing.ts";
+import { RECORD_MUTANTS } from "./linked-records.mutants.ts";
+import { applyMutant } from "./record-permission.mutants.ts";
+
+// These limits only end a test that hangs. A slow machine must not decide a result.
+vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
+const PLUGIN = "com.example.visits";
+/** Erased with the consent, and seen by who may read any person of the record. */
+const STEP = "visits.step";
+/** Without a purpose, and seen only by who may read every person of the record. */
+const JOINT = "visits.joint";
+/** A type with people that no operation names. */
+const OTHER = "visits.other";
+const ROOMS = "visits.rooms";
+const PROOF = "courses.proof";
+const STATE = "courses.state";
+const ALL = ["record_key", "label", "value", "version"] as const;
+const NEVER = { status: "denied" };
+
+const company = randomUUID();
+let db: TestDatabase;
+let business: pg.Pool;
+let jobs: pg.Pool;
+let admin: pg.Client;
+let owner: WebActor;
+let seller: WebActor;
+let colleague: WebActor;
+let site: string;
+let store: string;
+let plugin: string;
+const publisher = generateKeyPairSync("ed25519");
+const reviewer = generateKeyPairSync("ed25519");
+const trust = parsePrivateTrustConfig(
+  encodePrivateTrustConfig({
+    reviewerActive: reviewer.publicKey,
+    publishers: { bottega: [publisher.publicKey] },
+  }),
+);
+
+type Rpc = (method: RpcRequest["method"], params: Record<string, unknown>) => Promise<RpcResponse>;
+const stage: {
+  plugin: (input: { recordId: string }, rpc: Rpc) => Promise<unknown>;
+  after: () => Promise<unknown>;
+} = { plugin: async () => ({}), after: async () => {} };
+let seen: unknown[] = [];
+
+/** The host side of a real supervisor, with a function in the place of the container. */
+function fakeSupervisor(): Awaited<ReturnType<typeof supervisor.startTargetSupervisor>> {
+  return {
+    async run(work: supervisor.SupervisedWork) {
+      const signal = AbortSignal.timeout(20_000);
+      if (!(await work.current(signal))) return "context_denied";
+      try {
+        let input: unknown;
+        await work.start((value) => {
+          input = value;
+        }, signal);
+        seen.push(input);
+        let calls = 0;
+        work.result?.(
+          await stage.plugin(input as { recordId: string }, (method, params) =>
+            work.call(
+              { id: String(++calls), method, token: work.token, params } as RpcRequest,
+              signal,
+            ),
+          ),
+        );
+      } catch (error) {
+        if (error instanceof RunnerError) return error.code;
+        throw error;
+      }
+      return "complete";
+    },
+    async close() {
+      const { after } = stage;
+      stage.after = async () => {};
+      await after();
+    },
+  };
+}
+
+const closed = (properties: object) => ({
+  type: "object",
+  additionalProperties: false,
+  properties,
+});
+function manifest() {
+  const card = sampleConsentCard();
+  const people = [STEP, JOINT, OTHER, PROOF, STATE];
+  const action = (id: string, writes: boolean, interactive: object) => ({
+    id,
+    version: 1,
+    risk: writes ? "internal_write" : "read",
+    effects: writes ? ["records.read", "records.write"] : ["records.read"],
+    interactive: {
+      inputSchema: closed({}),
+      outputSchema: closed({ text: { type: "string", maxLength: 2000 } }),
+      ...interactive,
+    },
+  });
+  const both = { linked: [STEP, JOINT], purpose: "suggestions" };
+  return {
+    ...card,
+    id: PLUGIN,
+    publisher: "bottega",
+    actions: [
+      action("visits.show", false, both),
+      action("visits.save", true, both),
+      action("visits.look", false, { linked: [JOINT] }),
+      action("visits.keep", true, { linked: [JOINT], reads: [ROOMS] }),
+    ],
+    data: {
+      ...card.data,
+      // No type of one contact: the linked types alone open the contact.
+      adds: { companyRecordTypes: [...people, ROOMS] },
+      companySchemas: {
+        ...card.data.companySchemas,
+        [STEP]: { immutable: true },
+        [JOINT]: { visibility: "all" },
+        [ROOMS]: { scope: "company" },
+      },
+      consentEvidence: { ...card.data.consentEvidence, healthPurposes: ["suggestions"] },
+      purposeErasure: {
+        version: 1,
+        records: [...people, ROOMS].map((resource) => ({
+          resource,
+          purpose: "suggestions",
+          erase: [STEP, PROOF, STATE].includes(resource) ? "record" : "none",
+        })),
+      },
+      grants: [
+        ...[...people, ROOMS].flatMap((resource) => [
+          { resource, op: "read", fields: [...ALL] },
+          { resource, op: "create", fields: ["record_key", "label", "value"] },
+        ]),
+        { resource: JOINT, op: "update", fields: ["label", "value"] },
+      ],
+    },
+  };
+}
+
+const actor = async (id: string): Promise<WebActor> => ({
+  kind: "user",
+  id,
+  credential: { kind: "web", session: await openFullSession(db, id) },
+});
+
+beforeAll(async () => {
+  db = await createTestDatabase();
+  business = db.pool(BUSINESS_ROLE);
+  jobs = db.pool(JOBS_ROLE);
+  admin = await db.connect("admin");
+  await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+  const runtime = db.pool(RUNTIME_ROLE);
+  const hash = async () => "hash-of-the-fixture-password";
+  await withCompany(runtime, company, (client) =>
+    client.query("insert into weft.companies (id, name) values ($1, 'Bottega')", [company]),
+  );
+  const code = await issueInstallCode(runtime, company);
+  owner = await actor(
+    await createOwner(runtime, company, { code, name: "Marco", email: "marco@example.test" }, hash),
+  );
+  const person = { name: "Giulia", email: "giulia@example.test" };
+  const id = await createPerson(business, company, owner, person, hash);
+  const role = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+  if (!role) throw new Error("Missing ready Sales role");
+  await setPersonRoles(business, company, owner, id, [role.id]);
+  site = await createSite(business, company, owner, "Bottega");
+  await setPersonSites(business, company, owner, id, [site]);
+  await setPersonSites(business, company, owner, owner.id, [site]);
+  seller = await actor(id);
+  // Reads the contacts of the site, and restricted records only when in charge.
+  const reader = await createCustomRole(business, company, owner, {
+    name: "Reader",
+    required: false,
+    bundles: [{ resource: "contact", operation: "read", fields: ["name", "notes"], scope: "site" }],
+  });
+  const second = { name: "Luca", email: "luca@example.test" };
+  const other = await createPerson(business, company, owner, second, hash);
+  await setPersonRoles(business, company, owner, other, [reader]);
+  await setPersonSites(business, company, owner, other, [site]);
+  colleague = await actor(other);
+  store = await mkdtemp(join(tmpdir(), "weft-linked-"));
+  vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  vi.spyOn(supervisor, "startTargetSupervisor").mockImplementation(async () => fakeSupervisor());
+  const raw = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: company,
+      files: { "manifest.json": JSON.stringify(manifest()), "plugin.mjs": "export {};\n" },
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
+  const preview = inspectPrivatePluginPackage(raw, company, trust, "en");
+  if (!preview.ok) throw new Error(JSON.stringify(preview));
+  const { consentDigest } = preview.preview;
+  expect(
+    await installPrivatePlugin(business, company, owner, raw, consentDigest, { store, trust }),
+  ).toEqual({ answer: "installed" });
+  plugin = (await admin.query("select id from weft.plugins where plugin_id=$1", [PLUGIN])).rows[0]
+    .id;
+  await applyMutant(admin, RECORD_MUTANTS, process.env.WEFT_RECORD_MUTANT);
+});
+afterAll(async () => {
+  vi.restoreAllMocks();
+  await db?.drop();
+  if (store) await rm(store, { recursive: true, force: true });
+});
+beforeEach(() => {
+  stage.plugin = async () => ({});
+  stage.after = async () => {};
+  seen = [];
+});
+
+const contact = (name = "Anna Bianchi") =>
+  createContact(business, company, seller, {
+    kind: "person",
+    name,
+    siteId: site,
+    source: "walk_in",
+  });
+/** A contact with a live consent, given by one touch as in Weft. */
+async function agreed(name?: string) {
+  const subject = await contact(name);
+  const issued = await issueConsent(business, company, seller, {
+    subject,
+    plugin,
+    purpose: "suggestions",
+    channel: "link",
+    role: "self",
+    review: false,
+  });
+  if (!issued || !("token" in issued)) throw new Error("No consent link");
+  if (!(await answerConsent(business, company, issued.token, { choice: "yes" })))
+    throw new Error("No consent answer");
+  return subject;
+}
+const call = (contactId: string, operation: string, key?: string, as = seller) => {
+  const request: InteractiveRequest = {
+    pluginId: PLUGIN,
+    contactId,
+    operation,
+    input: {},
+    ...(key !== undefined && { key }),
+    signal: new AbortController().signal,
+  };
+  return runInteractiveOperation(business, jobs, company, as, request, { store, trust });
+};
+const save = (contactId: string, operation = "visits.save@1") =>
+  call(contactId, operation, randomUUID());
+
+/** Records as another way of this plugin, or an import, left them. */
+async function records(
+  resource: string,
+  people: string[],
+  keys: string[],
+  value: unknown = "kept",
+  { restricted = false, ended = [] as string[] } = {},
+) {
+  await admin.query(
+    `with made as (insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value,company_scoped)
+         select $1,$2,$3,k,'Visit',$4::jsonb,cardinality($6::uuid[])=0 from unnest($5::text[]) k returning id)
+     insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted,ended_at)
+       select $1,'plugin',id,s,'plugin','Visit',$7,case when s=any($8::uuid[]) then clock_timestamp() end
+         from made, unnest($6::uuid[]) s`,
+    [company, plugin, resource, JSON.stringify(value), keys, people, restricted, ended],
+  );
+}
+const ids = async (resource: string, person: string) =>
+  (
+    await admin.query<{ id: string }>(
+      `select d.id from weft.plugin_company_records d join weft.record_subjects s on s.record_id=d.id
+        where d.resource=$1 and s.subject_id=$2`,
+      [resource, person],
+    )
+  ).rows.map((row) => row.id);
+const kept = async (resource: string, person: string) =>
+  (
+    await admin.query(
+      `select d.record_key,d.version,d.value from weft.plugin_company_records d
+        where d.resource=$1 and exists(select from weft.record_subjects s where s.record_id=d.id and s.subject_id=$2)
+        order by d.record_key`,
+      [resource, person],
+    )
+  ).rows;
+
+/** One context, of an interactive operation or an ordinary one, for the database rules alone. */
+async function within<T>(
+  contactId: string,
+  operation: string | undefined,
+  use: (rules: {
+    read: (resource: string, key: string) => ReturnType<typeof readPluginRecord>;
+    series: (resource: string, prefix: string) => ReturnType<typeof readPluginSeries>;
+    check: (job: {
+      read?: string[];
+      writes?: PluginRecordWrite[];
+    }) => ReturnType<typeof checkInteractive>;
+  }) => Promise<T>,
+  by = seller,
+): Promise<T> {
+  const target: PluginContextTarget = {
+    companyId: company,
+    actor: by,
+    pluginId: PLUGIN,
+    publisher: "bottega",
+    operation: "core.plugin.records@1",
+    targetId: contactId,
+    ...(operation && { interactive: operation }),
+  };
+  const token = await issuePluginContext(business, target);
+  if (!token) throw new Error("No context");
+  try {
+    return await use({
+      read: (resource, key) => readPluginRecord(business, target, token, resource, key, ALL),
+      series: (resource, prefix) => readPluginSeries(business, target, token, resource, prefix),
+      async check({ read = [], writes }) {
+        const live = await admin.query(
+          `select k.version,p.manifest,k.code_digest digest from weft.plugins p join weft.private_plugin_packages k
+             on k.company_id=p.company_id and k.plugin=p.id where p.id=$1`,
+          [plugin],
+        );
+        const once = { key: randomUUID(), input: "a".repeat(64) };
+        const check = { ...live.rows[0], publisher: "bottega", ...(writes && { once }) };
+        return checkInteractive(business, target, token, check, {
+          read,
+          ...(writes && { writes }),
+        });
+      },
+    });
+  } finally {
+    await releasePluginContext(business, target, token);
+  }
+}
+const create = (
+  resource: string,
+  recordKey: string,
+  subjects: string[],
+  value: unknown = "new",
+): PluginRecordWrite => ({
+  op: "create",
+  resource,
+  recordKey,
+  fields: { label: "Visit", value },
+  policy: { subjects, origin: "plugin", label: "operational" },
+});
+const ask = (resource: string, recordKey: string, subject: string, value: unknown = "new") => ({
+  resource,
+  op: "create",
+  fields: { record_key: recordKey, label: "Visit", value },
+  policy: { subjects: [subject], origin: "plugin", label: "operational" },
+});
+const code = (reply: RpcResponse | undefined) => (reply?.ok ? "ok" : reply?.error.code);
+
+/** Another card in the database, as a later version would leave it. */
+async function withCard(change: string, use: () => Promise<void>) {
+  const stored = (await admin.query("select manifest from weft.plugins where id=$1", [plugin]))
+    .rows[0].manifest;
+  await admin.query("set session_replication_role=replica");
+  try {
+    await admin.query(`update weft.plugins set manifest=${change} where id=$1`, [plugin]);
+    await use();
+  } finally {
+    await admin.query("update weft.plugins set manifest=$2 where id=$1", [plugin, stored]);
+    await admin.query("reset session_replication_role");
+  }
+}
+
+it("saves a step for the contact, and reads it back alone and in its series", async () => {
+  const id = await agreed();
+  await records(STEP, [id], ["visit1_01"], "first");
+  let replies: RpcResponse[] = [];
+  stage.plugin = async ({ recordId }, rpc) => {
+    replies = [
+      await rpc("records.series", { resource: STEP, prefix: "visit1_" }),
+      await rpc("records.write", ask(STEP, "visit1_02", recordId, "second")),
+      await rpc("records.write", ask(JOINT, "visit1", recordId)),
+    ];
+    return { text: "saved" };
+  };
+  const key = randomUUID();
+  expect(await call(id, "visits.save@1", key), "save").toEqual({
+    status: "ok",
+    output: { text: "saved" },
+  });
+  // The ids that the last check proves are for the host alone.
+  expect(replies, "series").toEqual([
+    {
+      id: "1",
+      ok: true,
+      result: {
+        items: [{ record_key: "visit1_01", label: "Visit", value: "first", version: 1 }],
+        highest: "visit1_01",
+      },
+    },
+    { id: "2", ok: true, result: { status: "staged", recordKey: "visit1_02", version: 1 } },
+    { id: "3", ok: true, result: { status: "staged", recordKey: "visit1", version: 1 } },
+  ]);
+  expect(await call(id, "visits.save@1", key)).toEqual({ status: "already_saved" });
+  expect(await kept(STEP, id)).toEqual([
+    { record_key: "visit1_01", version: 1, value: "first" },
+    { record_key: "visit1_02", version: 1, value: "second" },
+  ]);
+
+  stage.plugin = async (_input, rpc) => {
+    const one = await rpc("records.read", {
+      resource: STEP,
+      recordId: "visit1_02",
+      fields: ["value"],
+    });
+    const all = await rpc("records.series", { resource: STEP, prefix: "visit1_" });
+    if (!one.ok || !all.ok) throw Error("not read");
+    return { text: JSON.stringify([one.result, (all.result as { highest: string }).highest]) };
+  };
+  expect(await call(id, "visits.show@1"), "read back").toEqual({
+    status: "ok",
+    output: { text: '[{"value":"second"},"visit1_02"]' },
+  });
+});
+
+it("tells the operation who asks, and which record proves the consent", async () => {
+  const id = await agreed();
+  const [proof] = await kept(PROOF, id);
+  // A proof that was withdrawn, with a key that sorts first, and one for another purpose. Without
+  // the triggers, which would start an erasure.
+  await admin.query("set session_replication_role=replica");
+  for (const [key, use, withdrawn] of [
+    ["0-withdrawn", "suggestions", true],
+    ["0-archive", "archive", false],
+  ] as const) {
+    await records(PROOF, [id], [key], {});
+    await records(STATE, [id], [key], { use, ref: key, withdrawn, when: null });
+  }
+  await admin.query("reset session_replication_role");
+  await call(id, "visits.show@1");
+  await call(id, "visits.look@1");
+  expect(seen, "start").toEqual([
+    {
+      operation: "visits.show@1",
+      recordId: id,
+      operatorId: seller.id,
+      proofId: proof.record_key,
+      values: {},
+    },
+    { operation: "visits.look@1", recordId: id, operatorId: seller.id, values: {} },
+  ]);
+});
+
+it.each([STEP, JOINT])("treats a %s of two people as a key never used", async (resource) => {
+  const id = await agreed();
+  const other = await contact("Bruno Verdi");
+  await records(resource, [id], ["bed1_01"], "mine");
+  await records(resource, [id, other], ["bed1_02", "bed2_01"], "ours");
+  await records(resource, [other], ["bed1_03"], "theirs");
+  await within(id, "visits.show@1", async ({ read, series }) => {
+    expect((await read(resource, "bed1_01")).status, "own").toBe("ok");
+    for (const key of ["bed1_02", "bed1_03", "never"])
+      expect(await read(resource, key), "shared read").toEqual(NEVER);
+    // The number is all that a numbering of this contact can tell about somebody else.
+    expect(await series(resource, "bed1_"), "shared series").toMatchObject({
+      items: [{ value: "mine" }],
+      highest: "bed1_03",
+    });
+    expect(await series(resource, "bed2_")).toMatchObject({ items: [], highest: null });
+  });
+  // The ordinary job of this contact reads the shared one: the rule is of the interactive call.
+  await within(id, undefined, async ({ read }) => {
+    expect((await read(resource, "bed1_02")).status).toBe("ok");
+  });
+  // The answer is the same, whoever has the record with this key.
+  const taken = (key: string) =>
+    within(id, "visits.save@1", ({ check }) => check({ writes: [create(resource, key, [id])] }));
+  expect(await taken("bed1_02"), "shared key").toBe("conflict");
+  expect(await taken("bed1_03")).toBe("conflict");
+  expect(await taken("bed1_01"), "own key").toBe("conflict");
+});
+
+it("counts a link that ended, and joins the contacts that were merged", async () => {
+  const [id, absorbed] = [await agreed("Elena Blu"), await contact("Elena Blu")];
+  const other = await contact("Bruno Verdi");
+  await records(STEP, [id, other], ["old_01"], "was shared", { ended: [other] });
+  await records(STEP, [id], ["old_02"], "was mine", { ended: [id] });
+  await records(STEP, [id, absorbed], ["old_03"], "one person");
+  await mergeContacts(business, company, owner, id, absorbed);
+  await within(id, "visits.show@1", async ({ read, series }) => {
+    expect(await read(STEP, "old_01"), "ended link").toEqual(NEVER);
+    expect(await read(STEP, "old_02")).toEqual(NEVER);
+    expect(await read(STEP, "old_03"), "merged").toMatchObject({ status: "ok" });
+    expect(await series(STEP, "old_")).toMatchObject({ items: [{ value: "one person" }] });
+  });
+});
+
+it("keeps every other type out, whatever the card in the database says", async () => {
+  const id = await agreed();
+  await records(OTHER, [id], ["x_01"]);
+  await records(ROOMS, [], ["x_01"]);
+  const [proof] = await kept(PROOF, id);
+  const refused = (resource: string, key: string, label: string) =>
+    within(id, "visits.save@1", async ({ read, series, check }) => {
+      expect(await read(resource, key), label).toEqual(NEVER);
+      expect(await series(resource, "x_"), label).toEqual(NEVER);
+      expect(await check({ writes: [create(resource, "x_02", [id])] }), label).toBe("denied");
+    });
+  await refused(OTHER, "x_01", "not listed");
+  await refused(ROOMS, "x_01", "catalogue");
+  const linked = (types: string[]) =>
+    `jsonb_set(manifest,'{actions,1,interactive,linked}','${JSON.stringify(types)}')`;
+  await withCard(linked([PROOF, STATE, ROOMS]), async () => {
+    await refused(PROOF, proof.record_key, "evidence");
+    await refused(STATE, proof.record_key, "evidence");
+    await refused(ROOMS, "x_01", "catalogue in linked");
+  });
+  // A card from a newer or a broken Weft serves no call at all.
+  const names = Array.from({ length: 8 }, (_, n) => `visits.t${n}`);
+  for (const value of [JSON.stringify([...names, STEP]), JSON.stringify(STEP)])
+    await withCard(`jsonb_set(manifest,'{actions,1,interactive,linked}','${value}')`, () =>
+      refused(STEP, "x_01", "too many"),
+    );
+  // The catalogue that the action does name is read, and has no series.
+  await within(id, "visits.keep@1", async ({ read, series }) => {
+    expect((await read(ROOMS, "x_01")).status).toBe("ok");
+    expect(await series(ROOMS, "x_")).toEqual(NEVER);
+  });
+});
+
+it("creates only for the contact alone, and changes nothing", async () => {
+  const id = await agreed();
+  const other = await contact("Bruno Verdi");
+  await records(JOINT, [id], ["own"], "before");
+  const attempt = (...writes: PluginRecordWrite[]) =>
+    within(id, "visits.keep@1", ({ check }) => check({ writes }));
+  expect(await attempt(create(JOINT, "two", [id, other])), "two people").toBe("denied");
+  const update = { op: "update", resource: JOINT, recordKey: "own", expectedVersion: 1 } as const;
+  expect(await attempt({ ...update, fields: { value: "after" } }), "update").toBe("denied");
+  expect(await attempt({ ...update, fields: { label: "after" } })).toBe("denied");
+  // All of a call or nothing.
+  expect(await attempt(create(JOINT, "new", [id]), create(JOINT, "own", [id]))).toBe("conflict");
+  expect(await kept(JOINT, id)).toEqual([{ record_key: "own", version: 1, value: "before" }]);
+  expect(await kept(JOINT, other)).toEqual([]);
+
+  // The runner refuses the same before it stages anything.
+  const codes: (string | undefined)[] = [];
+  stage.plugin = async ({ recordId }, rpc) => {
+    const { policy, ...unnamed } = ask(JOINT, "own", recordId);
+    const known = { resource: JOINT, recordId: "own", expectedVersion: 1 };
+    const evidence = { proof: "p", proofVersion: 1, purpose: "suggestions" };
+    for (const [method, params] of [
+      ["records.write", { ...known, op: "update", fields: { label: "x" } }],
+      ["records.write", { ...known, op: "link", fields: { subject: other } }],
+      ["records.write", { ...known, op: "unlink", fields: { subject: other } }],
+      [
+        "records.write",
+        { ...known, op: "bindAsset", fields: { subject: recordId, asset: other, ...evidence } },
+      ],
+      ["records.write", { ...unnamed, policy: { ...policy, subjects: [recordId, other] } }],
+      ["records.write", { ...unnamed, policy, resource: OTHER }],
+      ["records.list", { resource: JOINT, fields: ["value"] }],
+      ["numbers.read", { series: "sheets", resource: JOINT, recordId: "own" }],
+      ["records.write", unnamed],
+    ] as const)
+      codes.push(code(await rpc(method, params)));
+    return {};
+  };
+  expect(await save(id, "visits.keep@1")).toEqual({ status: "ok", output: {} });
+  expect(codes).toEqual([...Array(8).fill("denied"), "invalid"]);
+});
+
+/** What ends the right on a record after the job read it. */
+const endings: Record<string, (id: string, other: string) => Promise<unknown>> = {
+  "gets a second person": (id, other) =>
+    admin.query(
+      `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+        select company_id,kind,record_id,$2,origin,label,false from weft.record_subjects where record_id=$1`,
+      [id, other],
+    ),
+  "loses its person": (id) =>
+    admin.query("update weft.record_subjects set ended_at=clock_timestamp() where record_id=$1", [
+      id,
+    ]),
+  "is removed": (id) => admin.query("delete from weft.plugin_company_records where id=$1", [id]),
+  "is stopped by an erasure": () =>
+    admin.query(
+      `insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status)
+        select $1,s.subject_id,$2,$3,'archive','owner','queued' from weft.record_subjects s
+          join weft.plugin_company_records d on d.id=s.record_id where d.record_key='end_01'`,
+      [company, plugin, PLUGIN],
+    ),
+};
+it.each(
+  Object.keys(endings).flatMap((name) =>
+    (["records.read", "records.series"] as const).flatMap((method) =>
+      (["show", "save"] as const).map((operation) => [name, method, operation] as const),
+    ),
+  ),
+)("gives no answer from a record that %s after %s of a %s", async (name, method, operation) => {
+  const id = await agreed();
+  const other = await contact("Bruno Verdi");
+  await records(STEP, [id], ["end_01"], "mine");
+  const [record] = await ids(STEP, id);
+  stage.plugin = async ({ recordId }, rpc) => {
+    const reply =
+      method === "records.read"
+        ? await rpc(method, { resource: STEP, recordId: "end_01", fields: ["value"] })
+        : await rpc(method, { resource: STEP, prefix: "end_" });
+    expect(JSON.stringify(reply)).toContain("mine");
+    if (operation === "save") await rpc("records.write", ask(JOINT, "copy", recordId, "mine"));
+    return { text: "mine" };
+  };
+  stage.after = () => endings[name]?.(record ?? "", other) ?? Promise.reject(Error(name));
+  try {
+    const answer = operation === "save" ? await save(id) : await call(id, "visits.show@1");
+    expect(answer, name).toEqual({ status: "permission_lost" });
+    expect(await kept(JOINT, id)).toEqual([]);
+  } finally {
+    await admin.query("delete from weft.purpose_erasures where purpose='archive'");
+    await admin.query("delete from weft.plugin_company_records where resource in ($1,$2)", [
+      STEP,
+      JOINT,
+    ]);
+  }
+});
+
+it("gives a restricted record only to the person in charge, and proves it again", async () => {
+  const id = await contact();
+  await records(JOINT, [id], ["free_01"], "free");
+  await records(JOINT, [id], ["free_02"], "restricted", { restricted: true });
+  const all = await ids(JOINT, id);
+  const answers = (by: WebActor) =>
+    within(
+      id,
+      "visits.look@1",
+      async ({ read, series, check }) => {
+        const many = await series(JOINT, "free_");
+        return [
+          (await read(JOINT, "free_01")).status,
+          (await read(JOINT, "free_02")).status,
+          many.status === "ok" && many.items.map((item) => item.value),
+          await check({ read: all }),
+        ];
+      },
+      by,
+    );
+  expect(await answers(seller), "in charge").toEqual(["ok", "ok", ["free", "restricted"], "ready"]);
+  expect(await answers(colleague), "colleague").toEqual(["ok", "denied", ["free"], "denied"]);
+});
+
+it("proves again that the operation names the type of a record", async () => {
+  const id = await agreed();
+  await records(STEP, [id], ["again_01"]);
+  const read = await ids(STEP, id);
+  const again = (operation: string) => within(id, operation, ({ check }) => check({ read }));
+  expect(await again("visits.show@1")).toBe("ready");
+  expect(await again("visits.look@1"), "listed").toBe("denied");
+});
+
+it("keeps a consent whose proof belongs to two people", async () => {
+  const id = await agreed();
+  const other = await contact("Bruno Verdi");
+  const [proof] = await ids(PROOF, id);
+  await admin.query(
+    `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+      select company_id,kind,record_id,$2,origin,label,restricted from weft.record_subjects where record_id=$1`,
+    [proof, other],
+  );
+  await records(STEP, [id], ["both_01"], "mine");
+  stage.plugin = async ({ recordId }, rpc) => {
+    const reply = await rpc("records.series", { resource: STEP, prefix: "both_" });
+    await rpc("records.write", ask(STEP, "both_02", recordId));
+    return { text: code(reply) };
+  };
+  expect(await save(id), "shared proof").toEqual({ status: "ok", output: { text: "ok" } });
+  expect(seen).toEqual([
+    expect.objectContaining({ proofId: (await kept(PROOF, id))[0].record_key }),
+  ]);
+  expect(await kept(STEP, id)).toHaveLength(2);
+});
+
+it("saves nothing when the consent ends during the job, or has another proof", async () => {
+  const id = await agreed();
+  stage.plugin = async ({ recordId }, rpc) => {
+    await rpc("records.write", ask(STEP, "late_01", recordId));
+    return {};
+  };
+  stage.after = async () => {
+    await records(PROOF, [id], ["0-newer"], {});
+    const state = { use: "suggestions", ref: "0-newer", withdrawn: false, when: null };
+    await records(STATE, [id], ["0-newer"], state);
+  };
+  const key = randomUUID();
+  expect(await call(id, "visits.save@1", key), "another proof").toEqual({ status: "busy" });
+  expect(await kept(STEP, id)).toEqual([]);
+  // The same call goes on with the new one, so its key was not used.
+  stage.after = async () => {};
+  expect(await call(id, "visits.save@1", key)).toEqual({ status: "ok", output: {} });
+  expect(seen.at(-1)).toMatchObject({ proofId: "0-newer" });
+  stage.after = () =>
+    admin.query(
+      `update weft.plugin_company_records d set value=d.value||'{"withdrawn":true}',version=d.version+1
+        from weft.record_subjects s where s.record_id=d.id and s.subject_id=$1 and d.resource=$2`,
+      [id, STATE],
+    );
+  expect(await save(id)).toEqual({ status: "consent_missing" });
+});
+
+it("saves one of two calls that chose the same number", async () => {
+  const id = await agreed();
+  let arrived = 0;
+  let open = () => {};
+  const both = new Promise<void>((resolve) => {
+    open = resolve;
+  });
+  stage.plugin = async ({ recordId }, rpc) => {
+    const reply = await rpc("records.series", { resource: STEP, prefix: "pair_" });
+    expect(reply).toMatchObject({ ok: true, result: { items: [], highest: null } });
+    await rpc("records.write", ask(STEP, "pair_01", recordId));
+    if (++arrived === 2) open();
+    await both;
+    return {};
+  };
+  const answers = await Promise.all([save(id), save(id)]);
+  expect(answers.map(({ status }) => status).sort()).toEqual(["conflict", "ok"]);
+  expect(await kept(STEP, id)).toHaveLength(1);
+});

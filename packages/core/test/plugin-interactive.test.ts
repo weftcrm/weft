@@ -152,7 +152,7 @@ it("asks the database for a consent only in a read, for its own contact and purp
 
 it("stages only a new record or an update, of a type of the contact", () => {
   const manifest = { data: { adds: { recordTypes: ["panels.note"] } }, ui: [], actions: [] };
-  const work = { writes: true, reads: ["panels.stock"], manifest, staged: [] };
+  const work = { writes: true, reads: ["panels.stock"], linked: [], manifest, staged: [] };
   const write = (params: object, patch: object = {}) =>
     interactiveRefusal({ ...work, ...patch } as unknown as InteractiveWork, "contact", {
       id: "1",
@@ -165,4 +165,35 @@ it("stages only a new record or an update, of a type of the contact", () => {
     expect(write({ op }), String(op)).toBe("denied");
   expect(write({ resource: "panels.stock" })).toBe("denied");
   expect(write({}, { writes: false })).toBe("denied");
+});
+
+it("reads and creates a linked type, only when it is named and for its purpose", () => {
+  const erased = { resource: "panels.fitting", purpose: "suggestions", erase: "record" };
+  const data = { adds: { recordTypes: [] }, purposeErasure: { records: [erased] } };
+  const work = {
+    writes: true,
+    purpose: "suggestions",
+    reads: ["panels.stock"],
+    linked: ["panels.fitting"],
+    manifest: { data, ui: [], actions: [] },
+    staged: [],
+  };
+  const ask = (method: string, params: object = {}, patch: object = {}) =>
+    interactiveRefusal({ ...work, ...patch } as unknown as InteractiveWork, "contact", {
+      id: "1",
+      token: "t",
+      method,
+      params: { resource: "panels.fitting", op: "create", ...params },
+    } as Parameters<typeof interactiveRefusal>[2]);
+  const policy = (...subjects: string[]) => ({ policy: { subjects } });
+  for (const method of ["records.read", "records.series", "records.write"]) {
+    expect(ask(method, policy("contact")), method).toBeUndefined();
+    expect(ask(method, {}, { linked: [] }), method).toBe("denied");
+    expect(ask(method, {}, { purpose: undefined }), method).toBe("denied");
+  }
+  expect(ask("records.write", policy("contact", "other"))).toBe("denied");
+  expect(ask("records.write", {}, { writes: false })).toBe("denied");
+  for (const op of ["update", "link", "unlink", "bindAsset"])
+    expect(ask("records.write", { op }), op).toBe("denied");
+  expect(ask("numbers.assign")).toBe("denied");
 });

@@ -334,6 +334,8 @@ const WEB_PLUGINS = [
   "function weft.interactive_consent(p_token bytea, p_plugin text, p_target uuid, p_subject uuid, p_purpose text): EXECUTE",
   "function weft.interactive_record_list(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_fields text[], p_limit integer, p_after text): EXECUTE",
   "function weft.interactive_record_read(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_record_key text, p_fields text[]): EXECUTE",
+  "function weft.interactive_record_series(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_prefix text): EXECUTE",
+  "function weft.interactive_proof(p_token bytea, p_plugin text, p_target uuid): EXECUTE",
   "function weft.interactive_record_write(p_token bytea, p_plugin text, p_target uuid, p_op text, p_resource text, p_record_key text, p_fields jsonb, p_expected_version integer, p_idempotency_key uuid): EXECUTE",
   "function weft.interactive_runner_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
   "function weft.plugin_context_issue(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_parent bytea, p_caller text, p_publisher text): EXECUTE",

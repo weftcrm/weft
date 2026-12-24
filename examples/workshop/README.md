@@ -142,6 +142,15 @@ A page repeats a `busy` answer after `Retry-After`, and a lost answer with the
 same key. After `already_saved` it asks for the present state with a read
 operation, which this sample does not have. Weft does not add a screen for this operation.
 
+`workshop.fit@1` saves the next step of a visit in `workshop.fitting`, a company
+record type with subjects that the action names in `linked`. `plugin.mjs` reads
+the steps of the visit with one `records.series`, stops if `highest` shows that a
+step is missing, and creates `<visit>_01`, `<visit>_02` and so on. Each record
+belongs to the contact of the call alone and names the person who asked, from
+`input.operatorId`. The page chooses `visit` once, for example with
+`crypto.randomUUID()`, for each contact. If two pages save the same number, one
+gets `conflict` and asks again.
+
 ## Structure of a product line
 
 The line flow uses every optional part of engine `0.1.1`, so its manifest

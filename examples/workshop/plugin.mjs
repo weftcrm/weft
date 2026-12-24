@@ -5,12 +5,43 @@ import { createInterface } from "node:readline";
 const lines = createInterface({ input: process.stdin })[Symbol.asyncIterator]();
 for await (const line of lines) {
   const { token, input } = JSON.parse(line);
+  const ask = async (id, method, params) => {
+    process.stdout.write(JSON.stringify({ id, method, token, params }) + "\n");
+    return JSON.parse((await lines.next()).value);
+  };
+  // One more step of a visit. A step is a company record linked to this contact alone, and it
+  // never changes: the last one is the state.
+  if (input.operation === "workshop.fit@1") {
+    const resource = "workshop.fitting";
+    const { visit, height } = input.values;
+    if (!/^[a-z0-9-]{8,36}$/.test(visit)) throw Error("Invalid visit");
+    const prefix = visit + "_";
+    const series = await ask("steps", "records.series", { resource, prefix });
+    if (!series.ok) throw Error("Steps not read");
+    const { items, highest } = series.result;
+    const last = items.at(-1);
+    // A higher number belongs to a step that was lost, or that this contact may not see.
+    if (last && last.record_key !== highest) throw Error("A step is missing");
+    const number = last ? Number(last.record_key.slice(prefix.length)) + 1 : 1;
+    if (number > 99) throw Error("The visit is full");
+    const saved = await ask("step", "records.write", {
+      resource,
+      op: "create",
+      fields: {
+        record_key: prefix + String(number).padStart(2, "0"),
+        label: "Fitting",
+        // Weft names the person who asks. The page cannot choose it.
+        value: { height, by: input.operatorId },
+      },
+      policy: { subjects: [input.recordId], origin: "plugin", label: "operational" },
+    });
+    if (!saved.ok) throw Error("Step not saved");
+    const result = { number, ...(last && { previous: last.value.height }) };
+    process.stdout.write(JSON.stringify({ type: "done", token, result }) + "\n");
+    break;
+  }
   // A person waits for this one. It reads and writes only this plugin's records of that contact.
   if (input.operation === "workshop.estimate@1") {
-    const ask = async (id, method, params) => {
-      process.stdout.write(JSON.stringify({ id, method, token, params }) + "\n");
-      return JSON.parse((await lines.next()).value);
-    };
     const resource = "workshop.estimate";
     const recordId = "latest";
     const { width, pieces } = input.values;

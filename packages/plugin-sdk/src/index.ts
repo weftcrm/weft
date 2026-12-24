@@ -37,8 +37,13 @@ export interface PluginInteractiveInput<Values = Readonly<Record<string, unknown
   /** `<id>@<version>` of the declared action. */
   operation: string;
   /** The contact. `records.*` calls reach this plugin's records of this contact alone,
-   * and the company catalogues that the action names in `reads`. */
+   * the records of the types in `linked` that have this contact as their only person, and the
+   * company catalogues that the action names in `reads`. */
   recordId: string;
+  /** The person who asks, given by Weft. */
+  operatorId: string;
+  /** Only with a `purpose`: the key of the record that proves the contact's live consent. */
+  proofId?: string;
   /** Already checked against the declared `inputSchema`. */
   values: Values;
 }

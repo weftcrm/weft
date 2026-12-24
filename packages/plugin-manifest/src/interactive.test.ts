@@ -178,6 +178,104 @@ describe("interactive operations", () => {
     });
   });
 
+  describe("linked", () => {
+    const names = Array.from({ length: 9 }, (_, n) => `panels.link${n}`);
+    const text = { question: "Question", explanation: "Explanation", decline: "Decline" };
+    const wording = { ...text, detail: "Detail", yes: "Yes", no: "No" };
+    const links = (patch: Any = {}) => ({
+      adds: {
+        companyRecordTypes: [...names, "panels.stock", "panels.proof", "panels.state"],
+      },
+      companySchemas: {
+        "panels.link0": { visibility: "all", immutable: true },
+        "panels.stock": { scope: "company" },
+        "panels.proof": { immutable: true },
+        "panels.state": { publicFields: { use: "text", ref: "text", withdrawn: "boolean" } },
+      },
+      consentEvidence: {
+        proof: "panels.proof",
+        state: "panels.state",
+        purposes: ["advice"],
+        fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn" },
+      },
+      consentRequests: {
+        advice: {
+          version: "1",
+          self: wording,
+          parent: wording,
+          soleParent: wording,
+          guardian: wording,
+        },
+      },
+      grants: [...names, "panels.stock", "panels.proof", "panels.state"].map((resource) => ({
+        resource,
+        op: "read",
+        fields: ["value"],
+      })),
+      ...patch,
+    });
+    const linking = (linked: unknown, patch?: Any, action: Any = {}, more: Any = {}) =>
+      card({ linked, ...more }, action, {}, links(patch));
+
+    it("names up to eight types and tells the owner what it reads and creates", () => {
+      const summary = (action: Any) => {
+        const checked = checkManifest(linking(names.slice(0, 2), {}, action));
+        if (!checked.ok) throw Error(JSON.stringify(checked.issues));
+        return checked.summary;
+      };
+      const said = '"panels.link0", "panels.link1"';
+      expect(summary({}).en).toContain(
+        `With "panels.estimate@1" it also reads the records ${said}, only those in which the contact is the only person.`,
+      );
+      expect(summary({}).it).toContain(
+        `Con "panels.estimate@1" legge anche i record ${said}, solo quelli in cui il contatto è l’unica persona.`,
+      );
+      expect(summary(write).en).toContain(`it also reads and creates the records ${said}`);
+      expect(summary(write).it).toContain(`legge e crea anche i record ${said}`);
+      expect(validate(linking(names.slice(0, 8)))).toBe(true);
+      expect(code(linking(names.slice(0, 8)))).toBe("ok");
+      for (const linked of [[], names, ["panels.link0", "panels.link0"], "panels.link0", [1]]) {
+        expect(code(linking(linked)), JSON.stringify(linked)).not.toBe("ok");
+        expect(validate(linking(linked)), JSON.stringify(linked)).toBe(false);
+      }
+    });
+
+    it("refuses a catalogue, evidence of consent, an unknown type and one it may not read", () => {
+      const refused = {
+        code: "reference",
+        path: "manifest.actions[0].interactive.linked[1]",
+      };
+      for (const name of ["panels.stock", "panels.proof", "panels.state", "panels.other"])
+        expect(checkManifest(linking(["panels.link0", name])), name).toMatchObject({
+          issues: [refused],
+        });
+      const { grants } = links();
+      const unread = { grants: grants.filter(({ resource }) => resource !== "panels.link1") };
+      expect(checkManifest(linking(names.slice(0, 2), unread))).toMatchObject({
+        issues: [refused],
+      });
+      // A type of the contact needs no name here.
+      const adds = { ...links().adds, recordTypes: ["panels.answer"] };
+      expect(code(linking(["panels.answer"], { adds }))).toBe("reference");
+    });
+
+    it("names a type of a purpose only in an operation of that purpose", () => {
+      const records = [...names, "panels.stock", "panels.proof", "panels.state"].map(
+        (resource) => ({
+          resource,
+          purpose: "advice",
+          erase: ["panels.link0", "panels.proof", "panels.state"].includes(resource)
+            ? "record"
+            : "none",
+        }),
+      );
+      const erased = { purposeErasure: { version: 1, records } };
+      expect(code(linking(["panels.link1"], erased))).toBe("ok");
+      expect(code(linking(["panels.link0"], erased))).toBe("reference");
+      expect(code(linking(["panels.link0"], erased, {}, { purpose: "advice" }))).toBe("ok");
+    });
+  });
+
   it("names only a purpose that the plugin asks consent for", () => {
     expect(code(card({ purpose: "archive" }))).toBe("reference");
   });

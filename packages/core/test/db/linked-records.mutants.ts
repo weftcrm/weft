@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// Mutants of the linked record types of interactive operations (0135), one for each rule. Run
+// them with MUTANT_SUITE=linked-records scripts/record-mutants.sh.
+import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
+
+const scope = "weft.interactive_scope(jsonb,jsonb,text)";
+const linked = "weft.interactive_linked()";
+const own = "weft.interactive_own(weft.plugin_contexts,weft.plugin_company_records)";
+const enter = "weft.interactive_enter(bytea,text,uuid,text,boolean)";
+const page = "weft.interactive_page(weft.plugin_contexts,text,text,text[],text,text,integer)";
+const readable = "weft.interactive_readable(weft.plugin_contexts,text,uuid[])";
+const write = "weft.interactive_record_write(bytea,text,uuid,text,text,text,jsonb,integer,uuid)";
+const series = "weft.interactive_record_series(bytea,text,uuid,text,text)";
+const proof = "weft.interactive_proof(bytea,text,uuid)";
+
+const SAVES = "saves a step for the contact, and reads it back alone and in its series";
+const SHARED = "treats a visits.step of two people as a key never used";
+const LINKS = "counts a link that ended, and joins the contacts that were merged";
+const TYPES = "keeps every other type out, whatever the card in the database says";
+const ALONE = "creates only for the contact alone, and changes nothing";
+const AGAIN = "proves again that the operation names the type of a record";
+const ending = (name: string) =>
+  `gives no answer from a record that ${name} after records.series of a show`;
+
+export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
+  listed: mutant(TYPES, "not listed", scope, "action->'linked' ? resource", "true"),
+  evidence: mutant(
+    TYPES,
+    "evidence",
+    scope,
+    "is not true then 'linked'",
+    "is not null then 'linked'",
+  ),
+  many: mutant(TYPES, "too many", enter, "jsonb_array_length(action->'linked')>8", "false"),
+  policy: mutant(SHARED, "shared read", linked, "and c.call_linked", "and false"),
+  policy_ended: mutant(LINKS, "ended link", linked, "and c.call_linked", "and false"),
+  merged: mutant(
+    LINKS,
+    "merged",
+    "weft.interactive_alone(uuid,uuid)",
+    "weft.conversation_contact(s.subject_id)",
+    "s.subject_id",
+  ),
+  unbound: mutant(
+    SAVES,
+    "save",
+    "weft.interactive_alone(uuid,uuid)",
+    "select not exists(",
+    "select exists(select from weft.record_subjects s where s.record_id=item) and not exists(",
+  ),
+  consent: mutant(
+    "keeps a consent whose proof belongs to two people",
+    "shared proof",
+    enter,
+    "call_linked=scope='linked'",
+    "call_linked=true",
+  ),
+  page: mutant(SHARED, "own", page, "r.company_scoped<>ctx.call_linked", "r.company_scoped"),
+  ids: mutant(SAVES, "series", series, "return answer;", "return answer-'ids';"),
+  alone: mutant(
+    ending("gets a second person"),
+    "gets a second person",
+    own,
+    "weft.interactive_alone(d.id,ctx.target)",
+    "true",
+  ),
+  link: mutant(
+    ending("loses its person"),
+    "loses its person",
+    own,
+    "weft.company_link(ctx.person,d.id,false) is not null",
+    "true",
+  ),
+  charge: mutant(
+    "gives a restricted record only to the person in charge, and proves it again",
+    "colleague",
+    own,
+    "weft.company_link(ctx.person,d.id,false) is not null",
+    "true",
+  ),
+  stopped: mutant(
+    ending("is stopped by an erasure"),
+    "is stopped by an erasure",
+    own,
+    "not weft.purpose_stopped(d.plugin,d.resource,weft.purpose_subjects(d.id))",
+    "true",
+  ),
+  checked: mutant(
+    AGAIN,
+    "listed",
+    readable,
+    "when 'linked' then weft.interactive_own(ctx,d)",
+    "else weft.interactive_own(ctx,d)",
+  ),
+  removed: mutant(
+    ending("is removed"),
+    "is removed",
+    readable,
+    "(select count(distinct r) from unnest(p_read) r)=",
+    "0<=",
+  ),
+  update: mutant(ALONE, "update", write, "(ctx.call_linked and p_op<>'create')", "false"),
+  taken: mutant(
+    SHARED,
+    "shared key",
+    write,
+    "if ctx.call_linked and answer",
+    "if false and answer",
+  ),
+  people: mutant(
+    ALONE,
+    "two people",
+    write,
+    "is distinct from jsonb_build_array(p_target)",
+    "= '[]'",
+  ),
+  proof: mutant(
+    "tells the operation who asks, and which record proves the consent",
+    "start",
+    proof,
+    "and weft.valid_evidence(",
+    "and true or weft.valid_evidence(",
+  ),
+};

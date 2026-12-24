@@ -526,7 +526,7 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
       }
     }
     if (action.interactive) {
-      const { purpose, reads } = action.interactive;
+      const { purpose, reads, linked } = action.interactive;
       sentences.push(
         lang === "it"
           ? `Risponde a una persona che attende, dalla scheda di un contatto, con ${reference}.`
@@ -544,6 +544,15 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
             ? `Con ${reference} legge anche i record aziendali ${reads.map(declared).join(", ")}.`
             : `With ${reference} it also reads the company records ${reads.map(declared).join(", ")}.`,
         );
+      if (linked) {
+        const types = linked.map(declared).join(", ");
+        const writes = action.effects.includes("records.write");
+        sentences.push(
+          lang === "it"
+            ? `Con ${reference} legge${writes ? " e crea" : ""} anche i record ${types}, solo quelli in cui il contatto è l’unica persona.`
+            : `With ${reference} it also reads${writes ? " and creates" : ""} the records ${types}, only those in which the contact is the only person.`,
+        );
+      }
     }
     for (const effect of action.effects) {
       const sentence = SIDE_EFFECT[effect]?.[lang];

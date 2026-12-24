@@ -15,7 +15,7 @@ const CONTACT_READ = "core.contact.read@1";
 const CONTACT_CREATED = "core.contact.created@1";
 const PLUGIN_RECORDS = "core.plugin.records@1";
 /** The two sets of database functions take the same arguments. */
-const recordFunction = (target: PluginContextTarget, name: "list" | "read" | "write") =>
+const recordFunction = (target: PluginContextTarget, name: "list" | "read" | "series" | "write") =>
   `weft.${target.interactive === undefined ? "plugin" : "interactive"}_record_${name}`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN = /^[0-9a-f]{64}$/;
@@ -327,6 +327,25 @@ export async function liveConsent(
   );
 }
 
+const PROOF = "select weft.interactive_proof($1,$2,$3) as proof";
+/** The key of the record that proves the live consent of an interactive operation, or null. */
+export async function interactiveProof(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  bounds?: PluginCallBounds,
+): Promise<string | null> {
+  return asPluginViewer(
+    pool,
+    target,
+    async (client) => {
+      const values = [tokenDigest(token), target.pluginId, target.targetId];
+      return (await client.query<{ proof: string | null }>(PROOF, values)).rows[0]?.proof ?? null;
+    },
+    bounds,
+  );
+}
+
 /** An explicit projection. An unauthorized field refuses the whole request. */
 export async function projectPluginContact(
   pool: pg.Pool,
@@ -408,6 +427,7 @@ export type PluginRecordSeriesResult =
       readonly status: "ok";
       readonly items: readonly PluginRecordRow[];
       readonly highest: string | null;
+      readonly ids?: readonly string[];
     }
   | {
       readonly status:
@@ -634,7 +654,7 @@ export async function readPluginSeries(
       async (client) =>
         (
           await client.query<{ answer: PluginRecordSeriesResult }>(
-            "select weft.plugin_record_series($1, $2, $3, $4, $5) as answer",
+            `select ${recordFunction(target, "series")}($1, $2, $3, $4, $5) as answer`,
             [hash, target.pluginId, target.targetId, resource, prefix],
           )
         ).rows[0]?.answer,
@@ -819,6 +839,8 @@ export interface InteractiveCheck {
 export interface InteractiveJob {
   readonly read: Iterable<string>;
   readonly writes?: readonly PluginRecordWrite[];
+  /** The proof that the job was given. A record may name it. */
+  readonly proofId?: string | undefined;
 }
 export type InteractiveCheckStatus =
   | "ready"
@@ -852,7 +874,7 @@ export async function checkInteractive(
   target: PluginContextTarget,
   token: string,
   check: InteractiveCheck,
-  { read, writes }: InteractiveJob = { read: [] },
+  { read, writes, proofId }: InteractiveJob = { read: [] },
   bounds?: PluginCallBounds,
 ): Promise<InteractiveCheckStatus> {
   const hash = tokenDigest(token);
@@ -882,6 +904,12 @@ export async function checkInteractive(
         if (!live || !isDeepStrictEqual(live.manifest, check.manifest))
           throw new CommitRefusedError("denied");
         if (live.status !== "ready") return live.status;
+        if (proofId !== undefined) {
+          const values = [hash, target.pluginId, target.targetId];
+          const now = await client.query<{ proof: string | null }>(PROOF, values);
+          // The consent holds with another proof. The same call can start again with that one.
+          if (now.rows[0]?.proof !== proofId) throw new CommitRefusedError("timeout");
+        }
         for (const write of writes ?? []) {
           bounds?.signal?.throwIfAborted();
           const status = (await queryRecordWrite(client, hash, target, write))?.status;

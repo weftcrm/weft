@@ -457,7 +457,14 @@ it("answers a read and a write, and keeps no answer", async () => {
   const id = await contact();
   expect(await call(id, price)).toEqual({ status: "ok", output: { total: 42 } });
   expect(await rows(id)).toEqual([]);
-  expect(seen).toEqual([{ operation: "panels.price@1", recordId: id, values: { width: 21 } }]);
+  expect(seen).toEqual([
+    {
+      operation: "panels.price@1",
+      recordId: id,
+      operatorId: seller.id,
+      values: { width: 21 },
+    },
+  ]);
 
   stage.plugin = saving;
   const key = randomUUID();
@@ -1573,8 +1580,10 @@ it("keeps the parts of a call away from every role of the application", async ()
     "interactive_check",
     "interactive_consent",
     "interactive_issue",
+    "interactive_proof",
     "interactive_record_list",
     "interactive_record_read",
+    "interactive_record_series",
     "interactive_record_write",
     "interactive_runner_person",
   ]);
@@ -2133,13 +2142,18 @@ it("takes for a page only the records of its own scope, type and key", async () 
   }
   await admin.query("reset session_replication_role");
   // The administrator has no row policy, so the statement alone decides.
-  const page = async (target: string, resource: string, key: string | null = null) =>
+  const page = async (
+    target: string,
+    resource: string,
+    key: string | null = null,
+    linked = false,
+  ) =>
     (
       await admin.query<{ page: { items: { record_key: string }[]; ids: string[] } }>(
         `select weft.interactive_page(jsonb_populate_record(null::weft.plugin_contexts,
-          jsonb_build_object('company_id',$1::uuid,'target',$2::uuid,'call_target',$3::uuid)),
+          jsonb_build_object('company_id',$1::uuid,'target',$2::uuid,'call_target',$3::uuid,'call_linked',$7::boolean)),
           $4,$5,array['record_key'],$6,null,50) as page`,
-        [company, id, target, PLUGIN, resource, key],
+        [company, id, target, PLUGIN, resource, key, linked],
       )
     ).rows[0]?.page.items
       .map((item) => item.record_key)
@@ -2147,6 +2161,8 @@ it("takes for a page only the records of its own scope, type and key", async () 
   try {
     expect(await page(id, "panels.estimate")).toEqual(["scope-a", "scope-b"]);
     expect(await page(company, "panels.stock")).toEqual(["scope-f"]);
+    // A type of `linked`: the records with people, never one of the whole company.
+    expect(await page(id, "panels.stock", null, true)).toEqual(["scope-g"]);
     expect(await page(id, "panels.estimate", "scope-b")).toEqual(["scope-b"]);
     expect(await page(id, "panels.estimate", "scope-d")).toEqual([]);
     expect(await page(id, "panels.estimate", "scope-c")).toEqual([]);
@@ -2610,4 +2626,24 @@ it("runs the operation of the sample plugin", async () => {
     output: { millimetres: 1400, previous: 1200 },
   });
   expect(await estimate(60, key)).toEqual({ status: "already_saved" });
+
+  // Steps of one visit, in a company type with people.
+  const step = (contactId: string, height: number) =>
+    call(contactId, {
+      pluginId: "com.example.workshop",
+      operation: "workshop.fit@1",
+      input: { visit: "visit-0001", height },
+    });
+  expect(await step(id, 90)).toEqual({ status: "ok", output: { number: 1 } });
+  expect(await step(id, 95)).toEqual({ status: "ok", output: { number: 2, previous: 90 } });
+  // Another contact cannot take a number of this visit, and learns nothing of its steps.
+  expect(await step(await contact("Bruno Verdi"), 70)).toEqual({ status: "conflict" });
+  const steps = await admin.query(
+    `select d.record_key,d.value,s.subject_id from weft.plugin_company_records d
+      join weft.record_subjects s on s.record_id=d.id where d.resource='workshop.fitting' order by 1`,
+  );
+  expect(steps.rows).toEqual([
+    { record_key: "visit-0001_01", value: { height: 90, by: seller.id }, subject_id: id },
+    { record_key: "visit-0001_02", value: { height: 95, by: seller.id }, subject_id: id },
+  ]);
 });
