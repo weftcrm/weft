@@ -64,7 +64,7 @@ refused() { fails "$1" server "${@:2}" </dev/null; }
 # the edge on its bridge. Every fresh target writes its files again.
 offline() {
   sed -i '/^  edge:$/a\    ports: !reset []' "$WEFT_HOME/compose.override.yaml"
-  sed -i '/^  public:$/a\    internal: true' "$WEFT_HOME/compose.override.yaml"
+  printf 'networks:\n  public:\n    internal: true\n' >>"$WEFT_HOME/compose.override.yaml"
 }
 isolation() { ${inside:-} deploy/production/isolate.sh "$@"; }
 edge() { docker inspect -f '{{(index .NetworkSettings.Networks "weft_public").IPAddress}}' "$(dc ps -q edge)"; }
@@ -79,28 +79,66 @@ routes() {
   printf '%s\n' /mcp /.well-known/oauth-protected-resource/mcp /api/auth/sign-in/email /_next/static/sample \
     "/$(head -c 9 /dev/urandom | base64 | tr '+/' ab)"
 }
+# The status and the size of an answer. Its headers and its body stay in files.
 ask() {
-  curl -s --cacert "$root/authority" --resolve "weft.example.org:443:$address" --max-time 20 \
-    -o /dev/null -w '%{http_code}\n' "$@"
+  : >"$root/headers"
+  curl -s --cacert "$root/authority" --resolve "*:443:$address" --resolve "*:80:$address" --max-time 20 \
+    -D "$root/headers" -o "$root/body" -w '%{http_code} %{size_download}\n' "$@" || true
+}
+# The edge adds Via to what the app answered. Without the secret nothing has it.
+stopped() {
+  local want=$1 got
+  shift
+  got=$(ask "$@")
+  if test "$got" != "$want" || grep -qi '^via:' "$root/headers"; then echo "$got, not $want: $*" >&2; exit 1; fi
 }
 gated() {
-  local path address count=0
+  local path address count=0 site=https://weft.example.org peer
   address=$(edge)
   dc cp edge:/data/caddy/pki/authorities/local/root.crt "$root/authority" >/dev/null
   while read -r path; do
-    for method in GET POST; do
-      test "$(ask -X "$method" "https://weft.example.org$path")" = 401
-    done
+    for method in GET POST; do stopped '401 0' -X "$method" "$site$path"; done
     count=$((count + 1))
   done < <(routes)
   test "$count" -gt 70
-  test "$(ask -u review:sample https://weft.example.org/sign-in)" = 401
+  stopped '401 0' -u review:sample "$site/sign-in"
   printf 'user = "review:%s"\n' "$gate" >"$root/curl"
-  test "$(ask -K "$root/curl" https://weft.example.org/sign-in)" = 200
-  # The app has no port of its own and no network with a way out.
+  [[ $(ask -K "$root/curl" "$site/sign-in") == '200 '[1-9]* ]]
+  grep -qi '^via:' "$root/headers"
+  # Ways around it: methods, an upgrade, odd paths, other names, other headers.
+  stopped '401 0' -I "$site/sign-in"
+  for method in PUT PATCH DELETE OPTIONS TRACE PROPFIND SAMPLE; do stopped '401 0' -X "$method" "$site/sign-in"; done
+  stopped '401 0' --http1.1 -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+    -H 'Sec-WebSocket-Key: c2FtcGxlc2FtcGxlc2FtcA==' "$site/"
+  for path in // //sign-in /%2e%2e/sign-in /../sign-in /./sign-in /%73ign-in /sign-in%00 /sign-in%2f.. '/;/sign-in' \
+    '/sign-in?x=/ready' /ready '/\sign-in' /%0d%0asample /_next/static/../../sign-in; do
+    stopped '401 0' --path-as-is "$site$path"
+  done
+  for header in 'Authorization: Bearer sample' 'Authorization: Basic cmV2aWV3Og==' 'X-Weft-Edge-Secret: sample' \
+    'X-Forwarded-For: 127.0.0.1' 'X-Original-URL: /ready' 'Next-Action: sample'; do
+    stopped '401 0' -H "$header" "$site/sign-in"
+  done
+  # Another name finds an empty edge, or no certificate. HTTP only redirects.
+  stopped '200 0' -H 'Host: other.example.org' "$site/sign-in"
+  stopped '200 0' --http1.1 --request-target http://app:3000/sign-in "$site/"
+  stopped '000 0' -k https://other.example.org/sign-in
+  for path in /sign-in /api/auth/sign-in/email; do stopped '308 0' -X POST "http://weft.example.org$path"; done
+  grep -qi '^location: https://weft.example.org/' "$root/headers"
+  # The application has no port of its own and no network with a way out. It
+  # answers nothing without the secret of the edge, to this machine and to a
+  # container beside it, and other containers do not reach it.
   test "$(docker inspect -f '{{json .HostConfig.PortBindings}} {{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{end}}' \
     "$(dc ps -q app)")" = '{} weft_internal'
   test "$(docker network inspect -f '{{.Internal}}' weft_internal)" = true
+  peer=http://$(docker inspect -f '{{.NetworkSettings.Networks.weft_internal.IPAddress}}' "$(dc ps -q app)"):3000
+  for path in / /sign-in /api/auth/sign-in/email /stato; do
+    for method in GET POST; do stopped '403 0' -X "$method" -H 'X-Weft-Edge-Secret: sample' "$peer$path"; done
+  done
+  for network in 'weft_internal 403 0' 'weft_public closed' 'bridge closed'; do
+    test "${network#* }" = "$(docker run --rm --network "${network%% *}" --entrypoint node "weft-app:$WEFT_RELEASE" -e '
+      fetch(process.argv[1], { signal: AbortSignal.timeout(5000) }).then(async (answer) =>
+        console.log(answer.status, (await answer.text()).length), () => console.log("closed"))' "$peer/sign-in")"
+  done
   echo "$count routes closed without the secret"
 }
 # The real command runs or not, and its answer is lost.
@@ -183,6 +221,15 @@ objects() { docker volume inspect -f '{{.Mountpoint}}' weft_file_objects; }
 for text in erase keep; do
   printf '%s' "$text" >"$(objects)/$company/$(printf '%s' "$text" | sha256sum | cut -d' ' -f1)"
 done
+# The settings of outside services, as the guide writes them.
+cat >>"$WEFT_HOME/weft.env" <<'END'
+WEFT_SMTP_HOST=smtp.example.org
+WEFT_SMTP_PORT=465
+WEFT_SMTP_USER=sample
+WEFT_SMTP_PASSWORD=sample
+WEFT_SMTP_FROM=weft@example.org
+WEFT_MAIL_ALLOWLIST=operator@example.org
+END
 # A second owner has a link that nobody used yet.
 echo second@example.org | person owner >"$root/link"
 old_link=$(fresh_link "$root/link")
@@ -323,13 +370,24 @@ refused 'rights head unsealed' restore "$number"
 refused 'requires an interactive terminal' restore "$number" --accept-gap
 end=${last:0:17}59Z
 if test "$end" = "$last"; then end=$(date -u -d "$last + 1 second" +%FT%TZ); fi
-printf '%s\n' "${last:0:16}Z" "$last/$end" | person restore "$number" --accept-gap
+printf '%s\n' "${last:0:16}Z" "$last/$end" | person restore "$number" --accept-gap | tee "$root/restored"
 decided 'Colleague Operator Second'
+# Nothing that may reach an outside service stays in the settings.
+grep -q 'type again only the ones you still want: WEFT_SMTP_HOST WEFT_SMTP_PORT WEFT_SMTP_USER WEFT_SMTP_PASSWORD' "$root/restored"
+test "$(grep -E '^WEFT_(SMTP|MAIL)_' "$WEFT_HOME/weft.env" | grep -vc '=$')" = 0
+test "$(isolation check)" = on
+next() {
+  server status >"$root/status" 2>&1 || true
+  test "$(grep -c 'Next: ' "$root/status")" = 1
+  grep -qxF "Next: $1" "$root/status"
+}
+next 'isolate.sh off, then open --review'
 shows "without the decisions of $last/$end from archive $number" status
 offline
 # Step 1: only the web, behind the secret, for an owner with a new sign-in.
 fails 'run isolate.sh off' person open --review </dev/null
 isolation off
+next 'open --review'
 fails 'the review of this restored copy is not closed' person open --allow-delivery </dev/null
 opens() {
   person open --review </dev/null >"$root/open"
@@ -366,8 +424,8 @@ printf '{"gate":"%s","link":"%s","newPassword":"%s"}' "$gate" "$(fresh_link "$ro
 breaks close '/usr/bin/docker "$@";'
 if printf '%s\n' '' 1 'CLOSE THE REVIEW' | person review >"$root/review" 2>&1; then exit 1; fi
 rm /usr/local/bin/docker
-grep -q 'job: sample.outside' "$root/review"
-grep -q 'message: sample' "$root/review"
+grep -qE '^[0-9]+\. job: sample.outside [0-9a-f]{12} [0-9-]{10}T[0-9:]{8}' "$root/review"
+grep -qE '^[0-9]+\. message: sample [0-9a-f]{12} [0-9-]{10}T[0-9:]{8}' "$root/review"
 grep -q 'Dismissed, owners included: Second' "$root/review"
 grep -q 'Next: seal, then open --allow-delivery' "$root/review"
 closed
@@ -375,9 +433,12 @@ fails 'no review to do' person open --review </dev/null
 server seal
 test "$(echo "select string_agg(name,' ' order by name) from weft_auth.users where deactivated_at is null" | sql)" = 'Colleague Operator'
 test "$(waiting)" = 'dead failed'
+# A colleague who may enter again needs a new password and a new authenticator.
+test "$(echo "select string_agg(u.name,' ') from weft_auth.accounts a join weft_auth.users u on u.id=a.user_id where a.password<>'reset required'" | sql)" = Operator
 # Step 2: everything else, without the secret and with the same session.
 person open --allow-delivery </dev/null
 test "$(running)" = "$all"
+next 'nothing, Weft is open'
 test ! -e "$WEFT_HOME/gate"
 echo '{}' | browser home
 test "$(logins)" = 'weft_assistant weft_business weft_indexer weft_jobs weft_migrator weft_runtime'
@@ -397,7 +458,8 @@ cp "$root/sealed.head" "$WEFT_HEADS/$company.head"
 breaks replay
 if server restore "$number" >"$root/half" 2>&1; then exit 1; fi
 rm /usr/local/bin/docker
-grep -q 'Next: empty unfinished, then the same restore' "$root/half"
+grep -q 'Next: empty unfinished, then restore' "$root/half"
+next 'empty unfinished, then restore. Nobody opened a copy on this machine'
 hostname | person empty unfinished
 server restore "$number"
 # The owner dismissed at the review does not come back with the old archive.

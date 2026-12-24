@@ -12,12 +12,18 @@
 #
 # The machine opens the disk with a key on its own encrypted system disk. The
 # passphrase opens it on another machine, when this one is lost. When the script
-# stopped halfway, run the same command: it goes on and never formats twice.
+# stopped halfway, run the same command: it goes on, or says what to do first. It
+# never formats a disk that was mounted.
 set -euo pipefail
 PATH=$PATH:/usr/sbin:/sbin
 name=weft-backups place=/mnt/weft-backups keyfile=/etc/weft-backups.key
 mapper=/dev/mapper/$name
-fail() { echo "prepare-disk: $*. Nothing was changed." >&2; exit 1; }
+# What is being written, from just before it starts until it is complete.
+step=/etc/weft-backups.step
+starts() { echo "$1" > "$step"; sync "$step"; }
+ends() { rm "$step"; sync /etc; }
+stopped() { [ "$(cat "$step" 2>/dev/null)" = "$1" ]; }
+fail() { echo "prepare-disk: $*. The disk was not changed." >&2; exit 1; }
 [ "$(id -u)" = 0 ] || fail "run as root"
 disk=${1:-}
 [[ $# = 1 && $disk =~ ^/dev/disk/by-id/[A-Za-z0-9._:+@-]+$ ]] ||
@@ -46,7 +52,14 @@ untouched() {
   # Partitions, encrypted layers and volumes are lines after the first.
   [ "$(lsblk -nrpo NAME "$real")" = "$real" ] || fail "$disk has partitions or volumes"
   if grep -q "^$real " /proc/swaps; then fail "$disk is swap space"; fi
-  blank || fail "$disk is not blank. If nobody needs what is on it, wipe it on purpose with
+  if blank; then return; fi
+  if stopped "encrypting $disk"; then
+    fail "an earlier run on this machine stopped while it encrypted $disk. Nothing was ever stored on it. Clear what it left with
+  dd if=/dev/zero of=$disk bs=1M count=64 conv=fsync
+Then run this again"
+  fi
+  fail "$disk is not blank. A backup disk of another machine opens with its passphrase, see the guide.
+If nobody needs what is on it, wipe it on purpose with
   blkdiscard --zeroout $disk
 or, on a disk without that function, with
   dd if=/dev/zero of=$disk bs=4M status=progress
@@ -67,12 +80,15 @@ else
   if grep -qE "^$name[[:space:]]" /etc/crypttab 2>/dev/null; then fail "$name is in /etc/crypttab for another disk"; fi
   if findmnt --fstab "$place" >/dev/null; then fail "$place is in /etc/fstab"; fi
   before=$(identity)
-  lsblk -do NAME,SIZE,MODEL,SERIAL "$real"
-  echo "This disk will hold only the archives of Weft. Type its name again to go on:"
+  echo "This disk will be encrypted. EVERYTHING ON IT WILL BE LOST:"
+  echo "  path    $disk"
+  for field in SIZE MODEL SERIAL; do
+    printf '  %-7s %s\n' "${field,,}" "$(lsblk -dno "$field" "$real" | grep . || echo "not reported")"
+  done
+  echo "It looks blank, but the check reads only samples and can miss data. Type its path again to go on:"
   read -r answer
-  [ "$answer" = "$disk" ] || fail "another name"
+  [ "$answer" = "$disk" ] || fail "another path"
   # A person took time to answer, so nothing seen before counts any more.
-  [ "$(identity)" = "$before" ] || fail "$disk is another disk now"
   untouched
   umask 077
   if [ ! -s "$keyfile" ]; then
@@ -80,7 +96,11 @@ else
     sync "$keyfile.new"
     mv "$keyfile.new" "$keyfile"
   fi
+  starts "encrypting $disk"
+  # The samples took time too: this is the last look before the first write.
+  [ "$(identity)" = "$before" ] || { ends; fail "$disk is another disk now"; }
   cryptsetup luksFormat --batch-mode --type luks2 "$real" "$keyfile"
+  ends
 fi
 
 if [ "$(cryptsetup luksDump "$real" | grep -cE '^ +[0-9]+: luks2$')" -lt 2 ]; then
@@ -90,11 +110,19 @@ if [ "$(cryptsetup luksDump "$real" | grep -cE '^ +[0-9]+: luks2$')" -lt 2 ]; th
   done
 fi
 [ -e "$mapper" ] || cryptsetup open --key-file "$keyfile" "$real" "$name"
-[ -n "$(wipefs --noheadings --output TYPE "$mapper")" ] || mkfs.ext4 -q -L "$name" "$mapper"
+uuid=$(cryptsetup luksUUID "$real")
+if stopped "formatting $uuid"; then
+  echo "An earlier run stopped while it formatted this disk, before its first use. The formatting starts again."
+fi
+if stopped "formatting $uuid" || [ -z "$(wipefs --noheadings --output TYPE "$mapper")" ]; then
+  starts "formatting $uuid"
+  mkfs.ext4 -q -F -L "$name" "$mapper"
+  ends
+fi
 mkdir -p "$place"
 # A missing disk must not stop the start of the machine: Weft refuses and warns.
 # shellcheck disable=SC2059
-crypt=$(printf "$crypt" "$(cryptsetup luksUUID "$real")")
+crypt=$(printf "$crypt" "$uuid")
 grep -qxF "$crypt" /etc/crypttab 2>/dev/null || echo "$crypt" >> /etc/crypttab
 grep -qxF "$mounted" /etc/fstab || echo "$mounted" >> /etc/fstab
 systemctl daemon-reload
