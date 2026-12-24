@@ -35,15 +35,24 @@ async function start(order = false) {
     suppliers: ["Joinery"],
     lines: ["line"],
     originals: [],
-    links: [],
+    links: [{ line: "line", recipient: "recipient-person", reference: "reference-person" }],
   };
   const block = order ? { order: "order" } : { lines: ["line"], accepted: true };
-  const show = (lines = list.lines) =>
-    act(async () => {
+  const show = (lines = list.lines, person = "person", quote = "quote") => {
+    const links = list.links.map((one) => ({ ...one, recipient: `recipient-${person}` }));
+    if (person !== "person") for (const one of links) one.reference = `reference-${person}`;
+    return act(async () => {
       root.render(
-        <Documents quote="quote" person="person" it={false} {...block} list={{ ...list, lines }} />,
+        <Documents
+          quote={quote}
+          person={person}
+          it={false}
+          {...block}
+          list={{ ...list, lines, links }}
+        />,
       );
     });
+  };
   await show();
   leave = async () => {
     // React holds the next page back while an action of this one still waits.
@@ -90,6 +99,7 @@ afterEach(async () => {
 it("holds the rule in every order of six events", async () => {
   let runs = 0;
   let refusedRuns = 0;
+  let otherRuns = 0;
   let sentences = 0;
   // Each run repeats the choices of the one before and changes the last that has another option.
   const choices: { at: number; of: number }[] = [];
@@ -98,13 +108,15 @@ it("holds the rule in every order of six events", async () => {
     await submit("preview");
     await replyAction(0, pdf("first"));
     /** The actions in the order of their start. The page sends one at a time. */
-    const started: { name: string; before: number; answer: object; ended?: boolean }[] = [];
+    const started: { name: string; answer: object; ended?: boolean }[] = [];
     const names: string[] = [];
-    let refusals = 0;
+    // The block is closed, or belongs to another person.
+    let closed = false;
+    let other = false;
     let answered = 0;
     let asked = 0;
     const begin = (name: string, mode: string, answer: object) => async () => {
-      started.push({ name, before: refusals, answer });
+      started.push({ name, answer });
       await submit(mode);
     };
     // The answers of actions that the page has sent, in the order of the actions.
@@ -115,7 +127,7 @@ it("holds the rule in every order of six events", async () => {
         answered++;
         await replyAction(answered, next.answer);
         // The server also renders the page again, with a new list.
-        if ("url" in next.answer) await show();
+        if ("url" in next.answer) await show(undefined, other ? "other" : undefined);
       }
     };
     const end = (name: string) => async () => {
@@ -132,14 +144,26 @@ it("holds the rule in every order of six events", async () => {
         can.push([
           "check refused",
           () => {
-            refusals++;
+            // The refusal of the first person says nothing about the other one.
+            closed = !other;
             return replyCheck(asked++, no());
           },
         ]);
       } else can.push(["start check", ask]);
-      if (fresh("open")) can.push(["start open", begin("open", "preview", pdf("open"))]);
+      if (!other)
+        can.push([
+          "other person",
+          () => {
+            other = true;
+            closed = false;
+            return show(undefined, "other");
+          },
+        ]);
+      // The other person starts nothing here: what appears could only be of the first.
+      if (!other && fresh("open") && form("preview"))
+        can.push(["start open", begin("open", "preview", pdf("open"))]);
       for (const name of ["issue", "new link"])
-        if (fresh(name) && (name === "issue" || !fresh("issue")) && form("confirm"))
+        if (!other && fresh(name) && (name === "issue" || !fresh("issue")) && form("confirm"))
           can.push([`start ${name}`, begin(name, "confirm", link(name.replace(" ", "-")))]);
       for (const name of ["open", "issue", "new link"])
         if (ready(name)) can.push([`end ${name}`, end(name)]);
@@ -147,12 +171,14 @@ it("holds the rule in every order of six events", async () => {
     };
     const holds = () => {
       const page = place.innerHTML;
-      if (refusals) expect(page, names.join(", ")).not.toContain("pdf-first");
-      for (const { before, answer } of started)
-        if (before < refusals)
-          for (const secret of ["pdf-open", "link-issue", "link-new-link"])
-            if (JSON.stringify(answer).includes(secret))
-              expect(page, names.join(", ")).not.toContain(secret);
+      const own = /(pdf|link)-(first|open|issue|new-link)|(recipient|reference)-person/;
+      if (closed || other) expect(page, names.join(", ")).not.toMatch(own);
+      if (closed) {
+        expect(page, names.join(", ")).not.toMatch(/<(form|input|a|code)\b/);
+        expect(place.querySelectorAll("button"), names.join(", ")).toHaveLength(1);
+        expect(place.textContent, names.join(", ")).toContain("Load the page again");
+      } else
+        expect(page, names.join(", ")).toContain(other ? "recipient-other" : "recipient-person");
     };
     for (let step = 0; step < 6; step++) {
       const can = events();
@@ -170,26 +196,28 @@ it("holds the rule in every order of six events", async () => {
     while (checks.length > asked) await replyCheck(asked++, yes());
     holds();
     const last = started.findLast((one) => "url" in one.answer);
-    if (last && last.before === refusals)
+    if (last && !closed && !other)
       expect(place.innerHTML, names.join(", ")).toContain(`link-${last.name.replace(" ", "-")}<`);
-    if (last && last.before < refusals) {
+    if (last && closed) {
       expect(place.textContent, names.join(", ")).toContain("The document may have been issued.");
       sentences++;
     }
     await leave();
     runs++;
-    if (refusals) refusedRuns++;
+    if (closed) refusedRuns++;
+    if (other) otherRuns++;
     while (choices.length && (choices.at(-1)?.at ?? 0) + 1 >= (choices.at(-1)?.of ?? 0))
       choices.pop();
     const turn = choices.at(-1);
     if (turn) turn.at++;
   } while (choices.length);
-  // Leaves a page for the clean up, and shows that both sides of the rule were reached.
+  // Leaves a page for the clean up, and shows that every side of the rule was reached.
   await start();
-  expect({ runs, refusedRuns, sentences }).toEqual({
-    runs: 1462,
-    refusedRuns: 535,
-    sentences: 472,
+  expect({ runs, refusedRuns, otherRuns, sentences }).toEqual({
+    runs: 2438,
+    refusedRuns: 398,
+    otherRuns: 1113,
+    sentences: 366,
   });
 }, 60_000);
 
@@ -213,6 +241,30 @@ it("asks about all that it listed, for the person who opened the page", async ()
     originals: [],
     writes: true,
   });
+});
+
+it("starts from zero for another quote of the same person", async () => {
+  const { place, show } = await start();
+  await submit("preview");
+  await replyAction(0, pdf("first"));
+  await ask();
+  await show(undefined, undefined, "second");
+  expect(place.innerHTML).not.toContain("pdf-first");
+  await replyCheck(0, no());
+  expect(form("preview"), "the refusal was about the first quote").toBeTruthy();
+});
+
+it("loads the page again with the only button of a closed block", async () => {
+  const { place } = await start();
+  await submit("preview");
+  await ask();
+  await replyCheck(0, no());
+  const reload = vi.spyOn(window.location, "reload").mockImplementation(() => undefined);
+  await settle(() => place.querySelector("button")?.click());
+  expect(reload).toHaveBeenCalledOnce();
+  reload.mockRestore();
+  await ask();
+  expect(checks, "a closed block asks nothing").toHaveLength(1);
 });
 
 it.each<[string, () => Response | Promise<Response>]>([
@@ -268,7 +320,7 @@ it("says what may have been issued, and names a link only for a supplier", async
     await replyCheck(0, no());
     await replyAction(1, order ? { id: "first", message: "Document issued." } : link("issue"));
     const said = [...place.querySelectorAll("[role=status]")].map((one) => one.textContent);
-    expect(said).toEqual([words, "The document is no longer on this page. Open it again."]);
+    expect(said).toEqual([words, "The document is no longer on this page. Load the page again."]);
     expect(place.innerHTML).not.toContain("link-issue");
     if (!order) await leave();
   }

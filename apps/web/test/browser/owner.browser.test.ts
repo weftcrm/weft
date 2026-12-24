@@ -8812,22 +8812,26 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         };
         expect(await ask()).toBe(200);
         await expect(documents.locator("a[download]")).toHaveCount(1);
-        // Any refusal closes the block: the file goes, with all that was said about it.
+        // Any refusal closes the block: the file and the list go, and one button is left.
         await page.route(checked, (route) => route.fulfill({ status: 403, body: "" }), {
           times: 1,
         });
         expect(await ask()).toBe(403);
         await expect(documents.locator("a[download]")).toHaveCount(0);
         await expect(documents).not.toContainText("Campi esclusi");
+        await expect(documents.locator("form")).toHaveCount(0);
         await expect(documents.getByRole("status")).toHaveText(
-          "Il documento non è più in questa pagina. Aprilo di nuovo.",
+          "Il documento non è più in questa pagina. Ricarica la pagina.",
         );
-        // An opening that was already on its way when the server refused, or when the person
-        // asked again, shows nothing and leaves the message. Its real answer is held here.
+        // The server then decides again what this person may open.
+        const again = async () => {
+          await documents.getByRole("button", { name: "Ricarica la pagina" }).click();
+          await expect(documents.getByRole("button", { name: "Anteprima" }).first()).toBeVisible();
+        };
+        await again();
+        // An opening that was already on its way when the server refused shows nothing. Its real
+        // answer is held here.
         const file = documents.locator("a[download]");
-        const gone = documents.getByText(
-          "Il documento non è più in questa pagina. Aprilo di nuovo.",
-        );
         const open = () =>
           documents
             .locator("form")
@@ -8836,7 +8840,6 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
             .evaluate((form: HTMLFormElement) => form.requestSubmit());
         await open();
         await expect(file).toHaveCount(1);
-        await expect(gone).toHaveCount(0);
         const refusedOpening = await holdAnswer(page);
         await open();
         await refusedOpening.answered;
@@ -8846,9 +8849,9 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         expect(await ask()).toBe(403);
         await expect(file).toHaveCount(0);
         await refusedOpening.release();
-        await expect(documents.locator("button[aria-busy=true]")).toHaveCount(0);
         await expect(file).toHaveCount(0);
-        await expect(gone).toHaveCount(1);
+        await expect(documents.locator("form")).toHaveCount(0);
+        await again();
         // The second request waits for the first one, so the page shows the first answer, if at
         // all, while the second is still held.
         const first = await holdAnswer(page);
@@ -8859,10 +8862,8 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await first.release();
         await second.answered;
         await expect(file).toHaveCount(0);
-        await expect(gone).toHaveCount(1);
         await second.release();
         await expect(file).toHaveCount(1);
-        await expect(gone).toHaveCount(0);
       }
 
       await page.getByRole("button", { name: "Configura pannelli" }).first().tap();

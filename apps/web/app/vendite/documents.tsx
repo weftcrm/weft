@@ -108,39 +108,36 @@ interface DocumentsProps {
   accepted?: boolean;
 }
 
-/** What an action started: after how many refusals, and with which list on the page. */
-type Started = { refusals: number; list: DocumentList };
-type Issue = Started & { url: string | undefined };
-type Block = Started & { state: DocumentState; issue: Issue | undefined };
+type Issue = { list: DocumentList; url: string | undefined };
+type Answer = { state: DocumentState; list: DocumentList; issue: Issue | undefined };
 
-export function Documents({ quote, person, list, it, order, lines, accepted }: DocumentsProps) {
-  // One rule for the whole block. While it shows or waits for a file, a pending confirmation or
-  // a link, it asks whether the person may still open all that it listed. A refusal closes all
-  // that was started before it, whenever its answer arrives. A link is shown only after a yes
-  // to a question asked after its issue.
-  const [access, setAccess] = useState<{ refusals: number; yes?: Issue | undefined }>({
-    refusals: 0,
-  });
-  const [{ state, issue, ...started }, send, waiting] = useActionState(
-    async (previous: Block, form: FormData): Promise<Block> => {
-      const from = { refusals: access.refusals, list };
+/** What the block holds belongs to one person and one quote. Another one starts from zero. */
+export function Documents(props: DocumentsProps) {
+  return <Block key={`${props.person} ${props.quote}`} {...props} />;
+}
+
+function Block({ quote, person, list, it, order, lines, accepted }: DocumentsProps) {
+  // While the block shows or waits for a file, a pending confirmation or a link, it asks whether
+  // the person may still open all that it listed. A refusal closes it until the page is loaded
+  // again. A link is shown only after a yes to a question asked after its issue.
+  const [access, setAccess] = useState<{ closed?: true; yes?: Issue | undefined }>({});
+  const [{ state, issue, ...from }, send, waiting] = useActionState(
+    async (previous: Answer, form: FormData): Promise<Answer> => {
       const state = await documentAction({}, form);
       const done = !state.pdf && (state.url || state.id);
       const kept = form.get("mode") === "revoke" ? undefined : previous.issue;
-      return { ...from, state, issue: done ? { ...from, url: state.url } : kept };
+      return { state, list, issue: done ? { list, url: state.url } : kept };
     },
-    { refusals: 0, list, state: {}, issue: undefined },
+    { state: {}, list, issue: undefined },
   );
-  const open = started.refusals === access.refusals;
-  const lost = issue && issue.refusals < access.refusals;
-  const shown = open ? state : {};
-  const link = issue?.url && !lost ? issue : undefined;
-  const held = [waiting && list, shown.pdf && started.list, link?.list].filter((l) => !!l);
+  const link = issue?.url ? issue : undefined;
+  const held = [waiting && list, state.pdf && from.list, link?.list].filter((l) => !!l);
   const asking = useRef(false);
   // A plain request, one at a time: a server action would make the person's actions wait. Any
   // answer that is not a yes is a refusal: a no, an ended session, an error or 20 seconds.
   const check = useEffectEvent(async () => {
-    if (asking.current || !held.length || document.visibilityState !== "visible") return;
+    if (access.closed || asking.current || !held.length || document.visibilityState !== "visible")
+      return;
     asking.current = true;
     const yes = await fetch("/vendite/quotes/document", {
       method: "POST",
@@ -159,7 +156,7 @@ export function Documents({ quote, person, list, it, order, lines, accepted }: D
       .then(async (response) => response.ok && (await response.json()).open === true)
       .catch(() => false);
     asking.current = false;
-    setAccess(({ refusals }) => (yes ? { refusals, yes: link } : { refusals: refusals + 1 }));
+    setAccess(yes ? { yes: link } : { closed: true });
   });
   useEffect(() => {
     const ask = () => void check();
@@ -176,19 +173,50 @@ export function Documents({ quote, person, list, it, order, lines, accepted }: D
   useEffect(() => {
     if (link && access.yes !== link) check();
   }, [link, access]);
+  const heading = (
+    <h2 className="room__heading">
+      {order
+        ? it
+          ? "Documento d’ordine"
+          : "Order document"
+        : it
+          ? "File per il fornitore"
+          : "Supplier file"}
+    </h2>
+  );
+  if (access.closed)
+    return (
+      <section className="room__section" data-plugin-documents="">
+        {heading}
+        {issue ? (
+          <p role="status">
+            {it
+              ? "Il documento potrebbe essere stato emesso. "
+              : "The document may have been issued. "}
+            {order
+              ? it
+                ? "Chi ha ancora accesso lo trova nell’elenco."
+                : "A person who still has access finds it in the list."
+              : it
+                ? "Il link non è mostrato qui. Chi ha ancora accesso lo trova nell’elenco e da lì può creare un nuovo link, che chiude quello precedente."
+                : "The link is not shown here. A person who still has access finds it in the list and can create a new link there, which closes the previous one."}
+          </p>
+        ) : null}
+        <p role="status">
+          {it
+            ? "Il documento non è più in questa pagina. Ricarica la pagina."
+            : "The document is no longer on this page. Load the page again."}
+        </p>
+        <button type="button" className="button" onClick={() => window.location.reload()}>
+          {it ? "Ricarica la pagina" : "Load the page again"}
+        </button>
+      </section>
+    );
   const hidden = <input type="hidden" name="quote" value={quote} />;
   if (!list.active && !list.originals.length) return null;
   return (
     <section className="room__section" data-plugin-documents="">
-      <h2 className="room__heading">
-        {order
-          ? it
-            ? "Documento d’ordine"
-            : "Order document"
-          : it
-            ? "File per il fornitore"
-            : "Supplier file"}
-      </h2>
+      {heading}
       {order ? (
         <>
           {list.active && list.fiscal?.revision === order ? (
@@ -289,52 +317,31 @@ export function Documents({ quote, person, list, it, order, lines, accepted }: D
           ) : null}
         </>
       )}
-      {lost ? (
-        <p role="status">
-          {it
-            ? "Il documento potrebbe essere stato emesso. "
-            : "The document may have been issued. "}
-          {order
-            ? it
-              ? "Chi ha ancora accesso lo trova nell’elenco."
-              : "A person who still has access finds it in the list."
-            : it
-              ? "Il link non è mostrato qui. Chi ha ancora accesso lo trova nell’elenco e da lì può creare un nuovo link, che chiude quello precedente."
-              : "The link is not shown here. A person who still has access finds it in the list and can create a new link there, which closes the previous one."}
-        </p>
-      ) : null}
-      {state.message && (open || !lost) ? <p role="status">{state.message}</p> : null}
-      {open ? null : (
-        <p role="status">
-          {it
-            ? "Il documento non è più in questa pagina. Aprilo di nuovo."
-            : "The document is no longer on this page. Open it again."}
-        </p>
-      )}
-      {shown.pdf ? (
+      {state.message ? <p role="status">{state.message}</p> : null}
+      {state.pdf ? (
         <a
           download="document.pdf"
-          href={"data:application/pdf;base64," + shown.pdf.replace(/\s/g, "")}
+          href={"data:application/pdf;base64," + state.pdf.replace(/\s/g, "")}
         >
           document.pdf
         </a>
       ) : null}
-      {shown.excluded?.length ? (
+      {state.excluded?.length ? (
         <p>
-          {it ? "Campi esclusi" : "Excluded fields"} · {shown.excluded.join(", ")}
+          {it ? "Campi esclusi" : "Excluded fields"} · {state.excluded.join(", ")}
         </p>
       ) : null}
-      {shown.supplier ? (
+      {state.supplier ? (
         <p>
-          {it ? "Fornitore" : "Supplier"} · {shown.supplier}
+          {it ? "Fornitore" : "Supplier"} · {state.supplier}
         </p>
       ) : null}
-      {shown.reference ? <p>{shown.reference}</p> : null}
-      {shown.pendingIssue && (order || accepted) ? (
+      {state.reference ? <p>{state.reference}</p> : null}
+      {state.pendingIssue && (order || accepted) ? (
         <form action={send}>
           {hidden}
           <input type="hidden" name="mode" value="confirm" />
-          <input type="hidden" name="id" value={shown.id} />
+          <input type="hidden" name="id" value={state.id} />
           {!order ? <input type="hidden" name="line" value="supplier" /> : null}
           <Submit primary label={it ? "Conferma emissione" : "Confirm issue"} />
         </form>
