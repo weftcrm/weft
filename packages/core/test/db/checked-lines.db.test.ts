@@ -1931,7 +1931,7 @@ it("adds no proposal to a quote that the customer already has", async () => {
       [company, signed, contact, seller.id],
     );
     const held = await admin.query(
-      "select weft.quote_held(q) as held from weft.quotes q where id=$1",
+      "select weft.quote_with_customer(q) as held from weft.quotes q where id=$1",
       [signed],
     );
     expect(held.rows[0]?.held, "signature").toBe(true);

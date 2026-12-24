@@ -16,7 +16,7 @@ const sum = "weft.line_offer(jsonb,integer,text,jsonb,integer,text,integer,text)
 const box = "weft.quote_proposal(uuid,uuid,integer,text,jsonb)";
 const place = "weft.quote_proposal_place(uuid)";
 const start = "weft.quote_proposal_start(uuid,uuid,uuid)";
-const held = "weft.quote_held(weft.quotes)";
+const held = "weft.quote_with_customer(weft.quotes)";
 const choices = "weft.line_choices(jsonb,jsonb)";
 const link = "weft.price_link(uuid,uuid,text,jsonb)";
 const amend = "weft.order_amend(jsonb,jsonb,jsonb,uuid)";
@@ -478,9 +478,21 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "if weft.quote_proposal_place(p_line) is not null then",
     "if false then",
   ),
-  proposal_held: mutant(HELD, "save", start, "if weft.quote_held(q) then", "if false then"),
-  proposal_held_shown: mutant(HELD, "shown", box, "if weft.quote_held(q) then", "if false then"),
-  proposal_offered: mutant(HELD, "not offered", box, "and not weft.quote_held(x)", ""),
+  proposal_held: mutant(
+    HELD,
+    "save",
+    start,
+    "if weft.quote_with_customer(q) then",
+    "if false then",
+  ),
+  proposal_held_shown: mutant(
+    HELD,
+    "shown",
+    box,
+    "if weft.quote_with_customer(q) then",
+    "if false then",
+  ),
+  proposal_offered: mutant(HELD, "not offered", box, "and not weft.quote_with_customer(x)", ""),
   proposal_letter: mutant(
     HELD,
     "letter uncertain",

@@ -60,7 +60,7 @@ revoke all on function weft.line_choices(jsonb,jsonb) from public;
 
 -- A quote that the customer already has: a link that opens, a letter that left or may have left, a
 -- signature that has started, or an order.
-create function weft.quote_held(q weft.quotes) returns boolean
+create function weft.quote_with_customer(q weft.quotes) returns boolean
 language sql stable set search_path='' as $$
   select q.status='accepted'
     or exists(select from weft.quote_shares s where s.company_id=q.company_id and s.quote_id=q.id and weft.quote_share_live(s))
@@ -69,7 +69,7 @@ language sql stable set search_path='' as $$
     or exists(select from weft.quote_signing_requests r where r.company_id=q.company_id and r.quote_id=q.id
       and r.state='open' and r.expires_at>clock_timestamp())
 $$;
-revoke all on function weft.quote_held(weft.quotes) from public;
+revoke all on function weft.quote_with_customer(weft.quotes) from public;
 
 -- Up to eight proposed lines for a contact, as a save would write them now: in a new quote, or in
 -- one of its drafts. Each line has its summary or the reason of its refusal. With a draft come its
@@ -93,7 +93,7 @@ begin
       raise exception 'invalid document discount' using errcode='22023'; end if;
   else
     select x.* into q from weft.quotes x where x.id=p_quote and x.contact_id=p_contact;
-    if weft.quote_held(q) then raise exception 'the customer already has this quote' using errcode='P3942'; end if;
+    if weft.quote_with_customer(q) then raise exception 'the customer already has this quote' using errcode='P3942'; end if;
     if q.status is distinct from 'draft' then
       raise exception 'no draft of this contact' using errcode='42501'; end if;
     snap:=q.tax_snapshot; total:=q.discount_bps; before:=weft.quote_document_for(p_quote)->'lines';
@@ -117,7 +117,7 @@ begin
   end loop;
   return jsonb_build_object('tax',snap,'discountBps',total,'lines',shown,'before',before,'drafts',
     (select coalesce(jsonb_agg(x.id),'[]') from weft.quotes x
-      where x.contact_id=p_contact and x.status='draft' and not weft.quote_held(x)));
+      where x.contact_id=p_contact and x.status='draft' and not weft.quote_with_customer(x)));
 end $$;
 revoke all on function weft.quote_proposal(uuid,uuid,integer,text,jsonb) from public;
 grant execute on function weft.quote_proposal(uuid,uuid,integer,text,jsonb) to weft_business;
@@ -152,7 +152,7 @@ begin
   if q.id is null then raise exception 'no quote of this contact' using errcode='42501'; end if;
   if weft.quote_proposal_place(p_line) is not null then
     raise exception 'this proposal is saved already' using errcode='23505'; end if;
-  if weft.quote_held(q) then raise exception 'the customer already has this quote' using errcode='P3942'; end if;
+  if weft.quote_with_customer(q) then raise exception 'the customer already has this quote' using errcode='P3942'; end if;
   return weft.quote_document_for(p_quote);
 end $$;
 revoke all on function weft.quote_proposal_start(uuid,uuid,uuid) from public;

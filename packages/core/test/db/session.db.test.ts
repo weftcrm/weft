@@ -200,7 +200,8 @@ describe("runtime connection check", () => {
     expect(late.migrations).toMatchObject({ applied: 129, upToDate: false });
     expect(late.functions.noGrant).toBe("");
     const { absent } = await missingFunctions(runtime, 10_000);
-    expect(absent.match(/function weft\.\w+/g)).toEqual(
+    // The database sorts these names by its own collation, so the test sorts them again.
+    expect(absent.match(/function weft\.\w+/g)?.sort()).toEqual(
       [
         "catalog_line_kinds",
         "interactive_check",
