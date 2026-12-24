@@ -57,7 +57,7 @@ refused "or not a disk. Name a whole one" disk "$by/weft-loop"
 lsblk
 system=$(readlink -f "/dev/block/$(mountpoint -d /)")
 ln -s "$system" "$by/weft-part"
-refused "prepare-disk: " disk "$by/weft-part" <<<"$by/weft-part"
+refused "Name a whole one" disk "$by/weft-part" <<<"$by/weft-part"
 # Every whole disk that carries something mounted, however this runner is built.
 used=0
 for each in $(lsblk -dnrpo NAME,TYPE | awk '$2 == "disk" { print $1 }'); do
