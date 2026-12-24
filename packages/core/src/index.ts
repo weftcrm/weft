@@ -472,6 +472,12 @@ export {
   personalDocuments,
 } from "./personal-document.ts";
 export {
+  type DocumentLink,
+  linkedDocumentLive,
+  openLinkedDocument,
+  personalDocumentLink,
+} from "./personal-document-link.ts";
+export {
   issuePluginContext,
   listPluginRecords,
   PluginContextContendedError,

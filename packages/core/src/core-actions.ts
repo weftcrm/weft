@@ -2485,6 +2485,19 @@ const CORE = createActionRegistry([
       throw new Error("use the page of the document");
     },
   },
+  ...["make", "renew", "close"].map(
+    (act): ActionDef => ({
+      id: `core.plugin.document.link_${act}`,
+      version: 1,
+      target: "contact",
+      allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["notes"] } },
+      content: { keepDays: 365 },
+      undo: { kind: "none", reason: "A link is closed or renewed, never brought back." },
+      async run() {
+        throw new Error("use the page of the document");
+      },
+    }),
+  ),
   {
     id: "core.plugin.record.updated",
     version: 1,

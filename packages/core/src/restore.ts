@@ -157,6 +157,11 @@ export async function replayRights(
       "select to_regprocedure('weft.web_reminder_restored()') is not null as ready",
     );
     if (reminders.rows[0]?.ready) await client.query("select weft.web_reminder_restored()");
+    // A link that was closed or renewed after the copy would open again.
+    const links = await client.query(
+      "select to_regprocedure('weft.personal_document_links_restored()') is not null as ready",
+    );
+    if (links.rows[0]?.ready) await client.query("select weft.personal_document_links_restored()");
     await options.settle?.(client);
   });
 }

@@ -305,6 +305,7 @@ People go first. After three people in a row, a waiting background job takes the
 
 ### Compatibility
 
+- Documents that were made before `0144_personal_document_links` can have a link too. A plugin needs no change, and cannot ask for a link or refuse it.
 - `names` is optional and new with `0143_personal_documents`. A card without it gets the same start frame as before. An older Weft refuses a card with `names` as an unknown property.
 - `linked` is optional. A card without it reaches the same records as before, and its owner approves the same text. An older Weft refuses a card with `linked` as an unknown property.
 - The start frame has three new fields, `operatorId`, `siteId` and, with a `purpose`, `proofId`. A handler that reads only the fields it knows needs no change.
@@ -803,6 +804,8 @@ selectors: :first-child :focus-visible :last-child :not() :nth-child() :only-chi
 - A link to an `id` moves inside the page. The address does not change.
 - The export of a person's data holds each document as one HTML file, with your style and your fonts inside it. It opens without Weft and without a network.
 - The consent that lets your operation start must be the same one when Weft saves the document. If the person withdrew it and agreed again while your program worked, nothing is saved and the answer is `failed`. The same key can be sent again. If the person withdrew it and there is no consent, nothing is saved and the answer is `consent_missing`.
+
+- The person of the document can open the same page with a [link](/docs/team/plugins#give-the-document-to-the-person), without an account. Write the document for them: they see no other page of Weft. The bar has the title and **Print**, and your code does not hear when a link is made or used. Test the page on a phone.
 
 Try each document at 320 px, with text at 200%, on paper in colour and in grey, and with the keyboard alone.
 

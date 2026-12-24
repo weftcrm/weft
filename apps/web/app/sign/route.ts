@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The customer screen of a quote signature. It holds only the capability in the
 // fragment: no CRM session, no cookie and no other route is reachable from it.
-import { createHash } from "node:crypto";
-import { isIP } from "node:net";
 import {
   closeSignature,
   confirmSignature,
@@ -10,19 +8,16 @@ import {
   sendSignatureCode,
   signatureDocument,
 } from "@weft/core";
-import { admission, sourceNetwork } from "@weft/core/mcp";
-import { sameOrigin } from "../../lib/access";
+import { capabilityDoor } from "../../lib/capability";
 import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
-import { edgeSecret, readBaseURL, throughEdge } from "../../lib/edge";
+import { edgeSecret, throughEdge } from "../../lib/edge";
 import { logEvent } from "../../lib/log";
 import { privateHeaders } from "../consent/screen";
 import { screen } from "./screen";
 
 export const dynamic = "force-dynamic";
-const enter = admission(
-  new Map([["sign", { rate: 48, active: 16, networkRate: 20, networkActive: 4 }]]),
-);
+const enter = capabilityDoor("sign", 20);
 const OPS = new Set(["open", "send", "confirm", "close"]);
 
 function unavailable(status = 404) {
@@ -40,21 +35,8 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const secret = edgeSecret();
-  const base = readBaseURL(process.env.WEFT_BASE_URL);
-  if (
-    !throughEdge(request.headers, secret) ||
-    !("origin" in base) ||
-    !sameOrigin(request.headers, base.origin) ||
-    request.headers.has("next-action") ||
-    request.headers.get("content-type") !== "application/json" ||
-    !/^[1-9][0-9]{0,2}$/.test(request.headers.get("content-length") ?? "")
-  )
-    return unavailable();
-  const ip = request.headers.get(secret ? "x-weft-client-ip" : "x-weft-peer");
-  if (!ip || !isIP(ip) || ip.includes("%")) return unavailable();
-  const release = enter("sign", createHash("sha256").update(sourceNetwork(ip)).digest("hex"));
-  if (!release) return unavailable(429);
+  const release = enter(request);
+  if (typeof release === "number") return unavailable(release);
   try {
     const { token, op, code } = await request.json();
     const pool = businessPool(),

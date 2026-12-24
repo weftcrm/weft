@@ -607,7 +607,7 @@ const SECRETS: Record<string, string> = {
     assistant_confirmation_nonces.digest assistant_tokens.token_hash consent_requests.card_hash consent_requests.token_hash
     file_capabilities.token_hash import_sessions.consent_digest import_sessions.token_hash install_codes.code_hash
     oauth_grants.challenge oauth_grants.code_hash oauth_grants.rid oauth_refresh.token_hash oauth_requests.challenge
-    oauth_requests.rid plugin_contexts.token_hash plugin_event_contexts.token_hash private_assets.link_hash
+    oauth_requests.rid personal_document_links.digest plugin_contexts.token_hash plugin_event_contexts.token_hash private_assets.link_hash
     quote_signing_requests.token_hash sms_codes.code_digest weft_auth.accounts.access_token weft_auth.accounts.id_token
     weft_auth.accounts.refresh_token weft_auth.password_resets.token_hash weft_auth.recovery_codes.code_hash weft_auth.sessions.token`,
   "opens Weft only for a person the console or an owner admits": `

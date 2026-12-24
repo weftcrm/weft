@@ -346,6 +346,8 @@ const WEB_PLUGINS = [
   "function weft.interactive_runner_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
   "function weft.personal_document_counts(): EXECUTE",
   "function weft.personal_document_export_live(p_subject uuid, p_documents uuid[]): EXECUTE",
+  "function weft.personal_document_link(p_document uuid, p_contact uuid, p_act text, p_digest bytea): EXECUTE",
+  "function weft.personal_document_linked(p_digest bytea): EXECUTE",
   "function weft.personal_document_read(p_document uuid): EXECUTE",
   "function weft.personal_document_remove(p_plugin text, p_accepted integer): EXECUTE",
   "function weft.personal_document_save(p_token bytea, p_plugin text, p_target uuid, p_id uuid, p_template text, p_lang text, p_content text): EXECUTE",

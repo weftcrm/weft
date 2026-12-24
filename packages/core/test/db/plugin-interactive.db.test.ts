@@ -27,14 +27,17 @@ import {
   issueInstallCode,
   issuePluginContext,
   JOBS_ROLE,
+  linkedDocumentLive,
   listPluginRecords,
   MIGRATOR_ROLE,
   mergeContacts,
+  openLinkedDocument,
   openPersonalDocument,
   openPluginScreen,
   type PluginContextTarget,
   parsePrivateTrustConfig,
   personalDocumentCounts,
+  personalDocumentLink,
   personalDocumentLive,
   personalDocuments,
   pluginsWithUnreadableScreens,
@@ -3382,9 +3385,14 @@ describe("a personal document", () => {
     await mergeContacts(business, company, owner, survivor, absorbed);
     expect(await opening(made, seller)).toEqual([]);
     expect(await listed(survivor)).toEqual([]);
+    // Who may not open it cannot give it away with a link.
+    const id = made.status === "ok" ? String(made.output.document) : "";
+    const link = () => personalDocumentLink(business, company, seller, survivor, id, "make");
+    expect(await link()).toBeUndefined();
     await setPersonSites(business, company, owner, seller.id, [site, far]);
     try {
       expect(await opening(made, seller)).toMatchObject([{ contact: survivor }]);
+      expect((await link())?.token).toBeDefined();
     } finally {
       await setPersonSites(business, company, owner, seller.id, [site]);
       await setPersonSites(business, company, owner, owner.id, [site]);
@@ -3748,7 +3756,7 @@ describe("a personal document", () => {
     try {
       await admin.query("select set_config('weft.company_id',$1,true)", [company]);
       const { rows: given } = await admin.query(
-        "select jsonb_array_length(weft.personal_document_export(array[$1]::uuid[])#>'{0,printed}') as n",
+        "select jsonb_array_length(weft.personal_document_export(array[$1]::uuid[])#>'{0,events}') as n",
         [absorbed],
       );
       expect(given).toEqual([{ n: 2 }]);
@@ -3961,6 +3969,334 @@ describe("a personal document", () => {
     // Nobody else learns that there are documents.
     expect(await remove(undefined, seller)).toEqual({ answer: "denied" });
     expect(await live(id, await stored(id).then((rows) => rows[0]!.id))).toBe(true);
+  });
+
+  describe("with a link", () => {
+    const act = (
+      contactId: string,
+      id: string,
+      what?: "make" | "renew" | "close",
+      as: WebActor = seller,
+    ) => personalDocumentLink(business, company, as, contactId, id, what);
+    const opened = async (token?: string) => {
+      const [drawn, still] = [
+        await openLinkedDocument(business, company, token ?? ""),
+        await linkedDocumentLive(business, company, token ?? ""),
+      ];
+      expect(still).toBe(drawn !== undefined);
+      return still;
+    };
+    /** A document with a link that opens. */
+    const linkedTo = async (id: string, as: WebActor = seller) => {
+      const document = await make(id);
+      const token = (await act(id, document, "make", as))?.token ?? "";
+      expect(await opened(token)).toBe(true);
+      return { id, document, token };
+    };
+    const links = async (document: string) =>
+      (await admin.query("select from weft.personal_document_links where document=$1", [document]))
+        .rowCount;
+    const facts = async (id: string) =>
+      (
+        await admin.query<{ act: string; body: object }>(
+          `select replace(action_id,'core.plugin.document.','') as act, c.body from weft.audit_facts f
+             join weft.audit_content c on c.fact_id=f.id
+           where action_id like 'core.plugin.document.link%' and target_id=$1 order by f.occurred_at, f.id`,
+          [id],
+        )
+      ).rows;
+
+    it("opens for whoever has the secret, which Weft does not keep", async () => {
+      const id = await agreed();
+      const document = await make(id);
+      expect(await act(id, document)).toEqual({ expires: null });
+      const link = await act(id, document, "make");
+      const token = link?.token ?? "";
+      expect(Buffer.from(token, "base64url")).toHaveLength(32);
+      const days = ((link?.expires?.getTime() ?? 0) - Date.now()) / 86_400_000;
+      expect(days).toBeGreaterThan(29.99);
+      expect(days).toBeLessThan(30.01);
+      // The same drawing as in the page of the contact, and nothing else about anybody.
+      expect(await openLinkedDocument(business, company, token)).toEqual(
+        await openPersonalDocument(business, company, seller, id, document),
+      );
+      // Said once: the state has the date alone, and a second "make" changes nothing.
+      expect(await act(id, document)).toEqual({ expires: link?.expires });
+      expect(await act(id, document, "make")).toEqual({ expires: link?.expires });
+      expect(await opened(token)).toBe(true);
+      // In no table, in clear or as bytes. Only the digest is there.
+      const { rows: tables } = await admin.query<{ name: string }>(
+        "select format('%I.%I',schemaname,tablename) as name from pg_tables where schemaname like 'weft%'",
+      );
+      const holds = async (value: string) => {
+        const found = await admin.query<{ name: string }>(
+          tables
+            .map(({ name }) => `select '${name}' as name from ${name} t where t::text like $1`)
+            .join(" union all "),
+          [`%${value}%`],
+        );
+        return found.rows.map((row) => row.name);
+      };
+      expect(await holds(token)).toEqual([]);
+      expect(await holds(Buffer.from(token, "base64url").toString("hex"))).toEqual([]);
+      expect(await holds(createHash("sha256").update(token).digest("hex"))).toEqual([
+        "weft.personal_document_links",
+      ]);
+    });
+
+    it("has one link that is alive, also when two people press together", async () => {
+      const id = await agreed();
+      const document = await make(id);
+      const both = await Promise.all([act(id, document, "make"), act(id, document, "make")]);
+      const [token, ...more] = both.flatMap((link) => link?.token ?? []);
+      expect(more).toEqual([]);
+      expect(await links(document)).toBe(1);
+      const next = await act(id, document, "renew");
+      expect([await opened(token), await opened(next?.token)]).toEqual([false, true]);
+      expect(await links(document)).toBe(1);
+      expect(await act(id, document, "close")).toEqual({ expires: null });
+      expect(await opened(next?.token)).toBe(false);
+      expect(await links(document)).toBe(0);
+      // Closing what is closed is not an act.
+      expect(await act(id, document, "close")).toEqual({ expires: null });
+      expect((await facts(id)).map((fact) => fact.act)).toEqual([
+        "link_make",
+        "link_renew",
+        "link_close",
+      ]);
+      const plugin = await installation();
+      const said = (await facts(id)).map((fact) => fact.body);
+      expect(said).toEqual(said.map(() => ({ plugin_id: PLUGIN, document })));
+      expect(JSON.stringify(said)).not.toContain(plugin);
+    });
+
+    it("ends after thirty days, and starts again only when somebody renews it", async () => {
+      const { id, document, token } = await linkedTo(await agreed());
+      const end = (sql: string) =>
+        admin.query(
+          `update weft.personal_document_links set expires_at=clock_timestamp()+${sql} where document=$1`,
+          [document],
+        );
+      await end("interval '1 minute'");
+      expect(await opened(token)).toBe(true);
+      await end("interval '0'");
+      expect(await opened(token)).toBe(false);
+      expect(await act(id, document)).toEqual({ expires: null });
+      const next = await act(id, document, "make");
+      expect([await opened(token), await opened(next?.token)]).toEqual([false, true]);
+    });
+
+    it("is for who works on the contact, not for who only reads", async () => {
+      const { id, document, token } = await linkedTo(await agreed());
+      const refused = async (as: WebActor = seller) => {
+        for (const what of [undefined, "make", "renew", "close"] as const)
+          expect(await act(id, document, what, as), what).toBeUndefined();
+        expect(await opened(token)).toBe(true);
+      };
+      // Another person, even the owner, is not in charge of this contact.
+      await refused(owner);
+      const roles = await admin.query(
+        "delete from weft.role_grants where resource='contact' and operation='update' returning *",
+      );
+      try {
+        expect(await live(id, document, true)).toBe(true);
+        await refused();
+      } finally {
+        for (const row of roles.rows)
+          await admin.query(
+            "insert into weft.role_grants select * from jsonb_populate_record(null::weft.role_grants,$1)",
+            [JSON.stringify(row)],
+          );
+      }
+      await setPersonSites(business, company, owner, seller.id, []);
+      await refused().finally(() => setPersonSites(business, company, owner, seller.id, [site]));
+      const other = await agreed();
+      expect(await act(other, document, "renew")).toBeUndefined();
+      expect(await facts(id)).toHaveLength(1);
+      for (const role of [BUSINESS_ROLE, JOBS_ROLE, RUNTIME_ROLE] as const)
+        await expect(
+          db.pool(role).query("select from weft.personal_document_links"),
+        ).rejects.toMatchObject({ code: "42501" });
+    });
+
+    it("closes with a withdrawal and with the erasure of the person", async () => {
+      const [no, erased, kept] = [
+        await linkedTo(await agreed()),
+        await linkedTo(await agreed()),
+        await linkedTo(await agreed("Bruno Verdi")),
+      ];
+      await consent(no.id, "no");
+      expect([await opened(no.token), await links(no.document)]).toEqual([false, 0]);
+      await admin.query("begin");
+      try {
+        await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+        await admin.query("select weft.hold_subject($1)", [erased.id]);
+        const left = await admin.query(
+          "select from weft.personal_document_links where document=$1",
+          [erased.document],
+        );
+        expect(left.rowCount).toBe(0);
+      } finally {
+        await admin.query("rollback");
+      }
+      expect(await opened(kept.token)).toBe(true);
+    });
+
+    it("closes with a merge of its contact, on either side, and with the undoing", async () => {
+      const [survivor, absorbed, other] = [
+        await linkedTo(await agreed("Elena Blu")),
+        await linkedTo(await agreed("Elena Blu")),
+        await linkedTo(await agreed("Bruno Verdi")),
+      ];
+      await mergeContacts(business, company, owner, survivor.id, absorbed.id);
+      expect([await opened(survivor.token), await opened(absorbed.token)]).toEqual([false, false]);
+      expect([await links(survivor.document), await links(absorbed.document)]).toEqual([0, 0]);
+      // The person in charge of the contact that stays can make a new one.
+      expect(await act(absorbed.id, absorbed.document, "make")).toBeUndefined();
+      const again = await act(survivor.id, absorbed.document, "make");
+      expect(await opened(again?.token)).toBe(true);
+      await unmergeContacts(business, company, owner, survivor.id, absorbed.id);
+      expect([await opened(again?.token), await links(absorbed.document)]).toEqual([false, 0]);
+      expect(await opened(other.token)).toBe(true);
+    });
+
+    it("is not made while a merge of its contact is on its way", async () => {
+      const [survivor, absorbed] = [
+        await linkedTo(await agreed("Elena Blu")),
+        await linkedTo(await agreed("Elena Blu")),
+      ];
+      // The merge has closed the links, and stops before its commit.
+      await admin.query(`create function weft.fixture_hold() returns trigger language plpgsql as $$
+        begin perform pg_advisory_xact_lock(4243); return null; end $$;
+        create trigger zz_fixture_hold after update of merged_into on weft.contacts
+          for each row execute function weft.fixture_hold()`);
+      try {
+        await admin.query("select pg_advisory_lock(4243)");
+        const merged = mergeContacts(business, company, owner, survivor.id, absorbed.id);
+        expect(await blocked(merged)).toBeDefined();
+        const made = act(absorbed.id, absorbed.document, "renew");
+        const first = await Promise.race([
+          made.then(() => "made"),
+          vi.waitFor(
+            async () => {
+              const { rowCount } = await admin.query(
+                `select from pg_stat_activity where datname=current_database()
+                 and wait_event_type='Lock' and query like '%personal_document_link(%'`,
+              );
+              expect(rowCount).toBe(1);
+              return "waits";
+            },
+            { timeout: 20_000 },
+          ),
+        ]);
+        await admin.query("select pg_advisory_unlock(4243)");
+        await merged;
+        expect([first, await made]).toEqual(["waits", undefined]);
+        expect(await links(absorbed.document)).toBe(0);
+      } finally {
+        await admin.query("select pg_advisory_unlock_all()");
+        await admin.query(
+          "drop trigger zz_fixture_hold on weft.contacts; drop function weft.fixture_hold()",
+        );
+      }
+    });
+
+    it("closes when the plugin is removed, and stays closed when it comes back", async () => {
+      const { id, document, token } = await linkedTo(await agreed());
+      await changePlugin(business, company, owner, "disable", PLUGIN, options());
+      // Off is not removed: the document stays open to its person, as in the page of the contact.
+      expect(await opened(token)).toBe(true);
+      await changePlugin(business, company, owner, "enable", PLUGIN, options());
+      const documents = (await personalDocumentCounts(business, company, owner)).get(PLUGIN);
+      expect(
+        await changePlugin(business, company, owner, "uninstall", PLUGIN, {
+          ...options(),
+          documents,
+        }),
+      ).toEqual({ answer: "uninstalled" });
+      expect([await opened(token), await links(document)]).toEqual([false, 0]);
+      await install("7.2.0", /^restored$/);
+      expect(await live(id, document)).toBe(true);
+      expect(await opened(token)).toBe(false);
+    });
+
+    it("closes when an erasure waits for a review, and a decision does not open it again", async () => {
+      const { id, document, token } = await linkedTo(await agreed());
+      await admin.query("begin");
+      try {
+        await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+        // The rule that deletes the document is off, as when a review holds it.
+        await admin.query("alter table weft.purpose_erasures disable trigger user");
+        await admin.query(
+          "alter table weft.purpose_erasures enable trigger personal_document_link_purpose",
+        );
+        const { rowCount } = await admin.query(
+          `insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status)
+           values($1,$2,$3,'x','suggestions','owner','review')`,
+          [company, id, await installation()],
+        );
+        expect(rowCount).toBe(1);
+        const left = async (table: string, column: string) =>
+          (await admin.query(`select from weft.${table} where ${column}=$1`, [document])).rowCount;
+        expect(await left("personal_documents", "id")).toBe(1);
+        expect(await left("personal_document_links", "document")).toBe(0);
+      } finally {
+        await admin.query("rollback");
+      }
+      expect(await opened(token)).toBe(true);
+      // Every open proves the consent again, whatever happened to the link.
+      await admin.query("begin");
+      try {
+        await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+        await admin.query("set local session_replication_role='replica'");
+        await admin.query(
+          "update weft.consent_receipts set majority='2020-01-01' where subject=$1",
+          [id],
+        );
+        const read = await admin.query("select from weft.personal_document_linked($1)", [
+          createHash("sha256").update(token).digest(),
+        ]);
+        expect(read.rowCount).toBe(0);
+      } finally {
+        await admin.query("rollback");
+      }
+    });
+
+    it("is closed after a restore until somebody renews it", async () => {
+      const { id, document, token } = await linkedTo(await agreed());
+      const restore = await archive(admin);
+      await act(id, document, "close");
+      const migrator = db.pool(MIGRATOR_ROLE);
+      let kept: Awaited<ReturnType<RightsReplica["verifiedSnapshot"]>> = null;
+      const replica: RightsReplica = {
+        async replicate(_, entries, declarations) {
+          kept = { entries, declarations, head: entries.length };
+        },
+        async verifiedSnapshot() {
+          return kept;
+        },
+      };
+      await replicateRights(migrator, company, replica);
+      await restore();
+      // The copy did not know that it was closed.
+      expect(await opened(token)).toBe(true);
+      await replayRights(migrator, company, replica, coreStores, new Map());
+      expect(await opened(token)).toBe(false);
+      expect(await live(id, document)).toBe(true);
+      expect(await opened((await act(id, document, "make"))?.token)).toBe(true);
+    });
+
+    it("tells the person in the export when it was made, renewed and closed", async () => {
+      const { id, document } = await mine();
+      for (const what of ["make", "renew", "close"] as const) await act(id, document, what, owner);
+      const { documents } = await exported(id);
+      expect(documents[0]?.history.map(({ event }) => event)).toEqual([
+        "created",
+        "link_made",
+        "link_renewed",
+        "link_closed",
+      ]);
+    });
   });
 
   it("refuses a package whose style, drawings or fonts break a rule", async () => {

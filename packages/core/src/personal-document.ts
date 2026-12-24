@@ -131,9 +131,16 @@ export type ExportedDocument = { readonly id: string } & (
       readonly created: string;
       readonly content: string;
       readonly template: string;
-      readonly printed: string[];
+      readonly events: { event: string; at: string }[];
     }
 );
+/** The words of an export for what happened to a document. A print is only known to be asked. */
+const EVENTS: Readonly<Record<string, string>> = {
+  printed: "print_asked",
+  link_make: "link_made",
+  link_renew: "link_renewed",
+  link_close: "link_closed",
+};
 /** In the place of a document that waits for a review. It says nothing else about it. */
 const BEING_CHECKED = Object.freeze({ status: "being_checked" });
 
@@ -141,7 +148,7 @@ const BEING_CHECKED = Object.freeze({ status: "being_checked" });
 export function exportedDocuments(rows: readonly ExportedDocument[]) {
   return rows.map((row, index) => {
     if (row.content === undefined) return { id: row.id, given: BEING_CHECKED };
-    const { id, title, lang, created, content, template, printed } = row;
+    const { id, title, lang, created, content, template, events } = row;
     const given = {
       name: `${lang === "it" ? "documento" : "document"}-${index + 1}.html`,
       mediaType: "text/html",
@@ -152,7 +159,7 @@ export function exportedDocuments(rows: readonly ExportedDocument[]) {
       created,
       history: [
         { event: "created", at: created },
-        ...printed.map((at) => ({ event: "print_asked", at })),
+        ...events.map(({ event, at }) => ({ event: EVENTS[event] ?? event, at })),
       ],
     };
     return { id, given };

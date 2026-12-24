@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // One frozen personal document of a contact. GET gives a page without the document. POST gives the
-// document, says whether it may stay open, or records that it goes to print. Every refusal is the
-// same 404. Nothing here logs an identifier or the content.
-import { openPersonalDocument, personalDocumentLive } from "@weft/core";
+// document, says whether it may stay open, records that it goes to print, or works on the link with
+// which the person of the document opens it. Every refusal is the same 404. Nothing here logs an identifier or the content.
+import { openPersonalDocument, personalDocumentLink, personalDocumentLive } from "@weft/core";
 import { sameOrigin } from "../../../../../lib/access";
 import { authSettings } from "../../../../../lib/auth";
 import { instanceCompanyId } from "../../../../../lib/company";
 import { businessPool } from "../../../../../lib/database";
 import { logEvent } from "../../../../../lib/log";
+import { shownLink } from "../../../../../lib/personal-document/link";
 import {
   DOCUMENT_HEADERS,
   documentPage,
@@ -32,7 +33,10 @@ export async function GET(request: Request, { params }: Context): Promise<Respon
     if (!pool || !company) return refusalPage(request.headers, 503);
     const { id, document } = await params;
     const open = await personalDocumentLive(pool, company, person, id, document);
-    return (open ? documentPage : documentRefusal)(localeOf(request.headers), id);
+    if (!open) return documentRefusal(localeOf(request.headers), id);
+    // Who only reads sees and prints. The controls of the link are for who works on the contact.
+    const share = await personalDocumentLink(pool, company, person, id, document);
+    return documentPage(localeOf(request.headers), id, share !== undefined);
   } catch (error) {
     if (denied(error)) return refusalPage(request.headers, 403);
     logEvent("personal_document.unavailable", error);
@@ -48,12 +52,22 @@ export async function POST(request: Request, { params }: Context): Promise<Respo
     const company = instanceCompanyId();
     if (!pool || !company) return answer(503);
     const [, op] =
-      /^\{"op":"(open|check|print)"\}$/.exec((await readBoundedText(request, 32)) ?? "") ?? [];
+      /^\{"op":"(open|check|print|link|make|renew|close)"\}$/.exec(
+        (await readBoundedText(request, 32)) ?? "",
+      ) ?? [];
     if (request.headers.get("content-type") !== "application/json" || !op) return answer(400);
     const { id, document } = await params;
     if (op === "open") {
       const drawn = await openPersonalDocument(pool, company, person, id, document);
       return drawn ? Response.json(drawn, { headers: DOCUMENT_HEADERS }) : answer(404);
+    }
+    if (op !== "check" && op !== "print") {
+      const act = op === "link" ? undefined : (op as "make" | "renew" | "close");
+      const link = await personalDocumentLink(pool, company, person, id, document, act);
+      if (!link) return answer(404);
+      return Response.json(shownLink(link, authSettings().baseURL), {
+        headers: DOCUMENT_HEADERS,
+      });
     }
     return answer(
       (await personalDocumentLive(pool, company, person, id, document, op === "print")) ? 204 : 404,
