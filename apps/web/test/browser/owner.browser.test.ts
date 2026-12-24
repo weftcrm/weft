@@ -8611,7 +8611,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           .then((r) => r.postDataJSON());
         if (answer) await page.route(endpoint, (route) => route.fulfill(answer), { times: 1 });
         await page.evaluate(() => window.dispatchEvent(new Event("online")));
-        expect((await body).values.survey.id).toMatch(/^[a-f0-9-]{36}$/);
+        expect((await body).values.survey).toMatch(/^[a-f0-9-]{36}$/);
       };
       await asked();
       await expect(survey.getByText(/Scelto: Foglio firmato 1/)).toBeVisible();
