@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: MIT
+import type { AnySchema } from "ajv";
+import Ajv2020 from "ajv/dist/2020";
+import { expect, it } from "vitest";
+import { checkManifestJson, summarize } from "./index.ts";
+import { MANIFEST_SCHEMA } from "./schema.ts";
+
+const validate = new Ajv2020({ allErrors: true, strict: true }).compile(
+  MANIFEST_SCHEMA as AnySchema,
+);
+const both = (text: string) => ({ it: text, en: text });
+const RULES = {
+  name: both("Shelf"),
+  text: both("Shelf {model} {width} cm"),
+  fields: [
+    { key: "model", name: both("Model"), values: { oak: both("Oak"), pine: both("Pine") } },
+    { key: "width", name: both("Width"), min: 60, max: 120 },
+  ],
+  item: ["model", "width"],
+  parts: {
+    names: { left: both("Left"), right: both("Right") },
+    fields: [{ key: "finish", name: both("Finish"), values: { raw: both("Raw") } }],
+    layouts: [{ parts: ["left", "right"], when: { width: { min: 91, max: 120 } } }],
+  },
+  rows: [{ when: { finish: { in: ["raw"] }, model: { in: ["oak"] } } }],
+};
+
+function card(change: (rules: any, kind: any, manifest: any) => void = () => undefined) {
+  const check = structuredClone(RULES);
+  const kind = {
+    key: "carpentry.shelf",
+    schema: "./shelf.json",
+    capability: "sales.quotes",
+    version: "1.0.0",
+    printable: true,
+    itemRef: "price",
+    check,
+  };
+  const manifest = {
+    format: 2,
+    id: "com.example.shelves",
+    version: "1.0.0",
+    publisher: "bottega",
+    engines: { weft: ">=0.1.0 <1.0.0" },
+    requiresCapabilities: { "sales.quotes": "1.0.0" },
+    providesCapabilities: {},
+    data: {
+      adds: { recordTypes: [], lineKinds: [kind] },
+      grants: [],
+      export: false,
+      search: [],
+    },
+    actions: [],
+  };
+  change(check, kind, manifest);
+  return manifest;
+}
+const issue = (change: Parameters<typeof card>[0]) => {
+  const checked = checkManifestJson(JSON.stringify(card(change)));
+  return checked.ok
+    ? "accepted"
+    : checked.issues[0]?.path.replace("manifest.data.adds.lineKinds[0].check", "");
+};
+
+it("accepts the rules of a line kind and tells the owner what each line keeps", () => {
+  expect(validate(card())).toBe(true);
+  const checked = checkManifestJson(JSON.stringify(card()));
+  if (!checked.ok) throw Error(JSON.stringify(checked.issues));
+  expect(JSON.stringify(summarize(checked.manifest, "en"))).toMatch(
+    /Weft checks every line .*carpentry\.shelf.* Each line keeps only this data: .*Model.*Width.*Finish/,
+  );
+  expect(JSON.stringify(summarize(checked.manifest, "it"))).toContain("Weft controlla ogni riga");
+});
+
+it("refuses rules that name something the card does not declare", () => {
+  const cases: [string, Parameters<typeof card>[0]][] = [
+    ["", (_, kind) => delete kind.capability],
+    ["", (_, kind) => delete kind.version],
+    ["", (_, kind) => (kind.itemRef = "text")],
+    ["", (_, __, manifest) => (manifest.requiresCapabilities = {})],
+    ["", (_, __, manifest) => (manifest.providesCapabilities = { "sales.quotes": "1.0.0" })],
+    [".fields", (r) => r.fields.push(r.fields[0])],
+    [".fields", (r) => (r.parts.fields[0].key = "model")],
+    [".fields", (r) => (r.parts.fields[0].key = "part")],
+    [".fields", (r) => (r.fields[1].key = "parts")],
+    [".fields", (r) => (r.fields[0].min = 1)],
+    [".fields", (r) => delete r.fields[1].max],
+    [".fields", (r) => (r.fields[1].min = 121)],
+    [".fields", (r) => (r.fields[0].values = {})],
+    [".item", (r) => (r.item = ["finish"])],
+    [".text.en", (r) => (r.text.en = "Shelf {finish}")],
+    [".parts.layouts", (r) => (r.parts.layouts[0].parts = ["left", "middle"])],
+    [".parts.layouts", (r) => (r.parts.layouts[0].when = { finish: { in: ["raw"] } })],
+    [".rows", (r) => (r.rows[0].when = { colour: { in: ["red"] } })],
+    [".rows", (r) => (r.rows[0].when = { finish: { in: ["gold"] } })],
+    [".rows", (r) => (r.rows[0].when = { finish: { min: 1, max: 2 } })],
+    [".rows", (r) => (r.rows[0].when = { width: { in: ["oak"] } })],
+    [".rows", (r) => (r.rows[0].when = { width: { min: 10, max: 70 } })],
+  ];
+  for (const [index, [path, change]] of cases.entries())
+    expect(issue(change), `${index} ${path}`).toBe(path);
+});
+
+it("refuses free text, prices and a printed text that a quote line cannot hold", () => {
+  for (const change of [
+    (r) => (r.fields[0].pattern = ".*"),
+    (r) => (r.price = 100),
+    (r) => (r.rows[0].is = "allowed"),
+    (r) => (r.fields[1].max = 1.5),
+    (r) => (r.name.en = "<b>"),
+  ] as Parameters<typeof card>[0][]) {
+    expect(validate(card(change))).toBe(false);
+    expect(issue(change)).not.toBe("accepted");
+  }
+  const long = both("x".repeat(40));
+  const names = Object.fromEntries(["a", "b", "c", "d", "e", "f"].map((key) => [key, long]));
+  expect(
+    issue((r) => {
+      r.parts.names = names;
+      r.parts.layouts[0].parts = Object.keys(names);
+      r.parts.fields[0].values = { raw: long };
+    }),
+  ).toBe(".text.it");
+});

@@ -736,6 +736,7 @@ export {
   createPriceList,
   createProduct,
   createVariant,
+  linkPrice,
   listPriceLists,
   listPrices,
   listProducts,
@@ -747,6 +748,7 @@ export {
   setPrice,
   type TaxLineView,
   type TaxRegimeRow,
+  withdrawPrice,
 } from "./catalog.ts";
 export {
   type Confirmation,
@@ -1082,11 +1084,14 @@ export {
   startQuoteSignature,
 } from "./quote-signature.ts";
 export {
+  addCheckedQuoteLine,
   addQuoteLine,
+  type CheckedLineInput,
   cancelQuote,
   changeQuoteRule,
   createOrder,
   createQuote,
+  lineRefusal,
   listQuoteLineKinds,
   listQuoteLines,
   listQuotes,
@@ -1102,6 +1107,7 @@ export {
   type QuoteLine,
   type QuoteLineInput,
   type QuoteLineKind,
+  QuoteLineRefusedError,
   QuoteNumberTakenError,
   type QuoteRule,
   type QuoteStatus,

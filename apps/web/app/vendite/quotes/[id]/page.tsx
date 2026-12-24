@@ -89,6 +89,14 @@ const CODES = [
   "share_text",
   "share_revoked",
   "share_field",
+  "line_open",
+  "line_withdrawn",
+  "line_price_withdrawn",
+  "line_proposal",
+  "line_plugin_off",
+  "line_plugin_damaged",
+  "line_plugin_changed",
+  "line_refused",
 ] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -108,6 +116,7 @@ const SIGN_REASONS = [
   "contact",
   "state",
   "totals",
+  "lines",
   "rights",
   "signer",
   "minor",
@@ -270,11 +279,13 @@ export default async function QuoteEditorPage({
       ? await quotePrintGlyphs(pool, companyId, person, quote.id, locale)
       : undefined;
   const noticeValues = {
+    line: one(query?.line)?.match(/^\d{1,4}$/)?.[0] ?? "",
     characters: glyphs ? glyphs.characters.slice(0, 20).join(" ") : "",
     fields: glyphs ? glyphs.fields.map((field) => t(`quotes.print.field.${field}`)).join(", ") : "",
   };
   const bad =
     code?.startsWith("order_") ||
+    code?.startsWith("line_") ||
     code === "tax_required" ||
     code === "number_taken" ||
     code === "sheet" ||
@@ -708,6 +719,8 @@ async function priced(
       listPrices(pool, companyId, person),
     ]);
     return prices.flatMap((price) => {
+      // A price of one article comes only with its line, and a withdrawn one with none.
+      if (price.line || price.withdrawn) return [];
       const variant = variants.find((item) => item.id === price.variantId);
       const product = variant ? products.find((item) => item.id === variant.productId) : undefined;
       const list = lists.find((item) => item.id === price.priceListId);

@@ -168,6 +168,7 @@ export function QuoteLetterShare({
               problem={t("quotes.share.problem")}
               problems={{
                 share_field: t("quotes.notice.share_field"),
+                share_line: t("quotes.notice.share_line"),
                 share_undecided: t("quotes.notice.share_undecided"),
                 share_changed: t("quotes.notice.share_changed"),
                 share_unprintable: t("quotes.notice.share_unprintable"),

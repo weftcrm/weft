@@ -1277,6 +1277,24 @@ Known limits: no screen or web route issues a company context yet, so the permis
 
 **Reason:** Some company data must reach the few people who prepare production without making them owners. A permission in the existing role model needs no second list of people, and a type that cannot be copied needs one check, at the read.
 
+## Quote lines with declared rules (0130_checked_lines)
+
+**2026-12-24.** [Migration 0130](../packages/core/migrations/0130_checked_lines.sql) adds `check` to a line kind of a signed private package. The rules are data: closed lists, whole numbers in a range, the parts of a line and the rows that are allowed, open or withdrawn. `weft.line_check` is the only judge. It returns the article, the text in both languages, or one problem.
+
+Three ways were compared: plugin code called in the transaction, plugin code called before it with a receipt, and rules in the card. Code inside the transaction would hold the company lock while a sandbox starts, and a busy runner would stop a sale. A receipt can be old when the line is saved. Rules in the card are signed and seen by the owner, cannot be busy, and are read in the same transaction as the line.
+
+A deferred constraint trigger, `weft.quote_line_guard`, holds the rule for every writer: the form, a revision, an assistant and direct SQL of the owner of the tables. The functions ask for it before they return, so the refusal reaches the person. It also keeps a price that names an article, or a withdrawn price, away from every other line. A line copied from the previous revision keeps the price and the text it was offered with, and must still pass the rules. An order amended by hand takes no such line, because the order holds a document and not rows.
+
+`weft.quote_lines_problem` answers for drafts only. Acceptance, signature, the supplier document and its open link ask it, and a trigger on the status of the quote covers any later way to accept. Removing a line and cancelling a quote never ask.
+
+The plugin must be enabled and intact, and its card must equal the card of its signed package. Every other state is a refusal with its own sentence. `quote_line_kinds.checked` is fixed at the first declaration and outlives the plugin, so removing a plugin with its data does not turn its lines into free text.
+
+The price is found by article, and the caller only says which price the person saw. Withdrawing a price, linking it and putting it back on sale need the permission to delete in the catalogue, which only the owner has among the ready roles.
+
+Known limits: no page uses these functions yet. The link between a price and an article never moves. A plugin without a signed package cannot use rules: its lines are always refused.
+
+**Reason:** A wrong combination that reaches production costs more than a refused line. A rule that the database reads from a signed card has one place, no waiting and no second copy.
+
 ## Dedicated machine recovery
 
 [Operator procedure](../docs/site/content/docs/self-hosting/dedicated.mdx) and [implementation](../deploy/production/server.py). Reuse the Compose services, disk measurement, launcher and migration checks. One small migration gives the technical holder its mark.

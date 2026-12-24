@@ -39,6 +39,7 @@ export {
   QuoteDeniedError,
   QuoteDiscountError,
   QuoteInputError,
+  QuoteLineRefusedError,
   QuoteNumberTakenError,
   QuoteTaxError,
 } from "./quotes.ts";

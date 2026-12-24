@@ -10,6 +10,8 @@ export const PRODUCT_CREATED = "core.catalog.product_created";
 export const VARIANT_CREATED = "core.catalog.variant_created";
 export const PRICE_LIST_CREATED = "core.catalog.price_list_created";
 export const PRICE_SET = "core.catalog.price_set";
+export const PRICE_LINKED = "core.catalog.price_linked";
+export const PRICE_WITHDRAWN = "core.catalog.price_withdrawn";
 export const REGIME_SELECTED = "core.catalog.regime_selected";
 export const REGIME_CHECKED = "core.catalog.regime_checked";
 
@@ -17,6 +19,8 @@ export const PRODUCT_CREATED_REF = `${PRODUCT_CREATED}@1`;
 export const VARIANT_CREATED_REF = `${VARIANT_CREATED}@1`;
 export const PRICE_LIST_CREATED_REF = `${PRICE_LIST_CREATED}@1`;
 export const PRICE_SET_REF = `${PRICE_SET}@1`;
+export const PRICE_LINKED_REF = `${PRICE_LINKED}@1`;
+export const PRICE_WITHDRAWN_REF = `${PRICE_WITHDRAWN}@1`;
 export const REGIME_SELECTED_REF = `${REGIME_SELECTED}@1`;
 export const REGIME_CHECKED_REF = `${REGIME_CHECKED}@1`;
 
@@ -123,6 +127,46 @@ const PRICE_SET_ACTION: ActionDef<{ listId: string; variantId: string; amountMin
   },
 };
 
+// Both take the right to delete, which only the owner holds in the ready roles.
+const OWNED_PRICE = {
+  version: 1,
+  target: "catalog",
+  allow: { system: [], grant: { resource: "catalog", operation: "delete", fields: ["amount"] } },
+  content: KEEP,
+} as const;
+
+const PRICE_LINKED_ACTION: ActionDef<{ kind: string; item: string }> = {
+  ...OWNED_PRICE,
+  id: PRICE_LINKED,
+  undo: { kind: "none", reason: "Lines already name this price. Withdraw it and add another." },
+  statements: { link_price: "select weft.price_link($1, $2, $3, $4::jsonb) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const written = await data.run<{ previous: string[] | null }>("link_price", [
+      call.callId,
+      call.target.id,
+      call.input.kind,
+      call.input.item,
+    ]);
+    return { content: { previous: written.rows[0]?.previous ?? [] } };
+  },
+};
+
+const PRICE_WITHDRAWN_ACTION: ActionDef<Record<string, never>> = {
+  ...OWNED_PRICE,
+  id: PRICE_WITHDRAWN,
+  undo: { kind: "none", reason: "Set the amount again to put the price back on sale." },
+  statements: { withdraw_price: "select weft.price_withdraw($1, $2) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const written = await data.run<{ previous: string[] | null }>("withdraw_price", [
+      call.callId,
+      call.target.id,
+    ]);
+    return { content: { previous: written.rows[0]?.previous ?? [] } };
+  },
+};
+
 const REGIME_SELECTED_ACTION: ActionDef<{ regimeId: string }> = {
   id: REGIME_SELECTED,
   version: 1,
@@ -166,6 +210,8 @@ const REGIME_CHECKED_ACTION: ActionDef<{ pluginId: string }> = {
 export const CATALOG_ACTIONS = Object.freeze([
   PRICE_LIST_CREATED_ACTION,
   PRICE_SET_ACTION,
+  PRICE_LINKED_ACTION,
+  PRICE_WITHDRAWN_ACTION,
   PRODUCT_CREATED_ACTION,
   REGIME_CHECKED_ACTION,
   REGIME_SELECTED_ACTION,

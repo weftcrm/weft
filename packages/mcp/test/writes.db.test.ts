@@ -633,6 +633,25 @@ it("reads the catalogue and drafts without discounts under the connected person"
       )
     ).rows,
   ).toEqual([{ id: line, discount_bps: 0, gross_minor: "24400" }]);
+  // A line kind with declared rules, and a price of one article, stay in the web app.
+  const refusedLine = async (change: string, values: unknown[], undo: string) => {
+    await f.admin.query(change, values);
+    expect((await call("quote_line_add", priced)).data.error).toMatch(/Invalid|invalid/);
+    await f.admin.query(undo);
+  };
+  await refusedLine(
+    "update weft.prices set line_kind='carpentry.shelf',line_item='[80]' where id=$1",
+    [priced.priceId],
+    "update weft.prices set line_kind=null,line_item=null",
+  );
+  await refusedLine(
+    "update weft.quote_line_kinds set checked=true where key=$1",
+    [priced.kind],
+    "update weft.quote_line_kinds set checked=false",
+  );
+  await f.admin.query("update weft.prices set withdrawn_at=now() where id=$1", [priced.priceId]);
+  expect((await read("catalog_prices")).rows).toEqual([]);
+  await f.admin.query("update weft.prices set withdrawn_at=null");
   const discounted = await createQuote(...web(), f.contact, "Web", null, 1000);
   expect((await call("quote_line_add", { ...priced, quote: discounted })).data.error).toBe(
     "discount_web_only",

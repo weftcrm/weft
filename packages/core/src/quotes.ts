@@ -53,6 +53,41 @@ export class QuoteIncompleteError extends Error {
   }
 }
 
+type LineLabel = { readonly it: string; readonly en: string };
+
+/**
+ * A line of a kind with declared rules was refused, or keeps its quote a draft.
+ * The part and the field carry the names that the plugin declares.
+ */
+export class QuoteLineRefusedError extends Error {
+  readonly problem: string;
+  /** The position of the line in its quote, when it is already there. */
+  readonly line: number | null;
+  readonly part: LineLabel | null;
+  readonly field: LineLabel | null;
+
+  constructor(detail: string) {
+    super("the quote line was refused");
+    this.name = "QuoteLineRefusedError";
+    const found = JSON.parse(detail);
+    this.problem = found.problem;
+    this.line = found.line ?? null;
+    this.part = found.part ?? null;
+    this.field = found.field ?? null;
+  }
+}
+
+/** The refusal in a database error, or null when the error is another one. */
+export function lineRefusal(error: unknown): QuoteLineRefusedError | null {
+  return error instanceof Error &&
+    "code" in error &&
+    error.code === "P3941" &&
+    "detail" in error &&
+    typeof error.detail === "string"
+    ? new QuoteLineRefusedError(error.detail)
+    : null;
+}
+
 export class QuoteTaxError extends Error {
   constructor() {
     super("A ready tax regime is required for a new quote");
@@ -205,6 +240,8 @@ export function refusal(error: unknown): never {
   if (cause instanceof QuoteSalesOffError || error instanceof QuoteSalesOffError) {
     throw new QuoteSalesOffError();
   }
+  const line = lineRefusal(cause);
+  if (line) throw line;
   const code =
     typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
   if (code === "P3901") throw new QuoteIncompleteError("empty");
@@ -308,6 +345,60 @@ export async function addQuoteLine(
       action: QUOTE_LINE_ADDED_REF,
       target: { kind: "quote", id: uuidOf(quoteId, "a quote") },
       input: { lineId: id, ...lineInput(line) },
+    });
+  } catch (error) {
+    refusal(error);
+  }
+  return id;
+}
+
+export interface CheckedLineInput {
+  readonly kind: unknown;
+  /** The fields of the line, as the card of the plugin declares them. Never a price. */
+  readonly data: unknown;
+  readonly quantity: unknown;
+  readonly category: unknown;
+  readonly discountBps?: unknown;
+  /** The price the person saw. The server reads the price again and refuses another one. */
+  readonly seenMinor: unknown;
+  /** The language of the saved text. */
+  readonly language: "it" | "en";
+}
+
+/** Adds a line of a kind with declared rules. The database checks it and finds its price. */
+export async function addCheckedQuoteLine(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+  line: CheckedLineInput,
+): Promise<string> {
+  const id = randomUUID();
+  try {
+    await requireSalesBarrier();
+    if (typeof line.seenMinor !== "bigint" || typeof line.data !== "object" || !line.data) {
+      throw new QuoteInputError("a line names its article and the price that was seen");
+    }
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: QUOTE_LINE_ADDED_REF,
+      target: { kind: "quote", id: uuidOf(quoteId, "a quote") },
+      input: {
+        lineId: id,
+        kind: kindOf(line.kind),
+        priceId: null,
+        body: "",
+        quantity: quantityOf(line.quantity),
+        category: line.category,
+        discountBps: discountOf(line.discountBps),
+        checked: {
+          data: JSON.stringify(line.data),
+          seen: line.seenMinor.toString(),
+          language: line.language,
+        },
+      },
     });
   } catch (error) {
     refusal(error);

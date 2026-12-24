@@ -60,8 +60,8 @@ const definitions = new Map<string, Read>(
       sql: "select id,name,currency,vat_included from weft.catalog_price_lists() order by name,id",
     },
     "catalog.prices": {
-      description: "List current prices in minor units.",
-      sql: "select id,price_list_id,variant_id,amount_minor from weft.catalog_prices() order by price_list_id,variant_id,id",
+      description: "List prices on sale in minor units.",
+      sql: "select id,price_list_id,variant_id,amount_minor from weft.catalog_prices() where not withdrawn order by price_list_id,variant_id,id",
     },
     "catalog.regimes": {
       description: "List tax regimes and the current selection.",

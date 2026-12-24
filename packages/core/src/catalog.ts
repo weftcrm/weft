@@ -6,8 +6,10 @@ import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError, ActionFailedError } from "./audit.ts";
 import {
+  PRICE_LINKED_REF,
   PRICE_LIST_CREATED_REF,
   PRICE_SET_REF,
+  PRICE_WITHDRAWN_REF,
   PRODUCT_CREATED_REF,
   REGIME_CHECKED_REF,
   REGIME_SELECTED_REF,
@@ -16,6 +18,7 @@ import {
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
+import { lineRefusal } from "./quotes.ts";
 import { MONEY_CAP } from "./tax.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: names must not contain controls.
@@ -55,6 +58,8 @@ function amountOf(value: unknown): string {
 
 function refusal(error: unknown): never {
   const cause = error instanceof ActionFailedError ? error.cause : error;
+  const line = lineRefusal(cause);
+  if (line) throw line;
   const code =
     typeof cause === "object" && cause !== null && "code" in cause ? cause.code : undefined;
   if (code === "55000" || cause instanceof QuoteSalesOffError) throw new QuoteSalesOffError();
@@ -179,6 +184,31 @@ export async function setPrice(
   });
 }
 
+/** Says which article of a checked line kind a price is for. A price is linked once. */
+export async function linkPrice(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  priceId: string,
+  kind: string,
+  item: Readonly<Record<string, string | number>>,
+): Promise<void> {
+  await change(pool, companyId, actor, PRICE_LINKED_REF, priceId, {
+    kind,
+    item: JSON.stringify(item),
+  });
+}
+
+/** Takes a price off sale. Quotes that hold it keep it; setPrice puts it back on sale. */
+export async function withdrawPrice(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  priceId: string,
+): Promise<void> {
+  await change(pool, companyId, actor, PRICE_WITHDRAWN_REF, priceId, {});
+}
+
 /** The owner selects exactly one enabled regime. Nothing is chosen automatically. */
 export async function selectRegime(
   pool: pg.Pool,
@@ -228,6 +258,9 @@ export interface CatalogPrice {
   readonly priceListId: string;
   readonly variantId: string;
   readonly amountMinor: bigint;
+  readonly withdrawn: boolean;
+  /** The article this price is for, when a plugin declares it. Such a price has no other use. */
+  readonly line: { readonly kind: string; readonly item: readonly (string | number)[] } | null;
 }
 
 export interface TaxRegimeRow {
@@ -310,7 +343,12 @@ export async function listPrices(
       price_list_id: string;
       variant_id: string;
       amount_minor: string;
-    }>("select id, price_list_id, variant_id, amount_minor from weft.catalog_prices()");
+      withdrawn: boolean;
+      line_kind: string | null;
+      line_item: (string | number)[] | null;
+    }>(
+      "select id, price_list_id, variant_id, amount_minor, withdrawn, line_kind, line_item from weft.catalog_prices()",
+    );
     return result.rows.flatMap((row) => {
       const amount = minor(row.amount_minor);
       if (amount === null) return [];
@@ -320,6 +358,11 @@ export async function listPrices(
           priceListId: row.price_list_id,
           variantId: row.variant_id,
           amountMinor: amount,
+          withdrawn: row.withdrawn,
+          line:
+            row.line_kind !== null && row.line_item !== null
+              ? { kind: row.line_kind, item: row.line_item }
+              : null,
         },
       ];
     });
