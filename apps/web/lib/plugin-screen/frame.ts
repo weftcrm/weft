@@ -6,15 +6,22 @@
 //   storage and no way to the page around it. The policy allows no address at all, and exactly
 //   two scripts, by their hashes. The second policy allows only inline scripts: a hash alone
 //   would also let in an external script that carries it, and that request would leave;
-// - the guard, the first script. No policy stops WebRTC in the browsers of today, and a frame
-//   can move the history of the page around it. The guard takes both away before the
-//   publisher's script starts, and cannot be undone. The publisher's script starts with a check
-//   that throws when the guard has not finished here: in this document, or in one made inside it.
+// - the guard, the first script. No policy stops WebRTC in the browsers of today, a frame can
+//   move the history of the page around it, and WebKit obeys a `preconnect` against the policy.
+//   The guard takes away WebRTC, the history and every known way to write the `rel` of a link,
+//   which includes the functions that read markup. It runs before the publisher's script and
+//   cannot be undone. The publisher's script starts with a check that throws when the guard has
+//   not finished here: in this document, or in one made inside it.
 //
 // The page around the frame has two duties. It waits for a word that only a guarded document can
 // send, so a document without its guard is never shown. And its own policy lets the frame load
 // this one address (`frame-src`): a sandbox does not stop a frame from moving itself.
 import { createHash } from "node:crypto";
+
+/** The longest message, in characters: the input of an operation and the few words around it. */
+const MAX_MESSAGE = 70_000;
+/** The page around the frame gives up after two minutes. This is for a page that says nothing. */
+const ANSWER_WITHIN_MS = 130_000;
 
 /**
  * Plain browser JavaScript. It also gives the screen `weft`, its only way out: a port to the
@@ -34,6 +41,34 @@ for (const name of Object.getOwnPropertyNames(window)) if (network.test(name)) n
 for (const name of names) Object.defineProperty(window, name, gone);
 const steps = ["back", "forward", "go", "pushState", "replaceState"];
 for (const name of steps) Object.defineProperty(History.prototype, name, gone);
+
+// A link that says preconnect: no function that reads markup, and no attribute called rel.
+const links = [
+  [HTMLLinkElement.prototype, "rel", "relList"],
+  [HTMLIFrameElement.prototype, "srcdoc"],
+  [Element.prototype, "innerHTML", "outerHTML", "insertAdjacentHTML", "setAttributeNS", "setAttributeNode", "setAttributeNodeNS", "toggleAttribute"],
+  [ShadowRoot.prototype, "innerHTML"],
+  [NamedNodeMap.prototype, "setNamedItem", "setNamedItemNS"],
+  [Range.prototype, "createContextualFragment"],
+  [Document.prototype, "write", "writeln", "execCommand"],
+  [Document],
+  [window, "DOMParser", "XSLTProcessor"],
+];
+for (const [owner, ...taken] of links) {
+  // The newer ones, such as setHTMLUnsafe, by the word in their name.
+  if (owner !== window) taken.push(...Object.getOwnPropertyNames(owner).filter((name) => name.includes("HTML")));
+  for (const name of new Set(taken)) Object.defineProperty(owner, name, gone);
+}
+const { apply } = Reflect, String = window.String, lower = String.prototype.toLowerCase, set = Element.prototype.setAttribute;
+const setAttribute = function (name, value) {
+  const text = String(name), known = apply(lower, text, []);
+  if (known !== "rel" && known !== "srcdoc") apply(set, this, [text, value]);
+};
+Object.defineProperty(Element.prototype, "setAttribute", { ...gone, value: setAttribute });
+const own = Object.getOwnPropertyDescriptor(Element.prototype, "setAttribute");
+if (own.value !== setAttribute || own.writable || own.configurable) return;
+if (!links.every(([owner, ...taken]) => taken.every((name) => isGone(owner, name)))) return;
+if (links.some(([owner]) => owner !== window && Object.getOwnPropertyNames(owner).some((name) => name.includes("HTML") && !isGone(owner, name)))) return;
 if (![...names].every((name) => isGone(window, name) && window[name] === undefined)) return;
 if (!steps.every((name) => isGone(History.prototype, name) && history[name] === undefined)) return;
 if (Object.getOwnPropertyNames(window).some((name) => network.test(name) && window[name] !== undefined)) return;
@@ -41,15 +76,17 @@ if (Object.getOwnPropertyNames(window).some((name) => network.test(name) && wind
 let port, last = 0, open;
 const early = [], waiting = new Map();
 const opened = new Promise((resolve) => { open = resolve; });
-const send = (message) => { port ? port.postMessage(JSON.stringify(message)) : early.push(message); };
+const post = (text) => { port ? port.postMessage(text) : early.push(text); };
+const send = (message) => post(JSON.stringify(message));
 const receive = ({ data }) => {
   const message = JSON.parse(data);
   if (message.type === "ping") send({ type: "pong" });
   if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: message.colorScheme }));
-  if (message.type === "answer") {
-    waiting.get(message.id)?.(message.answer);
-    waiting.delete(message.id);
-  }
+  if (message.type === "answer") settle(message.id, message.answer);
+};
+const settle = (id, answer) => {
+  waiting.get(id)?.(answer);
+  waiting.delete(id);
 };
 addEventListener("message", (event) => {
   event.stopImmediatePropagation();
@@ -57,15 +94,21 @@ addEventListener("message", (event) => {
   port = event.ports[0];
   port.onmessage = receive;
   send({ type: "ready" });
-  for (const message of early.splice(0)) send(message);
+  for (const text of early.splice(0)) post(text);
 }, true);
+// Always ends: with an answer, at once for a value that cannot be sent, or when the time is over.
+const ask = (message) => new Promise((resolve) => {
+  const id = ++last;
+  let text;
+  try { text = JSON.stringify({ ...message, id }); } catch {}
+  if (text === undefined || text.length > ${MAX_MESSAGE}) return resolve({ status: "invalid" });
+  waiting.set(id, resolve);
+  setTimeout(settle, ${ANSWER_WITHIN_MS}, id, { status: "lost" });
+  post(text);
+});
 const weft = Object.freeze({
   opened,
-  call: (operation, input) => new Promise((resolve) => {
-    const id = ++last;
-    waiting.set(id, resolve);
-    send({ type: "call", id, operation, input });
-  }),
+  call: (operation, input) => ask({ type: "call", operation, input }),
   close: () => send({ type: "close" }),
 });
 Object.defineProperty(window, "weft", { value: weft, writable: false, enumerable: true, configurable: false });

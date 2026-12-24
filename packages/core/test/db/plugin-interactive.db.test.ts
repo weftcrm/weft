@@ -32,8 +32,10 @@ import {
   mergeContacts,
   type PluginContextTarget,
   parsePrivateTrustConfig,
+  pluginsWithUnreadableScreens,
   RUNTIME_ROLE,
   readPluginScreen,
+  readPluginScreenAs,
   readRoles,
   releasePluginContext,
   restorePlugin,
@@ -2661,7 +2663,10 @@ describe("screens of a signed package", () => {
     join(store, `${sha256((await files())[name])}.screen`);
 
   beforeAll(async () => {
-    await upgrade("1.0.0");
+    // A test above left version 1.0.0 of this plugin, without screens.
+    expect(await upgrade("2.0.0")).toMatchObject({
+      answer: expect.stringMatching(/^(installed|upgraded)$/),
+    });
     expect((await read()).status).toBe("ok");
   });
 
@@ -2684,8 +2689,56 @@ describe("screens of a signed package", () => {
 
     const old = await digest();
     expect((await read("guide", old)).status).toBe("ok");
-    expect(await upgrade("1.1.0")).toEqual({ answer: "upgraded" });
+    expect(await upgrade("2.1.0")).toEqual({ answer: "upgraded" });
     expect(await read("guide", old)).toEqual({ status: "plugin_updated" });
+  });
+
+  it("gives them only to a person who may start an operation, before it looks at the plugin", async () => {
+    const as = (person: WebActor, pluginId = id) =>
+      readPluginScreenAs(
+        business,
+        jobs,
+        company,
+        person,
+        { pluginId, screen: "guide" },
+        options(),
+      ).then(({ status }) => status);
+    const hash = async () => "hash-of-the-fixture-password";
+    const ada = { name: "Ada", email: `${randomUUID()}@example.test` };
+    const person = await createPerson(business, company, owner, ada, hash);
+    const newcomer = await actor(person);
+    expect(await as(seller)).toBe("ok");
+    expect(await as(seller, "com.example.absent")).toBe("plugin_disabled");
+    for (const plugin of [id, "com.example.absent"])
+      expect(await as(newcomer, plugin)).toBe("not_allowed");
+    // The session of one person does not speak for another.
+    expect(await as({ ...newcomer, credential: seller.credential })).toBe("not_allowed");
+    expect(await as({ ...newcomer, id: seller.id })).toBe("not_allowed");
+    // A right to something else is not a right to read contacts.
+    const role = randomUUID();
+    await admin.query("insert into weft.roles(company_id,id,name) values ($1,$2,'Diary')", [
+      company,
+      role,
+    ]);
+    const grant = (resource: string, operation: string) =>
+      admin.query(
+        `insert into weft.role_grants(company_id,role_id,resource,operation,fields,scope)
+         values ($1,$2,$3,$4,'{name}','all')`,
+        [company, role, resource, operation],
+      );
+    await grant("site", "read");
+    await grant("contact", "update");
+    await setPersonRoles(business, company, owner, person, [role]);
+    expect(await as(newcomer)).toBe("not_allowed");
+    await grant("contact", "read");
+    expect(await as(newcomer)).toBe("ok");
+    try {
+      await phase("review");
+      expect(await as(seller)).toBe("not_allowed");
+    } finally {
+      await phase(null);
+    }
+    expect(await as(seller)).toBe("ok");
   });
 
   it("closes with the plugin", async () => {
@@ -2707,13 +2760,13 @@ describe("screens of a signed package", () => {
       ["screens/guide.js", " "],
       ["screens/guide.css", "a{content:'</style>'}"],
     ] as const)
-      expect(await upgrade("1.2.0", { [name]: text }), text).toEqual({
+      expect(await upgrade("2.2.0", { [name]: text }), text).toEqual({
         ok: false,
         answer: "private_package_invalid",
       });
     const card = JSON.parse((await files())["manifest.json"]);
     card.screens[0].script = "./screens/absent.js";
-    expect(await upgrade("1.2.0", { "manifest.json": JSON.stringify(card) })).toEqual({
+    expect(await upgrade("2.2.0", { "manifest.json": JSON.stringify(card) })).toEqual({
       ok: false,
       answer: "private_package_invalid",
     });
@@ -2729,8 +2782,8 @@ describe("screens of a signed package", () => {
 
   it("does not bring back a version whose screen files are gone, and stops one that was altered", async () => {
     const script = await stored("screens/guide.js");
-    // Version 1.2.0 has a script of its own, so only the version before it needs the old one.
-    expect(await upgrade("1.2.0", { "screens/guide.js": "weft.opened;" })).toEqual({
+    // Version 2.2.0 has a script of its own, so only the version before it needs the old one.
+    expect(await upgrade("2.2.0", { "screens/guide.js": "weft.opened;" })).toEqual({
       answer: "upgraded",
     });
     const live = await digest();
@@ -2747,6 +2800,10 @@ describe("screens of a signed package", () => {
     // A file that is only missing can come back: the plugin stays on.
     await rm(script);
     expect(await read()).toEqual({ status: "unavailable" });
+    const unreadable = (screens: string[]) =>
+      pluginsWithUnreadableScreens(jobs, company, { [id]: screens }, options());
+    expect(await unreadable(["guide"])).toEqual([id]);
+    expect(await unreadable(["other"])).toEqual([]);
     await writeFile(script, (await files())["screens/guide.js"], { mode: 0o444 });
     expect((await read()).status).toBe("ok");
     await chmod(script, 0o644);

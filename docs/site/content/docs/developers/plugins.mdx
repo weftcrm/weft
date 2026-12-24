@@ -295,6 +295,8 @@ A plugin screen is a full page that you draw with your own script and style, for
 
 This version checks, signs, stores and isolates screens. **No page of Weft opens one yet**, so a person does not see them.
 
+Weft gives the files of a screen only to a person with a full web session and a right to read contacts, while the plugin is on. Every other request gets the same answer, 404 with no text, so it does not say whether the plugin is there. The address never contains the contact, because your script can read its own address. The page that opens a screen, and each call, check the right on that one contact.
+
 Only a signed private package can carry a screen. Declare it next to `ui`:
 
 ```json
@@ -321,17 +323,39 @@ Only a signed private package can carry a screen. Declare it next to `ui`:
 The script is a classic script and runs in strict mode, in a page with an empty `body`. It gets one object, `weft`:
 
 ```js
-weft.opened.then(({ locale, colorScheme }) => {
-  // locale is "en" or "it", colorScheme is "light" or "dark". Draw the page here.
+const result = document.createElement("p");
+const leave = document.createElement("button");
+leave.setAttribute("type", "button");
+// Closes the screen. The person chooses where to go next.
+leave.addEventListener("click", () => weft.close());
+document.body.append(result, leave);
+
+weft.opened.then(async ({ locale, colorScheme }) => {
+  // locale is "en" or "it", colorScheme is "light" or "dark".
+  document.body.className = colorScheme;
+  leave.textContent = locale === "it" ? "Chiudi" : "Close";
+  const answer = await weft.call("workshop.estimate@1", { width: 60, pieces: 2 });
+  result.textContent = answer.status === "ok" ? `${answer.output.millimetres} mm` : answer.status;
 });
-
-const answer = await weft.call("workshop.estimate@1", { width: 60, pieces: 2 });
-if (answer.status === "ok") show(answer.output);
-
-weft.close(); // Closes the screen. The person chooses where to go next.
 ```
 
-`weft.call` always resolves, and never rejects. Its answers come with the page that opens screens, in a later version.
+A classic script has no `await` outside a function. Weft's own tests take this example from this page and run it in the three engines.
+
+`weft.call` always ends with an object that has a `status`, and never throws or rejects. Two answers come from the frame itself:
+
+- `invalid`, at once: the input cannot be written as JSON, or it is longer than 70,000 characters with the name of the operation.
+- `lost`, after 130 seconds without an answer. The operation may have finished, so read your records before you ask again.
+
+The other answers come with the page that opens screens, in a later version.
+
+### Build the page from elements
+
+Weft takes away the functions that read HTML, because a link written with them can open a connection. Use `document.createElement`, `document.createElementNS`, `setAttribute`, `append`, `replaceChildren` and `textContent`. These do not exist in a screen:
+
+- every function or property of an element, a shadow root or the document with `HTML` in its name, such as `innerHTML` and `insertAdjacentHTML`, and also `document.write`, `document.execCommand`, `createContextualFragment`, `DOMParser`, `XSLTProcessor` and `srcdoc`;
+- `rel` and `relList` of a `<link>`, `setAttributeNS`, `setAttributeNode`, `setNamedItem` and `toggleAttribute`. `setAttribute` ignores the names `rel` and `srcdoc`.
+
+A library that writes HTML text does not work in a screen. Test the bundle with these functions removed.
 
 ### What a screen cannot do
 
@@ -341,7 +365,8 @@ The frame has no origin, no cookie, no storage and no device. It cannot make req
 
 Tell the owner of the installation about these limits. They are the reason why screens need a signed package from a publisher the owner trusts.
 
-- **A little data can leave.** A page can tell the browser to prepare a connection to a host (`preconnect`), and the name of that host can carry a few characters. This was measured in WebKit, the engine of Safari. No policy stops it. Assume that other browsers do the same. A screen knows only what the person types and what its operations answer, so answer only what the screen needs.
+- **Data can leave by a way that nobody knows yet.** The policy of the frame stops every request that Weft could measure, except one: in WebKit, the engine of Safari (measured in version 27.2), a link with `rel="preconnect"` opens a connection to any host against the policy. One host name carries a few characters, and a script can ask for many hosts, so the amount would have no limit. Weft's guard removes every known way to write such a link, and nothing stands behind the guard. Chromium 161 and Firefox 162 made no such connection. A screen knows what the person types and what its operations answer, so answer only what the screen needs.
+- **The frame can load its own address again.** The page around the frame allows that one path, and a browser does not compare what follows the `?`. A script could write data there: it reaches only the Weft server, but the server can keep addresses in its log. The address never redirects. The page that opens screens, in a later version, must end the screen at any second load.
 - **A long loop freezes the page**, with Weft's own part of it, until the person closes the tab. Keep each piece of work short.
 - **A screen can hold the Tab key.** Do not do it. A person can always leave by touch, or with the browser.
 - **A screen can draw a false password field.** What a person types can reach your own records. Never draw such a field.

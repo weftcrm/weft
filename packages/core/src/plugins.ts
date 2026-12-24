@@ -101,6 +101,8 @@ export type PluginInstallResult =
 export interface PrivatePluginInstallationInfo {
   readonly previousVersion?: string;
   readonly comparisonManifest?: PluginManifest;
+  /** The ids of its full page screens. Absent when it has none. */
+  readonly screens?: readonly string[];
   readonly publisher_key: string;
   readonly package_digest: string;
   readonly code_digest: string | null;
@@ -913,6 +915,9 @@ export async function listPlugins(
           {
             ...(comparePermissions ? { comparisonManifest: row.verified_manifest } : {}),
             ...(row.previous ? { previousVersion: row.previous } : {}),
+            ...(row.verified_manifest.screens && {
+              screens: row.verified_manifest.screens.map(({ id }) => id),
+            }),
             publisher_key: row.publisher_key,
             package_digest: row.package_digest,
             code_digest: row.code_digest,

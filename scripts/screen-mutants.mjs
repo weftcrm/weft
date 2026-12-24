@@ -13,10 +13,12 @@ const root = fileURLToPath(new URL("..", import.meta.url));
 const FRAME = "apps/web/lib/plugin-screen/frame.ts";
 const DOCUMENT = "apps/web/app/plugins/[pluginId]/screens/[screen]/route.ts";
 const CORE = "packages/core/src/";
+const GUIDE = "docs/site/content/docs/developers/plugins.mdx";
 const CARD = "packages/plugin-manifest/src/";
 
 /** Where the tests of a row are: the package, its class and its file. */
 const web = ["apps/web", "engines", "test/screens/plugin-screen.engines.test.ts"];
+const route = ["apps/web", "db", "test/db/published-plugins.db.test.ts"];
 const db = ["packages/core", "db", "test/db/plugin-interactive.db.test.ts"];
 const card = ["packages/plugin-manifest", "unit", "src/screens.test.ts"];
 const inEngine = (engine, title) => `frame of a screen in ${engine}\\W+${title}`;
@@ -46,6 +48,17 @@ const NO_PROOF = [FRAME, 'if(typeof weft!=="object"', 'if(false&&typeof weft!=="
 const NO_PROOF_REST = [
   FRAME,
   '||typeof RTCPeerConnection!=="undefined"||typeof WebTransport!=="undefined"||typeof navigation!=="undefined"||typeof history.back!=="undefined"||typeof history.pushState!=="undefined"',
+  "",
+];
+
+const NO_LINKS_CHECK = [
+  FRAME,
+  "if (!links.every(([owner, ...taken]) => taken.every((name) => isGone(owner, name)))) return;",
+  "",
+];
+const NO_NEW_LINKS_CHECK = [
+  FRAME,
+  'if (links.some(([owner]) => owner !== window && Object.getOwnPropertyNames(owner).some((name) => name.includes("HTML") && !isGone(owner, name)))) return;',
   "",
 ];
 
@@ -102,7 +115,114 @@ const rows = {
     inEngine("chromium", "runs no line of the publisher"),
   ],
   "proof-finished": [[NO_PROOF], web, inEngine("chromium", "runs no line of the publisher")],
-  "proof-here": [[NO_PROOF_REST], web, inEngine("firefox", "runs the guard first")],
+  "proof-here": [[NO_PROOF_REST], web, inEngine("firefox", "runs no line of the publisher")],
+  "guard-links": [
+    [
+      [FRAME, "for (const name of new Set(taken)) Object.defineProperty(owner, name, gone);", ""],
+      NO_LINKS_CHECK,
+      NO_NEW_LINKS_CHECK,
+    ],
+    web,
+    inEngine("webkit", "prepares no connection"),
+  ],
+  "guard-link-attribute": [
+    [[FRAME, 'if (known !== "rel" && known !== "srcdoc") apply', "apply"]],
+    web,
+    inEngine("webkit", "prepares no connection"),
+  ],
+  "guard-new-names": [
+    [
+      [
+        FRAME,
+        'if (owner !== window) taken.push(...Object.getOwnPropertyNames(owner).filter((name) => name.includes("HTML")));',
+        "",
+      ],
+      NO_NEW_LINKS_CHECK,
+    ],
+    web,
+    inEngine("webkit", "prepares no connection"),
+  ],
+  "guard-nested": [
+    [[FRAME, '  [HTMLIFrameElement.prototype, "srcdoc"],', ""]],
+    web,
+    inEngine("firefox", "runs the guard first"),
+  ],
+  "call-unsendable": [
+    [
+      [
+        FRAME,
+        "try { text = JSON.stringify({ ...message, id }); } catch {}",
+        "text = JSON.stringify({ ...message, id });",
+      ],
+    ],
+    web,
+    inEngine("chromium", "ends every call"),
+  ],
+  "call-time": [
+    [[FRAME, 'setTimeout(settle, ${ANSWER_WITHIN_MS}, id, { status: "lost" });', ""]],
+    web,
+    inEngine("chromium", "ends every call"),
+  ],
+  "guide-example": [
+    [
+      [
+        GUIDE,
+        "weft.opened.then(async ({ locale, colorScheme }) => {",
+        "weft.opened.then(({ locale, colorScheme }) => {",
+      ],
+    ],
+    web,
+    inEngine("chromium", "runs the example of the guide"),
+  ],
+  "screen-person": [
+    [
+      [
+        CORE + "plugin-screen.ts",
+        "if (!(await mayStartOperations(business, companyId, person)))",
+        "if (false)",
+      ],
+    ],
+    route,
+    "gives a screen only to a person",
+  ],
+  "screen-right": [
+    [
+      [
+        CORE + "plugin-screen.ts",
+        "where resource='contact' and operation='read' and cardinality(fields)>0",
+        "",
+      ],
+    ],
+    db,
+    "screens of a signed package",
+  ],
+  "screen-review": [
+    [
+      [
+        CORE + "plugin-screen.ts",
+        "coalesce(obj_description(to_regnamespace('weft_meta'),'pg_namespace'),'open')='open'\n            and ",
+        "",
+      ],
+    ],
+    db,
+    "screens of a signed package",
+  ],
+  "one-answer": [
+    [
+      [
+        DOCUMENT,
+        ": nothing();\n  } catch",
+        ": new Response(null, { status: 409, headers: SCREEN_HEADERS });\n  } catch",
+      ],
+    ],
+    route,
+    "gives a screen only to a person",
+  ],
+  "owner-reason": [
+    [[CORE + "plugin-screen.ts", 'if (status !== "unavailable") continue;', "continue;"]],
+    route,
+    "gives a screen only to a person",
+  ],
   "only-weft-frame": [
     [[DOCUMENT, 'request.headers.get("sec-fetch-dest") !== "iframe" ||', ""]],
     web,

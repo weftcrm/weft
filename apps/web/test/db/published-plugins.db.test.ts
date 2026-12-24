@@ -18,6 +18,7 @@ import {
   createPerson,
   createPrivatePluginPackage,
   createSite,
+  deactivatePerson,
   encodePrivateTrustConfig,
   inspectPrivatePluginPackage,
   installOfficialPlugin,
@@ -64,7 +65,9 @@ import { POST as pluginAction } from "../../app/plugins/[pluginId]/actions/route
 import { POST as pluginFlow } from "../../app/plugins/[pluginId]/flow/route";
 import { POST as interactive } from "../../app/plugins/[pluginId]/interactive/route";
 import { GET as screenFrame } from "../../app/plugins/[pluginId]/screens/[screen]/route";
+import { readPluginsFor } from "../../app/settings/plugins";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
+import { SCREEN_HEADERS as SENT } from "../../lib/plugin-screen/frame";
 import { pluginMenuShell } from "../../lib/plugins-menu";
 import { fakeRequest, resetFakeRequest } from "../fake-request";
 
@@ -295,6 +298,20 @@ function ask(path: string, body?: object) {
   });
 }
 const params = <T extends object>(value: T) => ({ params: Promise.resolve(value) });
+/** The cookie of a new session of this person. */
+async function signIn(email: string) {
+  const signedIn = await authPost(
+    new Request(`${BASE}/api/auth/sign-in/email`, {
+      method: "POST",
+      headers: { origin: BASE, "content-type": "application/json" },
+      body: JSON.stringify({ email, password: PASSWORD }),
+    }),
+  );
+  return signedIn.headers
+    .getSetCookie()
+    .map((value) => value.split(";")[0] as string)
+    .find((value) => /^weft\.session_token=./.test(value)) as string;
+}
 const said = async (response: Response) => [response.status, (await response.json()).status];
 
 beforeAll(async () => {
@@ -345,17 +362,7 @@ beforeAll(async () => {
   site = await createSite(business, company, owner, "Bottega");
   await setPersonSites(business, company, owner, person, [site]);
   await setPersonSites(business, company, owner, owner.id, [site]);
-  const signedIn = await authPost(
-    new Request(`${BASE}/api/auth/sign-in/email`, {
-      method: "POST",
-      headers: { origin: BASE, "content-type": "application/json" },
-      body: JSON.stringify({ email: giulia.email, password: PASSWORD }),
-    }),
-  );
-  cookie = signedIn.headers
-    .getSetCookie()
-    .map((value) => value.split(";")[0] as string)
-    .find((value) => /^weft\.session_token=./.test(value)) as string;
+  cookie = await signIn(giulia.email);
   ask("/");
   seller = (await viewer()) as PersonActor;
   contact = await createContact(business, company, seller, {
@@ -631,17 +638,39 @@ const price = () =>
   );
 
 /** What the frame of the screen gets. It runs in the browser, never in the runner. */
-const screen = async () => {
+const screen = async ({
+  plugin = PANELS,
+  id = "guide",
+  digest = "",
+  as = cookie,
+  headers = {},
+} = {}) => {
   const { rows } = await admin.query<{ digest: string }>(
     `select k.package_digest as digest from weft.private_plugin_packages k
      join weft.plugins p on p.company_id=k.company_id and p.id=k.plugin where p.plugin_id=$1`,
     [PANELS],
   );
-  const request = ask(`/plugins/${PANELS}/screens/guide?package=${rows[0]?.digest}`);
-  request.headers.set("sec-fetch-dest", "iframe");
-  request.headers.set("sec-fetch-site", "same-origin");
-  const response = await screenFrame(request, params({ pluginId: PANELS, screen: "guide" }));
-  return [response.status, (await response.text()).includes("weft.opened;")];
+  const request = ask(`/plugins/${plugin}/screens/${id}?package=${digest || rows[0]?.digest}`);
+  const all = {
+    cookie: as,
+    "sec-fetch-dest": "iframe",
+    "sec-fetch-site": "same-origin",
+    ...headers,
+  };
+  for (const [name, value] of Object.entries(all)) request.headers.set(name, value);
+  const response = await screenFrame(request, params({ pluginId: plugin, screen: id }));
+  return {
+    status: response.status,
+    headers: Object.fromEntries(response.headers),
+    body: await response.text(),
+  };
+};
+const SCREEN_HEADERS = Object.fromEntries(new Headers(SENT));
+/** The one answer of every refusal. */
+const NO_SCREEN = { status: 404, headers: SCREEN_HEADERS, body: "" };
+const shown = async (request?: Parameters<typeof screen>[0]) => {
+  const { status, body } = await screen(request);
+  return status === 200 && body.includes("weft.opened;");
 };
 
 it("reads the settings that each published installation gives to the web app and to MCP", () => {
@@ -701,11 +730,82 @@ it.each(Object.keys(DEPLOYMENTS))(
     expect(started).toEqual([
       "panels.price@1 at /var/lib/weft-plugin-launcher/channel/launcher.sock",
     ]);
-    expect(await screen()).toEqual([200, true]);
+    expect(await shown()).toBe(true);
     use({});
-    expect(await screen()).toEqual([503, false]);
+    expect(await screen()).toEqual(NO_SCREEN);
   },
 );
+
+it("gives a screen only to a person who may start its operations, and one answer to all others", async () => {
+  use(published.app);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const answers: Record<string, unknown> = {};
+  const refused = async (name: string, request?: Parameters<typeof screen>[0]) => {
+    answers[name] = await screen(request);
+  };
+  const ada = { name: "Ada", email: "ada@example.test" };
+  const id = await createPerson(business, company, owner, ada, () => hashPassword(PASSWORD));
+  const as = await signIn(ada.email);
+  const roles = await readRoles(business, company, owner);
+  const role = (key: string) => [roles.find((r) => r.readyKey === key)?.id as string];
+  const stored = join(directory, "store");
+  const script = (await readdir(stored)).filter((name) => name.endsWith(".screen"));
+  const text = await Promise.all(script.map((name) => readFile(join(stored, name))));
+  const change = async (to: "enable" | "disable") =>
+    expect(await changePlugin(business, company, owner, to, PANELS)).toEqual({
+      answer: `${to}d`,
+    });
+  const phase = (word: string | null) =>
+    admin.query(`comment on schema weft_meta is ${word ? `'${word}'` : "null"}`);
+  try {
+    await refused("a person without a role", { as });
+    await refused("a person without a role, for an absent plugin", { as, plugin: "com.x.absent" });
+    await setPersonRoles(business, company, owner, id, role("sales"));
+    expect(await shown({ as })).toBe(true);
+
+    await refused("an absent plugin", { plugin: "com.x.absent" });
+    await refused("a name that is no plugin", { plugin: "../x" });
+    await refused("another package", { digest: "0".repeat(64) });
+    await refused("no such screen", { id: "other" });
+    await refused("nobody", { as: "" });
+    await refused("a tab", { headers: { "sec-fetch-dest": "document" } });
+    await refused("another site", { headers: { "sec-fetch-site": "cross-site" } });
+    await change("disable");
+    await refused("a plugin that is off");
+    await change("enable");
+    for (const word of ["review", "unknown-example"]) {
+      await phase(word);
+      await refused(`a copy in the phase ${word}`);
+    }
+    await phase(null);
+    expect(await shown()).toBe(true);
+    expect((await readPluginsFor(owner))?.screenless).toEqual([]);
+
+    log.mockClear();
+    await setPersonRoles(business, company, owner, id, []);
+    for (const name of script) await rm(join(stored, name), { force: true });
+    await refused("files gone, without a role", { as });
+    // Nothing was read about the plugin: a person without the right cannot measure it either.
+    expect(log).not.toHaveBeenCalled();
+    await refused("files gone");
+    expect(log).toHaveBeenCalled();
+    // The reason is for the owner alone.
+    expect((await readPluginsFor(owner))?.screenless).toEqual([PANELS]);
+    for (const [index, name] of script.entries())
+      await writeFile(join(stored, name), text[index] as Buffer, { mode: 0o444 });
+    expect(await shown()).toBe(true);
+    expect((await readPluginsFor(owner))?.screenless).toEqual([]);
+
+    await setPersonRoles(business, company, owner, id, role("sales"));
+    expect(await shown({ as })).toBe(true);
+    await deactivatePerson(business, company, owner, id);
+    await refused("a person who was suspended", { as });
+  } finally {
+    await phase(null);
+    log.mockRestore();
+  }
+  for (const [name, answer] of Object.entries(answers)) expect(answer, name).toEqual(NO_SCREEN);
+});
 
 it("says in the log why an interactive operation is unavailable, for every setting", async () => {
   const other = join(directory, "other");

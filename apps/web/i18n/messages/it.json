@@ -1911,6 +1911,7 @@
   "settings.plugins.answer.erasure_review": "Questo aggiornamento cancella meno dati personali della versione installata. Solo il titolare può accettarlo, dopo aver letto cosa cambia.",
   "settings.plugins.private.rollback": "Ripristina versione {version}",
   "settings.plugins.private.quarantine": "Verifica del plugin privato non riuscita. Controlla le chiavi del revisore e dell’editore e il pacchetto firmato prima di riattivarlo.",
+  "settings.plugins.private.screens": "Weft non può leggere o controllare i file di questo plugin, quindi le sue pagine intere non si aprono. Controlla l’archivio dei file dei plugin e le chiavi, oppure installa di nuovo il pacchetto firmato.",
   "settings.plugins.private.warning": "Questa operazione sostituisce la versione {version}. Controlla tutti i permessi. Puoi ripristinare la versione precedente senza eliminare i dati.",
   "settings.plugins.answer.consent_required": "Conferma l’editore e i permessi prima di installare questo plugin privato.",
   "settings.plugins.answer.screens_unsigned": "Un plugin con una propria schermata a pagina intera deve arrivare come pacchetto privato firmato.",

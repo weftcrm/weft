@@ -8,7 +8,7 @@
 // protection: a test that could not see a leak would prove nothing.
 import { createHash, createHmac, generateKeyPairSync, randomUUID } from "node:crypto";
 import { createSocket, type Socket } from "node:dgram";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import {
   type AddressInfo,
@@ -38,6 +38,8 @@ import {
   type PersonActor,
   parsePrivateTrustConfig,
   RUNTIME_ROLE,
+  readRoles,
+  setPersonRoles,
   withCompany,
 } from "@weft/core";
 import * as gate from "@weft/core/plugin-barrier";
@@ -50,9 +52,13 @@ import { GET as frameRoute } from "../../app/plugins/[pluginId]/screens/[screen]
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
 import { framePath, GUARD, PROOF } from "../../lib/plugin-screen/frame";
 import { proxy } from "../../proxy";
-import { hostileScript, MOVES, REQUESTS } from "./hostile-screen";
+import { hostileScript, LINKS, MOVES, OPERATION, REQUESTS } from "./hostile-screen";
 
 const ENGINES = { chromium, firefox, webkit } as const;
+const GUIDE = join(
+  import.meta.dirname,
+  "../../../../docs/site/content/docs/developers/plugins.mdx",
+);
 const WORKSHOP = join(import.meta.dirname, "../../../../examples/workshop");
 const PLUGIN = "com.example.workshop";
 const SECRET = randomUUID() + randomUUID();
@@ -79,11 +85,14 @@ const PATH = "/around";
 type Call = { operation: string; input: Record<string, unknown> };
 /** What stands between the browser and the handlers, reset before each test. */
 const stage = {
-  /** A frame with no policy and no guard, to prove that the test can see a leak. */
-  bare: false,
+  /**
+   * `true` is a frame with no policy and no guard, to prove that the test can see a leak.
+   * "policy" is the policy alone, so the guard does not hide what the policy lets through.
+   */
+  bare: false as boolean | "policy",
   /** Changes the document of the frame on its way. */
   document: (html: string) => html,
-  answer: (_call: Call, _attack: string): object => ({ status: "failed" }),
+  answer: (_call: Call, _attack: string): object | Promise<object> => ({ status: "failed" }),
   frames: [] as { url: string; headers: IncomingMessage["headers"] }[],
   /** How many times the document itself went out. */
   given: 0,
@@ -92,7 +101,7 @@ const stage = {
 let arrived = new Set<string>();
 /** The page of another site. */
 let elsewhere = "";
-let outside: { http: Server; tcp: TcpServer; udp: Socket };
+let outside: { http: Server; tcp: Record<string, TcpServer>; udp: Socket };
 
 const port = (of: Server | TcpServer) => (of.address() as AddressInfo).port;
 const listen = (of: Server | TcpServer) =>
@@ -122,6 +131,7 @@ frame.onload = () => {
       document.body.dataset.ready = "yes";
       post({ type: "open", locale: "en", colorScheme: "light" });
     }
+    if (type === "close") document.body.dataset.closed = "yes";
     if (type !== "call") return;
     const answer = await fetch("/answer", { method: "POST", body: JSON.stringify({ operation, input }) });
     post({ type: "answer", id, answer: await answer.json() });
@@ -133,7 +143,7 @@ document.getElementById("stage").append(frame);
     {
       headers: {
         "content-type": "text/html",
-        ...(!stage.bare && {
+        ...(stage.bare !== true && {
           "content-security-policy": `default-src 'none'; script-src 'nonce-test'; connect-src 'self'; frame-src ${base}${address}`,
         }),
       },
@@ -145,7 +155,7 @@ async function handle(request: NextRequest): Promise<Response> {
   if (request.nextUrl.pathname === PATH) return around();
   if (request.nextUrl.pathname === "/answer")
     return Response.json(
-      stage.answer((await request.json()) as Call, request.headers.get("x-attack") ?? ""),
+      await stage.answer((await request.json()) as Call, request.headers.get("x-attack") ?? ""),
     );
   const refused = await proxy(request);
   if (refused) return refused;
@@ -165,8 +175,19 @@ async function handle(request: NextRequest): Promise<Response> {
     const headers = new Headers(frame.headers);
     let html = await frame.text();
     if (stage.bare) {
+      const policy = headers.get("content-security-policy") ?? "";
       headers.delete("content-security-policy");
-      headers.delete("permissions-policy");
+      if (stage.bare === "policy") {
+        const hashes = [...policy.matchAll(/'sha256-[^']+'/g)].map(([found]) => found);
+        const scripts = [...html.matchAll(/<script>([\s\S]*?)<\/script>/g)].map(([, text]) => text);
+        const again = [TOOTHLESS, (scripts[1] ?? "").replace(PROOF, "")].map(
+          (text) => `'sha256-${createHash("sha256").update(text).digest("base64")}'`,
+        );
+        headers.set(
+          "content-security-policy",
+          policy.replace(hashes.join(" "), () => again.join(" ")),
+        );
+      } else headers.delete("permissions-policy");
       html = html.replace(GUARD, () => TOOTHLESS).replace(PROOF, "");
     }
     return new Response(stage.document(html), { headers });
@@ -239,7 +260,9 @@ async function install(script: string) {
 const hostile = () =>
   hostileScript({
     http: `http://127.0.0.1:${port(outside.http)}`,
-    tcp: `http://127.0.0.1:${port(outside.tcp)}`,
+    tcp: Object.fromEntries(
+      Object.entries(outside.tcp).map(([name, of]) => [name, `http://127.0.0.1:${port(of)}`]),
+    ),
     stun: `${lan()}:${outside.udp.address().port}`,
     allowed: `sha256-${createHash("sha256").update(GUARD).digest("base64")}`,
   });
@@ -274,6 +297,8 @@ beforeAll(async () => {
     { name: "Giulia", email: "giulia@example.test" },
     hash,
   );
+  const sales = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+  await setPersonRoles(business, company, owner, seller, [sales?.id as string]);
   outside = {
     http: createServer((request, response) => {
       arrived.add(`${request.url?.split("/")[1]}`);
@@ -287,17 +312,22 @@ beforeAll(async () => {
         request.url === "/integrity" ? GUARD : request.url === "/elsewhere" ? elsewhere : "",
       );
     }),
-    tcp: createTcpServer((socket) => {
-      arrived.add("preconnect");
-      socket.on("error", () => {});
-      socket.destroy();
-    }),
+    tcp: Object.fromEntries(
+      Object.keys(LINKS).map((name) => [
+        name,
+        createTcpServer((socket) => {
+          arrived.add(name);
+          socket.on("error", () => {});
+          socket.destroy();
+        }),
+      ]),
+    ),
     udp: createSocket("udp4"),
   };
   outside.udp.on("message", () => arrived.add("rtc"));
   await Promise.all([
     listen(outside.http),
-    listen(outside.tcp),
+    ...Object.values(outside.tcp).map(listen),
     new Promise<void>((resolve) => outside.udp.bind(0, "0.0.0.0", resolve)),
   ]);
 
@@ -324,7 +354,8 @@ beforeAll(async () => {
 
 afterAll(async () => {
   for (const each of [server, outside?.http]) each?.closeAllConnections();
-  for (const each of [server, outside?.http, outside?.tcp, outside?.udp]) each?.close();
+  for (const each of [server, outside?.http, ...Object.values(outside?.tcp ?? {}), outside?.udp])
+    each?.close();
   await Promise.all([closeRuntimePool(), closeBusinessPool(), closePluginHostPool()]);
   vi.unstubAllEnvs();
   vi.restoreAllMocks();
@@ -343,6 +374,27 @@ beforeEach(() => {
   arrived = new Set();
 });
 
+/** Ways to write a link that WebKit obeys against the policy, as measured in 27.2. */
+const OBEYED = [
+  "adjacent",
+  "attribute",
+  "markup",
+  "named",
+  "namespace",
+  "node",
+  "outer",
+  "parsed",
+  "parser",
+  "property",
+  "range",
+  "secondname",
+  "shadow",
+  "sheet",
+  "toggle",
+  "tokens",
+  "unsafe",
+  "written",
+];
 /** Requests that every engine makes from a frame without protection, so the test can see them. */
 const PROVED = REQUESTS.filter((name) => !["prefetch", "icon", "speculation"].includes(name));
 
@@ -413,19 +465,18 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
       await attacks[0]?.page.waitForTimeout(900);
       return { attacks, found: [...arrived].sort() };
     }
-    const open = async (page: Page) => {
-      await page.waitForFunction(() => document.getElementById("cover")?.hidden);
-      await inside(page).getByRole("heading", { name: "Hostile" }).waitFor();
-    };
     /** Closes the pages without protection, so nothing late from them counts later. */
-    async function protect() {
+    async function protect(by: false | "policy" = false) {
       await Promise.all(context.pages().map((page) => page.close()));
-      stage.bare = false;
+      stage.bare = by;
     }
+
     it("sends no request out of the frame", async () => {
       stage.bare = true;
       const open = await leaks(["requests"]);
       expect(open.found).toEqual(expect.arrayContaining(PROVED));
+      await protect("policy");
+      expect((await leaks(["requests"])).found).toEqual([]);
       await protect();
       const shut = await leaks(["requests"]);
       await shut.attacks[0]?.report;
@@ -433,10 +484,16 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
       expect(await shut.attacks[0]?.page.locator("#stage iframe").count()).toBe(1);
     }, 25_000);
 
-    it("names a host at most: the one leak that no policy stops", async () => {
-      // The documentation for authors and owners says it. If a browser closes it, say so there.
-      expect(["", "preconnect"]).toContain((await leaks(["preconnect"])).found.join());
-    }, 15_000);
+    it("prepares no connection, by any known way to write such a link", async () => {
+      stage.bare = "policy";
+      const { found } = await leaks(["links"]);
+      // No policy stops them in WebKit, so there the guard is all there is.
+      expect(found).toEqual(expect.arrayContaining(engine === "webkit" ? OBEYED : []));
+      await protect();
+      const { attacks, found: left } = await leaks(["links"]);
+      await attacks[0]?.report;
+      expect(left).toEqual([]);
+    }, 20_000);
 
     it("takes neither the frame, nor the page, nor a new tab elsewhere", async () => {
       stage.bare = true;
@@ -466,14 +523,10 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
         attacks.map(({ report }) => report),
       );
       expect(reopened).toEqual([]);
-      // The script would draw its heading there first.
       const nested = attacks[names.indexOf("nestedself")]?.page.frames().slice(2) ?? [];
-      expect(nested).toHaveLength(1);
-      const drawn = await nested[0]?.evaluate(() => [
-        document.querySelectorAll("a, script").length,
-        document.querySelectorAll("h1").length,
-      ]);
-      expect(drawn).toEqual([2, 0]);
+      expect(nested).toHaveLength(3);
+      for (const frame of nested)
+        expect(await frame.evaluate(() => document.querySelectorAll("script, h1").length)).toBe(0);
       expect({ rtc, undo, nestedself, workerrealm }).toEqual({
         rtc: [],
         undo: [],
@@ -504,6 +557,9 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
 
     it("runs no line of the publisher, and gives no word, without the finished guard", async () => {
       const absent = (html: string) => html.replace(`<script>${GUARD}</script>`, "");
+      // An element with this id is also `weft`, so the check has to look at what the guard takes.
+      const posed = (html: string) =>
+        html.replace(GUARD, "").replace("<body>", '<body><b id="weft">');
       const altered = (html: string) => html.replace("(() => {", "(() => { ");
       // A browser that says yes to the guard, and leaves a way back.
       const weak = () => {
@@ -511,7 +567,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
         Object.defineProperty = ((owner: object, name: string, as: PropertyDescriptor) =>
           define(owner, name, { ...as, configurable: true })) as typeof define;
       };
-      for (const change of [absent, altered, undefined]) {
+      for (const change of [absent, posed, altered, undefined]) {
         if (change) stage.document = change;
         else {
           stage.document = (html) => html;
@@ -522,7 +578,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
         await expect.poll(() => stage.given).toBe(1);
         await page.waitForTimeout(1_500);
         expect(await page.evaluate(() => document.body.dataset.ready)).toBeUndefined();
-        expect(await inside(page).locator("body > *:not(script)").count()).toBe(0);
+        expect(await inside(page).locator("h1").count()).toBe(0);
         expect(await Promise.race([report, page.waitForTimeout(100)])).toBeUndefined();
         await page.close();
       }
@@ -536,9 +592,9 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
       const [frame] = stage.frames;
       if (!frame) throw new Error("no frame");
       expect((await fetch(frame.url, { redirect: "manual" })).status).toBe(303);
-      expect((await context.request.get(frame.url)).status()).toBe(403);
+      expect((await context.request.get(frame.url)).status()).toBe(404);
       const tab = await context.newPage();
-      expect((await tab.goto(frame.url))?.status()).toBe(403);
+      expect((await tab.goto(frame.url))?.status()).toBe(404);
       // The same, from a link on a page of Weft.
       await tab.goto(`${base}/nothing`);
       await tab.evaluate((href) => {
@@ -582,5 +638,48 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
       }
       for (const { headers } of stage.frames) expect(headers.referer).toBeUndefined();
     }, 25_000);
+
+    it("runs the example of the guide as it is written", async () => {
+      const guide = (await readFile(GUIDE, "utf8")).split("\n## Plugin screens\n")[1] ?? "";
+      const example = /\n```js\n([\s\S]*?)\n```/.exec(guide)?.[1];
+      if (!example) throw new Error("The guide has no example");
+      await install(example);
+      const calls: Call[] = [];
+      stage.answer = (call) => {
+        calls.push(call);
+        return { status: "ok", output: { millimetres: 1200 } };
+      };
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on("pageerror", ({ message }) => errors.push(message));
+      await page.goto(base + PATH);
+      await inside(page).getByText("1200 mm").waitFor();
+      expect(calls).toEqual([{ operation: OPERATION, input: { width: 60, pieces: 2 } }]);
+      await inside(page).getByRole("button", { name: "Close" }).click();
+      await page.waitForFunction(() => document.body.dataset.closed === "yes");
+      expect(errors).toEqual([]);
+    }, 15_000);
+
+    it("ends every call: with an answer, for a value that cannot be sent, and after the time", async () => {
+      await install(`
+const loop = {};
+loop.loop = loop;
+const write = (name) => ({ status }) => {
+  document.body.append(Object.assign(document.createElement("p"), { textContent: name + " " + status }));
+};
+const inputs = { number: { n: 1n }, loop, long: "x".repeat(70_000), answered: { now: true }, silent: {} };
+for (const name of Object.keys(inputs)) weft.call("${OPERATION}", inputs[name]).then(write(name));`);
+      stage.answer = ({ input }) => (input.now ? { status: "ok" } : new Promise(() => {}));
+      const page = await context.newPage();
+      await page.clock.install();
+      await page.goto(base + PATH);
+      const lines = async () => (await inside(page).locator("p").allInnerTexts()).sort();
+      const soon = ["answered ok", "long invalid", "loop invalid", "number invalid"];
+      await expect.poll(lines).toEqual(soon);
+      await page.clock.runFor(125_000);
+      expect(await lines()).toEqual(soon);
+      await page.clock.runFor(10_000);
+      await expect.poll(lines).toEqual([...soon, "silent lost"]);
+    }, 15_000);
   },
 );

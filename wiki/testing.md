@@ -774,10 +774,10 @@ The **Linux plugin barrier** job runs [`interactive-canary.ts`](../packages/core
 
 ## Plugin screens
 
-[Manifest tests](../packages/plugin-manifest/src/screens.test.ts) cover the card, the paths and the text of the files. [Database tests](../packages/core/test/db/plugin-interactive.db.test.ts) cover the signed files, the stored files that go missing or change, and the package the files come from. [One more](../apps/web/test/db/published-plugins.db.test.ts) serves a screen with the settings of each published installation.
+[Manifest tests](../packages/plugin-manifest/src/screens.test.ts) cover the card, the paths and the text of the files. [Database tests](../packages/core/test/db/plugin-interactive.db.test.ts) cover the signed files, the stored files that go missing or change, and the package the files come from. [One more](../apps/web/test/db/published-plugins.db.test.ts) serves a screen with the settings of each published installation, and compares every refusal with one answer: status, headers and body.
 
 `pnpm test:engines` runs [`plugin-screen.engines.test.ts`](../apps/web/test/screens/plugin-screen.engines.test.ts) in Chromium, Firefox and WebKit: the app's own proxy and route, a real database and real signed packages, inside a small page of the test. That page gives its frame no `sandbox` attribute, so the headers of the document alone have to hold. A [hostile screen](../apps/web/test/screens/hostile-screen.ts) tries to leave its frame, and listeners outside count what arrives. The same requests are first made from a frame without protection, so the test proves that it can see them.
 
-These are not proved, because no engine did them even without protection: loading an icon, speculation rules, and `prefetch` in WebKit. The headers `Permissions-Policy` and `X-DNS-Prefetch-Control` add to refusals that already hold without them. The `preconnect` leak is allowed by the test and must stay in the documentation.
+These are not proved, because no engine did them even without protection: loading an icon, speculation rules, and `prefetch` in WebKit. The headers `Permissions-Policy` and `X-DNS-Prefetch-Control` add to refusals that already hold without them. A `preconnect` is tried in 25 ways: with the policy alone, to show what WebKit obeys, and with the guard, where nothing may connect. The example of the guide for authors is taken out of its page and run.
 
 The [guard matrix](plugin-screen-guards.md) says which test notices when each guard goes away.
