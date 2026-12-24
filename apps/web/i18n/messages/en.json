@@ -599,7 +599,7 @@
   "quotes.proposal.totalAfter": "Total of the quote after the save",
   "quotes.proposal.totalBefore": "Total before:",
   "quotes.proposal.lines": "Proposed lines:",
-  "quotes.proposal.held": "The customer already has this quote, so nothing was added. Save the lines in a new quote, or close the link or the signature on the page of the quote first.",
+  "quotes.proposal.held": "The customer already has this quote, so nothing was added. Save the lines in a new quote. If only a link or a signature is open, you can also close it first on the page of the quote.",
   "quotes.proposal.heldDrafts": "Drafts that the customer already has are not in the list.",
   "quotes.proposal.used": "This proposal is saved already. It can be saved once.",
   "quotes.proposal.usedIn": "The lines were added to the quote",

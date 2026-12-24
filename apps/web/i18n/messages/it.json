@@ -599,7 +599,7 @@
   "quotes.proposal.totalAfter": "Totale del preventivo dopo il salvataggio",
   "quotes.proposal.totalBefore": "Totale prima:",
   "quotes.proposal.lines": "Righe proposte:",
-  "quotes.proposal.held": "Il cliente ha già questo preventivo, quindi non è stato aggiunto nulla. Salva le righe in un nuovo preventivo, oppure chiudi prima il link o la firma nella pagina del preventivo.",
+  "quotes.proposal.held": "Il cliente ha già questo preventivo, quindi non è stato aggiunto nulla. Salva le righe in un nuovo preventivo. Se è aperto solo un link o una firma, puoi anche chiuderli prima nella pagina del preventivo.",
   "quotes.proposal.heldDrafts": "Le bozze che il cliente ha già non sono in elenco.",
   "quotes.proposal.used": "Questa proposta è già stata salvata. Si salva una volta sola.",
   "quotes.proposal.usedIn": "Le righe sono state aggiunte al preventivo",

@@ -58,11 +58,14 @@ language sql stable set search_path='' as $$
 $$;
 revoke all on function weft.line_choices(jsonb,jsonb) from public;
 
--- A quote that the customer already has: a link that opens, a signature that has started, or an order.
+-- A quote that the customer already has: a link that opens, a letter that left or may have left, a
+-- signature that has started, or an order.
 create function weft.quote_held(q weft.quotes) returns boolean
 language sql stable set search_path='' as $$
   select q.status='accepted'
     or exists(select from weft.quote_shares s where s.company_id=q.company_id and s.quote_id=q.id and weft.quote_share_live(s))
+    or exists(select from weft.quote_letters l where l.company_id=q.company_id and l.quote_id=q.id
+      and l.send_state in ('sending','sent','uncertain'))
     or exists(select from weft.quote_signing_requests r where r.company_id=q.company_id and r.quote_id=q.id
       and r.state='open' and r.expires_at>clock_timestamp())
 $$;

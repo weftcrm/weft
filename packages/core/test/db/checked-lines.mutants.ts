@@ -419,6 +419,20 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   proposal_held: mutant(HELD, "save", start, "if weft.quote_held(q) then", "if false then"),
   proposal_held_shown: mutant(HELD, "shown", box, "if weft.quote_held(q) then", "if false then"),
   proposal_offered: mutant(HELD, "not offered", box, "and not weft.quote_held(x)", ""),
+  proposal_letter: mutant(
+    HELD,
+    "letter uncertain",
+    held,
+    "in ('sending','sent','uncertain')",
+    "in ('sending','sent')",
+  ),
+  proposal_letter_sent: mutant(
+    HELD,
+    "letter sent",
+    held,
+    "in ('sending','sent','uncertain')",
+    "in ('sending','uncertain')",
+  ),
   proposal_signature: mutant(HELD, "signature", held, "r.state='open'", "r.state='signed'"),
   proposal_accepted: mutant(HELD, "accepted", held, "q.status='accepted'", "false"),
   proposal_total: mutant(

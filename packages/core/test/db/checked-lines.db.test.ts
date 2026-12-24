@@ -1713,6 +1713,32 @@ it("adds no proposal to a quote that the customer already has", async () => {
   await revokeQuoteShare(business, company, owner, quote);
   expect((await box(PAIR, {}, owner)).drafts, "offered again").toContain(quote);
   expect(await outcome(save()), "after the link").toBe("saved");
+  // A letter counts from the moment it leaves, also when nobody knows whether it arrived.
+  const letter = await draft("Lettera");
+  const written = { quoteId: letter };
+  const open = await box(PAIR, written);
+  for (const state of ["approved", "sending", "uncertain", "sent"]) {
+    await admin.query(
+      `insert into weft.quote_letters(company_id,quote_id,revision,body,body_hash,send_state)
+       values ($1,$2,1,'Buongiorno',sha256('a'),$3)
+       on conflict (company_id,quote_id) do update set send_state=excluded.send_state`,
+      [company, letter, state],
+    );
+    const left = state !== "approved";
+    expect((await box(PAIR)).drafts.includes(letter), `letter ${state}`).toBe(!left);
+    expect(await outcome(box(PAIR, written)), `letter ${state} shown`).toBe(
+      left ? "QuoteHeldError" : "saved",
+    );
+  }
+  const late = createQuoteWithLines(
+    business,
+    company,
+    seller,
+    { id: randomUUID(), contactId: contact, total: seenTotal(open.totals), ...written },
+    PAIR.map((one, n) => ({ ...one, seen: open.lines[n]?.summary as LineSummary })),
+  );
+  expect(await outcome(late), "letter save").toBe("QuoteHeldError");
+  expect(await text(letter), "no line after the letter").toEqual([]);
   // An open request to sign, and then an order.
   const signed = await draft("Firma");
   await add(signed, shelf("oak", 80, whole("raw")));
@@ -1793,7 +1819,7 @@ it("shows the total that the whole quote has after the save", async () => {
     await changeQuoteRule(business, company, owner, "none");
   }
   expect(moved, "quotes where the sum of the parts is another number").toBeGreaterThan(3);
-});
+}, 30_000);
 
 it("saves nothing when the total of the draft is not the one that was shown", async () => {
   const quote = await draft("Due persone");

@@ -100,7 +100,7 @@ export function lineRefusal(error: unknown): QuoteLineRefusedError | null {
   return code === "P3941" ? new QuoteLineRefusedError(detail) : null;
 }
 
-/** The customer already has this quote: a link that opens, a signature that has started, an order. */
+/** The customer already has this quote: an open link, a sent letter, a started signature, an order. */
 export class QuoteHeldError extends Error {
   constructor() {
     super("the customer already has this quote");
