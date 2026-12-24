@@ -1,5 +1,5 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
--- The page of a personal document (0136) for the people of the company: is it still open, has it
+-- The page of a personal document (0138) for the people of the company: is it still open, has it
 -- been sent to print, what does the person receive in an export, and how many go with a plugin.
 
 -- One statement decides, and gives back whether the page may stay or print. A question to print

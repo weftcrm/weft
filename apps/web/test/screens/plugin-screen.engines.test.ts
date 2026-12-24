@@ -43,7 +43,9 @@ import {
   type PersonActor,
   parsePrivateTrustConfig,
   RUNTIME_ROLE,
+  readContactRelations,
   readRoles,
+  setContactRelation,
   setPersonRoles,
   setPersonSites,
   VENDITE_ID,
@@ -57,6 +59,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { workshopFiles } from "../../../../examples/workshop/package";
 import { POST as checkRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/check/route";
 import { GET as pageRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/route";
+import { POST as secondRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/second/route";
 import { GET as frameRoute } from "../../app/plugins/[pluginId]/screens/[screen]/route";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
 import { GUARD, PROOF } from "../../lib/plugin-screen/frame";
@@ -71,6 +74,9 @@ const GUIDE = join(
 const WORKSHOP = join(import.meta.dirname, "../../../../examples/workshop");
 const PLUGIN = "com.example.workshop";
 const NAME = "Anna Bianchi";
+/** The contact linked to the first one, and another with the same given name. */
+const LINKED = "Luca Verdi";
+const UNLINKED = "Luca Neri";
 const SECRET = randomUUID() + randomUUID();
 const company = randomUUID();
 const publisher = generateKeyPairSync("ed25519");
@@ -89,6 +95,7 @@ let seller: string;
 let site: string;
 let folder: string;
 let contactId: string;
+let secondId: string;
 let server: Server;
 let base: string;
 let path: string;
@@ -99,7 +106,7 @@ type Call = {
   operation: string;
   input: Record<string, unknown>;
   key?: string;
-  screen?: { id: string; packageDigest: string };
+  screen?: { id: string; packageDigest: string; otherId?: string };
 };
 /** What stands between the browser and the handlers, reset before each test. */
 const stage = {
@@ -123,6 +130,8 @@ const stage = {
   checks: 0,
   /** Holds the answer of a check, with the body of its question. */
   check: async (_body: string) => {},
+  /** The same for the list of contacts of the window. */
+  list: async () => {},
 };
 /** Names of what arrived outside, by how. */
 let arrived = new Set<string>();
@@ -151,6 +160,12 @@ async function handle(request: NextRequest): Promise<Response> {
     });
   if (room === "contacts" && kind === "screens") {
     const context = { params: Promise.resolve({ id: first, pluginId: third, screen: fourth }) };
+    if (verb === "POST" && last === "second") {
+      const { list } = stage;
+      const answer = await secondRoute(request, context);
+      await list();
+      return answer;
+    }
     if (verb === "POST" && last === "check") {
       stage.checks++;
       const { check } = stage;
@@ -271,10 +286,11 @@ const SHELF = {
 };
 
 /** Installs the next version of the sample plugin, with this script or its own. */
-async function install(script?: string) {
+async function install(script?: string, people?: 2) {
   const files = workshopFiles(WORKSHOP);
   const card = JSON.parse(files["manifest.json"]);
   card.version = `1.${version++}.0`;
+  if (people) card.screens[0].people = people;
   // Every version has it: an upgrade may not take a line kind away.
   card.requiresCapabilities = { "sales.quotes": "1.0.0" };
   card.data.adds.lineKinds = [...(card.data.adds.lineKinds ?? []), SHELF];
@@ -351,11 +367,26 @@ beforeAll(async () => {
   site = await createSite(business, company, owner, "Bottega");
   await setPersonSites(business, company, owner, seller, [site]);
   await setPersonSites(business, company, owner, owner.id, [site]);
-  contactId = await createContact(business, company, await session(seller), {
-    kind: "person",
-    name: NAME,
-    siteId: site,
-    source: "walk_in",
+  const add = async (name: string) =>
+    createContact(business, company, await session(seller), {
+      kind: "person",
+      name,
+      siteId: site,
+      source: "walk_in",
+    });
+  contactId = await add(NAME);
+  await add(UNLINKED);
+  secondId = await add(LINKED);
+  const [link] =
+    (await readContactRelations(business, company, owner, contactId, LINKED))?.candidates.flatMap(
+      ({ types }) => types,
+    ) ?? [];
+  if (!link) throw new Error("No kind of link");
+  await setContactRelation(business, company, owner, contactId, {
+    relatedId: secondId,
+    expectedRevision: null,
+    type: link.key,
+    direction: link.directed ? "outgoing" : null,
   });
   path = `/contacts/${contactId}/screens/${PLUGIN}/guide`;
 
@@ -437,6 +468,7 @@ beforeEach(() => {
     given: 0,
     checks: 0,
     check: async () => {},
+    list: async () => {},
   });
   arrived = new Set();
 });
@@ -1355,12 +1387,344 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     expect(await ended(page).isVisible()).toBe(false);
   }, 20_000);
 
+  /** The page of a screen for two, with what its script can do about the second contact. */
+  async function two(options: Parameters<typeof attack>[1] = {}, name = "second") {
+    await install(hostile(), 2);
+    const opened = await one(name, options);
+    const { page } = opened;
+    await open(page);
+    const picks: string[] = [];
+    return {
+      ...opened,
+      window: page.locator("#choose"),
+      other: page.locator("#other"),
+      add: page.getByRole("button", { name: "Second contact", exact: true }),
+      rows: page.locator("#people label"),
+      press: (text: string) => page.getByRole("button", { name: text, exact: true }).click(),
+      /** The script asks for the second contact, and writes down each answer. */
+      picks,
+      pick: async () =>
+        void inside(page)
+          .locator("body")
+          .evaluate(async () => {
+            const { pick } = window as unknown as { pick(): Promise<unknown> };
+            return JSON.stringify(await pick());
+          })
+          .then((answer) => picks.push(answer))
+          .catch(() => {}),
+      run: (person: string) =>
+        inside(page)
+          .locator("body")
+          .evaluate(
+            async (_, who) =>
+              (
+                await (
+                  window as unknown as { run(person: string): Promise<{ status: string }> }
+                ).run(who)
+              ).status,
+            person,
+          ),
+      told: () =>
+        inside(page)
+          .locator("body")
+          .evaluate(() => JSON.stringify((window as unknown as { told: unknown }).told)),
+      nameless: async () => {
+        const markup = await page.evaluate(() => document.documentElement.outerHTML);
+        for (const part of [NAME, LINKED, UNLINKED].flatMap((name) => name.split(" ")))
+          expect(markup).not.toContain(part);
+      },
+    };
+  }
+  /** The person shows the names and takes the linked contact. */
+  async function seat({ window, rows, press }: Awaited<ReturnType<typeof two>>) {
+    await press("Show names");
+    await rows.filter({ hasText: LINKED }).click();
+    await press("Use this contact");
+    await window.waitFor({ state: "hidden" });
+  }
+
+  it("lets a person choose the second contact, and tells the frame only that it was chosen", async () => {
+    const screen = await two();
+    const { page, window, other, add, rows, press, picks, pick, run, told, nameless } = screen;
+    // Before a choice, and with a third argument that is not in its closed form.
+    expect(await screen.report).toEqual(["no_second", ...Array(5).fill("invalid")]);
+    expect(screen.calls).toEqual([]);
+
+    await pick();
+    await window.waitFor();
+    expect(await page.locator("iframe").isVisible()).toBe(false);
+    expect(await window.innerText()).toMatch(/shows names of your contacts/);
+    await nameless();
+    await press("Show names");
+    // The linked contact is there first, and nobody has chosen it.
+    await expect
+      .poll(() => rows.allInnerTexts(), PATIENT)
+      .toEqual([expect.stringContaining(LINKED)]);
+    expect(await page.locator("#people :checked").count()).toBe(0);
+    await press("Use this contact");
+    await page.getByText("Select a contact first.").waitFor();
+    await page.getByRole("searchbox", { name: "Search contacts" }).fill("Nobody");
+    await press("Search");
+    await page.getByText("No contact found.").waitFor();
+    await page.getByRole("searchbox").fill("Luca");
+    await page.keyboard.press("Enter");
+    await expect
+      .poll(() => rows.allInnerTexts(), PATIENT)
+      .toEqual([
+        expect.stringMatching(/Luca Verdi[\s\S]*linked/),
+        expect.stringContaining(UNLINKED),
+      ]);
+    // The first contact has its place already.
+    await page.getByRole("searchbox").fill("Anna");
+    await press("Search");
+    await page.getByText("No contact found.").waitFor();
+    await page.getByRole("searchbox").fill("Verdi");
+    await press("Search");
+    await rows.filter({ hasText: LINKED }).click();
+    await press("Use this contact");
+    await window.waitFor({ state: "hidden" });
+
+    await expect.poll(() => picks, PATIENT).toEqual(['{"status":"chosen"}']);
+    expect(await told()).toBe('[{"status":"chosen"}]');
+    expect(await page.locator("iframe").isVisible()).toBe(true);
+    expect(await other.innerText()).toBe("Second contact open");
+    expect(await add.isVisible()).toBe(false);
+    await nameless();
+    // The same place again: no window, and nobody else.
+    await pick();
+    await expect.poll(() => picks.length, PATIENT).toBe(2);
+    expect(picks[1]).toBe('{"status":"chosen"}');
+    expect(await window.isVisible()).toBe(false);
+
+    // Both names follow the one choice about the shared screen.
+    await press("Show name");
+    await expect.poll(() => other.innerText(), PATIENT).toBe(`and ${LINKED}`);
+    expect(await page.locator("#who").innerText()).toBe(NAME);
+    expect(await inside(page).locator("body").innerText()).not.toMatch(/Anna|Luca/);
+    expect(await page.title()).toBe("Panel guide · Weft");
+    await press("Shared screen");
+    await nameless();
+
+    expect([await run("second"), await run("first")]).toEqual(["ok", "ok"]);
+    expect(screen.calls).toMatchObject([
+      { contactId: secondId, screen: { otherId: contactId } },
+      { contactId, screen: { otherId: secondId } },
+    ]);
+    expect(new Set(screen.calls.map(({ key }) => key)).size).toBe(2);
+
+    // Closing and opening again is the only way to change it.
+    await page.reload();
+    await open(page);
+    expect(await other.isVisible()).toBe(false);
+    expect(await add.isVisible()).toBe(true);
+  }, 30_000);
+
+  it("lists contacts only to its own page, for a screen for two on a contact of this person", async () => {
+    const ask = async (body: string, { origin = base, signedIn = true, at = path } = {}) => {
+      const response = await fetch(`${base}${at}/second`, {
+        method: "POST",
+        headers: {
+          origin,
+          "content-type": "application/json",
+          ...(signedIn && { cookie: `weft.session_token=${cookie(token).value}` }),
+        },
+        body,
+      });
+      const text = await response.text();
+      // Without a session the proxy answers, with a page.
+      const answer = (signedIn ? JSON.parse(text) : {}) as { status?: string; people?: object[] };
+      return [response.status, answer.status, answer.people?.length];
+    };
+    const question = async (more: object = {}) => {
+      const page = await (await context.request.get(base + path)).text();
+      const digest = /"packageDigest":"([0-9a-f]{64})"/.exec(page)?.[1];
+      return JSON.stringify({ package: digest, search: "Luca", ...more });
+    };
+    await install(hostile());
+    expect(await ask(await question())).toEqual([200, "missing", undefined]);
+    await install(hostile(), 2);
+    const body = await question();
+    expect(await ask(body)).toEqual([200, "ok", 2]);
+    expect(await ask(body, { origin: "https://elsewhere.example" })).toEqual([
+      403,
+      "session",
+      undefined,
+    ]);
+    expect(await ask(body, { signedIn: false })).toEqual([403, undefined, undefined]);
+    // The right on the first contact comes before any search.
+    const other = path.replace(contactId, randomUUID());
+    expect(await ask(body, { at: other })).toEqual([200, "permission_lost", undefined]);
+    for (const wrong of [
+      "",
+      "{}",
+      "[]",
+      await question({ search: 1 }),
+      await question({ more: 1 }),
+    ])
+      expect(await ask(wrong), wrong).toEqual([400, "missing", undefined]);
+  }, 15_000);
+
+  it("answers cancelled without a name, and does not let a script keep the window open", async () => {
+    const { page, window, add, press, picks, pick, told, report } = await two();
+    await report;
+    for (let i = 0; i < 3; i++) {
+      await pick();
+      await window.waitFor();
+      if (i) await press("Show names");
+      await press("Cancel");
+      await window.waitFor({ state: "hidden" });
+    }
+    await pick();
+    await expect.poll(() => picks, PATIENT).toEqual(Array(4).fill('{"status":"cancelled"}'));
+    expect(await window.isVisible()).toBe(false);
+    // The person can still open it, and the frame hears nothing when it closes.
+    await add.click();
+    await window.waitFor();
+    await press("Cancel");
+    expect(await told()).toBe("[]");
+    expect(picks).toHaveLength(4);
+    expect(await ended(page).isVisible()).toBe(false);
+
+    // A screen for one contact has no second place.
+    await install(hostile());
+    const alone = await one("second");
+    await open(alone.page);
+    expect(((await alone.report) as string[])[0]).toBe("no_second");
+    expect(await alone.page.locator("#choose, #add, #other").count()).toBe(0);
+    const asked = await inside(alone.page)
+      .locator("body")
+      .evaluate(() => (globalThis as unknown as { pick(): Promise<object> }).pick());
+    expect(asked).toEqual({ status: "invalid" });
+  }, 30_000);
+
+  it("empties only the second place when the person loses that contact", async () => {
+    let hold: Promise<void> | undefined;
+    let arrived = () => {};
+    const screen = await two({
+      answer: async () => {
+        arrived();
+        await hold;
+        return Response.json({ status: "ok", output: { millimetres: 7 } });
+      },
+    });
+    const { page, window, other, add, press, picks, pick, run, told, nameless } = screen;
+    await screen.report;
+    await add.click();
+    await seat(screen);
+    await press("Show name");
+    await expect.poll(() => other.innerText(), PATIENT).toBe(`and ${LINKED}`);
+    let release = () => {};
+    hold = new Promise((resolve) => {
+      release = resolve;
+    });
+    const left = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    const late = run("second");
+    await left;
+    const move = (to: string | null) =>
+      admin.query("update weft.contacts set merged_into = $2 where id = $1", [secondId, to]);
+    try {
+      await move(contactId);
+      await again(page);
+      await expect.poll(() => other.innerText(), PATIENT).toBe("Second contact closed");
+      release();
+      // What was on its way about that person does not arrive.
+      expect(await late).toBe("permission_lost");
+      expect(await told()).toBe('[{"status":"chosen"},{"status":"second_lost"}]');
+      expect(await run("second")).toBe("no_second");
+      expect(await run("first")).toBe("ok");
+      expect(screen.calls.at(-1)?.screen).not.toHaveProperty("otherId");
+      // The first contact stays, with its name, and nobody else can sit there.
+      await expect.poll(() => page.locator("#who").innerText(), PATIENT).toBe(NAME);
+      expect(await page.content()).not.toContain("Verdi");
+      await pick();
+      await expect.poll(() => picks, PATIENT).toEqual(['{"status":"cancelled"}']);
+      expect(await window.isVisible()).toBe(false);
+      expect(await add.isVisible()).toBe(false);
+    } finally {
+      await move(null);
+      release();
+    }
+    await again(page);
+    await press("Shared screen");
+    expect(await other.innerText()).toBe("Second contact closed");
+    await nameless();
+    expect(await ended(page).isVisible()).toBe(false);
+  }, 30_000);
+
+  it("takes the names out of the window at a press on Shared screen, a return and a close", async () => {
+    const screen = await two();
+    const { page, window, rows, press, picks, pick, nameless, add } = screen;
+    await screen.report;
+    // With the name in the bar, nobody else is looking: the window shows its list at once.
+    await press("Show name");
+    await expect.poll(() => page.locator("#who").innerText(), PATIENT).toBe(NAME);
+    await pick();
+    await expect.poll(() => rows.count(), PATIENT).toBe(1);
+    await press("Shared screen");
+    await page.getByRole("button", { name: "Show names" }).waitFor();
+    await nameless();
+    await press("Show names");
+    await expect.poll(() => rows.count(), PATIENT).toBe(1);
+    const back = () => comeBack(page);
+    await back();
+    await nameless();
+
+    // The same for a list that was still on its way.
+    for (const leave of [back, () => press("Cancel")]) {
+      let release = () => {};
+      const lists: true[] = [];
+      stage.list = () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+          lists.push(true);
+        });
+      if (await window.isHidden()) await add.click();
+      await press("Show names");
+      await expect.poll(() => lists.length, PATIENT).toBe(1);
+      await leave();
+      release();
+      await page.waitForTimeout(300);
+      await nameless();
+      stage.list = async () => {};
+    }
+    await expect.poll(() => picks, PATIENT).toEqual(['{"status":"cancelled"}']);
+  }, 30_000);
+
+  it("ends the screen when a script takes the keyboard from the window", async () => {
+    const { page, press, report, calls } = await two({}, "steal");
+    await report;
+    // Without the window the script has the keyboard, so the test can see a theft.
+    await page.locator("iframe").click();
+    await inside(page).locator("input").focus();
+    await page.keyboard.type("a");
+    await expect.poll(() => calls.length, PATIENT).toBe(1);
+    await inside(page)
+      .locator("body")
+      .evaluate(() => (globalThis as unknown as { steal(after: number): void }).steal(1_500));
+    await press("Show names");
+    await page.getByRole("searchbox").click();
+    const text = "Luca Verdi, who lives behind the old mill at the end of the long road";
+    await page.keyboard.type(text, { delay: 30 });
+    if (engine === "firefox") {
+      // Firefox gives the keyboard to no frame that is out of sight.
+      expect(await page.getByRole("searchbox").inputValue()).toBe(text);
+      expect(calls).toHaveLength(1);
+      return;
+    }
+    expect(await reason(page)).toMatch(/broke a rule/);
+    expect(await page.locator("#choose").count()).toBe(0);
+    // The key of that very moment can be lost to it, and no other.
+    expect(calls.length).toBeLessThanOrEqual(2);
+  }, 20_000);
+
   it("runs the examples of the guide as they are written", async () => {
     const guide = (await readFile(GUIDE, "utf8")).split("\n## Plugin screens\n")[1] ?? "";
     const section = guide.split("\n## ")[0] ?? "";
     const examples = [...section.matchAll(/\n```js\n([\s\S]*?)\n```/g)].map(([, code]) => code);
-    expect(examples).toHaveLength(2);
-    await install(examples.join("\n"));
+    expect(examples).toHaveLength(3);
+    await install(examples.join("\n"), 2);
     const calls: Call[] = [];
     stage.answer = async (call) => {
       calls.push(call);
@@ -1375,6 +1739,13 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await inside(page).getByRole("button", { name: "Propose" }).click();
     // The right form of the lines. No page takes them yet.
     await inside(page).getByText("unavailable").waitFor();
+    // The person chooses the second contact, and the script asks about that one.
+    await inside(page).getByRole("button", { name: "Second contact" }).click();
+    await page.getByRole("button", { name: "Show names" }).click();
+    await page.locator("#people label").filter({ hasText: LINKED }).click();
+    await page.getByRole("button", { name: "Use this contact" }).click();
+    await inside(page).getByText("Second: 1200 mm").waitFor();
+    expect(calls[1]).toMatchObject({ contactId: secondId, screen: { otherId: contactId } });
     await inside(page).getByRole("button", { name: "Close" }).click();
     expect(await reason(page)).toMatch(/has closed/);
     expect(errors).toEqual([]);
@@ -1481,7 +1852,8 @@ ${script}`);
 
 describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("sample screen in %s", (engine) => {
   it("guides a person through a choice, by touch, and shows the answer", async () => {
-    await install();
+    // With a second place, so the bar has all it can hold.
+    await install(undefined, 2);
     const browser = await ENGINES[engine].launch();
     try {
       const context = await browser.newContext({
@@ -1526,13 +1898,30 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("sample screen i
       for (const [width, height, most] of [
         [820, 1180, 100],
         [1180, 820, 60],
+        [1024, 768, 60],
         [360, 740, 190],
       ] as const) {
         await page.setViewportSize({ width, height });
-        const bar = await page.locator("header").boundingBox();
-        expect(bar?.height, `${width}`).toBeLessThanOrEqual(most);
-        const wide = await page.evaluate(() => document.documentElement.scrollWidth);
-        expect(wide, `${width}`).toBeLessThanOrEqual(width);
+        // The font of the system is wider on some computers, by about this much for each letter.
+        for (const spacing of ["", "0.7px"]) {
+          const seen = await page.evaluate((letters) => {
+            document.body.style.letterSpacing = letters;
+            const header = document.querySelector("header") as HTMLElement;
+            const whole = [
+              ...header.querySelectorAll<HTMLElement>("strong,span:not([id]),button,a"),
+            ];
+            return {
+              height: header.offsetHeight,
+              wide: document.documentElement.scrollWidth,
+              cut: whole
+                .filter((item) => item.scrollWidth > item.offsetWidth)
+                .map((item) => item.textContent),
+            };
+          }, spacing);
+          expect(seen.height, `${width} ${spacing}`).toBeLessThanOrEqual(most);
+          expect(seen.wide, `${width} ${spacing}`).toBeLessThanOrEqual(width);
+          expect(seen.cut, `${width} ${spacing}`).toEqual([]);
+        }
       }
     } finally {
       await browser.close();

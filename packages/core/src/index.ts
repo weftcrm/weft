@@ -767,14 +767,20 @@ export {
   createPriceList,
   createProduct,
   createVariant,
+  type LineItem,
   linkPrice,
+  listPricedKinds,
   listPriceLists,
   listPrices,
   listProducts,
   listTaxRegimes,
   listVariants,
+  type PricedField,
+  type PricedKind,
   readTaxLine,
+  readTaxLines,
   readTaxReadiness,
+  type SeenPrice,
   selectRegime,
   setPrice,
   type TaxLineView,
@@ -1047,6 +1053,18 @@ export {
   saveDocumentSettings,
   verifyDocumentCase,
 } from "./plugin-documents.ts";
+export {
+  MAX_PRICE_FILE_BYTES,
+  MAX_PRICE_FILE_ROWS,
+  type PriceImportFinding,
+  type PriceImportFindings,
+} from "./price-exam.ts";
+export {
+  importPrices,
+  type PriceImportAnswer,
+  type PriceImportGate,
+  priceImportGate,
+} from "./price-import.ts";
 export {
   formatDate as formatPrintDate,
   formatMoney as formatPrintMoney,

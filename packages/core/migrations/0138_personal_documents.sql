@@ -59,35 +59,6 @@ create trigger rights_guard before insert on weft.personal_documents
 create trigger rights_lock before insert or update or delete on weft.personal_documents
   for each statement execute function weft.rights_write_lock();
 
--- The records that prove the live consent of an operation's purpose, by their ids and versions:
--- the first by key when there are more. Null when no proof holds, or without a purpose. A consent
--- can end and come back while a plugin works, and a new record can take the old key. So the host
--- asks when the plugin starts and again in the transaction that saves, and compares.
-create function weft.interactive_evidence(p_token bytea,p_plugin text,p_target uuid) returns jsonb
-language plpgsql volatile security definer set search_path='' as $$
-declare ctx weft.plugin_contexts; answer jsonb;
-begin
-  ctx := weft.interactive_enter(p_token,p_plugin,p_target);
-  if ctx.id is null then return null; end if;
-  select evidence into answer from weft.plugins p
-    cross join lateral weft.interactive_action(p.manifest,ctx.interactive) a
-    cross join lateral (select p.manifest#>'{data,consentEvidence}' e) spec
-    join weft.record_subjects l on l.company_id=p.company_id and l.kind='plugin' and l.subject_id=p_target
-    join weft.plugin_company_records state on state.company_id=p.company_id and state.plugin=p.id
-      and state.id=l.record_id and state.resource=e->>'state'
-    join weft.plugin_company_records proof on proof.company_id=p.company_id and proof.plugin=p.id
-      and proof.resource=e->>'proof' and proof.record_key=state.value->>(e#>>'{fields,proofRef}')
-    cross join lateral jsonb_build_object('state',state.id,'version',state.version,
-      'proof',proof.id,'proofVersion',proof.version) evidence
-    where p.company_id=ctx.company_id and p.plugin_id=p_plugin
-      and weft.valid_evidence(p_target,a->>'purpose',evidence)
-    order by proof.record_key collate "C",state.id limit 1;
-  perform weft.interactive_leave(ctx.id);
-  return answer;
-end $$;
-revoke all on function weft.interactive_evidence(bytea,text,uuid) from public;
-grant execute on function weft.interactive_evidence(bytea,text,uuid) to weft_business;
-
 -- Saves the document of the call that weft.interactive_check opened in this transaction. The
 -- check has just proved the person, the plugin, the consent and the key, and its locks stay.
 create function weft.personal_document_save(p_token bytea,p_plugin text,p_target uuid,p_id uuid,p_template text,

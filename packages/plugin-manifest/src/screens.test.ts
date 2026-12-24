@@ -112,6 +112,22 @@ describe("screens", () => {
     );
   });
 
+  it("takes a second contact only as the number two, and says it to the owner", () => {
+    const two = card([{ ...screen, people: 2 }]);
+    expect(issue(two)).toBe("ok");
+    expect(validate(two)).toBe(true);
+    for (const people of [1, 3, 0, "2", true, null, 2.5]) {
+      const input = card([{ ...screen, people }]);
+      expect(issue(input), String(people)).not.toBe("ok");
+      expect(validate(input), String(people)).toBe(false);
+    }
+    const { summary } = checkManifest(two) as { summary: { en: string; it: string } };
+    expect(summary.en).toContain("for one contact and, when a person chooses it in Weft, a second");
+    expect(summary.it).toContain(
+      "per un contatto e, quando una persona lo sceglie in Weft, per un",
+    );
+  });
+
   it("finds text that could end or change the element around a file", () => {
     for (const text of ["</script>", "x</SCRIPT x", "<!--"])
       expect(screenFileProblem("script", text)).toBe(true);

@@ -13,6 +13,7 @@ import { RunnerError } from "./errors.ts";
 import { requireTargetBarrier } from "./gate.ts";
 import { checkTargetConfiguration, readHostFacts } from "./host.ts";
 import { approvedCode, LAUNCHER_TRUST_FILE } from "./launcher-approval.ts";
+import { LauncherHealth } from "./launcher-health.ts";
 import {
   configuredLimits,
   LAUNCHER_SOCKET,
@@ -24,11 +25,18 @@ import {
   requireLease,
 } from "./launcher-protocol.ts";
 import { LauncherQueue, type Turn } from "./launcher-queue.ts";
-import { brokerPacket, launcherPacket, MAX_PACKET_BYTES } from "./launcher-transport.ts";
 import {
-  cleanContainer,
+  brokerPacket,
+  launcherPacket,
+  MAX_PACKET_BYTES,
+  relayStart,
+} from "./launcher-transport.ts";
+import {
+  cleanLeftovers,
+  cleanRun,
   containerOptions,
   copyArtefact,
+  createContainer,
   DOCKER,
   DOCKER_HOST,
   docker,
@@ -41,7 +49,6 @@ import {
   sweepOrphans,
   verifyContainer,
   verifyLauncherNode,
-  waitForEmptyGroup,
 } from "./linux.ts";
 import { LAUNCHER_RUN_MS } from "./target-profile.ts";
 
@@ -103,7 +110,12 @@ interface Lease {
 }
 let lease: Lease | undefined;
 const queue = new LauncherQueue();
-let unhealthy = false;
+const instance = randomUUID();
+const health = new LauncherHealth(
+  (left) => cleanLeftovers(instance, left),
+  // The owner reads it with journalctl -u weft-plugin-launcher.
+  (line) => console.error(`weft launcher: ${line}`),
+);
 
 function frame(socket: Socket, type: string, value: Record<string, string>) {
   if (!socket.destroyed) socket.write(launcherPacket({ type, ...value }));
@@ -157,6 +169,11 @@ async function relayBroker(out: Readable, socket: Socket, signal: AbortSignal) {
   return bytes;
 }
 
+/** Another job may close the launcher while this one waits for its start. */
+function requireStart(): void {
+  if (!health.open) throw new RunnerError("not_started");
+}
+
 async function run(
   socket: Socket,
   digest: string,
@@ -175,8 +192,9 @@ async function run(
     if (!(await approvedCode(runtime.store, copied, trust)))
       throw new RunnerError("unapproved_artefact");
     signal.throwIfAborted();
-    await docker(containerOptions(name, runtime.image, path, limits));
+    await createContainer(name, containerOptions(name, runtime.image, path, limits, instance));
     signal.throwIfAborted();
+    requireStart();
     const plugin = spawn(DOCKER, [...DOCKER_HOST, "start", "-ai", name], {
       env: ENV,
       stdio: ["pipe", "pipe", "ignore"],
@@ -186,6 +204,7 @@ async function run(
     plugin.stdin.on("error", () => undefined);
     await verifyContainer(name, limits);
     signal.throwIfAborted();
+    requireStart();
     const brokerScope = `/sys/fs/cgroup/system.slice/${name}-broker.scope`;
 
     const broker = spawn(
@@ -249,15 +268,24 @@ async function run(
     plugin.stdout.pipe(input);
     output.pipe(plugin.stdin, { end: false });
     const relayed = relayBroker(fromBroker, socket, signal).catch(() => 0);
-    socket.pipe(toBroker);
+    let refused = false;
+    const stopRelay = relayStart(
+      socket,
+      toBroker,
+      () => health.open,
+      () => {
+        refused = true;
+        abort();
+      },
+    );
     try {
       const { code, stoppedBy } = await exit;
       const brokerOutput = await relayed;
-      if (code !== 0 && !signal.aborted) {
+      if (code !== 0 && !signal.aborted && !refused) {
         console.error("weft launcher: broker exited", code, stoppedBy, brokerOutput, startupError);
       }
-      outcome = code === 0 ? "closed" : "broker_failed";
-      if (plugin.stdout.readableEnded && code === 0 && !signal.aborted) {
+      outcome = refused ? "not_started" : code === 0 ? "closed" : "broker_failed";
+      if (!refused && plugin.stdout.readableEnded && code === 0 && !signal.aborted) {
         const status = await docker(["wait", name]);
         const oom = await docker(["inspect", "--format", "{{.State.OOMKilled}}", name]);
         // A clean exit lets the supervisor use the broker's framed outcome.
@@ -275,18 +303,12 @@ async function run(
       }
     } finally {
       signal.removeEventListener("abort", abort);
-      socket.unpipe(toBroker);
-      try {
-        await killGroup(brokerScope);
-        await waitForEmptyGroup(brokerScope);
-      } catch {
-        unhealthy = true;
-        outcome = "cleanup_failed";
-      }
+      stopRelay();
     }
   } catch (error) {
-    if (outcome !== "cleanup_failed")
-      outcome = error instanceof RunnerError ? error.code : "runtime_failed";
+    outcome = error instanceof RunnerError ? error.code : "runtime_failed";
+    if (!signal.aborted && outcome === "runtime_timeout")
+      console.error("weft launcher: Docker did not answer in time");
     if (!signal.aborted && outcome === "runtime_failed") {
       const code = (error as { code?: string })?.code;
       console.error(
@@ -297,10 +319,9 @@ async function run(
   } finally {
     attached?.kill("SIGKILL");
     try {
-      await cleanContainer(name);
-      await rm(directory, { recursive: true, force: true });
+      await cleanRun(name, directory);
     } catch {
-      unhealthy = true;
+      health.close(name, directory);
       outcome = "cleanup_failed";
     }
   }
@@ -314,7 +335,8 @@ async function serve(socket: Socket) {
   socket.on("end", () => closed.abort());
   try {
     const request = await first(socket);
-    if (unhealthy) throw new RunnerError("runner_unavailable");
+    if (request.type === "run") health.requireOpen();
+    else health.requireHope();
     if (request.type === "check") {
       if (!target) throw new RunnerError("barrier_unavailable");
       configuredLimits(request, runtime);
@@ -330,7 +352,8 @@ async function serve(socket: Socket) {
       );
       try {
         if (closed.signal.aborted) return;
-        if (unhealthy) throw new RunnerError("runner_unavailable");
+        // This turn is the only one, and the runs of the turn before it have ended.
+        await health.recover();
         await probe(limits, runtime.image);
         await sweepOrphans();
         if (closed.signal.aborted) return;
@@ -376,7 +399,8 @@ async function serve(socket: Socket) {
     current.turn.busy(true);
     try {
       const outcome = await done;
-      frame(socket, "closed", { outcome: deadline.aborted ? "launcher_timeout" : outcome });
+      const late = deadline.aborted && outcome !== "not_started";
+      frame(socket, "closed", { outcome: late ? "launcher_timeout" : outcome });
     } finally {
       current.active.delete(request.installation);
       current.turn.busy(current.active.size > 0);

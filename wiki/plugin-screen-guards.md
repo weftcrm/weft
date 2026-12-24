@@ -10,7 +10,7 @@ node scripts/screen-mutants.mjs second-policy guard-webrtc
 
 The attribute `sandbox` of the frame repeats the header, and the tests also run without the attribute: `sandbox` and `own-origin` change the header alone. Where two guards stop the same thing, the row removes both, because one alone changes nothing that a test can see: `guard-webrtc` and `guard-history` also remove the check in front of the publisher's script, `guard-links` and `guard-new-names` also remove the check at the end of the guard, `guard-checks-itself` weakens both checks of the guard, and `only-weft-page` also removes `frame-ancestors`.
 
-**Measured on 2026-12-24:** all 84 rows were caught, in the engine or on the server in the last column. After the page got its gate, the 19 rows about the check, the name and the calls were run again. On macOS the WebKit rows need an unlocked screen: WebKit draws no frame behind a locked one.
+**Measured on 2026-12-24:** all 140 rows were caught, in the engine or on the server in the last column. After the screen got its second contact, 39 rows were run again: the ones about the second contact, the check, the name, the calls and the guide. On macOS the WebKit rows need an unlocked screen: WebKit draws no frame behind a locked one.
 
 | Row                   | What it protects                                                      | Measured in   |
 | --------------------- | --------------------------------------------------------------------- | ------------- |
@@ -63,6 +63,25 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `gate`                | No call leaves after a return before a good check.                    | Chromium      |
 | `after-the-end`       | Nothing leaves after the end, also not the next try of a call.        | Chromium      |
 | `joined-checks`       | Quick returns end in one last check.                                  | Chromium      |
+| `second-names`        | The window of the second contact opens without names.                 | Chromium      |
+| `second-suggested`    | A linked contact is suggested and never selected.                     | Chromium      |
+| `second-answer`       | The frame hears that a contact was chosen, and not which one.         | Chromium      |
+| `second-argument`     | A wrong third argument does not become a call for the first contact.  | Chromium      |
+| `second-names-both`   | Each call names both contacts to the server.                          | Chromium      |
+| `second-insists`      | A script cannot keep the window in front of the person.               | Chromium      |
+| `second-lost`         | A lost right on the second contact empties its place.                 | Chromium      |
+| `second-fixed`        | Nobody else takes a place that became empty.                          | Chromium      |
+| `second-late`         | A call of an empty place gives nothing back.                          | Chromium      |
+| `second-list-hidden`  | **Shared screen**, a return and a close take the names away.          | Chromium      |
+| `second-keyboard`     | A script that takes the keyboard from the window ends the screen.     | WebKit        |
+| `second-list-card`    | Only a screen for two gets the list of contacts.                      | Chromium      |
+| `second-list-right`   | The right on the first contact comes before the list.                 | Chromium      |
+| `second-right`        | The page asks for the right on the second contact.                    | PostgreSQL 19 |
+| `second-card`         | The card decides whether the page has a second place.                 | PostgreSQL 19 |
+| `second-call-card`    | The card decides whether a call can name another contact.             | PostgreSQL 19 |
+| `second-call-right`   | A call needs the right on both contacts before it starts.             | PostgreSQL 19 |
+| `second-save-right`   | A call needs the right on both contacts before it saves.              | PostgreSQL 19 |
+| `second-number`       | The card takes only the number two.                                   | manifest      |
 | `name-in-title`       | No title holds the name.                                              | Chromium      |
 | `password-note`       | The bar says that Weft asks for no password.                          | Chromium      |
 | `only-weft-frame`     | The document is not given to a tab.                                   | Chromium      |
@@ -94,7 +113,46 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `unsigned-screens`    | A card without a signed package cannot have screens.                  | PostgreSQL 19 |
 | `absent-file`         | A declared file is in the package.                                    | PostgreSQL 19 |
 | `text-of-a-file`      | A file can be shown unchanged.                                        | PostgreSQL 19 |
+| `price-amount`        | A new amount is saved only on the price that the person saw.          | PostgreSQL 19 |
+| `price-restore`       | A price goes back on sale only as the person saw it.                  | PostgreSQL 19 |
+| `price-withdraw`      | A price is withdrawn only as the person saw it.                       | PostgreSQL 19 |
+| `price-link`          | A price is linked only as the person saw it.                          | PostgreSQL 19 |
+| `price-state`         | A new amount does not put a withdrawn price back on sale.             | PostgreSQL 19 |
+| `price-same`          | A second press of the same button says that nothing was saved.        | PostgreSQL 19 |
+| `price-controls`      | The page offers a withdrawal only to who may withdraw.                | PostgreSQL 19 |
+| `price-once`          | A price with an article is not offered for another one.               | PostgreSQL 19 |
+| `import-origin`       | Only a page of Weft sends a file of prices.                           | PostgreSQL 19 |
+| `import-unread`       | No byte of a file is read while Sales or the tax regime is not ready. | PostgreSQL 19 |
+| `import-body`         | The server stops reading a body that is too large.                    | PostgreSQL 19 |
+| `import-right`        | Who may not read and add prices sends no file.                        | PostgreSQL 19 |
+| `import-sales`        | No import while Sales is off.                                         | PostgreSQL 19 |
+| `import-regime`       | No import before the tax regime is verified.                          | PostgreSQL 19 |
+| `import-digest`       | A confirmation is for the file and the prices of its exam.            | PostgreSQL 19 |
+| `import-lock`         | Two confirmations wait for each other.                                | PostgreSQL 19 |
+| `import-again`        | The exam is repeated under the lock of the save.                      | PostgreSQL 19 |
+| `import-trace`        | The second of two confirmations says that the prices are there.       | PostgreSQL 19 |
+| `import-barrier`      | The save asks again whether Sales is on.                              | PostgreSQL 19 |
+| `import-waited`       | The save asks again after the wait for the lock.                      | PostgreSQL 19 |
+| `import-kept`         | The save asks again when the last row is written.                     | PostgreSQL 19 |
+| `import-read`         | Who may not read the prices is not told that all is new.              | PostgreSQL 19 |
+| `import-proof`        | The session and the rights are proved before an answer.               | PostgreSQL 19 |
+| `import-session`      | A lost session or right gets an empty 403.                            | PostgreSQL 19 |
+| `import-viewer`       | The session is of the person who asks.                                | PostgreSQL 19 |
+| `import-busy`         | A long wait for the lock says that the server is busy.                | PostgreSQL 19 |
+| `import-pool`         | So does a long wait for a connection.                                 | PostgreSQL 19 |
+| `import-number`       | A number that Weft would round is refused.                            | unit test     |
+| `import-unseen`       | A name with a hidden character is refused.                            | unit test     |
+| `import-whole`        | One refused row refuses the file.                                     | PostgreSQL 19 |
+| `import-amount`       | Another amount than the one in Sales is refused.                      | unit test     |
+| `import-withdrawn`    | A withdrawn price gets no article.                                    | unit test     |
+| `import-article`      | An article that the plugin does not know is refused.                  | unit test     |
+| `import-link`         | Who may not link a price imports no article.                          | unit test     |
+| `import-closed`       | The file has only its own fields.                                     | unit test     |
+| `import-rows`         | A file has at most 100 prices.                                        | unit test     |
+| `import-bytes`        | A file has at most 64 KB.                                             | unit test     |
 | `card-operation`      | A screen names only interactive operations.                           | manifest      |
 | `card-tab`            | The plugin has the tab that opens the screen.                         | manifest      |
 | `card-twice`          | A screen id appears once.                                             | manifest      |
 | `closing-tag`         | A file cannot end the element around it.                              | manifest      |
+
+The rows that begin with `price-` belong to the page of the price lists and use the same script. All eight were caught on 2026-12-24.

@@ -10,8 +10,8 @@
 #   DATABASE_URL=postgres://user@127.0.0.1:5432/postgres PG_MAJOR=18 \
 #     scripts/record-mutants.sh [name ...]
 #
-# MUTANT_SUITE is record-permission (the default), checked-lines, larger-card, record-series or
-# sheet-access.
+# MUTANT_SUITE is record-permission (the default), checked-lines, larger-card, record-series,
+# sheet-access or linked-records.
 
 set -uo pipefail
 

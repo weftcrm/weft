@@ -72,8 +72,18 @@ it("passes the screen that asks, and only in its own closed form", async () => {
   const screen = { id: "guide", packageDigest: "a".repeat(64) };
   expect((await post({ ...body, screen }).answer).status).toBe(200);
   expect(mocks.run.mock.calls[0]?.[4]).toMatchObject({ screen });
+  const two = { ...screen, otherId: "b" };
+  expect((await post({ ...body, screen: two }).answer).status).toBe(200);
+  expect(mocks.run.mock.calls[1]?.[4]).toMatchObject({ screen: two });
   mocks.run.mockClear();
-  for (const other of [null, "guide", [screen], { id: "guide" }, { ...screen, more: 1 }]) {
+  for (const other of [
+    null,
+    "guide",
+    [screen],
+    { id: "guide" },
+    { ...screen, more: 1 },
+    { ...screen, otherId: 1 },
+  ]) {
     const response = await post({ ...body, screen: other }).answer;
     expect(response.status).toBe(400);
   }

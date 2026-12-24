@@ -25,10 +25,11 @@ const KEYS = new Set(["contactId", "operation", "input", "key", "screen"]);
 /** The screen that asks, as Weft's own page around it names it. */
 function screenOf(value: unknown) {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const { id, packageDigest, ...rest } = value as Record<string, unknown>;
-  return typeof id === "string" && typeof packageDigest === "string" && !Object.keys(rest).length
-    ? { id, packageDigest }
-    : null;
+  const { id, packageDigest, otherId, ...rest } = value as Record<string, unknown>;
+  if (typeof id !== "string" || typeof packageDigest !== "string" || Object.keys(rest).length)
+    return null;
+  if (otherId === undefined) return { id, packageDigest };
+  return typeof otherId === "string" ? { id, packageDigest, otherId } : null;
 }
 const STATUS: Readonly<Record<InteractiveRefusal, number>> = {
   invalid: 400,

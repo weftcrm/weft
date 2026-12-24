@@ -690,12 +690,22 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
   },
   {
     version: 136,
-    name: "0136_personal_documents",
-    checksum: "454a45afc1ce8c8242f32c07dfe4e54296a2ad598baea95b205cfa86ea7c90eb",
+    name: "0136_catalog_line_kinds",
+    checksum: "2d283ef196d31e386553d6153255c9977188b622b8a6a1ae01f5904fd69ec008",
   },
   {
     version: 137,
-    name: "0137_personal_document_page",
-    checksum: "dda3f9ae9c5103dc4011d8be93bc342b6739a696c9b4b26785352e34cea054e4",
+    name: "0137_linked_records",
+    checksum: "3abeba6059e40ab5f2eec0949b5dc43a86e65b244812e800773a525dd9be73ee",
+  },
+  {
+    version: 138,
+    name: "0138_personal_documents",
+    checksum: "e4e137e35ea84b58cb5f8a6725cbe7201db91df19adc9680ced3d96ff8c4912d",
+  },
+  {
+    version: 139,
+    name: "0139_personal_document_page",
+    checksum: "d54b905e2de003c38b7d9cf7775d8f9e2491157743917beed8465f4a85f13ced",
   },
 ]);

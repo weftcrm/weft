@@ -20,6 +20,7 @@ const WEB_CATALOG = [
   "function weft.catalog_price_list_create(p_call uuid, p_id uuid, p_name text, p_currency text, p_vat_included boolean): EXECUTE",
   "function weft.catalog_price_set(p_call uuid, p_list uuid, p_variant uuid, p_amount bigint): EXECUTE",
   "function weft.price_link(p_call uuid, p_price uuid, p_kind text, p_item jsonb): EXECUTE",
+  "function weft.price_seen(p_call uuid, p_price uuid, p_list uuid, p_variant uuid, p_amount bigint, p_withdrawn boolean, p_kind text, p_next bigint, p_gone boolean): EXECUTE",
   "function weft.price_withdraw(p_call uuid, p_price uuid): EXECUTE",
   "function weft.catalog_regime_select(p_call uuid, p_regime text): EXECUTE",
   "function weft.catalog_regime_check(p_call uuid, p_plugin text): EXECUTE",
@@ -107,6 +108,7 @@ export const QUOTE_JOBS_GRANTS: readonly string[] = [
 ];
 
 const WEB_QUOTE = [
+  "function weft.catalog_line_kinds(): EXECUTE",
   "function weft.quote_line_offer(p_quote uuid, p_kind text, p_data jsonb, p_quantity integer, p_category text, p_discount integer, p_language text): EXECUTE",
   "function weft.quote_line_add_checked(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_data jsonb, p_quantity integer, p_category text, p_discount integer, p_language text, p_seen jsonb): EXECUTE",
   "function weft.sales_bind(p_plugin text, cap text, p_failed boolean): EXECUTE",
@@ -329,13 +331,14 @@ const WEB_PLUGINS = [
   "function weft.plugin_cards_for_reload(p_plugin_id text, p_slot text, p_known_slots text[]): EXECUTE",
   "function weft.plugin_slot(p_slot text, p_byte_limit integer): EXECUTE",
   "function weft.plugin_slot_cards(p_slot text, p_byte_limit integer): EXECUTE",
-  "function weft.interactive_evidence(p_token bytea, p_plugin text, p_target uuid): EXECUTE",
   "function weft.interactive_issue(p_hash bytea, p_plugin text, p_target uuid, p_publisher text, p_action text): EXECUTE",
   "function weft.interactive_person(p_plugin text): EXECUTE",
   "function weft.interactive_check(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text, p_key uuid, p_input text, p_save boolean, p_read uuid[]): EXECUTE",
   "function weft.interactive_consent(p_token bytea, p_plugin text, p_target uuid, p_subject uuid, p_purpose text): EXECUTE",
   "function weft.interactive_record_list(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_fields text[], p_limit integer, p_after text): EXECUTE",
   "function weft.interactive_record_read(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_record_key text, p_fields text[]): EXECUTE",
+  "function weft.interactive_record_series(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_prefix text): EXECUTE",
+  "function weft.interactive_start(p_token bytea, p_plugin text, p_target uuid): EXECUTE",
   "function weft.interactive_record_write(p_token bytea, p_plugin text, p_target uuid, p_op text, p_resource text, p_record_key text, p_fields jsonb, p_expected_version integer, p_idempotency_key uuid): EXECUTE",
   "function weft.interactive_runner_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
   "function weft.personal_document_counts(): EXECUTE",

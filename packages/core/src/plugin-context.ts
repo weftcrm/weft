@@ -15,7 +15,7 @@ const CONTACT_READ = "core.contact.read@1";
 const CONTACT_CREATED = "core.contact.created@1";
 const PLUGIN_RECORDS = "core.plugin.records@1";
 /** The two sets of database functions take the same arguments. */
-const recordFunction = (target: PluginContextTarget, name: "list" | "read" | "write") =>
+const recordFunction = (target: PluginContextTarget, name: "list" | "read" | "series" | "write") =>
   `weft.${target.interactive === undefined ? "plugin" : "interactive"}_record_${name}`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN = /^[0-9a-f]{64}$/;
@@ -202,6 +202,20 @@ export async function releasePluginContext(
   );
 }
 
+/**
+ * Whether this person may start this now. The context is given back at once, and one that is not
+ * given back ends by itself in thirty seconds.
+ */
+export async function mayIssuePluginContext(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+): Promise<boolean> {
+  const token = await issuePluginContext(pool, target);
+  if (token === null) return false;
+  await releasePluginContext(pool, target, token).catch(() => undefined);
+  return true;
+}
+
 async function project<T>(
   pool: pg.Pool,
   target: PluginContextTarget,
@@ -327,23 +341,34 @@ export async function liveConsent(
   );
 }
 
-const EVIDENCE = "select weft.interactive_evidence($1,$2,$3) as evidence";
-/**
- * The ids and versions of the records that prove the live consent of an interactive operation, or
- * null. Only to be compared: the operation that saves must rest on the consent it started with.
- */
-export async function interactiveEvidence(
+const START = "select weft.interactive_start($1,$2,$3) as start";
+/** What Weft tells an interactive operation when it starts. Neither the page nor the plugin gives it. */
+export interface InteractiveStart {
+  /** The branch of the contact. A contact always has exactly one. */
+  readonly site: string;
+  /** The record that proves the live consent, or null. The plugin sees only its key. */
+  readonly proof: {
+    readonly key: string;
+    /** The ids and versions of the proof and of its state. Another record can have the same key. */
+    readonly evidence: unknown;
+  } | null;
+}
+/** The start of an interactive operation, or null when the person has no right on the contact. */
+export async function interactiveStart(
   pool: pg.Pool,
   target: PluginContextTarget,
   token: string,
   bounds?: PluginCallBounds,
-): Promise<unknown> {
+): Promise<InteractiveStart | null> {
   return asPluginViewer(
     pool,
     target,
     async (client) => {
       const values = [tokenDigest(token), target.pluginId, target.targetId];
-      return (await client.query<{ evidence: unknown }>(EVIDENCE, values)).rows[0]?.evidence;
+      return (
+        (await client.query<{ start: InteractiveStart | null }>(START, values)).rows[0]?.start ??
+        null
+      );
     },
     bounds,
   );
@@ -430,6 +455,7 @@ export type PluginRecordSeriesResult =
       readonly status: "ok";
       readonly items: readonly PluginRecordRow[];
       readonly highest: string | null;
+      readonly ids?: readonly string[];
     }
   | {
       readonly status:
@@ -656,7 +682,7 @@ export async function readPluginSeries(
       async (client) =>
         (
           await client.query<{ answer: PluginRecordSeriesResult }>(
-            "select weft.plugin_record_series($1, $2, $3, $4, $5) as answer",
+            `select ${recordFunction(target, "series")}($1, $2, $3, $4, $5) as answer`,
             [hash, target.pluginId, target.targetId, resource, prefix],
           )
         ).rows[0]?.answer,
@@ -843,8 +869,8 @@ export interface InteractiveJob {
   readonly writes?: readonly PluginRecordWrite[];
   /** The checked document of an operation that makes one. */
   readonly document?: FrozenDocument;
-  /** What proved the consent when the operation started. Absent without a purpose. */
-  readonly evidence?: unknown;
+  /** What the job was given when it started. A record may name it. */
+  readonly start?: InteractiveStart | undefined;
 }
 export interface FrozenDocument {
   readonly id: string;
@@ -885,7 +911,7 @@ export async function checkInteractive(
   target: PluginContextTarget,
   token: string,
   check: InteractiveCheck,
-  { read, writes, document, evidence }: InteractiveJob = { read: [] },
+  { read, writes, document, start }: InteractiveJob = { read: [] },
   bounds?: PluginCallBounds,
 ): Promise<InteractiveCheckStatus> {
   const hash = tokenDigest(token);
@@ -915,12 +941,12 @@ export async function checkInteractive(
         if (!live || !isDeepStrictEqual(live.manifest, check.manifest))
           throw new CommitRefusedError("denied");
         if (live.status !== "ready") return live.status;
-        if (evidence !== undefined) {
+        if (start !== undefined) {
           const values = [hash, target.pluginId, target.targetId];
-          const now = await client.query<{ evidence: unknown }>(EVIDENCE, values);
-          // The consent ended and came back, or holds with another proof. The same call can start
-          // again with what holds now.
-          if (!isDeepStrictEqual(now.rows[0]?.evidence, evidence))
+          const now = await client.query<{ start: InteractiveStart | null }>(START, values);
+          // The contact moved to another branch, or the consent holds with another proof or ended and
+          // came back. The same call can start again with what holds now.
+          if (!isDeepStrictEqual(now.rows[0]?.start, start))
             throw new CommitRefusedError("timeout");
         }
         for (const write of writes ?? []) {

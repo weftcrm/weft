@@ -526,7 +526,7 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
       }
     }
     if (action.interactive) {
-      const { purpose, reads } = action.interactive;
+      const { purpose, reads, linked } = action.interactive;
       sentences.push(
         lang === "it"
           ? `Risponde a una persona che attende, dalla scheda di un contatto, con ${reference}.`
@@ -544,6 +544,15 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
             ? `Con ${reference} legge anche i record aziendali ${reads.map(declared).join(", ")}.`
             : `With ${reference} it also reads the company records ${reads.map(declared).join(", ")}.`,
         );
+      if (linked) {
+        const types = linked.map(declared).join(", ");
+        const writes = action.effects.includes("records.write");
+        sentences.push(
+          lang === "it"
+            ? `Con ${reference} legge${writes ? " e crea" : ""} anche i record ${types}, solo quelli in cui il contatto è l’unica persona.`
+            : `With ${reference} it also reads${writes ? " and creates" : ""} the records ${types}, only those in which the contact is the only person.`,
+        );
+      }
     }
     for (const effect of action.effects) {
       const sentence = SIDE_EFFECT[effect]?.[lang];
@@ -577,10 +586,17 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
   for (const screen of manifest.screens ?? []) {
     const operations = joinList(screen.operations.map(declared), lang);
     const title = declared(screen.title[lang]);
+    const [en, it] =
+      screen.people === 2
+        ? [
+            "for one contact and, when a person chooses it in Weft, a second one. It then receives the answers about both",
+            "per un contatto e, quando una persona lo sceglie in Weft, per un secondo. Allora riceve le risposte su tutti e due",
+          ]
+        : ["for one contact", "per un contatto"];
     sentences.push(
       lang === "it"
-        ? `Mostra una propria schermata a pagina intera, ${title}, per un contatto. La disegna l'editore, non Weft. Può chiedere: ${operations}. Quello che una persona vi scrive può essere salvato nei record del plugin. Installalo solo se ti fidi dell'editore.`
-        : `Shows its own full page screen, ${title}, for one contact. The publisher draws it, not Weft. It can ask for: ${operations}. What a person types there can be saved in this plugin's records. Install it only if you trust the publisher.`,
+        ? `Mostra una propria schermata a pagina intera, ${title}, ${it}. La disegna l'editore, non Weft. Può chiedere: ${operations}. Quello che una persona vi scrive può essere salvato nei record del plugin. Installalo solo se ti fidi dell'editore.`
+        : `Shows its own full page screen, ${title}, ${en}. The publisher draws it, not Weft. It can ask for: ${operations}. What a person types there can be saved in this plugin's records. Install it only if you trust the publisher.`,
     );
   }
   for (const document of manifest.personalDocuments ?? []) {

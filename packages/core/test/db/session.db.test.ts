@@ -203,15 +203,17 @@ describe("runtime connection check", () => {
     // The database sorts the names by its own collation, which changes from one server to another.
     expect(absent.match(/function weft\.\w+/g)?.sort()).toEqual(
       [
+        "catalog_line_kinds",
         "interactive_check",
         "interactive_consent",
-        "interactive_evidence",
         "interactive_issue",
         "interactive_person",
         "interactive_record_list",
         "interactive_record_read",
+        "interactive_record_series",
         "interactive_record_write",
         "interactive_runner_person",
+        "interactive_start",
         "personal_document_counts",
         "personal_document_export_live",
         "personal_document_read",
@@ -221,6 +223,7 @@ describe("runtime connection check", () => {
         "personal_document_use",
         "plugin_record_series",
         "price_link",
+        "price_seen",
         "price_withdraw",
         "quote_line_add_checked",
         "quote_line_offer",
@@ -228,7 +231,7 @@ describe("runtime connection check", () => {
         .map((name) => `function weft.${name}`)
         .sort(),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+11$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+14$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);

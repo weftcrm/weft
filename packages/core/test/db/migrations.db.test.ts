@@ -143,8 +143,10 @@ const SHIPPED = [
   "0133_record_series",
   "0134_sheet_access",
   "0135_interactive_person",
-  "0136_personal_documents",
-  "0137_personal_document_page",
+  "0136_catalog_line_kinds",
+  "0137_linked_records",
+  "0138_personal_documents",
+  "0139_personal_document_page",
 ];
 
 const databases: TestDatabase[] = [];
