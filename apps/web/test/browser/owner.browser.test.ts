@@ -139,7 +139,7 @@ import {
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { PRESETS, themeVariables } from "@weft/theme";
 import pg from "pg";
-import { workshopFiles } from "../../../../examples/workshop/package.ts";
+import { withImport, workshopFiles } from "../../../../examples/workshop/package.ts";
 import { samplePdf } from "../../../../packages/core/test/knowledge-pdf-fixture.ts";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { type ReleaseRoot, releaseRoot } from "./release-root";
@@ -8294,6 +8294,43 @@ async function holdAnswer(page: Page) {
   };
 }
 
+/** Imports a settings file of the sample with the keyboard, and has a wrong one refused. */
+async function importRates(page: Page): Promise<void> {
+  const part = page.getByRole("region", { name: "Importa un file" });
+  const explanation = part.getByRole("heading", { name: "2. Spiegazione" });
+  const exam = async (rates: object) => {
+    await part.getByLabel(/File di impostazioni/).setInputFiles({
+      name: "rates.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(rates, null, 2)),
+    });
+    await part.getByLabel(/File di impostazioni/).focus();
+    await page.keyboard.press("Tab");
+    await expect(part.getByRole("button", { name: "Esamina il file" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(explanation).toBeFocused();
+  };
+  await exam({ version: 1, oak: -42.5, ash: 38, hour: 30 });
+  await expect(part.getByRole("listitem")).toHaveText([
+    "Frassino, al metro, riga 4",
+    "Ora di lavoro, riga 5",
+    "Rovere, al metro, riga 3: Scrivi un numero maggiore di zero.",
+  ]);
+  await expect(part.getByRole("button", { name: /Importa la versione/ })).toHaveCount(0);
+  await expectAccessible(page, "a refused settings file");
+
+  await exam({ version: 1, oak: 42.5, ash: 38, hour: 30 });
+  await expectAccessible(page, "an examined settings file");
+  await page.keyboard.press("Tab");
+  await expect(part.getByRole("button", { name: "Importa la versione 1" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(part.getByRole("status")).toHaveText("Versione 1 importata.");
+  await expect(part.getByRole("heading", { name: "Importa un file" })).toBeFocused();
+  await expect(part.getByText(/^Tariffe di laboratorio, versione 1: Marco, /)).toBeVisible();
+  expect(new URL(page.url()).search).not.toMatch(/42|rates/);
+  expect(await page.content()).not.toContain("42.5");
+}
+
 test("S42 accepts a sale across two sites on a fresh install", async ({ browser }) => {
   test.setTimeout(150_000);
   const company = randomUUID();
@@ -8402,7 +8439,8 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         return new URL(page.url()).pathname;
       });
     await test.step("interactive workshop in contact, menu and live quote line", async () => {
-      const files = workshopFiles(join(PACKAGE, "../../examples/workshop"), executable);
+      const sample = workshopFiles(join(PACKAGE, "../../examples/workshop"), executable);
+      const files = executable ? withImport(sample) : sample;
       if (executable) {
         const manifest = JSON.parse(files["manifest.json"]);
         manifest.actions.push({ id: "workshop.supplier", version: 1, risk: "read", effects: [] });
@@ -8431,6 +8469,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await install.getByRole("button", { name: "Installa plugin privato" }).click();
       await expectAt(admin, /pluginAnswer=installed/);
       if (executable) {
+        await importRates(admin);
         await admin.goto("/vendite/share");
         const settings = admin.locator("[data-document-settings]");
         await settings.locator("select").selectOption({ index: 1 });

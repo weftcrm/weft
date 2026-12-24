@@ -425,7 +425,7 @@ input[type="file"]::file-selector-button {
   justify-content: end;
 }
 @container settings (min-width: 40rem) {
-  [aria-labelledby="settings-plugins"] li {
+  [aria-labelledby="settings-plugins"] .room__list > li {
     display: grid;
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: var(--space-1) var(--space-5);
@@ -437,6 +437,9 @@ input[type="file"]::file-selector-button {
     grid-column: 2;
     align-self: center;
     margin-top: 0;
+  }
+  [aria-labelledby="settings-plugins"] :where(li) > section {
+    grid-column: 1 / -1;
   }
   .statuses__item {
     grid-template-columns: minmax(0, 1fr) auto;

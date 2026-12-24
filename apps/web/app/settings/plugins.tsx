@@ -4,11 +4,13 @@ import {
   ACTIVE_CUSTOMERS,
   AFTER_SALES,
   CONVERSATIONS_ID,
+  listPluginImports,
   listPluginIntegrityFailures,
   listPlugins,
   ORBIO,
   type PersonActor,
   PLUGIN_ANSWERS,
+  type PluginImport,
   type PluginInstallation,
   pluginNeedsReleaseRestore,
   pluginsWithUnreadableScreens,
@@ -26,6 +28,7 @@ import { businessPool, pluginHostPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
 import { SALUTI } from "../../lib/saluti";
 import { FormError } from "../../ui/input";
+import { PluginImportForm } from "./plugin-import-form";
 import { submitPluginAction } from "./plugins-actions";
 import { PrivatePluginForm } from "./private-plugin-form";
 
@@ -46,6 +49,27 @@ async function unreadableScreens(companyId: string, plugins: readonly PluginInst
   return Object.keys(declared);
 }
 
+/** The past imports of each plugin that takes a settings file. Empty for anybody but the owner. */
+async function readImports(
+  companyId: string,
+  person: PersonActor,
+  plugins: readonly PluginInstallation[],
+) {
+  const imports = new Map<string, readonly PluginImport[]>();
+  const pool = businessPool();
+  try {
+    for (const { plugin_id, state, privatePackage } of plugins) {
+      if (!pool || state !== "enabled" || !privatePackage?.imports) continue;
+      const past = await listPluginImports(pool, companyId, person, plugin_id);
+      if (past) imports.set(plugin_id, past);
+    }
+  } catch (error) {
+    // The other parts of the page do not depend on the imports.
+    logEvent("plugins.unavailable", error);
+  }
+  return imports;
+}
+
 export async function readPluginsFor(person: PersonActor) {
   const pool = businessPool();
   const companyId = instanceCompanyId();
@@ -53,17 +77,19 @@ export async function readPluginsFor(person: PersonActor) {
   try {
     const plugins = await listPlugins(pool, companyId, person, { checkManifests: true });
     if (plugins === null) return null;
-    const [sales, failures, barrier, screenless] = await Promise.all([
+    const [sales, failures, barrier, screenless, imports] = await Promise.all([
       salesOptions(pool, companyId, person),
       listPluginIntegrityFailures(pool, companyId, person),
       targetBarrierStatus(resolve(process.cwd(), "../..")),
       unreadableScreens(companyId, plugins),
+      readImports(companyId, person, plugins),
     ]);
     return {
       plugins,
       failures,
       barrier,
       screenless,
+      imports,
       sales,
       reads: plugins.some((p) => p.privatePackage)
         ? await pluginToolSettings(pool, companyId, person)
@@ -100,6 +126,7 @@ export function PluginsSection({
   reads = [],
   failures,
   screenless,
+  imports,
   barrier,
   answer,
   issue,
@@ -112,6 +139,8 @@ export function PluginsSection({
   failures: readonly string[];
   /** Plugins with a screen that does not open. */
   screenless: readonly string[];
+  /** The past imports of each plugin that this person can import a file into. */
+  imports?: ReadonlyMap<string, readonly PluginImport[]>;
   barrier: BarrierCode;
   answer: unknown;
   issue: unknown;
@@ -456,6 +485,17 @@ export function PluginsSection({
                       {t("settings.plugins.vendite.restore")}
                     </button>
                   </form>
+                ) : null}
+                {imports?.has(plugin.plugin_id) && plugin.privatePackage?.imports ? (
+                  <PluginImportForm
+                    locale={locale}
+                    pluginId={plugin.plugin_id}
+                    kinds={plugin.privatePackage.imports}
+                    past={(imports.get(plugin.plugin_id) ?? []).map((row) => ({
+                      ...row,
+                      importedAt: time.format(row.importedAt),
+                    }))}
+                  />
                 ) : null}
               </li>
             );

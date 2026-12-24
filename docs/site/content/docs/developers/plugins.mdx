@@ -209,7 +209,7 @@ An interactive operation is for a plugin screen where a person answers a questio
 
 ### In a published installation
 
-The Docker installation opens the runner to this kind of operation alone. There, a private package with code is installed only if it declares `interactive` on an action, and only that action runs. Contact tabs, menu views, record actions, plugin records, flows, documents, contact events and assistant tools of a package with code stay closed, and no job or event starts for them. A separate change will first close five known gaps in the checks of these older entries, and then open them.
+The Docker installation opens the runner to this kind of operation, and to the check of an imported file. There, a private package with code is installed only if it declares `interactive` on an action or [`imports`](#import-a-settings-file), and only those actions and checks run. Contact tabs, menu views, record actions, plugin records, flows, documents, contact events and assistant tools of a package with code stay closed, and no job or event starts for them. A separate change will first close five known gaps in the checks of these older entries, and then open them.
 
 The web app gets its store and trust file under the names `WEFT_INTERACTIVE_PLUGIN_STORE` and `WEFT_INTERACTIVE_PLUGIN_KEYS`, which nothing else reads. An installation that sets `WEFT_PLUGIN_ARTEFACT_STORE` and `WEFT_PRIVATE_PLUGIN_KEYS` itself, for development or for a test, runs code on every entry as before. Packages without code are not affected.
 
@@ -380,6 +380,81 @@ Tell the owner of the installation about these limits. They are the reason why s
 - `weft` is the name of the object that Weft gives the script. Do not declare your own `weft`.
 - Browsers must send the `Sec-Fetch-Dest` and `Sec-Fetch-Site` headers, as Chrome and Edge 80, Firefox 90 and Safari 16.4 and later do. The address of the server must use `https`.
 - Test on the tablet that people will use. Weft tests the frame in Chromium, Firefox and WebKit on a computer, not on a real iPad and not with VoiceOver.
+
+## Import a settings file
+
+Some settings are a whole file that the owner prepares on a computer, for example a price table. A signed private package can declare up to 8 kinds of such a file. The owner chooses the file in **Settings → Plugins**, reads what changes and confirms. Weft keeps it as the value of one [company record](#records-without-subjects) of your plugin.
+
+The file is one JSON object with a whole number `version` at the top, from 1 to 2147483647. Weft reads the version itself. The rest is yours to define.
+
+Declare the kinds next to `actions`:
+
+```json
+"imports": [
+  {
+    "id": "rates",
+    "title": { "en": "Workshop rates", "it": "Tariffe di laboratorio" },
+    "resource": "workshop.rates",
+    "key": "current",
+    "maxBytes": 4096,
+    "check": "workshop.check_rates@1",
+    "fields": { "oak": { "en": "Oak, per metre", "it": "Rovere, al metro" } },
+    "refusals": {
+      "not_a_rate": { "en": "Write a number greater than zero.", "it": "Scrivi un numero maggiore di zero." }
+    }
+  }
+]
+```
+
+- `resource` and `key` name the record that the file fills. The type is in `companyRecordTypes` of the same card, with `"scope": "company"`. It is not `immutable`. Its `access` is absent or `"owner"`: **a `plugin.reserved` type cannot be imported.** Two kinds cannot fill the same record.
+- The card grants `read` with `value` and `version`, `create` with `record_key`, `label` and `value`, and `update` with `value` on that type.
+- `maxBytes` is at most 16,384. The value must also fit 16,384 bytes as the database stores it.
+- `check` is an action of the card with the risk `read`, no effects, no calls and no `record`, `mcp` or `interactive`.
+- `fields` has at most 64 names, each with words of up to 60 characters. `refusals` has at most 32 codes, each with a sentence of up to 200. Codes use small letters, digits and `_`.
+
+### Write the check
+
+Weft starts the bundle in the same isolated runner as every operation. The start frame has `input.operation` and `input.context`:
+
+- `file`: the text of the file. It is valid JSON with a valid version.
+- `current`: the value that the record holds now, or `null`.
+
+The check gets nothing else. Every call to the host is refused, also a read, and a check that made one has no valid answer. Finish with `{ "type": "done", "token": "…", "result": … }`, where the result has exactly these three lists of at most 200 entries each:
+
+```json
+{
+  "new": [{ "field": "oak", "line": 3 }],
+  "changed": [],
+  "refused": [{ "code": "not_a_rate", "field": "oak", "line": 3 }]
+}
+```
+
+`field` is a name from `fields`, and `line` a line of the file. `line` is optional everywhere, and `field` only in `refused`. Weft shows your words from the card. **One entry with anything else, such as free text, a value or a name that the card does not declare, drops the whole answer.** One entry in `refused` refuses the whole file. The check also runs when nothing is new or changed, so three empty lists are a valid answer.
+
+### What Weft does
+
+1. **Exam.** Weft reads the version, compares the file with the current record and runs the check. It saves nothing.
+2. **Explanation.** The owner sees the names of the fields that are new, changed or refused, never a value.
+3. **Confirmation.** The browser sends the file again with the digest of the exam. Weft repeats the whole exam. It writes the record and one line of the history in one transaction, and only if the file, the package and the current record are the same as before.
+
+| The file | Answer |
+| --- | --- |
+| has the version and the values of the record | already imported, nothing changes |
+| has the version of the record and other values | refused |
+| has a lower version | refused |
+| has a higher version | examined |
+
+A write of your plugin to the same record counts as a change. A record without a valid `version` counts as version 0. Read the record in your operations with `records.read`, as any other.
+
+The history keeps who, when, the kind and the version of the file, for 365 days. It keeps no file name, digest or value.
+
+### Compatibility
+
+- A plugin without `imports` needs no change.
+- An older Weft refuses a card with `imports` as an unknown property. Declare the first Weft plugin engine you tested in `engines.weft`.
+- A card with `imports` that is not in a signed private package is refused.
+- The import needs migration `0136_settings_import` and an isolated runner that is ready.
+- The [Docker installation](/docs/self-hosting/docker-compose) also installs a package with code when it declares `imports`, and runs the check there. Its other entries stay closed.
 
 ## Private assistant writes
 

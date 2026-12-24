@@ -1430,6 +1430,21 @@ A drill reads the source's folders and writes only in its own: lock, scratch and
 
 Limits: private plugin packages are not in the archive, SMS, lead forms and calendars must be connected again, and a rollback of both the witness and the journal disk cannot be detected.
 
+## The owner imports a settings file of a plugin (0136_settings_import)
+
+**2026-12-24.** A signed private package can declare `imports` ([`imports.ts`](../packages/plugin-manifest/src/imports.ts)): up to eight kinds of JSON file, each of which fills one company record of the plugin. The owner with the second factor examines a file, reads what changes and confirms it in **Settings → Plugins**. [`settings-import.ts`](../packages/core/src/plugin-runner/settings-import.ts) holds the exam and the confirmation.
+
+**Reason:** such settings were typed by hand or written by a script on the server. The plugin knows if a value makes sense, and Weft must not trust it with more than the answer to that question.
+
+- **The confirmation repeats the exam.** Both call the same function. The server keeps no file between them. The browser sends the file again with the digest of the exam, which binds the company, the plugin, the kind, the package, the installation, the file, the current record and the explanation. A stored exam would be a copy of reserved values to protect and to erase.
+- **The check is closed on both sides.** It gets the file and the current value, and every call to the host is refused, by the same entry of the runner that a flow uses. Its answer is three lists of declared names, declared codes and line numbers. One other word drops the answer whole. So a value of the file cannot reach the page, a log or the history through the plugin.
+- **One write.** One transaction takes the lock of the company, asks if the examined installation is still the current one, reads the record again, writes it and records the fact. A second confirmation waits, finds its own values and answers "already imported".
+- **The version is in the file.** Weft reads it, so the rule "same version, same values" does not depend on the plugin.
+- **A migration only for the history.** The record goes through the functions that already write company records. No registered action could say which kind and version was imported, and no function gave them back. The fact holds the code of the kind and the version, and the function refuses a version that the record does not hold. A file name or a digest was left out: a name can say something reserved, and a digest of a short file can be guessed.
+- **One answer for everybody else.** The route asks for the owner before it reads the body, and answers 403 with no text in every state.
+
+`plugin.reserved` types cannot be imported: the functions of [0128](../packages/core/migrations/0128_record_permission.sql) refuse them to a job of the owner, and no plugin needs it yet. The card refuses the combination, so nobody meets it later.
+
 ## A plugin draws a full page in a frame that Weft does not trust
 
 **2026-12-24.** A signed private package can declare `screens` ([`screens.ts`](../packages/plugin-manifest/src/screens.ts)): up to four full page views for one contact, each with one script and one style sheet of the package. `GET /plugins/[pluginId]/screens/[screen]` gives the document of the frame, and only to a frame of Weft. The page that opens it is a second change: until then nobody sees a screen. The files go to the existing artefact store by SHA-256, as `.screen` files that the runner cannot open, and their digests are already signed and stored. It needs no dependency. One migration adds two functions and no table.

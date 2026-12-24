@@ -134,7 +134,7 @@ Open **Settings → Plugins** as the owner and select a signed private plugin pa
 
 Before installing, Settings shows the publisher identity and key fingerprint, the company review mode (automatic or manual), the package digest, and the plain-language permission summary in your language. Check the consent box to confirm the publisher and permissions for this company, then select **Install private plugin**.
 
-If the package includes executable code (`plugin.mjs`), Weft stores the verified bundle by SHA-256 digest in an external artefact directory outside the checkout (`WEFT_PLUGIN_ARTEFACT_STORE`) and re-verifies the host barrier, stored `manifest.json` bytes against `package_digest`, approval, and code digest on every load and enable. A tampered artefact or drifted manifest is refused, quarantined to **Disabled**, and recorded in the audit log. When this server has no approved host isolation report, a private code plugin installs **Disabled** and stays off until the barrier report is ready. In the Docker installation, a package with code installs only if it has an [interactive operation](/docs/developers/plugins#interactive-operations), and only that operation runs. On a server with its own configuration, contact tabs, signed form actions and contact creation use the target runner on Linux. New activations enforce a 7-day approval window and refuse version downgrades while an installation is retained; already-installed plugins keep running offline across reviewer key rotation. To revoke trust in an already-installed private plugin, disable or remove it in Settings or remove the publisher’s key from `WEFT_PRIVATE_PLUGIN_KEYS` (which quarantines the plugin on the next load).
+If the package includes executable code (`plugin.mjs`), Weft stores the verified bundle by SHA-256 digest in an external artefact directory outside the checkout (`WEFT_PLUGIN_ARTEFACT_STORE`) and re-verifies the host barrier, stored `manifest.json` bytes against `package_digest`, approval, and code digest on every load and enable. A tampered artefact or drifted manifest is refused, quarantined to **Disabled**, and recorded in the audit log. When this server has no approved host isolation report, a private code plugin installs **Disabled** and stays off until the barrier report is ready. In the Docker installation, a package with code installs only if it has an [interactive operation](/docs/developers/plugins#interactive-operations) or [imports a file](#import-a-file-into-a-plugin), and only those run. On a server with its own configuration, contact tabs, signed form actions and contact creation use the target runner on Linux. New activations enforce a 7-day approval window and refuse version downgrades while an installation is retained; already-installed plugins keep running offline across reviewer key rotation. To revoke trust in an already-installed private plugin, disable or remove it in Settings or remove the publisher’s key from `WEFT_PRIVATE_PLUGIN_KEYS` (which quarantines the plugin on the next load).
 
 ## Full page plugin screens
 
@@ -147,6 +147,24 @@ Weft keeps the page apart from your data and from the network, but three limits 
 - **With a keyboard, the page can hold the Tab key.** Leave by touch or mouse, or with the browser.
 
 A person who cannot open such a page sees no reason. When Weft cannot read or check its files, **Settings → Plugins** says so beside the plugin.
+
+## Import a file into a plugin
+
+A signed private plugin can take its settings from a file, for example a price table that you keep on your computer. Only an owner signed in with two-step verification sees **Import a file** beside the plugin in **Settings → Plugins**, while the plugin is on.
+
+1. **Exam.** Choose the kind of file, if there are several, and the file. Select **Examine the file**. Weft saves nothing.
+2. **Explanation.** Weft lists what is new, what changes and what the plugin refuses, with the line in the file. It shows the names of the fields and never their values. One refusal refuses the whole file: correct it and examine it again.
+3. **Confirmation.** Select **Import version …**. Weft examines the file once more and saves all of it or nothing.
+
+Every file has a version, a whole number that you raise at each change. Weft refuses a lower version, and the same version with other values. The same file again changes nothing, so **if the answer to a confirmation does not arrive, confirm again**: Weft says that the version was already imported.
+
+If the file, the plugin or the current version changed after the exam, Weft asks for a new exam.
+
+**Last imports** shows up to 50 imports, with the person, the time, the kind and the version. **History** also has a line for each. Neither keeps the name of the file or a value. To go back to earlier settings, import them again with a higher version.
+
+- A file has at most 16 KB, or less if the plugin says so.
+- The plugin checks the file on a server that is ready to run its code. Otherwise Weft could not check the file, and saves nothing.
+- The plugin decides who reads the imported settings. A type reserved to the owner stays reserved.
 
 ## Control assistant access to private lists and record changes
 
