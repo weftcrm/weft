@@ -791,6 +791,7 @@
   "rights.messages": "Conversazioni",
   "rights.record": "Schede",
   "rights.export": "Esporta i dati personali",
+  "rights.omitted": "Alcuni documenti non sono inclusi in questa esportazione. Per completare la risposta, deve ripetere l’esportazione un titolare a cui sono assegnate tutte le persone di quei documenti. Se gli manca una sede, aggiungila in Impostazioni, Squadra. Se è stata tolta una relazione tra quelle persone, aggiungila di nuovo nella pagina del contatto. Poi ripeti l’esportazione: il file è completo quando questo avviso non c’è più.",
   "rights.calendarCopies": "Copie degli appuntamenti ancora su Google Calendar secondo l’ultima sincronizzazione: {count}. Weft non le cancella. Eliminale manualmente dai calendari degli operatori.",
   "rights.confirm": "Confermo la cancellazione irreversibile dei dati personali.",
   "rights.erase": "Cancella i dati personali",

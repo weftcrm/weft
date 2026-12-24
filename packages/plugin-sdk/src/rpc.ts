@@ -8,6 +8,7 @@
 export const RPC_METHODS = [
   "records.list",
   "records.read",
+  "records.series",
   "records.write",
   "connectors.call",
   "connectors.status",
@@ -25,6 +26,7 @@ export function isDisplayRead(method: RpcMethod): boolean {
   return (
     method === "records.list" ||
     method === "records.read" ||
+    method === "records.series" ||
     method === "consent.status" ||
     method === "consent.declared" ||
     method === "consent.history"

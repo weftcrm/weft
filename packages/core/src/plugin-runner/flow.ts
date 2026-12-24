@@ -324,7 +324,8 @@ export async function pluginFlow(
   // Answers come only with the phases that read them. Every name must be declared.
   const inputs = new Map(flow.blocks.flatMap((b) => (b.name ? [[b.name, b] as const] : [])));
   const answered = run || listing || proposing;
-  // A check may name the chosen people, so each person's consent is read again.
+  // A check may name what the page shows, so each person's consent and the access to
+  // each chosen sheet and record are read again.
   const checking = phase === "check" && input.values !== undefined;
   if (answered && (!object(input.values) || (run && !object(input.decisions)))) return invalid;
   if (checking && !object(input.values)) return invalid;
@@ -374,9 +375,7 @@ export async function pluginFlow(
   // The server, not the browser, decides which answers are shown: hidden answers are
   // dropped here and never saved or sent. Only the shown references are resolved.
   const values = structured ? shownValues(flow, false, raw) : raw;
-  const refs = checking
-    ? { persons: references(flow, values).persons, sheets: {}, picks: {} }
-    : references(flow, values);
+  const refs = references(flow, values);
   // A hidden field is never listed: its condition decides on the server too.
   if (list && !visibleBlocks(flow, values).some((b) => b.name === list?.field)) return invalid;
   const answers = () => ({ ...refs, ...(list && { list }) });
