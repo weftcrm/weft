@@ -88,6 +88,13 @@ const OPEN_CODES: ReadonlySet<string> = new Set([
   "unsupported_platform",
 ]);
 
+function unavailable(code: string): InteractiveAnswer {
+  // The code can be any text that came from the socket of the launcher.
+  const reason = OPEN_CODES.has(code) ? code : "other";
+  console.error("weft plugin runner: interactive operation unavailable", reason);
+  return { status: "unavailable" };
+}
+
 /** JSON text without the strings PostgreSQL refuses, or undefined. */
 function jsonWithin(value: unknown, limit: number): string | undefined {
   try {
@@ -130,17 +137,20 @@ export async function runInteractiveOperation(
   options: PrivatePluginOptions = {},
 ): Promise<InteractiveAnswer> {
   const { signal } = request;
+  let started = false;
+  // `busy` promises that the plugin did not start, whatever was too slow after it did.
+  const busy = (): InteractiveAnswer => ({ status: started ? "failed" : "busy" });
   try {
-    return await interactive(business, jobs, companyId, actor, request, options);
+    const answer = await interactive(business, jobs, companyId, actor, request, options, (sent) => {
+      started = sent;
+    });
+    return answer.status === "busy" ? busy() : answer;
   } catch (error) {
     if (signal.aborted) return { status: "cancelled" };
-    if (error instanceof PluginContextContendedError) return { status: "busy" };
+    if (error instanceof PluginContextContendedError) return busy();
     if (!(error instanceof RunnerError)) throw error;
-    if (error.code === "runner_busy") return { status: "busy" };
-    // The code can be any text that came from the socket of the launcher.
-    const reason = OPEN_CODES.has(error.code) ? error.code : "other";
-    console.error("weft plugin runner: interactive operation unavailable", reason);
-    return { status: "unavailable" };
+    if (error.code === "runner_busy" || error.code === "not_started") return busy();
+    return unavailable(error.code);
   }
 }
 
@@ -151,6 +161,7 @@ async function interactive(
   actor: PersonActor,
   request: InteractiveRequest,
   options: PrivatePluginOptions,
+  started: (sent: boolean) => void,
 ): Promise<InteractiveAnswer> {
   const { pluginId, contactId, operation, signal } = request;
   const refused = (status: InteractiveRefusal) => ({ status }) as const;
@@ -256,6 +267,7 @@ async function interactive(
     reads: card.reads ?? [],
     ...(card.purpose !== undefined && { purpose: card.purpose }),
     signal,
+    started: () => started(true),
     result(value) {
       produced = { value };
     },
@@ -285,9 +297,16 @@ async function interactive(
     await runner.close();
   }
   signal.throwIfAborted();
+  // Certain, also when the start was on its way: the launcher kept it from the plugin.
+  if (outcome === "not_started") started(false);
   if (outcome === null || outcome === "context_denied") return lost();
   if (outcome === "plugin_changed") return refused("plugin_updated");
-  if (outcome === "runner_busy" || outcome === "busy") return refused("busy");
+  // The server was full or too slow, and nothing of the plugin ran.
+  if (outcome === "runner_busy" || outcome === "busy" || outcome === "not_started")
+    return refused("busy");
+  // The runner could not start the plugin, or could not prove that it cleaned up after it.
+  if (["runner_unavailable", "cleanup_failed", "barrier_unavailable"].includes(outcome))
+    return unavailable(outcome);
   if (outcome !== "complete") return refused("failed");
   const output = produced && readInteractiveValue(produced.value, card.outputSchema);
   const outputText = output && jsonWithin(output, MAX_INTERACTIVE_OUTPUT_BYTES);

@@ -103,6 +103,8 @@ const stage: {
     signal: AbortSignal,
   ) => Promise<unknown>;
   after: () => Promise<void>;
+  /** How the run ends when the plugin never starts. */
+  unstarted?: string | undefined;
 } = { waiting: async () => {}, plugin: async () => ({}), after: async () => {} };
 let opened = 0;
 let ran = 0;
@@ -117,6 +119,7 @@ function fakeSupervisor(): Awaited<ReturnType<typeof supervisor.startTargetSuper
         ...(work.signal ? [work.signal] : []),
       ]);
       if (!(await work.current(signal))) return "context_denied";
+      if (stage.unstarted) return stage.unstarted;
       try {
         let input: unknown;
         await work.start((value) => {
@@ -323,6 +326,7 @@ beforeEach(() => {
   stage.waiting = async () => {};
   stage.plugin = async ({ values }) => ({ total: Number(values.width) * 2 });
   stage.after = async () => {};
+  stage.unstarted = undefined;
   opened = 0;
   ran = 0;
   seen = [];
@@ -678,10 +682,10 @@ it("saves one of two equal calls that run together", async () => {
     await both;
     return result;
   };
-  // The second one waits for the first in the database. On a slow machine that can be `busy`.
+  // The second one waits for the first in the database. On a slow machine it can run out of time.
   const patient = async () => {
     let answer = await call(id, { key });
-    while (answer.status === "busy") answer = await call(id, { key });
+    while (answer.status === "busy" || answer.status === "failed") answer = await call(id, { key });
     return answer;
   };
   const answers = await Promise.all([patient(), patient()]);
@@ -1967,10 +1971,10 @@ it.each(
     (["read", "write"] as const).map((kind) => [name, kind, exchange] as const),
   ),
 )("weighs %s and the records of a %s at one moment", async (_name, kind, exchange) => {
-  // On a slow machine the host reaches its own short limits first and answers `busy`, which decides
+  // On a slow machine the host reaches its own short limits first and answers `failed`, which decides
   // nothing: the same exchange starts again with another contact.
-  let status = "busy";
-  while (status === "busy") status = await atOneMoment(kind, exchange);
+  let status = "failed";
+  while (status === "failed") status = await atOneMoment(kind, exchange);
   // Whether the change that waited has ended when a save asks for the reason is a matter of luck.
   expect(["permission_lost", exchange.status]).toContain(status);
 });
@@ -2004,7 +2008,7 @@ async function atOneMoment(
     const waiting = await blocked(answer);
     if (waiting === undefined) {
       const { status } = await answer;
-      expect(status, "an answer before the exchange").toBe("busy");
+      expect(status, "an answer before the exchange").toBe("failed");
       return status;
     }
     expect(waiting).toContain("interactive_check");
@@ -2423,6 +2427,113 @@ it("says that a full queue and a contended person can be tried again", async () 
   expect(await rows(id)).toEqual([]);
   stage.waiting = async () => {};
   expect(await call(id, { key })).toMatchObject({ status: "ok" });
+});
+
+it("lets a call that never started be sent again, and saves it once", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  stage.plugin = saving;
+  stage.unstarted = "not_started";
+  for (let again = 0; again < 3; again++)
+    expect(await call(id, { key })).toEqual({ status: "busy" });
+  stage.unstarted = undefined;
+  stage.waiting = async () => {
+    throw new RunnerError("not_started");
+  };
+  expect(await call(id, { key })).toEqual({ status: "busy" });
+  stage.waiting = async () => {};
+  expect(ran).toBe(0);
+  expect(await rows(id)).toEqual([]);
+  expect(await receipts(id)).toEqual([]);
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  // The answer of the call that saved was lost, and the page sends the key again.
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(ran).toBe(1);
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("answers busy when the launcher kept a start that was sent, and saves the key once", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  // The host sent the start, and the launcher closed before it reached the plugin.
+  stage.plugin = async () => {
+    throw new RunnerError("not_started");
+  };
+  expect(await call(id, { key })).toEqual({ status: "busy" });
+  expect(await rows(id)).toEqual([]);
+  stage.plugin = saving;
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("answers failed for a plugin that started and broke, and saves nothing twice", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  const broken = ["plugin_exited", "memory_limit", "runtime_failed", "launcher_timeout"];
+  for (const code of broken) {
+    stage.plugin = async (input, rpc) => {
+      // The write is staged, and then the plugin breaks.
+      await saving(input, rpc);
+      throw new RunnerError(code);
+    };
+    expect(await call(id, { key }), code).toEqual({ status: "failed" });
+    expect(await rows(id), code).toEqual([]);
+    expect(await receipts(id), code).toEqual([]);
+  }
+  stage.plugin = saving;
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(ran).toBe(broken.length + 1);
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("never answers busy after the plugin started, and saves nothing twice", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  stage.plugin = saving;
+  const holder = await db.connect("admin");
+  // The plugin ended well, and then the database is too slow to save.
+  stage.after = async () => {
+    stage.after = async () => {};
+    await holder.query("begin");
+    await holder.query("lock table weft.interactive_receipts in access exclusive mode");
+  };
+  expect(await call(id, { key })).toEqual({ status: "failed" });
+  await holder.query("rollback");
+  expect(ran).toBe(1);
+  expect(await rows(id)).toEqual([]);
+  expect(await receipts(id)).toEqual([]);
+  // The same lock before the start is still a call that can be sent again.
+  await holder.query("begin");
+  await holder.query("lock table weft.interactive_receipts in access exclusive mode");
+  expect(await call(id, { key })).toEqual({ status: "busy" });
+  await holder.query("rollback");
+  expect(ran).toBe(1);
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("answers unavailable when the runner could not start or clean up, and logs why", async () => {
+  const id = await contact();
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const code of ["runner_unavailable", "cleanup_failed", "barrier_unavailable"]) {
+      stage.unstarted = code;
+      expect(await call(id), code).toEqual({ status: "unavailable" });
+      expect(log.mock.lastCall?.join(" ")).toBe(
+        `weft plugin runner: interactive operation unavailable ${code}`,
+      );
+    }
+  } finally {
+    log.mockRestore();
+  }
+  expect(await rows(id)).toEqual([]);
 });
 
 it("says in the log why the runner is unavailable, and nothing that a launcher made up", async () => {

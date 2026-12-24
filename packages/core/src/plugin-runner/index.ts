@@ -98,6 +98,8 @@ export interface InteractiveWork {
   /** Company catalogues that the operation may read, and nothing else of the company. */
   readonly reads: readonly string[];
   readonly signal: AbortSignal;
+  /** The plugin may run from now on, so the call is no longer one that never started. */
+  started(): void;
   result(value: unknown): void;
   /** Writes the plugin asked for. Nothing here reaches the database during the job. */
   readonly staged: PluginRecordWrite[];
@@ -512,6 +514,7 @@ async function startPluginRunner(
         ...(work && { signal: work.signal, result: work.result }),
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
+          work?.started();
           emit(
             work
               ? { operation: work.operation, recordId: target.targetId, values: work.input }

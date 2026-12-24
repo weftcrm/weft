@@ -679,7 +679,7 @@ no token until the cgroup probe passes. Per-work and per-call deadlines end
 the whole container using the kernel cgroup. The core rechecks the context
 for every request. A bounded liveness check also stops a revoked idle
 handler. The core closes a silent launcher channel after 20 seconds and
-returns `launcher_timeout`. Before issuing a new core lease, the launcher reaps orphaned
+returns `launcher_timeout`, or `not_started` when the plugin never got its start frame. Before issuing a new core lease, the launcher reaps orphaned
 runner containers and empty scopes. A kernel file lock protects the
 launcher socket and can be acquired again after its holder dies.
 
@@ -1286,6 +1286,12 @@ The launcher keeps one job at a time and puts a queue in front of it ([`launcher
 **Measured on the real launcher in CI, 2026-12-24:** from request to answer one caller takes 0.88 s (median), two together 1.67 s for the last answer (longest 1.75 s), five together 4.16 s (longest 4.23 s). One person waits 1.5 s while background jobs never stop, and one background job 3.1 s while five people never stop.
 
 **Reason:** the slowest of five callers ends in about half of the longest wait, so a queue is enough for two shops. A second runner would save less than a second when two calls overlap, and would need a second share of the measured memory, process and identity limits. Every call keeps its own process, and nothing is reused between jobs or people.
+
+**A server that is too slow, 2026-12-24.** `docker create` waits for the disk. In CI, with four programs that write to the same disk without pause, it passed its limit of five seconds in 7 of 10 calls, and without the limit it took 8 to 24 seconds. So the limit stays, and the answer changed. The broker releases the code of a plugin only when it gets the start frame, so the supervisor knows whether the plugin ran. If it did not and time ran out, the outcome is `not_started`: a person sees `busy`, an assistant `plugin_busy`, and the same key can be sent again. The same holds for every time limit before the lease, of Docker or of the channel to the launcher. A plugin that started and broke still answers `failed`, and so does a call that ran out of time after the start, for example while it saved: `busy` always means that the plugin did not start. A Docker that refuses, instead of being slow, answers `unavailable`.
+
+A cleanup that is not proved closes the launcher ([`launcher-health.ts`](../packages/core/src/plugin-runner/launcher-health.ts)). It used to stay closed until somebody restarted it. Now the next request repeats the cleanup in its own turn, when no job runs, with the same limits. It removes only containers with the label of this launcher process, and the broker and the folder of the jobs that failed. A `docker create` that passed its limit keeps its client, because Docker goes on without it: the cleanup waits for its end, or stays unproved, so no container can appear after the proof. The launcher opens again only when no such container and no process in the slice is left. Every cleanup, after a run, repeated or before a lease, goes through one function with ten seconds for all its steps, fixed when it begins. Every step, a Docker command or not, runs against that time, and its signal stops the steps that can be stopped: no step starts after the end, none is waited for, and a cleanup whose last step ended late is not a proof. A job that waits while the launcher closes ends as `not_started`, and its container goes to the cleanup: the launcher looks whether it is open in the same step that hands the start frame to the broker. A job whose start was already handed over is an ordinary job and runs to its end. After a repeat that fails, requests are refused for ten seconds without a cleanup. The log says once that it closed and once that it works again.
+
+**Reason:** a disk that is busy for a few seconds must not stop every plugin of a company until a person with root notices. The proof is the same as before, so nothing runs beside a job that may still be alive.
 
 The published web app joins the launcher's group and mounts its channel read-only and the artefact store writable, as MCP already did, plus a read-only directory for the public trust file. The store is writable because the owner installs signed packages in Settings.
 
