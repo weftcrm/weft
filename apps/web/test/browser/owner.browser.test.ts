@@ -9119,6 +9119,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await admin.locator("select[name=product]").selectOption({ label: "Sedia" });
       await admin.getByLabel("Nome della variante").fill("Mensola rovere 80");
       await admin.getByRole("button", { name: "Aggiungi variante" }).click();
+      await expect(admin.getByText("Mensola rovere 80", { exact: true })).toBeVisible();
       await admin.goto("/vendite/price-lists");
       await admin.locator("select[name=variant]").selectOption({ label: "Mensola rovere 80" });
       await admin.getByLabel("Importo in euro").fill("122");
