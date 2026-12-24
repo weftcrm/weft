@@ -19,7 +19,7 @@
     "install:code": "pnpm --filter @weft/core --fail-if-no-match install:code"
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.11",
+    "@biomejs/biome": "2.6.12",
     "@typescript/typescript6": "6.0.2",
     "typescript": "7.1.2"
   }
