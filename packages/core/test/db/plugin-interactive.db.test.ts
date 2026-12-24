@@ -1994,7 +1994,11 @@ async function atOneMoment(
       ...(kind === "read" && { key: undefined }),
     });
     const waiting = await blocked(answer);
-    if (waiting === undefined) return (await answer).status;
+    if (waiting === undefined) {
+      const { status } = await answer;
+      expect(status, "an answer before the exchange").toBe("busy");
+      return status;
+    }
     expect(waiting).toContain("interactive_check");
     // A call that saves holds the company, so the change itself has to wait for it.
     let changed = false;
@@ -2417,17 +2421,32 @@ it("says in the log why the runner is unavailable, and nothing that a launcher m
   const id = await contact();
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const lines: string[] = [];
+  const known = [
+    "barrier_report_failed",
+    "barrier_report_mismatch",
+    "barrier_report_missing",
+    "barrier_report_stale",
+    "barrier_report_tampered",
+    "barrier_unavailable",
+    "cleanup_failed",
+    "invalid_artefact",
+    "invalid_launch_request",
+    "invalid_limits",
+    "invalid_runtime_image",
+    "launcher_timeout",
+    "protocol",
+    "runner_unavailable",
+    "runtime_failed",
+    "size",
+    "stopped",
+    "unsupported_platform",
+  ];
+  // It has the form of our codes, and holds the value of a setting.
+  const value = "bottega_secret";
+  vi.stubEnv("WEFT_AUTH_SECRET", value);
+  const unknown = [value, `barrier_${value}`, "barrier_report", "secret value", ""];
   try {
-    for (const code of [
-      "unsupported_platform",
-      "invalid_artefact",
-      "barrier_report_stale",
-      "barrier_unavailable",
-      "runner_unavailable",
-      "launcher_timeout",
-      "secret value",
-      "x".repeat(41),
-    ]) {
+    for (const code of [...known, ...unknown]) {
       stage.waiting = async () => {
         throw new RunnerError(code);
       };
@@ -2443,19 +2462,14 @@ it("says in the log why the runner is unavailable, and nothing that a launcher m
     expect(log).not.toHaveBeenCalled();
   } finally {
     log.mockRestore();
+    vi.unstubAllEnvs();
   }
   expect(lines).toEqual(
-    [
-      "unsupported_platform",
-      "invalid_artefact",
-      "barrier_report_stale",
-      "barrier_unavailable",
-      "runner_unavailable",
-      "launcher_timeout",
-      "other",
-      "other",
-    ].map((reason) => `weft plugin runner: interactive operation unavailable ${reason}`),
+    [...known, ...unknown.map(() => "other")].map(
+      (reason) => `weft plugin runner: interactive operation unavailable ${reason}`,
+    ),
   );
+  expect(lines.join("\n")).not.toContain(value);
 });
 
 it("leaves no context behind", async () => {

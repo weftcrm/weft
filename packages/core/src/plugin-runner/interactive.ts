@@ -63,6 +63,28 @@ export type InteractiveRefusal =
 const READ_MS = 500;
 const COMMIT_MS = 2_000;
 
+/** Why no runner opens, from this process or from the launcher. The log prints no other code. */
+const OPEN_CODES: ReadonlySet<string> = new Set([
+  "barrier_report_failed",
+  "barrier_report_mismatch",
+  "barrier_report_missing",
+  "barrier_report_stale",
+  "barrier_report_tampered",
+  "barrier_unavailable",
+  "cleanup_failed",
+  "invalid_artefact",
+  "invalid_launch_request",
+  "invalid_limits",
+  "invalid_runtime_image",
+  "launcher_timeout",
+  "protocol",
+  "runner_unavailable",
+  "runtime_failed",
+  "size",
+  "stopped",
+  "unsupported_platform",
+]);
+
 /** JSON text without the strings PostgreSQL refuses, or undefined. */
 function jsonWithin(value: unknown, limit: number): string | undefined {
   try {
@@ -112,8 +134,8 @@ export async function runInteractiveOperation(
     if (error instanceof PluginContextContendedError) return { status: "busy" };
     if (!(error instanceof RunnerError)) throw error;
     if (error.code === "runner_busy") return { status: "busy" };
-    // A code can come from the socket of the launcher: print it only when it looks like ours.
-    const reason = /^[a-z_]{1,40}$/.test(error.code) ? error.code : "other";
+    // The code can be any text that came from the socket of the launcher.
+    const reason = OPEN_CODES.has(error.code) ? error.code : "other";
     console.error("weft plugin runner: interactive operation unavailable", reason);
     return { status: "unavailable" };
   }
