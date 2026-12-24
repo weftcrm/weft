@@ -937,6 +937,103 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await hidden();
   }, 20_000);
 
+  it("throws away every answer to a question from before a close, a return, a press or a refusal", async () => {
+    const sites = (list: string[]) => setPersonSites(business, company, owner, seller, list);
+    const asked: { body: string; give: () => void }[] = [];
+    const last = async (count: number) => {
+      await expect.poll(() => asked.length, { timeout: 5_000 }).toBe(count);
+      return asked[count - 1] as (typeof asked)[number];
+    };
+    const comeBack = (page: Page) =>
+      page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
+    const ends = {
+      close: (page: Page) =>
+        inside(page)
+          .locator("body")
+          .evaluate(() => (window as unknown as { weft: { close(): void } }).weft.close()),
+      back: comeBack,
+      press: (page: Page) => page.getByRole("button", { name: "Shared screen" }).click(),
+      refusal: async (page: Page) => {
+        await sites([]);
+        await page.clock.fastForward(60_000);
+        await page.clock.runFor(1_000);
+      },
+    };
+    for (const [how, happen] of Object.entries(ends)) {
+      asked.length = 0;
+      const { page } = await one("nothing", { clock: true });
+      await open(page);
+      const nameless = async () => {
+        await page.waitForTimeout(200);
+        const markup = await page.evaluate(() => document.documentElement.outerHTML);
+        for (const part of NAME.split(" ")) expect(markup, how).not.toContain(part);
+      };
+      stage.check = (body) => new Promise<void>((give) => asked.push({ body, give }));
+      await page.getByRole("button", { name: "Show name" }).click();
+      const old = await last(1);
+      expect(old.body).toContain('"name":true');
+      try {
+        await happen(page);
+        // The old answer was a good one, with the name.
+        old.give();
+        await nameless();
+        if (how === "close") expect(await reason(page)).toMatch(/has closed/);
+        else (await last(2)).give();
+        if (how === "refusal") expect(await reason(page)).toMatch(/no longer have access/);
+        // The choice is still to show it, and the first check of the new period is good.
+        if (how === "back") {
+          const who = page.locator("#who");
+          await expect.poll(() => who.innerText()).toBe(NAME);
+          // In sight, it leaves at the next return and waits for the next check.
+          await comeBack(page);
+          const again = await last(3);
+          await nameless();
+          again.give();
+          await expect.poll(() => who.innerText()).toBe(NAME);
+        } else await nameless();
+      } finally {
+        await sites([site]);
+        stage.check = async () => {};
+        for (const { give } of asked) give();
+        await page.close();
+      }
+    }
+
+    // A call too: its answer is thrown away, and the same call leaves again with its key.
+    const answers: ((output: object) => void)[] = [];
+    const { page, report, calls } = await one("ask", {
+      answer: () =>
+        new Promise((resolve) =>
+          answers.push((output) => resolve(Response.json({ status: "ok", output }))),
+        ),
+    });
+    await expect.poll(() => answers.length).toBe(1);
+    await comeBack(page);
+    answers[0]?.({ millimetres: 1 });
+    await expect.poll(() => answers.length, { timeout: 5_000 }).toBe(2);
+    answers[1]?.({ millimetres: 2 });
+    expect(await report).toEqual({ status: "ok", output: { millimetres: 2 } });
+
+    // A proposal opens a page with the name, so an old one opens nothing and is not repeated.
+    for (const how of ["back", "press"] as const) {
+      const waits: (() => void)[] = [];
+      const href = `/vendite/quotes/new?contact=${contactId}`;
+      stage.propose = () =>
+        new Promise((resolve) => waits.push(() => resolve(Response.json({ status: "ok", href }))));
+      const offer = await one("offer");
+      await expect.poll(() => waits.length).toBe(1);
+      if (how === "press") await offer.page.getByRole("button", { name: "Show name" }).click();
+      const at = offer.page.url();
+      await ends[how](offer.page);
+      waits[0]?.();
+      expect(await offer.report, how).toEqual([{ status: "unavailable" }, "Hostile"]);
+      await offer.page.waitForTimeout(200);
+      expect(offer.page.url(), how).toBe(at);
+      expect(waits, how).toHaveLength(1);
+    }
+    expect(calls[1]).toEqual(calls[0]);
+  }, 40_000);
+
   it("closes when the person loses the contact or the session, or the plugin is disabled", async () => {
     const say = async (change: () => Promise<unknown>, back?: () => Promise<unknown>) => {
       const { page } = await one("nothing");
