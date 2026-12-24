@@ -38,7 +38,9 @@ export function PriceImportForm({
   const id = useId();
   const [file, setFile] = useState<File | null>(null);
   const [explained, setExplained] = useState<Explained | null>(null);
-  const [answer, setAnswer] = useState<{ status: Failure; rows?: number } | null>(null);
+  const [answer, setAnswer] = useState<{ status: Failure; rows?: number; line?: number } | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const explanation = useRef<HTMLHeadingElement>(null);
@@ -77,8 +79,10 @@ export function PriceImportForm({
         if (digest !== undefined) router.refresh();
         return;
       }
-      setExplained(null);
       setAnswer(result);
+      // Nothing changed, so the person can confirm the same exam in a moment.
+      if (result.status === "busy") return;
+      setExplained(null);
       // The confirmation button goes away, and the focus must not go with it.
       if (digest !== undefined) heading.current?.focus();
       if (result.status === "imported") router.refresh();
@@ -101,6 +105,7 @@ export function PriceImportForm({
     status &&
     t(`catalog.import.answer.${status}`, {
       rows: String(answer?.rows ?? ""),
+      line: String(answer?.line ?? ""),
       limit: String(limits.rows),
     });
   const words = ({ field, code, rows }: PriceImportFinding) => {

@@ -18,6 +18,7 @@ import {
   createSite,
   createVariant,
   encodePrivateTrustConfig,
+  importPrices,
   inspectPrivatePluginPackage,
   installOfficialPlugin,
   installPrivatePlugin,
@@ -47,6 +48,7 @@ import type pg from "pg";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { workshopFiles } from "../../../../examples/workshop/package";
+import * as contacts from "../../../../packages/core/src/contacts";
 import * as gate from "../../../../packages/core/src/plugin-runner/gate";
 import {
   changePriceAction,
@@ -55,7 +57,12 @@ import {
 } from "../../app/vendite/price-lists/actions";
 import { POST } from "../../app/vendite/price-lists/import/route";
 import PriceListsPage from "../../app/vendite/price-lists/page";
-import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
+import {
+  businessPool,
+  closeBusinessPool,
+  closePluginHostPool,
+  closeRuntimePool,
+} from "../../lib/database";
 import { fakeRequest, resetFakeRequest } from "../fake-request";
 import { withShelfLines } from "../shelf-lines";
 
@@ -83,6 +90,7 @@ let admin: pg.Client;
 let folder: string;
 let owner: PersonActor;
 let seller: PersonActor;
+let salesRole: string;
 /** Reads prices, and changes none. */
 let reader: PersonActor;
 let contact: string;
@@ -144,7 +152,8 @@ beforeAll(async () => {
     return actor(id);
   };
   const sales = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
-  seller = await person("Giulia", sales?.id as string);
+  salesRole = sales?.id as string;
+  seller = await person("Giulia", salesRole);
   const reads = await createCustomRole(business, company, owner, {
     name: "Showroom",
     required: false,
@@ -408,22 +417,26 @@ async function held() {
 }
 const more = (before: number[], ...added: number[]) =>
   before.map((count, index) => count + (added[index] ?? 0));
+/** How many calls wait for the lock of the catalogue. */
+async function waitingNow(): Promise<number> {
+  const { rows } = await admin.query(
+    "select count(*)::int n from pg_locks where locktype='advisory' and not granted and database=(select oid from pg_database where datname=current_database())",
+  );
+  return rows[0].n;
+}
 /** Does `work` while another save holds the catalogue, until `waiting` calls wait for it. */
-async function during<T>(waiting: number, work: () => Promise<T>, change?: string): Promise<T> {
+async function during<T>(
+  waiting: number,
+  work: () => Promise<T>,
+  change?: (other: pg.Client) => Promise<unknown>,
+): Promise<T> {
   const other = await db.connect("admin");
   try {
     await other.query("begin");
     await other.query("select weft.lock_team($1)", [company]);
-    if (change) await other.query(change);
+    await change?.(other);
     const answer = work();
-    await expect
-      .poll(async () => {
-        const { rows } = await admin.query(
-          "select count(*)::int n from pg_locks where locktype='advisory' and not granted and database=(select oid from pg_database where datname=current_database())",
-        );
-        return rows[0].n;
-      })
-      .toBe(waiting);
+    await expect.poll(waitingNow).toBe(waiting);
     await other.query("commit");
     return await answer;
   } finally {
@@ -462,16 +475,18 @@ it("explains a file of prices, imports it whole, and writes nothing the second t
   expect(await held()).toEqual(before);
 
   const barrier = vi.mocked(gate.targetBarrierStatus);
-  // The runner stops being ready between the first questions and the save.
-  for (const status of ["barrier_ready", "barrier_ready", "barrier_report_missing"] as const)
-    barrier.mockResolvedValueOnce(status);
-  expect(await send(text, exam.digest)).toMatchObject({ status: "catalog_off" });
-  before = more(before, 0, 0, 0, 0, 1);
-  expect(await held()).toEqual(before);
+  // The barrier report goes away before the save, during the wait on the lock, or before the end.
+  for (const ready of [2, 3, 4]) {
+    for (let count = 0; count < ready; count++) barrier.mockResolvedValueOnce("barrier_ready");
+    barrier.mockResolvedValueOnce("barrier_report_missing");
+    expect(await send(text, exam.digest), `${ready}`).toMatchObject({ status: "catalog_off" });
+    before = more(before, 0, 0, 0, 0, 1);
+    expect(await held()).toEqual(before);
+  }
   barrier.mockClear();
   expect(await send(text, exam.digest)).toMatchObject({ code: 200, status: "imported", rows: 3 });
-  // Twice before the save and once in it, and not again for each row.
-  expect(barrier).toHaveBeenCalledTimes(3);
+  // Twice before the save and three times in it, and not again for each row.
+  expect(barrier).toHaveBeenCalledTimes(5);
   // One list, one product, three variants and three prices, each with its line of history, and a link.
   const after = more(before, 1, 1, 3, 3, 9);
   expect(await held()).toEqual(after);
@@ -553,7 +568,13 @@ it("imports once for two confirmations, and asks for a new exam after a change",
   // The other person saves first, while the confirmation waits.
   const add = `insert into weft.product_variants (company_id, product_id, name)
     select company_id, id, 'Square' from weft.products where name = 'Table'`;
-  expect(await during(1, () => send(next(31_000), exam.digest), add)).toMatchObject({
+  expect(
+    await during(
+      1,
+      () => send(next(31_000), exam.digest),
+      (other) => other.query(add),
+    ),
+  ).toMatchObject({
     status: "exam_again",
   });
   // The history has a line for the attempt that was refused under the lock.
@@ -646,4 +667,142 @@ it("reads no file without the right or a verified tax regime, and says which", a
     await selectRegime(business, company, owner, "it");
   }
   expect(await priceLists(owner)).toContain('type="file"');
+});
+
+it("answers 403 without a word, and saves nothing, when the person loses the session or a right", async () => {
+  const reads = (await readRoles(business, company, owner)).find(({ name }) => name === "Showroom");
+  // The ready role of Sales, without the right to read the catalogue.
+  const writes = await createCustomRole(business, company, owner, {
+    name: "Loader",
+    required: false,
+    bundles: [
+      { operation: "create", fields: ["name", "currency", "vat_included"] },
+      { operation: "update", fields: ["amount"] },
+    ].map((bundle) => ({ ...bundle, resource: "catalog", scope: "all" })),
+  } as never);
+  const gone = { code: 403, said: "" };
+  const { id } = seller;
+  // The session of another person.
+  const mixed = { ...owner, id } as PersonActor;
+  expect(await importPrices(business, company, mixed, new Uint8Array())).toBeNull();
+  const role = (one: unknown) => `update weft.user_roles set role_id = '${one}' where user_id = $1`;
+  const losses = {
+    "revoked session": ["delete from weft_auth.sessions where user_id = $1"],
+    "expired session": [
+      "update weft_auth.sessions set expires_at = now() - interval '1 second' where user_id = $1",
+    ],
+    "lost second factor": [
+      "delete from weft_auth.two_factors where user_id = $1",
+      "update weft_auth.users set two_factor_enabled = false where id = $1",
+    ],
+    "no right to write": [role(reads?.id)],
+    "no right to read": [role(writes)],
+  };
+  // The second factor counts only for a role that asks for it.
+  const required = (on: boolean) =>
+    admin.query("update weft.roles set second_factor_required = $2 where id = $1", [salesRole, on]);
+  await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+  expect((await required(true)).rowCount).toBe(1);
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  const { asViewer } = contacts;
+  const proofs = vi.spyOn(contacts, "asViewer");
+  const lose = async (client: pg.Client, loss: readonly string[]) => {
+    await client.query("select set_config('weft.company_id',$1,false)", [company]);
+    for (const sql of loss) expect((await client.query(sql, [id])).rowCount).toBeGreaterThan(0);
+  };
+  const again = async (): Promise<PersonActor> => {
+    await lose(admin, [role(salesRole)]);
+    return {
+      kind: "user",
+      id,
+      credential: { kind: "web", session: await openFullSession(db, id) },
+    };
+  };
+  try {
+    for (const [what, loss] of Object.entries(losses)) {
+      // The names are new, so Sales looks the same to who may not read it.
+      const text = file([{ product: "Stool", variant: what, cents: 700 }], what);
+      const { digest } = await send(text, undefined, await again());
+      expect(digest, what).toBeDefined();
+      const first = await held();
+      // After the questions before the file, before the exam, and between the exam and the answer.
+      for (const asked of [1, 2, 3])
+        for (const sent of [undefined, digest]) {
+          const person = await again();
+          let count = 0;
+          proofs.mockImplementation(async (...asks) => {
+            const answer = await asViewer(...asks);
+            if (++count === asked) await lose(admin, loss);
+            return answer;
+          });
+          const answer = await send(text, sent, person);
+          proofs.mockImplementation(asViewer);
+          expect(answer, `${what}, ${asked}`).toEqual(gone);
+        }
+      // Who may still write begins the save, and the history says that it failed.
+      const before = await held();
+      expect(before.slice(0, 4), what).toEqual(first.slice(0, 4));
+      // While the confirmation waits for another save.
+      const person = await again();
+      const answer = await during(
+        1,
+        () => send(text, digest, person),
+        (other) => lose(other, loss),
+      );
+      expect(answer, what).toEqual(gone);
+      expect(await held(), what).toEqual(more(before, 0, 0, 0, 0, 1));
+    }
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    proofs.mockRestore();
+    log.mockRestore();
+    seller = await again();
+    await required(false);
+  }
+});
+
+it("says that the server is busy after a long wait, and saves nothing", async () => {
+  const text = file([{ product: "Rack", variant: "Low", cents: 4_400 }], "Late");
+  const { digest } = await send(text);
+  const before = await held();
+  const busy = { code: 200, said: '{"status":"busy"}' };
+  const taken: pg.PoolClient[] = [];
+  const other = await db.connect("admin");
+  try {
+    await other.query("begin");
+    await other.query("select weft.lock_team($1)", [company]);
+    const waits = send(text, digest);
+    await expect.poll(waitingNow).toBe(1);
+    // The other connections are taken too, so an exam does not even begin.
+    const pool = businessPool();
+    if (!pool) throw new Error("no pool");
+    while (taken.length < 8) taken.push(await pool.connect());
+    expect(await send(text)).toMatchObject(busy);
+    for (const client of taken.splice(0)) client.release();
+    expect(await waits).toMatchObject(busy);
+    await other.query("rollback");
+  } finally {
+    for (const client of taken) client.release();
+    await other.end();
+  }
+  expect(await held()).toEqual(more(before, 0, 0, 0, 0, 1));
+  expect(await send(text, digest)).toMatchObject({ status: "imported" });
+}, 40_000);
+
+it("refuses a number that it would round, and a name with a hidden character", async () => {
+  const before = await held();
+  const text = file([{ product: "Shelf", variant: "Beech", cents: 111, article: shelf(222) }]);
+  for (const [from, to] of [
+    ["111", "1e-400"],
+    ["111", "1000.00000000000000000001"],
+    ["222", "80.00000000000000001"],
+  ] as const) {
+    const said = await send(text.replace(from, to));
+    expect(said, to).toMatchObject({ code: 200, said: '{"status":"number_inexact","line":1}' });
+  }
+  const hidden = file([{ product: "Shelf", variant: "Oak\u200b 80", cents: 1 }]);
+  expect(await send(hidden)).toMatchObject({
+    findings: { refused: [{ field: "variant", code: "invisible", rows: [1] }] },
+  });
+  expect(await held()).toEqual(before);
 });

@@ -65,8 +65,8 @@ const sales: SalesPrices = {
 };
 function exam(rows: readonly unknown[], mayLink = true, of = list) {
   const file = read({ list: of, rows });
-  if (typeof file === "string") throw new Error(file);
-  return examinePrices(file, sales, mayLink);
+  if (typeof file === "string" || "inexact" in file) throw new Error(JSON.stringify(file));
+  return examinePrices(file, { sales, link: mayLink });
 }
 const refused = (...rows: unknown[]) =>
   exam(rows).findings.refused.map(({ field, code, rows: at }) => [field, code, ...at]);
@@ -89,7 +89,6 @@ it("takes only one closed object with a list in euro and rows, inside its limits
     { list: { ...list, vatIncluded: "yes" }, rows },
     { list: { ...list, name: " " }, rows },
     { list: { ...list, name: "x".repeat(81) }, rows },
-    { list: { ...list, name: "a\nb" }, rows },
     { list: { ...list, name: "\ud800" }, rows },
     `{"list":${JSON.stringify(list)},"rows":[{"product":"a","product":"b"}]}`,
   ])
@@ -101,6 +100,50 @@ it("takes only one closed object with a list in euro and rows, inside its limits
   const text = JSON.stringify({ list, rows });
   expect(read(text.padEnd(MAX_PRICE_FILE_BYTES))).toHaveProperty("rows");
   expect(read(text.padEnd(MAX_PRICE_FILE_BYTES + 1))).toBe("file_too_large");
+});
+
+it("takes a number only when Weft keeps the same one, and says its line", () => {
+  const file = (cents: string, width = "80") =>
+    `{"list":${JSON.stringify(list)},\n"rows":[\n{"product":"1e-400","variant":"Oak",\n"cents":${cents},"article":{"kind":"workshop.shelf","item":\n{"model":"oak","width":${width}}}}]}`;
+  for (const cents of [
+    "1e-400",
+    "1000.00000000000000000001",
+    "9007199254740993",
+    "1e400",
+    "0.10000000000000000001",
+  ])
+    expect(read(file(cents)), cents).toEqual({ inexact: 4 });
+  expect(read(file("1000", "80.00000000000000001"))).toEqual({ inexact: 5 });
+  // Another way to write the same number is that number.
+  for (const cents of ["1000", "1000.0", "1e3", "10.00E+2", "0.0", "1.5"])
+    expect(read(file(cents, "80.0")), cents).toHaveProperty("rows");
+});
+
+it("refuses a name with a character that a person cannot see, and says where", () => {
+  // Control, format, direction, separators, blank letters, other spaces, selectors and private use.
+  for (const code of [
+    0x0a, 0x85, 0xad, 0x200b, 0x200d, 0x202e, 0x2066, 0xfeff, 0xe0041, 0x2028, 0x2029, 0x115f,
+    0x3164, 0x2800, 0x34f, 0xa0, 0x2003, 0x3000, 0xfe0f, 0xe000, 0xffff,
+  ]) {
+    const name = `Oak${String.fromCodePoint(code)}100`;
+    const where = `U+${code.toString(16)}`;
+    expect(refused(row, { ...row, product: name }), where).toEqual([["product", "invisible", 2]]);
+    expect(refused({ ...row, variant: name }), where).toEqual([["variant", "invisible", 1]]);
+    expect(exam([row], true, { ...list, name }).findings.refused, where).toEqual([
+      { field: "list", code: "invisible", rows: [] },
+    ]);
+  }
+  // Composed and combined letters, and other scripts.
+  for (const name of [
+    "Caffè",
+    "Caffe\u0300",
+    "Šárka",
+    "Q\u0323\u0307",
+    "किताब",
+    "木 80",
+    "Ø½″ – “A”",
+  ])
+    expect(refused({ ...row, product: name }), name).toEqual([]);
 });
 
 it("says what is new and what is equal, and plans only what is new", () => {
@@ -201,9 +244,11 @@ it("gives another digest when the file or Sales is another one, and never a valu
     first.digest,
   );
   const file = read({ list, rows: [{ ...row, variant: "Free" }] });
-  if (typeof file === "string") throw new Error(file);
-  const now = examinePrices(file, sales, true).digest;
+  if (typeof file === "string" || "inexact" in file) throw new Error(JSON.stringify(file));
+  const now = examinePrices(file, { sales, link: true }).digest;
   // The same findings, for another row of Sales.
   const other = sales.variants.map((one) => (one.name === "Free" ? { ...one, id: "v9" } : one));
-  expect(examinePrices(file, { ...sales, variants: other }, true).digest).not.toBe(now);
+  expect(examinePrices(file, { sales: { ...sales, variants: other }, link: true }).digest).not.toBe(
+    now,
+  );
 });

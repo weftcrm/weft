@@ -5,12 +5,7 @@ import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { ActionFollow, PersonActor } from "./actions.ts";
 import { ActionFailedError } from "./audit.ts";
-import {
-  CatalogDeniedError,
-  catalogRefusal,
-  catalogWritesOpen,
-  readTaxReadiness,
-} from "./catalog.ts";
+import { CatalogDeniedError, catalogRefusal } from "./catalog.ts";
 import {
   type ImportInput,
   PRICE_LINKED_REF,
@@ -20,19 +15,20 @@ import {
   PriceImportChangedError,
   VARIANT_CREATED_REF,
 } from "./catalog-actions.ts";
-import { asViewer } from "./contacts.ts";
+import { asViewer, ViewerMismatchError } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import {
   examinePrices,
+  PRICE_GATE,
   type PriceExam,
   type PriceFile,
+  PriceImportDeniedError,
   type PriceImportFindings,
   readPriceFile,
   SALES_PRICES,
-  type SalesPrices,
+  type SalesAnswer,
 } from "./price-exam.ts";
-import { QuoteSalesOffError } from "./quote-gate.ts";
-import { bundlesOffer, readBundles } from "./team.ts";
+import { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 
 /** Why the page takes no file. The tax regime has one word for each state, as on its own page. */
 export type PriceImportGate =
@@ -50,43 +46,81 @@ export type PriceImportAnswer =
       readonly findings: PriceImportFindings;
     }
   | { readonly status: "imported"; readonly rows: number }
+  /** The number on this line would be saved as another number. */
+  | { readonly status: "number_inexact"; readonly line: number }
   | {
       readonly status:
         | PriceImportGate
+        | Ending
         | "file_invalid"
         | "file_too_large"
         | "too_many_rows"
-        /** The file or Sales changed after the exam. */
-        | "exam_again"
         | "unavailable";
     };
+type Ending =
+  | "catalog_off"
+  /** The file or Sales changed after the exam. */
+  | "exam_again"
+  /** The wait for the lock of the company, or for a connection, was too long. Nothing is saved. */
+  | "busy";
 
-async function rightsOf(pool: pg.Pool, companyId: string, actor: PersonActor) {
-  const bundles = (await readBundles(pool, companyId, actor)).filter(
-    ({ scope }) => scope === "all",
+/** What a failure says to the person. Null when the session or a right is gone, also in the middle. */
+function endingOf(error: unknown): Ending | null {
+  const cause = error instanceof ActionFailedError ? error.cause : error;
+  if (cause instanceof PriceImportChangedError) return "exam_again";
+  if (cause instanceof ViewerMismatchError) return null;
+  const { code, message } = (cause ?? {}) as { code?: unknown; message?: unknown };
+  const waited =
+    code === "57014" ||
+    code === "55P03" ||
+    // The pool gives this error no code.
+    message === "timeout exceeded when trying to connect";
+  // An action whose end is unknown may have saved, so nobody can say that nothing was.
+  if (waited && !(error instanceof ActionFailedError && error.recorded === "unknown"))
+    return "busy";
+  try {
+    catalogRefusal(error);
+  } catch (refusal) {
+    if (refusal instanceof CatalogDeniedError) return null;
+    if (refusal instanceof QuoteSalesOffError) return "catalog_off";
+    throw refusal;
+  }
+}
+
+/** Proves the session and the rights in one statement, and says what else an import needs. */
+async function prove(pool: pg.Pool, companyId: string, actor: PersonActor) {
+  const { rows } = await asViewer(pool, companyId, actor, (client) =>
+    client.query<{ may: boolean; on: boolean; regime: string | null }>(PRICE_GATE),
   );
-  const may = (operation: "create" | "update" | "delete", ...fields: string[]) =>
-    bundlesOffer(bundles, "catalog", operation, fields);
-  return {
-    write: may("create", "name", "currency", "vat_included") && may("update", "amount"),
-    link: may("delete", "amount"),
-  };
+  if (!rows[0]?.may) throw new PriceImportDeniedError("the person may not import prices");
+  return rows[0];
+}
+
+async function gateOf(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<"open" | PriceImportGate> {
+  const { on, regime } = await prove(pool, companyId, actor);
+  if (!on || !(await salesBarrierReady())) return "catalog_off";
+  if (regime === "ready") return "open";
+  return regime === "unverified" || regime === "disabled" ? `regime_${regime}` : "regime_missing";
 }
 
 /**
  * Ask this before reading a file: "open", why nobody can import now, or null for a person who may not
- * add products, lists and prices.
+ * read and add products, lists and prices.
  */
 export async function priceImportGate(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
-): Promise<"open" | PriceImportGate | null> {
-  if (!(await rightsOf(pool, companyId, actor)).write) return null;
-  if (!(await catalogWritesOpen(pool, companyId, actor))) return "catalog_off";
-  const regime = await readTaxReadiness(pool, companyId, actor);
-  if (regime === "ready") return "open";
-  return regime === "unverified" || regime === "disabled" ? `regime_${regime}` : "regime_missing";
+): Promise<"open" | PriceImportGate | Ending | null> {
+  try {
+    return await gateOf(pool, companyId, actor);
+  } catch (error) {
+    return endingOf(error);
+  }
 }
 
 /** The actions of an import, in their order. A new row of Sales gets its id here. */
@@ -126,19 +160,42 @@ function actionsOf({ list }: PriceFile, { listId, plan }: PriceExam): ActionFoll
   return actions;
 }
 
-async function examine(pool: pg.Pool, companyId: string, actor: PersonActor, file: PriceFile) {
-  const mayLink = (await rightsOf(pool, companyId, actor)).link;
-  const sales = await asViewer(pool, companyId, actor, async (client) => {
-    const { rows } = await client.query<{ sales: SalesPrices }>(SALES_PRICES);
-    return rows[0]?.sales;
-  });
-  if (!sales) throw new Error("Sales gave no prices");
-  return { ...examinePrices(file, sales, mayLink), mayLink };
+async function answerOf(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  bytes: Uint8Array,
+  digest?: string,
+): Promise<PriceImportAnswer> {
+  const gate = await gateOf(pool, companyId, actor);
+  if (gate !== "open") return { status: gate };
+  const file = readPriceFile(bytes);
+  if (typeof file === "string") return { status: file };
+  if ("inexact" in file) return { status: "number_inexact", line: file.inexact };
+  const rows = file.rows.length;
+  const answer = await asViewer(pool, companyId, actor, (client) =>
+    client.query<SalesAnswer>(SALES_PRICES),
+  );
+  const exam = examinePrices(file, answer.rows[0]);
+  const { findings } = exam;
+  if (findings.refused.length) return { status: "refused", rows, findings };
+  // The same file again, also when the answer to the first confirmation was lost.
+  const [first, ...then] = actionsOf(file, exam);
+  if (!first) return { status: "already_imported", rows, findings };
+  if (digest === undefined) return { status: "examined", digest: exam.digest, rows, findings };
+  if (digest !== exam.digest) return { status: "exam_again" };
+  const input: ImportInput = { ...(first.input as object), exam: { file, digest }, then };
+  const done = await performAction(pool, { companyId, actor, via: "web", ...first, input });
+  // Two confirmations at once: the second waited for the first, and found its rows.
+  return done === "unchanged"
+    ? answerOf(pool, companyId, actor, bytes)
+    : { status: "imported", rows };
 }
 
 /**
  * Examines a file of prices, or imports it when `digest` is that of the exam that the person read.
- * Null for a person who may not import. No answer or error carries a value of the file.
+ * Null for a person who may not import, also when the session or a right goes away in the middle. No
+ * answer or error carries a value of the file.
  */
 export async function importPrices(
   pool: pg.Pool,
@@ -147,34 +204,14 @@ export async function importPrices(
   bytes: Uint8Array,
   digest?: string,
 ): Promise<PriceImportAnswer | null> {
-  const gate = await priceImportGate(pool, companyId, actor);
-  if (gate !== "open") return gate && { status: gate };
-  const file = readPriceFile(bytes);
-  if (typeof file === "string") return { status: file };
-  const rows = file.rows.length;
-  const exam = await examine(pool, companyId, actor, file);
-  const { findings } = exam;
-  if (findings.refused.length) return { status: "refused", rows, findings };
-  // The same file again, also when the answer to the first confirmation was lost.
-  const [first, ...then] = actionsOf(file, exam);
-  if (!first) return { status: "already_imported", rows, findings };
-  if (digest === undefined) return { status: "examined", digest: exam.digest, rows, findings };
-  if (digest !== exam.digest) return { status: "exam_again" };
   try {
-    const input: ImportInput = { ...(first.input as object), exam: { ...exam, file }, then };
-    const done = await performAction(pool, { companyId, actor, via: "web", ...first, input });
-    // Two confirmations at once: the second waited for the first, and found its rows.
-    if (done === "unchanged") return importPrices(pool, companyId, actor, bytes);
-    return { status: "imported", rows };
+    const answer = await answerOf(pool, companyId, actor, bytes, digest);
+    // What was saved is saved, and the answer has only the number of the rows. Every other answer
+    // speaks of Sales, so the person is proved once more before it leaves.
+    if (answer.status !== "imported") await prove(pool, companyId, actor);
+    return answer;
   } catch (error) {
-    if (error instanceof ActionFailedError && error.cause instanceof PriceImportChangedError)
-      return { status: "exam_again" };
-    try {
-      catalogRefusal(error);
-    } catch (refusal) {
-      if (refusal instanceof CatalogDeniedError) return null;
-      if (refusal instanceof QuoteSalesOffError) return { status: "catalog_off" };
-      throw refusal;
-    }
+    const status = endingOf(error);
+    return status && { status };
   }
 }

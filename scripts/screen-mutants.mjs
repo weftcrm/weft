@@ -416,8 +416,8 @@ const rows = {
     [
       [
         CORE + "price-import.ts",
-        "if (!(await rightsOf(pool, companyId, actor)).write) return null;",
-        "",
+        'if (!rows[0]?.may) throw new PriceImportDeniedError("the person may not import prices");',
+        "if (!rows[0]) throw new Error();",
       ],
     ],
     prices,
@@ -427,7 +427,7 @@ const rows = {
     [
       [
         CORE + "price-import.ts",
-        'if (!(await catalogWritesOpen(pool, companyId, actor))) return "catalog_off";',
+        'if (!on || !(await salesBarrierReady())) return "catalog_off";',
         "",
       ],
     ],
@@ -465,7 +465,7 @@ const rows = {
     [
       [
         CATALOG,
-        'if (now?.digest !== exam.digest) throw new PriceImportChangedError("the exam is old");',
+        'if (now.digest !== exam.digest) throw new PriceImportChangedError("the exam is old");',
         "",
       ],
     ],
@@ -473,14 +473,82 @@ const rows = {
     "imports once for two confirmations",
   ],
   "import-trace": [
-    [[CATALOG, "if (now?.imported) {", "if (now?.imported && !call) {"]],
+    [[CATALOG, "if (now.imported) {", "if (now.imported && !call) {"]],
     prices,
     "imports once for two confirmations",
   ],
   "import-barrier": [
-    [[CATALOG, "if (!checked) await requireSalesBarrier();", ""]],
+    [[CATALOG, "if (!place) await requireSalesBarrier();", ""]],
     prices,
     "explains a file of prices",
+  ],
+  "import-waited": [
+    [
+      [
+        CATALOG,
+        'await data.run("import_seen", [null, null, null, null]);\n        await requireSalesBarrier();',
+        'await data.run("import_seen", [null, null, null, null]);',
+      ],
+    ],
+    prices,
+    "explains a file of prices",
+  ],
+  "import-kept": [
+    [[CATALOG, "if (last && follow.length === 0) await requireSalesBarrier();", ""]],
+    prices,
+    "explains a file of prices",
+  ],
+  "import-read": [
+    [
+      [
+        CORE + "price-exam.ts",
+        "select link, case when may then",
+        "select link, case when true then",
+      ],
+    ],
+    prices,
+    "answers 403 without a word",
+  ],
+  "import-proof": [
+    [
+      [
+        CORE + "price-import.ts",
+        'if (answer.status !== "imported") await prove(pool, companyId, actor);',
+        "",
+      ],
+    ],
+    prices,
+    "answers 403 without a word",
+  ],
+  "import-session": [
+    [[CORE + "price-import.ts", "if (refusal instanceof CatalogDeniedError) return null;", ""]],
+    prices,
+    "answers 403 without a word",
+  ],
+  "import-viewer": [
+    [[CORE + "price-import.ts", "if (cause instanceof ViewerMismatchError) return null;", ""]],
+    prices,
+    "answers 403 without a word",
+  ],
+  "import-busy": [
+    [[CORE + "price-import.ts", 'code === "57014" ||', ""]],
+    prices,
+    "says that the server is busy",
+  ],
+  "import-pool": [
+    [[CORE + "price-import.ts", 'message === "timeout exceeded when trying to connect"', "false"]],
+    prices,
+    "says that the server is busy",
+  ],
+  "import-number": [
+    [[CORE + "price-exam.ts", "if (inexact !== undefined) return { inexact };", ""]],
+    exam,
+    "takes a number only",
+  ],
+  "import-unseen": [
+    [[CORE + "price-exam.ts", 'if (UNSEEN.test(product)) return ["product", "invisible"];', ""]],
+    exam,
+    "refuses a name with a character",
   ],
   "import-whole": [
     [

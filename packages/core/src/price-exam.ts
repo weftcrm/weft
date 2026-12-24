@@ -5,11 +5,12 @@
 import { createHash } from "node:crypto";
 import { parseBoundedJson } from "@weft/plugin-manifest";
 import type { LineItem, PricedKind } from "./catalog.ts";
+import { inexactLine } from "./exact-number.ts";
 import { MONEY_CAP } from "./tax.ts";
 
 export const MAX_PRICE_FILE_BYTES = 64 * 1024;
-/** A save holds the lock of the company: 200 new linked prices take about five seconds. */
-export const MAX_PRICE_FILE_ROWS = 200;
+/** A save holds the lock of the company, and the others wait for it ten seconds at most. */
+export const MAX_PRICE_FILE_ROWS = 100;
 
 interface Article {
   readonly kind: string;
@@ -36,19 +37,49 @@ export interface SalesPrices {
   }[];
   readonly kinds: readonly PricedKind[];
 }
-/** One question, so every part of the answer is of the same moment. */
-export const SALES_PRICES = `select jsonb_build_object(
+/** The statement refuses a lost session by itself (42501). The rights are those of the grants of now. */
+const RIGHTS = `with held as materialized (
+    select operation, fields from weft.my_bundles() where resource = 'catalog' and scope = 'all'
+  ), rights as materialized (
+    select exists (select from held where operation = 'read'
+        and fields @> '{name,amount,currency,vat_included,regime}')
+      and exists (select from held where operation = 'create'
+        and fields @> '{name,currency,vat_included}')
+      and exists (select from held where operation = 'update' and fields @> '{amount}') as may,
+      exists (select from held where operation = 'delete' and fields @> '{amount}') as link
+  )`;
+/** Whether the person may import, and what else an import needs. */
+export const PRICE_GATE = `${RIGHTS} select may, may and weft.sales_available('sales.products') as on,
+  case when may then weft.tax_readiness() end as regime from rights`;
+/**
+ * One question, so the rights and every part of the answer are of the same moment. The functions give
+ * nothing, and no error, to a person who may not read: that is not a Sales without prices.
+ */
+export const SALES_PRICES = `${RIGHTS} select link, case when may then jsonb_build_object(
   'lists', (select coalesce(jsonb_agg(l), '[]') from weft.catalog_price_lists() l),
   'products', (select coalesce(jsonb_agg(p), '[]') from weft.catalog_products() p),
   'variants', (select coalesce(jsonb_agg(v), '[]') from weft.catalog_variants() v),
   'prices', (select coalesce(jsonb_agg(p), '[]') from weft.catalog_prices() p),
-  'kinds', weft.catalog_line_kinds()) as sales`;
+  'kinds', weft.catalog_line_kinds()) end as sales from rights`;
+/** The row of SALES_PRICES. */
+export interface SalesAnswer {
+  /** Whether the person may tie a price to an article. The database asks again. */
+  readonly link: boolean;
+  /** Null for a person who may not import. */
+  readonly sales: SalesPrices | null;
+}
+/** The person lost a right that the import needs, with the code that the database gives it. */
+export class PriceImportDeniedError extends Error {
+  readonly code = "42501";
+}
 
 export type PriceImportField =
   "list" | "row" | "product" | "variant" | "price" | "article" | "withdrawn";
 export type PriceImportCode =
   /** Not a value of this field, or a field that the file cannot have. */
   | "invalid"
+  /** A name has a character that a person cannot see, or takes for a space. */
+  | "invisible"
   /** The file names the same thing twice. */
   | "repeated"
   /** Sales has more than one with this name. */
@@ -74,10 +105,13 @@ export interface PriceImportFindings {
   readonly refused: readonly PriceImportFinding[];
 }
 
-// The form of a name in the database, and no half of a character, which it would save as another one.
-const NAME = /^[^\p{Cc}\p{Cs}]{1,80}$/u;
+// The length of a name in the database, and no half of a character, which it would save as another one.
+const NAME = /^[^\p{Cs}]{1,80}$/u;
 const isName = (value: unknown): value is string =>
   typeof value === "string" && NAME.test(value) && value.trim() !== "";
+// With one of these, two names look the same and are not. Accents and combined letters are not here.
+const UNSEEN =
+  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Default_Ignorable_Code_Point}\u2800]|[^ \P{Zs}]/u;
 function closed(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return (
     typeof value === "object" &&
@@ -90,11 +124,15 @@ function closed(value: unknown, keys: readonly string[]): value is Record<string
 /** The file, or why it is not one. No error leaves here: that of JSON.parse quotes the file. */
 export function readPriceFile(
   bytes: Uint8Array,
-): PriceFile | "file_invalid" | "file_too_large" | "too_many_rows" {
+): PriceFile | { readonly inexact: number } | "file_invalid" | "file_too_large" | "too_many_rows" {
   if (bytes.byteLength > MAX_PRICE_FILE_BYTES) return "file_too_large";
   try {
-    const parsed = parseBoundedJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-    const file = "value" in parsed && closed(parsed.value, ["list", "rows"]) && parsed.value;
+    const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    const parsed = parseBoundedJson(text);
+    if (!("value" in parsed)) return "file_invalid";
+    const inexact = inexactLine(text);
+    if (inexact !== undefined) return { inexact };
+    const file = closed(parsed.value, ["list", "rows"]) && parsed.value;
     if (!file || !closed(file.list, ["name", "currency", "vatIncluded"])) return "file_invalid";
     const { name, currency, vatIncluded } = file.list;
     if (!isName(name) || currency !== "EUR" || typeof vatIncluded !== "boolean")
@@ -148,10 +186,10 @@ export interface PriceExam {
 
 export function examinePrices(
   { list, rows }: PriceFile,
-  sales: SalesPrices,
-  /** Whether the person may tie a price to an article. The database asks again. */
-  mayLink: boolean,
+  answer: SalesAnswer | undefined,
 ): PriceExam {
+  if (!answer?.sales) throw new PriceImportDeniedError("the person may not import prices");
+  const { sales, link: mayLink } = answer;
   const found = { new: new Map(), equal: new Map(), refused: new Map() } as Record<
     keyof PriceImportFindings,
     Map<string, { field: PriceImportField; code?: PriceImportCode; rows: number[] }>
@@ -168,6 +206,7 @@ export function examinePrices(
     found[where].set(key, finding);
   };
 
+  if (UNSEEN.test(list.name)) say("refused", null, "list", "invisible");
   const lists = sales.lists.filter(({ name }) => name === list.name);
   const [known] = lists;
   if (lists.length > 1) say("refused", null, "list", "ambiguous");
@@ -185,6 +224,8 @@ export function examinePrices(
     const { product, variant, cents, article = null } = raw;
     if (!isName(product)) return ["product", "invalid"];
     if (!isName(variant)) return ["variant", "invalid"];
+    if (UNSEEN.test(product)) return ["product", "invisible"];
+    if (UNSEEN.test(variant)) return ["variant", "invisible"];
     if (!Number.isSafeInteger(cents) || (cents as number) < 0 || (cents as number) > MONEY_CAP)
       return ["price", "invalid"];
     if (

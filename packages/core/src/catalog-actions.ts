@@ -4,7 +4,7 @@
 // later slices. Choosing the regime again is how a selection is replaced.
 
 import type { ActionCall, ActionData, ActionDef, ActionFollow } from "./actions.ts";
-import { examinePrices, type PriceFile, SALES_PRICES, type SalesPrices } from "./price-exam.ts";
+import { examinePrices, type PriceFile, SALES_PRICES, type SalesAnswer } from "./price-exam.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
 
 export const PRODUCT_CREATED = "core.catalog.product_created";
@@ -31,21 +31,27 @@ const REMOVE_LATER = "removing a catalog row is a later slice";
 /** Sales is no longer as the person saw it in the exam of their file. Nothing is saved. */
 export class PriceImportChangedError extends Error {}
 
-/** The first action of this import has checked the barrier. Nothing outside this file can say so. */
-const CHECKED = Symbol("barrier checked");
+/**
+ * The place of a follow-up in its chain. The first action has checked the barrier for all of them, and
+ * the last one of an import checks it again. Nothing outside this file can say so.
+ */
+const PLACE = Symbol("place in the chain");
 
 /** What the first action of an import of prices carries: the exam to repeat and the other actions. */
 export interface ImportInput {
-  readonly [CHECKED]?: true;
-  readonly exam?: { readonly file: PriceFile; readonly mayLink: boolean; readonly digest: string };
+  readonly [PLACE]?: "next" | "last";
+  readonly exam?: { readonly file: PriceFile; readonly digest: string };
   readonly then?: readonly ActionFollow[];
 }
 
 /**
  * An import of prices is a chain of the ordinary actions in one transaction. The first one takes the
  * lock that every change of the catalogue takes and repeats the exam there: names of lists and
- * products are not unique in the database, so nothing else stops two imports of one file. It also
- * checks the barrier for all of them: a check reads the runner from the disk, and the others wait.
+ * products are not unique in the database, so nothing else stops two imports of one file. The same
+ * statement proves the session and the rights again, because the wait for the lock can be long.
+ *
+ * A check of the barrier reads the runner from the disk while the others wait, so a row never asks. An
+ * import asks before the lock, after the wait for it, and when all the rows are written.
  */
 function importable<Input>(action: ActionDef<Input>): ActionDef<Input & ImportInput> {
   return {
@@ -56,26 +62,34 @@ function importable<Input>(action: ActionDef<Input>): ActionDef<Input & ImportIn
       import_sales: SALES_PRICES,
     },
     async run(data, call) {
-      const { exam, then = [], [CHECKED]: checked } = call.input;
-      if (!checked) await requireSalesBarrier();
+      const { exam, then = [], [PLACE]: place } = call.input;
+      if (!place) await requireSalesBarrier();
       if (exam) {
         // Without a price to compare it only takes the lock.
         await data.run("import_seen", [null, null, null, null]);
-        const { rows } = await data.run<{ sales: SalesPrices }>("import_sales");
-        const now = rows[0] && examinePrices(exam.file, rows[0].sales, exam.mayLink);
-        if (now?.imported) {
+        await requireSalesBarrier();
+        const now = examinePrices(exam.file, (await data.run<SalesAnswer>("import_sales")).rows[0]);
+        if (now.imported) {
           const { id, amountMinor, withdrawn } = now.imported;
           await data.run("import_seen", [call.callId, id, amountMinor, withdrawn]);
           return UNCHANGED;
         }
-        if (now?.digest !== exam.digest) throw new PriceImportChangedError("the exam is old");
+        if (now.digest !== exam.digest) throw new PriceImportChangedError("the exam is old");
       }
       const done = await action.run(data, call);
-      const follow = [...(done.follow ?? []), ...then].map((one) => ({
-        ...one,
-        input: { ...(one.input as object), [CHECKED]: true },
-      }));
-      return { ...done, follow };
+      const follow = [...(done.follow ?? []), ...then];
+      const last = place === "last" || exam !== undefined;
+      if (last && follow.length === 0) await requireSalesBarrier();
+      return {
+        ...done,
+        follow: follow.map((one, index) => ({
+          ...one,
+          input: {
+            ...(one.input as object),
+            [PLACE]: last && index === follow.length - 1 ? "last" : "next",
+          },
+        })),
+      };
     },
   };
 }

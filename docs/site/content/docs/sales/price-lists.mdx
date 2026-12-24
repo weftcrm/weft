@@ -72,14 +72,18 @@ Weft finds a list, a product and a variant by its exact name, also with capital 
 - A price that is already there can get its article, if it has none. The rules of [a single link](#link-a-price-to-a-plugin-article) apply.
 - If Sales has two products with the same name, Weft cannot choose, and refuses the row.
 
+Weft never rounds a number. If it cannot keep one exactly, it refuses the file and names the line.
+
+A name with a character that a person cannot see, such as a zero-width space, a change of direction or a non-breaking space, is refused too, because it looks the same as another name. Accents and combined letters are fine. Copies from a web page or a spreadsheet often have such a character: type the name again.
+
 If you import the same file again, Weft says that the prices were already imported and writes nothing. If the answer to a confirmation does not arrive, confirm again. If the file or the prices changed after the exam, Weft asks for a new one.
 
 The [tax regime](/docs/sales/tax) must be chosen and verified first. Otherwise Weft does not read the file, says what is missing and links to the page where you record the check of the accountant.
 
 Limits:
 
-- A file has at most 64 KB and 200 prices. Divide a longer list into more files with the same `list`.
-- While Weft saves, other changes to products and prices wait. 200 prices take about five seconds.
+- A file has at most 64 KB and 100 prices. Divide a longer list into more files with the same `list`.
+- While Weft saves, other changes to products and prices wait. 100 prices take one or two seconds. If Weft itself has to wait too long, it says that the server is busy and saves nothing. Try again in a moment.
 - An import cannot be undone as a whole. The history has a line for each product, variant, list and price, as if you had typed them.
 - Weft keeps no copy of the file and does not record its name.
 
@@ -95,6 +99,6 @@ With the Italian pack and the ordinary category, 120.00 euro on a VAT-included l
 
 ## Who can do what
 
-**Owner** can do everything on this page. **Sales** can add a list, set a price, change its amount and import a file without articles, but cannot withdraw, put back or link a price. That needs the permission to delete in the catalogue. **Read only** can see the prices. **Site manager** and **Warehouse** are refused. The page shows only the buttons that you can use, and the server checks the permission again.
+**Owner** can do everything on this page. **Sales** can add a list, set a price, change its amount and import a file without articles, but cannot withdraw, put back or link a price. That needs the permission to delete in the catalogue. **Read only** can see the prices. **Site manager** and **Warehouse** are refused. The page shows only the buttons that you can use, and the server checks the permission again. An import checks the session and the permissions at each step: if you lose one in the middle, nothing is saved.
 
 A [quote](/docs/sales/quotes) copies the item price and VAT mode when the line is added. A later change applies to the next line, including on the same draft. The quote's saved tax categories and rates still apply.

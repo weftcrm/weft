@@ -41,7 +41,7 @@ const show = (locale: "en" | "it" = "en", regime?: "regime_unverified" | "regime
     root.render(
       <PriceImportForm
         locale={locale}
-        limits={{ kilobytes: 64, rows: 200 }}
+        limits={{ kilobytes: 64, rows: 100 }}
         {...(regime && { regime })}
       />,
     ),
@@ -146,6 +146,22 @@ it("keeps the explanation after a lost answer, and says that a second confirmati
   expect(refresh).toHaveBeenCalledOnce();
 });
 
+it("keeps the explanation while the server is busy, and says the line of an inexact number", async () => {
+  await exam();
+  await reply(examined);
+  await press(CONFIRM);
+  await reply({ status: "busy" });
+  expect(alert()).toBe("The server is busy. Nothing was saved. Try again in a moment.");
+  await press(CONFIRM);
+  expect(sent.at(-1)?.body.get("digest")).toBe("d".repeat(64));
+  await reply({ status: "imported", rows: 7 });
+  expect(status()).toContain("Prices imported.");
+  await show("it");
+  await exam();
+  await reply({ status: "number_inexact", line: 12 });
+  expect(alert()).toContain("Il numero alla riga 12 ha più cifre");
+});
+
 it("asks for a new exam when the file changed, and forgets an exam that was cancelled", async () => {
   await exam();
   await reply(examined);
@@ -200,5 +216,5 @@ it("takes no file before the tax regime is verified, and leads to the page of th
   expect(alert()).toContain("You may not add products");
   await exam();
   await reply({ status: "too_many_rows" });
-  expect(alert()).toContain("more than 200 prices");
+  expect(alert()).toContain("more than 100 prices");
 });
