@@ -3025,6 +3025,12 @@ describe("screens of the sample plugin", () => {
         const what = `${name}, ${sites.length} branches`;
         expect(await as(ada), what).toBe(calls.includes(true) ? "ok" : "permission_lost");
         if (calls.includes(true)) answers.push(name);
+        // The page follows the call for each contact, also for one that the role reads in a branch
+        // where the person does not work.
+        for (const [index, contactId] of contacts.entries())
+          expect((await open(contactId, ada)).status, what).toBe(
+            calls[index] ? "ok" : "permission_lost",
+          );
       }
     // Without a branch nobody can start one, whatever the role reads.
     expect(answers).toEqual(
