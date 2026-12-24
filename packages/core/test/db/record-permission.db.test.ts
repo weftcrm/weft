@@ -557,14 +557,39 @@ it("goes back to the version before a reserved type and forward again without op
   expect(await install(next)).toEqual({ answer: "upgraded" });
   expect(await (await context(id, maker)).read("glue")).toMatchObject({ status: "ok" });
   expect(await (await context(id, seller)).read("glue")).toEqual(DENIED);
+  // Back at the version without the type, another level meets the kept record.
+  expect(await restorePlugin(business, company, owner, id, digest, { trust })).toEqual({
+    answer: "restored",
+  });
+  expect(await install(card(id, "1.2.0", { access: "owner" })), "kept record").toEqual({
+    answer: "record_access_fixed",
+  });
 });
 
-it("closes a reserved type while its plugin is off, damaged or removed", async () => {
+it("closes a reserved type to everybody while its plugin is off, damaged or removed", async () => {
   const id = "com.example.stopped";
   await install(card(id, "1.0.0", { access: RESERVED }));
   await (await context(id, owner)).create("glue");
   const page = await context(id, maker);
-  expect(await page.read("glue")).toMatchObject({ status: "ok" });
+  const mine = await context(id, owner);
+  for (const opened of [page, mine])
+    expect(await opened.read("glue")).toMatchObject({ status: "ok" });
+  // The owner keeps the history of the records, whatever the state of the plugin.
+  const history = () =>
+    asProof(
+      owner,
+      async () =>
+        (
+          await admin.query(
+            `select weft.history_fact_visible($1,'user',f.target_id,array['name'],f,true) visible
+               from weft.audit_facts f join weft.audit_content a on a.fact_id=f.id
+               join weft.plugin_company_records d on d.id::text=a.body->>'record_id'
+               join weft.plugins p on p.id=d.plugin
+              where p.plugin_id=$2 and f.action_id like 'core.plugin.company_record.%'`,
+            [owner.id, id],
+          )
+        ).rows,
+    );
   const states = {
     off: "state='disabled'",
     damaged: "integrity_failed=true",
@@ -574,12 +599,20 @@ it("closes a reserved type while its plugin is off, damaged or removed", async (
     await admin.query(`update weft.plugins set ${change} where plugin_id=$1`, [id]);
     expect(await page.read("glue"), name).toEqual(DENIED);
     expect(await page.list(), name).toEqual(DENIED);
+    expect(await mine.read("glue"), `owner ${name}`).toEqual(DENIED);
+    expect(await mine.list(), `owner ${name}`).toEqual(DENIED);
     await asProof(maker, async () => expect(await open(id, maker), `rule ${name}`).toBe(false));
+    await asProof(owner, async () => {
+      expect(await open(id, owner), `owner rule ${name}`).toBe(false);
+      expect(await open(id, owner, TOOLS)).toBe(true);
+    });
+    expect(await history(), `history ${name}`).toEqual([{ visible: true }]);
     await admin.query(
       "update weft.plugins set state='enabled',integrity_failed=false,retain_until=null where plugin_id=$1",
       [id],
     );
-    expect(await (await context(id, maker)).read("glue"), name).toMatchObject({ status: "ok" });
+    for (const person of [maker, owner])
+      expect(await (await context(id, person)).read("glue"), name).toMatchObject({ status: "ok" });
   }
 });
 

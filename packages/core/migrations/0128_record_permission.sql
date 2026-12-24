@@ -89,18 +89,20 @@ begin
   return new;
 end $$;
 
--- Who reads a company type now. The permission needs an active person in a web session and a
--- working plugin, and counts for the whole company: such a record has no site and no
--- assignee. A transaction with a repeatable snapshot could miss a permission just removed.
+-- Who reads a company type now. A reserved type needs a working plugin before anything else,
+-- for the owner too. The permission needs an active person in a web session and counts for
+-- the whole company: such a record has no site and no assignee. A transaction with a
+-- repeatable snapshot could miss a permission just removed.
 create function weft.record_type_open(viewer uuid, card weft.plugins, resource_name text) returns boolean
 language sql stable set search_path='' as $$
-  select not weft.owner_record(card.manifest,resource_name) or weft.record_web_owner(viewer)
-    or (weft.reserved_record(card.manifest,resource_name)
-      and card.state='enabled' and not card.integrity_failed
-      and current_setting('transaction_isolation')='read committed'
-      and exists(select from weft.current_proof() s join weft_auth.users u on u.id=s.person
-        where s.person=viewer and s.credential='web' and u.deactivated_at is null)
-      and weft.grant_covers(viewer,'plugin','read','{reserved}',null,null,null))
+  select case
+    when not weft.owner_record(card.manifest,resource_name) then true
+    when not weft.reserved_record(card.manifest,resource_name) then weft.record_web_owner(viewer)
+    else card.state='enabled' and not card.integrity_failed and (weft.record_web_owner(viewer)
+      or (current_setting('transaction_isolation')='read committed'
+        and exists(select from weft.current_proof() s join weft_auth.users u on u.id=s.person
+          where s.person=viewer and s.credential='web' and u.deactivated_at is null)
+        and weft.grant_covers(viewer,'plugin','read','{reserved}',null,null,null))) end
 $$;
 revoke all on function weft.record_type_open(uuid,weft.plugins,text) from public;
 

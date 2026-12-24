@@ -29,7 +29,7 @@ const CLOSES =
   "refuses the next call of an open context when the permission, the role or the person goes";
 const CARD = "refuses a card that names a reserved type anywhere but in its declaration";
 const FIXED = "fixes a reserved type when it is declared";
-const STOPPED = "closes a reserved type while its plugin is off, damaged or removed";
+const STOPPED = "closes a reserved type to everybody while its plugin is off, damaged or removed";
 
 const mutant = (test: string, fails: string, fn: string, from: string, to: string) =>
   ({ test, fails, fn, from, to }) satisfies RecordMutant;
@@ -62,8 +62,8 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "gives the permission nothing in a transaction that keeps its first snapshot",
     "kept snapshot",
     rule,
-    "and current_setting('transaction_isolation')='read committed'",
-    "",
+    "current_setting('transaction_isolation')='read committed'",
+    "true",
   ),
   web: mutant(
     "keeps assistants out, whatever the person holds",
@@ -86,8 +86,29 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "weft.reserved_record(card.manifest,resource_name)",
     "true",
   ),
-  state: mutant(STOPPED, "rule off", rule, "and card.state='enabled'", ""),
+  state: mutant(STOPPED, "rule off", rule, "card.state='enabled'", "true"),
   integrity: mutant(STOPPED, "rule damaged", rule, "and not card.integrity_failed", ""),
+  owner_off: mutant(
+    STOPPED,
+    "owner rule off",
+    rule,
+    "card.state='enabled'",
+    "(card.state='enabled' or (card.state='disabled' and weft.record_web_owner(viewer)))",
+  ),
+  owner_damaged: mutant(
+    STOPPED,
+    "owner rule damaged",
+    rule,
+    "not card.integrity_failed",
+    "(not card.integrity_failed or weft.record_web_owner(viewer))",
+  ),
+  owner_removed: mutant(
+    STOPPED,
+    "owner rule removed",
+    rule,
+    "card.state='enabled'",
+    "(card.state='enabled' or (card.state='uninstalled_retained' and weft.record_web_owner(viewer)))",
+  ),
   access: mutant(
     READS,
     "seller lists",
