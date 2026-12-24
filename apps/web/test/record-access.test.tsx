@@ -8,7 +8,11 @@ import { translator } from "../i18n/translate";
 
 const review = {
   plugin: "com.example.lab",
-  types: { "lab.recipe": { from: "owner", to: "plugin.reserved" } },
+  installation: "6f1f7f5e-0000-4000-8000-000000000001",
+  revision: "6f1f7f5e-0000-4000-8000-000000000002",
+  digest: "a".repeat(64),
+  operation: "update" as const,
+  types: { "lab.recipe": { from: "owner" as const, to: "plugin.reserved" as const } },
 };
 
 describe("approval of new readers", () => {
@@ -37,8 +41,12 @@ describe("approval of new readers", () => {
       "{}",
       JSON.stringify({ ...review, types: {} }),
       JSON.stringify({ ...review, plugin: 1 }),
+      JSON.stringify({ ...review, installation: undefined }),
+      JSON.stringify({ ...review, revision: undefined }),
+      JSON.stringify({ ...review, digest: undefined }),
+      JSON.stringify({ ...review, operation: "restore" }),
       JSON.stringify({ ...review, types: { "lab.recipe": { from: "owner" } } }),
-      JSON.stringify({ ...review, types: { "lab.recipe": { from: "owner", to: "everybody" } } }),
+      JSON.stringify({ ...review, types: { "lab.recipe": { from: "owner", to: "contact.name" } } }),
       JSON.stringify({
         ...review,
         types: { "lab.recipe": { from: "contact.name", to: "plugin.reserved" } },

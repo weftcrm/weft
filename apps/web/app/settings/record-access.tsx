@@ -1,54 +1,50 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { RecordAccessReview } from "@weft/core";
-import { CATALOGS, type MessageKey, type Translate } from "../../i18n/translate";
+import type { Translate } from "../../i18n/translate";
 
-const LEVEL = /^[a-z][a-z0-9_]{0,62}\.[a-z][a-z0-9_]{0,62}$/;
 const MAX_REVIEW = 16_384;
 
-/** Reads a review back from a form or an address. The database still compares it exactly. */
+/** Reads a review back from a form. The database compares it whole with the update it runs. */
 export function readAccessReview(value: unknown): RecordAccessReview | undefined {
   if (typeof value !== "string" || value.length > MAX_REVIEW) return undefined;
   try {
-    const { plugin, types } = JSON.parse(value) as RecordAccessReview;
+    const { plugin, installation, revision, digest, operation, types } = JSON.parse(
+      value,
+    ) as RecordAccessReview;
     const changes = Object.values(types);
     if (
-      typeof plugin !== "string" ||
+      ![plugin, installation, revision, digest].every((part) => typeof part === "string") ||
+      operation !== "update" ||
       changes.length === 0 ||
-      !changes.every((change) => change.from === "owner" && LEVEL.test(change.to))
+      !changes.every((change) => change.from === "owner" && change.to === "plugin.reserved")
     )
       return undefined;
-    return { plugin, types };
+    return { plugin, installation, revision, digest, operation, types };
   } catch {
     return undefined;
   }
 }
 
-/** "plugin.reserved" as the Team screen names it, or as declared when it has no name there. */
-function permission(t: Translate, level: string): string {
-  const keys = level.split(".").map((part) => `settings.team.term.${part}`);
-  return keys.every((key) => Object.hasOwn(CATALOGS.en, key))
-    ? keys.map((key) => t(key as MessageKey)).join(" · ")
-    : level;
-}
-
 /** What the owner approves: the plugin, each record type and who will read it besides the owner. */
 export function RecordAccessApproval({ t, review }: { t: Translate; review: RecordAccessReview }) {
+  const value = JSON.stringify(review);
   return (
-    <div data-record-access={review.plugin}>
+    // A different review is a different question: its box starts empty.
+    <div key={value} data-record-access={review.plugin}>
       <p role="status">{t("settings.plugins.access.heading", { plugin: review.plugin })}</p>
       <ul>
-        {Object.entries(review.types).map(([type, { to }]) => (
+        {Object.keys(review.types).map((type) => (
           <li key={type}>
             {t("settings.plugins.access.fromOwner", {
               type,
               plugin: review.plugin,
-              to: permission(t, to),
+              to: `${t("settings.team.term.plugin")} · ${t("settings.team.term.reserved")}`,
             })}
           </li>
         ))}
       </ul>
       <label>
-        <input type="checkbox" name="access" value={JSON.stringify(review)} required />{" "}
+        <input type="checkbox" name="access" value={value} required />{" "}
         {t("settings.plugins.access.accept", { plugin: review.plugin })}
       </label>
     </div>

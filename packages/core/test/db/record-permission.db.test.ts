@@ -6,9 +6,14 @@ import { readFileSync } from "node:fs";
 import type pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
-import type { PluginContextTarget, RecordAccessReview } from "../../src/index.ts";
+import type {
+  PluginContextTarget,
+  PluginInstallResult,
+  RecordAccessReview,
+} from "../../src/index.ts";
 import {
   BUSINESS_ROLE,
+  changePlugin,
   createContact,
   createCustomRole,
   createOwner,
@@ -135,6 +140,8 @@ interface CardOptions {
   /** A line flow that reads the sheets of the survey. */
   readonly line?: boolean;
   readonly flowAccess?: string;
+  /** Another package with the same version and the same levels. */
+  readonly description?: string;
 }
 
 function card(pluginId: string, version: string, options: CardOptions = {}) {
@@ -156,6 +163,7 @@ function card(pluginId: string, version: string, options: CardOptions = {}) {
       { resource, op: "update", fields: ["label", "value"] },
     ]),
   ];
+  if (options.description) survey.content.title.en = options.description;
   return { ...manifest, id: pluginId, version, ui: options.line ? [survey, line, menu] : [survey] };
 }
 
@@ -240,9 +248,16 @@ const levels = async (pluginId: string) =>
     ).rows.map((row) => [row.resource, row.level]),
   );
 
+/** The review the database asks for. It names one installed revision and one package. */
+function asked(result: PluginInstallResult): RecordAccessReview {
+  if (result.answer !== "access_review" || !("review" in result) || !result.review)
+    throw Error(`no review: ${JSON.stringify(result)}`);
+  return result.review;
+}
+
 /** Runs SQL as the admin with the proof of one person. */
-async function asProof<T>(person: WebActor, work: () => Promise<T>): Promise<T> {
-  await admin.query("begin");
+async function asProof<T>(person: WebActor, work: () => Promise<T>, begin = "begin"): Promise<T> {
+  await admin.query(begin);
   try {
     await admin.query("select set_config('weft.company_id',$1,true)", [company]);
     await admin.query("select weft.prove_session($1)", [person.credential.session]);
@@ -347,7 +362,7 @@ it("gives a context only to people who can read at least one company type", asyn
   expect(await held.list()).toMatchObject({ status: "ok" });
 });
 
-it("closes an open page at once when the permission, the role or the person goes", async () => {
+it("refuses the next call of an open context when the permission, the role or the person goes", async () => {
   const id = "com.example.closing";
   await install(card(id, "1.0.0", { access: RESERVED }));
   await (await context(id, owner)).create("glue");
@@ -391,6 +406,30 @@ it("closes an open page at once when the permission, the role or the person goes
     await admin.query("update weft_auth.users set deactivated_at=now() where id=$1", [maker.id]);
     expect(await level()).toBe(false);
   });
+  // The permission is of the company: a person without a site keeps it, one without a role
+  // has nothing.
+  await asProof(maker, async () => {
+    const level = async () =>
+      (await admin.query("select weft.level_open($1,$2) open", [maker.id, RESERVED])).rows[0].open;
+    await admin.query("delete from weft.user_sites where user_id=$1", [maker.id]);
+    expect(await level()).toBe(true);
+    await admin.query("delete from weft.user_roles where user_id=$1", [maker.id]);
+    expect(await level()).toBe(false);
+  });
+});
+
+it("reads nothing with a level in a transaction that keeps its first snapshot", async () => {
+  for (const isolation of ["repeatable read", "serializable"])
+    await asProof(
+      maker,
+      async () => {
+        const open = async (level: string | null) =>
+          (await admin.query("select weft.level_open($1,$2) open", [maker.id, level])).rows[0].open;
+        expect(await open(RESERVED), isolation).toBe(false);
+        expect(await open(null), isolation).toBe(true);
+      },
+      `begin isolation level ${isolation}`,
+    );
 });
 
 it("keeps assistants out, whatever the person holds", async () => {
@@ -418,20 +457,12 @@ it("keeps assistants out, whatever the person holds", async () => {
   });
 });
 
-it("refuses a permission this version of Weft does not have", async () => {
+it("accepts no level but the owner and the permission", async () => {
   const id = "com.example.unknown";
-  for (const access of ["plugin.unknown", "nothing.reserved"])
-    expect(await install(card(id, "1.0.0", { access }))).toEqual({ answer: "unknown_permission" });
-  // A field nobody can read is no reading permission.
-  const hidden = (
-    await admin.query(
-      "select resource,field from weft_meta.resource_fields where write_only limit 1",
-    )
-  ).rows[0];
-  if (hidden)
+  for (const access of ["contact.name", "plugin.read", "workshop.stock", "nothing.reserved"])
     expect(
-      await install(card(id, "1.0.0", { access: `${hidden.resource}.${hidden.field}` })),
-    ).toEqual({ answer: "unknown_permission" });
+      await installPlugin(business, company, owner, JSON.stringify(card(id, "1.0.0", { access }))),
+    ).toMatchObject({ answer: "manifest" });
   expect(await installed(id)).toBeUndefined();
   // The stored card is checked by the database too, not only by the validator.
   await install(card("com.example.shape", "1.0.0", { access: RESERVED }));
@@ -445,7 +476,18 @@ it("refuses a permission this version of Weft does not have", async () => {
     ).rows[0].ok;
   expect(await shape(RESERVED)).toBe(true);
   expect(await shape("owner")).toBe(true);
-  for (const bad of ["Owner", "plugin", "plugin.", "plugin.reserved.more", "", 1, null, ["owner"]])
+  for (const bad of [
+    "contact.name",
+    "plugin.read",
+    "Owner",
+    "plugin",
+    "plugin.",
+    "plugin.reserved.more",
+    "",
+    1,
+    null,
+    ["owner"],
+  ])
     expect(await shape(bad), JSON.stringify(bad)).toBe(false);
   expect(await shape(RESERVED, false)).toBe(false);
 });
@@ -500,18 +542,40 @@ it("asks the owner before the owner's data opens to a permission, and only once"
   expect(await (await context(id, maker)).read("glue")).toEqual(DENIED);
 
   const next = card(id, "1.1.0", { access: RESERVED });
-  const review = { plugin: id, types: { [STOCK]: { from: "owner", to: RESERVED } } };
-  expect(await install(next)).toEqual({ answer: "access_review", review });
+  const review = asked(await install(next));
+  const { rows } = await admin.query(
+    "select id,context_revision from weft.plugins where plugin_id=$1",
+    [id],
+  );
+  expect(review).toEqual({
+    plugin: id,
+    installation: rows[0].id,
+    revision: rows[0].context_revision,
+    digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+    operation: "update",
+    types: { [STOCK]: { from: "owner", to: RESERVED } },
+  });
   expect((await installed(id))?.version).toBe("1.0.0");
-  // An approval read for something else approves nothing.
+  // An approval of anything else approves nothing, and the same question comes back.
   for (const other of [
-    { ...review, plugin: "com.example.other" },
-    { plugin: id, types: {} },
-    { plugin: id, types: { [TOOLS]: { from: "owner", to: RESERVED } } },
-    { plugin: id, types: { [STOCK]: { from: "owner", to: "contact.name" } } },
-    { plugin: id, types: { ...review.types, [TOOLS]: { from: "owner", to: RESERVED } } },
+    { plugin: "com.example.other" },
+    { installation: randomUUID() },
+    { revision: randomUUID() },
+    { digest: "0".repeat(64) },
+    { operation: "restore" },
+    { types: {} },
+    { types: { [TOOLS]: { from: "owner", to: RESERVED } } },
+    { types: { ...review.types, [TOOLS]: { from: "owner", to: RESERVED } } },
   ])
-    expect(await install(next, other)).toEqual({ answer: "access_review", review });
+    expect(
+      asked(await install(next, { ...review, ...other } as RecordAccessReview)),
+      JSON.stringify(other),
+    ).toEqual(review);
+  // Another package with the same version, types and levels is another question.
+  const twin = card(id, "1.1.0", { access: RESERVED, description: "Another survey" });
+  const second = asked(await install(twin, review));
+  expect(second).toEqual({ ...review, digest: second.digest });
+  expect(second.digest).not.toBe(review.digest);
   expect(await install(next, review, maker)).toEqual({ answer: "denied" });
   await expect(
     asViewer(
@@ -519,13 +583,20 @@ it("asks the owner before the owner's data opens to a permission, and only once"
       company,
       maker,
       async (client) =>
-        (await client.query("select weft.accept_record_access($1,$2) ok", [id, review.types]))
-          .rows[0],
+        (await client.query("select weft.accept_record_access($1) ok", [review])).rows[0],
     ),
   ).resolves.toEqual({ ok: false });
   expect(await (await context(id, maker)).read("glue")).toEqual(DENIED);
 
-  expect(await install(next, review)).toEqual({ answer: "upgraded" });
+  // Any change of the installation makes the form that is already open old.
+  await changePlugin(business, company, owner, "disable", id);
+  const changed = asked(await install(next, review));
+  expect(changed).toEqual({ ...review, revision: changed.revision });
+  expect(changed.revision).not.toBe(review.revision);
+  await changePlugin(business, company, owner, "enable", id, { trust });
+  expect(asked(await install(next, changed)).revision).not.toBe(changed.revision);
+
+  expect(await install(next, asked(await install(next)))).toEqual({ answer: "upgraded" });
   expect(await levels(id)).toEqual({ [STOCK]: RESERVED });
   // The records already saved open with it.
   expect(await (await context(id, maker)).read("glue")).toMatchObject({ status: "ok" });
@@ -549,26 +620,47 @@ it("asks the owner before the owner's data opens to a permission, and only once"
   ]);
 });
 
-it("counts an approval only for its plugin and its transaction", async () => {
+/** The update as the database runs it: the installed card with the next version and level. */
+const upgrade = async (pluginId: string, version: string, digest: string) =>
+  (
+    await admin.query(
+      `select weft.plugin_upgrade(k.plugin_id,k.package_digest,to_jsonb(k)-'previous_package'||
+          jsonb_build_object('version',$2::text,'package_digest',$3::text,'manifest',
+            jsonb_set(jsonb_set(k.manifest,'{version}',to_jsonb($2::text)),
+              array['data','companySchemas',$4,'access'],to_jsonb($5::text)))) answer
+         from weft.private_plugin_packages k where k.plugin_id=$1`,
+      [pluginId, version, digest, STOCK, RESERVED],
+    )
+  ).rows[0].answer;
+
+it("counts an approval once, for its person and its transaction", async () => {
   const id = "com.example.spent";
   await install(card(id, "1.0.0", { access: "owner" }));
   await (await context(id, owner)).create("glue");
   const next = card(id, "1.1.0", { access: RESERVED });
-  const review = { plugin: id, types: { [STOCK]: { from: "owner", to: RESERVED } } };
+  const review = asked(await install(next));
   // An approval of an earlier transaction is spent.
   await admin.query(
-    `insert into weft.record_access_accepts(company_id,plugin_id,xact,levels)
-      values($1,$2,'3',$3)`,
-    [company, id, review.types],
+    "insert into weft.record_access_accepts(company_id,person,xact,review) values($1,$2,'3',$3)",
+    [company, owner.id, review],
   );
-  expect(await install(next)).toEqual({ answer: "access_review", review });
-  // Nor does the approval of another plugin with the same types count.
-  await asProof(owner, async () => {
-    await admin.query("select weft.accept_record_access('com.example.other',$1)", [review.types]);
-    await expect(
-      admin.query("update weft.plugins set manifest=$2 where plugin_id=$1", [id, next]),
-    ).rejects.toMatchObject({ code: "WPA01", message: "access_review" });
-  });
+  expect(asked(await install(next))).toEqual(review);
+  // Nor does the approval of another person count, in the same transaction.
+  const given = (person: WebActor) =>
+    asProof(owner, async () => {
+      await admin.query(
+        `insert into weft.record_access_accepts(company_id,person,xact,review)
+          values($1,$2,pg_current_xact_id(),$3)`,
+        [company, person.id, review],
+      );
+      const answer = await upgrade(id, next.version, review.digest).catch((error) => error.message);
+      if (answer !== "upgraded") return answer;
+      return (
+        await admin.query("select from weft.record_access_accepts where xact=pg_current_xact_id()")
+      ).rowCount;
+    });
+  expect(await given(maker)).toBe("access_review");
+  expect(await given(owner)).toBe(0);
   // Nothing changed: the version, the level, the records and the history.
   expect((await installed(id))?.version).toBe("1.0.0");
   expect(await levels(id)).toEqual({ [STOCK]: "owner" });
@@ -586,74 +678,132 @@ it("counts an approval only for its plugin and its transaction", async () => {
   expect((await admin.query("select from weft.record_access_accepts")).rowCount).toBe(0);
 });
 
-it("refuses every other change that lets new people read, also with an approval", async () => {
-  for (const [name, from, to] of [
-    ["one", "owner", "contact.name"],
-    ["two", RESERVED, "contact.name"],
-    ["three", "contact.name", RESERVED],
-  ] as const) {
-    const id = `com.example.other${name}`;
-    expect(await install(card(id, "1.0.0", { access: from }))).toEqual({ answer: "installed" });
-    await (await context(id, owner)).create("glue");
-    const next = card(id, "1.1.0", { access: to });
-    const review = { plugin: id, types: { [STOCK]: { from, to } } };
-    expect(await install(next, review)).toEqual({ answer: "migration_invalid" });
-    // The database refuses it too, with the approval in the same transaction.
-    await asProof(owner, async () => {
-      await admin.query("select weft.accept_record_access($1,$2)", [id, review.types]);
-      await expect(
-        admin.query("update weft.plugins set manifest=$2 where plugin_id=$1", [id, next]),
-      ).rejects.toMatchObject({ code: "23514", message: "record access cannot widen" });
-    });
-    expect(await levels(id)).toEqual({ [STOCK]: from });
-    // Up to the owner stays free.
-    expect(await install(card(id, "1.2.0", { access: "owner" }))).toEqual({ answer: "upgraded" });
+it("takes the team lock before it approves, and decides after it", async () => {
+  const id = "com.example.locks";
+  await install(card(id, "1.0.0", { access: "owner" }));
+  await install(card(id, "1.0.1", { access: "owner" }));
+  const next = card(id, "1.1.0", { access: RESERVED });
+  const review = asked(await install(next));
+  const digest = (await installed(id))?.privatePackage?.package_digest;
+  const ownerRole = (await readRoles(business, company, owner)).find((r) => r.readyKey === "owner");
+  if (!ownerRole || !digest) throw Error("missing fixture");
+  const other = await member("Luisa", [ownerRole.id]);
+  const plain = JSON.stringify({
+    ...card("com.example.plain", "1.0.0", { catalog: false }),
+    publisher: "bottega",
+    ui: [],
+  });
+  const direct = (sql: string, value: unknown) => () =>
+    asViewer(
+      business,
+      company,
+      other,
+      async (client) => (await client.query(sql, [value])).rows[0],
+    );
+  const paths: [string, () => Promise<unknown>, unknown][] = [
+    ["approval", direct("select weft.accept_record_access($1) ok", review), { ok: false }],
+    ["erasure", direct("select weft.accept_weaker_erasure($1) ok", id), { ok: false }],
+    ["update", () => install(next, review, other), { answer: "denied" }],
+    [
+      "restore",
+      () =>
+        restorePlugin(business, company, other, id, digest, { trust, acceptWeakerErasure: true }),
+      { answer: "denied" },
+    ],
+    [
+      "manifest",
+      () => installPlugin(business, company, other, plain, { acceptWeakerErasure: true }),
+      { answer: "denied" },
+    ],
+  ];
+  const holder = await db.connect("admin");
+  await holder.query("select set_config('weft.company_id',$1,false)", [company]);
+  for (const [name, run, denied] of paths) {
+    await setPersonRoles(business, company, owner, other.id, [ownerRole.id]);
+    await holder.query("begin");
+    await holder.query("select weft.lock_team($1)", [company]);
+    const result = run();
+    result.catch(() => {});
+    const waiting = async () =>
+      (
+        await admin.query<{ pid: number }>(
+          `select l.pid from pg_locks l where l.locktype='advisory' and not l.granted
+             and l.database=(select oid from pg_database where datname=current_database())`,
+        )
+      ).rows[0]?.pid;
+    let pid: number | undefined;
+    for (let i = 0; i < 400 && pid === undefined; i += 1) {
+      pid = await waiting();
+      if (pid === undefined) await new Promise((done) => setTimeout(done, 25));
+    }
+    expect(pid, name).toBeDefined();
+    // It waits for the team before it wrote or locked a row of the change.
+    expect(
+      (
+        await admin.query(
+          `select relation::regclass::text as name,mode from pg_locks where pid=$1 and granted
+             and mode<>'AccessShareLock' and relation=any(array['weft.plugins','weft.private_plugin_packages',
+               'weft.record_access_accepts','weft.purpose_weaker_accepts']::regclass[])`,
+          [pid],
+        )
+      ).rows,
+      name,
+    ).toEqual([]);
+    // The other owner loses the role while the approval waits.
+    await holder.query("delete from weft.user_roles where user_id=$1", [other.id]);
+    await holder.query("commit");
+    expect(await result, name).toEqual(denied);
   }
+  await holder.end();
+  expect((await installed(id))?.version).toBe("1.0.1");
+  expect(await levels(id)).toEqual({ [STOCK]: "owner" });
 });
 
 it("never opens reserved data by restoring the previous version", async () => {
   const id = "com.example.restore";
   await install(card(id, "1.0.0", { access: RESERVED }));
   await (await context(id, owner)).create("glue");
+  const { rows } = await admin.query(
+    "select package_digest from weft.private_plugin_packages where plugin_id=$1",
+    [id],
+  );
   await install(card(id, "1.1.0", { access: "owner" }));
   const digest = (await installed(id))?.privatePackage?.package_digest;
   if (!digest) throw Error("missing digest");
-  expect(
-    await restorePlugin(business, company, owner, id, digest, {
-      trust,
-      // Not part of the type: an approval never reaches a restore.
-      ...({
-        acceptRecordAccess: { plugin: id, types: { [STOCK]: { from: "owner", to: RESERVED } } },
-      } as object),
-    }),
-  ).toEqual({ answer: "restore_would_widen_access" });
+  expect(await restorePlugin(business, company, owner, id, digest, { trust })).toEqual({
+    answer: "restore_would_widen_access",
+  });
+  // The database refuses it with every approval that could be written for it.
+  for (const operation of ["restore", "update"])
+    await asProof(owner, async () => {
+      await admin.query(
+        `select weft.accept_record_access(jsonb_build_object('plugin',plugin_id,'installation',id,
+            'revision',context_revision,'digest',$2::text,'operation',$3::text,'types',$4::jsonb))
+           from weft.plugins where plugin_id=$1`,
+        [id, rows[0].package_digest, operation, { [STOCK]: { from: "owner", to: RESERVED } }],
+      );
+      await expect(
+        admin.query("select weft.plugin_upgrade($1,$2,null)", [id, digest]),
+      ).rejects.toMatchObject({ code: "23514", message: "record access cannot widen" });
+    });
   expect(await installed(id)).toMatchObject({ version: "1.1.0", state: "enabled" });
   expect(await (await context(id, maker)).read("glue")).toEqual(DENIED);
 });
 
-it("asks for a reinstalled card that opens the retained data of the owner", async () => {
+it("never opens the retained data of the owner by installing again", async () => {
   const id = "com.example.retained";
-  const json = (access: string) =>
-    JSON.stringify({
-      ...card(id, "1.0.0", { access, catalog: false }),
-      publisher: "bottega",
-      ui: [],
-    });
-  expect(await installPlugin(business, company, owner, json("owner"))).toEqual({
-    answer: "installed",
-  });
-  await admin.query(
-    "update weft.plugins set state='uninstalled_retained', retain_until=now()+interval '9 days' where plugin_id=$1",
-    [id],
-  );
-  const review = { plugin: id, types: { [STOCK]: { from: "owner", to: RESERVED } } };
-  expect(await installPlugin(business, company, owner, json(RESERVED))).toEqual({
-    answer: "access_review",
-    review,
-  });
-  expect(
-    await installPlugin(business, company, owner, json(RESERVED), { acceptRecordAccess: review }),
-  ).toEqual({ answer: "restored" });
+  const next = card(id, "1.1.0", { access: RESERVED });
+  await install(card(id, "1.0.0", { access: "owner" }));
+  await changePlugin(business, company, owner, "uninstall", id);
+  expect(await install(next)).toEqual({ answer: "restore_would_widen_access" });
+  // The way to do it: install the same version again, then approve the update.
+  expect(await install(card(id, "1.0.0", { access: "owner" }))).toEqual({ answer: "restored" });
+  expect(await install(next, asked(await install(next)))).toEqual({ answer: "upgraded" });
+  // Nor does any other change of the card, outside the update of a package.
+  await install(card(id, "1.2.0", { access: "owner" }));
+  await expect(
+    admin.query("update weft.plugins set manifest=$2 where plugin_id=$1", [id, next]),
+  ).rejects.toMatchObject({ code: "23514", message: "record access cannot widen" });
 });
 
 // Flows, sheets and prepared documents.
@@ -717,8 +867,8 @@ it("keeps the requirement on the flow, its sheets, their archive and what reads 
   const sheet = (saved as { saved: { id: string } }).saved.id;
   expect(await (await survey(id, seller, contact)).call()).toEqual(closed);
   expect(
-    (await admin.query("select reserved_types from weft.plugin_sheets where id=$1", [sheet])).rows,
-  ).toEqual([{ reserved_types: [STOCK] }]);
+    (await admin.query("select company_types from weft.plugin_sheets where id=$1", [sheet])).rows,
+  ).toEqual([{ company_types: [STOCK] }]);
 
   const readable = async (person: WebActor) => {
     await admin.query("update weft.contacts set assignee=$2 where id=$1", [contact, person.id]);
@@ -739,10 +889,23 @@ it("keeps the requirement on the flow, its sheets, their archive and what reads 
           )
         ).rows[0].found;
       }),
+      // The history of the contact names the sheet that was confirmed.
+      fact: await asProof(
+        person,
+        async () =>
+          (
+            await admin.query(
+              `select weft.history_fact_visible($1,'contact',f.target_id,array['name','notes'],f) visible
+                 from weft.audit_facts f join weft.audit_content a on a.fact_id=f.id
+                where f.action_id='core.plugin.record.created' and a.body->>'record_id'=$2`,
+              [person.id, sheet],
+            )
+          ).rows[0].visible,
+      ),
     };
   };
-  const open = { list: 1, one: "ok", source: true };
-  const shut = { list: 0, one: undefined, source: false };
+  const open = { list: 1, one: "ok", source: true, fact: true };
+  const shut = { list: 0, one: undefined, source: false, fact: false };
   expect(await readable(owner)).toEqual(open);
   expect(await readable(maker)).toEqual(open);
   expect(await readable(seller)).toEqual(shut);
@@ -751,7 +914,7 @@ it("keeps the requirement on the flow, its sheets, their archive and what reads 
   const reserved = async (slot: string) =>
     (
       await admin.query(
-        `select weft.flow_reserved(manifest,$2,'workshop.sheet') types from weft.plugins where plugin_id=$1`,
+        `select weft.flow_types(manifest,$2,'workshop.sheet') types from weft.plugins where plugin_id=$1`,
         [id, slot],
       )
     ).rows[0].types;
@@ -761,7 +924,7 @@ it("keeps the requirement on the flow, its sheets, their archive and what reads 
   expect(
     (
       await admin.query(
-        `select weft.flow_reserved(manifest #- '{ui,1,content,flow,catalog}','sales.quote.line','workshop.sheet') types
+        `select weft.flow_types(manifest #- '{ui,1,content,flow,catalog}','sales.quote.line','workshop.sheet') types
            from weft.plugins where plugin_id=$1`,
         [id],
       )
@@ -803,7 +966,7 @@ it("keeps the requirement on the flow, its sheets, their archive and what reads 
   expect(await readable(maker)).toEqual(shut);
   expect(await readable(owner)).toEqual(open);
 
-  // After the plugin is purged nobody can say who may read them, except the owner.
+  // After the plugin is purged only the owner reads what was reserved.
   await admin.query("delete from weft.plugins where plugin_id=$1", [id]);
   await admin.query("update weft.contacts set assignee=$2 where id=$1", [contact, maker.id]);
   expect(await archive(maker, contact)).toEqual([]);
@@ -826,6 +989,110 @@ it("closes the sheets already confirmed when their open catalogue gets a permiss
   expect(await archive(seller, contact)).toEqual([]);
   await admin.query("update weft.contacts set assignee=$2 where id=$1", [contact, maker.id]);
   expect(await archive(maker, contact)).toHaveLength(1);
+
+  // A version that drops the relation, and with it every trace in the card, opens nothing.
+  await install(card(id, "1.2.0", { access: RESERVED, catalog: false }));
+  await admin.query("update weft.contacts set assignee=$2 where id=$1", [contact, seller.id]);
+  expect(await archive(seller, contact)).toEqual([]);
+
+  // A sheet made from that one takes its types: the next version of it, and one that reads it.
+  const copies = await admin.query(
+    `insert into weft.plugin_sheets(company_id,plugin,plugin_name,generation,subject_id,resource,target,
+        version,request_id,fingerprint,actor,serial,payload)
+      select company_id,plugin,plugin_name,generation,subject_id,resource,x.target,x.version,gen_random_uuid(),
+          fingerprint,actor,serial+x.version,x.payload
+        from weft.plugin_sheets s cross join lateral (values
+          (s.target,2,s.payload),
+          (s.target||'{"slot":"sales.quote.line"}',3,jsonb_build_object('values',jsonb_build_object('from',s.id),
+            'template','{"blocks":[{"component":"sheet","name":"from"}]}'::jsonb)),
+          (s.target||'{"slot":"other"}',4,'{}')) x(target,version,payload)
+        where s.plugin_name=$1 returning version,company_types`,
+    [id],
+  );
+  expect(copies.rows).toEqual([
+    { version: 2, company_types: [STOCK] },
+    { version: 3, company_types: [STOCK] },
+    { version: 4, company_types: [] },
+  ]);
+
+  // Types that nobody knows: only the owner reads.
+  const unknown = async (person: WebActor) => {
+    await admin.query("update weft.contacts set assignee=$2 where id=$1", [contact, person.id]);
+    return (await archive(person, contact)).length;
+  };
+  await admin.query("update weft.plugin_sheets set company_types=null where plugin_name=$1", [id]);
+  expect(await unknown(maker)).toBe(0);
+  expect(await unknown(owner)).toBeGreaterThan(0);
+  const heir = await admin.query(
+    `insert into weft.plugin_sheets(company_id,plugin,plugin_name,generation,subject_id,resource,target,
+        version,request_id,fingerprint,actor,serial,payload)
+      select company_id,plugin,plugin_name,generation,subject_id,resource,target,9,gen_random_uuid(),
+        fingerprint,actor,serial+9,payload from weft.plugin_sheets where plugin_name=$1 and version=2
+      returning company_types`,
+    [id],
+  );
+  expect(heir.rows).toEqual([{ company_types: null }]);
+});
+
+it("leaves only the owner reading reserved data of a plugin that is off, damaged or removed", async () => {
+  const id = "com.example.stopped";
+  await install(card(id, "1.0.0", { access: RESERVED }));
+  await (await context(id, owner)).create("glue");
+  await (await context(id, owner)).create("saw", TOOLS, "open");
+  const contact = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Elio",
+    siteId: site,
+  });
+  expect(await (await survey(id, maker, contact)).confirm()).toMatchObject({ status: "ok" });
+  const plugin = (await admin.query("select id from weft.plugins where plugin_id=$1", [id])).rows[0]
+    .id;
+  const reads = async (person: WebActor) => {
+    await admin.query("update weft.contacts set assignee=$2 where id=$1", [contact, person.id]);
+    return {
+      sheets: (await archive(person, contact)).length,
+      ...(await asProof(person, async () => {
+        const facts = await admin.query(
+          `select d.resource,bool_and(weft.history_fact_visible($1,'user',f.target_id,array['name'],f,true)) visible
+             from weft.audit_facts f join weft.audit_content a on a.fact_id=f.id
+             join weft.plugin_company_records d on d.id::text=a.body->>'record_id'
+            where d.plugin=$2 and f.action_id like 'core.plugin.company_record.%' group by 1`,
+          [person.id, plugin],
+        );
+        return Object.fromEntries(facts.rows.map((row) => [row.resource, row.visible]));
+      })),
+      record: (
+        await asProof(person, () =>
+          admin.query("select weft.company_access($1,$2,$3) open", [person.id, id, STOCK]),
+        )
+      ).rows[0].open,
+    };
+  };
+  const all = { sheets: 1, [STOCK]: true, [TOOLS]: true, record: true };
+  expect(await reads(maker)).toEqual(all);
+  expect(await reads(owner)).toEqual(all);
+  const states = {
+    off: "state='disabled'",
+    damaged: "integrity_failed=true",
+    removed: "state='uninstalled_retained',retain_until=now()+interval '9 days'",
+  };
+  for (const [name, change] of Object.entries(states)) {
+    await admin.query(`update weft.plugins set ${change} where id=$1`, [plugin]);
+    // The open type stays open: only reserved data closes. No plugin runs in the meantime.
+    const record = name === "damaged";
+    expect(await reads(maker), name).toEqual({
+      sheets: 0,
+      [STOCK]: false,
+      [TOOLS]: true,
+      record: false,
+    });
+    expect(await reads(owner), name).toEqual({ ...all, record });
+    await admin.query(
+      "update weft.plugins set state='enabled',integrity_failed=false,retain_until=null where id=$1",
+      [plugin],
+    );
+    expect(await reads(maker), name).toEqual(all);
+  }
 });
 
 it("leaves the owner rule of old cards as it was", async () => {
@@ -842,11 +1109,16 @@ it("leaves the owner rule of old cards as it was", async () => {
   expect(await archive(owner, contact)).toHaveLength(1);
   await admin.query("update weft.contacts set assignee=$2 where id=$1", [contact, maker.id]);
   expect(await archive(maker, contact)).toEqual([]);
-  // An owner's catalogue adds nothing to the sheets: the access of the flow decides.
+  // A type that was always the owner's adds nothing to the sheets that name it: the access
+  // of the flow decides.
   expect(
-    (await admin.query("select reserved_types from weft.plugin_sheets where plugin_name=$1", [id]))
+    (await admin.query("select company_types from weft.plugin_sheets where plugin_name=$1", [id]))
       .rows,
-  ).toEqual([{ reserved_types: [] }]);
+  ).toEqual([{ company_types: [STOCK] }]);
+  await admin.query("update weft.plugin_sheets set target=target-'access' where plugin_name=$1", [
+    id,
+  ]);
+  expect(await archive(maker, contact)).toHaveLength(1);
 });
 
 it("keeps the new tables and functions away from every runtime role", async () => {
@@ -861,17 +1133,19 @@ it("keeps the new tables and functions away from every runtime role", async () =
         "holds_level",
         "level_open",
         "stored_level",
-        "check_record_levels",
         "store_record_levels",
         "accept_record_access",
         "record_access_spend",
         "keep_record_access",
-        "flow_reserved",
+        "flow_types",
         "pin_sheet_types",
-        "sheet_types",
+        "type_open",
         "types_open",
+        "types_permitted",
         "sheet_open",
+        "share_open",
         "pin_document_types",
+        "pin_share_types",
         "company_access",
         "plugin_context_rights",
         "company_record_before_purpose",
@@ -880,7 +1154,7 @@ it("keeps the new tables and functions away from every runtime role", async () =
       ],
     ],
   );
-  expect(routines.rows).toHaveLength(20);
+  expect(routines.rows).toHaveLength(22);
   for (const row of routines.rows)
     expect(row, row.proname).toMatchObject({
       allowed: row.proname === "accept_record_access",

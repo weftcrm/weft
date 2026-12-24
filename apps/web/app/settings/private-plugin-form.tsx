@@ -34,7 +34,6 @@ const PRIVATE_ANSWERS = new Set([
   "consent_required",
   "erasure_review",
   "access_review",
-  "unknown_permission",
 ]);
 
 function shortFingerprint(hex: string): string {
@@ -56,7 +55,7 @@ export function PrivatePluginForm({ locale }: { locale: Locale }) {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [preview, setPreview] = useState<PrivatePackagePreview | null>(null);
   const [errorText, setErrorText] = useState<string | undefined>(undefined);
-  // The database names what new people could read. The owner approves exactly that.
+  // The database names what new people could read. The owner sends back exactly that.
   const [review, setReview] = useState<RecordAccessReview | undefined>(undefined);
   const [busy, setBusy] = useState(false);
 

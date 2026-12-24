@@ -496,6 +496,9 @@ describe("checkManifest", () => {
       "all",
       "admin",
       "",
+      "contact.name",
+      "plugin.read",
+      "lab.recipe",
       "plugin.",
       ".reserved",
       "Plugin.reserved",
@@ -510,7 +513,7 @@ describe("checkManifest", () => {
     expect(check({}, "read", ["contact_id"])).toBe(false);
   });
   it("says who reads a record type with a permission, and nothing new without one", () => {
-    const summary = (access?: string) => {
+    const summary = (access?: "owner" | "plugin.reserved") => {
       const result = checkManifest(
         card({
           data: {

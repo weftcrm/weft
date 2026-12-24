@@ -242,7 +242,7 @@ async function startPluginRunner(
               adds?: { companyRecordTypes?: readonly string[] };
               companySchemas?: Record<
                 string,
-                { immutable?: boolean; scope?: "company"; access?: string }
+                { immutable?: boolean; scope?: "company"; access?: "owner" | "plugin.reserved" }
               >;
               grants?: readonly { resource: string; op: string; fields?: readonly string[] }[];
             };

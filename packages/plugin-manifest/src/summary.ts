@@ -435,7 +435,7 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
     sentences.push(lang === "it" ? `Aggiunge ${list}.` : `Adds ${list}.`);
   }
   for (const [type, { access }] of Object.entries(manifest.data.companySchemas ?? {})) {
-    if (access === undefined || access === "owner") continue;
+    if (access !== "plugin.reserved") continue;
     const name = ADDS[lang][type] ?? declared(type);
     sentences.push(
       lang === "it"

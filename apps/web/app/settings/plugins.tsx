@@ -27,7 +27,6 @@ import { SALUTI } from "../../lib/saluti";
 import { FormError } from "../../ui/input";
 import { submitPluginAction } from "./plugins-actions";
 import { PrivatePluginForm } from "./private-plugin-form";
-import { RecordAccessApproval, readAccessReview } from "./record-access";
 
 export async function readPluginsFor(person: PersonActor) {
   const pool = businessPool();
@@ -83,7 +82,6 @@ export function PluginsSection({
   barrier,
   answer,
   issue,
-  review,
 }: {
   t: Translate;
   locale: Locale;
@@ -94,9 +92,7 @@ export function PluginsSection({
   barrier: BarrierCode;
   answer: unknown;
   issue: unknown;
-  review?: unknown;
 }) {
-  const access = answer === "access_review" ? readAccessReview(review) : undefined;
   const feedback = (
     [
       ...PLUGIN_ANSWERS,
@@ -171,7 +167,6 @@ export function PluginsSection({
             {t("settings.plugins.private.erasureAccept")}
           </label>
         ) : null}
-        {access === undefined ? null : <RecordAccessApproval t={t} review={access} />}
         <button type="submit" className="button">
           {t("settings.plugins.install")}
         </button>

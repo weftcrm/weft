@@ -31,8 +31,6 @@ import { MANIFEST_TIME_ZONES, TZDATA_VERSION } from "./time-zones.ts";
 export const MANIFEST_FORMAT_VERSION = 2 as const;
 
 const SIMPLE = "^[a-z][a-z0-9_]*$";
-// "owner", or "<resource>.<field>" of the Weft permission catalogue.
-const RECORD_ACCESS = "^(?:owner|[a-z][a-z0-9_]{0,62}\\.[a-z][a-z0-9_]{0,62})(?![\\s\\S])";
 const RELATIVE_FILE = "^\\./[a-z0-9][a-z0-9._-]*(?:/[a-z0-9][a-z0-9._-]*)*/?$";
 const DNS_LABEL = "[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?";
 const TCP_PORT =
@@ -180,7 +178,7 @@ export const MANIFEST_SCHEMA = freezeTree({
             additionalProperties: false,
             properties: {
               scope: { const: "company" },
-              access: { type: "string", maxLength: 127, pattern: RECORD_ACCESS },
+              access: { enum: ["owner", "plugin.reserved"] },
               immutable: { type: "boolean" },
               visibility: { enum: ["any", "all"] },
               publicFields: {

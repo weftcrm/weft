@@ -205,8 +205,8 @@ export interface PluginManifest {
         {
           readonly immutable?: boolean;
           readonly scope?: "company";
-          /** "owner", or the "<resource>.<field>" permission that reads the type. */
-          readonly access?: string;
+          /** Who reads the type: only the owner, or also people with the permission. */
+          readonly access?: "owner" | "plugin.reserved";
           readonly visibility?: "any" | "all";
           readonly publicFields?: Readonly<Record<string, "text" | "boolean" | "timestamp">>;
         }

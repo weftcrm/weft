@@ -26,7 +26,6 @@ import { businessPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
 import { SALUTI } from "../../lib/saluti";
 import { refuseRestricted, requirePerson } from "../../lib/visitor";
-import { readAccessReview } from "./record-access";
 
 async function readManifest(file: FormDataEntryValue | null) {
   if (file === null || typeof file === "string" || file.size === 0) return { error: "file" };
@@ -47,7 +46,6 @@ export async function submitPluginAction(form: FormData): Promise<void> {
   const action = form.get("operation");
   let answer = "unavailable";
   let issue: string | undefined;
-  let review: string | undefined;
   try {
     if (business !== undefined && companyId !== undefined) {
       if (
@@ -139,10 +137,8 @@ export async function submitPluginAction(form: FormData): Promise<void> {
         } else {
           const result = await installPlugin(business, companyId, person, input.text, {
             acceptWeakerErasure: form.get("erasure") === "yes",
-            acceptRecordAccess: readAccessReview(form.get("access")),
           });
           answer = result.answer;
-          if (result.answer === "access_review") review = JSON.stringify(result.review);
           if (result.answer === "manifest") issue = result.refusal.issues[0]?.code;
         }
       } else {
@@ -163,6 +159,5 @@ export async function submitPluginAction(form: FormData): Promise<void> {
   }
   const query = new URLSearchParams({ pluginAnswer: answer });
   if (issue !== undefined) query.set("pluginIssue", issue);
-  if (review !== undefined) query.set("pluginReview", review);
   redirect(`/settings?${query}#settings-plugins`);
 }

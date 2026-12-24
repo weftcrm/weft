@@ -83,13 +83,21 @@ export const PLUGIN_ANSWERS = [
   "private_company_mismatch",
   "private_identity_mismatch",
   "consent_required",
-  "unknown_permission",
 ] as const;
 export type PluginAnswer = (typeof PLUGIN_ANSWERS)[number];
-/** The record types that new people could read after the change, by type. */
+/**
+ * What an update would let new people read. It names one installed revision and one package:
+ * the approval of the owner sends it back whole and counts for nothing else.
+ */
 export interface RecordAccessReview {
   readonly plugin: string;
-  readonly types: Readonly<Record<string, { readonly from: string; readonly to: string }>>;
+  readonly installation: string;
+  readonly revision: string;
+  readonly digest: string;
+  readonly operation: "update";
+  readonly types: Readonly<
+    Record<string, { readonly from: "owner"; readonly to: "plugin.reserved" }>
+  >;
 }
 export interface PluginTransition {
   readonly answer: PluginAnswer;
@@ -99,6 +107,8 @@ export interface PluginTransition {
 interface ReviewOptions {
   /** The owner reviewed an update that erases less for a purpose. */
   readonly acceptWeakerErasure?: boolean;
+}
+interface UpdateReviewOptions extends ReviewOptions {
   /** The review the owner read and approved, as answered by `access_review`. */
   readonly acceptRecordAccess?: RecordAccessReview | undefined;
 }
@@ -177,7 +187,13 @@ async function transition(
         answer: "access_review",
         review: JSON.parse((error as pg.DatabaseError).detail ?? "") as RecordAccessReview,
       };
-    if (code(error) === "WPA02") return { answer: "unknown_permission" };
+    // A restore, or a new installation of a removed plugin, never lets new people read.
+    if (
+      code(error) === "23514" &&
+      error instanceof Error &&
+      error.message === "record access cannot widen"
+    )
+      return { answer: "restore_would_widen_access" };
     if (code(error) === "WEFT_CONTENT") {
       const message = error instanceof Error ? error.message : "";
       return {
@@ -322,7 +338,7 @@ interface StoredPrivatePackageRow {
   readonly consented_at: Date;
 }
 
-export interface PrivatePluginOptions extends ReviewOptions {
+export interface PrivatePluginOptions extends UpdateReviewOptions {
   readonly trust?: PrivateTrustConfig | null;
   readonly store?: string;
   readonly checkoutRoot?: string;
@@ -437,9 +453,13 @@ export async function installPrivatePlugin(
 // A card that erases less for a purpose is refused by the database, on every
 // path that replaces a manifest, unless the owner accepted it in the same
 // transaction. The acceptance is recorded only for the owner.
-// A record type that more people could read works the same way, and the approval
-// covers only the types and levels it names.
-async function acceptReviews(client: pg.PoolClient, pluginId: string, options: ReviewOptions) {
+// A record type that more people could read works the same way, only for an update, and
+// the database compares the whole review. Both functions take the team lock first.
+async function acceptReviews(
+  client: pg.PoolClient,
+  pluginId: string,
+  options: UpdateReviewOptions,
+) {
   if (options.acceptWeakerErasure === true) {
     const accepted = await client.query<{ accepted: boolean }>(
       "select weft.accept_weaker_erasure($1) as accepted",
@@ -447,11 +467,10 @@ async function acceptReviews(client: pg.PoolClient, pluginId: string, options: R
     );
     if (accepted.rows[0]?.accepted !== true) return answer("denied");
   }
-  // An approval read for another plugin approves nothing here: the database asks again.
-  if (options.acceptRecordAccess?.plugin === pluginId) {
+  if (options.acceptRecordAccess) {
     const accepted = await client.query<{ accepted: boolean }>(
-      "select weft.accept_record_access($1,$2::jsonb) as accepted",
-      [pluginId, JSON.stringify(options.acceptRecordAccess.types)],
+      "select weft.accept_record_access($1::jsonb) as accepted",
+      [JSON.stringify(options.acceptRecordAccess)],
     );
     if (accepted.rows[0]?.accepted !== true) return answer("denied");
   }
@@ -468,7 +487,7 @@ export async function restorePlugin(
   options: Omit<PrivatePluginOptions, "acceptRecordAccess"> = {},
 ): Promise<PluginTransition> {
   if (!isPluginId(id)) return { answer: "invalid" };
-  const restored = await transition(() =>
+  return transition(() =>
     asViewer(business, companyId, actor, async (client) => {
       const row = (
         await client.query<{
@@ -529,17 +548,7 @@ export async function restorePlugin(
         [id, expected],
       );
     }),
-  ).catch((error: unknown) => {
-    // Translate only the access guard, after the failed transaction has rolled back.
-    if (
-      code(error) === "23514" &&
-      error instanceof Error &&
-      error.message === "record access cannot widen"
-    )
-      return { answer: "restore_would_widen_access" as const };
-    throw error;
-  });
-  return restored.answer === "access_review" ? { answer: "restore_would_widen_access" } : restored;
+  );
 }
 
 /** Install the release card by its compiled identity. */

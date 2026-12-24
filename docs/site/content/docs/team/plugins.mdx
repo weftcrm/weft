@@ -155,7 +155,7 @@ To return to the last installed version, select **Restore version** on the plugi
 
 If restoring the previous version would remove owner-only access (`access: "owner"`) from a company-scoped record type, Weft blocks the restore (`restore_would_widen_access`) and keeps the current version installed. Ask the publisher for a newer version that keeps owner-only access. The same applies when the previous version would let other people read a reserved type.
 
-An update can give a record type that only you read to the people with a permission. Weft stops and shows the plugin, each record type and who will read it. Tick the approval and confirm the update to go on. The records already saved open together with the new ones, and the history keeps your approval. Without it the installed version stays. An update that reserves more data needs no approval.
+An update can give a record type that only you read to the people with the permission **Reserved company data**. Weft stops and shows the plugin, each record type and who will read it. Tick the approval and confirm the update to go on. The records already saved open together with the new ones, and the history keeps your approval. Your approval counts once, for that package and for the plugin as it is installed at that moment. If either changes, Weft asks again. Without it the installed version stays. An update that reserves more data needs no approval.
 
 Before a scheduled rollout, test both versions on the same synthetic records, including disable and enable. Keep a backup. If compatibility fails, keep the current release and notify the publisher. After 90 days of incompatibility, ask the owner whether to disable the plugin.
 

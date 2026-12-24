@@ -75,18 +75,6 @@ export function erasureUpgrade(
   return changed ? "stricter" : "same";
 }
 
-// A level never goes away. The only way down is from the owner to plugin.reserved, and
-// there the database asks the owner first.
-function levelAllowed(before: string | undefined, after: string | undefined) {
-  return (
-    after !== undefined &&
-    (before === undefined ||
-      before === after ||
-      after === "owner" ||
-      (before === "owner" && after === "plugin.reserved"))
-  );
-}
-
 export function additiveUpgrade(before: PluginManifest, after: PluginManifest) {
   return (
     before.id === after.id &&
@@ -95,7 +83,8 @@ export function additiveUpgrade(before: PluginManifest, after: PluginManifest) {
     Object.entries(before.data.companySchemas ?? {}).every(
       ([key, schema]) =>
         isDeepStrictEqual(schema, after.data.companySchemas?.[key]) ||
-        (levelAllowed(schema.access, after.data.companySchemas?.[key]?.access) &&
+        // A level never goes away. From the owner to the permission the database asks first.
+        (after.data.companySchemas?.[key]?.access !== undefined &&
           isDeepStrictEqual(
             { ...schema, access: after.data.companySchemas?.[key]?.access },
             after.data.companySchemas?.[key],

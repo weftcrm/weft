@@ -86,9 +86,11 @@ Each group comes from one permission of Site manager, Sales, Warehouse or Read o
 
 ### Reserved company data
 
-Some plugins keep company data that only the owner reads, or only the owner and the people with a permission, such as the recipes of a workshop. The field **Reserved company data** in the group **Plugins** gives that permission. It opens the reserved company data of every installed plugin that uses it, not of one plugin. It lets people read, never change. Data that a plugin keeps for the owner alone stays closed.
+Some plugins keep company data that only the owner reads, or only the owner and the people with a permission, such as the recipes of a workshop. The field **Reserved company data** in the group **Plugins** gives that permission. It opens the reserved company data of every installed plugin that uses it, not of one plugin. It is a permission of the company: it cannot be limited to a site or to a person’s own records, and a person keeps it when you change their sites. It lets people read, never change. Data that a plugin keeps for the owner alone stays closed.
 
-Remove the role, or deactivate the person, and the access ends at the next request. This includes pages already open and prepared files.
+Remove the role, or deactivate the person, and the server refuses their next request, also for prepared files and links they issued. A page already open clears itself at its next check: when they return to it, and every 15 seconds while it is visible.
+
+While a plugin is disabled, failed its verification or is removed, only the owner reads its reserved data and the sheets and documents made from it.
 
 ## How a permission works
 

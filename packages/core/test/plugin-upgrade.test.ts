@@ -58,13 +58,13 @@ it("only accepts additions declared by the card and preserves stable bindings", 
   };
   expect(additiveUpgrade(standalone, restricted)).toBe(true);
   expect(additiveUpgrade(restricted, standalone)).toBe(false);
-  // The database asks the owner before a permission admits new readers.
+  // The database asks the owner before the permission admits new readers.
   const reserved = {
     ...standalone,
     data: {
       ...standalone.data,
       companySchemas: {
-        "prices.list": { scope: "company" as const, access: "plugin.reserved" },
+        "prices.list": { scope: "company" as const, access: "plugin.reserved" as const },
       },
     },
   };
@@ -72,17 +72,6 @@ it("only accepts additions declared by the card and preserves stable bindings", 
   expect(additiveUpgrade(reserved, restricted)).toBe(true);
   expect(additiveUpgrade(restricted, reserved)).toBe(true);
   expect(additiveUpgrade(reserved, standalone)).toBe(false);
-  const named = {
-    ...standalone,
-    data: {
-      ...standalone.data,
-      companySchemas: { "prices.list": { scope: "company" as const, access: "contact.name" } },
-    },
-  };
-  expect(additiveUpgrade(standalone, named)).toBe(true);
-  expect(additiveUpgrade(named, restricted)).toBe(true);
-  for (const before of [restricted, reserved]) expect(additiveUpgrade(before, named)).toBe(false);
-  expect(additiveUpgrade(named, reserved)).toBe(false);
   expect(additiveUpgrade(shared, reserved)).toBe(false);
   expect(additiveUpgrade(shared, standalone)).toBe(false);
   expect(additiveUpgrade(standalone, shared)).toBe(false);
