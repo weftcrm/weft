@@ -11,7 +11,8 @@
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { resolve, sep } from "node:path";
 import { formatManifestIssue, type ManifestErrorCode } from "./errors.ts";
-import { checkManifestJson, MAX_MANIFEST_BYTES } from "./json.ts";
+import { checkManifestJson } from "./json.ts";
+import { MAX_MANIFEST_BYTES } from "./names.ts";
 import { type CheckResult, refused } from "./validate.ts";
 
 const USAGE = "weft plugin check <manifest.json> [--lang it|en]\n";
