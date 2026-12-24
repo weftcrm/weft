@@ -81,7 +81,7 @@ const send = (message) => post(JSON.stringify(message));
 const receive = ({ data }) => {
   const message = JSON.parse(data);
   if (message.type === "ping") send({ type: "pong" });
-  if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: message.colorScheme }));
+  if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: message.colorScheme, view: message.view }));
   if (message.type === "answer") settle(message.id, message.answer);
 };
 // A call that has its answer is over: what still waits for the port must not leave after it.
@@ -119,6 +119,7 @@ const ask = (message) => new Promise((resolve) => {
 const weft = Object.freeze({
   opened,
   call: (operation, input) => ask({ type: "call", operation, input }),
+  propose: (lines) => ask({ type: "propose", lines }),
   close: () => {
     finish();
     send({ type: "close" });

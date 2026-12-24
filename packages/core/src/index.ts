@@ -520,6 +520,8 @@ export {
 } from "./plugin-runner/interactive.ts";
 export {
   type LivePluginScreen,
+  listPluginScreens,
+  openPluginScreen,
   type PluginScreenRequest,
   pluginsWithUnreadableScreens,
   readPluginScreen,

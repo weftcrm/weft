@@ -35,6 +35,8 @@ export interface InteractiveRequest {
   readonly input: unknown;
   /** One UUID for one intention to write. The page sends it again after a lost answer. */
   readonly key?: unknown;
+  /** The screen that asks, and the package it was drawn from. */
+  readonly screen?: { readonly id: string; readonly packageDigest: string };
   /** Ends when the person leaves the page. */
   readonly signal: AbortSignal;
 }
@@ -173,9 +175,19 @@ async function interactive(
   const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
   if (!pkg) return refused("plugin_disabled");
   if (pkg.answer !== "verified" || !pkg.digest) return refused("plugin_invalid");
+  const { screen } = request;
+  // A page drawn from another package may not speak for this one.
+  if (screen && screen.packageDigest !== pkg.packageDigest) return refused("plugin_updated");
   const checked = checkStoredManifest(pkg.manifest);
   if (!checked.ok) return refused("plugin_invalid");
   const { manifest } = checked;
+  if (
+    screen &&
+    !manifest.screens?.some(
+      ({ id, operations }) => id === screen.id && operations.includes(operation),
+    )
+  )
+    return refused("invalid");
   const action = manifest.actions.find((a) => `${a.id}@${a.version}` === operation);
   const card: InteractiveCard | undefined = action?.interactive;
   if (!action || !card) return refused("invalid");

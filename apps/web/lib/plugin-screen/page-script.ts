@@ -1,0 +1,273 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+
+/**
+ * Plain browser JavaScript of Weft's page around a plugin screen. Static: everything about the
+ * screen comes from the page's own JSON block.
+ *
+ * Nothing from the frame is trusted. It can only send short JSON text through the port this
+ * page gave it, name one of its own operations, propose lines for a quote in the closed fields
+ * of its signed card, and ask to close.
+ */
+export const PAGE_SCRIPT = `
+"use strict";
+const config = JSON.parse(document.getElementById("config").textContent);
+const el = (id) => document.getElementById(id);
+const SECOND = 1000, CHECK_EVERY = 30 * SECOND, RETRY_AFTER = 5 * SECOND, CONFIRM_WITHIN = 120 * SECOND;
+const SHARED = "weft.screen.shared", MOUNTED = "weft.screen.mounted";
+
+// A television shows this bar too. Only a press of the button brings the name back.
+let shared = true;
+try { shared = localStorage.getItem(SHARED) === "1"; } catch {}
+const showName = () => {
+  el("who").hidden = shared;
+  el("shared").setAttribute("aria-pressed", String(shared));
+};
+el("shared").onclick = () => {
+  shared = !shared;
+  try { localStorage.setItem(SHARED, shared ? "1" : "0"); } catch {}
+  showName();
+};
+showName();
+
+let frame, port, ready = false, loadedAt = 0, startedAt = 0, over = false;
+let confirmedAt = Date.now(), nextCheck = 0, grace = 0, checking = false, silent = 0, lastTick = Date.now();
+let messages = [], calls = [], calling = false;
+const leaving = new AbortController();
+const mark = (value) => {
+  try { value ? sessionStorage.setItem(MOUNTED, value) : sessionStorage.removeItem(MOUNTED); } catch {}
+};
+const marked = () => {
+  try { return sessionStorage.getItem(MOUNTED) === location.pathname; } catch { return false; }
+};
+const post = (message) => port && port.postMessage(JSON.stringify(message));
+const say = (text) => { if (el("status").textContent !== text) el("status").textContent = text; };
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function cover(text) {
+  el("cover").textContent = text;
+  el("cover").hidden = !text;
+  if (frame) frame.style.visibility = text ? "hidden" : "visible";
+}
+
+function end(reason) {
+  if (over) return;
+  over = true;
+  leaving.abort();
+  if (port) port.close();
+  if (frame) frame.remove();
+  port = frame = undefined;
+  mark("");
+  say("");
+  el("who").remove();
+  el("shared").remove();
+  el("stage").hidden = true;
+  el("reason").textContent = config.text.ended[reason];
+  el("ended").hidden = false;
+  el("reason").focus();
+}
+el("again").onclick = () => location.reload();
+
+// Whether this person may still have this screen open. A refusal closes it at once. Without an
+// answer it stays, and the question is asked again until two minutes have passed.
+async function check() {
+  if (checking || over) return;
+  checking = true;
+  let status;
+  try {
+    const response = await fetch(config.check, {
+      method: "POST",
+      cache: "no-store",
+      redirect: "manual",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ package: config.screen.packageDigest }),
+      signal: AbortSignal.any([leaving.signal, AbortSignal.timeout(20 * SECOND)]),
+    });
+    const json = (response.headers.get("content-type") || "").startsWith("application/json");
+    if (json) status = (await response.json()).status;
+    else if (response.status === 403) status = "session";
+  } catch {}
+  checking = false;
+  if (over) return;
+  if (status === "ok") {
+    confirmedAt = Date.now();
+    nextCheck = confirmedAt + CHECK_EVERY;
+    grace = 0;
+    say("");
+    if (ready) cover("");
+  } else if (typeof status === "string" && status !== "busy" && status !== "unavailable") {
+    end(Object.hasOwn(config.text.ended, status) ? status : "failed");
+  } else {
+    nextCheck = Date.now() + RETRY_AFTER;
+    if (status !== "busy") say(config.text.lost);
+  }
+}
+
+function tick() {
+  if (over) return;
+  const now = Date.now(), gap = now - lastTick;
+  lastTick = now;
+  // The clock of the device was set back.
+  if (now < confirmedAt) confirmedAt = nextCheck = now;
+  const age = now - confirmedAt;
+  // The device slept, or the tab was away: hide the screen until the rights are confirmed.
+  if (gap > 5 * SECOND) {
+    silent = 0;
+    if (age > CHECK_EVERY) {
+      cover(config.text.checking);
+      grace = now + 20 * SECOND;
+      nextCheck = now;
+    }
+  }
+  if (age >= CONFIRM_WITHIN && now >= grace) return end("offline");
+  if (now >= nextCheck) check();
+  if (!ready) {
+    if (loadedAt ? now - loadedAt > 10 * SECOND : now - startedAt > 60 * SECOND) end("failed");
+    return;
+  }
+  if (++silent > 10) return end("stuck");
+  post({ type: "ping" });
+}
+
+function receive({ data }) {
+  if (over) return;
+  let message;
+  try { if (typeof data === "string" && data.length <= 70000) message = JSON.parse(data); } catch {}
+  const type = message && typeof message === "object" ? message.type : undefined;
+  if (type === "pong") silent = 0;
+  // One pong a second is the pace of the pings. Everything else has a budget.
+  const now = Date.now();
+  messages = messages.filter((at) => now - at < 10 * SECOND);
+  messages.push(now);
+  if (messages.length > 72) return end("failed");
+  if (type === "ready" && !ready) {
+    ready = true;
+    silent = 0;
+    post({ type: "open", view: "full", locale: config.locale, colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" });
+    cover("");
+  }
+  if (type === "close") end("closed");
+  if (!ready || !Number.isSafeInteger(message.id)) return;
+  if (type === "call") call(message);
+  // No page of Weft takes the lines yet. The one that will must check them again on the server.
+  if (type === "propose") post({ type: "answer", id: message.id, answer: { status: proposed(message.lines) ? "unavailable" : "invalid" } });
+}
+
+const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+const closed = (value, rules) =>
+  plain(value) &&
+  Object.entries(value).every(([name, given]) => {
+    if (!Object.hasOwn(rules, name)) return false;
+    const rule = rules[name];
+    return Array.isArray(rule) ? rule.includes(given) : Number.isSafeInteger(given) && given >= rule.min && given <= rule.max;
+  });
+// One to eight lines with fields of the card and nothing else. A name, a contact, a price, a
+// discount, a tax or free text has no place to go. Whether a line is complete and still sold is
+// for the database to say.
+const proposed = (lines) =>
+  Array.isArray(lines) && lines.length > 0 && lines.length <= 8 &&
+  lines.every((line) => {
+    if (!plain(line) || Object.keys(line).length !== 2 || !plain(line.data)) return false;
+    if (typeof line.kind !== "string" || !Object.hasOwn(config.lines, line.kind)) return false;
+    const { fields, parts } = config.lines[line.kind];
+    if (!parts) return closed(line.data, fields);
+    const { parts: given, ...data } = line.data;
+    return closed(data, fields) && Array.isArray(given) && given.length > 0 && given.length <= 8 && given.every((part) => closed(part, parts));
+  });
+
+// Weft adds the contact and, for a call that may write, the key. The screen cannot choose them.
+async function call({ id, operation, input }) {
+  const answer = (value) => post({ type: "answer", id, answer: value });
+  if (typeof operation !== "string" || !Object.hasOwn(config.operations, operation)) return answer({ status: "invalid" });
+  const started = Date.now();
+  calls = calls.filter((at) => started - at < 60 * SECOND);
+  if (calls.length >= 30) return answer({ status: "limited" });
+  if (calling) return answer({ status: "busy" });
+  calls.push(started);
+  calling = true;
+  const body = JSON.stringify({
+    contactId: config.contactId,
+    operation,
+    input,
+    ...(config.operations[operation].writes ? { key: crypto.randomUUID() } : {}),
+    screen: config.screen,
+  });
+  let value = { status: "lost" };
+  for (let turn = 0, busy = 0; !over && Date.now() - started < CONFIRM_WITHIN; turn++) {
+    if (turn) await wait(Math.min(8, 2 ** (turn - 1)) * SECOND);
+    let reply, code = 0;
+    try {
+      const response = await fetch(config.call, {
+        method: "POST",
+        cache: "no-store",
+        redirect: "manual",
+        headers: { "content-type": "application/json" },
+        body,
+        signal: AbortSignal.any([leaving.signal, AbortSignal.timeout(60 * SECOND)]),
+      });
+      code = response.status;
+      if ((response.headers.get("content-type") || "").startsWith("application/json")) reply = await response.json();
+    } catch {}
+    if (over) return;
+    if (reply && reply.status === "busy" && ++busy < 5) continue;
+    if (reply && typeof reply.status === "string") {
+      value = reply;
+      break;
+    }
+    // Weft itself answers this one without JSON: the session has ended.
+    if (code === 403) {
+      value = { status: "permission_lost" };
+      break;
+    }
+    say(config.text.lost);
+    check();
+  }
+  calling = false;
+  answer(value);
+  if (value.status === "permission_lost" || value.status.startsWith("plugin_")) check();
+}
+
+function open() {
+  startedAt = Date.now();
+  mark(location.pathname);
+  frame = document.createElement("iframe");
+  frame.setAttribute("sandbox", "allow-scripts");
+  frame.setAttribute("allow", "");
+  frame.setAttribute("referrerpolicy", "no-referrer");
+  frame.title = config.frameTitle;
+  frame.src = config.frame;
+  frame.style.visibility = "hidden";
+  frame.onload = () => {
+    // One document only. A second one means that the frame tried to go somewhere.
+    if (loadedAt) return end("failed");
+    loadedAt = Date.now();
+    const channel = new MessageChannel();
+    port = channel.port1;
+    port.onmessage = receive;
+    frame.contentWindow.postMessage("weft", "*", [channel.port2]);
+  };
+  el("stage").append(frame);
+  nextCheck = Date.now() + CHECK_EVERY;
+}
+
+addEventListener("pagehide", () => {
+  over = true;
+  leaving.abort();
+  if (frame) frame.remove();
+  mark("");
+});
+addEventListener("pageshow", (event) => { if (event.persisted) location.reload(); });
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) { tick(); check(); }
+});
+addEventListener("online", () => check());
+// The keyboard of a tablet covers part of the page: keep the frame in the part that is seen.
+if (window.visualViewport) visualViewport.addEventListener("resize", () => {
+  if (visualViewport.scale === 1) document.body.style.height = visualViewport.height + "px";
+});
+
+if (!isSecureContext) end("insecure");
+else if (marked()) end("interrupted");
+else open();
+el("title").focus();
+setInterval(tick, SECOND);
+`;

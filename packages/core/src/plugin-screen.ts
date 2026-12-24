@@ -1,9 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { isPluginId } from "@weft/plugin-manifest";
+import { isPluginId, type LineField, type PluginManifest } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
-import { asViewer, ViewerMismatchError } from "./contacts.ts";
+import { asViewer, canReadContact, ViewerMismatchError } from "./contacts.ts";
+import {
+  issuePluginContext,
+  PluginContextContendedError,
+  type PluginContextTarget,
+  releasePluginContext,
+} from "./plugin-context.ts";
 import { INTEGRITY_UNAVAILABLE } from "./plugin-integrity/index.ts";
+import { UUID } from "./plugin-runner/protocol.ts";
 import {
   installationSettings,
   loadPrivatePlugin,
@@ -14,13 +21,24 @@ import {
 export interface LivePluginScreen {
   readonly status: "ok";
   readonly screen: PluginScreen;
+  readonly publisher: string;
   /** The package the files come from. A page keeps it, so a newer package is noticed. */
   readonly packageDigest: string;
-  /** The operations that its card lets this screen ask for. */
-  readonly operations: readonly string[];
+  /** What the screen may ask for, and whether the call may write and so needs a key. */
+  readonly operations: Readonly<Record<string, { readonly writes: boolean }>>;
+  /** What the screen may propose for a quote: the kinds of line with rules on the signed card. */
+  readonly lines: Readonly<Record<string, ScreenLine>>;
+}
+/** Every field a line can have, with its closed list of values or the ends of its range. */
+type LineRules = Readonly<
+  Record<string, readonly string[] | { readonly min: number; readonly max: number }>
+>;
+export interface ScreenLine {
+  readonly fields: LineRules;
+  readonly parts?: LineRules;
 }
 export type ScreenRefusal =
-  /** This person can start no operation of this plugin, or it is off. No file was read. */
+  /** This person can start no operation of this plugin, or none on this contact, or it is off. */
   | "permission_lost"
   /** No such screen in the live package. */
   | "missing"
@@ -28,6 +46,7 @@ export type ScreenRefusal =
   | "plugin_invalid"
   | "plugin_updated"
   /** Nothing was decided. The same question can be asked again. */
+  | "busy"
   | "unavailable";
 export type ScreenAnswer = LivePluginScreen | { readonly status: ScreenRefusal };
 
@@ -37,6 +56,9 @@ export interface PluginScreenRequest {
   /** The package the page was opened with. */
   readonly packageDigest?: string;
 }
+
+const isRefusal = (error: unknown) =>
+  error instanceof ViewerMismatchError || (error as { code?: string } | null)?.code === "42501";
 
 /**
  * The interactive operations of a plugin that the role and the branches of this person allow, also
@@ -60,11 +82,7 @@ async function startableOperations(
       return rows[0]?.operations ?? [];
     });
   } catch (error) {
-    if (
-      error instanceof ViewerMismatchError ||
-      (error as { code?: string } | null)?.code === "42501"
-    )
-      return [];
+    if (isRefusal(error)) return [];
     throw error;
   }
 }
@@ -87,7 +105,7 @@ export async function readPluginScreenAs(
   if (startable.length === 0) return { status: "permission_lost" };
   const live = await readPluginScreen(jobs, companyId, request, options);
   if (live.status !== "ok") return live;
-  return live.operations.some((operation) => startable.includes(operation))
+  return Object.keys(live.operations).some((operation) => startable.includes(operation))
     ? live
     : { status: "permission_lost" };
 }
@@ -113,6 +131,74 @@ export async function pluginsWithUnreadableScreens(
   return found;
 }
 
+function operationsOf(manifest: PluginManifest, references: readonly string[]) {
+  const operations: Record<string, { writes: boolean }> = {};
+  for (const reference of references) {
+    const action = manifest.actions.find((a) => `${a.id}@${a.version}` === reference);
+    if (action?.interactive) operations[reference] = { writes: action.risk === "internal_write" };
+  }
+  return operations;
+}
+
+const rulesOf = (fields: readonly LineField[]): LineRules =>
+  Object.fromEntries(
+    fields.map(({ key, values, min = 0, max = 0 }) => [
+      key,
+      values ? Object.keys(values) : { min, max },
+    ]),
+  );
+
+function linesOf(manifest: PluginManifest) {
+  const lines: Record<string, ScreenLine> = {};
+  for (const { key, check } of manifest.data.adds.lineKinds)
+    if (check)
+      lines[key] = {
+        fields: rulesOf(check.fields),
+        ...(check.parts && {
+          parts: { part: Object.keys(check.parts.names), ...rulesOf(check.parts.fields) },
+        }),
+      };
+  return lines;
+}
+
+/** The live package with the settings that may show a screen, also in a published installation. */
+async function loadScreens(
+  jobs: pg.Pool,
+  companyId: string,
+  pluginId: string,
+  options: PrivatePluginOptions,
+  screen?: string,
+) {
+  const { trust, store } = await installationSettings(options);
+  return loadPrivatePlugin(jobs, companyId, pluginId, null, {
+    ...options,
+    trust,
+    ...(store !== undefined && { store }),
+    ...(screen !== undefined && { screen }),
+  });
+}
+
+/**
+ * The names of the screens, for the contact tab of a plugin whose code a published installation
+ * does not run there. The rest of the tab stays closed.
+ */
+export async function listPluginScreens(
+  jobs: pg.Pool,
+  companyId: string,
+  pluginId: string,
+  options: PrivatePluginOptions = {},
+) {
+  const pkg = await loadScreens(jobs, companyId, pluginId, options);
+  if (pkg?.answer !== "verified" || !pkg.manifest.screens) return null;
+  const view = pkg.manifest.ui.find(({ slot }) => slot === "contact.detail.tab");
+  return view?.content
+    ? {
+        title: view.content.title,
+        screens: pkg.manifest.screens.map(({ id, title }) => ({ id, title })),
+      }
+    : null;
+}
+
 /** The files of one screen of a live package. It asks nothing about a person or a contact. */
 export async function readPluginScreen(
   jobs: pg.Pool,
@@ -122,13 +208,7 @@ export async function readPluginScreen(
 ): Promise<ScreenAnswer> {
   const { pluginId, screen: id, packageDigest } = request;
   if (!isPluginId(pluginId) || !id) return { status: "missing" };
-  const { trust, store } = await installationSettings(options);
-  const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, {
-    ...options,
-    trust,
-    ...(store !== undefined && { store }),
-    screen: id,
-  });
+  const pkg = await loadScreens(jobs, companyId, pluginId, options, id);
   if (!pkg) return { status: "plugin_disabled" };
   if (pkg.answer !== "verified")
     return { status: pkg.answer === INTEGRITY_UNAVAILABLE ? "unavailable" : "plugin_invalid" };
@@ -139,7 +219,56 @@ export async function readPluginScreen(
   return {
     status: "ok",
     screen: pkg.screen,
+    publisher: pkg.manifest.publisher,
     packageDigest: pkg.packageDigest,
-    operations: declared.operations,
+    operations: operationsOf(pkg.manifest, declared.operations),
+    lines: linesOf(pkg.manifest),
   };
+}
+
+/**
+ * Whether this person may have this screen open on this contact now: the rule of an
+ * interactive call, without a call. The person comes first, as in `readPluginScreenAs`. A page
+ * asks again while it is open.
+ */
+export async function openPluginScreen(
+  business: pg.Pool,
+  jobs: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  request: PluginScreenRequest & { readonly contactId: string },
+  options: PrivatePluginOptions = {},
+): Promise<ScreenAnswer> {
+  const { contactId } = request;
+  if (!UUID.test(contactId)) return { status: "missing" };
+  const live = await readPluginScreenAs(business, jobs, companyId, actor, request, options);
+  if (live.status === "permission_lost") {
+    // The plugin can be off. A person who may read this contact is told so, and nobody else.
+    const visible = await canReadContact(business, companyId, actor, contactId).catch((error) => {
+      if (isRefusal(error)) return false;
+      throw error;
+    });
+    if (!visible) return live;
+    const found = await readPluginScreen(jobs, companyId, request, options);
+    return found.status === "ok" ? live : found;
+  }
+  if (live.status !== "ok") return live;
+  const target: PluginContextTarget = {
+    companyId,
+    actor,
+    pluginId: request.pluginId,
+    publisher: live.publisher,
+    operation: "core.plugin.records@1",
+    targetId: contactId,
+  };
+  try {
+    const token = await issuePluginContext(business, target);
+    if (token === null) return { status: "permission_lost" };
+    // A context that is not given back ends by itself in thirty seconds.
+    await releasePluginContext(business, target, token).catch(() => undefined);
+    return live;
+  } catch (error) {
+    if (error instanceof PluginContextContendedError) return { status: "busy" };
+    throw error;
+  }
 }
