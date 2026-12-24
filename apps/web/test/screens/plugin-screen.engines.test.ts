@@ -56,7 +56,7 @@ import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/co
 import { NextRequest } from "next/server";
 import type pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { workshopFiles } from "../../../../examples/workshop/package";
+import { withShelf, workshopFiles } from "../../../../examples/workshop/package";
 import { POST as checkRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/check/route";
 import { GET as pageRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/route";
 import { POST as secondRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/second/route";
@@ -64,7 +64,7 @@ import { GET as frameRoute } from "../../app/plugins/[pluginId]/screens/[screen]
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
 import { GUARD, PROOF } from "../../lib/plugin-screen/frame";
 import { proxy } from "../../proxy";
-import { BROKEN, hostileScript, LINKS, MOVES, OPERATION, REQUESTS } from "./hostile-screen";
+import { BROKEN, hostileScript, LINE, LINKS, MOVES, OPERATION, REQUESTS } from "./hostile-screen";
 
 const ENGINES = { chromium, firefox, webkit } as const;
 const GUIDE = join(
@@ -130,6 +130,9 @@ const stage = {
   checks: 0,
   /** Holds the answer of a check, with the body of its question. */
   check: async (_body: string) => {},
+  /** What the server says to a proposal. The real route has its own tests, with the database. */
+  propose: async (): Promise<Response> => Response.json({ status: "unavailable" }),
+  proposed: [] as { package: string; lines: unknown }[],
   /** The same for the list of contacts of the window. */
   list: async () => {},
 };
@@ -173,6 +176,10 @@ async function handle(request: NextRequest): Promise<Response> {
       const answer = await checkRoute(request, context);
       await check(body);
       return answer;
+    }
+    if (verb === "POST" && last === "propose") {
+      stage.proposed.push(await request.json());
+      return stage.propose();
     }
     if (verb === "GET" && last === undefined) {
       const page = await pageRoute(request, context);
@@ -257,50 +264,19 @@ const cookie = (token: string) => ({
   sameSite: "Lax" as const,
 });
 
-/** A kind of quote line with rules, for the proposals of the hostile screen. */
-const name = (text: string) => ({ it: text, en: text });
-const SHELF = {
-  key: "workshop.shelf",
-  schema: "./schemas/shelf.json",
-  capability: "sales.quotes",
-  version: "1.0.0",
-  printable: true,
-  itemRef: "price",
-  check: {
-    name: name("Shelf"),
-    text: name("Shelf {model} {width} cm"),
-    fields: [
-      { key: "model", name: name("Model"), values: { oak: name("Oak"), pine: name("Pine") } },
-      { key: "width", name: name("Width"), min: 60, max: 120 },
-    ],
-    item: ["model", "width"],
-    parts: {
-      names: { left: name("Left"), right: name("Right") },
-      fields: [
-        { key: "finish", name: name("Finish"), values: { raw: name("Raw"), oil: name("Oil") } },
-      ],
-      layouts: [{ parts: ["left", "right"], when: {} }],
-    },
-    rows: [{ when: { finish: { in: ["raw", "oil"] } } }],
-  },
-};
-
 /** Installs the next version of the sample plugin, with this script or its own. */
 async function install(script?: string, people?: 2) {
-  const files = workshopFiles(WORKSHOP);
+  // Every version has the shelf: an upgrade may not take a line kind away.
+  const files = withShelf(WORKSHOP, workshopFiles(WORKSHOP));
   const card = JSON.parse(files["manifest.json"]);
   card.version = `1.${version++}.0`;
   if (people) card.screens[0].people = people;
-  // Every version has it: an upgrade may not take a line kind away.
-  card.requiresCapabilities = { "sales.quotes": "1.0.0" };
-  card.data.adds.lineKinds = [...(card.data.adds.lineKinds ?? []), SHELF];
   const raw = JSON.stringify(
     createPrivatePluginPackage({
       companyId: company,
       files: {
         ...files,
         "manifest.json": JSON.stringify(card),
-        "schemas/shelf.json": "{}",
         ...(script !== undefined && { "screens/guide.js": script }),
       },
       publisherPrivateKey: publisher.privateKey,
@@ -468,6 +444,8 @@ beforeEach(() => {
     given: 0,
     checks: 0,
     check: async () => {},
+    propose: async () => Response.json({ status: "unavailable" }),
+    proposed: [],
     list: async () => {},
   });
   arrived = new Set();
@@ -1076,6 +1054,24 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await expect.poll(() => answers.length, PATIENT).toBe(2);
     answers[1]?.({ millimetres: 2 });
     expect(await report).toEqual({ status: "ok", output: { millimetres: 2 } });
+
+    // A proposal opens a page with the name, so an old one opens nothing and is not repeated.
+    for (const how of ["back", "press"] as const) {
+      const waits: (() => void)[] = [];
+      const href = `/vendite/quotes/new?contact=${contactId}`;
+      stage.propose = () =>
+        new Promise((resolve) => waits.push(() => resolve(Response.json({ status: "ok", href }))));
+      const offer = await one("offer");
+      await expect.poll(() => waits.length).toBe(1);
+      if (how === "press") await offer.page.getByRole("button", { name: "Show name" }).click();
+      const at = offer.page.url();
+      await ends[how](offer.page);
+      waits[0]?.();
+      expect(await offer.report, how).toEqual([{ status: "unavailable" }, "Hostile"]);
+      await offer.page.waitForTimeout(200);
+      expect(offer.page.url(), how).toBe(at);
+      expect(waits, how).toHaveLength(1);
+    }
     expect(calls[1]).toEqual(calls[0]);
   }, 40_000);
 
@@ -1098,7 +1094,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     expect(stage.checks).toBe(checks);
   }, 20_000);
 
-  it("lets a call leave after a return only when the rights are confirmed again", async () => {
+  it("lets a call or a proposal leave after a return only when the rights are confirmed again", async () => {
     let give = () => {};
     const { page, report, calls } = await one("ask", {
       answer: async () =>
@@ -1121,7 +1117,29 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await open(page);
     expect(calls).toHaveLength(2);
     expect(calls[1]).toEqual(calls[0]);
-  }, 20_000);
+
+    const href = `/vendite/quotes/new?contact=${contactId}`;
+    stage.propose = async () => Response.json({ status: "ok", href });
+    const choice = await one("nothing");
+    await open(choice.page);
+    const again = new Promise<void>((resolve) => {
+      give = resolve;
+    });
+    stage.check = () => again;
+    await comeBack(choice.page);
+    await inside(choice.page)
+      .locator("body")
+      .evaluate((_, line) => {
+        const { weft } = window as unknown as { weft: { propose(lines: unknown[]): void } };
+        weft.propose([line]);
+      }, LINE);
+    await choice.page.waitForTimeout(2_500);
+    await covered(choice.page);
+    expect(stage.proposed).toEqual([]);
+    give();
+    await choice.page.waitForURL(base + href);
+    expect(stage.proposed).toHaveLength(1);
+  }, 30_000);
 
   it("joins quick returns into one last check, and stays covered until its answer", async () => {
     const { page } = await one("nothing");
@@ -1339,10 +1357,70 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
       answer: async () => Response.json({ status: "ok", cases: [...good, ...bad] }),
     });
     expect(await report).toEqual([...good.map(() => "unavailable"), ...bad.map(() => "invalid")]);
-    // A proposal stays in this page: nothing went to the server, and the screen is still open.
+    // Only the lines in the right form went to the server, and the screen is still open.
+    expect(stage.proposed.map(({ lines }) => lines)).toEqual(good);
     expect(calls).toHaveLength(1);
     expect(await ended(page).isVisible()).toBe(false);
   }, 15_000);
+
+  it("opens the page of a proposal, or says in its own bar why there is none", async () => {
+    const note = (page: Page) => page.locator("#note");
+    const href = `/vendite/quotes/new?contact=${contactId}`;
+    stage.propose = async () => Response.json({ status: "ok", href });
+    const opened = await one("offer");
+    await opened.page.waitForURL(base + href);
+    // Its report may still arrive, and must not count as the one of the next page.
+    await Promise.race([opened.report.catch(() => {}), opened.page.waitForTimeout(1_000)]);
+    expect(stage.proposed).toEqual([
+      { package: expect.stringMatching(/^[0-9a-f]{64}$/), lines: [LINE] },
+    ]);
+    expect(opened.calls).toEqual([]);
+
+    // The reason is for the person. The screen gets the status alone, and stays as it was.
+    const text = "You cannot create quotes for this contact.";
+    stage.propose = async () => Response.json({ status: "refused", text });
+    const refused = await one("offer");
+    expect(await refused.report).toEqual([{ status: "refused" }, "Hostile"]);
+    await note(refused.page).getByText(text, { exact: true }).waitFor();
+    expect(await note(refused.page).getAttribute("role")).toBe("status");
+    // A check that says yes takes only its own message away.
+    const { checks } = stage;
+    await again(refused.page);
+    await expect.poll(() => stage.checks).toBeGreaterThan(checks);
+    await refused.page.waitForTimeout(200);
+    expect(await note(refused.page).innerText()).toBe(text);
+    expect(await ended(refused.page).isVisible()).toBe(false);
+
+    stage.propose = async () => new Response("a proxy says no", { status: 502 });
+    const lost = await one("offer");
+    expect(await lost.report).toEqual([{ status: "unavailable" }, "Hostile"]);
+    expect(await note(lost.page).innerText()).toMatch(/^Connection lost\./);
+    expect(await ended(lost.page).isVisible()).toBe(false);
+
+    // One turn for calls and proposals together.
+    stage.propose = async () => {
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      return Response.json({ status: "refused", text });
+    };
+    const sent = stage.proposed.length;
+    const three = await one("offers");
+    expect(await three.report).toEqual(["refused", "busy", "busy"]);
+    expect(stage.proposed).toHaveLength(sent + 1);
+    expect(three.calls).toEqual([]);
+
+    // The person lost the contact meanwhile: the check that follows closes the screen.
+    stage.propose = async () => {
+      await setPersonSites(business, company, owner, seller, []);
+      return Response.json({ status: "permission_lost" });
+    };
+    const closed = await one("offer");
+    try {
+      await ended(closed.page).waitFor();
+      expect(await reason(closed.page)).toMatch(/no longer have access/);
+    } finally {
+      await setPersonSites(business, company, owner, seller, [site]);
+    }
+  }, 30_000);
 
   it("keeps the screen open through refused, slow and lost calls, and repeats one with its key", async () => {
     const refused = await one("ask", {
@@ -1737,7 +1815,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await inside(page).getByText("1200 mm").waitFor();
     expect(calls).toMatchObject([{ operation: OPERATION, input: { width: 60, pieces: 2 } }]);
     await inside(page).getByRole("button", { name: "Propose" }).click();
-    // The right form of the lines. No page takes them yet.
+    // The right form of the lines. In this test the server has no page for them.
     await inside(page).getByText("unavailable").waitFor();
     // The person chooses the second contact, and the script asks about that one.
     await inside(page).getByRole("button", { name: "Second contact" }).click();

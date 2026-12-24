@@ -5,12 +5,8 @@
 // run it where nobody else works. It needs DATABASE_URL and the three browsers.
 //
 //   node scripts/screen-mutants.mjs [row...]
-import { spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
-import { readFileSync, writeFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
+import { runMutants } from "./run-mutants.mjs";
 
-const root = fileURLToPath(new URL("..", import.meta.url));
 const FRAME = "apps/web/lib/plugin-screen/frame.ts";
 const PAGE = "apps/web/lib/plugin-screen/page.ts";
 const SCRIPT = "apps/web/lib/plugin-screen/page-script.ts";
@@ -21,6 +17,8 @@ const LIST = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/second/rout
 const TABS = "apps/web/app/contacts/[id]/plugin-tabs/route.ts";
 const PRICES = "apps/web/app/vendite/price-lists/";
 const CATALOG = "packages/core/src/catalog-actions.ts";
+const PROPOSE = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/propose/route.ts";
+const QUOTE = "apps/web/app/vendite/quotes/new/";
 const DOCUMENT = "apps/web/app/plugins/[pluginId]/screens/[screen]/route.ts";
 const CORE = "packages/core/src/";
 const PERSON = "packages/core/migrations/0135_interactive_person.sql";
@@ -34,6 +32,8 @@ const prices = ["apps/web", "db", "test/db/price-lists.db.test.ts"];
 const exam = ["packages/core", "unit", "test/price-exam.test.ts"];
 const checked = ["packages/core", "db", "test/db/checked-lines.db.test.ts"];
 const db = ["packages/core", "db", "test/db/plugin-interactive.db.test.ts"];
+const offer = ["apps/web", "db", "test/db/quote-proposal.db.test.ts"];
+const lines = ["packages/core", "db", "test/db/checked-lines.db.test.ts"];
 const card = ["packages/plugin-manifest", "unit", "src/screens.test.ts"];
 const inEngine = (engine, title) => `plugin screen in ${engine}\\W+${title}`;
 
@@ -328,12 +328,12 @@ const rows = {
     inEngine("chromium", "keeps the screen open through"),
   ],
   "one-call": [
-    [[SCRIPT, 'if (calling) return answer({ status: "busy" });', ""]],
+    [[SCRIPT, 'if (calling) return { status: "busy" };', ""]],
     web,
     inEngine("chromium", "keeps the screen open through"),
   ],
   "call-budget": [
-    [[SCRIPT, 'if (calls.length >= 30) return answer({ status: "limited" });', ""]],
+    [[SCRIPT, 'if (calls.length >= 30) return { status: "limited" };', ""]],
     web,
     inEngine("chromium", "answers thirty"),
   ],
@@ -374,6 +374,140 @@ const rows = {
     [[SCRIPT, "lines.length > 0 && lines.length <= 8 &&", "lines.length > 0 &&"]],
     web,
     inEngine("chromium", "takes from a screen only"),
+  ],
+  "offer-turn": [
+    [[SCRIPT, "if (no) return answer(no.status);", ""]],
+    web,
+    inEngine("chromium", "opens the page of a proposal"),
+  ],
+  "offer-answer": [
+    [
+      [
+        SCRIPT,
+        'answer(status === "session" ? "permission_lost" : status);',
+        'post({ type: "answer", id, answer: reply || { status } });',
+      ],
+    ],
+    web,
+    inEngine("chromium", "opens the page of a proposal"),
+  ],
+  "offer-period": [
+    [
+      [SCRIPT, "  if (period !== mine) reply = undefined, code = 0;\n", ""],
+      [SCRIPT, "  stop.abort();\n", ""],
+    ],
+    web,
+    inEngine("chromium", "throws away every answer"),
+  ],
+  "offer-gate": [
+    [
+      [
+        SCRIPT,
+        "await leave(config.propose, () => body, Date.now() + 30 * SECOND)",
+        "await ask(config.propose, body, 30 * SECOND)",
+      ],
+    ],
+    web,
+    inEngine("chromium", "lets a call or a proposal leave"),
+  ],
+  "offer-note": [
+    [[SCRIPT, "const say = (text) => {", 'const say = (text) => { note("");']],
+    web,
+    inEngine("chromium", "opens the page of a proposal"),
+  ],
+  "offer-origin": [
+    [
+      [
+        PROPOSE,
+        'if (!sameOrigin(request.headers, authSettings().baseURL)) return reply("session", 403);',
+        "",
+      ],
+    ],
+    offer,
+    "says why a proposal does not open",
+  ],
+  "offer-kinds": [
+    [
+      [
+        PROPOSE,
+        'if (!lines.every(({ kind }) => Object.hasOwn(live.lines, kind))) return reply("invalid", 400);',
+        "",
+      ],
+    ],
+    offer,
+    "says why a proposal does not open",
+  ],
+  "offer-refused": [
+    [[PROPOSE, 'if (problem) return reply("refused", 200, { text: problem });', ""]],
+    offer,
+    "says why a proposal does not open",
+  ],
+  "offer-form": [
+    [[CORE + "quote-proposal.ts", "Object.keys(line).length === 2 &&", ""]],
+    offer,
+    "says why a proposal does not open",
+  ],
+  "offer-size": [
+    [[CORE + "quote-proposal.ts", " || text.length > MAX_PROPOSAL_CHARS", ""]],
+    offer,
+    "says why a proposal does not open",
+  ],
+  "offer-reopened": [
+    [[QUOTE + "page.tsx", "  if (used)\n", "  if (used && false)\n"]],
+    offer,
+    "saves a proposal once",
+  ],
+  "offer-first": [
+    [
+      [
+        QUOTE + "page.tsx",
+        "  if (used)\n",
+        '  const line = { quantity: "1", category: null, discount: "" };\n  const box = { id: proposal, contactId: contact, quoteId: "", discount: "", lines: lines.map((one) => ({ ...one, ...line })) };\n  if (used && !("problem" in (await showProposal(pool, company, person, box, locale))))\n',
+      ],
+    ],
+    offer,
+    "saves a proposal once",
+  ],
+  "offer-letters": [
+    [
+      [
+        CORE + "quote-proposal.ts",
+        'uuidOf(id, "a proposal").toLowerCase()',
+        'uuidOf(id, "a proposal")',
+      ],
+    ],
+    lines,
+    "saves a proposal in one place",
+  ],
+  "offer-waits": [
+    [
+      [
+        QUOTE + "actions.ts",
+        'if ("problem" in now) return now;',
+        'if ("problem" in now) return now;\n    return saveProposalAction({ ...save, seen: now.view.lines.flatMap(({ seen }) => seen ?? []), total: now.view.seenTotal });',
+      ],
+    ],
+    offer,
+    "shows the new summary when a price changes",
+  ],
+  "offer-twice": [
+    [
+      [CORE + "quote-proposal.ts", "if (used) return { used };", ""],
+      [CORE + "quote-proposal.ts", "if (saved) return { used: saved };", ""],
+    ],
+    offer,
+    "saves a proposal once",
+  ],
+  "offer-total": [
+    [
+      [
+        CORE + "quote-proposal.ts",
+        "if (TOTAL.some((part) => now[part] !== save.total?.[part])) throw new QuoteTotalError();",
+        "",
+      ],
+    ],
+    lines,
+    "saves nothing when the total of the draft",
   ],
   "refusal-closes": [
     [[SCRIPT, 'end(Object.hasOwn(config.text.ended, status) ? status : "failed");', ""]],
@@ -444,7 +578,7 @@ const rows = {
   gate: [
     [[SCRIPT, "  while (!over && !good && Date.now() < until) await wait(SECOND / 10);\n", ""]],
     web,
-    inEngine("chromium", "lets a call leave"),
+    inEngine("chromium", "lets a call or a proposal leave"),
   ],
   "after-the-end": [
     [
@@ -1141,84 +1275,4 @@ const rows = {
   ],
 };
 
-const wanted = process.argv.slice(2);
-for (const key of wanted) if (!Object.hasOwn(rows, key)) throw new Error(`Unknown row ${key}`);
-const run = ([folder, testClass, file], title) => {
-  const { stdout, stderr } = spawnSync(
-    "pnpm",
-    [
-      "exec",
-      "vitest",
-      "run",
-      "--config",
-      `${root}scripts/vitest.config.mjs`,
-      "--root",
-      ".",
-      file,
-      "-t",
-      title,
-    ],
-    { cwd: root + folder, encoding: "utf8", env: { ...process.env, WEFT_TEST_CLASS: testClass } },
-  );
-  const output = stdout + stderr;
-  if (/Failed Suites|Transform failed/.test(output)) return { output };
-  return {
-    output,
-    failed: /Tests\s+\d+ failed/.test(output),
-    passed: /Tests\s+\d+ passed/.test(output),
-  };
-};
-/** The tests of a row must pass while its guard is there: a failure says something only then. */
-const sound = new Map();
-let failed = 0;
-for (const key of wanted.length ? wanted : Object.keys(rows)) {
-  const [edits, where, title] = rows[key];
-  const tests = `${where.join(" ")} ${title}`;
-  if (!sound.has(tests)) sound.set(tests, run(where, title).passed === true);
-  if (!sound.get(tests)) {
-    failed = 1;
-    console.log(`BROKEN ${key}: its tests do not pass without the change`);
-    continue;
-  }
-  const names = edits.map(([name]) => name);
-  // The list of migrations holds the digest of each one, so it follows a changed one.
-  const list = names.some((name) => name.endsWith(".sql")) ? [`${CORE}manifest.ts`] : [];
-  const before = new Map(
-    [...names, ...list].map((name) => [name, readFileSync(root + name, "utf8")]),
-  );
-  const after = new Map(before);
-  for (const [name, from, to] of edits) {
-    const parts = after.get(name).split(from);
-    if (parts.length !== 2) throw new Error(`${key}: ${parts.length - 1} places for: ${from}`);
-    after.set(name, parts.join(to));
-  }
-  const digest = (text) => createHash("sha256").update(text).digest("hex");
-  for (const manifest of list)
-    for (const name of new Set(names))
-      after.set(
-        manifest,
-        after.get(manifest).replace(digest(before.get(name)), digest(after.get(name))),
-      );
-  const restore = () => before.forEach((text, name) => void writeFileSync(root + name, text));
-  const stop = () => {
-    restore();
-    process.exit(130);
-  };
-  process.once("SIGINT", stop).once("SIGTERM", stop);
-  let result;
-  try {
-    after.forEach((text, name) => void writeFileSync(root + name, text));
-    result = run(where, title);
-  } finally {
-    restore();
-    process.off("SIGINT", stop).off("SIGTERM", stop);
-  }
-  const { output } = result;
-  if (result.failed) {
-    console.log(`caught ${key}: ${/Error: ([^\n]{0,140})/.exec(output)?.[1]}`);
-    continue;
-  }
-  failed = 1;
-  console.log(result.passed ? `SURVIVED ${key}` : `BROKEN ${key}\n${output.slice(-1500)}`);
-}
-process.exit(failed);
+runMutants(rows);

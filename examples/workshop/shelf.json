@@ -1,0 +1,65 @@
+{
+  "requiresCapabilities": { "sales.quotes": "^1" },
+  "lineKinds": [
+    {
+      "key": "workshop.shelf",
+      "schema": "./schemas/shelf.json",
+      "capability": "sales.quotes",
+      "version": "1.0.0",
+      "printable": true,
+      "itemRef": "price",
+      "check": {
+        "name": { "it": "Mensola", "en": "Shelf" },
+        "text": { "it": "Mensola {model} {width} cm", "en": "Shelf {model} {width} cm" },
+        "fields": [
+          {
+            "key": "model",
+            "name": { "it": "Modello", "en": "Model" },
+            "values": {
+              "oak": { "it": "Rovere", "en": "Oak" },
+              "pine": { "it": "Pino", "en": "Pine" }
+            }
+          },
+          {
+            "key": "width",
+            "name": { "it": "Larghezza (cm)", "en": "Width (cm)" },
+            "min": 60,
+            "max": 120
+          }
+        ],
+        "item": ["model", "width"],
+        "parts": {
+          "names": {
+            "left": { "it": "Sinistra", "en": "Left" },
+            "right": { "it": "Destra", "en": "Right" }
+          },
+          "fields": [
+            {
+              "key": "finish",
+              "name": { "it": "Finitura", "en": "Finish" },
+              "values": {
+                "raw": { "it": "Grezza", "en": "Raw" },
+                "oil": { "it": "Olio", "en": "Oil" },
+                "later": { "it": "Da scegliere", "en": "To choose" }
+              }
+            }
+          ],
+          "layouts": [{ "parts": ["left", "right"], "when": {} }]
+        },
+        "rows": [
+          { "when": { "finish": { "in": ["raw", "oil"] } } },
+          { "when": { "finish": { "in": ["later"] } }, "is": "open" }
+        ]
+      }
+    }
+  ],
+  "screens": [
+    {
+      "id": "shelf",
+      "title": { "en": "Choose a shelf", "it": "Scegli una mensola" },
+      "script": "./screens/shelf.js",
+      "style": "./screens/guide.css",
+      "operations": ["workshop.latest@1"]
+    }
+  ]
+}

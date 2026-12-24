@@ -98,10 +98,12 @@ const OPEN_CODES: ReadonlySet<string> = new Set([
   "unsupported_platform",
 ]);
 
-function unavailable(code: string): InteractiveAnswer {
-  // The code can be any text that came from the socket of the launcher.
-  const reason = OPEN_CODES.has(code) ? code : "other";
-  console.error("weft plugin runner: interactive operation unavailable", reason);
+/** The code can be any text that came from the socket of the launcher. */
+export const openReason = ({ code }: { readonly code: string }) =>
+  OPEN_CODES.has(code) ? code : "other";
+
+function unavailable(error: { readonly code: string }): InteractiveAnswer {
+  console.error("weft plugin runner: interactive operation unavailable", openReason(error));
   return { status: "unavailable" };
 }
 
@@ -160,7 +162,7 @@ export async function runInteractiveOperation(
     if (error instanceof PluginContextContendedError) return busy();
     if (!(error instanceof RunnerError)) throw error;
     if (error.code === "runner_busy" || error.code === "not_started") return busy();
-    return unavailable(error.code);
+    return unavailable(error);
   }
 }
 
@@ -328,7 +330,7 @@ async function interactive(
     return refused("busy");
   // The runner could not start the plugin, or could not prove that it cleaned up after it.
   if (["runner_unavailable", "cleanup_failed", "barrier_unavailable"].includes(outcome))
-    return unavailable(outcome);
+    return unavailable({ code: outcome });
   if (outcome !== "complete") return refused("failed");
   const output = produced && readInteractiveValue(produced.value, card.outputSchema);
   const outputText = output && jsonWithin(output, MAX_INTERACTIVE_OUTPUT_BYTES);

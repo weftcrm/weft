@@ -229,7 +229,8 @@ export function trustServes(
   if (!trust?.serves) return trust !== null;
   return codeDigest === null
     ? trust.serves === "interactive_or_data"
-    : manifest.actions.some((action) => action.interactive !== undefined);
+    : manifest.imports !== undefined ||
+        manifest.actions.some((action) => action.interactive !== undefined);
 }
 
 /** Serialize a trust config to JSON for configuration and tests. */

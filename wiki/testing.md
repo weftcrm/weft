@@ -805,6 +805,16 @@ The **Linux plugin barrier** job runs [`interactive-canary.ts`](../packages/core
 
 These are not proved, because no engine did them even without protection: loading an icon, speculation rules, and `prefetch` in WebKit. The headers `Permissions-Policy` and `X-DNS-Prefetch-Control` add to refusals that already hold without them. A `preconnect` is tried in 25 ways: with the policy alone, to show what WebKit obeys, and with the guard, where nothing may connect. The example of the guide for authors is taken out of its page and run.
 
+[Tests of the proposal](../apps/web/test/db/quote-proposal.db.test.ts) follow a line from the screen to the saved quote through the route, the page and its actions: the address, each refusal before a page opens, a double tap, a price that changes in between, an existing draft with its whole total and a draft that the customer already has. The [tests in the database](../packages/core/test/db/checked-lines.db.test.ts) save one proposal from three tabs into three places, and compare the total shown with the total saved on quotes made by a generator, with discounts, tax rates and amounts of one cent. The database guards are in the `proposal_*` rows of the [checked line mutants](../packages/core/test/db/checked-lines.mutants.ts). S42 does the same walk in a browser with the keyboard alone and measures the page with the accessibility rules at three widths.
+
 A person must still check a real iPad, VoiceOver, the keyboard on the screen of a tablet and a television.
 
 The [guard matrix](plugin-screen-guards.md) says which test notices when each guard goes away.
+
+## Settings files of a plugin
+
+[Manifest tests](../packages/plugin-manifest/src/imports.test.ts) cover the card. [Unit tests](../packages/core/test/plugin-import-check.test.ts) cover what Weft reads from the file and what it accepts from the check. [Database tests](../packages/core/test/db/settings-import.db.test.ts) cover the exam, the confirmation, two confirmations at once, every change after the exam, a kind that keeps its versions, the people who are refused, and a search for a value of the file in answers, logs and history. They run the check of the sample in a process of its own behind the host side of the runner, without the container.
+
+[`plugin-import-route.test.ts`](../apps/web/test/plugin-import-route.test.ts) proves that the route reads nothing before it knows the owner. [`plugin-import-form.test.tsx`](../apps/web/test/plugin-import-form.test.tsx) drives the three steps, the focus and a lost answer. On Linux, the browser test of a sale also imports the rates of the sample with the keyboard, and checks both explanations for accessibility. [One more](../apps/web/test/db/published-plugins.db.test.ts) sends a file through the route with the settings of a published installation.
+
+`node scripts/import-mutants.mjs` takes one guard away at a time and expects a test to fail. It needs `DATABASE_URL`, changes files of the checkout and puts them back. Pass names to run some rows only. **Measured on 2026-12-24:** all 62 rows were caught.
