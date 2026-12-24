@@ -97,7 +97,9 @@ import {
   issueConsent,
   issueInstallCode,
   JOBS_ROLE,
+  linkPrice,
   listConnectors,
+  listPrices,
   loadPrintFonts,
   mailSetup,
   openImportSession,
@@ -139,7 +141,7 @@ import {
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { PRESETS, themeVariables } from "@weft/theme";
 import pg from "pg";
-import { workshopFiles } from "../../../../examples/workshop/package.ts";
+import { withShelf, workshopFiles } from "../../../../examples/workshop/package.ts";
 import { samplePdf } from "../../../../packages/core/test/knowledge-pdf-fixture.ts";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { type ReleaseRoot, releaseRoot } from "./release-root";
@@ -8399,7 +8401,8 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         return new URL(page.url()).pathname;
       });
     await test.step("interactive workshop in contact, menu and live quote line", async () => {
-      const files = workshopFiles(join(PACKAGE, "../../examples/workshop"), executable);
+      const sample = join(PACKAGE, "../../examples/workshop");
+      const files = withShelf(sample, workshopFiles(sample, executable));
       if (executable) {
         const manifest = JSON.parse(files["manifest.json"]);
         manifest.actions.push({ id: "workshop.supplier", version: 1, risk: "read", effects: [] });
@@ -9109,6 +9112,107 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await admin.goto(order);
       await expect(admin.locator("[data-order-number]")).toBeVisible();
       await expect(admin.locator("[data-quote-totals]")).toContainText("180,00 EUR");
+    });
+    await test.step("Giulia proposes a shelf from the screen and saves the quote by keyboard", async () => {
+      // The owner prices one shelf. The page for the link to its card is not there yet.
+      await admin.goto("/vendite/products");
+      await admin.locator("select[name=product]").selectOption({ label: "Sedia" });
+      await admin.getByLabel("Nome della variante").fill("Mensola rovere 80");
+      await admin.getByRole("button", { name: "Aggiungi variante" }).click();
+      await admin.goto("/vendite/price-lists");
+      await admin.locator("select[name=variant]").selectOption({ label: "Mensola rovere 80" });
+      await admin.getByLabel("Importo in euro").fill("122");
+      await admin.getByRole("button", { name: "Imposta prezzo" }).click();
+      await expectAt(admin, /code=created$/);
+      const runtime = createPool(database);
+      const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL"), {
+        role: BUSINESS_ROLE,
+      });
+      // The core asks for the signed report of the release root, as the app does.
+      const folder = process.cwd();
+      try {
+        process.chdir(release.web);
+        const id = await withCompany(
+          runtime,
+          company,
+          async (client) =>
+            (await client.query("select id from weft_auth.users where email=$1", [ownerEmail]))
+              .rows[0].id,
+        );
+        const session = decodeURIComponent((await sessionToken(admin)) ?? "").split(".")[0] ?? "";
+        const actor: PersonActor = { kind: "user", id, credential: { kind: "web", session } };
+        const price = (await listPrices(business, company, actor)).find(
+          ({ amountMinor }) => amountMinor === 12_200n,
+        );
+        await linkPrice(business, company, actor, price?.id ?? "", "workshop.shelf", {
+          model: "oak",
+          width: 80,
+        });
+      } finally {
+        process.chdir(folder);
+        await Promise.all([runtime.end(), business.end()]);
+      }
+
+      await page.setViewportSize({ width: 820, height: 1180 });
+      const opens = async () => {
+        await page.goto(contact);
+        await page.getByRole("link", { name: "Scegli una mensola" }).click();
+        await expect(page).toHaveTitle("Scegli una mensola · Weft");
+        return page.frameLocator("iframe");
+      };
+      const screen = await opens();
+      const propose = screen.getByRole("button", { name: "Proponi per il preventivo" });
+      // No price for this width: Weft says so in its bar, and the screen stays.
+      await screen.getByLabel("Larghezza").fill("90");
+      await propose.tap();
+      await expect(page.locator("#note")).toContainText("non ha un prezzo nel listino");
+      await expect(screen.getByText("Weft dice il motivo in alto.")).toBeVisible();
+      await screen.getByLabel("Larghezza").fill("80");
+      await propose.tap();
+      await expectAt(page, /\/vendite\/quotes\/new\?/);
+      expect(decodeURIComponent(page.url())).not.toMatch(/Anna|Bianchi/);
+      const box = page.getByRole("form", { name: "Proposta del configuratore" });
+      await expect(box.getByRole("listitem", { name: "Riga 1: Mensola" })).toBeVisible();
+      await expect(box.getByRole("status")).toContainText("Totale 122,00 EUR");
+      await expect(box.getByText("Da completare")).toBeVisible();
+      await expectAccessible(page, "a proposal before the save");
+      for (const width of [1280, 820, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      }
+      // Keyboard only: a wrong quantity, a right one, then Enter saves the summary of now.
+      const save = box.getByRole("button", { name: "Aggiungi preventivo" });
+      await box.getByLabel("Quantità").focus();
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.type("0");
+      await expect(box.getByRole("alert")).toContainText("Controlla i numeri");
+      await expect(save).toHaveAttribute("aria-disabled", "true");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.type("2");
+      await expect(box.getByRole("status")).toContainText("Totale 244,00 EUR");
+      await expect(box.getByRole("alert")).toHaveCount(0);
+      await expect(save).toHaveAttribute("aria-disabled", "false");
+      await page.keyboard.press("Enter");
+      await expectAt(page, /\/vendite\/quotes\/[a-f0-9-]{36}\?code=proposed$/);
+      await expect(page.getByText("Le righe proposte sono in questo preventivo.")).toBeVisible();
+      await expect(page.locator("tr[data-line]")).toHaveCount(1);
+      // Back goes past the proposal, to the screen.
+      await page.goBack();
+      await expect(page).toHaveTitle("Scegli una mensola · Weft");
+
+      // A removed line leaves the focus on the heading of the box, and nothing to save.
+      const second = await opens();
+      await second.getByRole("button", { name: "Proponi per il preventivo" }).tap();
+      await expectAt(page, /\/vendite\/quotes\/new\?/);
+      await box.getByRole("button", { name: "Rimuovi riga" }).press("Enter");
+      await expect(box.getByRole("heading", { level: 2 })).toBeFocused();
+      await expect(box.getByText("Non è rimasta nessuna riga.")).toBeVisible();
+      await expect(save).toHaveAttribute("aria-disabled", "true");
+      await box.getByRole("link", { name: "Non salvare" }).click();
+      await expectAt(page, new RegExp(`${contact}$`));
     });
     await test.step("8. Sales off preserves both prints and Sales on restores editing", async () => {
       await admin.goto("/settings");

@@ -3,8 +3,8 @@
 // still the one that was added on the current draft revision. Creating,
 // revising or cancelling a quote, registering a kind, changing the numbering
 // and removing a line cannot: numbers are never given back, and a removed
-// line is added again. Only creating an order follows another
-// action. Follow stays inside the core. Each write checks the live barrier
+// line is added again. Creating an order follows another action, and so do the
+// lines of a proposal (0136). Follow stays inside the core. Each write checks the live barrier
 // before it touches the database, so a stale report refuses an undo as well.
 import type { ActionDef } from "./actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
@@ -37,6 +37,18 @@ export interface QuoteLineAddInput {
   readonly checked?: readonly unknown[];
 }
 
+/** A checked line of a proposal. */
+type ProposedLineInput = Pick<QuoteLineAddInput, "lineId" | "checked">;
+
+/** The other lines of a proposal, each with a fact of its own, all in the transaction of the call. */
+const linesOf = (quote: string, lines: readonly ProposedLineInput[] = []) => ({
+  follow: lines.map((input) => ({
+    action: QUOTE_LINE_ADDED_REF,
+    target: { kind: "quote" as const, id: quote },
+    input,
+  })),
+});
+
 export interface QuoteLineKindInput {
   readonly id: string;
   readonly key: string;
@@ -51,6 +63,7 @@ const QUOTE_CREATED_ACTION: ActionDef<{
   dealId: string | null;
   title: string;
   discountBps: number;
+  lines?: readonly ProposedLineInput[];
 }> = {
   id: QUOTE_CREATED,
   version: 1,
@@ -74,11 +87,16 @@ const QUOTE_CREATED_ACTION: ActionDef<{
       call.input.title,
       call.input.discountBps ?? 0,
     ]);
-    return { content: { previous: written.rows[0]?.previous ?? [] } };
+    return {
+      content: { previous: written.rows[0]?.previous ?? [] },
+      ...linesOf(call.target.id, call.input.lines),
+    };
   },
 };
 
-const QUOTE_LINE_ADDED_ACTION: ActionDef<QuoteLineAddInput> = {
+const QUOTE_LINE_ADDED_ACTION: ActionDef<
+  QuoteLineAddInput & { readonly more?: readonly ProposedLineInput[] }
+> = {
   id: QUOTE_LINE_ADDED,
   version: 1,
   target: "quote",
@@ -96,7 +114,10 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<QuoteLineAddInput> = {
     if (checked) {
       const values = [call.callId, lineId, call.target.id, ...checked];
       const saved = await data.run<{ previous: string[] | null }>("add_checked", values);
-      return { content: { previous: saved.rows[0]?.previous ?? [] } };
+      return {
+        content: { previous: saved.rows[0]?.previous ?? [] },
+        ...linesOf(call.target.id, call.input.more),
+      };
     }
     const written = await data.run<{ previous: string[] | null }>("add_line", [
       call.callId,

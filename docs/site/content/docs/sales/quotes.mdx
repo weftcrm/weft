@@ -13,6 +13,21 @@ A line has a kind, a quantity from 1 to 9999, and text of 1 to 500 characters. A
 
 Each registered kind keeps the plugin that declared it and the capability version it declared. The editor offers a kind, and Weft adds a line of that kind, only while that plugin is enabled and its card still declares the kind at that version. A kind belongs to the first plugin that declares it, and to that plugin's publisher. Installing, restoring or enabling another plugin that declares the same kind is refused with "this line kind belongs to another plugin", so another plugin cannot keep a kind available. The same refusal applies to a plugin of another publisher that reuses the same plugin ID, even after the first one's retention ended. When the plugin that owns a kind is restored or enabled with a newer card, the kind takes that card's capability version and its price or text form. Weft never deletes a kind. A saved line whose kind is not available stays readable as its stored text, shown as text with its kind name. A line whose kind was never registered is shown the same way, and it stores no price id.
 
+## Save a proposal from a plugin screen
+
+Some plugins have a [full page](/docs/team/plugins#full-page-plugin-screens) where you choose an article with the customer. When you propose the choice, Weft opens **New quote** with a box, **Proposal from the configurator**. If the choice cannot become a quote, no page opens: the reason appears in the bar of Weft above the plugin page, and your choice stays there. The usual reasons are a combination without a price, or no permission to write quotes.
+
+**The page shows the name of the customer.** If a television shows your tablet, stop sharing first.
+
+1. Read each line: the choices, the price list and the price. Weft wrote them, not the plugin.
+2. Change the quantity, the VAT or the discount if you need to. The total changes after a moment.
+3. To put the lines into a quote that you have already started for this customer, choose it in **Add to**. Only drafts are in the list.
+4. Select **Add quote**, or **Add to the draft** when you chose one. Until then nothing is saved. **Do not save** takes you back to the customer.
+
+If a price or a rule changes while the page is open, Weft saves nothing, shows the new summary and waits for you. It never saves the new price by itself. Selecting the button twice, or saving again after the connection was lost, gives one quote. After the save, going back does not open the proposal again.
+
+A line marked **To complete** has a choice still to make. It can stay in the draft, but the quote cannot be accepted with it.
+
 ## Lines that a plugin checks
 
 Some plugins sell articles that exist only in certain combinations. Weft checks these lines with the rules of the plugin when it saves them. A combination that is not allowed, not complete or withdrawn is refused, and the notice says which line and why. A line with a choice still to make can stay in a draft. The quote cannot be accepted, signed or sent to a supplier until the line is completed or removed.

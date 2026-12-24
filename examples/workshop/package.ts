@@ -2,6 +2,28 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+/**
+ * The package with `shelf.json`: a kind of quote line with declared rules, and a screen that
+ * proposes such lines. It needs a plugin that provides quotes, so it is not in the plain sample.
+ */
+export function withShelf<Files extends { "manifest.json": string }>(
+  directory: string,
+  files: Files,
+) {
+  const read = (name: string) => readFileSync(join(directory, name), "utf8");
+  const manifest = JSON.parse(files["manifest.json"]);
+  const shelf = JSON.parse(read("shelf.json"));
+  Object.assign(manifest.requiresCapabilities, shelf.requiresCapabilities);
+  manifest.data.adds.lineKinds = shelf.lineKinds;
+  manifest.screens.push(...shelf.screens);
+  return {
+    ...files,
+    "manifest.json": JSON.stringify(manifest),
+    "schemas/shelf.json": read("schemas/shelf.json"),
+    "screens/shelf.js": read("screens/shelf.js"),
+  };
+}
+
 /** The same executable package is signed per installation in both application tests. */
 export function workshopFiles(directory: string, executable = true) {
   const manifest = JSON.parse(readFileSync(join(directory, "manifest.json"), "utf8"));

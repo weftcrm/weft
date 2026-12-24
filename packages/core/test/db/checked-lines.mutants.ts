@@ -12,6 +12,9 @@ const problem = "weft.quote_lines_problem(uuid,boolean,uuid)";
 const add =
   "weft.quote_line_add_checked(uuid,uuid,uuid,text,jsonb,integer,text,integer,text,jsonb)";
 const offer = "weft.quote_line_offer(uuid,text,jsonb,integer,text,integer,text)";
+const sum = "weft.line_offer(jsonb,integer,text,jsonb,integer,text,integer,text)";
+const box = "weft.quote_proposal(uuid,uuid,integer,text,jsonb)";
+const choices = "weft.line_choices(jsonb,jsonb)";
 const link = "weft.price_link(uuid,uuid,text,jsonb)";
 const amend = "weft.order_amend(jsonb,jsonb,jsonb,uuid)";
 const amount = "weft.catalog_price_set(uuid,uuid,uuid,bigint)";
@@ -28,6 +31,9 @@ const SHARE = "closes the supplier link of a draft whose line is no longer allow
 const STOPPED = "says that the plugin is off, damaged or changed, and never blocks other quotes";
 const WRITERS = "lets no other writer save a checked line or use its price";
 const COPIES = "copies a line into a revision and checks it with the rules of that day";
+const PERSON = "shows and saves a proposal only for a person who may quote for the contact";
+const DRAFT = "adds a proposal to a draft of the same contact, once";
+const DISCOUNT = "applies the discount of a new quote by the rule of the company";
 const WITHDRAWS = "withdraws a price without touching the quotes that hold it";
 const LINKS = "links a price to one article once";
 const UPDATES = "follows a signed update and refuses to add or drop the check of a kind";
@@ -182,12 +188,12 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "offer is distinct from p_seen",
     "offer-'discountBps' is distinct from p_seen-'discountBps'",
   ),
-  seen_request: mutant(CONFIRMED, "pieces", offer, "'quantity',p_quantity", "'quantity',2"),
+  seen_request: mutant(CONFIRMED, "pieces", sum, "'quantity',p_quantity", "'quantity',2"),
   quote_discount: mutant(
     CONFIRMED,
     "before tax",
-    offer,
-    "if q.snap->>'rule'='before_tax' then",
+    sum,
+    "if p_snap->>'rule'='before_tax' then",
     "if false then",
   ),
   offer_right: mutant(
@@ -322,7 +328,7 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   withdrawn_new: mutant(
     WITHDRAWS,
     "new line",
-    offer,
+    sum,
     "if price.withdrawn_at is not null then",
     "if false then",
   ),
@@ -361,5 +367,43 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "weft.quote_line_kinds_seed(uuid)",
     "if found.checked is distinct from (kind ? 'check') then",
     "if false then",
+  ),
+  proposal_lines: mutant(
+    PERSON,
+    "no lines",
+    box,
+    "weft.grant_covers(person,'quote','update','{lines}',p_quote,array[c.site_id],c.assignee)",
+    "true",
+  ),
+  proposal_quotes: mutant(PERSON, "no quotes", box, "weft.may_create_quote(c.id)", "true"),
+  proposal_prices: mutant(PERSON, "no prices", box, "weft.catalog_can_read()", "true"),
+  proposal_contact: mutant(
+    DRAFT,
+    "shown to another contact",
+    box,
+    "q.id=p_quote and q.contact_id=p_contact",
+    "q.id=p_quote",
+  ),
+  proposal_draft: mutant(DRAFT, "cancelled", box, "and q.status='draft'", ""),
+  proposal_text: mutant(
+    "says why a proposed line cannot be saved and never repeats its text",
+    "no text of the proposal",
+    choices,
+    "where weft.line_value(f.value,v.x)",
+    "where v.x is not null",
+  ),
+  proposal_rule: mutant(
+    DISCOUNT,
+    "no discount rule",
+    box,
+    "if total<>0 and snap->>'rule'='none' then",
+    "if false then",
+  ),
+  proposal_category: mutant(
+    "shows a proposal without a quote exactly as the save then writes it",
+    "category",
+    box,
+    "l->>'category' desc,c.ordinality",
+    "l->>'category' desc,c.ordinality desc",
   ),
 };

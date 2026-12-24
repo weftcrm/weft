@@ -107,6 +107,7 @@ export const QUOTE_JOBS_GRANTS: readonly string[] = [
 ];
 
 const WEB_QUOTE = [
+  "function weft.quote_proposal(p_contact uuid, p_quote uuid, p_discount integer, p_language text, p_lines jsonb): EXECUTE",
   "function weft.quote_line_offer(p_quote uuid, p_kind text, p_data jsonb, p_quantity integer, p_category text, p_discount integer, p_language text): EXECUTE",
   "function weft.quote_line_add_checked(p_call uuid, p_line uuid, p_quote uuid, p_kind text, p_data jsonb, p_quantity integer, p_category text, p_discount integer, p_language text, p_seen jsonb): EXECUTE",
   "function weft.sales_bind(p_plugin text, cap text, p_failed boolean): EXECUTE",

@@ -1,0 +1,428 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// From the screen of the sample plugin to a quote: the route that takes the proposed lines, the
+// page that shows them and the actions behind it, with the real signed card, rights and prices.
+import { createHmac, generateKeyPairSync, randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  BUSINESS_ROLE,
+  createContact,
+  createCustomRole,
+  createOwner,
+  createPerson,
+  createPriceList,
+  createPrivatePluginPackage,
+  createProduct,
+  createQuote,
+  createSite,
+  createVariant,
+  encodePrivateTrustConfig,
+  inspectPrivatePluginPackage,
+  installOfficialPlugin,
+  installPrivatePlugin,
+  issueInstallCode,
+  JOBS_ROLE,
+  linkPrice,
+  listPrices,
+  listQuotes,
+  type PersonActor,
+  parsePrivateTrustConfig,
+  RUNTIME_ROLE,
+  readQuoteDocument,
+  readRoles,
+  selectRegime,
+  setPersonRoles,
+  setPersonSites,
+  setPrice,
+  VENDITE_ID,
+  withCompany,
+} from "@weft/core";
+import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
+import type pg from "pg";
+import { renderToStaticMarkup } from "react-dom/server";
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { withShelf, workshopFiles } from "../../../../examples/workshop/package";
+import * as gate from "../../../../packages/core/src/plugin-runner/gate";
+import { POST as proposeRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/propose/route";
+import { saveProposalAction, showProposalAction } from "../../app/vendite/quotes/new/actions";
+import NewQuotePage from "../../app/vendite/quotes/new/page";
+import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
+import type { BoxAnswer, BoxRequest } from "../../lib/quote-proposal";
+import { fakeRequest, resetFakeRequest } from "../fake-request";
+
+vi.mock("next/headers", () => import("../fake-request"));
+
+const BASE = "http://127.0.0.1:3100";
+const SECRET = randomUUID() + randomUUID();
+const WORKSHOP = join(import.meta.dirname, "../../../../examples/workshop");
+const PLUGIN = "com.example.workshop";
+const KIND = "workshop.shelf";
+const NAME = "Anna Bianchi";
+const company = randomUUID();
+const publisher = generateKeyPairSync("ed25519");
+const reviewer = generateKeyPairSync("ed25519");
+const trustText = encodePrivateTrustConfig({
+  reviewerActive: reviewer.publicKey,
+  publishers: { bottega: [publisher.publicKey] },
+});
+let db: TestDatabase;
+let business: pg.Pool;
+let folder: string;
+let owner: PersonActor;
+let seller: PersonActor;
+/** Reads contacts and quotes, and creates none. */
+let reader: PersonActor;
+let contact: string;
+let list: string;
+let oak: string;
+let packageDigest: string;
+
+const cookieOf = (person: PersonActor) => {
+  const token = (person.credential as { session: string }).session;
+  const signed = createHmac("sha256", SECRET).update(token).digest("base64");
+  return `weft.session_token=${encodeURIComponent(`${token}.${signed}`)}`;
+};
+const as = (person: PersonActor) => {
+  resetFakeRequest({ cookie: "en" });
+  fakeRequest.headers.set("cookie", `${cookieOf(person)}; weft_locale=en`);
+};
+const shelf = (data: object = {}, right = "oil") => ({
+  kind: KIND,
+  data: {
+    model: "oak",
+    width: 80,
+    parts: [
+      { part: "left", finish: "raw" },
+      { part: "right", finish: right },
+    ],
+    ...data,
+  },
+});
+
+async function propose(
+  lines: unknown,
+  { person = seller, origin = BASE, digest = packageDigest, id = contact } = {},
+) {
+  as(person);
+  const response = await proposeRoute(
+    new Request(`${BASE}/contacts/${id}/screens/${PLUGIN}/shelf/propose`, {
+      method: "POST",
+      headers: { origin, "content-type": "application/json", cookie: cookieOf(person) },
+      body: JSON.stringify({ package: digest, lines }),
+    }),
+    { params: Promise.resolve({ id, pluginId: PLUGIN, screen: "shelf" }) },
+  );
+  const said = (await response.json()) as { status: string; text?: string; href?: string };
+  return { code: response.status, ...said };
+}
+/** The page of this address, as the browser asks for it after the proposal. */
+async function open(href: string, person = seller) {
+  as(person);
+  const query = Object.fromEntries(new URL(href, BASE).searchParams);
+  return renderToStaticMarkup(await NewQuotePage({ searchParams: Promise.resolve(query) }));
+}
+/** Where an action or a page sends the browser, in place of the present address. */
+async function sentTo(work: Promise<unknown>): Promise<string | undefined> {
+  const error = await work.then(
+    () => undefined,
+    (reason) => reason,
+  );
+  return /^NEXT_REDIRECT;replace;([^;]*);/.exec(String(error?.digest))?.[1];
+}
+/** What the box keeps for this address. */
+const boxOf = (href: string, more: Partial<BoxRequest> = {}): BoxRequest => {
+  const query = new URL(href, BASE).searchParams;
+  return {
+    id: query.get("proposal") as string,
+    contactId: query.get("contact") as string,
+    quoteId: "",
+    discount: "",
+    lines: (JSON.parse(query.get("lines") as string) as ReturnType<typeof shelf>[]).map((line) => ({
+      ...line,
+      quantity: "1",
+      category: null,
+      discount: "",
+    })),
+    ...more,
+  };
+};
+const viewOf = (answer: BoxAnswer) => {
+  if (!("view" in answer)) throw new Error(answer.problem);
+  return answer.view;
+};
+const saveOf = (request: BoxRequest, answer: BoxAnswer) => ({
+  ...request,
+  title: "Entrance",
+  dealId: "",
+  seen: viewOf(answer).lines.flatMap(({ seen }) => (seen ? [seen] : [])),
+});
+const quotes = async () => (await listQuotes(business, company, seller, contact)).map((q) => q.id);
+
+beforeAll(async () => {
+  folder = await mkdtemp(join(tmpdir(), "weft-proposal-"));
+  await writeFile(join(folder, "trust.json"), trustText);
+  db = await createTestDatabase();
+  business = db.pool(BUSINESS_ROLE);
+  const runtime = db.pool(RUNTIME_ROLE);
+  await Promise.all([closeRuntimePool(), closeBusinessPool(), closePluginHostPool()]);
+  for (const [name, value] of Object.entries({
+    WEFT_DATABASE_URL: db.urlFor(RUNTIME_ROLE),
+    WEFT_BUSINESS_DATABASE_URL: db.urlFor(BUSINESS_ROLE),
+    WEFT_JOBS_DATABASE_URL: db.urlFor(JOBS_ROLE),
+    WEFT_COMPANY_ID: company,
+    WEFT_AUTH_SECRET: SECRET,
+    WEFT_BASE_URL: BASE,
+    WEFT_PRIVATE_PLUGIN_KEYS: join(folder, "trust.json"),
+    WEFT_PLUGIN_ARTEFACT_STORE: folder,
+  }))
+    vi.stubEnv(name, value);
+  vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  const hash = async () => "hash-of-the-fixture-password";
+  const actor = async (id: string): Promise<PersonActor> => ({
+    kind: "user",
+    id,
+    credential: { kind: "web", session: await openFullSession(db, id) },
+  });
+  await withCompany(runtime, company, (client) =>
+    client.query("insert into weft.companies (id, name) values ($1, 'Bottega')", [company]),
+  );
+  const code = await issueInstallCode(runtime, company);
+  owner = await actor(
+    await createOwner(runtime, company, { code, name: "Marco", email: "marco@example.test" }, hash),
+  );
+  const site = await createSite(business, company, owner, "Bottega");
+  await setPersonSites(business, company, owner, owner.id, [site]);
+  for (const id of ["com.weft.tax-it", VENDITE_ID])
+    await installOfficialPlugin(business, company, owner, id);
+  await selectRegime(business, company, owner, "it");
+  const person = async (name: string, role: string) => {
+    const email = `${name.toLowerCase()}@example.test`;
+    const id = await createPerson(business, company, owner, { name, email }, hash);
+    await setPersonRoles(business, company, owner, id, [role]);
+    await setPersonSites(business, company, owner, id, [site]);
+    return actor(id);
+  };
+  const sales = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+  seller = await person("Giulia", sales?.id as string);
+  const reads = await createCustomRole(business, company, owner, {
+    name: "Showroom",
+    required: false,
+    bundles: [
+      { resource: "contact", operation: "read", fields: ["name"], scope: "site" },
+      { resource: "quote", operation: "read", fields: ["title"], scope: "site" },
+    ],
+  } as never);
+  reader = await person("Luca", reads);
+  contact = await createContact(business, company, seller, {
+    kind: "person",
+    name: NAME,
+    siteId: site,
+    source: "walk_in",
+  });
+
+  const raw = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: company,
+      files: withShelf(WORKSHOP, workshopFiles(WORKSHOP)),
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
+  const trust = parsePrivateTrustConfig(trustText);
+  const preview = inspectPrivatePluginPackage(raw, company, trust, "en");
+  if (!preview.ok) throw new Error(preview.answer);
+  packageDigest = preview.preview.packageDigest;
+  expect(
+    await installPrivatePlugin(business, company, owner, raw, preview.preview.consentDigest, {
+      store: folder,
+      trust,
+    }),
+  ).toEqual({ answer: "installed" });
+
+  const product = await createProduct(business, company, owner, "Shelf");
+  list = await createPriceList(business, company, owner, "Showroom prices", "EUR", true);
+  oak = await createVariant(business, company, owner, product, "Oak 80");
+  await setPrice(business, company, owner, list, oak, 12_200n);
+  const [price] = await listPrices(business, company, owner);
+  await linkPrice(business, company, owner, price?.id as string, KIND, { model: "oak", width: 80 });
+}, 120_000);
+
+afterAll(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  await Promise.all([closeRuntimePool(), closeBusinessPool(), closePluginHostPool()]);
+  await db?.drop();
+  if (folder) await rm(folder, { recursive: true, force: true });
+});
+
+beforeEach(() => setPrice(business, company, owner, list, oak, 12_200n));
+
+it("opens the page of a proposal with fields of the card alone in its address", async () => {
+  const before = await quotes();
+  const { code, status, href = "", ...rest } = await propose([shelf(), shelf({}, "later")]);
+  expect({ code, status, rest }).toEqual({ code: 200, status: "ok", rest: {} });
+  const address = new URL(href, BASE);
+  expect(address.pathname).toBe("/vendite/quotes/new");
+  expect([...address.searchParams.keys()]).toEqual(["contact", "proposal", "lines"]);
+  expect(JSON.parse(address.searchParams.get("lines") ?? "")).toEqual([
+    shelf(),
+    shelf({}, "later"),
+  ]);
+  for (const part of NAME.split(" ")) expect(decodeURIComponent(href)).not.toContain(part);
+  // Every proposal has its own number, and none of them saves anything.
+  expect((await propose([shelf()])).href).not.toContain(address.searchParams.get("proposal"));
+  expect(await quotes()).toEqual(before);
+});
+
+it("says why a proposal does not open before any page does", async () => {
+  const denied = await propose([shelf()], { person: reader });
+  expect(denied).toEqual({
+    code: 200,
+    status: "refused",
+    text: "You cannot create or change quotes for this contact. Nothing was saved.",
+  });
+  expect(await propose([shelf(), shelf({ model: "pine" })])).toEqual({
+    code: 200,
+    status: "refused",
+    text: "The combination of line 2 has no price in the price list. Ask the owner to set one, or choose another.",
+  });
+  // A value that the card does not have is not written back to the person.
+  const foreign = await propose([shelf({ model: NAME })]);
+  expect(foreign).toMatchObject({ status: "refused" });
+  expect(JSON.stringify(foreign)).not.toContain(NAME);
+
+  for (const lines of [
+    [],
+    {},
+    "workshop.shelf",
+    Array(9).fill(shelf()),
+    [{ ...shelf(), price: 1 }],
+    [{ ...shelf(), kind: "workshop.other" }],
+    [{ ...shelf(), kind: "toString" }],
+    [shelf({ model: "x".repeat(4_000) })],
+  ])
+    expect(await propose(lines), JSON.stringify(lines).slice(0, 80)).toEqual({
+      code: 400,
+      status: "invalid",
+    });
+  expect(await propose([shelf()], { origin: "https://elsewhere.test" })).toEqual({
+    code: 403,
+    status: "session",
+  });
+  expect(await propose([shelf()], { digest: "0".repeat(64) })).toMatchObject({
+    status: "plugin_updated",
+  });
+  expect(await propose([shelf()], { id: randomUUID() })).toMatchObject({
+    status: "permission_lost",
+  });
+});
+
+it("shows the proposed lines in the words of the card, and checks the address again", async () => {
+  const { href = "" } = await propose([shelf(), shelf({}, "later")]);
+  const page = await open(href);
+  for (const text of [
+    NAME,
+    "Not saved yet",
+    "Width (cm)",
+    "Left · Finish",
+    "To choose",
+    "You can save it in a draft, but not accept it.",
+    "Showroom prices · 122.00 EUR",
+    "Total 244.00 EUR",
+    "Net 200.00 EUR · VAT 44.00 EUR",
+    "Add quote",
+  ])
+    expect(page, text).toContain(text);
+
+  const other = (change: (query: URLSearchParams) => void) => {
+    const url = new URL(href, BASE);
+    change(url.searchParams);
+    return open(url.pathname + url.search);
+  };
+  const invalid = "This proposal is not valid.";
+  expect(await other((query) => query.delete("proposal"))).toContain(invalid);
+  expect(await other((query) => query.set("lines", "[]"))).toContain(invalid);
+  const forged = await other((query) =>
+    query.set("lines", JSON.stringify([shelf({ model: "<b>gift</b>", price: 1 })])),
+  );
+  expect(forged).toContain("The combination of line 1 is not allowed.");
+  expect(forged).not.toContain("gift");
+  const refused = await open(href, reader);
+  expect(refused).toContain("You cannot create or change quotes for this contact.");
+  expect(refused).not.toContain(NAME);
+  const strange = await other((query) => query.set("contact", randomUUID()));
+  expect(strange).toContain("You cannot create or change quotes for this contact.");
+});
+
+it("saves a proposal once and puts the quote in the place of its address", async () => {
+  const before = await quotes();
+  const { href = "" } = await propose([shelf(), shelf({}, "later")]);
+  const asked = boxOf(href);
+  const request = {
+    ...asked,
+    lines: asked.lines.map((line, i) => (i === 0 ? { ...line, quantity: "3" } : line)),
+  };
+  as(seller);
+  const shown = await showProposalAction(request);
+  expect(viewOf(shown).total).toBe("488.00 EUR");
+  const save = saveOf(request, shown);
+  const place = `/vendite/quotes/${request.id}?code=proposed`;
+  // Two taps, and later a third one on a page that never heard of the first two.
+  const taps = [saveProposalAction(save), saveProposalAction(save)];
+  expect(await Promise.all(taps.map(sentTo))).toEqual([place, place]);
+  expect(await sentTo(saveProposalAction(save))).toBe(place);
+  expect((await quotes()).filter((id) => !before.includes(id))).toEqual([request.id]);
+  const saved = await readQuoteDocument(business, company, seller, request.id);
+  expect(saved?.lines?.map(({ body, quantity }) => [body, quantity])).toEqual([
+    ["Shelf Oak 80 cm; Left: Raw; Right: Oil", 3],
+    ["Shelf Oak 80 cm; Left: Raw; Right: To choose", 1],
+  ]);
+  // The way back to the address of the proposal leads to the quote too.
+  expect(await sentTo(open(href))).toBe(place);
+
+  as(reader);
+  expect(await saveProposalAction({ ...save, id: randomUUID() })).toEqual({
+    problem: "You cannot create or change quotes for this contact. Nothing was saved.",
+  });
+  as(seller);
+  for (const quantity of ["0", "1.5", "10000", "", "1e3"])
+    expect(
+      await showProposalAction({ ...asked, lines: [{ ...save.lines[0], quantity } as never] }),
+      quantity,
+    ).toEqual({
+      problem: "Check the numbers: a quantity from 1 to 9999, and discounts from 0 to 100.",
+    });
+});
+
+it("shows the new summary when a price changes, and saves it only when asked again", async () => {
+  const before = await quotes();
+  const { href = "" } = await propose([shelf()]);
+  const request = boxOf(href);
+  as(seller);
+  const shown = await showProposalAction(request);
+  await setPrice(business, company, owner, list, oak, 24_400n);
+  const changed = await saveProposalAction(saveOf(request, shown));
+  expect(changed.problem).toMatch(/^Something changed .* nothing was saved\./);
+  expect(changed.view?.total).toBe("244.00 EUR");
+  expect(await quotes()).toEqual(before);
+  const again = saveOf(request, { view: changed.view as NonNullable<typeof changed.view> });
+  expect(await sentTo(saveProposalAction(again))).toBe(
+    `/vendite/quotes/${request.id}?code=proposed`,
+  );
+  expect((await quotes()).filter((id) => !before.includes(id))).toEqual([request.id]);
+});
+
+it("adds a proposal to a draft of the same contact, once", async () => {
+  const draft = await createQuote(business, company, seller, contact, "Hall");
+  const { href = "" } = await propose([shelf(), shelf()]);
+  expect(await open(href)).toContain("Hall</option>");
+  const request = boxOf(href, { quoteId: draft });
+  as(seller);
+  const save = saveOf(request, await showProposalAction(request));
+  for (let i = 0; i < 2; i++)
+    expect(await sentTo(saveProposalAction(save))).toBe(`/vendite/quotes/${draft}?code=proposed`);
+  const saved = await readQuoteDocument(business, company, seller, draft);
+  expect(saved?.lines).toHaveLength(2);
+  expect(await quotes()).not.toContain(request.id);
+});

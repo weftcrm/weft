@@ -17,6 +17,8 @@ const SCRIPT = "apps/web/lib/plugin-screen/page-script.ts";
 const HOST = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/route.ts";
 const CHECK = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/check/route.ts";
 const TABS = "apps/web/app/contacts/[id]/plugin-tabs/route.ts";
+const PROPOSE = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/propose/route.ts";
+const QUOTE = "apps/web/app/vendite/quotes/new/";
 const DOCUMENT = "apps/web/app/plugins/[pluginId]/screens/[screen]/route.ts";
 const CORE = "packages/core/src/";
 const PERSON = "packages/core/migrations/0135_interactive_person.sql";
@@ -27,6 +29,8 @@ const CARD = "packages/plugin-manifest/src/";
 const web = ["apps/web", "engines", "test/screens/plugin-screen.engines.test.ts"];
 const route = ["apps/web", "db", "test/db/published-plugins.db.test.ts"];
 const db = ["packages/core", "db", "test/db/plugin-interactive.db.test.ts"];
+const offer = ["apps/web", "db", "test/db/quote-proposal.db.test.ts"];
+const lines = ["packages/core", "db", "test/db/checked-lines.db.test.ts"];
 const card = ["packages/plugin-manifest", "unit", "src/screens.test.ts"];
 const inEngine = (engine, title) => `plugin screen in ${engine}\\W+${title}`;
 
@@ -315,12 +319,12 @@ const rows = {
     inEngine("chromium", "keeps the screen open through"),
   ],
   "one-call": [
-    [[SCRIPT, 'if (calling) return answer({ status: "busy" });', ""]],
+    [[SCRIPT, 'if (calling) return { status: "busy" };', ""]],
     web,
     inEngine("chromium", "keeps the screen open through"),
   ],
   "call-budget": [
-    [[SCRIPT, 'if (calls.length >= 30) return answer({ status: "limited" });', ""]],
+    [[SCRIPT, 'if (calls.length >= 30) return { status: "limited" };', ""]],
     web,
     inEngine("chromium", "answers thirty"),
   ],
@@ -361,6 +365,109 @@ const rows = {
     [[SCRIPT, "lines.length > 0 && lines.length <= 8 &&", "lines.length > 0 &&"]],
     web,
     inEngine("chromium", "takes from a screen only"),
+  ],
+  "offer-turn": [
+    [[SCRIPT, "if (no) return answer(no.status);", ""]],
+    web,
+    inEngine("chromium", "opens the page of a proposal"),
+  ],
+  "offer-answer": [
+    [
+      [
+        SCRIPT,
+        'answer(status === "session" ? "permission_lost" : status);',
+        'post({ type: "answer", id, answer: reply || { status } });',
+      ],
+    ],
+    web,
+    inEngine("chromium", "opens the page of a proposal"),
+  ],
+  "offer-note": [
+    [[SCRIPT, "const say = (text) => {", 'const say = (text) => { note("");']],
+    web,
+    inEngine("chromium", "opens the page of a proposal"),
+  ],
+  "offer-origin": [
+    [
+      [
+        PROPOSE,
+        'if (!sameOrigin(request.headers, authSettings().baseURL)) return reply("session", 403);',
+        "",
+      ],
+    ],
+    offer,
+    "says why a proposal does not open",
+  ],
+  "offer-kinds": [
+    [
+      [
+        PROPOSE,
+        'if (!lines.every(({ kind }) => Object.hasOwn(live.lines, kind))) return reply("invalid", 400);',
+        "",
+      ],
+    ],
+    offer,
+    "says why a proposal does not open",
+  ],
+  "offer-refused": [
+    [[PROPOSE, 'if (problem) return reply("refused", 200, { text: problem });', ""]],
+    offer,
+    "says why a proposal does not open",
+  ],
+  "offer-form": [
+    [[CORE + "quote-proposal.ts", "Object.keys(line).length === 2 &&", ""]],
+    offer,
+    "says why a proposal does not open",
+  ],
+  "offer-size": [
+    [[CORE + "quote-proposal.ts", " || text.length > MAX_PROPOSAL_CHARS", ""]],
+    offer,
+    "says why a proposal does not open",
+  ],
+  "offer-reopened": [
+    [
+      [
+        QUOTE + "page.tsx",
+        "if (await proposalSaved(pool, company, person, contact, proposal))",
+        "if (false)",
+      ],
+    ],
+    offer,
+    "saves a proposal once",
+  ],
+  "offer-waits": [
+    [
+      [
+        QUOTE + "actions.ts",
+        'if ("problem" in now) return now;',
+        'if ("problem" in now) return now;\n    return saveProposalAction({ ...save, seen: now.view.lines.flatMap(({ seen }) => seen ?? []) });',
+      ],
+    ],
+    offer,
+    "shows the new summary when a price changes",
+  ],
+  "offer-twice": [
+    [
+      [CORE + "quote-proposal.ts", "if (await found()) return { quoteId, already: true };", ""],
+      [
+        CORE + "quote-proposal.ts",
+        'if (code === "23505" && (await found())) return { quoteId, already: true };',
+        "",
+      ],
+    ],
+    offer,
+    "saves a proposal once",
+  ],
+  "offer-draft": [
+    [
+      [
+        CORE + "quote-proposal.ts",
+        "if (draft && !(await saved(pool, companyId, actor, contactId, draft)))",
+        "if (false)",
+      ],
+    ],
+    lines,
+    "adds a proposal to a draft of the same contact",
   ],
   "refusal-closes": [
     [[SCRIPT, 'end(Object.hasOwn(config.text.ended, status) ? status : "failed");', ""]],

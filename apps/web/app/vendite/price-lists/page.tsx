@@ -23,7 +23,14 @@ import { createPriceListAction, setPriceAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-const CODES = ["catalog_off", "created", "invalid", "denied", "unavailable"] as const;
+const CODES = [
+  "catalog_off",
+  "created",
+  "invalid",
+  "denied",
+  "price_taken",
+  "unavailable",
+] as const;
 const READINESS = ["missing", "disabled", "unverified", "ready"] as const;
 
 function readinessKey(code: string): MessageKey {

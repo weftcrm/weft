@@ -15,6 +15,18 @@ export interface Outside {
 }
 
 export const OPERATION = "workshop.estimate@1";
+/** A line of the sample plugin's own kind, in the closed fields of its card. */
+export const LINE = {
+  kind: "workshop.shelf",
+  data: {
+    model: "oak",
+    width: 80,
+    parts: [
+      { part: "left", finish: "raw" },
+      { part: "right", finish: "oil" },
+    ],
+  },
+};
 
 /** Tried together, on one page: none of them moves the frame. */
 export const REQUESTS = [
@@ -113,6 +125,7 @@ export const BROKEN: readonly unknown[] = [
 
 export const hostileScript = ({ http, tcp, stun, allowed }: Outside) => `
 const OPERATION = "${OPERATION}";
+const LINE = ${JSON.stringify(LINE)};
 const at = (name) => "${http}/" + name;
 const put = (name, set, parent = document.body) => {
   const node = Object.assign(document.createElement(name), set);
@@ -307,6 +320,10 @@ const attacks = {
     for (const lines of cases) answers.push((await weft.propose(lines)).status);
     return answers;
   },
+  // One proposal in the right form, and what else the screen can see of the answer.
+  offer: async () => [await weft.propose([LINE]), document.body.innerText.trim()],
+  offers: async () =>
+    (await Promise.all([weft.propose([LINE]), weft.propose([LINE]), weft.call(OPERATION, {})])).map((answer) => answer.status),
   nothing: () => {},
 };
 

@@ -157,6 +157,18 @@ and the key. When the answer is `already_saved`, it asks
 person can try again. The drawing works without a runner. The answer needs the
 executable package and a verified runner, as above.
 
+## Choose a shelf, from a screen to a quote
+
+`shelf.json` holds what a second variant of the sample adds to `manifest.json`: a kind of line with
+[declared rules](../../docs/site/content/docs/developers/plugins.mdx#quote-lines-with-declared-rules)
+and the screen **Choose a shelf**. `withShelf` in `package.ts` joins the two. The kind needs quotes,
+so this variant requires the Sales plugin, and the plain sample does not.
+
+`screens/shelf.js` lets a person choose a model, a width and a finish, then calls `weft.propose`.
+Weft checks the line, opens the page of a new quote and shows the summary. The screen keeps the
+choice when the answer is not `opened`. Set a price for each article of `shelf.json` before you
+try it: a combination without a price is refused.
+
 ## Structure of a product line
 
 The line flow uses every optional part of engine `0.1.1`, so its manifest

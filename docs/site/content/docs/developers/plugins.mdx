@@ -396,7 +396,21 @@ This goes on from the example above. Like `weft.call`, `weft.propose` always end
 
 - Send 1 to 8 lines. Each has `kind` and `data` and nothing else. `data` holds the fields of `check`, and `parts` with 1 to 8 parts when the kind has parts.
 - Weft refuses the whole proposal, with `invalid`, when one field is not in the card or one value is not allowed there. There is no place for a name, a contact, a price, a discount, a tax, a quantity or free text. A person decides those in Weft.
-- **No page of Weft takes the lines yet.** A proposal in the right form answers `unavailable`, and nothing is saved. Keep the choice on the screen and tell the person to write the quote in Weft. The page that takes the lines will check them again in the database.
+- Weft checks the lines on the server with the rules of the signed card, the price list and the rights of the person. If they pass, it opens the page of a new quote with the lines in a box of their own. A person reads the summary there, may change the quantity, the VAT category and the discounts, and saves. **The proposal saves nothing**, and `opened` does not mean that a quote exists.
+- If they do not pass, no page opens. Weft writes the reason in its own bar, for the person. The screen learns only the status, never the reason or the price.
+- A proposal can have 4,000 characters, measured on the JSON text of its lines. It uses the same limits as `weft.call`: one at a time, and 30 a minute for both together.
+
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| `opened` | Weft is opening the page with the lines. Your screen closes. | Nothing. |
+| `refused` | The combination is not allowed or withdrawn, it has no price, or the person cannot write quotes. | Keep the choice on the screen. Weft has told the person why. |
+| `invalid` | A field, a value or the size is not allowed by the card. | Correct the script. |
+| `busy` | Another call or proposal is running. | Wait for its answer. |
+| `limited` | More than 30 calls and proposals in a minute. | Wait. |
+| `unavailable` | Weft could not check the lines. | Let the person try again. |
+| `permission_lost`, `plugin_disabled`, `plugin_invalid`, `plugin_updated` | The person or the package can no longer use the screen. | Nothing. Weft closes the screen. |
+
+Treat any other status as `unavailable`. The page of the quote shows the name of the contact, as every quote does. Tell the person before you propose if your screen is made to be shared on a television.
 
 ### What a screen cannot do
 
@@ -430,6 +444,7 @@ Tell the owner of the installation about these limits. They are the reason why s
 - After an update, an open screen closes and says that the plugin changed. The person opens it again and gets the new version. Calls of the old version are refused.
 - `weft` is the name of the object that Weft gives the script. Do not declare your own `weft`.
 - Browsers must send the `Sec-Fetch-Dest` and `Sec-Fetch-Site` headers, as Chrome and Edge 80, Firefox 90 and Safari 16.4 and later do. The address of the server must use `https`.
+- `weft.propose` opens the page of a quote from `0136_quote_proposal`. An older Weft with screens answers `unavailable` to a proposal in the right form, so keep the choice on the screen for that answer. The form of the lines did not change. A screen that treats an unknown status as `unavailable` needs no change.
 - Test on the tablet that people will use. Weft tests the frame in Chromium, Firefox and WebKit on a computer, not on a real iPad and not with VoiceOver.
 
 ## Private assistant writes
@@ -869,7 +884,7 @@ From `0130_checked_lines`, a signed private package can declare which lines of i
 - **When the plugin cannot answer.** Weft says that the plugin is off, damaged or no longer has the kind, and refuses the line, its revision and the acceptance. Removing the line and cancelling the quote always work. A quote without such lines never depends on the plugin.
 - **Updates.** A signed update may change the rules. The new rules apply from the next check, also to drafts. A kind has rules from its first declaration or never: an update answers `migration_invalid`, and an installation or a restore over a known kind answers `line_check_fixed`. This stays true after the plugin and its data are removed. A price keeps its article when `item` changes. A draft with that price is then refused at every step with the problem `article`, so withdraw the price, link a new one and add the line again. A kind declared later never changes the lines that a quote already holds.
 
-The core functions are `previewCheckedQuoteLine`, `addQuoteLine`, `linkPrice` and `withdrawPrice`. They have no page yet for these lines.
+A [plugin screen](#propose-lines-for-a-quote) can propose these lines, and Weft shows them in a box on the page of a new quote, with the summary, before anything is saved. The core functions of that page are `previewQuoteProposal` and `createQuoteWithLines`. The second takes the identifier of the quote from the page, so a repeated save finds the quote of the first one and creates no other. To write one line into a saved draft there are `previewCheckedQuoteLine` and `addQuoteLine`. `linkPrice` and `withdrawPrice` tie a price to an article. They have no page yet.
 
 `previewCheckedQuoteLine` takes the kind, the `data`, the quantity, the category, the discount of the line and the language. It saves nothing. It returns the summary of the line: `priceId`, `listId`, `amountMinor`, `currency`, `vatIncluded`, `category`, `rateBps`, `quantity`, `discountBps`, `quoteDiscountBps`, `text`, `netMinor`, `vatMinor` and `grossMinor`. Show the summary, then call `addQuoteLine` with the same request and the summary in `seen`, unchanged. Weft makes the summary again with the same function, and saves the line only if every part is equal. If one part differs, it saves nothing and refuses with `summary_changed`. The `summary` of the error is the one of now, to show again.
 

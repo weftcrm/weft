@@ -74,6 +74,18 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `rights-unchanged`    | The shared rule refuses nobody who had a right before.                | PostgreSQL 19 |
 | `one-answer`          | Every refusal is the same answer.                                     | PostgreSQL 19 |
 | `owner-reason`        | The owner sees that the files of a screen cannot be read.             | PostgreSQL 19 |
+| `offer-turn`          | A proposal waits for its turn, as a call does.                        | Chromium      |
+| `offer-answer`        | The screen learns the status of a proposal and not the reason.        | Chromium      |
+| `offer-note`          | The reason stays in the bar when Weft asks about the rights again.    | Chromium      |
+| `offer-origin`        | Only a page of Weft sends a proposal.                                 | PostgreSQL 19 |
+| `offer-kinds`         | A screen proposes only the kinds of line of its own card.             | PostgreSQL 19 |
+| `offer-refused`       | A line that cannot be saved opens no page.                            | PostgreSQL 19 |
+| `offer-form`          | The server takes a kind and data, and nothing beside them.            | PostgreSQL 19 |
+| `offer-size`          | A proposal has at most 4,000 characters.                              | PostgreSQL 19 |
+| `offer-reopened`      | The address of a saved proposal leads to its quote.                   | PostgreSQL 19 |
+| `offer-waits`         | A changed summary waits for the person.                               | PostgreSQL 19 |
+| `offer-twice`         | The same proposal saves one quote.                                    | PostgreSQL 19 |
+| `offer-draft`         | A proposal goes only into a draft of its contact.                     | PostgreSQL 19 |
 | `published-tab`       | A published installation shows only the links of the tab.             | PostgreSQL 19 |
 | `served-package`      | The document and the check belong to the package that was asked for.  | PostgreSQL 19 |
 | `contact-opening`     | Without the contact, the opening and the check say one thing.         | PostgreSQL 19 |

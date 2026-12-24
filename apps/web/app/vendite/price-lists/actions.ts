@@ -5,6 +5,7 @@ import {
   CatalogDeniedError,
   CatalogInputError,
   createPriceList,
+  QuoteLineRefusedError,
   QuoteSalesOffError,
   setPrice,
 } from "@weft/core";
@@ -70,6 +71,7 @@ export async function setPriceAction(form: FormData): Promise<void> {
       await setPrice(pool, companyId, person, text(form, "list"), text(form, "variant"), amount);
     } catch (error) {
       if (error instanceof QuoteSalesOffError) code = "catalog_off";
+      else if (error instanceof QuoteLineRefusedError) code = "price_taken";
       else if (error instanceof CatalogInputError) code = "invalid";
       else if (error instanceof CatalogDeniedError) code = "denied";
       else {

@@ -1081,6 +1081,18 @@ export {
   salesPrintInput,
 } from "./quote-print.ts";
 export {
+  createQuoteWithLines,
+  MAX_PROPOSAL_CHARS,
+  type OfferedLine,
+  type ProposalSave,
+  type ProposedLine,
+  parseProposal,
+  previewQuoteProposal,
+  proposalSaved,
+  type QuoteProposal,
+  type SeenLine,
+} from "./quote-proposal.ts";
+export {
   type ConfirmSignatureResult,
   closeSignature,
   confirmSignature,
@@ -1110,6 +1122,7 @@ export {
   changeQuoteRule,
   createOrder,
   createQuote,
+  type LineLabel,
   type LineSummary,
   lineRefusal,
   listQuoteLineKinds,

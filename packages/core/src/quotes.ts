@@ -53,7 +53,7 @@ export class QuoteIncompleteError extends Error {
   }
 }
 
-type LineLabel = { readonly it: string; readonly en: string };
+export type LineLabel = { readonly it: string; readonly en: string };
 
 /**
  * All that sets a checked line, made by the database before the save and again by the save.
@@ -191,7 +191,7 @@ export interface QuoteLineInput {
   readonly discountBps?: unknown;
 }
 
-function titleOf(value: unknown): string {
+export function titleOf(value: unknown): string {
   if (typeof value !== "string" || !TITLE.test(value) || value.trim() === "") {
     throw new QuoteInputError("a quote title is 1 to 80 characters without controls");
   }
@@ -216,19 +216,19 @@ function kindOf(value: unknown): string {
   return value;
 }
 
-function uuidOf(value: unknown, name: string): string {
+export function uuidOf(value: unknown, name: string): string {
   if (typeof value !== "string" || !UUID.test(value)) {
     throw new QuoteInputError(`${name} is required`);
   }
   return value;
 }
 
-function optionalUuid(value: unknown, name: string): string | null {
+export function optionalUuid(value: unknown, name: string): string | null {
   if (value === null || value === undefined || value === "") return null;
   return uuidOf(value, name);
 }
 
-function discountOf(value: unknown = 0): number {
+export function discountOf(value: unknown = 0): number {
   if (typeof value !== "number" || !Number.isInteger(value) || value < 0 || value > 10000) {
     throw new QuoteInputError("a discount is 0 to 10000 basis points");
   }
@@ -350,7 +350,7 @@ export interface CheckedLineInput {
   readonly language: "it" | "en";
 }
 
-const offerValues = (line: CheckedLineInput) => [
+export const offerValues = (line: CheckedLineInput) => [
   kindOf(line.kind),
   JSON.stringify(line.data ?? null),
   quantityOf(line.quantity),

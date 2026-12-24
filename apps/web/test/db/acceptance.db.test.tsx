@@ -540,6 +540,7 @@ describe("auth acceptance gate on the web", () => {
       "/vendite/products",
       "/vendite/quotes",
       "/vendite/quotes/[id]",
+      "/vendite/quotes/new",
       "/vendite/share",
       "/vendite/tax",
     ]);
@@ -561,6 +562,7 @@ describe("auth acceptance gate on the web", () => {
       "/contacts/[id]/plugin-tabs",
       "/contacts/[id]/screens/[pluginId]/[screen]",
       "/contacts/[id]/screens/[pluginId]/[screen]/check",
+      "/contacts/[id]/screens/[pluginId]/[screen]/propose",
       "/files/c/download",
       "/files/model",
       "/files/s/download",
