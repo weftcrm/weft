@@ -1594,7 +1594,7 @@ it("closes a write that came before its check, so an ordinary read finds the rec
   await outside(other, "panels.estimate", "own", "theirs");
   const digest = (token: string) => createHash("sha256").update(token, "ascii").digest();
   await within(other, undefined, async (_target, ordinary) => {
-    await within(id, "panels.estimate@1", async (_own, token) => {
+    await within(id, "panels.save@1", async (_own, token) => {
       const [refused, read] = await asViewer(business, company, seller, async (client) => [
         await client.query(
           `select weft.interactive_record_write($1,$2,$3,'create','panels.estimate','early',

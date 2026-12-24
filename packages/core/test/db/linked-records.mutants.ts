@@ -132,7 +132,7 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     SHARED,
     "shared key",
     write,
-    "if ctx.call_linked and answer",
+    "if tried and ctx.call_linked and answer",
     "if false and answer",
   ),
   people: mutant(
