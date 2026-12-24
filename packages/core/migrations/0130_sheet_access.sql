@@ -1,12 +1,27 @@
 -- SPDX-License-Identifier: AGPL-3.0-only
 -- What was made from a confirmed sheet asks for the access of that sheet: the supplier
 -- PDF among a contact's files, the facts of its history, the documents of a quote.
+-- The access of one sheet, its people apart: an owner-only flow is the owner's, and the
+-- sheet of a quote needs the title and the lines of that quote. The archive uses it too.
+create function weft.sheet_row_open(viewer uuid, h weft.plugin_sheets) returns boolean
+language sql stable set search_path='' as $$
+  select (h.target->>'access' is distinct from 'owner' or weft.record_web_owner(viewer))
+    and (h.target->>'slot'='contact.detail.tab' or exists(
+      select from weft.quotes q join weft.contacts c on c.company_id=q.company_id and c.id=q.contact_id
+      where q.company_id=h.company_id and q.id=(h.target->>'quote')::uuid and q.contact_id=h.subject_id
+        and q.revision=(h.target->>'revision')::int
+        and weft.grant_covers(viewer,'quote','read','{title}',q.id,array[c.site_id],c.assignee)
+        and weft.grant_covers(viewer,'quote','read','{lines}',q.id,array[c.site_id],c.assignee)))
+$$;
+
+-- Some sheets with all their people. Without a sheet that says otherwise, only the owner passes.
 create function weft.sheets_open(viewer uuid, anchor uuid, people uuid[], sheets uuid[]) returns boolean
 language sql stable set search_path='' as $$
   select not exists(select from unnest(people) x where weft.flow_person_ok(viewer,anchor,x) is not true
       or exists(select from unnest(weft.document_contact_family(x)) t where weft.rights_pending(t)))
-    and (weft.record_web_owner(viewer) or (cardinality(sheets)>0 and not exists(select from weft.plugin_sheets h
-      where h.company_id=weft.require_company() and h.id=any(sheets) and h.target->>'access'='owner')))
+    and (cardinality(sheets)>0 or weft.record_web_owner(viewer))
+    and not exists(select from weft.plugin_sheets h where h.company_id=weft.require_company()
+      and h.id=any(sheets) and weft.sheet_row_open(viewer,h) is not true)
 $$;
 
 -- A supplier link names a line. Its sheet is one of the same plugin version, and the
@@ -59,7 +74,7 @@ begin
     where s.company_id=f.company_id and s.id::text=any(ids);
   return coalesce(readable,weft.record_web_owner(viewer));
 end $$;
-revoke all on function weft.sheets_open(uuid,uuid,uuid[],uuid[]), weft.share_open(uuid,weft.quote_shares),
+revoke all on function weft.sheet_row_open(uuid,weft.plugin_sheets), weft.sheets_open(uuid,uuid,uuid[],uuid[]), weft.share_open(uuid,weft.quote_shares),
   weft.sheet_open(uuid,weft.plugin_sheets), weft.fact_source_open(uuid,weft.audit_facts) from public;
 
 -- The facts of a file now name it, and its link when it is a supplier's.
@@ -158,17 +173,49 @@ begin
       'if spec ? ''catalog'' and mode in (''live'',''manual'') then
     if spec->>''access'' is distinct from ''owner'' and weft.owner_record(card.manifest,spec->>''catalog'')
       then return ''{"status":"source_unavailable"}''; end if;'),
+    -- Older rows of a type that was the owner's stay the owner's. One answer serves the
+    -- version of the catalogue, the picks, the pages of options and the whole catalogue.
+    ('weft.plugin_flow(text,uuid,text,jsonb,text,uuid,text,jsonb,jsonb)',
+      'field_persons jsonb; chosen jsonb:=''{}'';',
+      'field_persons jsonb; chosen jsonb:=''{}''; owner_rows boolean:=false;'),
+    ('weft.plugin_flow(text,uuid,text,jsonb,text,uuid,text,jsonb,jsonb)',
+      'if weft.company_access(viewer,p_plugin,spec->>''catalog'') is not true',
+      'owner_rows:=spec->>''access'' is not distinct from ''owner'' and weft.record_web_owner(viewer);
+    if weft.company_access(viewer,p_plugin,spec->>''catalog'') is not true'),
+    ('weft.plugin_flow(text,uuid,text,jsonb,text,uuid,text,jsonb,jsonb)',
+      'and (not d.owner_only or weft.record_web_owner(viewer));',
+      'and (not d.owner_only or owner_rows);'),
+    ('weft.plugin_flow(text,uuid,text,jsonb,text,uuid,text,jsonb,jsonb)',
+      'and (not d.owner_only or weft.record_web_owner(viewer)) and d.record_key=(v',
+      'and (not d.owner_only or owner_rows) and d.record_key=(v'),
+    ('weft.plugin_flow(text,uuid,text,jsonb,text,uuid,text,jsonb,jsonb)',
+      'and (not d.owner_only or weft.record_web_owner(viewer)) order by d.id limit 501) x;',
+      'and (not d.owner_only or owner_rows) order by d.id limit 501) x;'),
+    ('weft.plugin_flow(text,uuid,text,jsonb,text,uuid,text,jsonb,jsonb)',
+      'and (not d.owner_only or weft.record_web_owner(viewer))
+            and (needle',
+      'and (not d.owner_only or owner_rows)
+            and (needle'),
     -- The id of a sheet that this person cannot open, also one of their own, answers as an
     -- unknown one. Ids stay unique, so the new sheet takes one derived from it, and a lost
     -- answer is found again.
     ('weft.plugin_flow(text,uuid,text,jsonb,text,uuid,text,jsonb,jsonb)',
       's.request_id=request_key;',
       's.request_id=request_key;
-      while prior.id is not null and (weft.sheet_open(viewer,prior) is not true or (prior.target ? ''quote''
-          and not exists(select from weft.quotes_for(prior.subject_id) x where x.id::text=prior.target->>''quote''))) loop
+      while prior.id is not null and weft.sheet_open(viewer,prior) is not true loop
         request_key:=md5(request_key::text||viewer::text)::uuid;
         select * into prior from weft.plugin_sheets s where s.company_id=tenant and s.plugin=card.id and s.request_id=request_key;
       end loop;'),
+    -- The archive asks the same function, so that no copy can differ from it.
+    ('weft.sheet_archive(uuid,uuid)',
+      'and (s.target->>''access'' is distinct from ''owner'' or weft.record_web_owner(viewer))
+      and (s.target->>''slot''=''contact.detail.tab'' or exists (
+        -- Match quotes_for and quote_lines_for on this exact document, even if a draft line was removed.
+        select from weft.quotes q where q.company_id=tenant and q.id=(s.target->>''quote'')::uuid
+          and q.contact_id=p_contact and q.revision=(s.target->>''revision'')::int
+          and weft.grant_covers(viewer,''quote'',''read'',''{title}'',q.id,array[c.site_id],c.assignee)
+          and weft.grant_covers(viewer,''quote'',''read'',''{lines}'',q.id,array[c.site_id],c.assignee)))',
+      'and weft.sheet_row_open(viewer,s)'),
     -- Team first, as every other operation that ends in the same rows.
     ('weft.accept_weaker_erasure(text)',
       'if not weft.require_erasure_owner() then return false; end if;',

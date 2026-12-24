@@ -648,7 +648,7 @@ From `0101_company_record_access`, use `"companySchemas": { "sync.cursor": { "sc
 
 Adding `"access": "owner"` also restricts existing rows. You cannot restore a previous package that lacks this restriction. The current version stays installed and `restorePlugin` returns `restore_would_widen_access`. To bring back earlier behavior, publish a newer version that keeps `"access": "owner"` on the type. Reinstalling cannot remove the restriction from retained data. Refresh the runner report after applying the migration.
 
-From `0130_sheet_access`, a flow without `"access": "owner"` cannot use an owner-only type as its `catalog`, not even for the owner, because the sheet that it saves is open. It answers `source_unavailable`.
+From `0130_sheet_access`, a flow without `"access": "owner"` cannot use an owner-only type as its `catalog`, not even for the owner, because the sheet that it saves is open. It answers `source_unavailable`. If a package installed later declares the type open, the older rows stay the owner's: only a flow with `"access": "owner"` reads them, in the owner's session.
 
 The access of a type closes its records, not the copies already made. A sheet confirmed before a type became owner-only keeps the values it froze, and opens as its own flow says. The same is true of the documents made from that sheet. To close the sheets too, declare `"access": "owner"` on the flow, and check the older sheets before you rely on it: they keep the access they were confirmed with.
 

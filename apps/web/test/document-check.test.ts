@@ -22,6 +22,8 @@ vi.mock("@weft/core", async (original) => ({
 import { GET } from "../app/records/export/route";
 import { watchDocument } from "../app/vendite/document-check";
 import { POST } from "../app/vendite/quotes/document/route";
+import en from "../i18n/messages/en.json";
+import it_ from "../i18n/messages/it.json";
 
 const yes = () => Response.json({ open: true });
 
@@ -131,21 +133,31 @@ describe("the route of the check", () => {
 
 describe("the export of a person", () => {
   it("says in general words that some documents are not included", async () => {
-    const read = async (result: object) => {
+    const read = async (result: object, language = "en") => {
       access.export.mockResolvedValue(result);
       const subject = "00000000-0000-4000-8000-000000000001";
       const response = await GET(
         new Request("https://crm.example.test/records/export?subject=" + subject, {
-          headers: { "accept-language": "en" },
+          headers: { "accept-language": language },
         }),
       );
       return response.json();
     };
     expect(await read({ review: false, data: {} })).toEqual({ review: false, data: {} });
-    expect(await read({ review: true, data: {}, omitted: true })).toEqual({
-      notice: "Some documents are not included in this export.",
+    // Who completes the answer and with which steps, in the words of the pages.
+    const missing = { review: true, data: {}, omitted: true };
+    expect(await read(missing)).toEqual({
+      notice: en["rights.omitted"],
       review: true,
       data: {},
     });
+    expect((await read(missing, "it")).notice).toBe(it_["rights.omitted"]);
+    for (const [words, team] of [
+      [en, `${en["settings.title"]}, ${en["settings.team.heading"]}`],
+      [it_, `${it_["settings.title"]}, ${it_["settings.team.heading"]}`],
+    ] as const) {
+      expect(words["rights.omitted"]).toContain(team);
+      expect(words["rights.omitted"]).not.toMatch(/[0-9{]/);
+    }
   });
 });

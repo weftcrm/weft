@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 import type { DocumentList, documentSettings } from "@weft/core";
-import { startTransition, useActionState, useEffect, useState } from "react";
+import { startTransition, useActionState, useEffect, useRef, useState } from "react";
 import { Input } from "../../ui/input";
 import { Submit } from "../../ui/submit";
 import { type DocumentState, documentAction } from "./document-actions";
@@ -112,18 +112,30 @@ export function Documents({ quote, list, it, order, lines, accepted }: Documents
   // The file is held apart from the rest of the answer, so that it can leave the page alone.
   const [file, setFile] = useState<{ id: string; pdf: string }>();
   const [removed, setRemoved] = useState(false);
-  const [state, action] = useActionState(async (_: Omit<DocumentState, "pdf">, data: FormData) => {
-    const { pdf, ...rest } = await documentAction({}, data);
-    startTransition(() => {
-      setFile(pdf && rest.id ? { id: rest.id, pdf } : undefined);
-      setRemoved(false);
-    });
-    return rest;
-  }, {});
+  // Every request and every refusal takes the next number. A document that arrives under an
+  // earlier number is old: it is not shown, and the message about the refusal stays.
+  const turn = useRef(0);
+  const [state, send] = useActionState(
+    async (_: Omit<DocumentState, "pdf">, request: { turn: number; data: FormData }) => {
+      const { pdf, ...rest } = await documentAction({}, request.data);
+      if (request.turn !== turn.current) return pdf ? {} : rest;
+      startTransition(() => {
+        setFile(pdf && rest.id ? { id: rest.id, pdf } : undefined);
+        setRemoved(false);
+      });
+      return rest;
+    },
+    {},
+  );
+  const action = (data: FormData) => {
+    turn.current++;
+    send({ turn: turn.current, data });
+  };
   const shown = file?.id;
   useEffect(() => {
     if (!shown) return;
     return watchDocument(quote, shown, () => {
+      turn.current++;
       setFile(undefined);
       setRemoved(true);
     });
