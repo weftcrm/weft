@@ -20,6 +20,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { publicEnvironment } from "../../../scripts/browser-environment.mjs";
 import { zipEntries } from "../../../scripts/scan-browser-artefact.mjs";
+import { HALVES, halfOf } from "../../../scripts/test-halves.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = join(HERE, "../../../scripts");
@@ -1227,7 +1228,8 @@ function runTests(
   const env = {
     ...Object.fromEntries(
       Object.entries(process.env).filter(
-        ([key]) => !key.startsWith("VITEST") && key !== "WEFT_BROWSER_RUNS",
+        ([key]) =>
+          !key.startsWith("VITEST") && !["WEFT_BROWSER_RUNS", "WEFT_TEST_HALF"].includes(key),
       ),
     ),
     ...extra,
@@ -1238,6 +1240,27 @@ function runTests(
     env,
   });
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
+}
+
+/** The source of a test file with one test. */
+const realTest = (name: string, body = "expect(1).toBe(1);") =>
+  `import { expect, it } from "vitest";\nit("${name}", () => { ${body} });\n`;
+
+/** A package with these files and the real Vitest. */
+function realVitestPackage(files: Record<string, string>): string {
+  const root = tempDir();
+  const vitest = realpathSync(join(HERE, "../node_modules/vitest"));
+  write(root, "package.json", JSON.stringify({ name: "real", type: "module" }));
+  mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
+  symlinkSync(vitest, join(root, "node_modules/vitest"));
+  write(
+    root,
+    "node_modules/.bin/vitest",
+    `#!/bin/sh\nexec "${process.execPath}" "${join(vitest, "vitest.mjs")}" "$@"\n`,
+  );
+  chmodSync(join(root, "node_modules/.bin/vitest"), 0o755);
+  for (const [file, source] of Object.entries(files)) write(root, file, source);
+  return root;
 }
 
 describe("run-tests", () => {
@@ -1308,23 +1331,12 @@ describe("run-tests", () => {
   });
 
   it("with the real Vitest, runs plain tests for unit and only database tests for db", () => {
-    const root = tempDir();
-    const vitest = realpathSync(join(HERE, "../node_modules/vitest"));
-    write(root, "package.json", JSON.stringify({ name: "real", type: "module" }));
-    mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
-    symlinkSync(vitest, join(root, "node_modules/vitest"));
-    write(
-      root,
-      "node_modules/.bin/vitest",
-      `#!/bin/sh\nexec "${process.execPath}" "${join(vitest, "vitest.mjs")}" "$@"\n`,
-    );
-    chmodSync(join(root, "node_modules/.bin/vitest"), 0o755);
-    const test = (name: string, body: string) =>
-      `import { expect, it } from "vitest";\nit("${name}", () => { ${body} });\n`;
-    write(root, "test/plain.test.ts", test("plain", "expect(1).toBe(1);"));
-    write(root, "test/data.db.test.ts", test("data", "expect(2).toBe(2);"));
-    write(root, "test/page.browser.test.ts", test("page", "expect(1).toBe(2);"));
-    write(root, "test/frame.engines.test.ts", test("frame", "expect(3).toBe(3);"));
+    const root = realVitestPackage({
+      "test/plain.test.ts": realTest("plain"),
+      "test/data.db.test.ts": realTest("data"),
+      "test/page.browser.test.ts": realTest("page", "expect(1).toBe(2);"),
+      "test/frame.engines.test.ts": realTest("frame", "expect(3).toBe(3);"),
+    });
 
     const unit = runTests(root, ["--class", "unit", "--require", "test/plain.test.ts::plain"]);
     expect(unit.output).toContain("run-tests: unit: 1 passed");
@@ -1347,6 +1359,97 @@ describe("run-tests", () => {
     expect(narrowed.output).toContain('required test did not pass: "plain" in test/plain.test.ts');
     expect(narrowed.status).toBe(1);
   }, 60_000);
+
+  it("with the real Vitest, runs every database test in exactly one half, each half answering for its own required tests", () => {
+    const names = ["a", "b", "c", "d", "e"];
+    const root = realVitestPackage(
+      Object.fromEntries(names.map((name) => [`test/${name}.db.test.ts`, realTest(name)])),
+    );
+    const id = (name: string) => `test/${name}.db.test.ts::${name}`;
+    const args = (ids: string[]) => ["--class", "db", ...ids.flatMap((i) => ["--require", i])];
+    const ran = ["1", "2"].map((half) => {
+      const run = runTests(root, args(names.map(id)), { WEFT_TEST_HALF: half });
+      expect(run.status, run.output).toBe(0);
+      const report = JSON.parse(readFileSync(join(root, ".test-results/vitest.json"), "utf8"));
+      const own: string[] = report.testResults.flatMap(
+        (file: { assertionResults: { fullName: string }[] }) =>
+          file.assertionResults.map((test) => test.fullName),
+      );
+      expect(run.output).toContain(
+        `run-tests: db (half ${half} only): ${own.length} passed, 0 skipped; ${own.length} required test(s) present. ${5 - own.length} other required test(s) run with the other half's tests.`,
+      );
+      return own;
+    });
+    expect(ran.map((own) => own.length)).toEqual([3, 2]);
+    expect(ran.flat().sort()).toEqual(names);
+
+    // A file that Vitest leaves out fails its half, though the other half has other files.
+    const bin = join(root, "node_modules/.bin/vitest");
+    const script = readFileSync(bin, "utf8");
+    const dropped = `test/${ran[0]?.[0]}.db.test.ts`;
+    writeFileSync(bin, script.replace('"$@"', `"$@" --exclude "${dropped}"`));
+    const fewer = runTests(root, args(names.map(id)), { WEFT_TEST_HALF: "1" });
+    expect(fewer.output).toContain(`run-tests: half 1: ${dropped} did not run`);
+    expect(fewer.status).toBe(1);
+    // So does a file of the other half.
+    writeFileSync(bin, script.replace('"$@"', `"$@" "test/${ran[1]?.[0]}.db.test.ts"`));
+    const more = runTests(root, args(names.map(id)), { WEFT_TEST_HALF: "1" });
+    expect(more.output).toContain(`half 1: test/${ran[1]?.[0]}.db.test.ts is not of this half`);
+    expect(more.status).toBe(1);
+    writeFileSync(bin, script);
+
+    // A required name that its file does not have fails the half that ran the file.
+    const renamed = `test/${ran[1]?.[0]}.db.test.ts::renamed`;
+    expect(runTests(root, args([renamed]), { WEFT_TEST_HALF: "1" }).status).toBe(0);
+    const own = runTests(root, args([renamed]), { WEFT_TEST_HALF: "2" });
+    expect(own.output).toContain('required test did not pass: "renamed"');
+    expect(own.status).toBe(1);
+
+    // A required file that the package does not have fails both.
+    for (const half of ["1", "2"]) {
+      const missing = runTests(root, args([id("gone")]), { WEFT_TEST_HALF: half });
+      expect(missing.output).toContain('required test did not pass: "gone"');
+      expect(missing.status).toBe(1);
+    }
+  }, 60_000);
+
+  it("fails a half that has no file, before Vitest starts", () => {
+    const root = fakePackage((r) => reportWith(r, "test/a.db.test.ts", "a"));
+    write(root, "test/a.db.test.ts", "");
+    const args = ["--class", "db", "--require", "test/a.db.test.ts::a"];
+    expect(runTests(root, args, { WEFT_TEST_HALF: "1" }).status).toBe(0);
+    const empty = runTests(root, args, { WEFT_TEST_HALF: "2" });
+    expect(empty.output).toContain("run-tests: half 2 has no test file");
+    expect(empty.status).toBe(1);
+  });
+
+  it("gives every file of any list to exactly one half, whatever the order of the list", () => {
+    for (let count = 0; count <= 40; count++) {
+      const files = Array.from({ length: count }, (_, i) => ({
+        path: `test/${(i * 7) % 41}.db.test.ts`,
+        size: (i * i) % 5,
+      }));
+      const halves = HALVES.map((half) => halfOf(files, half));
+      expect(halves.flat().sort(), String(count)).toEqual(files.map(({ path }) => path).sort());
+      expect(Math.abs((halves[0]?.length ?? 0) - (halves[1]?.length ?? 0))).toBeLessThan(2);
+      expect(HALVES.map((half) => halfOf(files.toReversed(), half))).toEqual(halves);
+    }
+    expect(() => halfOf([], "3")).toThrow('unknown half "3"');
+  });
+
+  it("refuses a half that is not 1 or 2, or of another class", () => {
+    const root = fakePackage((r) => reportWith(r, "test/a.test.ts", "a"));
+    for (const [testClass, half] of [
+      ["db", "3"],
+      ["db", ""],
+      ["unit", "1"],
+      ["browser", "1"],
+    ] as const) {
+      const run = runTests(root, ["--class", testClass], { WEFT_TEST_HALF: half });
+      expect(run.output).toContain('WEFT_TEST_HALF must be "1" or "2", with --class db only');
+      expect(run.status).toBe(2);
+    }
+  });
 });
 
 /**
