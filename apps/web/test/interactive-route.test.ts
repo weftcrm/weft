@@ -68,6 +68,18 @@ it("passes one call of the signed-in person to the host and stores no answer in 
   });
 });
 
+it("passes the screen that asks, and only in its own closed form", async () => {
+  const screen = { id: "guide", packageDigest: "a".repeat(64) };
+  expect((await post({ ...body, screen }).answer).status).toBe(200);
+  expect(mocks.run.mock.calls[0]?.[4]).toMatchObject({ screen });
+  mocks.run.mockClear();
+  for (const other of [null, "guide", [screen], { id: "guide" }, { ...screen, more: 1 }]) {
+    const response = await post({ ...body, screen: other }).answer;
+    expect(response.status).toBe(400);
+  }
+  expect(mocks.run).not.toHaveBeenCalled();
+});
+
 it("refuses another origin and a missing session before it reads the body", async () => {
   mocks.origin.mockReturnValueOnce(false);
   const foreign = post(body);

@@ -6,9 +6,9 @@ browser test are synthetic.
 
 ## Try it in Weft
 
-Use the signed package workflow in Settings. Package `manifest.json` as the
-only file with `createPrivatePluginPackage`, using the target company ID and
-trusted publisher and reviewer keys. Install the package after reviewing its
+Use the signed package workflow in Settings. Package `manifest.json` and the
+two files of `screens/` with `createPrivatePluginPackage`, using the target
+company ID and trusted publisher and reviewer keys. Install the package after reviewing its
 grants. The owner browser suite does this through the real upload form in
 `apps/web/test/browser/owner.browser.test.ts` (S42).
 
@@ -25,12 +25,13 @@ grants. The owner browser suite does this through the real upload form in
 
 The manifest-only example uses the core's `binding: "fields"` for a signed,
 data-only projection. To run the calculation in `plugin.mjs`, remove
-`binding` from all three flows, increment the package version and sign both
-files. This variant needs a verified runner. It converts centimetres to
+`binding` from all three flows, increment the package version and sign it
+together with the other files. This variant needs a verified runner. It converts centimetres to
 millimetres for each selected finish. The host rejects a package that combines
-code and the data-only binding. No plugin code is delivered to the browser.
+code and the data-only binding. `plugin.mjs` is never delivered to the
+browser. Only the files of a declared screen are.
 
-For the executable fixture, `workshopFiles` in `package.ts` prepares both files
+For the executable fixture, `workshopFiles` in `package.ts` prepares the files
 and adds sample consent, catalog and source declarations. The database suite
 runs that signed package through the host with a test supervisor. Linux S42
 uses the same files, the application and its supervisor with a socket fixture
@@ -139,8 +140,22 @@ const response = await fetch("/plugins/com.example.workshop/interactive", {
 ```
 
 A page repeats a `busy` answer after `Retry-After`, and a lost answer with the
-same key. After `already_saved` it asks for the present state with a read
-operation, which this sample does not have. Weft does not add a screen for this operation.
+same key. After `already_saved` it asks for the present state with
+`workshop.latest@1`, a read operation that takes no input and no key.
+
+## Panel guide, a full page screen
+
+`screens` in the manifest declares **Panel guide**: a page that a person follows
+on a tablet to choose the width and the number of panels, with a drawing to
+scale. `screens/guide.js` draws it and `screens/guide.css` styles it. Open it
+from the **Workshop survey** tab of a contact.
+
+The page runs in an isolated frame. It asks for the length with
+`weft.call("workshop.estimate@1", { width, pieces })`, and Weft adds the contact
+and the key. When the answer is `already_saved`, it asks
+`workshop.latest@1` for the length that is saved. The page keeps the choice when an answer is late or refused, so the
+person can try again. The drawing works without a runner. The answer needs the
+executable package and a verified runner, as above.
 
 ## A personal document
 

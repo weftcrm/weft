@@ -128,6 +128,8 @@ type Access = "owner" | "plugin.reserved" | undefined;
 /** A card with the stock at one level and the tools open. No stock type without `stock`. */
 function card(pluginId: string, version: string, stock: { access?: Access } | null = {}) {
   const manifest = structuredClone(example);
+  // This package has a card alone, without the files of the sample's screen.
+  delete manifest.screens;
   const [survey] = manifest.ui;
   const types = stock === null ? [TOOLS] : [STOCK, TOOLS];
   manifest.data.adds.companyRecordTypes = types;

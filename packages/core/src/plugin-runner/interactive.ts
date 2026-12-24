@@ -12,6 +12,7 @@ import {
 } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
+import { hasContact } from "../contacts.ts";
 import {
   checkInteractive,
   type FrozenDocument,
@@ -38,6 +39,8 @@ export interface InteractiveRequest {
   readonly input: unknown;
   /** One UUID for one intention to write. The page sends it again after a lost answer. */
   readonly key?: unknown;
+  /** The screen that asks, and the package it was drawn from. */
+  readonly screen?: { readonly id: string; readonly packageDigest: string };
   /** Ends when the person leaves the page. */
   readonly signal: AbortSignal;
 }
@@ -158,14 +161,11 @@ async function interactive(
 ): Promise<InteractiveAnswer> {
   const { pluginId, contactId, operation, signal } = request;
   const refused = (status: InteractiveRefusal) => ({ status }) as const;
-  if (
-    !isPluginId(pluginId) ||
-    !UUID.test(contactId) ||
-    contactId === companyId ||
-    typeof operation !== "string" ||
-    actor.credential.kind !== "web"
-  )
+  if (!UUID.test(contactId) || contactId === companyId || actor.credential.kind !== "web")
     return refused("invalid");
+  // Before anything about the plugin: without this right there is one answer for every request.
+  if (!(await hasContact(business, companyId, actor, contactId))) return refused("permission_lost");
+  if (!isPluginId(pluginId) || typeof operation !== "string") return refused("invalid");
   const settings = interactiveSettings();
   const store = options.store ?? settings.store;
   if (!store) {
@@ -180,9 +180,19 @@ async function interactive(
   const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, { ...trusted, operation });
   if (!pkg) return refused("plugin_disabled");
   if (pkg.answer !== "verified" || !pkg.digest) return refused("plugin_invalid");
+  const { screen } = request;
+  // A page drawn from another package may not speak for this one.
+  if (screen && screen.packageDigest !== pkg.packageDigest) return refused("plugin_updated");
   const checked = checkStoredManifest(pkg.manifest);
   if (!checked.ok) return refused("plugin_invalid");
   const { manifest } = checked;
+  if (
+    screen &&
+    !manifest.screens?.some(
+      ({ id, operations }) => id === screen.id && operations.includes(operation),
+    )
+  )
+    return refused("invalid");
   const action = manifest.actions.find((a) => `${a.id}@${a.version}` === operation);
   const card: InteractiveCard | undefined = action?.interactive;
   if (!action || !card) return refused("invalid");
@@ -227,6 +237,8 @@ async function interactive(
 
   /** Say why a call lost its right to go on, from what is true now. */
   const lost = async (): Promise<InteractiveAnswer> => {
+    if (!(await hasContact(business, companyId, actor, contactId)))
+      return refused("permission_lost");
     const live = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
     if (!live) return refused("plugin_disabled");
     if (live.answer !== "verified") return refused("plugin_invalid");
