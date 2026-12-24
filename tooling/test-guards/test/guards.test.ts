@@ -1050,6 +1050,31 @@ describe("check-test-scripts", () => {
     }
   });
 
+  it("fails a package with browser engine tests that CI would not run whole", () => {
+    const missing = checkTestScripts(
+      workspace(
+        "packages:\n  - packages/*\n",
+        { "packages/web": GUARDED },
+        { "packages/web/test/a.engines.test.ts": "" },
+      ),
+    );
+    expect(missing.output).toContain(
+      'packages/web: has browser engine tests (*.engines.test.ts) but no "test:engines" script, so CI never runs them',
+    );
+    expect(missing.status).toBe(1);
+    const free = checkTestScripts(
+      workspace(
+        "packages:\n  - packages/*\n",
+        { "packages/web": { ...GUARDED, "test:engines": `${RUNNER} --class engines` } },
+        { "packages/web/test/a.engines.test.ts": "" },
+      ),
+    );
+    expect(free.output).toContain(
+      'packages/web: "test:engines" script must name at least one required test with --require',
+    );
+    expect(free.status).toBe(1);
+  });
+
   it("fails a package with browser tests and no test:browser script", () => {
     const root = workspace(
       "packages:\n  - packages/*\n",
@@ -1292,7 +1317,7 @@ describe("run-tests", () => {
       expect(result.status).toBe(2);
     }
     const noClass = runTests(root, ["--require", "test/a.test.ts::a"]);
-    expect(noClass.output).toContain('--class must be one of unit, db, browser, got ""');
+    expect(noClass.output).toContain('--class must be one of unit, db, browser, engines, got ""');
     expect(noClass.status).toBe(2);
   });
 
@@ -1301,6 +1326,7 @@ describe("run-tests", () => {
       "test/plain.test.ts": realTest("plain"),
       "test/data.db.test.ts": realTest("data"),
       "test/page.browser.test.ts": realTest("page", "expect(1).toBe(2);"),
+      "test/frame.engines.test.ts": realTest("frame", "expect(3).toBe(3);"),
     });
 
     const unit = runTests(root, ["--class", "unit", "--require", "test/plain.test.ts::plain"]);
@@ -1310,6 +1336,15 @@ describe("run-tests", () => {
     const db = runTests(root, ["--class", "db", "--require", "test/data.db.test.ts::data"]);
     expect(db.output).toContain("run-tests: db: 1 passed");
     expect(db.status).toBe(0);
+
+    const engines = runTests(root, [
+      "--class",
+      "engines",
+      "--require",
+      "test/frame.engines.test.ts::frame",
+    ]);
+    expect(engines.output).toContain("run-tests: engines: 1 passed");
+    expect(engines.status).toBe(0);
 
     const narrowed = runTests(root, ["--class", "db", "--require", "test/plain.test.ts::plain"]);
     expect(narrowed.output).toContain('required test did not pass: "plain" in test/plain.test.ts');

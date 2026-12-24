@@ -136,6 +136,18 @@ Before installing, Settings shows the publisher identity and key fingerprint, th
 
 If the package includes executable code (`plugin.mjs`), Weft stores the verified bundle by SHA-256 digest in an external artefact directory outside the checkout (`WEFT_PLUGIN_ARTEFACT_STORE`) and re-verifies the host barrier, stored `manifest.json` bytes against `package_digest`, approval, and code digest on every load and enable. A tampered artefact or drifted manifest is refused, quarantined to **Disabled**, and recorded in the audit log. When this server has no approved host isolation report, a private code plugin installs **Disabled** and stays off until the barrier report is ready. In the Docker installation, a package with code installs only if it has an [interactive operation](/docs/developers/plugins#interactive-operations), and only that operation runs. On a server with its own configuration, contact tabs, signed form actions and contact creation use the target runner on Linux. New activations enforce a 7-day approval window and refuse version downgrades while an installation is retained; already-installed plugins keep running offline across reviewer key rotation. To revoke trust in an already-installed private plugin, disable or remove it in Settings or remove the publisher’s key from `WEFT_PRIVATE_PLUGIN_KEYS` (which quarantines the plugin on the next load).
 
+## Full page plugin screens
+
+A signed private plugin can bring a full page of its own, for example a guided picture to follow with a customer on a tablet. The publisher draws that page, not Weft. The permission summary says so before you install it, and lists what the page can ask for. **Install it only if you trust the publisher.** This version of Weft checks and stores these pages, and does not open them yet.
+
+Weft keeps the page apart from your data and from the network, but three limits remain in the browsers of today:
+
+- **A hidden way out may exist.** In the engine of Safari, a page can make the browser contact another computer against the rules that Weft sets, and the names of those computers can carry what the page knows. The amount would have no limit. Weft removes every way to do it that was found, but no second barrier would stop a way that nobody knows yet.
+- **The page can freeze** the browser tab it is in. Close the tab.
+- **With a keyboard, the page can hold the Tab key.** Leave by touch or mouse, or with the browser.
+
+A person who cannot open such a page sees no reason. When Weft cannot read or check its files, **Settings → Plugins** says so beside the plugin.
+
 ## Control assistant access to private lists and record changes
 
 In **Settings → Plugins**, only the company owner can turn on each read or write declared by a signed private package. All start off. Allowing a list never grants write access.

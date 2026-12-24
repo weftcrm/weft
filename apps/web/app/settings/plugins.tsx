@@ -11,6 +11,7 @@ import {
   PLUGIN_ANSWERS,
   type PluginInstallation,
   pluginNeedsReleaseRestore,
+  pluginsWithUnreadableScreens,
   pluginToolSettings,
   SURPLUS,
   salesOptions,
@@ -21,12 +22,29 @@ import { formatManifestIssue, isManifestErrorCode } from "@weft/plugin-manifest"
 import type { Locale } from "../../i18n/locale";
 import type { Translate } from "../../i18n/translate";
 import { instanceCompanyId } from "../../lib/company";
-import { businessPool } from "../../lib/database";
+import { businessPool, pluginHostPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
 import { SALUTI } from "../../lib/saluti";
 import { FormError } from "../../ui/input";
 import { submitPluginAction } from "./plugins-actions";
 import { PrivatePluginForm } from "./private-plugin-form";
+
+/** The plugins that are on and have a screen whose files Weft cannot read or check. */
+async function unreadableScreens(companyId: string, plugins: readonly PluginInstallation[]) {
+  const declared = Object.fromEntries(
+    plugins.flatMap(({ plugin_id, state, privatePackage }) =>
+      state === "enabled" && privatePackage?.screens ? [[plugin_id, privatePackage.screens]] : [],
+    ),
+  );
+  if (Object.keys(declared).length === 0) return [];
+  try {
+    const host = pluginHostPool();
+    if (host) return await pluginsWithUnreadableScreens(host, companyId, declared);
+  } catch (error) {
+    logEvent("plugins.unavailable", error);
+  }
+  return Object.keys(declared);
+}
 
 export async function readPluginsFor(person: PersonActor) {
   const pool = businessPool();
@@ -35,15 +53,17 @@ export async function readPluginsFor(person: PersonActor) {
   try {
     const plugins = await listPlugins(pool, companyId, person, { checkManifests: true });
     if (plugins === null) return null;
-    const [sales, failures, barrier] = await Promise.all([
+    const [sales, failures, barrier, screenless] = await Promise.all([
       salesOptions(pool, companyId, person),
       listPluginIntegrityFailures(pool, companyId, person),
       targetBarrierStatus(resolve(process.cwd(), "../..")),
+      unreadableScreens(companyId, plugins),
     ]);
     return {
       plugins,
       failures,
       barrier,
+      screenless,
       sales,
       reads: plugins.some((p) => p.privatePackage)
         ? await pluginToolSettings(pool, companyId, person)
@@ -79,6 +99,7 @@ export function PluginsSection({
   sales = [],
   reads = [],
   failures,
+  screenless,
   barrier,
   answer,
   issue,
@@ -89,6 +110,8 @@ export function PluginsSection({
   sales?: Awaited<ReturnType<typeof salesOptions>>;
   plugins: readonly PluginInstallation[];
   failures: readonly string[];
+  /** Plugins with a screen that does not open. */
+  screenless: readonly string[];
   barrier: BarrierCode;
   answer: unknown;
   issue: unknown;
@@ -397,6 +420,9 @@ export function PluginsSection({
                         : "settings.plugins.answer.integrity_mismatch",
                     )}
                   />
+                ) : null}
+                {screenless.includes(plugin.plugin_id) ? (
+                  <FormError text={t("settings.plugins.private.screens")} />
                 ) : null}
                 {plugin.state === "uninstalled_retained" && plugin.retain_until !== null ? (
                   <p>
