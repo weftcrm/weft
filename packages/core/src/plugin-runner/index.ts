@@ -28,6 +28,7 @@ import {
   projectPluginEventForDispatch,
   readPluginRecord,
   readPluginSeries,
+  recordsStart,
   undoPluginRecord,
   writePluginRecord,
 } from "../plugin-context.ts";
@@ -543,11 +544,13 @@ async function startPluginRunner(
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
           const recordId = target.targetId;
-          if (!work) return emit({ operation: target.operation, recordId });
-          const start = await interactiveStart(pools.business, target, token, {
-            signal,
-            statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS,
-          });
+          const bounds = { signal, statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS };
+          if (!work) {
+            const start = await recordsStart(pools.business, target, token, bounds);
+            if (!start) throw new RunnerError("context_denied");
+            return emit({ operation: target.operation, recordId, mergedFrom: start.mergedFrom });
+          }
+          const start = await interactiveStart(pools.business, target, token, bounds);
           if (!start || (work.purpose !== undefined && !start.proof))
             throw new RunnerError("context_denied");
           work.start = start;
@@ -557,6 +560,7 @@ async function startPluginRunner(
             recordId,
             operatorId: target.actor.id,
             siteId: start.site,
+            mergedFrom: start.mergedFrom,
             ...(start.proof && { proofId: start.proof.key }),
             values: work.input,
           });

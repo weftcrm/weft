@@ -116,6 +116,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0138_quote_proposal.sql",
   "packages/core/migrations/0139_settings_import.sql",
   "packages/core/migrations/0141_older_plugin_entries.sql",
+  "packages/core/migrations/0142_merged_contacts.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",

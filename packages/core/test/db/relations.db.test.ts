@@ -551,6 +551,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       "function weft.plugin_record_undo(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_record_key text, p_fact_id uuid): EXECUTE",
       "function weft.plugin_record_write(p_token bytea, p_plugin text, p_target uuid, p_op text, p_resource text, p_record_key text, p_fields jsonb, p_expected_version integer, p_idempotency_key uuid): EXECUTE",
       "function weft.plugin_runner_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
+      "function weft.plugin_records_start(p_token bytea, p_plugin text, p_target uuid): EXECUTE",
       "function weft.plugin_runner_records_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
       "function weft.plugin_search(p_plugin_id text, p_prefix text): EXECUTE",
       "function weft.plugin_slot(p_slot text, p_byte_limit integer): EXECUTE",

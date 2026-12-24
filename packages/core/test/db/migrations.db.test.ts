@@ -149,6 +149,7 @@ const SHIPPED = [
   "0139_settings_import",
   "0140_conversation_alerts",
   "0141_older_plugin_entries",
+  "0142_merged_contacts",
 ];
 
 const databases: TestDatabase[] = [];

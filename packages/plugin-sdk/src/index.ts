@@ -32,6 +32,17 @@ export interface PluginFlowInput {
     owner: boolean;
   };
 }
+/** The start frame of a `core.plugin.records@1` job. */
+export interface PluginRecordsInput {
+  operation: "core.plugin.records@1";
+  /** The contact, or the company for a job on the records of the company. */
+  recordId: string;
+  /** The contacts merged into this one, at every level, that the person may see. Their records
+   * stay on them, and this job reads them too. Empty when there are none and in a job of the
+   * company. Weft gives the list as it is when the job starts. Missing on a Weft older than
+   * migration 0142. */
+  mergedFrom?: readonly string[];
+}
 /** The start frame of an interactive operation: a person waits for the result on one contact. */
 export interface PluginInteractiveInput<Values = Readonly<Record<string, unknown>>> {
   /** `<id>@<version>` of the declared action. */
@@ -47,6 +58,9 @@ export interface PluginInteractiveInput<Values = Readonly<Record<string, unknown
    * `failed`, or `permission_lost` if the person does not work in the new branch. A contact that went to another branch and came back during the job is in the same
    * branch, and the call may save. */
   siteId: string;
+  /** The contacts merged into this one, as in `PluginRecordsInput`. If the list is different at the
+   * end, nothing is saved and the page gets `busy`. */
+  mergedFrom?: readonly string[];
   /** Only with a `purpose`: the key of the record that proves the contact's live consent. */
   proofId?: string;
   /** Already checked against the declared `inputSchema`. */

@@ -38,12 +38,14 @@ import {
   runInteractiveOperation,
   setPersonRoles,
   setPersonSites,
+  unmergeContacts,
   withCompany,
 } from "../../src/index.ts";
 import {
   checkInteractive,
   interactiveStart,
   type PluginRecordWrite,
+  recordsStart,
 } from "../../src/plugin-context.ts";
 import { RunnerError } from "../../src/plugin-runner/errors.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
@@ -354,6 +356,8 @@ async function within<T>(
     series: (resource: string, prefix: string) => ReturnType<typeof readPluginSeries>;
     list: (resource: string) => ReturnType<typeof listPluginRecords>;
     start: () => ReturnType<typeof interactiveStart>;
+    /** The start of an ordinary records job. */
+    ordinary: (targetId?: string) => ReturnType<typeof recordsStart>;
     check: (job: {
       read?: string[];
       writes?: PluginRecordWrite[];
@@ -382,6 +386,7 @@ async function within<T>(
       list: (resource) =>
         listPluginRecords(business, target, token, { resource, fields: ["value"] }),
       start: () => interactiveStart(business, target, token),
+      ordinary: (targetId = contactId) => recordsStart(business, { ...target, targetId }, token),
       async check({ read = [], writes }) {
         const live = await admin.query(
           `select k.version,p.manifest,k.code_digest digest from weft.plugins p join weft.private_plugin_packages k
@@ -508,6 +513,7 @@ it("tells the operation who asks, and which record proves the consent", async ()
       recordId: id,
       operatorId: seller.id,
       siteId: site,
+      mergedFrom: [],
       proofId: proof.record_key,
       values: {},
     },
@@ -516,6 +522,7 @@ it("tells the operation who asks, and which record proves the consent", async ()
       recordId: id,
       operatorId: seller.id,
       siteId: site,
+      mergedFrom: [],
       values: {},
     },
   ]);
@@ -549,7 +556,7 @@ it.each([
 it("tells the branch only to a person who may open the contact at that moment", async () => {
   const id = await contact();
   await within(id, "visits.look@1", async ({ start }) => {
-    expect(await start()).toEqual({ site, proof: null });
+    expect(await start()).toEqual({ site, mergedFrom: [], proof: null });
     await move(id, closedBranch);
     expect(await start(), "closed branch").toBeNull();
   });
@@ -676,6 +683,100 @@ it("counts a link that ended, and joins the contacts that were merged", async ()
       items: [{ value: "one person" }],
     });
   });
+});
+
+/** Three contacts of one person: the second was merged into the first, the third into the second. */
+async function twice() {
+  const id = await agreed("Elena Blu");
+  const [near, far] = [await contact("Elena Blu"), await contact("Elena Blu")];
+  await mergeContacts(business, company, owner, near, far);
+  await mergeContacts(business, company, owner, id, near);
+  return { id, near, far };
+}
+
+it("tells a job the contacts merged into its own, at every level, that the person may see", async () => {
+  const { id, near, far } = await twice();
+  const single = await contact("Bruno Verdi");
+  await records(STEP, [far], ["far_01"], "far");
+  const both = [near, far].sort();
+  const lists = async (mergedFrom: string[], reads: string, label: string) => {
+    await within(id, undefined, async ({ ordinary, read }) => {
+      expect(await ordinary(), label).toEqual({ mergedFrom });
+      expect((await read(STEP, "far_01")).status, label).toBe(reads);
+    });
+    await within(id, "visits.show@1", async ({ start, read }) => {
+      expect(await start(), label).toMatchObject({ mergedFrom });
+      expect((await read(STEP, "far_01")).status, label).toBe(reads);
+    });
+  };
+  await lists(both, "ok", "every level");
+  await within(single, undefined, async ({ ordinary }) => {
+    expect(await ordinary(), "nobody").toEqual({ mergedFrom: [] });
+  });
+  // A contact that was merged has no job of its own any more.
+  await expect(within(near, undefined, ({ ordinary }) => ordinary())).rejects.toThrow("No context");
+  await move(far, closedBranch);
+  await lists([near], "denied", "hidden contact");
+  await move(far, site);
+  await move(near, closedBranch);
+  await lists([], "denied", "hidden between");
+  await move(near, branch);
+  await lists(both, "ok", "another branch of the person");
+});
+
+it("empties the list with a separation, also while the job runs", async () => {
+  const { id, near, far } = await twice();
+  await records(STEP, [near], ["near_01"], "near");
+  await within(id, undefined, async ({ ordinary, read }) => {
+    expect(await ordinary()).toEqual({ mergedFrom: [near, far].sort() });
+    await unmergeContacts(business, company, owner, id, near);
+    expect(await ordinary(), "separated").toEqual({ mergedFrom: [] });
+    // The job may still hold the old list. It reads nothing with it.
+    expect(await read(STEP, "near_01")).toEqual(NEVER);
+  });
+  await within(near, undefined, async ({ ordinary }) => {
+    expect(await ordinary()).toEqual({ mergedFrom: [far] });
+  });
+});
+
+it("gives the list only to the live context of that contact", async () => {
+  const { id } = await twice();
+  const other = await contact("Bruno Verdi");
+  await within(id, "visits.show@1", async ({ ordinary }) => {
+    expect(await ordinary(), "interactive context").toBeNull();
+  });
+  await within(other, undefined, async ({ ordinary }) => {
+    expect(await ordinary(id), "another contact").toBeNull();
+    expect(await ordinary(company)).toBeNull();
+    await admin.query("update weft.plugin_contexts set expires_at=clock_timestamp()");
+    expect(await ordinary(), "expired").toBeNull();
+  });
+  await within(
+    company,
+    undefined,
+    async ({ ordinary }) => {
+      expect(await ordinary(), "company").toEqual({ mergedFrom: [] });
+    },
+    owner,
+  );
+});
+
+it("saves nothing when contacts are merged or separated during the job", async () => {
+  const [id, absorbed] = [await agreed("Elena Blu"), await contact("Elena Blu")];
+  let turn = 0;
+  stage.plugin = async ({ recordId }, rpc) => {
+    await rpc("records.write", ask(STEP, `during_0${++turn}`, recordId));
+    return { text: "done" };
+  };
+  const key = randomUUID();
+  stage.after = () => mergeContacts(business, company, owner, id, absorbed);
+  expect(await call(id, "visits.save@1", key), "merged").toEqual({ status: "busy" });
+  stage.after = () => unmergeContacts(business, company, owner, id, absorbed);
+  expect(await call(id, "visits.save@1", key), "separated").toEqual({ status: "busy" });
+  expect(await kept(STEP, id)).toEqual([]);
+  expect(await call(id, "visits.save@1", key)).toMatchObject({ status: "ok" });
+  expect(seen).toMatchObject([{ mergedFrom: [] }, { mergedFrom: [absorbed] }, { mergedFrom: [] }]);
+  expect(await kept(STEP, id)).toHaveLength(1);
 });
 
 it("keeps every other type out, whatever the card in the database says", async () => {

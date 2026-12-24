@@ -348,6 +348,7 @@ const WEB_PLUGINS = [
   "function weft.plugin_context_project(p_hash bytea, p_plugin text, p_operation text, p_target uuid, p_fields text[]): EXECUTE",
   "function weft.plugin_context_release(p_hash bytea): EXECUTE",
   "function weft.plugin_runner_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
+  "function weft.plugin_records_start(p_token bytea, p_plugin text, p_target uuid): EXECUTE",
   "function weft.plugin_runner_records_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
   "function weft.review_record(p_kind text, p_id uuid, p_reason text): EXECUTE",
   "function weft.add_subject_text(p_call uuid, p_contact uuid, p_policy jsonb, p_body text, p_kind text, p_local text, p_assignee uuid): EXECUTE",

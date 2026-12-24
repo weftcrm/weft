@@ -346,6 +346,8 @@ const START = "select weft.interactive_start($1,$2,$3) as start";
 export interface InteractiveStart {
   /** The branch of the contact. A contact always has exactly one. */
   readonly site: string;
+  /** The contacts merged into this one, at every level, that the person may see. */
+  readonly mergedFrom: readonly string[];
   /** The record that proves the live consent, or null. The plugin sees only its key. */
   readonly proof: {
     readonly key: string;
@@ -369,6 +371,27 @@ export async function interactiveStart(
         (await client.query<{ start: InteractiveStart | null }>(START, values)).rows[0]?.start ??
         null
       );
+    },
+    bounds,
+  );
+}
+
+/** What Weft tells an ordinary records job when it starts, or null without a live context. */
+export async function recordsStart(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  bounds?: PluginCallBounds,
+): Promise<Pick<InteractiveStart, "mergedFrom"> | null> {
+  return asPluginViewer(
+    pool,
+    target,
+    async (client) => {
+      const answer = await client.query<{ start: Pick<InteractiveStart, "mergedFrom"> | null }>(
+        "select weft.plugin_records_start($1,$2,$3) as start",
+        [tokenDigest(token), target.pluginId, target.targetId],
+      );
+      return answer.rows[0]?.start ?? null;
     },
     bounds,
   );

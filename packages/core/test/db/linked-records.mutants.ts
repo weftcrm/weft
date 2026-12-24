@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Mutants of the linked record types of interactive operations (0137), one for each rule. Run
+// Mutants of the linked record types of interactive operations (0137) and of the
+// contacts merged into the one of a job (0142), one for each rule. Run
 // them with MUTANT_SUITE=linked-records scripts/record-mutants.sh.
 import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
 
@@ -14,6 +15,11 @@ const write = "weft.interactive_record_write(bytea,text,uuid,text,text,text,json
 const series = "weft.interactive_record_series(bytea,text,uuid,text,text)";
 const start = "weft.interactive_start(bytea,text,uuid)";
 
+const merged = "weft.merged_from(uuid,uuid)";
+
+const LIST =
+  "tells a job the contacts merged into its own, at every level, that the person may see";
+const LIVE = "gives the list only to the live context of that contact";
 const SAVES = "saves a step for the contact, and reads it back alone and in its series";
 const SHARED = "treats a visits.step of two people as a key never used";
 const LINKS = "counts a link that ended, and joins the contacts that were merged";
@@ -29,6 +35,29 @@ const ending = (name: string) =>
   `gives no answer from a record that ${name} after records.series of a show`;
 
 export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
+  merged_level: mutant(LIST, "every level", merged, "c.merged_into=m.id", "c.merged_into=$2"),
+  merged_site: mutant(
+    LIST,
+    "hidden contact",
+    merged,
+    "c.site_id=any(weft.person_sites($1))",
+    "true",
+  ),
+  merged_self: mutant(LIST, "every level", merged, "id<>$2", "true"),
+  merged_context: mutant(
+    LIVE,
+    "interactive context",
+    "weft.plugin_records_start(bytea,text,uuid)",
+    "ctx.id is not null",
+    "true",
+  ),
+  merged_during: mutant(
+    "saves nothing when contacts are merged or separated during the job",
+    "merged",
+    start,
+    "'mergedFrom',weft.merged_from(ctx.person,p_target)",
+    "'mergedFrom','[]'::jsonb",
+  ),
   listed: mutant(TYPES, "not listed", scope, "action->'linked' ? resource", "true"),
   evidence: mutant(
     TYPES,
