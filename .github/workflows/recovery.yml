@@ -1,0 +1,62 @@
+name: Dedicated server recovery
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: recovery-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+jobs:
+  scripts:
+    name: Disk and isolation scripts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y --no-install-recommends cryptsetup-bin nftables tcpdump
+          # Some kernels of the runner keep the module of the test disk in another package.
+          modinfo scsi_debug >/dev/null || sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+          image=$(sed -n 's/^FROM \(node:[^ ]*\).*/\1/p' deploy/test-server/Dockerfile | head -1)
+          docker pull -q "$image"
+          sudo GITHUB_ACTIONS=true deploy/production/scripts-test.sh "$image"
+  restore:
+    name: Offline restore PostgreSQL ${{ matrix.major }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - major: 18
+            image: 18.4-bookworm@sha256:882236b897e39051d2368c5ccc6cda944904723506b2dfc97f2a8f5bc9afa382
+          - major: 19
+            image: 19.0-bookworm@sha256:f8b826440669ad283328d2ac8326682539eddd91867904ad5abf4ec19269d241
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: python3 -B deploy/production/test_storage.py
+      - run: python3 -B deploy/production/test_server.py
+      - run: python3 -B deploy/production/mutants.py
+      - name: Build the release
+        run: docker build -f deploy/test-server/Dockerfile --build-arg WEFT_VERSION="$GITHUB_SHA" -t "weft-app:$GITHUB_SHA" .
+      - name: Install the browser of the rehearsal
+        run: |
+          sudo apt-get install -y --no-install-recommends nftables
+          PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/browsers" pnpm --filter @weft/web exec playwright install --with-deps --only-shell chromium
+      - name: Rehearse the loss of a machine and both openings
+        run: |
+          sudo GITHUB_ACTIONS=true PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/browsers" \
+            deploy/production/restore-test.sh "$GITHUB_SHA" "${{ matrix.image }}" "$(command -v node)"

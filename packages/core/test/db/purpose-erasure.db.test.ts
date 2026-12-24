@@ -41,6 +41,7 @@ import {
   withCompany,
   writePluginRecord,
 } from "../../src/index.ts";
+import { openReviews } from "../../src/recovery-state.ts";
 import {
   type PurposeDeclaration,
   PurposeRestoreClosed,
@@ -1967,6 +1968,18 @@ it("replays an erasure with the recorded declaration and stays closed when it ca
     replayRights(migrator, company, replica, coreStores, new Map()),
   ).rejects.toBeInstanceOf(PurposeRestoreClosed);
   expect(await value(body)).toEqual({ readings: "broken", weight: 70 });
+  // A whole-machine recovery keeps it held for the owner, as a live
+  // installation does. The value stays out of the record until a decision.
+  await replayRights(migrator, company, replica, coreStores, new Map(), { keepReviews: true });
+  expect(await value(body)).not.toMatchObject({ weight: 70 });
+  expect(await erasure(subject, plugin)).toMatchObject({ status: "review" });
+  expect(await withCompany(migrator, company, openReviews)).toBeGreaterThan(0);
+  // A declaration that is missing still closes it.
+  await restore({ weight: 70, model: "R" });
+  copy.declarations = [];
+  await expect(
+    replayRights(migrator, company, replica, coreStores, new Map(), { keepReviews: true }),
+  ).rejects.toBeInstanceOf(PurposeRestoreClosed);
 });
 
 it("works through the whole story of two people on one shared product", {
