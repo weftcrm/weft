@@ -96,6 +96,8 @@ const stage: {
     signal: AbortSignal,
   ) => Promise<unknown>;
   after: () => Promise<void>;
+  /** How the run ends when the plugin never starts. */
+  unstarted?: string | undefined;
 } = { waiting: async () => {}, plugin: async () => ({}), after: async () => {} };
 let opened = 0;
 let ran = 0;
@@ -110,6 +112,7 @@ function fakeSupervisor(): Awaited<ReturnType<typeof supervisor.startTargetSuper
         ...(work.signal ? [work.signal] : []),
       ]);
       if (!(await work.current(signal))) return "context_denied";
+      if (stage.unstarted) return stage.unstarted;
       try {
         let input: unknown;
         await work.start((value) => {
@@ -316,6 +319,7 @@ beforeEach(() => {
   stage.waiting = async () => {};
   stage.plugin = async ({ values }) => ({ total: Number(values.width) * 2 });
   stage.after = async () => {};
+  stage.unstarted = undefined;
   opened = 0;
   ran = 0;
   seen = [];
@@ -2415,6 +2419,69 @@ it("says that a full queue and a contended person can be tried again", async () 
   expect(await rows(id)).toEqual([]);
   stage.waiting = async () => {};
   expect(await call(id, { key })).toMatchObject({ status: "ok" });
+});
+
+it("lets a call that never started be sent again, and saves it once", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  stage.plugin = saving;
+  stage.unstarted = "not_started";
+  for (let again = 0; again < 3; again++)
+    expect(await call(id, { key })).toEqual({ status: "busy" });
+  stage.unstarted = undefined;
+  stage.waiting = async () => {
+    throw new RunnerError("not_started");
+  };
+  expect(await call(id, { key })).toEqual({ status: "busy" });
+  stage.waiting = async () => {};
+  expect(ran).toBe(0);
+  expect(await rows(id)).toEqual([]);
+  expect(await receipts(id)).toEqual([]);
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  // The answer of the call that saved was lost, and the page sends the key again.
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(ran).toBe(1);
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("answers failed for a plugin that started and broke, and saves nothing twice", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  const broken = ["plugin_exited", "memory_limit", "runtime_failed", "launcher_timeout"];
+  for (const code of broken) {
+    stage.plugin = async (input, rpc) => {
+      // The write is staged, and then the plugin breaks.
+      await saving(input, rpc);
+      throw new RunnerError(code);
+    };
+    expect(await call(id, { key }), code).toEqual({ status: "failed" });
+    expect(await rows(id), code).toEqual([]);
+    expect(await receipts(id), code).toEqual([]);
+  }
+  stage.plugin = saving;
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(ran).toBe(broken.length + 1);
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("answers unavailable when the runner could not start or clean up, and logs why", async () => {
+  const id = await contact();
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const code of ["runner_unavailable", "cleanup_failed", "barrier_unavailable"]) {
+      stage.unstarted = code;
+      expect(await call(id), code).toEqual({ status: "unavailable" });
+      expect(log.mock.lastCall?.join(" ")).toBe(
+        `weft plugin runner: interactive operation unavailable ${code}`,
+      );
+    }
+  } finally {
+    log.mockRestore();
+  }
+  expect(await rows(id)).toEqual([]);
 });
 
 it("says in the log why the runner is unavailable, and nothing that a launcher made up", async () => {

@@ -117,7 +117,7 @@ it("leaves an assistant call time for its job, and never waits past its end", ()
 });
 
 it("tells an assistant that the server is busy, apart from a plugin that is unavailable", () => {
-  for (const code of ["runner_busy", "busy"])
+  for (const code of ["runner_busy", "busy", "not_started"])
     expect(toolError(new RunnerError(code))).toBe("plugin_busy");
   expect(toolError(new RunnerError("plugin_result_withdrawn"))).toBe("plugin_result_withdrawn");
   for (const error of [new RunnerError("launcher_unavailable"), new Error("runner_busy"), null])

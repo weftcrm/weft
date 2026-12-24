@@ -85,6 +85,13 @@ const OPEN_CODES: ReadonlySet<string> = new Set([
   "unsupported_platform",
 ]);
 
+function unavailable(code: string): InteractiveAnswer {
+  // The code can be any text that came from the socket of the launcher.
+  const reason = OPEN_CODES.has(code) ? code : "other";
+  console.error("weft plugin runner: interactive operation unavailable", reason);
+  return { status: "unavailable" };
+}
+
 /** JSON text without the strings PostgreSQL refuses, or undefined. */
 function jsonWithin(value: unknown, limit: number): string | undefined {
   try {
@@ -133,11 +140,8 @@ export async function runInteractiveOperation(
     if (signal.aborted) return { status: "cancelled" };
     if (error instanceof PluginContextContendedError) return { status: "busy" };
     if (!(error instanceof RunnerError)) throw error;
-    if (error.code === "runner_busy") return { status: "busy" };
-    // The code can be any text that came from the socket of the launcher.
-    const reason = OPEN_CODES.has(error.code) ? error.code : "other";
-    console.error("weft plugin runner: interactive operation unavailable", reason);
-    return { status: "unavailable" };
+    if (error.code === "runner_busy" || error.code === "not_started") return { status: "busy" };
+    return unavailable(error.code);
   }
 }
 
@@ -275,7 +279,12 @@ async function interactive(
   signal.throwIfAborted();
   if (outcome === null || outcome === "context_denied") return lost();
   if (outcome === "plugin_changed") return refused("plugin_updated");
-  if (outcome === "runner_busy" || outcome === "busy") return refused("busy");
+  // The server was full or too slow, and nothing of the plugin ran.
+  if (outcome === "runner_busy" || outcome === "busy" || outcome === "not_started")
+    return refused("busy");
+  // The runner could not start the plugin, or could not prove that it cleaned up after it.
+  if (["runner_unavailable", "cleanup_failed", "barrier_unavailable"].includes(outcome))
+    return unavailable(outcome);
   if (outcome !== "complete") return refused("failed");
   const output = produced && readInteractiveValue(produced.value, card.outputSchema);
   const outputText = output && jsonWithin(output, MAX_INTERACTIVE_OUTPUT_BYTES);

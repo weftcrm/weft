@@ -234,15 +234,15 @@ Weft remembers a key for thirty days, with the plugin, the contact, the person, 
 | --- | --- | --- |
 | `ok` | 200 | `output` holds the result. |
 | `already_saved` | 200 | This key was saved before. There is no `output`. |
-| `busy` | 503 | The queue is full or the wait is over. Nothing was saved. Try again after `Retry-After`. |
+| `busy` | 503 | The queue is full, the wait is over, or the server was too slow to start the plugin. The plugin did not start and nothing was saved. Try again after `Retry-After`, with the same key. |
 | `invalid` | 400 | The request does not match the declaration. |
 | `permission_lost` | 403 | The session, the role or the place does not allow it, or a record that the job read is no longer open to it. A restored copy answers this to every call until its review is closed. |
 | `consent_missing` | 409 | There is no live consent for the declared purpose, or this person may not read it. |
 | `plugin_disabled`, `plugin_updated`, `plugin_invalid` | 409 | The plugin changed or cannot be verified. |
 | `conflict` | 409 | A record changed after the plugin read it. |
 | `key_reused` | 409 | This person used the key for another call. |
-| `failed`, `invalid_output` | 502 | The plugin stopped or answered outside its schema. Nothing was saved. |
-| `unavailable` | 503 | The runner is not installed or not approved. |
+| `failed`, `invalid_output` | 502 | The plugin started, and then stopped or answered outside its schema. Nothing was saved. |
+| `unavailable` | 503 | The runner is not installed or not approved, or it is closed until it proves that nothing of an earlier job is left. |
 
 After a lost connection, or any `5xx`, repeat a write with the same key. Do not make a new one.
 
@@ -278,7 +278,7 @@ The host runs one plugin job at a time. Calls that arrive together wait in a sho
 | Longest wait of a person | 8 seconds |
 | Longest wait of a background job | 15 seconds |
 
-People go first. After three people in a row, a waiting background job takes the next turn. Every other job waits as background work: other plugin screens, contact events and assistant tools. The jobs of assistants also count for their plugin. An assistant tool never waits longer than the time its caller has left for the job: a busy server answers `plugin_busy`, which can be tried again, and not `plugin_unavailable`. Keep an operation well under one second: everybody behind it waits.
+People go first. After three people in a row, a waiting background job takes the next turn. Every other job waits as background work: other plugin screens, contact events and assistant tools. The jobs of assistants also count for their plugin. An assistant tool never waits longer than the time its caller has left for the job: a busy server, or one that was too slow to start the plugin, answers `plugin_busy`, which can be tried again, and not `plugin_unavailable`. Keep an operation well under one second: everybody behind it waits.
 
 ### Compatibility
 

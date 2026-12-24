@@ -20,6 +20,8 @@ export const DIGEST = /^[0-9a-f]{64}$/;
 export const NAME = /^weft-plugin-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const BROKER_SCOPE = /^weft-plugin-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-broker\.scope$/;
 export const BROKER_TASKS = 4;
+/** Its value names one process of the launcher. */
+export const LAUNCHER_LABEL = "org.weftcrm.weft.launcher";
 const MIB = 1024 * 1024;
 
 export function engineering(mode: unknown): void {
@@ -29,12 +31,18 @@ export function engineering(mode: unknown): void {
   }
 }
 
+/** `runtime_timeout` when Docker did not end the command in time, for example on a busy disk. */
 export async function docker(args: readonly string[]): Promise<string> {
   const { stdout } = await exec(DOCKER, [...DOCKER_HOST, ...args], {
     // Next's ProcessEnv requires NODE_ENV. The child still receives only PATH and LANG.
     env: ENV as unknown as NodeJS.ProcessEnv,
     maxBuffer: 128 * 1024,
     timeout: 5_000,
+  }).catch((error: { killed?: boolean; code?: unknown }) => {
+    // Too much output also kills the client, and says so in its code.
+    if (error.killed && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER")
+      throw new RunnerError("runtime_timeout");
+    throw error;
   });
   return stdout.trim();
 }
@@ -158,11 +166,18 @@ export async function copyArtefact(store: string, digest: string, directory: str
 const BOOTSTRAP =
   "if (require('node:fs').readSync(0,Buffer.alloc(1))!==1) process.exit(1); import('/weft/plugin.mjs')";
 
-export function containerOptions(name: string, image: string, path: string, l: Limits) {
+export function containerOptions(
+  name: string,
+  image: string,
+  path: string,
+  l: Limits,
+  launcher?: string,
+) {
   return [
     "create",
     "--name",
     name,
+    ...(launcher === undefined ? [] : ["--label", `${LAUNCHER_LABEL}=${launcher}`]),
     "--interactive",
     "--pull",
     "never",
@@ -325,6 +340,38 @@ export async function waitForEmptyGroup(scope: string): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
   throw new RunnerError("cleanup_failed");
+}
+
+/**
+ * Repeats the cleanup of runs whose first cleanup was not proved, and proves that nothing is
+ * left. It removes only containers with the label of this launcher and the brokers and folders
+ * of these runs. A process that still lives in the slice under any other name is a refusal.
+ */
+export async function cleanLeftovers(launcher: string, left: ReadonlyMap<string, string>) {
+  const own = async () =>
+    (
+      await docker([
+        "ps",
+        "-a",
+        "--format",
+        "{{.Names}}",
+        "--filter",
+        `label=${LAUNCHER_LABEL}=${launcher}`,
+      ])
+    )
+      .split("\n")
+      .filter(Boolean);
+  for (const name of left.keys()) {
+    if (!NAME.test(name)) throw new RunnerError("cleanup_failed");
+    const broker = `/sys/fs/cgroup/system.slice/${name}-broker.scope`;
+    await killGroup(broker);
+    await waitForEmptyGroup(broker);
+  }
+  for (const name of await own()) await cleanContainer(name);
+  if ((await own()).length > 0) throw new RunnerError("cleanup_failed");
+  for (const entry of await readdir(GROUP))
+    if (/^docker-[0-9a-f]{64}\.scope$/.test(entry)) await waitForEmptyGroup(join(GROUP, entry));
+  for (const directory of left.values()) await rm(directory, { recursive: true, force: true });
 }
 
 export async function sweepOrphans(): Promise<void> {

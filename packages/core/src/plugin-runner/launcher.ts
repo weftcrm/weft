@@ -13,6 +13,7 @@ import { RunnerError } from "./errors.ts";
 import { requireTargetBarrier } from "./gate.ts";
 import { checkTargetConfiguration, readHostFacts } from "./host.ts";
 import { approvedCode, LAUNCHER_TRUST_FILE } from "./launcher-approval.ts";
+import { LauncherHealth } from "./launcher-health.ts";
 import {
   configuredLimits,
   LAUNCHER_SOCKET,
@@ -27,6 +28,7 @@ import { LauncherQueue, type Turn } from "./launcher-queue.ts";
 import { brokerPacket, launcherPacket, MAX_PACKET_BYTES } from "./launcher-transport.ts";
 import {
   cleanContainer,
+  cleanLeftovers,
   containerOptions,
   copyArtefact,
   DOCKER,
@@ -103,7 +105,12 @@ interface Lease {
 }
 let lease: Lease | undefined;
 const queue = new LauncherQueue();
-let unhealthy = false;
+const instance = randomUUID();
+const health = new LauncherHealth(
+  (left) => cleanLeftovers(instance, left),
+  // The owner reads it with journalctl -u weft-plugin-launcher.
+  (line) => console.error(`weft launcher: ${line}`),
+);
 
 function frame(socket: Socket, type: string, value: Record<string, string>) {
   if (!socket.destroyed) socket.write(launcherPacket({ type, ...value }));
@@ -175,7 +182,7 @@ async function run(
     if (!(await approvedCode(runtime.store, copied, trust)))
       throw new RunnerError("unapproved_artefact");
     signal.throwIfAborted();
-    await docker(containerOptions(name, runtime.image, path, limits));
+    await docker(containerOptions(name, runtime.image, path, limits, instance));
     signal.throwIfAborted();
     const plugin = spawn(DOCKER, [...DOCKER_HOST, "start", "-ai", name], {
       env: ENV,
@@ -280,13 +287,15 @@ async function run(
         await killGroup(brokerScope);
         await waitForEmptyGroup(brokerScope);
       } catch {
-        unhealthy = true;
+        health.close(name, directory);
         outcome = "cleanup_failed";
       }
     }
   } catch (error) {
     if (outcome !== "cleanup_failed")
       outcome = error instanceof RunnerError ? error.code : "runtime_failed";
+    if (!signal.aborted && outcome === "runtime_timeout")
+      console.error("weft launcher: Docker did not answer in time");
     if (!signal.aborted && outcome === "runtime_failed") {
       const code = (error as { code?: string })?.code;
       console.error(
@@ -300,7 +309,7 @@ async function run(
       await cleanContainer(name);
       await rm(directory, { recursive: true, force: true });
     } catch {
-      unhealthy = true;
+      health.close(name, directory);
       outcome = "cleanup_failed";
     }
   }
@@ -314,7 +323,8 @@ async function serve(socket: Socket) {
   socket.on("end", () => closed.abort());
   try {
     const request = await first(socket);
-    if (unhealthy) throw new RunnerError("runner_unavailable");
+    if (request.type === "run") health.requireOpen();
+    else health.requireHope();
     if (request.type === "check") {
       if (!target) throw new RunnerError("barrier_unavailable");
       configuredLimits(request, runtime);
@@ -330,7 +340,8 @@ async function serve(socket: Socket) {
       );
       try {
         if (closed.signal.aborted) return;
-        if (unhealthy) throw new RunnerError("runner_unavailable");
+        // This turn is the only one, and the runs of the turn before it have ended.
+        await health.recover();
         await probe(limits, runtime.image);
         await sweepOrphans();
         if (closed.signal.aborted) return;

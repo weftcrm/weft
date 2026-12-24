@@ -140,7 +140,14 @@ export async function interactiveCanary(
 
   // A lost answer, on the real path: one job, one write.
   const key = randomUUID();
-  const first = await call(0, undefined, key);
+  // A runner whose disk stands still answers `busy`, and the page sends the same key again.
+  // Only this first call may repeat, and only that answer.
+  let first = await call(0, undefined, key);
+  for (let again = 1; again <= 3 && first.answer.status === "busy"; again++) {
+    console.log(`interactive canary: the first call was busy after ${Math.round(first.ms)} ms`);
+    await sleep(2_000);
+    first = await call(0, undefined, key);
+  }
   assert.deepEqual(first.answer, {
     status: "ok",
     output: { millimetres: 1200 },
