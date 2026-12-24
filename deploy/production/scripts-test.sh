@@ -275,9 +275,10 @@ if grep -q "no IPv6 route" "$work/out"; then exit 1; fi
 state on
 paths weft 18000 closed
 paths other 18001 open
-# Again, with a proof that fails and somebody who tries to get out all the time.
-docker exec -d weft-scripts node -e 'setInterval(() => fetch("http://198.51.100.2:8000/leak").catch(() => {}), 20)'
-outside tcpdump -lni outer-there 'src not 198.51.100.2 and tcp port 8000' >"$work/leaks" 2>/dev/null &
+# Again, with a proof that fails and somebody who tries to get out all the time,
+# to a port that nothing else here uses.
+docker exec -d weft-scripts node -e 'setInterval(() => fetch("http://198.51.100.2:8003/leak").catch(() => {}), 20)'
+outside tcpdump -lni outer-there 'src not 198.51.100.2 and tcp port 8003' >"$work/leaks" 2>/dev/null &
 sleep 1
 # The daemon makes no network for the probe, or the container of it fails.
 for fails in 'network create' start; do
@@ -300,7 +301,7 @@ state unproved
 "$here/isolate.sh" on "$image"
 state on
 sleep 1
-test ! -s "$work/leaks"
+if test -s "$work/leaks"; then cat "$work/leaks" >&2; exit 1; fi
 # Rules by the beginning of a name would also stop the container of somebody else.
 mutant isolate.sh 's/@bridges/"weft-*"/'
 "$work/isolate.sh" on "$image"
