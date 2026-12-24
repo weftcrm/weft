@@ -86,11 +86,11 @@ Each group comes from one permission of Site manager, Sales, Warehouse or Read o
 
 ### Reserved company data
 
-Some plugins keep company data that only the owner reads, or only the owner and the people with a permission, such as the recipes of a workshop. The field **Reserved company data** in the group **Plugins** gives that permission. It opens the reserved company data of every installed plugin that uses it, not of one plugin. It is a permission of the company: it cannot be limited to a site or to a person’s own records, and a person keeps it when you change their sites. It lets people read, never change. Data that a plugin keeps for the owner alone stays closed.
+A plugin can keep company data that only the owner and the people with a permission read, such as the recipes of a workshop. The field **Reserved company data** in the group **Plugins** gives that permission. It opens the reserved company data of every installed plugin, now and in the future, not of one plugin. It counts for the whole company: it cannot be limited to a site or to a person’s own records, and a person keeps it when you change their sites. It lets people read, never change. Data that a plugin keeps for the owner alone stays closed.
 
-Remove the role, or deactivate the person, and the server refuses their next request, also for prepared files and links they issued. A page already open clears itself at its next check: when they return to it, and every 15 seconds while it is visible.
+This version has no page that shows reserved company data to these people. A plugin cannot use it in its flows, sheets or documents.
 
-While a plugin is disabled, failed its verification or is removed, only the owner reads its reserved data and the sheets and documents made from it.
+Remove the role or deactivate the person, and the server refuses their next request. While a plugin is disabled, failed its verification or is removed, its reserved data is closed to these people. A plugin flow that is already open asks the server again when the person returns to it and, while it is visible, every 15 seconds, or every 3 seconds when it needs consent and a recipient is selected. It clears itself when access is gone.
 
 ## How a permission works
 

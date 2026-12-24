@@ -2187,15 +2187,13 @@ const CORE = createActionRegistry([
     },
   },
   // For core.plugin.* facts, the S04 previous body holds the identity recorded
-  // after the change. A restore records the version it installs. `access_opened` adds the
-  // record types that the owner opened to plugin.reserved.
+  // after the change. A restore records the version it installs.
   ...(
     [
       "read_enabled",
       "write_enabled",
       "write_disabled",
       "read_disabled",
-      "access_opened",
       "automation_changed",
       "connector_changed",
       "bound",

@@ -6452,10 +6452,12 @@ it("enforces company scope without contacts across writes, imports and pages", a
   ).toEqual([{ retained: 66 }]);
   await perform("uninstall", pluginId);
   const linked = { ...manifest, data: { ...manifest.data, companySchemas: {} } };
-  for (const wider of [linked, manifest])
-    expect(await installPlugin(business, company, owner, JSON.stringify(wider))).toEqual({
-      answer: "restore_would_widen_access",
-    });
+  await expect(
+    installPlugin(business, company, owner, JSON.stringify(linked)),
+  ).rejects.toMatchObject({ code: "23514" });
+  await expect(
+    installPlugin(business, company, owner, JSON.stringify(manifest)),
+  ).rejects.toMatchObject({ code: "23514", message: "record access cannot widen" });
   const blind = {
     ...manifest,
     data: {
@@ -6876,8 +6878,6 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.plugin_sheets":
       "Restricted plugin subject links require export and erasure review. Signed sheets survive purge. S69a redacts protected values on health withdrawal.",
     "weft.plugin_numbers": "Plugin transport and installation state, no core subject mapping",
-    "weft.plugin_record_levels":
-      "Reading level of each company record type of a plugin, no person data",
     "weft.plugin_write_receipts":
       "Plugin transport and installation state, no core subject mapping",
     "weft.plugins": "Plugin transport and installation state, no core subject mapping",
@@ -6916,8 +6916,6 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.quote_signing_requests":
       "Open signing screens close on erasure and unsigned requests of the signer are deleted; a signed request stays with its evidence",
     "weft.quotes": "quotes",
-    "weft.record_access_accepts":
-      "Owner acceptance of a wider reading level for one transaction, no person data",
     "weft.record_ai_choices": "Staff destination preference as an opaque reference",
     "weft.record_ai_events":
       "Staff call attribution and opaque references. sweep_assistants expires metadata without a fact",

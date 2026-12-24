@@ -51,7 +51,6 @@ export const PLUGIN_ANSWERS = [
   "upgraded",
   "migration_invalid",
   "erasure_review",
-  "access_review",
   "engine_mismatch",
   "installed",
   "enabled",
@@ -63,6 +62,7 @@ export const PLUGIN_ANSWERS = [
   "install_conflict",
   "version_not_newer",
   "restore_would_widen_access",
+  "record_access_fixed",
   "invalid_transition",
   "invalid",
   "missing",
@@ -85,35 +85,8 @@ export const PLUGIN_ANSWERS = [
   "consent_required",
 ] as const;
 export type PluginAnswer = (typeof PLUGIN_ANSWERS)[number];
-/**
- * What an update would let new people read. It names one installed revision and one package:
- * the approval of the owner sends it back whole and counts for nothing else.
- */
-export interface RecordAccessReview {
-  readonly plugin: string;
-  readonly installation: string;
-  readonly revision: string;
-  readonly digest: string;
-  readonly operation: "update";
-  readonly types: Readonly<
-    Record<string, { readonly from: "owner"; readonly to: "plugin.reserved" }>
-  >;
-}
-export interface PluginTransition {
-  readonly answer: PluginAnswer;
-  /** With `access_review`: what the owner must read and approve. */
-  readonly review?: RecordAccessReview;
-}
-interface ReviewOptions {
-  /** The owner reviewed an update that erases less for a purpose. */
-  readonly acceptWeakerErasure?: boolean;
-}
-interface UpdateReviewOptions extends ReviewOptions {
-  /** The review the owner read and approved, as answered by `access_review`. */
-  readonly acceptRecordAccess?: RecordAccessReview | undefined;
-}
 export type PluginInstallResult =
-  | PluginTransition
+  | { readonly answer: PluginAnswer }
   | { readonly answer: "manifest"; readonly refusal: Extract<CheckResult, { ok: false }> };
 
 export interface PrivatePluginInstallationInfo {
@@ -170,9 +143,7 @@ function code(error: unknown): unknown {
   return typeof error === "object" && error !== null && "code" in error ? error.code : null;
 }
 
-async function transition(
-  work: () => Promise<{ rows: { answer: PluginAnswer }[] }>,
-): Promise<PluginTransition> {
+async function transition(work: () => Promise<{ rows: { answer: PluginAnswer }[] }>) {
   try {
     const answer = (await work()).rows[0]?.answer;
     if (answer === undefined) throw new Error("the plugin transition did not answer");
@@ -181,19 +152,9 @@ async function transition(
     if (code(error) === "42501") return { answer: "denied" as const };
     // The database refuses a card that erases less without the owner's acceptance.
     if (code(error) === "WPE01") return { answer: "erasure_review" as const };
-    // It also refuses a card that lets more people read a reserved record type.
-    if (code(error) === "WPA01")
-      return {
-        answer: "access_review",
-        review: JSON.parse((error as pg.DatabaseError).detail ?? "") as RecordAccessReview,
-      };
-    // A restore, or a new installation of a removed plugin, never lets new people read.
-    if (
-      code(error) === "23514" &&
-      error instanceof Error &&
-      error.message === "record access cannot widen"
-    )
-      return { answer: "restore_would_widen_access" };
+    // A type is reserved from its declaration or never.
+    if (error instanceof Error && error.message === "reserved record access is fixed")
+      return { answer: "record_access_fixed" as const };
     if (code(error) === "WEFT_CONTENT") {
       const message = error instanceof Error ? error.message : "";
       return {
@@ -213,7 +174,7 @@ export async function installPlugin(
   companyId: string,
   actor: PersonActor,
   json: string,
-  options: ReviewOptions = {},
+  options: { readonly acceptWeakerErasure?: boolean } = {},
 ): Promise<PluginInstallResult> {
   const checked = checkManifestJson(json);
   if (!checked.ok) return { answer: "manifest", refusal: checked };
@@ -221,7 +182,7 @@ export async function installPlugin(
   const official = officialPlugin(id, publisher);
   return transition(() =>
     asViewer(business, companyId, actor, async (client) => {
-      const refused = await acceptReviews(client, id, options);
+      const refused = await acceptWeakerErasure(client, id, options);
       if (refused) return refused;
       const candidate = official && (await integrityCandidate(client, id));
       if (official && candidate?.allowed) {
@@ -338,11 +299,13 @@ interface StoredPrivatePackageRow {
   readonly consented_at: Date;
 }
 
-export interface PrivatePluginOptions extends UpdateReviewOptions {
+export interface PrivatePluginOptions {
   readonly trust?: PrivateTrustConfig | null;
   readonly store?: string;
   readonly checkoutRoot?: string;
   readonly now?: Date;
+  /** The owner reviewed an update that erases less for a purpose. */
+  readonly acceptWeakerErasure?: boolean;
 }
 
 /**
@@ -388,7 +351,7 @@ export async function installPrivatePlugin(
         current.version !== verified.manifest.version;
       if (current && !additiveUpgrade(current.verified_manifest, verified.manifest))
         return answer("migration_invalid");
-      const refused = await acceptReviews(client, verified.manifest.id, options);
+      const refused = await acceptWeakerErasure(client, verified.manifest.id, options);
       if (refused) return refused;
       let enable = true;
       if (verified.codeBytes !== undefined && verified.codeDigest !== null) {
@@ -453,40 +416,28 @@ export async function installPrivatePlugin(
 // A card that erases less for a purpose is refused by the database, on every
 // path that replaces a manifest, unless the owner accepted it in the same
 // transaction. The acceptance is recorded only for the owner.
-// A record type that more people could read works the same way, only for an update, and
-// the database compares the whole review. Both functions take the team lock first.
-async function acceptReviews(
+async function acceptWeakerErasure(
   client: pg.PoolClient,
   pluginId: string,
-  options: UpdateReviewOptions,
+  options: { readonly acceptWeakerErasure?: boolean },
 ) {
-  if (options.acceptWeakerErasure === true) {
-    const accepted = await client.query<{ accepted: boolean }>(
-      "select weft.accept_weaker_erasure($1) as accepted",
-      [pluginId],
-    );
-    if (accepted.rows[0]?.accepted !== true) return answer("denied");
-  }
-  if (options.acceptRecordAccess) {
-    const accepted = await client.query<{ accepted: boolean }>(
-      "select weft.accept_record_access($1::jsonb) as accepted",
-      [JSON.stringify(options.acceptRecordAccess)],
-    );
-    if (accepted.rows[0]?.accepted !== true) return answer("denied");
-  }
-  return null;
+  if (options.acceptWeakerErasure !== true) return null;
+  const accepted = await client.query<{ accepted: boolean }>(
+    "select weft.accept_weaker_erasure($1) as accepted",
+    [pluginId],
+  );
+  return accepted.rows[0]?.accepted === true ? null : answer("denied");
 }
 
-/** A restore can accept a weaker erasure. It never lets new people read a record type. */
 export async function restorePlugin(
   business: pg.Pool,
   companyId: string,
   actor: PersonActor,
   id: string,
   expected: string,
-  options: Omit<PrivatePluginOptions, "acceptRecordAccess"> = {},
-): Promise<PluginTransition> {
-  if (!isPluginId(id)) return { answer: "invalid" };
+  options: PrivatePluginOptions = {},
+) {
+  if (!isPluginId(id)) return { answer: "invalid" } as const;
   return transition(() =>
     asViewer(business, companyId, actor, async (client) => {
       const row = (
@@ -528,9 +479,7 @@ export async function restorePlugin(
         ).ok
       )
         return answer("private_approval_invalid");
-      const refused = await acceptReviews(client, id, {
-        acceptWeakerErasure: options.acceptWeakerErasure === true,
-      });
+      const refused = await acceptWeakerErasure(client, id, options);
       if (refused) return refused;
       if (row.code_digest !== null) {
         const root = options.checkoutRoot ?? repositoryRoot();
@@ -548,7 +497,16 @@ export async function restorePlugin(
         [id, expected],
       );
     }),
-  );
+  ).catch((error: unknown) => {
+    // Translate only the access guard, after the failed transaction has rolled back.
+    if (
+      code(error) === "23514" &&
+      error instanceof Error &&
+      error.message === "record access cannot widen"
+    )
+      return { answer: "restore_would_widen_access" } as const;
+    throw error;
+  });
 }
 
 /** Install the release card by its compiled identity. */

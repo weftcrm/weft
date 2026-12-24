@@ -15,7 +15,6 @@ import { businessPool } from "../../../../lib/database";
 import { logEvent } from "../../../../lib/log";
 import { localeOf } from "../../../../lib/refusal";
 import { ForbiddenError, refuseRestricted, requirePerson } from "../../../../lib/visitor";
-import { readAccessReview } from "../../record-access";
 
 export const dynamic = "force-dynamic";
 const PRIVATE = { "cache-control": "no-store", "referrer-policy": "no-referrer" };
@@ -149,7 +148,6 @@ export async function POST(request: NextRequest): Promise<Response> {
       }
       const result = await installPrivatePlugin(business, companyId, person, text, consentDigest, {
         acceptWeakerErasure: form.get("erasure") === "yes",
-        acceptRecordAccess: readAccessReview(form.get("access")),
       });
       if (result.answer === "manifest") {
         const first = result.refusal.issues[0];
@@ -159,8 +157,6 @@ export async function POST(request: NextRequest): Promise<Response> {
           message: first ? formatManifestIssue(first, locale) : undefined,
         });
       }
-      if (result.answer === "access_review")
-        return json({ ok: false, answer: result.answer, review: result.review });
       const query = new URLSearchParams({ pluginAnswer: result.answer });
       return json({
         ok: true,

@@ -70,7 +70,6 @@ export const IMPORT_GRANTS: readonly string[] = [
   "function weft.decide_purpose_erasure(p_id uuid, p_decision text, p_note text): EXECUTE",
   "function weft.require_erasure_owner(): EXECUTE",
   "function weft.accept_weaker_erasure(p_plugin text): EXECUTE",
-  "function weft.accept_record_access(p_review jsonb): EXECUTE",
   "function weft.person_request(p_subject uuid, op text): EXECUTE",
   "function weft.set_asset_import_limit(p_bytes integer): EXECUTE",
   "function weft.asset_chunk(p_asset uuid, p_hash bytea, p_offset integer, p_download uuid): EXECUTE",
@@ -952,8 +951,6 @@ export const READ_DEPENDENCIES = {
     "weft.person_rights",
     "weft.plugin_company_records",
     "weft.plugin_contexts",
-    // A level changes only with its plugin's manifest, which already advances the grants.
-    "weft.plugin_record_levels",
     "weft.plugin_sheets",
     "weft.prices",
     "weft.product_variants",

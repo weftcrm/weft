@@ -205,7 +205,7 @@ export interface PluginManifest {
         {
           readonly immutable?: boolean;
           readonly scope?: "company";
-          /** Who reads the type: only the owner, or also people with the permission. */
+          /** Who reads the type: only the owner, or also people with the permission, directly. */
           readonly access?: "owner" | "plugin.reserved";
           readonly visibility?: "any" | "all";
           readonly publicFields?: Readonly<Record<string, "text" | "boolean" | "timestamp">>;
@@ -716,6 +716,19 @@ export function pluginRecordTypes(manifest: PluginManifest): string[] {
 }
 
 /**
+ * A reserved type never feeds a copy. The card may name it only to declare it, to grant its
+ * fields and to say what an erasure does: no flow, action, search, event or document.
+ */
+function namedOutside({ data, ...rest }: PluginManifest, type: string): boolean {
+  const { companySchemas: _schemas, grants: _grants, purposeErasure: _erasure, ...others } = data;
+  const { companyRecordTypes: _types, ...adds } = data.adds;
+  const names = (value: unknown): boolean =>
+    value === type ||
+    (typeof value === "object" && value !== null && Object.values(value).some(names));
+  return names([rest, { ...others, adds }]);
+}
+
+/**
  * True when the declaration accounts for every record type of the plugin for this purpose,
  * names every protected block of the purpose's flows, and covers the consent proof and state.
  */
@@ -806,6 +819,8 @@ function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
     return { code: "reference", path: "manifest.data.companySchemas" };
   for (const [type, schema] of Object.entries(companySchemas ?? {})) {
     if (schema.access !== undefined && schema.scope !== "company")
+      return { code: "reference", path: "manifest.data.companySchemas" };
+    if (schema.access === "plugin.reserved" && namedOutside(manifest, type))
       return { code: "reference", path: "manifest.data.companySchemas" };
     if (
       schema.scope === "company" &&

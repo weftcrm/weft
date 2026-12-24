@@ -642,46 +642,29 @@ const first = await client.listRecords({ resource, fields: ["record_key", "versi
 
 Pass a non-null `nextCursor` as `cursor` on the next call. Pages can end early at the response byte limit. Use `readRecord` for one key and supply `expectedVersion` for updates. The same `immutable` rule applies. Writes record the acting user, installation, record ID and version without the content.
 
-From `0101_company_record_access`, use `"companySchemas": { "sync.cursor": { "scope": "company", "access": "owner" } }` for a type reserved to active company owners. Keep the corresponding field grants. The database checks the web session on each operation, including calls from plugin code. Historical import requires the owner’s authenticated import session. Omitting `access` keeps the standard company rules. Subject-bound types with `access` are invalid.
+From `0101_company_record_access`, use `"companySchemas": { "sync.cursor": { "scope": "company", "access": "owner" } }` for a type reserved to active company owners. Keep the corresponding field grants. The database checks the web session on each operation, including calls from plugin code. Historical import requires the owner’s authenticated import session. Omitting `access` keeps the standard company rules. The only other value is [`"plugin.reserved"`](#let-a-few-people-read-a-record-type). Subject-bound types with `access` are invalid.
 
-Adding `"access": "owner"` also restricts existing rows. You cannot restore a previous package that lacks this restriction. The current version stays installed and `restorePlugin` returns `restore_would_widen_access`. To bring back earlier behavior, publish a newer version that keeps `"access": "owner"` on the type. A restore never lowers a level, not even with the owner’s approval. Reinstalling cannot remove the restriction from retained data. Refresh the runner report after applying the migration.
+Adding `"access": "owner"` also restricts existing rows. You cannot restore a previous package that lacks this restriction. The current version stays installed and `restorePlugin` returns `restore_would_widen_access`. To bring back earlier behavior, publish a newer version that keeps `"access": "owner"` on the type. Reinstalling cannot remove the restriction from retained data. Refresh the runner report after applying the migration.
 
 Omit subject policies, contact fields, link grants, `visibility`, `publicFields` and consent bindings. Upgrades cannot change a type's scope. Use the historical import source key for replay. Interactive writes take no idempotency key. No new MCP tools are available.
 
-### Give a record type to a few people
+### Let a few people read a record type
 
-From `0128_record_permission`, `access` takes one more value, `"plugin.reserved"`. It names a permission of Weft for data that a few people need without being owners, such as a recipe for the workshop:
+From `0128_record_permission`, `"access": "plugin.reserved"` declares company data that a few people read without being owners, such as a recipe for the workshop:
 
 ```json
 "companySchemas": { "lab.recipe": { "scope": "company", "access": "plugin.reserved" } }
 ```
 
-The validator and the database accept only `"owner"` and `"plugin.reserved"`, or no `access`. No other permission of Weft and no name of the plugin is a level.
+- **Who reads it.** The owner, and every active person with a role that has the permission **Reserved company data**, only in a web session and only while the plugin is enabled and passes its integrity check. The owner adds the permission to a [custom role](/docs/team/sites-roles-permissions#reserved-company-data). It counts for the whole company and for every installed plugin. Everybody else gets the same answer as for a record that does not exist. Assistants and MCP clients never read the type.
+- **How.** Only directly, with the reads and lists of company records described above. No Weft screen or web route opens such a read yet, so for now the permission is for core code that issues the company context.
+- **Who writes it.** Only the owner. The history of these records is also for the owner alone.
+- **Where the manifest may name it.** In `data.adds.companyRecordTypes`, `data.companySchemas`, `data.grants` and `data.purposeErasure`. The validator and the database refuse a manifest that names the type anywhere else: in a flow, a sheet block, a selector, a document, an action, a search or an event, also when the flow has `access: "owner"`. Do not use the name of the type as any other value in the manifest. A plugin that also needs the same data in an owner-only flow keeps it in a second type with `"access": "owner"`.
+- **When it is decided.** At the first declaration. A new version, a restore or a new installation over kept data cannot make a type reserved or stop it from being reserved. Weft answers `migration_invalid` for a signed upgrade and `record_access_fixed` for an installation over kept data. To change the choice, declare a new type. If a version drops a type that never had a record, a later version may declare it again with another level.
 
-- The owner always reads the type. Another person reads it only in a web session and only while one of their roles gives the permission. Site managers and the other ready roles do not have it. The owner adds it to a custom role.
-- The permission is of the company. It cannot be limited to a site or to a person’s own records, and it is shared by every installed plugin.
-- A person without the permission gets the same answer as for a record that does not exist, in reads, lists, search, counts, history, traces, flows, archived sheets and documents. A person who is not active or has no role reads nothing. Assistants and MCP clients never read the type.
-- Only the owner writes the type.
-- A flow that takes its catalogue from the type, directly or through the sheet of another flow, needs the same permission to open.
-- While the plugin is disabled, failed its integrity check or is removed, only the owner reads the reserved records in the history, the sheets and the documents. The owner keeps them because a company must be able to read its own signed documents.
-- The server refuses the next call as soon as the permission, the role or the account goes. A flow that is already open on a screen clears itself at its next check: when the window gets the focus or the connection back, and every 15 seconds while it is visible.
-- The database checks each statement. A transaction with a repeatable snapshot (`repeatable read` or `serializable`) would not see a permission that was just removed, so it reads nothing with a level. Weft uses none.
+The database checks each call, so the next one is refused as soon as the permission, the role or the account goes. A transaction with a repeatable snapshot (`repeatable read` or `serializable`) could miss that change, so there only the owner reads the type.
 
-#### Sheets, documents and links
-
-Each confirmed sheet, prepared document and supplier link keeps the list of the company types it was made from, whatever their level was at that moment. A sheet also takes the list of its earlier versions and of the sheets it reads. The present level of those types decides who reads the copy, so a type that gets a level later closes the copies made before, and a later version that drops the relation opens none. A supplier link also closes when the person who issued it loses the permission, and its file in the contact follows the same rule.
-
-Copies made before `0128_record_permission` have no list. The migration gives them every company type of the plugin that it can still see: in the installed manifest, in the version kept for a restore and in the saved records. If the plugin is gone, only the owner reads them.
-
-A type that was always `"owner"` adds nothing to a sheet, as before. Set `"access": "owner"` on the flow as well.
-
-#### Changing the level
-
-A new version can always raise the level: from none to `plugin.reserved` or `owner`, and from `plugin.reserved` to `owner`. A level never goes away.
-
-One change lets new people read: from `owner` to `plugin.reserved`. It is possible only by updating a signed package. `installPrivatePlugin` then returns `access_review` and nothing changes. The `review` names the plugin, the installation and its present revision, the digest of the package, the operation (`update`) and each record type with its old and new level. The owner approves it in Settings, or a caller passes the same `review` back as `acceptRecordAccess`. The database compares it whole, under the lock that also covers the update, for the same person and once. If anything changed in between, it asks again. Existing and new records then follow the new level together, and the history of the plugin records who opened which types.
-
-A restore never lowers a level, and neither does installing a removed plugin again: both return `restore_would_widen_access`. Install the version you had, then update it.
+Weft controls the declared sources, not what your code does with a value. Code that reads a reserved record and writes the value into another record, an output or a request makes a copy that everyone with access to that place can read. Do not do it.
 
 ## Consent evidence
 

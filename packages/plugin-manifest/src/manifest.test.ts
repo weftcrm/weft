@@ -512,6 +512,33 @@ describe("checkManifest", () => {
     expect(check({}, "link", ["subject"])).toBe(false);
     expect(check({}, "read", ["contact_id"])).toBe(false);
   });
+  it("refuses a reserved type named anywhere but in its declaration", () => {
+    const resource = "prices.list";
+    const check = (access: string, extra: object = {}, data: object = {}) =>
+      checkManifest(
+        card({
+          data: {
+            adds: { companyRecordTypes: [resource] },
+            companySchemas: { [resource]: { scope: "company", access } },
+            grants: [{ resource, op: "read", fields: ["value"] }],
+            export: false,
+            search: [],
+            ...data,
+          },
+          ...extra,
+        }),
+      ).ok;
+    const emits = { events: { emits: [{ id: resource, version: 1, fields: ["value"] }] } };
+    const labels = { fiscalIdentifiers: [resource] };
+    for (const extra of [emits, labels]) {
+      expect(check("owner", extra)).toBe(true);
+      expect(check("plugin.reserved", extra)).toBe(false);
+    }
+    const erasure = {
+      purposeErasure: { version: 1, records: [{ resource, purpose: "care", erase: "none" }] },
+    };
+    expect(check("plugin.reserved", {}, erasure)).toBe(check("owner", {}, erasure));
+  });
   it("says who reads a record type with a permission, and nothing new without one", () => {
     const summary = (access?: "owner" | "plugin.reserved") => {
       const result = checkManifest(

@@ -104,7 +104,7 @@ For personal data requests, include `calendar_accounts` (person, identity hash, 
 
 ## Company records read with a permission
 
-[Migration 0128](../packages/core/migrations/0128_record_permission.sql) lets a company-scoped plugin type use `access: "plugin.reserved"`, next to `"owner"`. The owner gives `plugin.reserved` in a custom role from Settings, and it opens the reserved company data of every installed plugin. Assistants and MCP clients never read such a type, and only the owner writes it. While the plugin is off, damaged or removed, only the owner reads what is reserved. An update that lets new people read asks the owner first. Apply it with old processes stopped, then refresh the Linux barrier report. See [Give a record type to a few people](../docs/site/content/docs/developers/plugins.mdx#give-a-record-type-to-a-few-people).
+[Migration 0128](../packages/core/migrations/0128_record_permission.sql) lets a company-scoped plugin type use `access: "plugin.reserved"`, next to `"owner"`. The owner gives the permission in a custom role from Settings, and it opens the reserved company data of every installed plugin, only for direct reads in a web session. Flows, sheets, selectors and documents cannot name such a type, assistants and MCP clients never read it, and only the owner writes it. No screen shows it to these people yet. The choice is fixed when the type is declared. Apply the migration with old processes stopped, then refresh the Linux barrier report. See [Let a few people read a record type](../docs/site/content/docs/developers/plugins.mdx#let-a-few-people-read-a-record-type).
 
 ## Surplus Intelligence
 

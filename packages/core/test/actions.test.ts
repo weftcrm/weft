@@ -372,7 +372,6 @@ describe("action registry", () => {
       "core.person.roles_set@1",
       "core.person.second_factor_reset@1",
       "core.person.sites_set@1",
-      "core.plugin.access_opened@1",
       "core.plugin.after_sales.changed@1",
       "core.plugin.after_sales.created@1",
       "core.plugin.anchor.changed@1",
