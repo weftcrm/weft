@@ -327,7 +327,7 @@ These rules apply to the older entries on every installation. A card needs no ch
 #### From `0142_merged_contacts`
 
 - The start frame of a records job and of an interactive operation has one new field, `mergedFrom`. It is always there. A handler that reads only the fields it knows needs no change. A handler that refuses unknown fields in its input must accept this one before you update Weft.
-- An interactive operation answers `busy` when a contact is merged into its contact, or separated from it, during the job. Before, it could save.
+- An interactive operation answers `busy` when this list changes during the job, for example because a contact with records that the job can read is merged or separated. Before, it could save.
 - On an older Weft the field is missing. Treat that as "not known", not as "nobody".
 
 ## Merged contacts
@@ -339,7 +339,8 @@ These rules apply to the older entries on every installation. A card needs no ch
 ```
 
 - The list has the absorbed contacts at every level, in a fixed order. It is empty when there are none, and in a job of the company.
-- It leaves out a contact in a branch where the person does not work, and every contact that was merged into that one. Weft does not say that something is missing. A record whose contact is neither `recordId` nor in the list belongs to somebody you do not know: do not use it.
+- It names an absorbed contact only when this job can read at least one record of it, by the same rule as `records.read` and `records.series`. An interactive operation counts only the types that it names in `linked`. So every absorbed owner of a record that you read is in the list.
+- So it leaves out a contact without records, one in a branch where the person does not work, with every contact that was merged into that one, and one whose records are closed to the person for another reason, for example because a colleague was in charge of it. Weft does not say that something is missing. A record whose contact is neither `recordId` nor in the list belongs to somebody you do not know: do not use it.
 - Weft makes the list when the job starts. After a separation the next job no longer has that contact. A records job that already runs may hold the old list for up to 30 seconds, but it cannot read the records of the separated contact any more.
 - The list does not join two series. Numbers that both contacts used are two series of one person. Keep them apart by the contact in the value.
 

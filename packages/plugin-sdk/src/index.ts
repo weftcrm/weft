@@ -37,10 +37,9 @@ export interface PluginRecordsInput {
   operation: "core.plugin.records@1";
   /** The contact, or the company for a job on the records of the company. */
   recordId: string;
-  /** The contacts merged into this one, at every level, that the person may see. Their records
-   * stay on them, and this job reads them too. Empty when there are none and in a job of the
-   * company. Weft gives the list as it is when the job starts. Missing on a Weft older than
-   * migration 0142. */
+  /** The contacts merged into this one, at every level, that own a record this job can read. Their
+   * records stay on them. Empty when there are none and in a job of the company. Weft gives the
+   * list as it is when the job starts. Missing on a Weft older than migration 0142. */
   mergedFrom?: readonly string[];
 }
 /** The start frame of an interactive operation: a person waits for the result on one contact. */

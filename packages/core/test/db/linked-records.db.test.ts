@@ -698,6 +698,7 @@ it("tells a job the contacts merged into its own, at every level, that the perso
   const { id, near, far } = await twice();
   const single = await contact("Bruno Verdi");
   await records(STEP, [far], ["far_01"], "far");
+  await records(STEP, [near], ["near_02"], "near");
   const both = [near, far].sort();
   const lists = async (mergedFrom: string[], reads: string, label: string) => {
     await within(id, undefined, async ({ ordinary, read }) => {
@@ -724,9 +725,98 @@ it("tells a job the contacts merged into its own, at every level, that the perso
   await lists(both, "ok", "another branch of the person");
 });
 
+it("names an absorbed contact exactly when the job reads a record of it", async () => {
+  const people = {
+    // Sees only the contacts in their own charge.
+    seller: { by: seller, assignee: seller.id },
+    // Sees the contacts of the branch, and restricted records only when in charge.
+    colleague: { by: colleague, assignee: seller.id },
+  };
+  // Who reads what is the rule of the records, not of the list: the contact that absorbed gives the
+  // person in charge the restricted records of the other one, and not the ordinary ones.
+  const cases = [
+    ["seller", "nothing", "closed"],
+    ["seller", "ordinary", "closed"],
+    ["seller", "restricted", "open"],
+    ["colleague", "ordinary", "open"],
+    ["colleague", "restricted", "closed"],
+  ] as const;
+  for (const [who, kind, expected] of cases) {
+    const { by, assignee } = people[who];
+    const { id, near, far } = await twice();
+    for (const [person, charge] of [
+      [id, assignee],
+      [near, owner.id],
+      [far, owner.id],
+    ])
+      await admin.query("update weft.contacts set assignee=$2 where id=$1", [person, charge]);
+    const run = `own-${randomUUID().slice(0, 8)}_`;
+    // Only the deepest contact has records: the one in the middle is named in no case.
+    if (kind !== "nothing")
+      await records(STEP, [far], [`${run}01`], "far", { restricted: kind === "restricted" });
+    const label = `${who}, ${kind}`;
+    const mergedFrom = expected === "open" ? [far] : [];
+    const items = expected === "open" ? [{ value: "far" }] : [];
+    await within(
+      id,
+      undefined,
+      async ({ ordinary, read, series }) => {
+        expect(await ordinary(), label).toEqual({ mergedFrom });
+        expect((await read(STEP, `${run}01`)).status === "ok", label).toBe(expected === "open");
+        expect(await series(STEP, run), label).toMatchObject({ items });
+      },
+      by,
+    );
+    if (who !== "seller") continue;
+    await within(id, "visits.show@1", async ({ start, read, series }) => {
+      expect(await start(), label).toMatchObject({ mergedFrom });
+      expect((await read(STEP, `${run}01`)).status === "ok", label).toBe(expected === "open");
+      expect(await series(STEP, run), label).toMatchObject({ items });
+    });
+  }
+});
+
+it("names an absorbed contact only for the records that this operation can read", async () => {
+  const [id, absorbed] = [await agreed("Elena Blu"), await contact("Elena Blu")];
+  const other = await contact("Bruno Verdi");
+  await mergeContacts(business, company, owner, id, absorbed);
+  const names = async (ordinary: string[], show: string[], look: string[], label: string) => {
+    await within(id, undefined, async (rules) => {
+      expect(await rules.ordinary(), label).toEqual({ mergedFrom: ordinary });
+    });
+    await within(id, "visits.show@1", async ({ start }) => {
+      expect(await start(), label).toMatchObject({ mergedFrom: show });
+    });
+    await within(id, "visits.look@1", async ({ start }) => {
+      expect(await start(), label).toMatchObject({ mergedFrom: look });
+    });
+  };
+  await records(STEP, [id, absorbed], ["gone_01"], "ended", { ended: [absorbed] });
+  await names([], [], [], "ended link");
+  await records(STEP, [absorbed, other], ["two_01"], "ours");
+  await names([absorbed], [], [], "two people");
+  await records(STEP, [absorbed], ["one_01"], "mine");
+  await names([absorbed], [absorbed], [], "a type that the other operation does not name");
+  const noRead = `jsonb_set(manifest,'{data,grants}',(select jsonb_agg(g) from
+    jsonb_array_elements(manifest#>'{data,grants}') g where g->>'resource'<>'${STEP}' or g->>'op'<>'read'))`;
+  await withCard(noRead, () => names([], [], [], "a type that the card does not read"));
+  await admin.query(
+    `insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status)
+      values($1,$2,$3,$4,'archive','owner','queued')`,
+    [company, other, plugin, PLUGIN],
+  );
+  try {
+    await admin.query("delete from weft.plugin_company_records where record_key='one_01'");
+    await names([], [], [], "stopped by an erasure");
+  } finally {
+    await admin.query("delete from weft.purpose_erasures where purpose='archive'");
+  }
+});
+
 it("empties the list with a separation, also while the job runs", async () => {
   const { id, near, far } = await twice();
   await records(STEP, [near], ["near_01"], "near");
+  await records(STEP, [far], ["far_02"], "far");
   await within(id, undefined, async ({ ordinary, read }) => {
     expect(await ordinary()).toEqual({ mergedFrom: [near, far].sort() });
     await unmergeContacts(business, company, owner, id, near);
@@ -763,6 +853,7 @@ it("gives the list only to the live context of that contact", async () => {
 
 it("saves nothing when contacts are merged or separated during the job", async () => {
   const [id, absorbed] = [await agreed("Elena Blu"), await contact("Elena Blu")];
+  await records(STEP, [absorbed], ["before_01"], "before");
   let turn = 0;
   stage.plugin = async ({ recordId }, rpc) => {
     await rpc("records.write", ask(STEP, `during_0${++turn}`, recordId));

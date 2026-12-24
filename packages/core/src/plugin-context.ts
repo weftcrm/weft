@@ -346,7 +346,7 @@ const START = "select weft.interactive_start($1,$2,$3) as start";
 export interface InteractiveStart {
   /** The branch of the contact. A contact always has exactly one. */
   readonly site: string;
-  /** The contacts merged into this one, at every level, that the person may see. */
+  /** The contacts merged into this one, at every level, that own a record this job can read. */
   readonly mergedFrom: readonly string[];
   /** The record that proves the live consent, or null. The plugin sees only its key. */
   readonly proof: {
