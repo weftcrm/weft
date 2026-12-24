@@ -906,13 +906,13 @@ describe("checkManifest", () => {
 describe("checkManifestJson", () => {
   it("bounds UTF-8 text and nesting and refuses duplicate JSON keys", () => {
     const raw = JSON.stringify(card());
-    expect(checkManifestJson(raw.padEnd(65_536)).ok).toBe(true);
-    expect(checkManifestJson(raw.padEnd(65_537))).toMatchObject({
+    expect(checkManifestJson(raw.padEnd(131_072)).ok).toBe(true);
+    expect(checkManifestJson(raw.padEnd(131_073))).toMatchObject({
       issues: [{ code: "size", path: "manifest" }],
     });
     const prefix = ' "';
-    const utf8 = `${prefix + "é".repeat(32_766)}" `;
-    expect(Buffer.byteLength(utf8)).toBe(65_536);
+    const utf8 = `${prefix + "é".repeat(65_534)}" `;
+    expect(Buffer.byteLength(utf8)).toBe(131_072);
     expect(checkManifestJson(utf8)).toMatchObject({ issues: [{ code: "type", path: "manifest" }] });
     expect(checkManifestJson(`${utf8} `)).toMatchObject({ issues: [{ code: "size" }] });
     const nest = (depth: number) => `${"[".repeat(depth)}0${"]".repeat(depth)}`;

@@ -134,7 +134,7 @@ node packages/plugin-manifest/src/bin.ts plugin check packages/plugin-manifest/f
 
 The package also provides the `weft` executable. Once it is on your path, run `weft plugin check manifest.json`. The output is Italian by default. It describes the Vendite card's contact reads, quote creation fields, draft event, action risk, core call and named Sales capabilities. Cards that declare views or print line kinds explain those too. The summary attributes identity and publisher to the card and quotes its identifiers.
 
-The command exits with 0 for an accepted card, 1 for a refused or unreadable card and 2 for incorrect command usage. On Linux and macOS, it accepts a single regular UTF-8 JSON file up to 64 KiB with at most eight nested containers. Use the real path without symbolic links or `..` segments. On macOS, use the resolved path for a file under `/tmp` or `/var`. File errors identify missing paths, access failures, symbolic links and non-regular files. The check never opens paths named inside the manifest.
+The command exits with 0 for an accepted card, 1 for a refused or unreadable card and 2 for incorrect command usage. On Linux and macOS, it accepts a single regular UTF-8 JSON file up to 128 KiB with at most eight nested containers. Use the real path without symbolic links or `..` segments. On macOS, use the resolved path for a file under `/tmp` or `/var`. File errors identify missing paths, access failures, symbolic links and non-regular files. The check never opens paths named inside the manifest.
 
 ## The plugin SDK
 
@@ -309,7 +309,7 @@ Only `create` and `update` qualify. The latter requires a grant for both fields 
 
 The owner uploads a manifest in [Settings → Plugins](/docs/team/plugins). The
 host uses the same validator and issue codes as `weft plugin check`. Install
-accepts a manifest up to 64 KiB in UTF-8. Version and publisher are part of
+accepts a manifest up to 128 KiB in UTF-8. Version and publisher are part of
 the audit for every transition. Publish a stable reverse-DNS plugin ID and
 keep the same publisher identifier across releases. The publisher field is
 the manifest identifier supplied by the administrator on third-party cards.
@@ -325,7 +325,13 @@ Ship one UTF-8 JSON object with `schema: 1` and `kind: "weft.private_plugin_pack
 - `publisherSignature` contains the registered key fingerprint (`key`) and Base64 Ed25519 `signature`. The publisher signs the schema, kind, plugin ID, publisher, version, package digest and code digest. The code digest is the digest of `plugin.mjs`, or `null` without code.
 - `approval` contains the reviewer's `reviewerKey`, `signature` and signed `approval` object. The review binds the target company ID, plugin identity, publisher key, version and digests to a review mode (`automatic` or `manual`) and UTC issue and expiry times.
 
-The JSON package is limited to 2 MiB, including Base64 overhead. The inventory allows up to 256 files with paths up to 240 bytes. Decoded limits are 64 KiB for the manifest, 1 MiB per other file and 16 MiB in total. The smaller JSON limit still applies.
+The JSON package is limited to 2 MiB, including Base64 overhead. The inventory allows up to 256 files with paths up to 240 bytes. Decoded limits are 128 KiB for the manifest, 1 MiB per other file and 16 MiB in total. The smaller JSON limit still applies. The package holds the manifest twice, as text and in Base64, so a manifest of 128 KiB takes about 330 KiB of the 2 MiB.
+
+#### Manifests over 64 KiB
+
+From `0132_larger_card` a manifest can have 128 KiB. Before it the limit was 64 KiB. The limit counts the bytes of the file, spaces included. The other limits did not change, and neither did the 64 KiB of a message to the plugin code: the manifest is not part of these messages.
+
+An older Weft refuses a larger manifest: the command and an unsigned upload say that it exceeds 64 KiB, and a signed package is refused as malformed or too large. If older code still runs beside an upgraded database, it does not run a plugin with a larger manifest, and it leaves the plugin and its data as they are. The new code uses the plugin again without a new installation. Before you publish a manifest over 64 KiB, make sure that every installation has this migration.
 
 Weft verifies both signatures offline using [the server trust file](/docs/self-hosting/install#signed-private-plugin-packages). Installation requires the active reviewer key and an approval valid for at most seven days. Expiry alone does not disable an installed package. There is no public transparency log or developer-mode bypass.
 
@@ -342,7 +348,7 @@ release folder, including its `manifest.json` and any `plugin.mjs` bundle.
 Entries use relative ASCII paths with forward slashes. The build rejects
 missing and extra entries, invalid paths, symlinks, hard links and case-only
 collisions. A package can ship up to 256 files, 1 MiB per file, 16 MiB in total
-and 240 characters per path. The manifest keeps its 64 KiB limit.
+and 240 characters per path. The manifest keeps its 128 KiB limit.
 
 The host verifies a complete copy on first use and whenever the source file
 set or metadata changes. Each install, enable and load checks that identity
@@ -575,7 +581,7 @@ inline declaration, remove it and restore it from the updated card.
   message in both `en` and `it`.
 - Each view has 1–8 blocks with up to 8 rows or options per block, a fixed
   shape with no child blocks, and up to 256 messages per language. Text is
-  limited to 256 Unicode code points per value. The manifest's 64 KiB and
+  limited to 256 Unicode code points per value. The manifest's 128 KiB and
   eight-container limits still apply. The slot shows up to eight plugins,
   ordered by plugin ID.
 - Submitting a plugin form checks same-origin headers, the full session,
@@ -958,7 +964,7 @@ These parts are optional. A flow that uses none of them keeps working as before.
 
 Confirmation repeats every check on the server: consent of each person, assignment, site, quote revision, catalogue version and the version of each sheet read. The page sends the version it read (`basis`); when anything changed in the meantime, confirmation answers `version_changed` and the operator compares and continues. Two confirmations of the same page make one sheet; the other answers `version_changed`. A confirmed sheet stays immutable and keeps its number for everybody.
 
-Limits: 128 blocks per flow, 256 messages per language, 64 fields in a data-only flow, 16 sheet fields per `sheet` block. A line with 5 steps, 2 sides of 12 fields each, notes and review decisions has 52 blocks and 14.9 KB, well inside the 64 KiB manifest limit, and validates in about 1 ms.
+Limits: 128 blocks per flow, 256 messages per language, 64 fields in a data-only flow, 16 sheet fields per `sheet` block. A line with 5 steps, 2 sides of 12 fields each, notes and review decisions has 52 blocks and 14.9 KB, well inside the 128 KiB manifest limit, and validates in about 1 ms.
 
 ### Engine 0.1.1
 
