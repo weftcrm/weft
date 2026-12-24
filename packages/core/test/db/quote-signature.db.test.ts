@@ -1437,6 +1437,8 @@ describe("the signature chain", () => {
             quantity: 1,
           }),
         ];
+        // One may be refused before the confirmation ends; all are checked below.
+        for (const other of others) other.catch(() => undefined);
         await new Promise((resolve) => setTimeout(resolve, 600));
         waits = (
           await admin.query<{ n: number }>(

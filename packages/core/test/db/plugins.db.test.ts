@@ -2702,6 +2702,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0125_plugin_documents.sql",
     "packages/core/migrations/0126_original_owner.sql",
     "packages/core/migrations/0127_web_reminders.sql",
+    "packages/core/migrations/0128_record_permission.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
