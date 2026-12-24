@@ -28,9 +28,12 @@ function colors(mode: Mode) {
 
 export const STANDALONE_BRAND = `<svg role="img" aria-label="Weft" width="82" height="29" viewBox="0 0 219 77" focusable="false"><path fill="var(--accent-text)" d="${MARK}"/><path fill="currentColor" transform="translate(65 0)" d="${WORD}"/></svg>`;
 
-export const STANDALONE_STYLE = `
+export const STANDALONE_COLORS = `
 :root{color-scheme:light;--corner:${DEFAULT_THEME.radius}px;${colors("light")}}
 @media(prefers-color-scheme:dark){:root{color-scheme:dark;${colors("dark")}}}
+`;
+
+export const STANDALONE_STYLE = `${STANDALONE_COLORS}
 *{box-sizing:border-box}
 body{font:1rem/1.5 ${FONT_STACKS[DEFAULT_THEME.font]};margin:0;background:var(--bg-chrome);color:var(--text-primary)}
 main{max-width:42rem;margin:clamp(2rem,10vh,6rem) auto;padding:0 1.25rem;overflow-wrap:anywhere}

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The types that an interactive operation names in `linked` (0136): it reaches the records whose
+// The types that an interactive operation names in `linked` (0137): it reaches the records whose
 // only person is the contact of the call, and creates such records. Synthetic data only.
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -538,7 +538,7 @@ it.each([
   };
   stage.after = () => move(id, branch);
   const key = name === "save" ? randomUUID() : undefined;
-  expect(await call(id, `visits.${name}@1`, key), "moved").toEqual({ status: "busy" });
+  expect(await call(id, `visits.${name}@1`, key), "moved").toEqual({ status: "failed" });
   expect(await kept(STEP, id)).toEqual([]);
   // The same call starts again with the branch that holds now.
   expect(await call(id, `visits.${name}@1`, key)).toMatchObject({ status: "ok" });
@@ -895,7 +895,7 @@ it.each(
     expect(rowCount).toBe(1);
   };
   const again = kind === "save" ? randomUUID() : undefined;
-  expect(await call(id, `visits.${kind}@1`, again), "same key").toEqual({ status: "busy" });
+  expect(await call(id, `visits.${kind}@1`, again), "same key").toEqual({ status: "failed" });
   expect(await kept(STEP, id)).toEqual([]);
   expect(await kept(PROOF, id)).toMatchObject([{ record_key: paper }]);
   // The same call goes on with the proof that holds now.
@@ -1131,7 +1131,7 @@ it("saves nothing when the consent ends during the job, or has another proof", a
     await records(STATE, [id], ["0-newer"], state);
   };
   const key = randomUUID();
-  expect(await call(id, "visits.save@1", key), "another proof").toEqual({ status: "busy" });
+  expect(await call(id, "visits.save@1", key), "another proof").toEqual({ status: "failed" });
   expect(await kept(STEP, id)).toEqual([]);
   // The same call goes on with the new one, so its key was not used.
   stage.after = async () => {};

@@ -2710,7 +2710,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0133_record_series.sql",
     "packages/core/migrations/0134_sheet_access.sql",
     "packages/core/migrations/0135_interactive_person.sql",
-    "packages/core/migrations/0136_linked_records.sql",
+    "packages/core/migrations/0137_linked_records.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -10171,10 +10171,12 @@ it("commits interactive sheets, decisions and audit exactly once and rolls back 
       publishers: { bottega: [publisher.publicKey] },
     }),
   );
-  const manifest = await readFile(
-    new URL("../../../../examples/workshop/manifest.json", import.meta.url),
-    "utf8",
+  const card = JSON.parse(
+    await readFile(new URL("../../../../examples/workshop/manifest.json", import.meta.url), "utf8"),
   );
+  // This package is data only: it carries no file for a screen.
+  delete card.screens;
+  const manifest = JSON.stringify(card);
   const id = "com.example.workshop";
   expect(checkManifestJson(manifest)).toMatchObject({ ok: true });
   const raw = JSON.stringify(

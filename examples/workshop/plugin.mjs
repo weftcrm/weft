@@ -40,6 +40,18 @@ for await (const line of lines) {
     process.stdout.write(JSON.stringify({ type: "done", token, result }) + "\n");
     break;
   }
+  // After `already_saved` the page asks this one what is saved now.
+  if (input.operation === "workshop.latest@1") {
+    const params = { resource: "workshop.estimate", recordId: "latest", fields: ["value"] };
+    process.stdout.write(
+      `${JSON.stringify({ id: "read", method: "records.read", token, params })}\n`,
+    );
+    const last = JSON.parse((await lines.next()).value);
+    if (!last.ok && last.error.code !== "missing") throw Error("Estimate not read");
+    const result = last.ok ? { millimetres: last.result.value.millimetres } : {};
+    process.stdout.write(`${JSON.stringify({ type: "done", token, result })}\n`);
+    break;
+  }
   // A person waits for this one. It reads and writes only this plugin's records of that contact.
   if (input.operation === "workshop.estimate@1") {
     const resource = "workshop.estimate";
