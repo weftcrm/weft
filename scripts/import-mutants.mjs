@@ -29,6 +29,8 @@ const DROPPED = "is dropped whole";
 const AGAIN = "asks a new exam when";
 const OWNER = "answers the same to everybody but the owner";
 const LATE = "asks a new exam when something changes after";
+const KEEPS = "adds a fixed record for each version";
+const OLDER = "respects the records of an older form";
 const PROVED = "proves the session, the owner and the plugin";
 
 /** Each row: the edits [file, from, to], where its tests are, and the title that must fail. */
@@ -50,18 +52,7 @@ runMutants({
     card,
     COMPANY,
   ],
-  "not-reserved": [
-    [
-      [
-        VALIDATE,
-        'schema.access === "plugin.reserved" ||\n      schema.immutable',
-        "schema.immutable",
-      ],
-    ],
-    card,
-    COMPANY,
-  ],
-  "not-immutable": [[[VALIDATE, "schema.immutable ||\n", ""]], card, COMPANY],
+  "not-reserved": [[[VALIDATE, 'schema.access === "plugin.reserved" ||\n', ""]], card, COMPANY],
   grants: [
     [
       [
@@ -141,13 +132,17 @@ runMutants({
     db,
     OWNER,
   ],
-  "owner-in-lock": [[[SQL, "  perform weft.import_require_owner();\n", ""]], db, OWNER],
+  "owner-in-lock": [
+    [[SQL, "  perform weft.import_require_owner();\n  perform from", "  perform from"]],
+    db,
+    OWNER,
+  ],
   "session-in-lock": [
     [
       [
         SQL,
-        "  perform weft.require_open_session();\n  perform weft.import_require_owner();\n",
-        "  perform weft.import_require_owner();\n",
+        "  perform weft.require_open_session();\n  perform weft.import_require_owner();\n  perform from",
+        "  perform weft.import_require_owner();\n  perform from",
       ],
     ],
     db,
@@ -233,6 +228,90 @@ runMutants({
     [[SQL, " and d.value->'version'=to_jsonb(p_version)", ""]],
     db,
     "records no import that the record does not hold",
+  ],
+  "versions-in-a-fixed-type": [
+    [[VALIDATE, "(schema.immutable === true) !== (versions !== undefined) ||\n", ""]],
+    card,
+    "keeps versions only in a fixed type",
+  ],
+  "versions-alone-in-a-type": [
+    [[VALIDATE, "kind.versions ? kind.resource : ", ""]],
+    card,
+    "keeps versions only in a fixed type",
+  ],
+  "versions-fit": [
+    [[VALIDATE, "(versions.downFrom ?? 1) > 10 ** versions.digits", "false"]],
+    card,
+    "gives every version a key that fits",
+  ],
+  "versions-key-length": [
+    [[VALIDATE, "key.length + versions.digits > MAX_RECORD_KEY ||", ""]],
+    card,
+    "gives every version a key that fits",
+  ],
+  "owner-in-version": [
+    [[SQL, "  perform weft.import_require_owner();\n  select *", "  select *"]],
+    db,
+    OWNER,
+  ],
+  "session-in-version": [
+    [
+      [
+        SQL,
+        "  perform weft.require_open_session();\n  perform weft.import_require_owner();\n  select *",
+        "  perform weft.import_require_owner();\n  select *",
+      ],
+    ],
+    db,
+    PROVED,
+  ],
+  "plugin-in-version": [
+    [
+      [
+        SQL,
+        "\n    and p.state='enabled' for share;\n  select k into",
+        " for share;\n  select k into",
+      ],
+    ],
+    db,
+    "finds nothing for a plugin that is off",
+  ],
+  "highest-version": [
+    [[SQL, "order by v.number desc,d.record_key", "order by d.record_key"]],
+    db,
+    KEEPS,
+  ],
+  "version-in-the-value": [
+    [[SQL, "then (d.value->>'version')::numeric end", "then null end"]],
+    db,
+    OLDER,
+  ],
+  "version-in-the-key": [
+    [[SQL, "t.tail::numeric,t.tail::numeric) end", "t.tail::numeric,null) end"]],
+    db,
+    OLDER,
+  ],
+  "version-found-in-the-key": [
+    [[IMPORT, "current?.last ?? importVersion", "importVersion"]],
+    db,
+    OLDER,
+  ],
+  "version-has-room": [
+    [[IMPORT, 'if (answer.key === null) throw new ImportEnded("version_too_high");', ""]],
+    db,
+    "refuses a number that its keys cannot hold",
+  ],
+  "never-replaced": [[[IMPORT, "kind.versions ? undefined : current;", "current;"]], db, KEEPS],
+  "fact-of-its-own-key": [
+    [
+      [
+        SQL,
+        "case when k ? 'versions' then weft.import_version_key(k,p_version) else k->>'key' end",
+        "d.record_key",
+      ],
+    ],
+    db,
+    "records only a version that is under its own key",
   ],
   "last-50": [[[SQL, "limit 50", "limit 51"]], db, "lists the last 50"],
   "no-text-in-log": [

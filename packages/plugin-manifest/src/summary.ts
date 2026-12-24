@@ -586,10 +586,19 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
   for (const kind of manifest.imports ?? []) {
     const title = declared(kind.title[lang]);
     const resource = declared(kind.resource);
+    const kept = kind.versions
+      ? {
+          it: "Ogni versione importata resta in un record suo, che non cambia più.",
+          en: "Every imported version stays in a record of its own, which never changes.",
+        }
+      : {
+          it: "Ogni import sostituisce il contenuto di prima.",
+          en: "Each import replaces the content of before.",
+        };
     sentences.push(
       lang === "it"
-        ? `Il titolare può importare il file ${title}, che riempie i record ${resource} della società. Il codice del plugin controlla il file e il contenuto importato prima, senza accesso ad altri dati.`
-        : `The owner can import the file ${title}, which fills the company records ${resource}. The code of the plugin checks the file and the content imported before, without access to other data.`,
+        ? `Il titolare può importare il file ${title}, che riempie i record ${resource} della società. ${kept.it} Il codice del plugin controlla il file e il contenuto importato prima, senza accesso ad altri dati.`
+        : `The owner can import the file ${title}, which fills the company records ${resource}. ${kept.en} The code of the plugin checks the file and the content imported before, without access to other data.`,
     );
   }
   for (const kind of manifest.data.adds.lineKinds) {

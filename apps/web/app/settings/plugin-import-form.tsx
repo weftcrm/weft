@@ -177,7 +177,8 @@ export function PluginImportForm({
             {t("settings.plugins.import.version", {
               kind: kind.title[locale],
               version: String(explained.version),
-            })}
+            })}{" "}
+            {t(`settings.plugins.import.${kind.versions ? "keeps" : "replaces"}`)}
           </p>
           {(["new", "changed", "refused"] as const).map((list) =>
             explained.findings[list].length ? (

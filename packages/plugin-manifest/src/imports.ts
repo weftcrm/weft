@@ -46,6 +46,15 @@ export function importsSchema<R, A>(resource: R, action: A) {
           maxLength: 63,
           pattern: "^[a-z0-9][a-z0-9_-]*(?![\\s\\S])",
         },
+        versions: {
+          type: "object",
+          additionalProperties: false,
+          required: ["digits"],
+          properties: {
+            digits: { type: "integer", minimum: 1, maximum: 10 },
+            downFrom: { type: "integer", minimum: 1, maximum: 10_000_000_000 },
+          },
+        },
         maxBytes: { type: "integer", minimum: 1, maximum: MAX_IMPORT_BYTES },
         check: action,
         fields: {
@@ -73,6 +82,11 @@ export interface ManifestImport {
   /** The company record that the file fills: its type and its key. */
   readonly resource: string;
   readonly key: string;
+  /**
+   * Keep every version, each in a fixed record of its own: `key` is the start of the key, and then
+   * comes the version in this many digits, or `downFrom` less the version, so the newest is first.
+   */
+  readonly versions?: { readonly digits: number; readonly downFrom?: number };
   readonly maxBytes: number;
   /** The read action of the bundle that checks the file, as `id@version`. */
   readonly check: string;

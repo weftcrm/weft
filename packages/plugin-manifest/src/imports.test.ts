@@ -76,6 +76,67 @@ describe("imports", () => {
     expect(issue(card([kind], { schema: { access: "plugin.reserved" } }))).toBe(at);
   });
 
+  it("keeps versions only in a fixed type, where it is alone, and explains it", () => {
+    const versions = { digits: 7, downFrom: 1_000_000 };
+    const keeper = { ...kind, key: "version_", versions };
+    const fixed = {
+      schema: { immutable: true, access: "owner" },
+      data: { grants: grants.filter(({ op }) => op !== "update") },
+    };
+    const checked = checkManifest(card([keeper], fixed));
+    expect(checked.ok && checked.summary.en).toContain(
+      "Every imported version stays in a record of its own, which never changes.",
+    );
+    expect(checked.ok && checked.summary.it).toContain(
+      "Ogni versione importata resta in un record suo, che non cambia più.",
+    );
+    const replacing = checkManifest(card([kind]));
+    expect(replacing.ok && replacing.summary.en).toContain(
+      "Each import replaces the content of before.",
+    );
+    expect(replacing.ok && replacing.summary.it).toContain(
+      "Ogni import sostituisce il contenuto di prima.",
+    );
+    const at = "reference manifest.imports[0].resource";
+    expect(issue(card([keeper]))).toBe(at);
+    expect(issue(card([kind], { schema: { immutable: true } }))).toBe(at);
+    for (const op of ["read", "create"])
+      expect(
+        issue(card([keeper], { ...fixed, data: { grants: grants.filter((g) => g.op !== op) } })),
+      ).toBe(at);
+    expect(issue(card([keeper, { ...keeper, id: "other", key: "other_" }], fixed))).toBe(
+      "duplicate manifest.imports[1]",
+    );
+  });
+
+  it("gives every version a key that fits", () => {
+    const fixed = { schema: { immutable: true } };
+    const keeper = (key: string, versions: object) => card([{ ...kind, key, versions }], fixed);
+    for (const [key, versions] of [
+      ["v", { digits: 1 }],
+      ["v", { digits: 3, downFrom: 1000 }],
+      ["v".repeat(53), { digits: 10, downFrom: 10_000_000_000 }],
+    ] as const)
+      expect(issue(keeper(key, versions)), JSON.stringify(versions)).toBe("ok");
+    for (const [key, versions] of [
+      ["v", { digits: 3, downFrom: 1001 }],
+      ["v".repeat(54), { digits: 10 }],
+    ] as const)
+      expect(issue(keeper(key, versions)), JSON.stringify(versions)).toBe(
+        "value manifest.imports[0].versions",
+      );
+    for (const versions of [
+      {},
+      { digits: 0 },
+      { digits: 11 },
+      { digits: 2, downFrom: 0 },
+      { digits: 2, last: 1 },
+    ]) {
+      expect(issue(keeper("v", versions)), JSON.stringify(versions)).not.toBe("ok");
+      expect(validate(keeper("v", versions)), JSON.stringify(versions)).toBe(false);
+    }
+  });
+
   it("needs the grants that the import uses", () => {
     for (const { op } of grants)
       expect(issue(card([kind], { data: { grants: grants.filter((g) => g.op !== op) } })), op).toBe(

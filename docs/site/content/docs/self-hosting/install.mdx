@@ -408,7 +408,7 @@ release stops with "the database is newer than the code". To return to an older 
 the backup made before the upgrade.
 `0135_interactive_person` grants one function to `weft_business`. An old process refuses it on its next
 connection. A new process on a database without it runs every operation and gives no plugin screen.
-`0136_settings_import` grants three functions to `weft_business` in the same way. On a database without
+`0136_settings_import` grants four functions to `weft_business` in the same way. On a database without
 it, a new process imports no settings file of a plugin, and everything else works.
 Migration `0053_credentials` rewrites the audit, attempt and team effect tables
 under exclusive locks. Allow downtime and free disk. See

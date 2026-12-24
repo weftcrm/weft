@@ -523,6 +523,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       "function weft.plugin_declarations(p_plugin_id text, p_surface text): EXECUTE",
       "function weft.plugin_import_lock(p_plugin text, p_revision uuid): EXECUTE",
       "function weft.plugin_import_record(p_plugin text, p_kind text, p_version integer): EXECUTE",
+      "function weft.plugin_import_version(p_plugin text, p_kind text, p_version integer): EXECUTE",
       "function weft.plugin_imports(p_plugin text): EXECUTE",
       "function weft.plugin_install(p_card text): EXECUTE",
       "function weft.plugin_install(p_card text, p_enable boolean): EXECUTE",

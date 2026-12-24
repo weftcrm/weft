@@ -31,6 +31,8 @@ export type ImportRefusal =
   | "file_too_large"
   | "version_conflict"
   | "version_older"
+  /** The keys of a kind that keeps its versions have no room for this number. */
+  | "version_too_high"
   /** The file, the plugin or the current version changed after the exam. */
   | "exam_again"
   | "plugin_unavailable"
@@ -135,13 +137,19 @@ export async function listPluginImports(
 interface Current {
   readonly value: unknown;
   readonly version: number;
+  /** The highest version of a kind that keeps them, also when its value does not say it. */
+  readonly last?: number;
 }
 
-/** Open one plugin context in this transaction, read the current record and go on with `work`. */
+/**
+ * Open one plugin context in this transaction, read the current record and go on with `work`. It
+ * writes a new record for a kind that keeps its versions, and the current one for any other.
+ */
 async function withRecord<T>(
   client: pg.PoolClient,
   target: { companyId: string; pluginId: string; publisher: string },
   kind: ManifestImport,
+  version: number,
   work: (current: Current | undefined, write: (json: string) => Promise<boolean>) => Promise<T>,
 ): Promise<T> {
   const { companyId, pluginId, publisher } = target;
@@ -152,14 +160,27 @@ async function withRecord<T>(
     [token, pluginId, companyId, publisher],
   );
   if (issued.rows[0]?.issued !== true) throw new ImportEnded("plugin_unavailable");
-  const read = await client.query<{ answer: { status: string; record?: Current } }>(
-    "select weft.plugin_record_read($1,$2,$3,$4,$5,'{value,version}') as answer",
-    [token, pluginId, companyId, kind.resource, kind.key],
+  const read = await client.query<{
+    answer: { key?: string | null; record?: Current | null } | null;
+  }>(
+    kind.versions
+      ? {
+          text: "select weft.plugin_import_version($1,$2,$3) as answer",
+          values: [pluginId, kind.id, version],
+        }
+      : {
+          text: "select weft.plugin_record_read($1,$2,$3,$4,$5,'{value,version}') as answer",
+          values: [token, pluginId, companyId, kind.resource, kind.key],
+        },
   );
+  const answer = read.rows[0]?.answer;
+  if (!answer) throw new ImportEnded("plugin_unavailable");
+  if (answer.key === null) throw new ImportEnded("version_too_high");
   // The database says "denied" for a missing company record too. A create that finds one refuses.
-  const current = read.rows[0]?.answer.record;
+  const current = answer.record ?? undefined;
+  const replaced = kind.versions ? undefined : current;
   const result = await work(current, async (json) => {
-    const fields = current
+    const fields = replaced
       ? `{"value":${json}}`
       : `{"label":${JSON.stringify(kind.title.en)},"value":${json}}`;
     const { rows } = await client.query<{ status: string }>(
@@ -168,11 +189,11 @@ async function withRecord<T>(
         token,
         pluginId,
         companyId,
-        current ? "update" : "create",
+        replaced ? "update" : "create",
         kind.resource,
-        kind.key,
+        answer.key ?? kind.key,
         fields,
-        current?.version ?? null,
+        replaced?.version ?? null,
       ],
     );
     return rows[0]?.status === "saved";
@@ -193,7 +214,7 @@ function requireNewer(current: Current | undefined, file: { value: unknown; vers
   const { version } = file;
   if (current && isDeepStrictEqual(current.value, file.value))
     throw new ImportEnded({ status: "already_imported", version });
-  const last = importVersion(current?.value) ?? 0;
+  const last = current?.last ?? importVersion(current?.value) ?? 0;
   if (version === last) throw new ImportEnded("version_conflict");
   if (version < last) throw new ImportEnded("version_older");
 }
@@ -303,7 +324,9 @@ async function prepare(db: Db, request: ImportRequest, options: PrivatePluginOpt
       [file.json],
     );
     if ((rows[0]?.size ?? 0) > MAX_IMPORT_BYTES) throw new ImportEnded("file_too_large");
-    return { current: await withRecord(client, target, kind, async (current) => current) };
+    return {
+      current: await withRecord(client, target, kind, file.version, async (current) => current),
+    };
   });
   if (!look) return null;
   const { current } = look;
@@ -355,7 +378,7 @@ function confirm(
   return asOwner(business, companyId, actor, async (client) => {
     // A second confirmation waits here for the first, then finds its record.
     await requireExamined(client, target.pluginId, revision);
-    return withRecord(client, target, kind, async (now, write) => {
+    return withRecord(client, target, kind, file.version, async (now, write) => {
       if (!isDeepStrictEqual(now, current)) {
         if (!isDeepStrictEqual(now?.value, file.value)) throw new ImportEnded("exam_again");
         throw new ImportEnded({ status: "already_imported", version: file.version });

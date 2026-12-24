@@ -353,6 +353,7 @@ const WEB_PLUGINS = [
   "function weft.plugin_record_undo(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_record_key text, p_fact_id uuid): EXECUTE",
   "function weft.plugin_import_lock(p_plugin text, p_revision uuid): EXECUTE",
   "function weft.plugin_import_record(p_plugin text, p_kind text, p_version integer): EXECUTE",
+  "function weft.plugin_import_version(p_plugin text, p_kind text, p_version integer): EXECUTE",
   "function weft.plugin_imports(p_plugin text): EXECUTE",
   "function weft.plugin_data_get(p_plugin_id text, p_resource text, p_key text): EXECUTE",
   "function weft.plugin_data_put(p_plugin_id text, p_resource text, p_key text, p_label text, p_value jsonb): EXECUTE",

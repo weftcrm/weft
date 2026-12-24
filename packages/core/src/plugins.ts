@@ -109,7 +109,7 @@ export interface PrivatePluginInstallationInfo {
   /** The settings files that the owner can import. Absent when it has none. */
   readonly imports?: readonly Pick<
     ManifestImport,
-    "id" | "title" | "maxBytes" | "fields" | "refusals"
+    "id" | "title" | "versions" | "maxBytes" | "fields" | "refusals"
   >[];
   readonly publisher_key: string;
   readonly package_digest: string;
@@ -946,9 +946,10 @@ export async function listPlugins(
             }),
             ...(row.verified_manifest.imports && {
               imports: row.verified_manifest.imports.map(
-                ({ id, title, maxBytes, fields, refusals }) => ({
+                ({ id, title, versions, maxBytes, fields, refusals }) => ({
                   id,
                   title,
+                  ...(versions && { versions }),
                   maxBytes,
                   fields,
                   refusals,

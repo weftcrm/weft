@@ -408,18 +408,40 @@ Declare the kinds next to `actions`:
 ]
 ```
 
-- `resource` and `key` name the record that the file fills. The type is in `companyRecordTypes` of the same card, with `"scope": "company"`. It is not `immutable`. Its `access` is absent or `"owner"`: **a `plugin.reserved` type cannot be imported.** Two kinds cannot fill the same record.
-- The card grants `read` with `value` and `version`, `create` with `record_key`, `label` and `value`, and `update` with `value` on that type.
+- `resource` and `key` name the record that the file fills. The type is in `companyRecordTypes` of the same card, with `"scope": "company"`. It is not `immutable`, unless the kind [keeps its versions](#keep-every-version). Its `access` is absent or `"owner"`: **a `plugin.reserved` type cannot be imported.** Two kinds cannot fill the same record.
+- The card grants `read` with `value` and `version`, `create` with `record_key`, `label` and `value`, and `update` with `value` on that type. A kind that keeps its versions needs no `update`.
 - `maxBytes` is at most 16,384. The value must also fit 16,384 bytes as the database stores it.
 - `check` is an action of the card with the risk `read`, no effects, no calls and no `record`, `mcp` or `interactive`.
 - `fields` has at most 64 names, each with words of up to 60 characters. `refusals` has at most 32 codes, each with a sentence of up to 200. Codes use small letters, digits and `_`.
+
+### Keep every version
+
+By default an import replaces the content of one record. If your plugin must read an old document again with the settings of its time, add `versions` and make the type `immutable`:
+
+```json
+"key": "version_",
+"versions": { "digits": 7, "downFrom": 1000000 }
+```
+
+Each import then creates a new record, and no import ever changes one. `key` is the start of the key of the record, and the number follows with exactly `digits` figures, from 1 to 10:
+
+- Without `downFrom`, the number is the version: version 12 goes to `version_0000012`, and a list of the records gives the oldest first.
+- With `downFrom`, the number is `downFrom` less the version: version 12 goes to `version_0999988`, and a list gives the newest first. `downFrom` is at most 1 followed by `digits` zeros.
+
+A kind that keeps its versions is the only one of its type. The rest of the key follows the rules of every record key: 63 characters at most.
+
+**Your own records count.** The current version is the highest in the whole type, whoever wrote it. Weft reads it from the `version` in the value and from the number of a key in this form, and takes the higher. So records that an older form of your plugin wrote stay valid, also with another key or without `version` in the value. The check receives such a value as `current`, so it must accept the forms of the past. Do not keep records of another sort in the type: a `version` in them would count.
+
+**Holes stay holes.** A new version can skip numbers. A skipped number is lower than the current version, so it cannot be imported later. The same holds for an older version, also with its own values.
+
+**There is no limit on the count**, only on the number: `digits` figures, or `downFrom`, and never above 2147483647. Weft refuses a higher version. Choose enough room. An update of the plugin may change the rule, and the records under the older keys still count through the `version` in their value. Weft reads every record of the type at each exam. With values of 15 KB this took about 30 milliseconds for 1,000 versions and a quarter of a second for 10,000, on a development computer.
 
 ### Write the check
 
 Weft starts the bundle in the same isolated runner as every operation. The start frame has `input.operation` and `input.context`:
 
 - `file`: the text of the file. It is valid JSON with a valid version.
-- `current`: the value that the record holds now, or `null`. It is the record of this kind, of your own plugin: the check needs it to say what changes.
+- `current`: the value that the record holds now, or `null`. For a kind that keeps its versions, it is the record with the highest version. It is the record of this kind, of your own plugin: the check needs it to say what changes.
 
 The check gets nothing else. Every call to the host is refused, also a read, and a check that made one has no valid answer. Finish with `{ "type": "done", "token": "…", "result": … }`, where the result has exactly these three lists of at most 200 entries each:
 
@@ -455,6 +477,7 @@ The history keeps who, when, the kind and the version of the file, for 365 days.
 ### Compatibility
 
 - A plugin without `imports` needs no change.
+- A signed update cannot add `immutable` to a type or take it away: Weft answers `migration_invalid`. So a kind that replaces today and must keep its versions tomorrow needs a new type.
 - An older Weft refuses a card with `imports` as an unknown property. Declare the first Weft plugin engine you tested in `engines.weft`.
 - A card with `imports` that is not in a signed private package is refused.
 - The import needs migration `0136_settings_import` and an isolated runner that is ready.

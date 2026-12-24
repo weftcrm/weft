@@ -135,6 +135,31 @@ const facts = async () =>
     )
   ).rows;
 
+type Card = {
+  data: {
+    adds: { companyRecordTypes: string[] };
+    companySchemas: Record<string, object>;
+    grants: object[];
+  };
+  imports: Record<string, unknown>[];
+};
+/** Two more kinds, which keep their versions: one counts down from 1000, the other counts up. */
+const withKeepers = ({ data, imports }: Card) => {
+  for (const [id, versions] of [
+    ["down", { digits: 3, downFrom: 1000 }],
+    ["up", { digits: 3 }],
+  ] as const) {
+    const resource = `workshop.${id}`;
+    data.adds.companyRecordTypes.push(resource);
+    data.companySchemas[resource] = { scope: "company", access: "owner", immutable: true };
+    data.grants.push(
+      { resource, op: "read", fields: ["value", "version"] },
+      { resource, op: "create", fields: ["record_key", "label", "value"] },
+    );
+    imports.push({ ...imports[0], id, resource, key: "rates_", versions });
+  }
+};
+
 /** The same owner in a session of their own, and what can end it. */
 async function guest() {
   const session = await openFullSession(db, owner.id);
@@ -155,9 +180,10 @@ const ENDED = {
   "without the second factor": "update weft_auth.sessions set second_factor_at=null where token=$1",
 } as const;
 
-async function install(version: string) {
+async function install(version: string, change = (_: Card) => {}) {
   const files = withImport(workshopFiles(EXAMPLE));
   const manifest = { ...JSON.parse(files["manifest.json"]), version };
+  change(manifest);
   const raw = JSON.stringify(
     createPrivatePluginPackage({
       companyId: company,
@@ -524,6 +550,7 @@ describe("import of a settings file", () => {
         "select weft.plugin_import_lock('com.example.workshop', gen_random_uuid())",
         "select weft.plugin_import_record('com.example.workshop', 'rates', 1)",
         "select * from weft.plugin_imports('com.example.workshop')",
+        "select weft.plugin_import_version('com.example.workshop', 'rates', 1)",
       ])
         await expect(
           asViewer(business, company, as, (client) => client.query(sql)),
@@ -601,6 +628,7 @@ describe("import of a settings file", () => {
     const statements = async () => [
       `select weft.plugin_import_lock('${PLUGIN}', '${await revision()}')`,
       `select * from weft.plugin_imports('${PLUGIN}')`,
+      `select weft.plugin_import_version('${PLUGIN}', 'rates', 1)`,
     ];
     for (const sql of await statements())
       for (const [name, end] of Object.entries(ENDED)) {
@@ -785,5 +813,194 @@ describe("import of a settings file", () => {
     expect(trustServes(serves, { ...card, actions: plain, imports: undefined }, "code")).toBe(
       false,
     );
+  });
+});
+
+describe("a kind that keeps its versions", () => {
+  const all = async (kind: string) =>
+    (
+      await admin.query(
+        `select record_key key, value, version from weft.plugin_company_records
+          where resource=$1 order by record_key`,
+        [`workshop.${kind}`],
+      )
+    ).rows;
+  const older = (kind: string, key: string, value: unknown) =>
+    admin.query(
+      `insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value,company_scoped)
+         select company_id,id,$1,$2,'Old',$3,true from weft.plugins where plugin_id=$4`,
+      [`workshop.${kind}`, key, JSON.stringify(value), PLUGIN],
+    );
+  const examine = async (kind: string, file: string) => {
+    const answer = await send(file, undefined, owner, { kind });
+    if (answer?.status !== "examined") throw new Error(JSON.stringify(answer));
+    return answer.digest;
+  };
+  const keep = async (kind: string, file: string) =>
+    send(file, await examine(kind, file), owner, { kind });
+  const status = async (kind: string, file: string) =>
+    (await send(file, undefined, owner, { kind }))?.status;
+  const value = (version: number, patch: object = {}) => JSON.parse(rates(version, patch));
+
+  it("finds nothing for a plugin that is off", async () => {
+    const find = () =>
+      asViewer(business, company, owner, async (client) => {
+        const sql = "select weft.plugin_import_version($1,'up',1) as answer";
+        return (await client.query(sql, [PLUGIN])).rows[0].answer;
+      });
+    expect(await find()).toEqual({ key: "rates_001", record: null });
+    await changePlugin(business, company, owner, "disable", PLUGIN, options());
+    try {
+      expect(await find()).toBeNull();
+    } finally {
+      await changePlugin(business, company, owner, "enable", PLUGIN, options());
+    }
+  });
+
+  beforeAll(async () => {
+    await install("2.0.0", withKeepers);
+  });
+  beforeEach(async () => {
+    await admin.query(
+      "delete from weft.plugin_company_records where resource in ('workshop.down','workshop.up')",
+    );
+  });
+
+  it("adds a fixed record for each version and leaves the others as they are", async () => {
+    for (const [kind, keys] of [
+      ["down", ["rates_990", "rates_998", "rates_999"]],
+      ["up", ["rates_001", "rates_002", "rates_010"]],
+    ] as const) {
+      expect(await keep(kind, rates(1))).toEqual({ status: "imported", version: 1 });
+      expect(await keep(kind, rates(2, { oak: 43 }))).toEqual({ status: "imported", version: 2 });
+      // The numbers between 2 and 10 stay empty.
+      expect(await keep(kind, rates(10))).toEqual({ status: "imported", version: 10 });
+      const records = await all(kind);
+      expect(records.map(({ key }) => key)).toEqual(keys);
+      const values = [value(1), value(2, { oak: 43 }), value(10)];
+      expect(records.map((row) => row.value)).toEqual(kind === "up" ? values : values.reverse());
+      expect(records.map(({ version }) => version)).toEqual([1, 1, 1]);
+      expect(seen.at(-1)?.context.current).toEqual(value(2, { oak: 43 }));
+
+      seen = [];
+      expect(await status(kind, rates(10))).toBe("already_imported");
+      expect(await status(kind, rates(10, { oak: 1 }))).toBe("version_conflict");
+      expect(await status(kind, rates(5))).toBe("version_older");
+      expect(await status(kind, rates(2, { oak: 43 }))).toBe("version_older");
+      expect(await status(kind, rates(2, { oak: 44 }))).toBe("version_older");
+      expect(seen).toEqual([]);
+      expect(await all(kind)).toEqual(records);
+    }
+    expect((await facts()).map(({ body }) => body)).toEqual(
+      ["down", "up"].flatMap((kind) => [1, 2, 10].map((version) => ({ kind, version }))),
+    );
+    // The kind that replaces has its own record, and the same versions there.
+    await imported(rates(1));
+    await imported(rates(2));
+    expect(await record()).toMatchObject({ value: { version: 2 }, version: 2 });
+  });
+
+  it("respects the records of an older form of the plugin", async () => {
+    for (const [kind, key] of [
+      ["down", "rates_988"],
+      ["up", "rates_012"],
+    ] as const) {
+      // Another key: the value says the version.
+      await older(kind, "zz-seven", { version: 7, form: 1 });
+      await older(kind, "a-note", "text");
+      expect(await status(kind, rates(6))).toBe("version_older");
+      expect(await status(kind, rates(7))).toBe("version_conflict");
+      expect(await keep(kind, rates(8))).toEqual({ status: "imported", version: 8 });
+      expect(seen.at(-1)?.context.current).toEqual({ version: 7, form: 1 });
+
+      // The key of version 12, with a value that does not say it.
+      await older(kind, key, { form: 0 });
+      expect(await status(kind, rates(11))).toBe("version_older");
+      expect(await status(kind, rates(12))).toBe("version_conflict");
+      const before = await all(kind);
+      expect(await keep(kind, rates(13))).toEqual({ status: "imported", version: 13 });
+      expect(seen.at(-1)?.context.current).toEqual({ form: 0 });
+      expect(await all(kind)).toEqual(expect.arrayContaining(before));
+    }
+  });
+
+  it("refuses a number that its keys cannot hold, before the check", async () => {
+    expect(await keep("up", rates(999))).toEqual({ status: "imported", version: 999 });
+    expect(await keep("down", rates(1000))).toEqual({ status: "imported", version: 1000 });
+    expect((await all("down")).map(({ key }) => key)).toEqual(["rates_000"]);
+    seen = [];
+    expect(await status("up", rates(1000))).toBe("version_too_high");
+    expect(await status("down", rates(1001))).toBe("version_too_high");
+    expect(seen).toEqual([]);
+  });
+
+  it("imports once, and asks a new exam when another version arrived", async () => {
+    const first = await examine("down", rates(1));
+    const both = await Promise.all(
+      [1, 2].map(() => send(rates(1), first, owner, { kind: "down" })),
+    );
+    expect(both.map((answer) => answer?.status).sort()).toEqual(["already_imported", "imported"]);
+
+    const third = await examine("down", rates(3));
+    await keep("down", rates(2));
+    expect((await send(rates(3), third, owner, { kind: "down" }))?.status).toBe("exam_again");
+
+    const fourth = await examine("down", rates(4));
+    // The plugin writes a higher version between the check and the write.
+    stage.after = async () => {
+      stage.after = async () => {};
+      await older("down", "rates_991", value(9));
+    };
+    expect((await send(rates(4), fourth, owner, { kind: "down" }))?.status).toBe("exam_again");
+    expect((await all("down")).map(({ key }) => key)).toEqual([
+      "rates_991",
+      "rates_998",
+      "rates_999",
+    ]);
+    expect(await facts()).toHaveLength(2);
+  });
+
+  it("records only a version that is under its own key", async () => {
+    await older("down", "other", value(5));
+    await older("down", "rates_996", value(4));
+    const fact = (version: number) =>
+      asViewer(business, company, owner, (client) =>
+        client.query("select weft.plugin_import_record($1,'down',$2)", [PLUGIN, version]),
+      );
+    await expect(fact(5)).rejects.toMatchObject({ code: "42501" });
+    await fact(4);
+    expect(await facts()).toHaveLength(1);
+  });
+
+  it("follows a new rule of the key, but a type stays fixed or free", async () => {
+    await keep("up", rates(2));
+    await expect(
+      install("2.1.0", (card) => {
+        withKeepers(card);
+        Object.assign(card.data.companySchemas["workshop.up"] ?? {}, { immutable: false });
+        card.imports = card.imports.filter(({ id }) => id !== "up");
+      }),
+    ).rejects.toThrow("migration_invalid");
+    try {
+      await install("2.1.0", (card) => {
+        withKeepers(card);
+        Object.assign(card.imports.at(-1) ?? {}, { versions: { digits: 5 } });
+      });
+      expect(await status("up", rates(1))).toBe("version_older");
+      expect(await keep("up", rates(3))).toEqual({ status: "imported", version: 3 });
+      expect((await all("up")).map(({ key }) => key)).toEqual(["rates_00003", "rates_002"]);
+    } finally {
+      await install("2.2.0", withKeepers);
+    }
+  });
+
+  it("is told to the page", async () => {
+    const listed = await listPlugins(business, company, owner);
+    const imports = listed?.find((p) => p.plugin_id === PLUGIN)?.privatePackage?.imports;
+    expect(imports?.map(({ versions }) => versions)).toEqual([
+      undefined,
+      { digits: 3, downFrom: 1000 },
+      { digits: 3 },
+    ]);
   });
 });

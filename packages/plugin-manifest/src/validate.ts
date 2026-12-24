@@ -844,18 +844,20 @@ function checkScreens(manifest: PluginManifest): ManifestIssue | undefined {
   }
 }
 
+const MAX_RECORD_KEY = 63;
 /** A kind fills a company type of this plugin, and an action that reaches nothing checks it. */
 function checkImports({ imports = [], data, actions }: PluginManifest): ManifestIssue | undefined {
   const needs = { read: ["value", "version"], create: ["record_key", "label", "value"] };
-  for (const [index, { resource, check }] of imports.entries()) {
+  for (const [index, { resource, check, key, versions }] of imports.entries()) {
     const path = `manifest.imports[${index}]`;
     // A schema is refused elsewhere when the card does not add its type.
     const schema = data.companySchemas?.[resource];
     if (
       schema?.scope !== "company" ||
       schema.access === "plugin.reserved" ||
-      schema.immutable ||
-      !Object.entries({ ...needs, update: ["value"] }).every(([op, fields]) =>
+      // A kept version never changes, and a record that is replaced must be able to.
+      (schema.immutable === true) !== (versions !== undefined) ||
+      !Object.entries({ ...needs, ...(!versions && { update: ["value"] }) }).every(([op, fields]) =>
         data.grants.some(
           (grant) =>
             grant.op === op &&
@@ -866,6 +868,12 @@ function checkImports({ imports = [], data, actions }: PluginManifest): Manifest
       )
     )
       return { code: "reference", path: `${path}.resource` };
+    if (
+      versions &&
+      (key.length + versions.digits > MAX_RECORD_KEY ||
+        (versions.downFrom ?? 1) > 10 ** versions.digits)
+    )
+      return { code: "value", path: `${path}.versions` };
     const action = actions.find(({ id, version }) => `${id}@${version}` === check);
     if (!action) return { code: "reference", path: `${path}.check` };
     if (
@@ -1315,7 +1323,8 @@ export function checkStoredManifest(
     repeated(manifest.imports ?? [], (kind) => kind.id, "manifest.imports") ??
     repeated(
       manifest.imports ?? [],
-      (kind) => `${kind.resource}/${kind.key}`,
+      // The highest version is looked for in the whole type, so its kind is alone there.
+      (kind) => (kind.versions ? kind.resource : `${kind.resource}/${kind.key}`),
       "manifest.imports",
     ) ??
     repeated(manifest.connectors, (connector) => connector.id, "manifest.connectors") ??

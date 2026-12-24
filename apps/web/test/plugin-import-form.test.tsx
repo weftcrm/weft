@@ -112,6 +112,18 @@ it("examines, explains with the focus on the explanation, and imports with the s
   expect(refresh).toHaveBeenCalledOnce();
 });
 
+it("says whether an import replaces or keeps the version before", async () => {
+  await exam();
+  await reply(examined);
+  expect(place.textContent).toContain("It takes the place of the version imported before.");
+  await show("en", [Object.assign({ versions: { digits: 7 } }, kind)]);
+  expect(place.textContent).toContain("The versions imported before stay as they are.");
+  expect(place.textContent).not.toContain("takes the place");
+  await exam();
+  await reply({ status: "version_too_high" });
+  expect(alert()).toContain("no place for a version this high");
+});
+
 it("names the line of a number that Weft cannot keep", async () => {
   await exam();
   await reply({ status: "number_inexact", line: 3 });
