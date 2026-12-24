@@ -210,7 +210,10 @@ it("catalog creates products, variants and price lists in minor units and refuse
     vatMinor: 2_164n,
     grossMinor: 12_000n,
   });
-  await setPrice(business, id, person, included, variant, MONEY_CAP);
+  const before =
+    (await listPrices(business, id, person)).find((price) => price.priceListId === included) ??
+    null;
+  await setPrice(business, id, person, included, variant, MONEY_CAP, before);
   await expect(
     setPrice(business, id, person, included, variant, MONEY_CAP + 1n),
   ).rejects.toBeInstanceOf(CatalogInputError);
@@ -665,6 +668,7 @@ it("keeps the catalog readable and blocks every change without a products provid
   const variant = await createVariant(business, id, person, product, "Natural");
   const list = await createPriceList(business, id, person, "Retail", "EUR", true);
   await setPrice(business, id, person, list, variant, 100n);
+  const [before] = await listPrices(business, id, person);
   const check = async () => {
     expect(await catalogWritesOpen(business, id, person)).toBe(false);
     await expect(createProduct(business, id, person, "Desk")).rejects.toBeInstanceOf(
@@ -676,9 +680,9 @@ it("keeps the catalog readable and blocks every change without a products provid
     await expect(
       createPriceList(business, id, person, "Other", "EUR", true),
     ).rejects.toBeInstanceOf(QuoteSalesOffError);
-    await expect(setPrice(business, id, person, list, variant, 200n)).rejects.toBeInstanceOf(
-      QuoteSalesOffError,
-    );
+    await expect(
+      setPrice(business, id, person, list, variant, 200n, before),
+    ).rejects.toBeInstanceOf(QuoteSalesOffError);
     expect((await listPrices(business, id, person))[0]?.amountMinor).toBe(100n);
   };
   vi.mocked(gate.targetBarrierStatus).mockResolvedValue("barrier_report_stale");
@@ -710,6 +714,6 @@ it("keeps the catalog readable and blocks every change without a products provid
   expect(await installPlugin(business, id, person, manifest)).toEqual({ answer: "installed" });
   expect(await catalogWritesOpen(business, id, person)).toBe(false);
   expect(await bindSalesProvider(business, id, person, plugin, "sales.products")).toBe("bound");
-  await setPrice(business, id, person, list, variant, 200n);
+  await setPrice(business, id, person, list, variant, 200n, before);
   expect((await listPrices(business, id, person))[0]?.amountMinor).toBe(200n);
 });

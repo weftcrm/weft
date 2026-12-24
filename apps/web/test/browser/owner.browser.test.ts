@@ -141,6 +141,7 @@ import { PRESETS, themeVariables } from "@weft/theme";
 import pg from "pg";
 import { workshopFiles } from "../../../../examples/workshop/package.ts";
 import { samplePdf } from "../../../../packages/core/test/knowledge-pdf-fixture.ts";
+import { withShelfLines } from "../shelf-lines";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { type ReleaseRoot, releaseRoot } from "./release-root";
 import { expectAt, expectNoPageErrors, pageErrors } from "./safe-expect";
@@ -7027,23 +7028,29 @@ test("edits the catalog with a ready Sales provider", async ({ browser }) => {
     await page.getByRole("button", { name: "Imposta prezzo" }).click();
     await expectAt(page, /\/vendite\/price-lists\?code=created$/);
     // Creating the list and setting the price redirect to the same URL.
-    // Wait for the saved item before typing into the refreshed form.
-    await expect(page.locator("li", { hasText: "Incluso" })).toContainText("120,00 EUR");
+    // Wait for the saved row before opening the next form.
+    const included = page.getByRole("table", { name: /^Incluso/ });
+    await expect(included).toContainText("120,00");
+    await page.locator("summary", { hasText: "Anteprima fiscale" }).click();
     await page.getByLabel("Categoria fiscale").fill("standard");
     await page.getByRole("button", { name: "Anteprima della riga" }).click();
     await expect(page.getByText("98,36")).toBeVisible();
+    await page.locator("summary", { hasText: "Aggiungi listino" }).click();
     await page.getByLabel("Nome del listino").fill("Escluso");
     await page.getByRole("checkbox", { name: "IVA inclusa" }).uncheck();
     await page.getByRole("button", { name: "Aggiungi listino" }).click();
     await expectAt(page, /\/vendite\/price-lists\?code=created$/);
+    await page.locator("summary", { hasText: "Imposta prezzo" }).click();
     await page.locator('select[name="list"]').selectOption({ label: "Escluso" });
     await page.getByLabel("Importo in euro").fill("98,36");
     await page.getByRole("button", { name: "Imposta prezzo" }).click();
     await expectAt(page, /\/vendite\/price-lists\?code=created$/);
-    await expect(page.locator("li", { hasText: "Escluso" })).toContainText("98,36 EUR");
+    const excluded = page.getByRole("table", { name: /^Escluso/ });
+    await expect(excluded).toContainText("98,36");
+    await page.locator("summary", { hasText: "Anteprima fiscale" }).click();
     await page.getByLabel("Categoria fiscale").fill("standard");
     await page.getByRole("button", { name: "Anteprima della riga" }).click();
-    await expect(page.locator("li", { hasText: "Escluso" })).toContainText("21,64");
+    await expect(excluded).toContainText("21,64");
   } finally {
     await context.close();
     await stopApp(app);
@@ -7112,7 +7119,7 @@ test("denies tax and price lists to a warehouse person and hides the settings li
     const lists = await page.goto("/vendite/price-lists");
     expect(lists?.status()).toBe(200);
     await expect(page.getByText("Il tuo ruolo non può farlo.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Aggiungi listino" })).toHaveCount(0);
+    await expect(page.getByText("Aggiungi listino")).toHaveCount(0);
     const deals = await page.goto("/vendite/deals");
     expect(deals?.status()).toBe(200);
     await expect(page.getByText("Il tuo ruolo non include le trattative.")).toBeVisible();
@@ -7884,8 +7891,11 @@ test("warns before disabling Sales and prints the saved order with Sales off", a
     await expect(catalog.getByText("Sedia in faggio", { exact: true }).first()).toBeVisible();
     await expect(catalog.getByRole("button", { name: "Aggiungi prodotto" })).toHaveCount(0);
     await catalog.goto("/vendite/price-lists");
-    await expect(catalog.locator("li", { hasText: "Incluso" })).toContainText("120,00 EUR");
-    await expect(catalog.getByRole("button", { name: "Imposta prezzo" })).toHaveCount(0);
+    await expect(catalog.getByRole("table", { name: /^Incluso/ })).toContainText("120,00");
+    await expect(catalog.getByText("Imposta prezzo")).toHaveCount(0);
+    await expect(catalog.getByRole("button", { name: /^(Cambia|Ritira|Collega): / })).toHaveCount(
+      0,
+    );
     const page = await context.newPage();
     await signInGiulia(page);
     await openAnnaQuotes(page);
@@ -8209,13 +8219,15 @@ async function preparePriceList(page: Page, products: readonly string[]) {
   await page.getByLabel("Nome del listino").fill("Milano");
   await page.getByRole("button", { name: "Aggiungi listino" }).click();
   await expectAt(page, /code=created$/);
-  for (const product of products) {
-    await page.locator("select[name=variant]").selectOption({ label: `${product} base` });
+  for (const [index, product] of products.entries()) {
+    // The form is open until the first price exists.
+    if (index > 0) await page.locator("summary", { hasText: "Imposta prezzo" }).click();
+    await page
+      .locator("select[name=variant]")
+      .selectOption({ label: `${product} · ${product} base` });
     await page.getByLabel("Importo in euro").fill("100");
     await page.getByRole("button", { name: "Imposta prezzo" }).click();
-    await expect(page.locator("li", { hasText: `${product} base` }).first()).toContainText(
-      "100,00 EUR",
-    );
+    await expect(page.locator("tr", { hasText: `${product} base` })).toContainText("100,00");
   }
 }
 
@@ -8262,6 +8274,38 @@ async function openDealAndQuote(page: Page, deal: string, title: string) {
   await expectAt(page, /code=created$/);
 }
 
+/** Holds the real answer of the next server action of a quote page. */
+async function holdAnswer(page: Page) {
+  const actions = "**/vendite/quotes/**";
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let ready = () => {};
+  const answered = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  let taken = false;
+  const late = async (route: Route) => {
+    if (taken || !route.request().headers()["next-action"]) return route.fallback();
+    taken = true;
+    const response = await route.fetch();
+    ready();
+    await released;
+    await route.fulfill({ response });
+  };
+  await page.route(actions, late);
+  return {
+    answered,
+    release: async () => {
+      const arrived = page.waitForResponse((r) => !!r.request().headers()["next-action"]);
+      release();
+      await (await arrived).finished();
+      await page.unroute(actions, late);
+    },
+  };
+}
+
 test("S42 accepts a sale across two sites on a fresh install", async ({ browser }) => {
   test.setTimeout(150_000);
   const company = randomUUID();
@@ -8298,12 +8342,9 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         WEFT_COMPANY_ID: company,
         WEFT_PRIVATE_PLUGIN_KEYS: trustPath,
         WEFT_SALES_ACCEPTANCE: "1",
-        ...(executable
-          ? {
-              WEFT_PLUGIN_ARTEFACT_STORE: sampleStore,
-              WORKSHOP_SOCKET: join(sampleStore, "test.sock"),
-            }
-          : {}),
+        // The files of the sample's screen are kept here, also without its program.
+        WEFT_PLUGIN_ARTEFACT_STORE: sampleStore,
+        ...(executable ? { WORKSHOP_SOCKET: join(sampleStore, "test.sock") } : {}),
         WEFT_DATABASE_URL: database,
         WEFT_BUSINESS_DATABASE_URL: acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL"),
         WEFT_JOBS_DATABASE_URL: acceptanceDatabase("WEFT_JOBS_DATABASE_URL"),
@@ -8370,7 +8411,9 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         return new URL(page.url()).pathname;
       });
     await test.step("interactive workshop in contact, menu and live quote line", async () => {
-      const files = workshopFiles(join(PACKAGE, "../../examples/workshop"), executable);
+      const files = withShelfLines(
+        workshopFiles(join(PACKAGE, "../../examples/workshop"), executable),
+      );
       if (executable) {
         const manifest = JSON.parse(files["manifest.json"]);
         manifest.actions.push({ id: "workshop.supplier", version: 1, risk: "read", effects: [] });
@@ -8381,9 +8424,10 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         };
         files["manifest.json"] = JSON.stringify(manifest);
       }
+      const { "plugin.mjs": _program, ...dataOnly } = files;
       const pkg = createPrivatePluginPackage({
         companyId: company,
-        files: executable ? files : { "manifest.json": files["manifest.json"] },
+        files: executable ? files : dataOnly,
         publisherPrivateKey: publisher.privateKey,
         reviewerPrivateKey: reviewer.privateKey,
       });
@@ -8438,6 +8482,19 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await button("Chiudi").click();
       await page.setViewportSize({ width: 820, height: 1000 });
       await page.goto(contact);
+      // The full page screen of the plugin, from its tab and back.
+      await page.getByRole("link", { name: "Guida ai pannelli" }).click();
+      await expect(page).toHaveTitle("Guida ai pannelli · Weft");
+      await expect(page.locator("#who")).toHaveText("Contatto aperto");
+      await page.getByRole("button", { name: "Mostra nome" }).tap();
+      await expect(page.locator("#who")).toHaveText("Anna Bianchi");
+      await page.getByRole("button", { name: "Schermo condiviso" }).tap();
+      await expect(page.locator("#who")).toHaveText("Contatto aperto");
+      const screen = page.frameLocator("iframe");
+      await screen.getByRole("button", { name: "Più" }).tap();
+      await expect(screen.locator("rect")).toHaveCount(3);
+      await page.getByRole("banner").getByRole("link").tap();
+      await expectAt(page, new RegExp(`${contact}$`));
       const endpoint = "**/plugins/com.example.workshop/flow";
       // Exercise the selector with a two-person response before the real single-contact exchange.
       const first = { id: randomUUID(), name: "First sample" };
@@ -8595,11 +8652,102 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       // Read the confirmed survey: its values arrive as proposals, never as answers.
       await dialog.getByLabel(/Misure da/).selectOption("survey");
       const survey = dialog.getByRole("group", { name: /Foglio del rilievo/ });
-      await survey.getByLabel("Cerca").press("Enter");
-      await survey.getByRole("radio", { name: /Foglio firmato 1/ }).focus();
-      await page.keyboard.press("Space");
+      const chooseSurvey = async () => {
+        await survey.getByLabel("Cerca").press("Enter");
+        await survey.getByRole("radio", { name: /Foglio firmato 1/ }).focus();
+        await page.keyboard.press("Space");
+        await expect(survey.getByText(/Scelto: Foglio firmato 1/)).toBeVisible();
+        await expect(dialog.getByText("Proposto: Rovere")).toBeVisible();
+      };
+      await chooseSurvey();
+      // The open page asks about the chosen sheet too. Without the access to it, what came
+      // from the sheet leaves the page and what the person typed stays.
+      const asked = async (answer?: { status: number; json: object }) => {
+        const body = page
+          .waitForRequest((r) => r.url().endsWith("/flow") && r.postDataJSON()?.phase === "check")
+          .then((r) => r.postDataJSON());
+        if (answer) await page.route(endpoint, (route) => route.fulfill(answer), { times: 1 });
+        await page.evaluate(() => window.dispatchEvent(new Event("online")));
+        expect((await body).values.survey).toMatch(/^[a-f0-9-]{36}$/);
+      };
+      await asked();
       await expect(survey.getByText(/Scelto: Foglio firmato 1/)).toBeVisible();
-      await expect(dialog.getByText("Proposto: Rovere")).toBeVisible();
+      await asked({ status: 409, json: { status: "source_unavailable" } });
+      await expect(survey.getByText(/Scelto:/)).toHaveCount(0);
+      await expect(survey.getByRole("radio")).toHaveCount(0);
+      await expect(dialog.getByText("Proposto: Rovere")).toHaveCount(0);
+      await expect(dialog.getByLabel(/Larghezza/)).toHaveValue("90");
+      // An answer that was already on its way when the choice changed, or when the server
+      // refused, never writes into the page. Each held request gets its real answer first.
+      const hold = async (phases: string[]) => {
+        const waiting = [...phases];
+        const ready: Promise<unknown>[] = [];
+        let release = () => {};
+        const released = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let all = () => {};
+        const answered = new Promise<void>((resolve) => {
+          all = resolve;
+        });
+        const late = async (route: Route) => {
+          const at = waiting.indexOf(route.request().postDataJSON()?.phase);
+          if (at < 0) return route.fallback();
+          waiting.splice(at, 1);
+          const response = await route.fetch();
+          if (!waiting.length) all();
+          const done = released.then(() => route.fulfill({ response }));
+          ready.push(done);
+          await done;
+        };
+        await page.route(endpoint, late);
+        return {
+          answered,
+          async release() {
+            release();
+            await Promise.all(ready);
+            await page.unroute(endpoint, late);
+            await page.evaluate(() => new Promise((resolve) => setTimeout(resolve, 300)));
+          },
+        };
+      };
+      const pickSurvey = async () => {
+        await survey.getByLabel("Cerca").press("Enter");
+        await survey.getByRole("radio", { name: /Foglio firmato 1/ }).check();
+      };
+      const early = await hold(["list"]);
+      await survey.getByLabel("Cerca").press("Enter");
+      await early.answered;
+      await dialog.getByLabel(/Finitura/).selectOption("ash");
+      await early.release();
+      await expect(survey.getByRole("radio")).toHaveCount(0);
+      const proposal = await hold(["propose"]);
+      await pickSurvey();
+      await proposal.answered;
+      const renewed = page.waitForResponse(
+        (r) => r.url().endsWith("/flow") && r.request().postDataJSON()?.phase === "propose",
+      );
+      await dialog.getByLabel(/Misure da/).selectOption("typed");
+      await renewed;
+      await proposal.release();
+      await expect(dialog.getByText("Proposto: Rovere")).toHaveCount(0);
+      await dialog.getByLabel(/Misure da/).selectOption("survey");
+      await asked({ status: 409, json: { status: "source_unavailable" } });
+      await expect(survey.getByText(/Scelto:/)).toHaveCount(0);
+      const refused = await hold(["propose"]);
+      await pickSurvey();
+      await refused.answered;
+      const listed = await hold(["list"]);
+      await survey.getByLabel("Cerca").press("Enter");
+      await listed.answered;
+      await asked({ status: 409, json: { status: "source_unavailable" } });
+      await expect(survey.getByText(/Scelto:/)).toHaveCount(0);
+      await refused.release();
+      await listed.release();
+      await expect(dialog.getByText("Proposto: Rovere")).toHaveCount(0);
+      await expect(survey.getByRole("radio")).toHaveCount(0);
+      await expect(dialog.getByLabel(/Larghezza/)).toHaveValue("90");
+      await chooseSurvey();
       await dialog
         .locator(".flow-proposal")
         .filter({ hasText: "Proposto: 90 cm" })
@@ -8680,6 +8828,67 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await expect(documents).not.toContainText("Campione");
         await expect(documents.getByRole("button", { name: "Conferma emissione" })).toHaveCount(0);
         expect(await documents.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        // While it holds the file, the page asks whether it may still be read.
+        const checked = "**/vendite/quotes/document";
+        const ask = async () => {
+          const answer = page.waitForResponse(checked);
+          await page.evaluate(() => window.dispatchEvent(new Event("online")));
+          return (await answer).status();
+        };
+        expect(await ask()).toBe(200);
+        await expect(documents.locator("a[download]")).toHaveCount(1);
+        // Any refusal closes the block: the file and the list go, and one button is left.
+        await page.route(checked, (route) => route.fulfill({ status: 403, body: "" }), {
+          times: 1,
+        });
+        expect(await ask()).toBe(403);
+        await expect(documents.locator("a[download]")).toHaveCount(0);
+        await expect(documents).not.toContainText("Campi esclusi");
+        await expect(documents.locator("form")).toHaveCount(0);
+        await expect(documents.getByRole("status")).toHaveText(
+          "Il documento non è più in questa pagina. Ricarica la pagina.",
+        );
+        // The server then decides again what this person may open.
+        const again = async () => {
+          await documents.getByRole("button", { name: "Ricarica la pagina" }).click();
+          await expect(documents.getByRole("button", { name: "Anteprima" }).first()).toBeVisible();
+        };
+        await again();
+        // An opening that was already on its way when the server refused shows nothing. Its real
+        // answer is held here.
+        const file = documents.locator("a[download]");
+        const open = () =>
+          documents
+            .locator("form")
+            .filter({ has: page.locator('input[value="preview"]') })
+            .first()
+            .evaluate((form: HTMLFormElement) => form.requestSubmit());
+        await open();
+        await expect(file).toHaveCount(1);
+        const refusedOpening = await holdAnswer(page);
+        await open();
+        await refusedOpening.answered;
+        await page.route(checked, (route) => route.fulfill({ status: 403, body: "" }), {
+          times: 1,
+        });
+        expect(await ask()).toBe(403);
+        await expect(file).toHaveCount(0);
+        await refusedOpening.release();
+        await expect(file).toHaveCount(0);
+        await expect(documents.locator("form")).toHaveCount(0);
+        await again();
+        // The second request waits for the first one, so the page shows the first answer, if at
+        // all, while the second is still held.
+        const first = await holdAnswer(page);
+        await open();
+        await first.answered;
+        await open();
+        const second = await holdAnswer(page);
+        await first.release();
+        await second.answered;
+        await expect(file).toHaveCount(0);
+        await second.release();
+        await expect(file).toHaveCount(1);
       }
 
       await page.getByRole("button", { name: "Configura pannelli" }).first().tap();
@@ -8782,6 +8991,54 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await expect(locked.getByText(/Foglio firmato 2/)).toBeVisible();
         await expect(locked.getByRole("button", { name: "Nuova versione" })).toHaveCount(0);
         await locked.getByRole("button", { name: "Chiudi" }).click();
+        if (executable) {
+          // Closing is always offered, and the sentence never depends on the links shown.
+          const documents = page.locator("[data-plugin-documents]");
+          await expect(documents).toContainText(
+            "La revoca chiude tutti i link di questo preventivo, anche quello del preventivo intero e quelli che potresti non vedere.",
+          );
+          // The link of an issue is shown once, after a real yes. A refusal while its answer is on
+          // the way hides it: the page says where the document is and how to replace the link.
+          const link = documents.locator("code", { hasText: "/files/s?file=" });
+          const listed = documents.locator("form span", { hasText: / · [0-9a-f-]{36}$/ });
+          const issue = async (refused: boolean) => {
+            await documents.getByRole("button", { name: "Anteprima" }).first().click();
+            const confirm = documents.getByRole("button", { name: "Conferma emissione" });
+            await expect(confirm).toBeVisible();
+            const answer = await holdAnswer(page);
+            await confirm.click();
+            await answer.answered;
+            if (refused) {
+              const checked = "**/vendite/quotes/document";
+              const refusal = page.waitForResponse((r) => r.status() === 403);
+              await page.route(checked, (route) => route.fulfill({ status: 403, body: "" }), {
+                times: 1,
+              });
+              await page.evaluate(() => window.dispatchEvent(new Event("online")));
+              await refusal;
+              await expect(documents.locator("a[download]")).toHaveCount(0);
+            }
+            await answer.release();
+            await expect(documents.locator("button[aria-busy=true]")).toHaveCount(0);
+          };
+          await issue(true);
+          await expect(documents).toContainText("Il documento potrebbe essere stato emesso.");
+          await expect(documents).toContainText("che chiude quello precedente");
+          await expect(link).toHaveCount(0);
+          await page.reload();
+          await expect(link).toHaveCount(0);
+          await expect(listed).toHaveCount(1);
+          const first = (await listed.textContent()) ?? "";
+          await issue(false);
+          await expect(link).toHaveCount(1);
+          await expect(documents).not.toContainText("potrebbe essere stato emesso");
+          await expect(listed).toHaveCount(1);
+          await expect(listed).not.toHaveText(first);
+          await documents.getByRole("button", { name: "Revoca tutti i link" }).click();
+          await expect(link).toHaveCount(0);
+          await expect(documents.getByRole("status")).toBeVisible();
+          await expect(documents).toContainText("quelli che potresti non vedere");
+        }
         return { pdf: bytes, signed };
       });
     async function checkCustomerAndDeal(view: Page) {
@@ -8866,6 +9123,121 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await admin.goto(order);
       await expect(admin.locator("[data-order-number]")).toBeVisible();
       await expect(admin.locator("[data-quote-totals]")).toContainText("180,00 EUR");
+    });
+    await test.step("the owner changes, links, withdraws and puts back a price by keyboard", async () => {
+      await admin.goto("/vendite/products");
+      await admin.locator("select[name=product]").selectOption({ label: "Sedia" });
+      await admin.getByLabel("Nome della variante").fill("Mensola rovere 80");
+      await admin.getByRole("button", { name: "Aggiungi variante" }).click();
+      await expect(admin.getByText("Mensola rovere 80", { exact: true })).toBeVisible();
+      await admin.goto("/vendite/price-lists");
+      await admin.locator("summary", { hasText: "Imposta prezzo" }).click();
+      await admin
+        .locator("select[name=variant]")
+        .selectOption({ label: "Sedia · Mensola rovere 80" });
+      await admin.getByLabel("Importo in euro").fill("120");
+      await admin.getByRole("button", { name: "Imposta prezzo" }).click();
+      await expectAt(admin, /code=created$/);
+
+      // The rest of the price by keyboard: found, changed, linked, withdrawn and put back.
+      await admin.getByRole("searchbox", { name: "Cerca un prodotto" }).fill("MENSOLA");
+      const row = admin.locator("tr[data-price]");
+      await expect(row).toHaveCount(1);
+      const action = (name: string) =>
+        row.getByRole("button", { name: `${name}: Sedia, Mensola rovere 80` });
+      const said = admin.locator("[data-answer]");
+      await action("Cambia").press("Enter");
+      const amount = admin.getByRole("textbox", { name: "Nuovo prezzo: Sedia, Mensola rovere 80" });
+      await expect(amount).toBeFocused();
+      await admin.keyboard.type("122,001");
+      await admin.keyboard.press("Enter");
+      await expect(said).toHaveAttribute("role", "alert");
+      await expect(amount).toHaveValue("122,001");
+      await admin.keyboard.press("ControlOrMeta+a");
+      await admin.keyboard.type("122");
+      await admin.keyboard.press("Enter");
+      await expect(said).toContainText("Prezzo salvato");
+      await expect(row).toContainText("122,00");
+      await expect(action("Cambia")).toBeFocused();
+      await action("Collega").press("Enter");
+      await expect(admin.getByLabel("Articolo di")).toBeFocused();
+      await admin.keyboard.press("Escape");
+      await expect(admin.getByLabel("Articolo di")).toHaveCount(0);
+      await expect(action("Cambia")).toBeFocused();
+      await action("Collega").press("Enter");
+      await admin.getByLabel("Modello").selectOption({ label: "Rovere" });
+      await admin.getByLabel("Larghezza (cm)").fill("80");
+      await expectAccessible(admin, "the link of a price");
+      for (const width of [1280, 820, 390]) {
+        await admin.setViewportSize({ width, height: 900 });
+        expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      }
+      await admin.setViewportSize({ width: 1280, height: 900 });
+      await admin.getByLabel("Larghezza (cm)").press("Enter");
+      await expect(said).toContainText("Prezzo collegato");
+      await expect(row).toContainText("Modello Rovere · Larghezza (cm) 80");
+      await expect(action("Collega")).toHaveCount(0);
+      await admin.getByRole("button", { name: /^In vendita/ }).click();
+      await action("Ritira").press("Enter");
+      await expect(row).toHaveCount(0);
+      await expect(said).toBeFocused();
+      await admin.getByRole("button", { name: /^Ritirati/ }).click();
+      await action("Rimetti in vendita").press("Enter");
+      await expect(said).toContainText("di nuovo in vendita");
+      await expect(row).toHaveCount(0);
+    });
+    await test.step("the owner imports a file of prices by keyboard, once", async () => {
+      const rows = [
+        {
+          product: "Sedia",
+          variant: "Mensola rovere 90",
+          cents: 13_000,
+          article: { kind: "workshop.shelf", item: { model: "oak", width: 90 } },
+        },
+        { product: "Sgabello", variant: "Alto", cents: 4_500 },
+      ];
+      const list = { name: "Estate", currency: "EUR", vatIncluded: true };
+      await admin.goto("/vendite/price-lists");
+      await admin.locator("summary", { hasText: "Importa prezzi" }).press("Enter");
+      const give = async (cents: number) => {
+        const text = JSON.stringify({
+          list,
+          rows: [...rows, { ...rows[1], variant: "Basso", cents }],
+        });
+        await admin.getByLabel("File dei prezzi (JSON, fino a 64 KB)").setInputFiles({
+          name: "listino.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(text),
+        });
+        await admin.getByRole("button", { name: "Esamina il file" }).press("Enter");
+        await expect(admin.getByRole("heading", { name: "2. Spiegazione" })).toBeFocused();
+      };
+      const confirm = admin.getByRole("button", { name: "Importa i prezzi" });
+      await give(-1);
+      await expect(admin.getByText("Importo, riga 3: il valore non è ammesso")).toBeVisible();
+      await expect(confirm).toHaveCount(0);
+      await give(3_900);
+      await expect(admin.getByText("Importo, righe 1–3")).toBeVisible();
+      await expectAccessible(admin, "the explanation of a file of prices");
+      for (const width of [820, 390, 1280]) {
+        await admin.setViewportSize({ width, height: 900 });
+        expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      }
+      await admin.keyboard.press("Tab");
+      await expect(confirm).toBeFocused();
+      await admin.keyboard.press("Enter");
+      await expect(admin.getByText("Prezzi importati. Prezzi nel file: 3.")).toBeVisible();
+      await expect(admin.getByRole("heading", { name: "Importa prezzi" })).toBeFocused();
+      const table = admin.getByRole("table", { name: /^Estate/ });
+      await expect(table.locator("tr[data-price]")).toHaveCount(3);
+      await expect(table).toContainText("Modello Rovere · Larghezza (cm) 90");
+      await give(3_900);
+      await expect(admin.getByText("Questi prezzi erano già importati.")).toBeVisible();
+      await expect(confirm).toHaveCount(0);
     });
     await test.step("8. Sales off preserves both prints and Sales on restores editing", async () => {
       await admin.goto("/settings");

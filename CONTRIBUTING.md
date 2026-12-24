@@ -52,13 +52,14 @@ pnpm check:licenses  # licence boundary and SPDX headers
 pnpm typecheck
 pnpm test            # unit tests
 DATABASE_URL=postgres://... pnpm test:db   # database tests
+DATABASE_URL=postgres://... pnpm test:engines   # plugin screens in three browsers
 ```
 
 CI runs the same steps, the database tests and the sealed browser tests on PostgreSQL 19 and 18, and the public browser test in a sandboxed job of its own (see [Browser tests](#browser-tests)). `DATABASE_URL` names an admin connection to a server that trusts local connections, as the CI server does; each database test file creates its own database and drops it.
 
 ### Test classes
 
-The files each required suite runs are fixed in one place, [`scripts/test-classes.mjs`](scripts/test-classes.mjs): unit tests are `*.test.ts(x)`, database tests `*.db.test.ts(x)`, browser tests `*.browser.test.ts(x)` (run with Playwright in Chromium). A package's `test` script is `node <path>/scripts/run-tests.mjs --class unit`, a package with database tests also needs `test:db` with `--class db`, and a package with browser tests needs `test:browser` with `--class browser`; each may add only `--require "<file>::<full name>"` for tests that must pass, and `test:db` and `test:browser` must name at least one. `scripts/check-test-scripts.mjs` rejects anything else (name filters, file filters, include or exclude patterns, `--passWithNoTests` and other flags) and any test file that no class runs.
+The files each required suite runs are fixed in one place, [`scripts/test-classes.mjs`](scripts/test-classes.mjs): unit tests are `*.test.ts(x)`, database tests `*.db.test.ts(x)`, browser tests `*.browser.test.ts(x)` (run with Playwright in Chromium), browser engine tests `*.engines.test.ts` (run with Vitest, which opens Chromium, Firefox and WebKit). A package's `test` script is `node <path>/scripts/run-tests.mjs --class unit`, a package with database tests also needs `test:db` with `--class db`, a package with browser tests needs `test:browser` with `--class browser`, and one with browser engine tests needs `test:engines` with `--class engines`; each may add only `--require "<file>::<full name>"` for tests that must pass, and `test:db` and `test:browser` must name at least one. `scripts/check-test-scripts.mjs` rejects anything else (name filters, file filters, include or exclude patterns, `--passWithNoTests` and other flags) and any test file that no class runs.
 
 To run a subset while developing, call Vitest or Playwright directly. This is never a required suite:
 
@@ -83,6 +84,18 @@ pnpm test:browser
 Provision and migrate two additional empty databases with the same roles and the suffixes `_s42` and `_consent` on the browser database name. For example, use `weft`, `weft_s42` and `weft_consent`. Use fresh databases for each run. The consent test uses OpenSSL to create a temporary local HTTPS certificate.
 
 The sealed browser tests need a freshly migrated database and the app's settings, as CI sets them: `WEFT_DATABASE_URL` (as `weft_runtime`), `WEFT_BUSINESS_DATABASE_URL` (as `weft_business`), `WEFT_JOBS_DATABASE_URL` (as `weft_jobs`), `WEFT_COMPANY_ID` (a new uuid), `WEFT_AUTH_SECRET` (for example `openssl rand -hex 32`) and `WEFT_BASE_URL=http://127.0.0.1:3100`. Those tests require `WEFT_JOBS_DATABASE_URL`: the server they start refuses to listen when `WEFT_DATABASE_URL` or `WEFT_BUSINESS_DATABASE_URL` is set and this setting is missing, and when the value is not a PostgreSQL connection URL. The first-owner test sets the company up, so run it again on a new database.
+
+### Browser engine tests
+
+`pnpm test:engines` checks what a browser itself enforces around a [plugin screen](docs/site/content/docs/developers/plugins.mdx), in Chromium, Firefox and WebKit. It needs `DATABASE_URL`, as the database tests do, and no build of the app. Install the browsers into a folder of their own, because an installation removes older versions from the shared one:
+
+```sh
+export PLAYWRIGHT_BROWSERS_PATH=/tmp/weft-engines
+pnpm --filter @weft/web exec playwright install --only-shell chromium firefox webkit
+DATABASE_URL=postgres://... pnpm test:engines
+```
+
+After a change to a guard of the screens, run [`scripts/screen-mutants.mjs`](scripts/screen-mutants.mjs) in the same way. It takes each guard away in turn and expects a test to fail ([wiki](wiki/plugin-screen-guards.md)).
 
 ### Public documentation
 

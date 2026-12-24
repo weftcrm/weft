@@ -93,6 +93,19 @@ export const interactiveDefs: Readonly<Record<string, object>> = Object.fromEntr
   ]),
 );
 
+const recordTypes = (maxItems: number) =>
+  ({
+    type: "array",
+    minItems: 1,
+    maxItems,
+    uniqueItems: true,
+    items: {
+      type: "string",
+      minLength: 3,
+      maxLength: 120,
+      pattern: "^(?!core\\.)[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+(?![\\s\\S])",
+    },
+  }) as const;
 export const interactiveSchema = {
   type: "object",
   additionalProperties: false,
@@ -106,18 +119,8 @@ export const interactiveSchema = {
       maxLength: 64,
       pattern: "^[a-z][a-z0-9_.-]{0,63}(?![\\s\\S])",
     },
-    reads: {
-      type: "array",
-      minItems: 1,
-      maxItems: 4,
-      uniqueItems: true,
-      items: {
-        type: "string",
-        minLength: 3,
-        maxLength: 120,
-        pattern: "^(?!core\\.)[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+(?![\\s\\S])",
-      },
-    },
+    reads: recordTypes(4),
+    linked: recordTypes(8),
   },
 } as const;
 
@@ -151,6 +154,11 @@ export interface InteractiveCard {
    * company as a whole and have no access level. It never writes them.
    */
   readonly reads?: readonly string[];
+  /**
+   * Company record types with subjects. The operation reads the records whose only person is the
+   * contact of the call, and an operation that writes creates such records. It never changes one.
+   */
+  readonly linked?: readonly string[];
 }
 
 /** Every rule states its own bounds, and only the bounds of its type. */

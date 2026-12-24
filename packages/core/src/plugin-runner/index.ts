@@ -2,7 +2,12 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { isPluginId, type PluginManifest, pluginRecordPurposes } from "@weft/plugin-manifest";
-import { isDisplayRead, type RpcRequest, type RpcResponse } from "@weft/plugin-sdk";
+import {
+  checkedResponse,
+  isDisplayRead,
+  type RpcRequest,
+  type RpcResponse,
+} from "@weft/plugin-sdk";
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import { type RecordPolicy, recordPolicy } from "../authorize.ts";
@@ -11,6 +16,8 @@ import { asViewer, ViewerMismatchError } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import {
   declaredHistory,
+  type InteractiveStart,
+  interactiveStart,
   internalDeclaration,
   listPluginRecords,
   liveConsent,
@@ -20,6 +27,7 @@ import {
   projectPluginContact,
   projectPluginEventForDispatch,
   readPluginRecord,
+  readPluginSeries,
   undoPluginRecord,
   writePluginRecord,
 } from "../plugin-context.ts";
@@ -56,9 +64,15 @@ function hash(token: string): Buffer {
   return createHash("sha256").update(token, "ascii").digest();
 }
 
-function denied(call: RpcRequest, code = "denied"): RpcResponse {
-  return { id: call.id, ok: false, error: { code, message: "The call was refused." } };
+function denied(call: RpcRequest, code = "denied", message = "The call was refused."): RpcResponse {
+  return { id: call.id, ok: false, error: { code, message } };
 }
+
+const SERIES_REFUSALS: Readonly<Record<string, string>> = {
+  unsupported_type: "Only company record types with subjects have a series.",
+  too_many_records: "More than 99 records start with this prefix. Use a longer prefix.",
+  too_large: "These records do not fit in one message (64 KiB, 16 levels). Use a longer prefix.",
+};
 
 async function bounded(client: pg.PoolClient, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -85,7 +99,13 @@ export interface InteractiveWork {
   readonly purpose?: string;
   /** Company catalogues that the operation may read, and nothing else of the company. */
   readonly reads: readonly string[];
+  /** Types with subjects: it reads and creates only records of the contact alone. */
+  readonly linked: readonly string[];
+  /** Set when the job starts. */
+  start?: InteractiveStart;
   readonly signal: AbortSignal;
+  /** The plugin may run from now on, so the call is no longer one that never started. */
+  started(): void;
   result(value: unknown): void;
   /** Writes the plugin asked for. Nothing here reaches the database during the job. */
   readonly staged: PluginRecordWrite[];
@@ -126,7 +146,7 @@ export function queueTicket(
 }
 
 /**
- * An interactive operation keeps to this plugin's records of one contact, and to the catalogues it
+ * An interactive operation keeps to this plugin's records of one contact, and to the types it
  * names. It has no connector, number, link or revert. The database holds the same rule for the
  * records; here a refused call also stays out of the staged writes.
  */
@@ -147,6 +167,7 @@ export function interactiveRefusal(
   if (
     call.method !== "records.list" &&
     call.method !== "records.read" &&
+    call.method !== "records.series" &&
     call.method !== "records.write"
   )
     return "denied";
@@ -155,14 +176,15 @@ export function interactiveRefusal(
   const purposes = pluginRecordPurposes(work.manifest, resource);
   if (purposes.size > 0 && !(work.purpose !== undefined && purposes.has(work.purpose)))
     return "denied";
-  const own = data.adds.recordTypes.includes(resource);
+  const linked = work.linked.includes(resource);
+  const own = linked || data.adds.recordTypes.includes(resource);
   if (call.method !== "records.write")
     return own || work.reads.includes(resource) ? undefined : "denied";
   const subjects = (policy as RecordPolicy | undefined)?.subjects;
   if (
     !work.writes ||
     !own ||
-    (op !== "create" && op !== "update") ||
+    (op !== "create" && (op !== "update" || linked)) ||
     // A record of this contact alone: no other person joins it here.
     (subjects !== undefined && subjects.length !== 1)
   )
@@ -500,11 +522,24 @@ async function startPluginRunner(
         ...(work && { signal: work.signal, result: work.result }),
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
-          emit(
-            work
-              ? { operation: work.operation, recordId: target.targetId, values: work.input }
-              : { operation: target.operation, recordId: target.targetId },
-          );
+          const recordId = target.targetId;
+          if (!work) return emit({ operation: target.operation, recordId });
+          const start = await interactiveStart(pools.business, target, token, {
+            signal,
+            statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS,
+          });
+          if (!start || (work.purpose !== undefined && !start.proof))
+            throw new RunnerError("context_denied");
+          work.start = start;
+          work.started();
+          emit({
+            operation: work.operation,
+            recordId,
+            operatorId: target.actor.id,
+            siteId: start.site,
+            ...(start.proof && { proofId: start.proof.key }),
+            values: work.input,
+          });
         },
         async call(raw, signal) {
           const call = request(raw, token);
@@ -597,6 +632,30 @@ async function startPluginRunner(
             return found.status === "ok"
               ? { id: call.id, ok: true, result: found.record }
               : denied(call, found.status);
+          }
+          if (call.method === "records.series") {
+            const series = await readPluginSeries(
+              pools.business,
+              target,
+              token,
+              String(call.params.resource),
+              String(call.params.prefix),
+              bounds,
+            );
+            signal.throwIfAborted();
+            if (series.status === "timeout") throw new RunnerError("timeout");
+            if (series.status !== "ok")
+              return denied(call, series.status, SERIES_REFUSALS[series.status]);
+            if (!remember(work, series.ids)) return denied(call, "budget_exceeded");
+            const { items, highest } = series;
+            try {
+              return checkedResponse(
+                { id: call.id, ok: true, result: { items, highest } },
+                call.id,
+              );
+            } catch {
+              return denied(call, "too_large", SERIES_REFUSALS.too_large);
+            }
           }
           if (call.method === "connectors.call" || call.method === "connectors.status") {
             const scope = {

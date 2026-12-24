@@ -1,0 +1,192 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+.price-forms {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+}
+.price-forms > details:not(:first-child) {
+  margin-top: 0;
+}
+.price-forms summary {
+  width: fit-content;
+  list-style: none;
+}
+.price-forms summary::-webkit-details-marker {
+  display: none;
+}
+.price-forms details[open] {
+  flex: 1 1 100%;
+  max-width: 34rem;
+  padding: var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+}
+.price-forms .form {
+  margin-top: var(--space-4);
+}
+.price-table__tools {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.price-table__search {
+  position: relative;
+  flex: 1 1 260px;
+}
+.price-table__search .icon {
+  position: absolute;
+  top: 13px;
+  left: 12px;
+  color: var(--text-secondary);
+}
+.price-table__search input {
+  padding-left: 36px;
+}
+.price-table fieldset {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.price-table [aria-pressed="true"] {
+  background: var(--bg-active);
+  color: var(--accent-text);
+}
+.price-table [aria-disabled="true"] {
+  opacity: 0.6;
+}
+/* The answer is read where the person works, also at the end of a long list. */
+.price-table > [data-answer] {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  margin: var(--space-4) 0 0;
+}
+.price-table > [data-answer]:empty {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.price-table h2 {
+  margin: var(--space-5) 0 var(--space-3);
+}
+.price-table small {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--type-small-size);
+  font-weight: var(--type-body-weight);
+}
+.price-table h2 small {
+  display: inline;
+  margin-left: var(--space-2);
+}
+.price-table table {
+  width: 100%;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  border-spacing: 0;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.price-table th {
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-chrome);
+  color: var(--text-secondary);
+  font: var(--type-label-weight) var(--type-label-size) / 1.5 var(--font-mono);
+  text-transform: uppercase;
+}
+.price-table td {
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--line-default);
+  overflow-wrap: anywhere;
+}
+.price-table td[data-label] {
+  min-width: 5.75rem;
+}
+.price-table__amount strong {
+  white-space: nowrap;
+}
+.price-table > .field__hint {
+  margin-top: var(--space-2);
+}
+.price-table tr[data-open] {
+  background: var(--bg-select);
+}
+.price-table tr[data-withdrawn] td:not(:last-child) {
+  color: var(--text-muted);
+}
+.price-table tr[data-withdrawn] strong {
+  text-decoration: line-through;
+}
+.price-table .price-table__amount {
+  text-align: right;
+}
+.price-table__amount input {
+  width: 110px;
+  text-align: right;
+}
+.price-table__actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+}
+.price-table__link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+  padding-block: var(--space-2);
+}
+.price-table__link .field {
+  flex: 0 1 180px;
+}
+.price-table__link .field__hint {
+  flex: 1 0 100%;
+  margin: 0;
+}
+@media (max-width: 760px) {
+  .price-table table,
+  .price-table tbody {
+    display: block;
+  }
+  .price-table thead {
+    display: none;
+  }
+  .price-table tr {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--space-2) var(--space-3);
+    padding: var(--space-3);
+  }
+  .price-table tr + tr {
+    border-top: 1px solid var(--line-default);
+  }
+  .price-table td[data-label] {
+    min-width: 0;
+  }
+  .price-table td {
+    padding: 0;
+    border: 0;
+  }
+  .price-table .price-table__amount {
+    text-align: left;
+  }
+  .price-table td[data-label]::before {
+    content: attr(data-label);
+    display: block;
+    color: var(--text-secondary);
+    font-size: var(--type-small-size);
+  }
+  .price-table td:last-child {
+    grid-column: 1 / -1;
+  }
+  .price-table__actions {
+    justify-content: flex-start;
+  }
+}

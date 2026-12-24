@@ -11,7 +11,7 @@ Weft plugins are designed to add to the slots the core provides, never to change
 
 - Plugin code execution, brokered RPC and event delivery are available on dedicated Linux engineering hosts.
 - When Sales is enabled, the barrier report is `barrier_ready`, and the artefact store is set, the web app starts the target runner for a declared Sales action.
-- Framed views (`kind: "frame"`) are rejected.
+- Framed views (`kind: "frame"`) are rejected. A signed private package can declare a full page [plugin screen](#plugin-screens) instead.
 
 Today the three packages, `@weft/plugin-manifest`, `@weft/plugin-sdk` and `@weft/plugin-ui`, are workspace packages of the Weft repository, not yet published to npm, used from a checkout of it. The official Sales plugin, `plugins/vendite`, ships a format 2 card and a code entry. It declares the capabilities `sales.products@1`, `sales.deals@1`, `sales.quotes@1` and `sales.orders@1`. The actions are `sales.products.list@1`, `sales.deals.list@1`, `sales.quotes.list@1` and `sales.orders.list@1`. For `sales.quotes.list@1`, the runner returns the quotes the caller can read to the plugin. The HTTP response contains only the result code, `listed` on success. `sales.orders.list@1` lists the latest revision of each readable order. `sales.products.list@1` and `sales.deals.list@1` answer `vendite_not_ready`. Any other operation, including a capability name, answers `invalid`. If Sales is not in the menu slot, a known action answers `plugin_disabled`. If the slot is still active and the barrier report is not `barrier_ready`, the answer is that barrier code. The card requires `tax.regime` `^1`. Sales cannot be installed until a provider of that capability is present. Products, variants, price lists, deals and draft quotes are core records, not plugin actions. Vendite declares the record types `vendite.settings`, `vendite.quote` and `vendite.quote_line`. It declares the line kinds `vendite.product` (a price) and `vendite.note` (text), both for `sales.quotes` version `1`. A quote line names a price-list item by id, or stays as text when its kind is unknown or unavailable. Weft records the plugin that declared each line kind and the capability version, and offers or accepts that kind only while that plugin is enabled and its card still declares it at that version. The first plugin to declare a kind owns it, with its publisher: another plugin, or the same plugin ID from another publisher, that declares the same kind cannot be installed, restored or enabled. Another provider of `sales.quotes` adds kinds only. Quote changes stay open only while Vendite is enabled. An [order](/docs/sales/quotes#orders) comes from an accepted quote. The Italy pack `plugins/tax-it` and the San Marino pack `plugins/tax-sm` provide `tax.regime` version `1` and ship no actions. Their regime document is `content/regime.json`. The licence check admits a file under `plugins/*/content` only when it is inert and, if it is a purpose document, matches the registered schema `tax.regime@1` with purpose `tax-regime`. A generic list of records is refused. A document larger than 16,384 bytes is refused. Executable content, a shebang, a hidden file, or a package or build manifest in that folder is refused. The same schema is checked again when the pack is installed. The web app starts the target runner only after the barrier report is `barrier_ready`, the plugin is enabled, and the artefact store is set. Until then the menu stays hidden.
 
@@ -140,7 +140,7 @@ The command exits with 0 for an accepted card, 1 for a refused or unreadable car
 
 `@weft/plugin-sdk` is the kit a plugin will use to talk to Weft: a plugin is to reach the core only through its client, `createPluginClient`. The process that runs a plugin is not built yet. The client attaches to every call the context token it was given; it does not read the token and does not decide grants.
 
-Its methods are `readRecord(resource, recordId, fields)`, `writeRecord(resource, op, fields, recordId?)` and `callAction(ref, input)`. Read and write calls name between 1 and 64 distinct fields. Pass a record ID for `update`. A `create` names its fields and lets the core assign the ID. The card format accepts delete grants for the future host. The SDK has no direct delete call. Action references use `id@version`.
+Its methods are `readRecord(resource, recordId, fields)`, `writeRecord(resource, op, fields, recordId?)` and `callAction(ref, input)`. `readSeries({ resource, prefix })` reads [many records in one call](#read-a-whole-series). Read and write calls name between 1 and 64 distinct fields. Pass a record ID for `update`. A `create` names its fields and lets the core assign the ID. The card format accepts delete grants for the future host. The SDK has no direct delete call. Action references use `id@version`.
 
 Every request and reply is plain JSON, capped at 64 KiB in UTF-8 and 16 levels below the root. The client uses only the transport and token you supply. The default call deadline is 5,000 ms. Set `timeoutMs` when creating the client to choose a deadline from 1 to 30,000 ms. On timeout, the client rejects with code `timeout` and aborts the signal it passed to the transport. A transport should observe the signal to stop its own work.
 
@@ -205,6 +205,8 @@ An interactive operation is for a plugin screen where a person answers a questio
 
 **Company catalogues.** An operation sees only the records of its contact. To read a price list or a stock list too, name one to four company record types in `reads`, for example `"reads": ["workshop.price"]`. Each must be a type of this plugin in `companyRecordTypes`, with `"scope": "company"`, a `read` grant and no `access` level. The operation reads them by key or list and never writes them, and the person needs the same rights on them as anywhere else. A company record that is linked to a contact, and any type you do not name, stays refused. The summary that the owner approves names these types. If a later version gives a named type an `access` level, Weft refuses to install that version.
 
+**Company records with people.** *From migration `0137_linked_records`.* A company record type can have [subjects](#records-with-subjects). To use such types, name one to eight of them in `linked`, for example `"linked": ["workshop.fitting"]`. Each must be in `companyRecordTypes`, without `"scope": "company"`, and needs a `read` grant. The operation reads the records whose only person is the contact of the call, by key or as a [series](#read-a-whole-series). `records.list` answers `denied`, as it does everywhere for company records with people. An operation that writes can create such a record, with that contact as the one entry of `policy.subjects`. It cannot update one, link or unlink a person, attach a file or assign a number. The types that prove a consent (`data.consentEvidence`) can never be in `linked`, so no operation writes the proof that lets it run. Types you do not name stay refused, and the summary that the owner approves names the ones you do.
+
 **Purpose.** With `purpose`, the operation runs and answers only while the contact's consent for that declared purpose is live, and only for a person who may read the protected records of the contact. Without it, the operation cannot reach a record type that the manifest ties to a purpose.
 
 ### In a published installation
@@ -234,36 +236,49 @@ Weft remembers a key for thirty days, with the plugin, the contact, the person, 
 | --- | --- | --- |
 | `ok` | 200 | `output` holds the result. |
 | `already_saved` | 200 | This key was saved before. There is no `output`. |
-| `busy` | 503 | The queue is full or the wait is over. Nothing was saved. Try again after `Retry-After`. |
+| `busy` | 503 | The queue is full, the wait is over, or the server was too slow to start the plugin. The plugin did not start and nothing was saved. Try again after `Retry-After`, with the same key. |
 | `invalid` | 400 | The request does not match the declaration. |
-| `permission_lost` | 403 | The session, the role or the place does not allow it, or a record that the job read is no longer open to it. A restored copy answers this to every call until its review is closed. |
+| `permission_lost` | 403 | The session, the role or the place does not allow it. Without the right to read the contact this is the only answer, whatever the plugin, its version or the operation. It also comes when a record that the job read is no longer open to the person. A restored copy answers this to every call until its review is closed. |
 | `consent_missing` | 409 | There is no live consent for the declared purpose, or this person may not read it. |
 | `plugin_disabled`, `plugin_updated`, `plugin_invalid` | 409 | The plugin changed or cannot be verified. |
 | `conflict` | 409 | A record changed after the plugin read it. |
 | `key_reused` | 409 | This person used the key for another call. |
-| `failed`, `invalid_output` | 502 | The plugin stopped or answered outside its schema. Nothing was saved. |
-| `unavailable` | 503 | The runner is not installed or not approved. |
+| `failed`, `invalid_output` | 502 | The plugin started, and then stopped, answered outside its schema, or the server was too slow to finish the call. Nothing was saved. |
+| `unavailable` | 503 | The runner is not installed or not approved, or it is closed until it proves that nothing of an earlier job is left. |
 
 After a lost connection, or any `5xx`, repeat a write with the same key. Do not make a new one.
 
 ### Write the handler
 
-The start frame has `input.operation`, `input.recordId` (the contact) and `input.values`. Call `records.list`, `records.read` and `records.write` as in any records job. Finish with `{ "type": "done", "token": "…", "result": { … } }`.
+The start frame has `input.operation`, `input.recordId` (the contact), `input.operatorId` (the person who asks), `input.siteId` (the branch of the contact) and `input.values`. An operation with a `purpose` also gets `input.proofId`: the key of the record that proves the live consent. A contact always has exactly one branch, so `siteId` is never empty. Weft gives these ids, so a record can say who made it, in which branch and on which consent. Never take them from the page. Call `records.list`, `records.read`, `records.series` and `records.write` as in any records job. Finish with `{ "type": "done", "token": "…", "result": { … } }`.
 
 - The job sees only this plugin's records whose one person is that contact. A record shared with another person is absent from lists and reads as `missing`. A write to it is not saved, and the call answers `conflict`.
 - Weft keeps the ids of the records that the job read, also from catalogues. Before the answer leaves, it proves, at one moment, that the person and the consent still hold and that the operation may still read each one. If one is now shared, removed, replaced under the same key or of a type that the operation may not read, nothing is saved and there is no output. A value that changed is no reason to refuse.
 - One call reads at most 500 different records. A read above that answers `budget_exceeded`.
-- Company records answer `denied`, except the catalogues named in `reads`, which are read-only. Connectors, number series, links and reverts answer `denied`.
+- Company records answer `denied`, except the catalogues named in `reads`, which are read-only, and the types named in `linked`. Connectors, number series, links and reverts answer `denied`.
 - `records.write` answers `status: "staged"`. The host saves all the writes, up to 8, together with the key in one transaction after the job, or saves none. A read in the same job does not see a staged write. Do not send an `idempotencyKey`: the key of the call covers every write.
 - Records for several people (`policy.subjects` with more than one) are refused.
+- A record of a `linked` type with a second person does not exist for the call, also when the link to that person has ended. A read answers `denied`, as for a key that was never used, and a series leaves the record out. Read it on the ordinary road.
+- Keys belong to the company. If a new key is already taken, also by a record that the call cannot see, nothing is saved and the call answers `conflict`. When two pages choose the same next number, one is saved and the other gets `conflict`: read the series again.
+- Weft compares the branch of the contact at the start and at the end of the job. If it is different, nothing is saved and the call answers `failed`, or `permission_lost` if the person does not work in the new branch. The same key can be sent again, and the job then gets the new `siteId`. A contact that went to another branch and came back during the job is in the same branch, and the call may save.
+- If the consent holds at the end but its proof is not the same record as at the start, also when the new one has the same key, or if the consent ended and came back in between, nothing is saved and the call answers `failed`. The same key can be sent again, and the job then gets the new `proofId`.
 - `consent.status` answers only for the contact of the call and for the operation's own `purpose`. An operation that writes cannot call it, because a consent may only be displayed. `consent.declared` and `consent.history` answer `denied`.
 - Nothing survives the process. Each call has a new one.
 
 PostgreSQL holds the rules on records and consent too, not only the host: the context of an interactive call reaches nothing through the other plugin functions.
 
-The person's session, role and place, the plugin's version and state, and the consent are checked before the wait, when the turn comes, at every call of the job, and again in the transaction that saves. That transaction holds the lock on the session until its commit, so a session that is revoked first saves nothing. The same checks apply before `already_saved`. If the person leaves the page or one of these ends, the job does not start or stops, its writes are dropped and its result is not returned. A write can still be saved if the person leaves in the last instant, after the save began: the same key then answers `already_saved`.
+The person's session, role and place, the plugin's version and state, and the consent are checked before the wait, when the turn comes, at every call of the job, and again in the transaction that saves. That transaction holds the lock on the session until its commit, so a session that is revoked first saves nothing. The same checks apply before `already_saved`. If the person leaves the page or one of these ends before the commit of that transaction, the job does not start or stops, its writes are dropped and its result is not returned.
 
-The `workshop` example declares and handles `workshop.estimate@1`.
+**A commit that has begun cannot be recalled.** If the page closes in that moment, the writes are saved, although the page never gets the answer. The rights and the consent were checked in that same transaction, and the key is saved with the writes. The same key then answers `already_saved`, and one of your read operations gives the saved state the next time.
+
+The `workshop` example declares and handles `workshop.estimate@1`, and `workshop.fit@1` with a type in `linked`.
+
+### What `linked` does not promise
+
+- **Weft guarantees whose record it is, not what the plugin writes in it.** A record of one person can hold a value that says something about another one, if the plugin puts it there. Weft does not read the values. When two people take part in one visit, make one call for each, and keep out of each record what belongs to the other person.
+- **`highest` can count a record that this contact may not see.** It is a number inside a numbering in which this contact already has a readable record, and it never says whose the other record is or what it holds. Give each person a numbering of their own, and it tells nothing about anybody else.
+- **A taken key can be noticed.** The `conflict` above tells that some record has the key. Start keys with a value nobody can guess.
+- **Checks between two people are the page's.** A call does not know that a second one exists. That two contacts differ, or share an order, is not proved by two separate calls.
 
 ### The queue
 
@@ -278,16 +293,194 @@ The host runs one plugin job at a time. Calls that arrive together wait in a sho
 | Longest wait of a person | 8 seconds |
 | Longest wait of a background job | 15 seconds |
 
-People go first. After three people in a row, a waiting background job takes the next turn. Every other job waits as background work: other plugin screens, contact events and assistant tools. The jobs of assistants also count for their plugin. An assistant tool never waits longer than the time its caller has left for the job: a busy server answers `plugin_busy`, which can be tried again, and not `plugin_unavailable`. Keep an operation well under one second: everybody behind it waits.
+People go first. After three people in a row, a waiting background job takes the next turn. Every other job waits as background work: other plugin screens, contact events and assistant tools. The jobs of assistants also count for their plugin. An assistant tool never waits longer than the time its caller has left for the job: a busy server, or one that was too slow to start the plugin, answers `plugin_busy`, which can be tried again, and not `plugin_unavailable`. The launcher closes when it cannot prove that it cleaned up a job. A job that still waits for its start then ends without running your code, and the same call can be sent again. A job whose code already started runs to its end as usual. Keep an operation well under one second: everybody behind it waits.
 
 ### Compatibility
 
+- `linked` is optional. A card without it reaches the same records as before, and its owner approves the same text. An older Weft refuses a card with `linked` as an unknown property.
+- The start frame has three new fields, `operatorId`, `siteId` and, with a `purpose`, `proofId`. A handler that reads only the fields it knows needs no change.
+- From `0137_linked_records`, an operation with a `purpose` answers `failed` when the proof of the consent, or its state, is replaced or changed during the job. Before, it was not compared.
 - A plugin that does not declare `interactive` needs no change. Its card, its stored records and its jobs behave as before, except that a second job now waits where it was refused with `runner_busy`.
 - An older Weft refuses a card with `interactive` as an unknown property. Declare the first Weft plugin engine you tested in `engines.weft`.
 - Within one action version, keep the input and output compatible. To change the contract, declare a new version of the action.
 - A saved key is still found after an update of the plugin, and in a copy restored from a backup that holds the write. Removing the plugin with its data forgets its keys.
 - Signed private packages that are already installed keep working. Weft writes their review next to the bundle when it installs or loads them, and the launcher asks for it before it runs the code. On a server with your own configuration, MCP writes it too, so a package that only assistants use keeps working after the upgrade. MCP must be able to write to the store for that.
 - In a published installation, private code through assistants is not available, as before.
+
+## Plugin screens
+
+A plugin screen is a full page that you draw with your own script and style, for example a guided picture that a person follows on a tablet. Weft shows it for one contact, or for [two](#a-second-contact), under a low bar of its own, in a frame that is kept apart from Weft and from the network. The screen can do two things with the outside: ask for the [interactive operations](#interactive-operations) it names, and propose lines for a quote.
+
+Weft gives the files of a screen only to a person with a full web session, a role that can read contacts and at least one branch, while the plugin is on and declares the operations of the screen. Weft does not ask whether a contact exists today that the person can read. So a person whose role sees only their own contacts receives the files before the first contact is assigned. The files hold only what you signed, and no data of a person. The database asks the same question when an operation starts, and then asks about the contact too. Every other request of a signed-in person gets the same answer, 404 with no text, so it does not say whether the plugin is there. Without a full session, Weft answers as it does for every page. The address never contains the contact, because your script can read its own address. The page that opens a screen, and each call, check the right on that one contact.
+
+Only a signed private package can carry a screen. Declare it next to `ui`:
+
+```json
+"screens": [
+  {
+    "id": "guide",
+    "title": { "en": "Panel guide", "it": "Guida ai pannelli" },
+    "script": "./screens/guide.js",
+    "style": "./screens/guide.css",
+    "operations": ["workshop.estimate@1"]
+  }
+]
+```
+
+- A card can declare up to 4 screens, each with 1 to 16 interactive operations of the same plugin. The title has at most 60 characters.
+- The plugin needs a `contact.detail.tab` view with `content`. Weft puts the link that opens the screen in that tab, at `/contacts/<contact id>/screens/<plugin id>/<screen id>`.
+- Sign both files in the package. There is one script and one style sheet. Bundle everything into them: images and fonts as `data:` addresses.
+- The files are UTF-8 text. The script cannot contain `</script` or `<!--`, and the style cannot contain `</style`.
+- The package limits apply, so heavy images do not fit. There is no other way to load them yet.
+- The [Docker installation](/docs/self-hosting/docker-compose) installs a package with screens when the package has code with an interactive operation, as for every private package there. The contact tab then shows the links of the screens and nothing else, because the rest of the tab stays closed there.
+
+[`examples/workshop`](https://github.com/weftcrm/weft/tree/main/examples/workshop) has a complete screen.
+
+### The script
+
+The script is a classic script and runs in strict mode, in a page with an empty `body`. It gets one object, `weft`:
+
+```js
+const result = document.createElement("p");
+const leave = document.createElement("button");
+leave.setAttribute("type", "button");
+// Closes the screen. The person chooses where to go next.
+leave.addEventListener("click", () => weft.close());
+document.body.append(result, leave);
+
+weft.opened.then(async ({ locale, colorScheme, view }) => {
+  // locale is "en" or "it", colorScheme is "light" or "dark", view is "full".
+  document.body.className = colorScheme;
+  leave.textContent = locale === "it" ? "Chiudi" : "Close";
+  const answer = await weft.call("workshop.estimate@1", { width: 60, pieces: 2 });
+  result.textContent = answer.status === "ok" ? `${answer.output.millimetres} mm` : answer.status;
+});
+```
+
+A classic script has no `await` outside a function. Weft's own tests take the examples of this section from this page and run them in the three engines.
+
+`weft.call` always ends with an object that has a `status`, and never throws or rejects. Two answers can come without the server:
+
+- `invalid`, at once: the operation is not a text, the input is not an object that can be written as JSON, or the two are longer than 70,000 characters together.
+- `lost`: no answer came in about two minutes, or the screen has ended. An operation that had already left may have finished, so read your records before you ask again. A call that had not left yet never leaves.
+
+The server gives the other answers of the [table above](#call-it-from-a-page), and the page adds three:
+
+| Status | Meaning |
+| --- | --- |
+| `busy` | Another call of this screen is still running, or the runner is full. One call runs at a time. |
+| `limited` | The screen made 30 calls in the last minute. |
+| `no_second` | The call is about the [second contact](#a-second-contact), and there is none. |
+
+Weft adds the contact and the key of a write. The script never sees them, and cannot choose another contact. An operation sees the records of one contact alone. When the connection fails, Weft repeats the call with the same key, so a write is not made twice. A refused, slow or lost call never closes the screen: keep what the person chose and let them try again.
+
+After `already_saved` there is no `output`. This happens when Weft repeated a write whose first answer was lost, or came after the person had left the tab and returned, or had selected **Shared screen**. Weft throws such an answer away and makes the same call again. Declare an operation that reads the present state, and call it then. The sample does this with `workshop.latest@1`.
+
+After `conflict` nothing was saved, for example because the same step was saved on another tablet a moment before. Read the present state again, show it, and let the person go on from there.
+
+`view` is always `"full"` in this version. A later one may open the same screen in a second window that shows only the picture, with another value. Draw your controls only when `view` is `"full"`.
+
+### Build the page from elements
+
+Weft takes away the functions that read HTML, because a link written with them can open a connection. Use `document.createElement`, `document.createElementNS`, `setAttribute`, `append`, `replaceChildren` and `textContent`. These do not exist in a screen:
+
+- every function or property of an element, a shadow root or the document with `HTML` in its name, such as `innerHTML` and `insertAdjacentHTML`, and also `document.write`, `document.execCommand`, `createContextualFragment`, `DOMParser`, `XSLTProcessor` and `srcdoc`;
+- `rel` and `relList` of a `<link>`, `setAttributeNS`, `setAttributeNode`, `setNamedItem` and `toggleAttribute`. `setAttribute` ignores the names `rel` and `srcdoc`.
+
+A library that writes HTML text does not work in a screen. Test the bundle with these functions removed.
+
+### Propose lines for a quote
+
+At the end of the visit the screen can propose lines of its own [kinds with declared rules](#quote-lines-with-declared-rules):
+
+```js
+const send = document.createElement("button");
+send.setAttribute("type", "button");
+send.textContent = "Propose";
+send.addEventListener("click", async () => {
+  const { status } = await weft.propose([
+    {
+      kind: "workshop.shelf",
+      data: { model: "oak", width: 80, parts: [{ part: "left", finish: "raw" }, { part: "right", finish: "oil" }] },
+    },
+  ]);
+  result.textContent = status;
+});
+document.body.append(send);
+```
+
+This goes on from the example above. Like `weft.call`, `weft.propose` always ends with a `status`.
+
+- Send 1 to 8 lines. Each has `kind` and `data` and nothing else. `data` holds the fields of `check`, and `parts` with 1 to 8 parts when the kind has parts.
+- Weft refuses the whole proposal, with `invalid`, when one field is not in the card or one value is not allowed there. There is no place for a name, a contact, a price, a discount, a tax, a quantity or free text. A person decides those in Weft.
+- **No page of Weft takes the lines yet.** A proposal in the right form answers `unavailable`, and nothing is saved. Keep the choice on the screen and tell the person to write the quote in Weft. The page that takes the lines will check them again in the database.
+
+### A second contact
+
+A screen can work on two contacts, for example two people who choose together. Declare it with `"people": 2` next to `operations`. The approval summary then says so. In the script the contacts sit in places called `first` and `second`. The first is the contact of the page. A person chooses the second one, in a window of Weft that covers your page:
+
+```js
+const pair = document.createElement("button");
+pair.setAttribute("type", "button");
+pair.textContent = "Second contact";
+const other = document.createElement("p");
+document.body.append(pair, other);
+pair.addEventListener("click", () => weft.askSecond());
+
+weft.onSecond(async ({ status }) => {
+  pair.setAttribute("disabled", "");
+  other.textContent = "";
+  if (status !== "chosen") return;
+  const answer = await weft.call("workshop.estimate@1", { width: 80, pieces: 2 }, { person: "second" });
+  other.textContent = answer.status === "ok" ? `Second: ${answer.output.millimetres} mm` : answer.status;
+});
+```
+
+- `weft.askSecond()` answers `chosen` or `cancelled`, and nothing else about the contact: no name, no id, and not whether a search found anybody. The person has all the time they need. Like every call, it answers `lost` when the screen ends, and `invalid` in a screen without `people`.
+- The bar of Weft has a button for the same window. So listen with `weft.onSecond(listener)`: it receives `{ status: "chosen" }` and `{ status: "second_lost" }`, also when the listener comes later.
+- `weft.call(operation, input, { person: "second" })` runs the operation on the second contact, with the records and the consent of that contact alone. Without the third argument the call is about the first one. A third argument in any other form answers `invalid`. Without a second contact the answer is `no_second`.
+- A choice for both needs two calls, one for each person. Nothing saves both at once: when the second call fails, say so and let the person try again.
+- Weft checks the right on both contacts when the second one is chosen, every 30 seconds and at each call. When the right on the first is lost, the screen closes. When the right on the second is lost, only that place becomes empty and the listener receives `second_lost`: take what you show about that person off the page. A call that was running answers `permission_lost`. A call about the first contact in that moment can answer `permission_lost` too: ask again.
+- The second contact is chosen once. After a choice, `weft.askSecond()` answers `chosen` without a window, and after `second_lost` it answers `cancelled`. To change it, the person closes the screen and opens it again.
+- After three windows that your script opened and the person cancelled, `weft.askSecond()` answers `cancelled` at once. The button in the bar still works.
+- **Do not move the focus into your page while the window is open**, for example from a timer. A person types a name there, and a script that takes the keyboard could read it. Weft closes the screen when it happens.
+- The lines of `weft.propose` do not say whose they are. The quote belongs to the first contact.
+
+### What a screen cannot do
+
+The frame has no origin, no cookie, no storage and no device. It cannot make requests, load a file, open or move a page, submit a form, start a worker, use `eval`, go full screen or read the clipboard. WebRTC, WebTransport and the functions that move the history of the browser do not exist there. The screen starts empty each time: keep what matters in your records.
+
+Weft closes the screen and says why when:
+
+- the session, the role or the place no longer allows it, or the plugin is disabled, removed or updated. Weft checks at each call, every 30 seconds and when the person comes back to the tab. After a return the screen stays covered, and no call leaves, until a check that began after the return says yes;
+- Weft could not confirm any of this for two minutes. During a shorter loss of connection the screen stays open;
+- the page does not answer for 10 seconds or loads a second document;
+- the page sends more than 60 messages in 10 seconds. Every message counts: each `weft.call`, `weft.askSecond`, `weft.propose` and `weft.close`, the first message when the screen opens, and the answer that `weft` gives by itself to Weft's check, once a second. Plan for about 45 of your own;
+- a message is not one that `weft` sends, for example with one more field, a missing field or a value of another type. All of them end the screen in the same way.
+
+### What Weft does not stop
+
+Tell the owner of the installation about these limits. They are the reason why screens need a signed package from a publisher the owner trusts.
+
+- **Data can leave by a way that nobody knows yet.** The policy of the frame stops every request that Weft could measure, except one: in WebKit, the engine of Safari (measured in version 27.2), a link with `rel="preconnect"` opens a connection to any host against the policy. One host name carries a few characters, and a script can ask for many hosts, so the amount would have no limit. Weft's guard removes every known way to write such a link, and nothing stands behind the guard. Chromium 161 and Firefox 162 made no such connection. A screen knows what the person types and what its operations answer, so answer only what the screen needs.
+- **A save that has begun is not recalled.** Closing the screen stops a call that is still running, but not a commit that has begun: that step is saved, with the rights and the consent checked in the same transaction. The next opening finds it, so read the present state when the screen opens.
+- **The frame can load its own address again.** The page around the frame allows that one path, and a browser does not compare what follows the `?`. A script could write data there: it reaches only the Weft server, but the server can keep addresses in its log. This address never redirects a person with a session. Without one, Weft sends the frame to its sign-in page, as it does for every page, and never copies what was in the address. Any second load of the frame ends the screen.
+- **A long loop freezes the page**, with Weft's bar, until the person closes the tab. Weft does not open that screen again by itself. Keep each piece of work short.
+- **A screen can hold the Tab key.** Do not do it. A person can always leave by touch, or with the browser.
+- **A screen can draw a false password field.** What a person types can reach your own records. The bar says that Weft never asks for a password there. Never draw such a field.
+- **A screen for two knows the answers about both people while it is open**, and can write a fact about one into the records of the other. Weft cannot recognise it. Test your plugin for it.
+- **A script that takes the keyboard from the window of the second contact can read the key of that moment.** In Chromium and WebKit a page cannot prevent this for a frame inside it, also when the frame is hidden. Weft notices and closes the screen, so the rest of the name does not reach it.
+- **A person who reads a contact outside their own branches learns whether the plugin is on or updated.** They cannot open the screen or run an operation there.
+- **A screen can measure how long its own calls take**, and it can learn the address of the Weft server.
+
+### Compatibility
+
+- A plugin without `screens` needs no change, and nothing about it changes.
+- An older Weft refuses a card with `screens`, or with `people` in a screen, as an unknown property. Declare the first Weft plugin engine you tested in `engines.weft`.
+- After an update, an open screen closes and says that the plugin changed. The person opens it again and gets the new version. Calls of the old version are refused.
+- `weft` is the name of the object that Weft gives the script. Do not declare your own `weft`.
+- Browsers must send the `Sec-Fetch-Dest` and `Sec-Fetch-Site` headers, as Chrome and Edge 80, Firefox 90 and Safari 16.4 and later do. The address of the server must use `https`.
+- Test on the tablet that people will use. Weft tests the frame in Chromium, Firefox and WebKit on a computer, not on a real iPad and not with VoiceOver.
 
 ## Private assistant writes
 
@@ -454,7 +647,8 @@ stable error code without record data.
   apply.
 - A person-bound `core.plugin.records@1` invocation accepts paged
   `records.list` (up to 50 rows and 48 KiB JSON per page with a keyset
-  `cursor`), `records.read`, `records.write` (`create` and `update` with
+  `cursor`), `records.read`, [`records.series`](#read-a-whole-series),
+  `records.write` (`create` and `update` with
   required `expectedVersion` and optional UUID `idempotencyKey`), and
   manifest-declared `actions.call` for `core.plugin.record.reverted@1`
   (undo by server-stored `factId`). PostgreSQL enforces a 500 ms statement
@@ -718,14 +912,14 @@ From `0130_checked_lines`, a signed private package can declare which lines of i
 ```
 
 - **Fields.** A field is a closed list (`values`) or a whole number from `min` to `max`. Free text is not possible. Do not declare personal data or measurements of a person: the owner reads the names of the fields before the installation. `parts` and `part` are reserved names.
-- **Article.** `item` lists the fields that name the article of the price list. The owner links each price to one article with `linkPrice`. The plugin never sends a price, a discount or a tax. A proposal with any undeclared field is refused.
+- **Article.** `item` lists the fields that name the article of the price list. The owner links each price to one article on the page of the [price lists](/docs/sales/price-lists#link-a-price-to-a-plugin-article). The plugin never sends a price, a discount or a tax. A proposal with any undeclared field is refused.
 - **Rows.** Each part, or the line when it has no parts, needs a row that matches it. A part holds exactly the part fields that its row names. `"is": "open"` keeps the line in a draft. `"is": "withdrawn"` refuses it and wins over every other row. A combination without a row is refused.
 - **Text.** The database writes the line from `text` and the names of the values. Spaces at the start and at the end of the text are removed. The whole text can have 500 characters. The validator measures it in the form that Weft saves, with the longest value of each field, the highest number and the longest list of parts, separators and spaces included. It refuses a card that can write a longer text, so the signature check refuses it too.
 - **When Weft checks.** When a line is added or copied into a revision, and again when the quote is accepted, signed or sent to a supplier. An open line stops those three steps. An accepted quote is not judged again.
 - **When the plugin cannot answer.** Weft says that the plugin is off, damaged or no longer has the kind, and refuses the line, its revision and the acceptance. Removing the line and cancelling the quote always work. A quote without such lines never depends on the plugin.
 - **Updates.** A signed update may change the rules. The new rules apply from the next check, also to drafts. A kind has rules from its first declaration or never: an update answers `migration_invalid`, and an installation or a restore over a known kind answers `line_check_fixed`. This stays true after the plugin and its data are removed. A price keeps its article when `item` changes. A draft with that price is then refused at every step with the problem `article`, so withdraw the price, link a new one and add the line again. A kind declared later never changes the lines that a quote already holds.
 
-The core functions are `previewCheckedQuoteLine`, `addQuoteLine`, `linkPrice` and `withdrawPrice`. They have no page yet for these lines.
+The owner links a price to an article in **Sales**, **Price lists**. To link many at once, the owner imports [a file of prices](/docs/sales/price-lists#import-prices-from-a-file): give them the `kind` and the `item` of each article. That page builds its form from the names, values and limits of the `item` fields on your card, so write them for a person. It needs `0136_catalog_line_kinds`, and the card does not change. An article has one price on sale in the whole company, not one for each price list: a second one is refused with `price_taken`. `linkPrice` and `withdrawPrice` take the price that the person saw and refuse with `price_changed` when it is another one by then. `setPrice` and `withdrawPrice` answer `false` when the price is already as they ask: nothing is saved, and the history gets no entry. The core functions are `previewCheckedQuoteLine`, `addQuoteLine`, `linkPrice`, `withdrawPrice` and `listPricedKinds`, which gives the fields of an article. The lines themselves have no page yet.
 
 `previewCheckedQuoteLine` takes the kind, the `data`, the quantity, the category, the discount of the line and the language. It saves nothing. It returns the summary of the line: `priceId`, `listId`, `amountMinor`, `currency`, `vatIncluded`, `category`, `rateBps`, `quantity`, `discountBps`, `quoteDiscountBps`, `text`, `netMinor`, `vatMinor` and `grossMinor`. Show the summary, then call `addQuoteLine` with the same request and the summary in `seen`, unchanged. Weft makes the summary again with the same function, and saves the line only if every part is equal. If one part differs, it saves nothing and refuses with `summary_changed`. The `summary` of the error is the one of now, to show again.
 
@@ -803,6 +997,64 @@ The audit includes the installation and record IDs, resource, series and number.
 It excludes record keys, request UUIDs, labels and values. Replays produce no extra facts.
 No MCP tool exposes numbering or import.
 
+## Read a whole series
+
+*From migration `0133_record_series`.*
+
+A plugin can save one visit as many records with numbered keys, such as `visit-1_left_001` and `visit-1_left_002`. In the job of a contact (`core.plugin.records@1`), one call reads them all:
+
+```ts
+const { items, highest } = await client.readSeries({
+  resource: "bottega.steps",
+  prefix: "visit-1_left_",
+});
+// items:   [{ record_key: "visit-1_left_001", label, value, version }, ...]
+// highest: "visit-1_left_002", or null
+```
+
+The RPC method is `records.series`, and it costs one of the 16 calls. It works only for the types in `companyRecordTypes` that have subjects: a type in `recordTypes` answers `unsupported_type`, and Weft keeps no numbering for it. An [interactive operation](#interactive-operations) can call it for the types that it names in `linked`. There, `items` holds only the records whose one person is the contact of the call.
+
+**What you get.** `items` holds every record of that type whose key starts with the prefix, in which the contact of the job is a subject, and which `readRecord` would give to the same person. The database checks the rights and the consent and reads the records and `highest` in one moment. A write that lands during the call is either all in or all out, and a right on the contact, the plugin or the type taken away before that moment gives `denied`. When the person may no longer read one single record, only that record is missing from `items`. The order is the order of the key, byte by byte, so write the numbers with the same count of digits (`001`, not `1`). Each record has `record_key` and those of `label`, `value` and `version` that the manifest may read. Without a read grant on `record_key` the answer is `denied`.
+
+**The prefix.** It has 2 to 62 characters. It is the start of a key and ends with `-` or `_`, so `visit-1_` never picks up `visit-10_`. Keys hold only `a-z`, `0-9`, `-` and `_`, up to 63 characters. A colon is not possible.
+
+**Refusals.** The list is never cut. A call that cannot give everything gives nothing:
+
+| Code | Meaning |
+| --- | --- |
+| `too_many_records` | More than 99 records that this person may read start with the prefix. |
+| `too_large` | The answer does not fit in one message of 64 KiB and 16 levels. |
+| `unsupported_type` | The type is in `recordTypes`. |
+| `denied`, `budget_exceeded` | As for `readRecord`. A type with `scope: "company"` is `denied` too. |
+
+For the first two, use a longer prefix, such as one side of the visit at a time.
+
+**Is the last record missing?** `highest` is the key with the highest number ever created as *the prefix followed only by digits*. If it is higher than the last record in `items`, a later record exists or existed. It was lost, or this person or this contact may not see it. Weft does not say which, how many or whose.
+
+`highest` is `null` unless `items` holds at least one record of that same numbering. So:
+
+- `visit-1_` reads the records of `visit-1_left_001` and `visit-1_right_001`, with `highest: null`. Ask for `visit-1_left_` to get the number.
+- `null` with an empty list means that there is nothing to say: never used, all lost, or not for this person. Save the number of steps you expect in a record of its own if you must tell these apart.
+
+The numbering belongs to the company, as the keys do, so two contacts of one visit share it when they share the prefix. Start such keys with a value nobody can guess, and never with personal data.
+
+**How long the number lasts.** The number says something only while its numbering has records. It goes away with the last one. Numbers start from the records present when the migration runs, and a restored copy has the numbers of its backup.
+
+| What happens | What `highest` says afterwards |
+| --- | --- |
+| One record is lost | The number stays. |
+| A person is erased, or withdraws the consent for that type | A number that came from a record of that person goes, also when the record was lost before. The number goes back to the highest record that remains, so it no longer shows an earlier loss, and a plugin may use a number again. A number that came from somebody else's record stays. |
+| The plugin is removed, and restored within 720 hours | Records and numbers are as they were. |
+| The plugin is removed, and the 720 hours pass | Records and numbers are deleted for good. A later installation starts empty. |
+
+Between the loss of a record and the erasure of its person, Weft remembers whose record gave the number. The **Export personal data** file counts these numbers under `recordSeries`, with the plugin and the type and without the key.
+
+**Time.** A call works on the records of the contact of the job. Records of other people under the same prefix do not slow it down. Limit: a record of this contact that the operator may not see, because of a second subject, still takes a little time, so with very many of them a slow call can hint that they exist, but not whose they are or what they hold.
+
+**Two people in one visit.** A record bound to both contacts is in the series of each, except in an interactive operation, where it is in neither. Records bound to one of them are only in the series of that one: read the other in a job of its own.
+
+The test harness checks the prefix, the type and the grant on `record_key`. It answers `unsupported_type` like Weft, and `grant` where the manifest makes Weft answer `denied`. Your `handle` returns `{ items, highest }`.
+
 ## Company records
 
 ### Records with subjects
@@ -851,6 +1103,10 @@ Pass a non-null `nextCursor` as `cursor` on the next call. Pages can end early a
 From `0101_company_record_access`, use `"companySchemas": { "sync.cursor": { "scope": "company", "access": "owner" } }` for a type reserved to active company owners. Keep the corresponding field grants. The database checks the web session on each operation, including calls from plugin code. Historical import requires the owner’s authenticated import session. Omitting `access` keeps the standard company rules. The only other value is [`"plugin.reserved"`](#let-a-few-people-read-a-record-type). Subject-bound types with `access` are invalid.
 
 Adding `"access": "owner"` also restricts existing rows. You cannot restore a previous package that lacks this restriction. The current version stays installed and `restorePlugin` returns `restore_would_widen_access`. To bring back earlier behavior, publish a newer version that keeps `"access": "owner"` on the type. Reinstalling cannot remove the restriction from retained data. Refresh the runner report after applying the migration.
+
+From `0134_sheet_access`, a flow without `"access": "owner"` cannot use an owner-only type as its `catalog`, not even for the owner, because the sheet that it saves is open. It answers `source_unavailable`. If a package installed later declares the type open, the older rows stay the owner's: only a flow with `"access": "owner"` reads them, in the owner's session.
+
+The access of a type closes its records, not the copies already made. A sheet confirmed before a type became owner-only keeps the values it froze, and opens as its own flow says. The same is true of the documents made from that sheet. To close the sheets too, declare `"access": "owner"` on the flow, and check the older sheets before you rely on it: they keep the access they were confirmed with.
 
 Omit subject policies, contact fields, link grants, `visibility`, `publicFields` and consent bindings. Upgrades cannot change a type's scope. Use the historical import source key for replay. Interactive writes take no idempotency key. No new MCP tools are available.
 
@@ -957,7 +1213,7 @@ A flow (`content.flow`, see the [workshop example](https://github.com/weftcrm/we
 These parts are optional. A flow that uses none of them keeps working as before.
 
 - **Conditions.** Add `"when": { "field": "layout", "in": ["two"] }` to a step, a side or a field. The field must be an earlier single choice, and the values must be its options. `when` may also be a list of one to four such conditions, all of which must hold: `"when": [{ "field": "model", "in": ["plus"] }, { "field": "origin", "in": ["typed"] }]`. There is no "or" and no nesting. A hidden step hides its blocks. A hidden side hides its fields until the next side or the next step. The answers of hidden blocks are dropped on the server: they are never saved and never sent to the plugin.
-- **Reading a confirmed sheet.** A `sheet` block reads a confirmed sheet of another flow of the same plugin: `{ "component": "sheet", "name": "survey", "from": { "slot": "contact.detail.tab" }, "fields": ["width", "finish"] }`. The other view must confirm sheets and declare those fields. The operator chooses from the sheets that person may see, newest first, by number. On every read and at confirmation the server checks the person's consent, assignment, site and access again. Only the latest version of a sheet can be read, never a sheet with a removed declared field, and only the values of the sheet's own person. Old values without a recorded proof stay closed after a No in the consent history, even after a later ordinary yes. The new sheet records the number, version and date of each sheet it read. A sheet that can no longer be read answers `source_unavailable`.
+- **Reading a confirmed sheet.** A `sheet` block reads a confirmed sheet of another flow of the same plugin: `{ "component": "sheet", "name": "survey", "from": { "slot": "contact.detail.tab" }, "fields": ["width", "finish"] }`. The other view must confirm sheets and declare those fields. The operator chooses from the sheets that person may see, newest first, by number. On every read and at confirmation the server checks the person's consent, assignment, site and access again. Only the latest version of a sheet can be read, never a sheet with a removed declared field, and only the values of the sheet's own person. Old values without a recorded proof stay closed after a No in the consent history, even after a later ordinary yes. The new sheet records the number, version and date of each sheet it read. A sheet that can no longer be read answers `source_unavailable`. From `0134_sheet_access`, a flow without `"access": "owner"` cannot read a sheet of an owner-only flow, not even in the owner's session, because its own sheet would show those values to other people. The open page repeats this check for the chosen sheets and records. After a refusal it removes them, their proposals and the results, and keeps what the operator typed.
 - **People.** A `person` block chooses the quote's contact or a contact linked to it (a contact relation) that the operator may work on. A side with `"person": "person_a"` belongs to that person until the next side or the next step. The same side letter may return in a later step, always with the same person; it appears at most once per step. Each protected field belongs to the person of its side, or to the document's subject, and needs that person's own consent. A side whose person is not chosen has no owner: its protected fields stay closed and never fall back to the subject. The server derives each owner from the manifest and the chosen people and refuses any other. One person's No or withdrawal closes only that person's fields. A minor answers through a parent or guardian, as for any consent request. The confirmed sheet stores, for each protected value, its person and its purpose, so a later erasure for one person and one purpose removes only those values.
 - **Proposals.** A field can declare `"prefill": { "from": "survey", "field": "width" }` to propose a value from an earlier sheet or picked record. A flow with code can also declare `propose`, a read operation that returns `{ "values": { … } }` for the open fields of one step. A protected source value is proposed only for a protected field of the same person and the same purpose; `weft plugin check` refuses any other `prefill`, and the server checks it again with the people really chosen. `propose` receives the protected data of one person only when every field it may fill in that call is protected for that person and purpose; otherwise that data is left out of its input. The rule covers every part of the input: earlier answers, the values of chosen sheets, the saved sheet, and the subject's line body and linked records, which belong to the subject. Ids, totals, the catalogue and picked company records are always included. Any other part of the context is never sent to `propose`. The saved sheet's output and decisions, and the values it read from other sheets, are never sent. A calculation, by contrast, receives every shown answer, because its result goes back only to the page and the sheet, and the sheet empties that output when any of its values is closed. The dialog shows each proposal beside its field. The operator accepts it or types another value; nothing is confirmed by itself. The sheet records for each value whether it was proposed or typed. The server proposes again at confirmation and refuses a value marked as proposed that it would not propose now.
 - **Catalogue pages.** A `pick` block chooses one record of the flow's `catalog` by search: `{ "component": "pick", "name": "stock", "show": "name", "order": "asc" }`. Pages hold 20 records in the declared order, with an explicit next page; nothing is cut silently. The catalogue is then never sent whole to the plugin, only the picked record.
@@ -1158,3 +1414,5 @@ The host sends empty values and a typed context. See `OrderDocumentInput`, `Supp
 A purchase field must be an unprotected choice whose saved value occurs in its declared options. If a purpose erasure declaration covers the record or names the field, Weft excludes it even when the plugin lists it as a purchase field. The host freezes the remaining choices and sides at confirmation. A required unprotected note contributes only a presence flag. A fiscal pack declares `fiscalIdentifiers` as an array of labels, empty if none apply. An absent declaration blocks issue. Existing revisions without that evidence cannot acquire it from a later installation.
 
 Declare `technicalKinds` on `documents` for line kinds that require a sheet. A missing required sheet blocks issue. Other lines without a binding have `technical: "not_applicable"`. The owner selects the installed version, reviews its rows and enters the company details and supplier codes. In the order, **Tax review** records the case for the exact revision and signed-in owner. Sales derives the pack, buyer type, date and regime from the revision. Never place health data in settings or static rows.
+
+From `0134_sheet_access`, a supplier PDF follows the sheet it was made from. Who may not open the sheet does not find the PDF among the contact's files, its link in the quote or its facts in the history. For a flow with `"access": "owner"` that is everybody except the owner. An open page asks again every 15 seconds while it holds a document or a link, or waits for one. It keeps them only while the server says yes to the person who opened the page: a refusal, an ended session, an error or no answer within 20 seconds closes the whole block of documents, with its list. One button loads the page again, and the server decides what the person may still see. A new link appears after one more yes. The rest of the page stays. A file already downloaded stays with the person who downloaded it.

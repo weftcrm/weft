@@ -13,12 +13,13 @@ import {
   PRODUCT_CREATED_REF,
   REGIME_CHECKED_REF,
   REGIME_SELECTED_REF,
+  type SeenInput,
   VARIANT_CREATED_REF,
 } from "./catalog-actions.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
-import { lineRefusal } from "./quotes.ts";
+import { type LineLabel, lineRefusal } from "./quotes.ts";
 import { MONEY_CAP } from "./tax.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: names must not contain controls.
@@ -56,7 +57,23 @@ function amountOf(value: unknown): string {
   return value.toString();
 }
 
-function refusal(error: unknown): never {
+/**
+ * What a person saw of a price before they changed it. The change is refused with the problem
+ * "price_changed" when the price is another one by the time of the save.
+ */
+export type SeenPrice = Pick<CatalogPrice, "amountMinor" | "withdrawn" | "line">;
+
+function seenOf(seen: SeenPrice | null): SeenInput {
+  if (seen === null) return null;
+  const { amountMinor, withdrawn, line } = seen;
+  const kind = line?.kind ?? null;
+  if (typeof withdrawn !== "boolean" || (kind !== null && typeof kind !== "string"))
+    throw new CatalogInputError("a price is seen with its amount and its state");
+  return { amountMinor: amountOf(amountMinor), withdrawn, kind };
+}
+
+/** Says why the database refused a change of the catalogue. */
+export function catalogRefusal(error: unknown): never {
   const cause = error instanceof ActionFailedError ? error.cause : error;
   const line = lineRefusal(cause);
   if (line) throw line;
@@ -77,9 +94,9 @@ async function change(
   action: string,
   targetId: string,
   input: unknown,
-): Promise<void> {
+): Promise<boolean> {
   try {
-    await performAction(pool, {
+    const output = await performAction(pool, {
       companyId,
       actor,
       via: "web",
@@ -87,8 +104,9 @@ async function change(
       target: { kind: "catalog", id: targetId },
       input,
     });
+    return output !== "unchanged";
   } catch (error) {
-    refusal(error);
+    catalogRefusal(error);
   }
 }
 
@@ -161,6 +179,11 @@ export async function createPriceList(
   return id;
 }
 
+/**
+ * Sets the amount of a variant in a list. `seen` is the price that the person saw. Without it this is
+ * the first price of the variant there. A price seen as withdrawn goes back on sale. False when the
+ * price was already so: then nothing is saved, and the history gets no fact.
+ */
 export async function setPrice(
   pool: pg.Pool,
   companyId: string,
@@ -168,7 +191,8 @@ export async function setPrice(
   listId: unknown,
   variantId: unknown,
   amountMinor: unknown,
-): Promise<void> {
+  seen: SeenPrice | null = null,
+): Promise<boolean> {
   if (
     typeof listId !== "string" ||
     listId === "" ||
@@ -177,10 +201,11 @@ export async function setPrice(
   ) {
     throw new CatalogInputError("a price needs a list and a variant");
   }
-  await change(pool, companyId, actor, PRICE_SET_REF, variantId, {
+  return change(pool, companyId, actor, PRICE_SET_REF, variantId, {
     listId,
     variantId,
     amountMinor: amountOf(amountMinor),
+    seen: seenOf(seen),
   });
 }
 
@@ -192,21 +217,25 @@ export async function linkPrice(
   priceId: string,
   kind: string,
   item: LineItem,
+  seen: SeenPrice,
 ): Promise<void> {
   await change(pool, companyId, actor, PRICE_LINKED_REF, priceId, {
     kind,
     item: JSON.stringify(item),
+    seen: seenOf(seen),
   });
 }
 
-/** Takes a price off sale. Quotes that hold it keep it; setPrice puts it back on sale. */
+/** Takes a price off sale. Quotes that hold it keep it; setPrice puts it back on sale
+ * for a person who saw it withdrawn. False when it was withdrawn already. */
 export async function withdrawPrice(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
   priceId: string,
-): Promise<void> {
-  await change(pool, companyId, actor, PRICE_WITHDRAWN_REF, priceId, {});
+  seen: SeenPrice,
+): Promise<boolean> {
+  return change(pool, companyId, actor, PRICE_WITHDRAWN_REF, priceId, { seen: seenOf(seen) });
 }
 
 /** The owner selects exactly one enabled regime. Nothing is chosen automatically. */
@@ -254,7 +283,7 @@ export interface CatalogPriceList {
 }
 
 /** An article of a checked line kind: the fields that name it and their values. */
-type LineItem = Readonly<Record<string, string | number>>;
+export type LineItem = Readonly<Record<string, string | number>>;
 
 export interface CatalogPrice {
   readonly id: string;
@@ -408,6 +437,39 @@ export async function readTaxReadiness(
   });
 }
 
+/** A field that names an article, with its closed list or its range of whole numbers. */
+export interface PricedField {
+  readonly key: string;
+  readonly name: LineLabel;
+  readonly values?: Readonly<Record<string, LineLabel>>;
+  readonly min?: number;
+  readonly max?: number;
+}
+export interface PricedKind {
+  readonly key: string;
+  /** Null when the plugin of the kind is off or damaged. */
+  readonly name: LineLabel | null;
+  readonly item: readonly PricedField[] | null;
+}
+
+/** The kinds of line whose price names an article, in the words of their signed cards. */
+export async function listPricedKinds(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<readonly PricedKind[]> {
+  try {
+    return await asViewer(pool, companyId, actor, async (client) => {
+      const sql = "select weft.catalog_line_kinds() as kinds";
+      return (await client.query<{ kinds: readonly PricedKind[] }>(sql)).rows[0]?.kinds ?? [];
+    });
+  } catch (error) {
+    // The database is older than this process: the prices are there without their articles.
+    if ((error as { code?: string } | null)?.code === "42883") return [];
+    throw error;
+  }
+}
+
 /** The line the selected pack computes. The database clock chooses the rate. */
 export async function readTaxLine(
   pool: pg.Pool,
@@ -417,23 +479,40 @@ export async function readTaxLine(
   vatIncluded: boolean,
   category: string,
 ): Promise<TaxLineView> {
+  const amounts = [{ amountMinor, vatIncluded }];
+  const [line] = await readTaxLines(pool, companyId, actor, amounts, category);
+  return line ?? { code: "invalid", netMinor: null, vatMinor: null, grossMinor: null };
+}
+
+/** The same for many amounts, in their order and with one question. */
+export async function readTaxLines(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  amounts: readonly { readonly amountMinor: bigint; readonly vatIncluded: boolean }[],
+  category: string,
+): Promise<readonly TaxLineView[]> {
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<{
       code: string;
       net_minor: string | null;
       vat_minor: string | null;
       gross_minor: string | null;
-    }>("select code, net_minor, vat_minor, gross_minor from weft.tax_line($1, $2, $3)", [
-      amountMinor.toString(),
-      vatIncluded,
-      category,
-    ]);
-    const row = result.rows[0];
-    return {
-      code: row?.code ?? "invalid",
-      netMinor: minor(row?.net_minor),
-      vatMinor: minor(row?.vat_minor),
-      grossMinor: minor(row?.gross_minor),
-    };
+    }>(
+      `select l.code, l.net_minor, l.vat_minor, l.gross_minor
+         from unnest($1::bigint[], $2::boolean[]) with ordinality a(amount, vat_included, n)
+         cross join lateral weft.tax_line(a.amount, a.vat_included, $3) l order by a.n`,
+      [
+        amounts.map(({ amountMinor }) => amountMinor.toString()),
+        amounts.map(({ vatIncluded }) => vatIncluded),
+        category,
+      ],
+    );
+    return result.rows.map((row) => ({
+      code: row.code,
+      netMinor: minor(row.net_minor),
+      vatMinor: minor(row.vat_minor),
+      grossMinor: minor(row.gross_minor),
+    }));
   });
 }

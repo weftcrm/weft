@@ -1,0 +1,158 @@
+# Plugin screen guards
+
+Each row of [`screen-mutants.mjs`](../scripts/screen-mutants.mjs) takes one guard of the [plugin screens](decisions.md#a-plugin-draws-a-full-page-in-a-frame-that-weft-does-not-trust) away and runs the tests that must notice. The runner first checks that those tests pass with the guard in place. A row counts as caught only when a test ran and failed.
+
+The runner changes files of the checkout and puts them back, so run it where nobody else works. It needs `DATABASE_URL` and the three browsers ([how to install them](../CONTRIBUTING.md#browser-engine-tests)). Pass names to run some rows only:
+
+```sh
+node scripts/screen-mutants.mjs second-policy guard-webrtc
+```
+
+The attribute `sandbox` of the frame repeats the header, and the tests also run without the attribute: `sandbox` and `own-origin` change the header alone. Where two guards stop the same thing, the row removes both, because one alone changes nothing that a test can see: `guard-webrtc` and `guard-history` also remove the check in front of the publisher's script, `guard-links` and `guard-new-names` also remove the check at the end of the guard, `guard-checks-itself` weakens both checks of the guard, and `only-weft-page` also removes `frame-ancestors`.
+
+**Measured on 2026-12-24:** all 140 rows were caught, in the engine or on the server in the last column. After the screen got its second contact, 39 rows were run again: the ones about the second contact, the check, the name, the calls and the guide. On macOS the WebKit rows need an unlocked screen: WebKit draws no frame behind a locked one.
+
+| Row                   | What it protects                                                      | Measured in   |
+| --------------------- | --------------------------------------------------------------------- | ------------- |
+| `frame-policy`        | The policy of the frame's document allows no address.                 | Chromium      |
+| `second-policy`       | Only inline scripts run, so a hash cannot let an external script in.  | Firefox       |
+| `frame-address`       | Weft's page lets its frame load one address.                          | WebKit        |
+| `sandbox`             | The frame opens no tab and moves no page around it.                   | Chromium      |
+| `own-origin`          | The frame has an origin of its own, with no cookie and no storage.    | Chromium      |
+| `guard-webrtc`        | The guard takes WebRTC away.                                          | WebKit        |
+| `guard-history`       | The guard takes the history functions away.                           | Firefox       |
+| `guard-locked`        | What the guard took cannot be put back.                               | Chromium      |
+| `guard-checks-itself` | The guard gives no `weft` when the browser left a way back.           | Chromium      |
+| `proof-finished`      | The publisher's script does not start before the guard has finished.  | Chromium      |
+| `proof-here`          | The publisher's script does not start in a document inside the frame. | Firefox       |
+| `guard-links`         | The guard takes away the ways to write a link that connects.          | WebKit        |
+| `guard-attribute`     | `setAttribute` cannot write the `rel` of a link.                      | WebKit        |
+| `guard-new-names`     | The newer functions that read HTML go too.                            | WebKit        |
+| `guard-nested`        | The frame cannot fill a document inside it.                           | Firefox       |
+| `call-unsendable`     | A value that cannot be sent gives an answer.                          | Chromium      |
+| `call-time`           | A call without an answer ends.                                        | Chromium      |
+| `call-late`           | A call that is over never leaves, also when the port comes late.      | Chromium      |
+| `call-end`            | The end of the view ends its calls.                                   | Chromium      |
+| `guide-example`       | The example of the guide runs as a classic script.                    | Chromium      |
+| `cover-until-ready`   | The frame is hidden until a guarded document answers.                 | Chromium      |
+| `close-without-ready` | A frame that never answers is closed.                                 | Chromium      |
+| `one-document`        | A second document in the frame closes the view.                       | Chromium      |
+| `message-budget`      | More than 60 messages in 10 seconds close the view, pongs included.   | Chromium      |
+| `message-form`        | A message with one more field closes the view.                        | Chromium      |
+| `silent-frame`        | A frame that stops answering is closed.                               | Chromium      |
+| `interrupted`         | A view that ended with its tab does not open by itself.               | Chromium      |
+| `own-operations`      | The page passes on only the operations of the screen.                 | Chromium      |
+| `contact-of-the-page` | The page chooses the contact.                                         | Chromium      |
+| `same-key`            | A repeated write keeps its key.                                       | Chromium      |
+| `one-call`            | One call runs at a time.                                              | Chromium      |
+| `call-budget`         | 30 calls a minute.                                                    | Chromium      |
+| `proposal-fields`     | A proposed line has only fields of the signed card.                   | Chromium      |
+| `proposal-values`     | A proposed line has only values of the signed card.                   | Chromium      |
+| `proposal-shape`      | A proposed line has a kind and data, and nothing beside them.         | Chromium      |
+| `proposal-count`      | A proposal has at most 8 lines.                                       | Chromium      |
+| `refusal-closes`      | A refused check closes the view.                                      | Chromium      |
+| `two-minutes`         | Two minutes without an answer close the view.                         | Chromium      |
+| `weak-network`        | One failed check does not close the view.                             | Chromium      |
+| `cover-after-sleep`   | After a sleep the view is covered until the rights are confirmed.     | Chromium      |
+| `check-after-return`  | A check from before the return does not uncover the view.             | Chromium      |
+| `ready-after-return`  | A frame that is ready after the return stays covered.                 | Chromium      |
+| `shared-screen`       | **Shared screen** takes the name out of the document.                 | Chromium      |
+| `name-at-opening`     | A screen opens without the name.                                      | Chromium      |
+| `late-name`           | **Shared screen** stops the name that is still on its way.            | Chromium      |
+| `older-period`        | An answer from before a close, a return or a press counts no more.    | WebKit        |
+| `gate`                | No call leaves after a return before a good check.                    | Chromium      |
+| `after-the-end`       | Nothing leaves after the end, also not the next try of a call.        | Chromium      |
+| `joined-checks`       | Quick returns end in one last check.                                  | Chromium      |
+| `second-names`        | The window of the second contact opens without names.                 | Chromium      |
+| `second-suggested`    | A linked contact is suggested and never selected.                     | Chromium      |
+| `second-answer`       | The frame hears that a contact was chosen, and not which one.         | Chromium      |
+| `second-argument`     | A wrong third argument does not become a call for the first contact.  | Chromium      |
+| `second-names-both`   | Each call names both contacts to the server.                          | Chromium      |
+| `second-insists`      | A script cannot keep the window in front of the person.               | Chromium      |
+| `second-lost`         | A lost right on the second contact empties its place.                 | Chromium      |
+| `second-fixed`        | Nobody else takes a place that became empty.                          | Chromium      |
+| `second-late`         | A call of an empty place gives nothing back.                          | Chromium      |
+| `second-list-hidden`  | **Shared screen**, a return and a close take the names away.          | Chromium      |
+| `second-keyboard`     | A script that takes the keyboard from the window ends the screen.     | WebKit        |
+| `second-list-card`    | Only a screen for two gets the list of contacts.                      | Chromium      |
+| `second-list-right`   | The right on the first contact comes before the list.                 | Chromium      |
+| `second-right`        | The page asks for the right on the second contact.                    | PostgreSQL 19 |
+| `second-card`         | The card decides whether the page has a second place.                 | PostgreSQL 19 |
+| `second-call-card`    | The card decides whether a call can name another contact.             | PostgreSQL 19 |
+| `second-call-right`   | A call needs the right on both contacts before it starts.             | PostgreSQL 19 |
+| `second-save-right`   | A call needs the right on both contacts before it saves.              | PostgreSQL 19 |
+| `second-number`       | The card takes only the number two.                                   | manifest      |
+| `name-in-title`       | No title holds the name.                                              | Chromium      |
+| `password-note`       | The bar says that Weft asks for no password.                          | Chromium      |
+| `only-weft-frame`     | The document is not given to a tab.                                   | Chromium      |
+| `only-weft-page`      | The document is not given to a frame of another site.                 | Chromium      |
+| `wait-when-busy`      | Opening waits for a short lock of the same person.                    | Chromium      |
+| `check-origin`        | The check answers no page of another site.                            | Chromium      |
+| `check-package`       | The check compares the package that is open.                          | Chromium      |
+| `screen-person`       | A person who may start nothing is refused before the files are read.  | PostgreSQL 19 |
+| `screen-branch`       | A person without a branch gets no document.                           | PostgreSQL 19 |
+| `screen-right`        | A right to something else is not a right to read contacts.            | PostgreSQL 19 |
+| `screen-review`       | A restored copy under review gives no document.                       | PostgreSQL 19 |
+| `one-rule`            | The context of a call asks the function that the document asks.       | PostgreSQL 19 |
+| `rights-unchanged`    | The shared rule refuses nobody who had a right before.                | PostgreSQL 19 |
+| `one-answer`          | Every refusal is the same answer.                                     | PostgreSQL 19 |
+| `owner-reason`        | The owner sees that the files of a screen cannot be read.             | PostgreSQL 19 |
+| `published-tab`       | A published installation shows only the links of the tab.             | PostgreSQL 19 |
+| `served-package`      | The document and the check belong to the package that was asked for.  | PostgreSQL 19 |
+| `contact-opening`     | Without the contact, the opening and the check say one thing.         | PostgreSQL 19 |
+| `contact-call`        | Without the contact, a call says one thing.                           | PostgreSQL 19 |
+| `contact-lost`        | A contact lost during a call hides why the plugin stopped too.        | PostgreSQL 19 |
+| `saved-step`          | A save that outlives its page leaves its key for the next question.   | PostgreSQL 19 |
+| `screen-contact`      | The person may open this contact with this plugin.                    | PostgreSQL 19 |
+| `call-package`        | A call from an older package is refused.                              | PostgreSQL 19 |
+| `call-operation`      | A call names an operation of its screen.                              | PostgreSQL 19 |
+| `call-screen`         | A call names a screen of the live package.                            | PostgreSQL 19 |
+| `stored-digest`       | A stored file is compared with its digest at each read.               | PostgreSQL 19 |
+| `restored-files`      | A version without its files does not come back.                       | PostgreSQL 19 |
+| `enabled-files`       | A plugin with a changed file is not enabled.                          | PostgreSQL 19 |
+| `unsigned-screens`    | A card without a signed package cannot have screens.                  | PostgreSQL 19 |
+| `absent-file`         | A declared file is in the package.                                    | PostgreSQL 19 |
+| `text-of-a-file`      | A file can be shown unchanged.                                        | PostgreSQL 19 |
+| `price-amount`        | A new amount is saved only on the price that the person saw.          | PostgreSQL 19 |
+| `price-restore`       | A price goes back on sale only as the person saw it.                  | PostgreSQL 19 |
+| `price-withdraw`      | A price is withdrawn only as the person saw it.                       | PostgreSQL 19 |
+| `price-link`          | A price is linked only as the person saw it.                          | PostgreSQL 19 |
+| `price-state`         | A new amount does not put a withdrawn price back on sale.             | PostgreSQL 19 |
+| `price-same`          | A second press of the same button says that nothing was saved.        | PostgreSQL 19 |
+| `price-controls`      | The page offers a withdrawal only to who may withdraw.                | PostgreSQL 19 |
+| `price-once`          | A price with an article is not offered for another one.               | PostgreSQL 19 |
+| `import-origin`       | Only a page of Weft sends a file of prices.                           | PostgreSQL 19 |
+| `import-unread`       | No byte of a file is read while Sales or the tax regime is not ready. | PostgreSQL 19 |
+| `import-body`         | The server stops reading a body that is too large.                    | PostgreSQL 19 |
+| `import-right`        | Who may not read and add prices sends no file.                        | PostgreSQL 19 |
+| `import-sales`        | No import while Sales is off.                                         | PostgreSQL 19 |
+| `import-regime`       | No import before the tax regime is verified.                          | PostgreSQL 19 |
+| `import-digest`       | A confirmation is for the file and the prices of its exam.            | PostgreSQL 19 |
+| `import-lock`         | Two confirmations wait for each other.                                | PostgreSQL 19 |
+| `import-again`        | The exam is repeated under the lock of the save.                      | PostgreSQL 19 |
+| `import-trace`        | The second of two confirmations says that the prices are there.       | PostgreSQL 19 |
+| `import-barrier`      | The save asks again whether Sales is on.                              | PostgreSQL 19 |
+| `import-waited`       | The save asks again after the wait for the lock.                      | PostgreSQL 19 |
+| `import-kept`         | The save asks again when the last row is written.                     | PostgreSQL 19 |
+| `import-read`         | Who may not read the prices is not told that all is new.              | PostgreSQL 19 |
+| `import-proof`        | The session and the rights are proved before an answer.               | PostgreSQL 19 |
+| `import-session`      | A lost session or right gets an empty 403.                            | PostgreSQL 19 |
+| `import-viewer`       | The session is of the person who asks.                                | PostgreSQL 19 |
+| `import-busy`         | A long wait for the lock says that the server is busy.                | PostgreSQL 19 |
+| `import-pool`         | So does a long wait for a connection.                                 | PostgreSQL 19 |
+| `import-number`       | A number that Weft would round is refused.                            | unit test     |
+| `import-unseen`       | A name with a hidden character is refused.                            | unit test     |
+| `import-whole`        | One refused row refuses the file.                                     | PostgreSQL 19 |
+| `import-amount`       | Another amount than the one in Sales is refused.                      | unit test     |
+| `import-withdrawn`    | A withdrawn price gets no article.                                    | unit test     |
+| `import-article`      | An article that the plugin does not know is refused.                  | unit test     |
+| `import-link`         | Who may not link a price imports no article.                          | unit test     |
+| `import-closed`       | The file has only its own fields.                                     | unit test     |
+| `import-rows`         | A file has at most 100 prices.                                        | unit test     |
+| `import-bytes`        | A file has at most 64 KB.                                             | unit test     |
+| `card-operation`      | A screen names only interactive operations.                           | manifest      |
+| `card-tab`            | The plugin has the tab that opens the screen.                         | manifest      |
+| `card-twice`          | A screen id appears once.                                             | manifest      |
+| `closing-tag`         | A file cannot end the element around it.                              | manifest      |
+
+The rows that begin with `price-` belong to the page of the price lists and use the same script. All eight were caught on 2026-12-24.

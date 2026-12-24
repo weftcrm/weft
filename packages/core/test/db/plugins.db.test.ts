@@ -2707,6 +2707,10 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0130_checked_lines.sql",
     "packages/core/migrations/0131_interactive_operations.sql",
     "packages/core/migrations/0132_larger_card.sql",
+    "packages/core/migrations/0133_record_series.sql",
+    "packages/core/migrations/0134_sheet_access.sql",
+    "packages/core/migrations/0135_interactive_person.sql",
+    "packages/core/migrations/0137_linked_records.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6884,6 +6888,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.plugin_sheets":
       "Restricted plugin subject links require export and erasure review. Signed sheets survive purge. S69a redacts protected values on health withdrawal.",
     "weft.plugin_numbers": "Plugin transport and installation state, no core subject mapping",
+    "weft.plugin_record_runs":
+      "The highest number of a record numbering. It goes with the last record, and an erasure lowers it.",
     "weft.plugin_write_receipts":
       "Plugin transport and installation state, no core subject mapping",
     "weft.plugins": "Plugin transport and installation state, no core subject mapping",
@@ -10165,10 +10171,12 @@ it("commits interactive sheets, decisions and audit exactly once and rolls back 
       publishers: { bottega: [publisher.publicKey] },
     }),
   );
-  const manifest = await readFile(
-    new URL("../../../../examples/workshop/manifest.json", import.meta.url),
-    "utf8",
+  const card = JSON.parse(
+    await readFile(new URL("../../../../examples/workshop/manifest.json", import.meta.url), "utf8"),
   );
+  // This package is data only: it carries no file for a screen.
+  delete card.screens;
+  const manifest = JSON.stringify(card);
   const id = "com.example.workshop";
   expect(checkManifestJson(manifest)).toMatchObject({ ok: true });
   const raw = JSON.stringify(
@@ -13269,7 +13277,7 @@ it("reads only the latest open source sheet, under the 0119 history rule, and re
   }
 }, 60000);
 
-it("lists only reachable people, owner records for owners, and removes one person's values on health withdrawal", async () => {
+it("lists only reachable people, no owner records, and removes one person's values on health withdrawal", async () => {
   const h = await reviewHarness((m) => {
     m.data.consentEvidence.healthPurposes = ["archive"];
   });
@@ -13319,7 +13327,7 @@ it("lists only reachable people, owner records for owners, and removes one perso
     expect(
       await call(row, { ...lineOpen, phase: "check", values: { ...two, person_b: relative } }),
     ).toMatchObject({ status: "ok", people: { [relative]: { consent: "yes" } } });
-    // Records only the company owner may see stay out of a page for anyone else.
+    // Records only the company owner may see stay out of a page of an open flow.
     await admin.query(
       "insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value,company_scoped,owner_only) values($1,$2,'workshop.stock','secret','Stock','{\"name\":\"Owner stock\"}',true,true),($1,$2,'workshop.stock','plain','Stock','{\"name\":\"Plain stock\"}',true,false)",
       [h.tenant, h.plugin],
@@ -13338,7 +13346,8 @@ it("lists only reachable people, owner records for owners, and removes one perso
           list: { field: "stock", query: "", page: 0 },
         })
       ).options?.items.map((i) => i.id);
-    expect(await stockPage()).toEqual(["secret", "plain"]);
+    // This flow is open, so the sheet it saves is too: the row stays out for the owner as well.
+    expect(await stockPage()).toEqual(["plain"]);
     const ownerRole = (
       await admin.query("select id from weft.roles where company_id=$1 and ready_key='owner'", [
         h.tenant,

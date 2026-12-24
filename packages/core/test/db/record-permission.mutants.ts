@@ -31,7 +31,7 @@ const CARD = "refuses a card that names a reserved type anywhere but in its decl
 const FIXED = "fixes a reserved type when it is declared";
 const STOPPED = "closes a reserved type to everybody while its plugin is off, damaged or removed";
 
-const mutant = (test: string, fails: string, fn: string, from: string, to: string) =>
+export const mutant = (test: string, fails: string, fn: string, from: string, to: string) =>
   ({ test, fails, fn, from, to }) satisfies RecordMutant;
 
 export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {

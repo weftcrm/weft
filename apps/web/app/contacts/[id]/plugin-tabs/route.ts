@@ -6,6 +6,7 @@ import {
   issuePluginContext,
   listContactPrivateAssets,
   listConversationThreads,
+  listPluginScreens,
   loadOfficialPlugin,
   loadPrivatePlugin,
   logPluginReloadRefusal,
@@ -57,11 +58,20 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         const verified =
           (await loadOfficialPlugin(host, company, tab.pluginId, publisher)) ??
           (await loadPrivatePlugin(host, company, tab.pluginId, publisher));
-        if (verified && verified.answer !== "verified") return null;
+        if (verified && verified.answer !== "verified") {
+          // A published installation runs no code in a tab. A screen still opens from there.
+          const found = await listPluginScreens(host, company, tab.pluginId);
+          if (!found) return null;
+          const { title, screens } = found;
+          const { messages } = tab.content;
+          return { pluginId: tab.pluginId, content: { title, messages, blocks: [] }, screens };
+        }
         if (verified !== undefined) {
           const view = verified.manifest.ui.find(({ slot: declared }) => declared === slot);
           if (!view?.content || !isDeepStrictEqual(tab.content, view.content)) return null;
           tab = { ...tab, content: view.content };
+          const screens = verified.manifest.screens?.map(({ id, title }) => ({ id, title }));
+          if (screens) tab = { ...tab, ...{ screens } };
         }
         if (tab.pluginId === CONVERSATIONS_ID && publisher === "weft") {
           const { rows } = await listConversationThreads(pool, company, person, { contactId: id });

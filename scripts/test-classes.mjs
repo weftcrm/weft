@@ -24,6 +24,7 @@ export const TEST_CLASSES = Object.freeze({
       "**/*.db.test.tsx",
       "**/*.browser.test.ts",
       "**/*.browser.test.tsx",
+      "**/*.engines.test.ts",
     ]),
   }),
   db: Object.freeze({
@@ -53,6 +54,15 @@ export const TEST_CLASSES = Object.freeze({
     include: Object.freeze(["**/*.browser.test.ts", "**/*.browser.test.tsx"]),
     exclude: Object.freeze([...IGNORED]),
     publish: Object.freeze(["**/*.public.browser.test.ts", "**/*.public.browser.test.tsx"]),
+  }),
+  // Tests of what a browser itself enforces, in Chromium, Firefox and WebKit. Vitest runs
+  // them and they open the three browsers through Playwright's library, so they leave no
+  // report, screenshot or trace, and the browser suite above stays a Chromium suite.
+  engines: Object.freeze({
+    runner: "vitest",
+    script: "test:engines",
+    include: Object.freeze(["**/*.engines.test.ts"]),
+    exclude: Object.freeze([...IGNORED]),
   }),
 });
 

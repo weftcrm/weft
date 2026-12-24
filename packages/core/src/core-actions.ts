@@ -2094,6 +2094,8 @@ const CORE = createActionRegistry([
         version: 1,
         target: "contact",
         allow: { system: [], grant: { resource: "contact", operation: "read", fields: ["files"] } },
+        // The details name the file, so that the history can ask for its access.
+        ...(event === "declared_read" ? {} : { content: { keepDays: 365 } }),
         undo: { kind: "none", reason: "Original access is recorded by the file service." },
         async run() {
           throw new Error("Use the file service");
@@ -2631,7 +2633,8 @@ export const authorize = CORE.authorize;
 /**
  * Carries out a call to an action of the core and records its fact: one
  * "succeeded" fact with the effect, or one "failed" fact and nothing else, or no
- * fact when the call is denied. See ActionRegistry.perform (audit.ts).
+ * fact when the call is denied or finds everything as it asks (ActionOutcome.unchanged).
+ * See ActionRegistry.perform (audit.ts).
  */
 export const performAction = CORE.perform;
 

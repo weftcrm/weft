@@ -10,7 +10,7 @@ export function workshopFiles(directory: string, executable = true) {
     state = "workshop.state",
     source = "workshop.sample",
     catalog = "workshop.stock";
-  manifest.data.adds.companyRecordTypes = [proof, state, source, catalog];
+  manifest.data.adds.companyRecordTypes.push(proof, state, source);
   manifest.data.companySchemas = {
     ...manifest.data.companySchemas,
     [proof]: { immutable: true },
@@ -79,5 +79,7 @@ export function workshopFiles(directory: string, executable = true) {
   return {
     "manifest.json": JSON.stringify(manifest),
     "plugin.mjs": readFileSync(join(directory, "plugin.mjs"), "utf8"),
+    "screens/guide.css": readFileSync(join(directory, "screens/guide.css"), "utf8"),
+    "screens/guide.js": readFileSync(join(directory, "screens/guide.js"), "utf8"),
   };
 }

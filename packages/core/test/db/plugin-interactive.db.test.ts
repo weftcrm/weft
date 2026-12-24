@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
-import { mkdtemp, rm } from "node:fs/promises";
+import { chmod, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
 import pg from "pg";
-import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
 import {
   answerConsent,
@@ -21,6 +21,7 @@ import {
   encodePrivateTrustConfig,
   type InteractiveRequest,
   inspectPrivatePluginPackage,
+  installPlugin,
   installPrivatePlugin,
   issueConsent,
   issueInstallCode,
@@ -29,11 +30,16 @@ import {
   listPluginRecords,
   MIGRATOR_ROLE,
   mergeContacts,
+  openPluginScreen,
   type PluginContextTarget,
   parsePrivateTrustConfig,
+  pluginsWithUnreadableScreens,
   RUNTIME_ROLE,
+  readPluginScreen,
+  readPluginScreenAs,
   readRoles,
   releasePluginContext,
+  restorePlugin,
   runInteractiveOperation,
   setPersonRoles,
   setPersonSites,
@@ -50,6 +56,7 @@ import {
   readPluginRecord,
   writePluginRecord,
 } from "../../src/plugin-context.ts";
+import { sha256 } from "../../src/plugin-runner/artefact-store.ts";
 import { RunnerError } from "../../src/plugin-runner/errors.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
 import { MAX_INTERACTIVE_READ, MAX_INTERACTIVE_WRITES } from "../../src/plugin-runner/index.ts";
@@ -96,6 +103,8 @@ const stage: {
     signal: AbortSignal,
   ) => Promise<unknown>;
   after: () => Promise<void>;
+  /** How the run ends when the plugin never starts. */
+  unstarted?: string | undefined;
 } = { waiting: async () => {}, plugin: async () => ({}), after: async () => {} };
 let opened = 0;
 let ran = 0;
@@ -110,6 +119,7 @@ function fakeSupervisor(): Awaited<ReturnType<typeof supervisor.startTargetSuper
         ...(work.signal ? [work.signal] : []),
       ]);
       if (!(await work.current(signal))) return "context_denied";
+      if (stage.unstarted) return stage.unstarted;
       try {
         let input: unknown;
         await work.start((value) => {
@@ -316,6 +326,7 @@ beforeEach(() => {
   stage.waiting = async () => {};
   stage.plugin = async ({ values }) => ({ total: Number(values.width) * 2 });
   stage.after = async () => {};
+  stage.unstarted = undefined;
   opened = 0;
   ran = 0;
   seen = [];
@@ -457,7 +468,15 @@ it("answers a read and a write, and keeps no answer", async () => {
   const id = await contact();
   expect(await call(id, price)).toEqual({ status: "ok", output: { total: 42 } });
   expect(await rows(id)).toEqual([]);
-  expect(seen).toEqual([{ operation: "panels.price@1", recordId: id, values: { width: 21 } }]);
+  expect(seen).toEqual([
+    {
+      operation: "panels.price@1",
+      recordId: id,
+      operatorId: seller.id,
+      siteId: site,
+      values: { width: 21 },
+    },
+  ]);
 
   stage.plugin = saving;
   const key = randomUUID();
@@ -671,10 +690,10 @@ it("saves one of two equal calls that run together", async () => {
     await both;
     return result;
   };
-  // The second one waits for the first in the database. On a slow machine that can be `busy`.
+  // The second one waits for the first in the database. On a slow machine it can run out of time.
   const patient = async () => {
     let answer = await call(id, { key });
-    while (answer.status === "busy") answer = await call(id, { key });
+    while (answer.status === "busy" || answer.status === "failed") answer = await call(id, { key });
     return answer;
   };
   const answers = await Promise.all([patient(), patient()]);
@@ -1565,7 +1584,7 @@ it("answers no record that it cannot name to the host", async () => {
 it("keeps the parts of a call away from every role of the application", async () => {
   const open = await admin.query<{ name: string }>(
     `select p.proname as name from pg_proc p where p.pronamespace='weft'::regnamespace
-       and p.proname like 'interactive%' and exists(select from pg_roles r where r.rolname like 'weft%'
+       and (p.proname like 'interactive%' or p.proname='plugin_records_person') and exists(select from pg_roles r where r.rolname like 'weft%'
          and not r.rolsuper and r.oid<>p.proowner and has_function_privilege(r.oid,p.oid,'execute'))
      order by 1`,
   );
@@ -1573,11 +1592,37 @@ it("keeps the parts of a call away from every role of the application", async ()
     "interactive_check",
     "interactive_consent",
     "interactive_issue",
+    "interactive_person",
     "interactive_record_list",
     "interactive_record_read",
+    "interactive_record_series",
     "interactive_record_write",
     "interactive_runner_person",
+    "interactive_start",
   ]);
+});
+
+it("closes a write that came before its check, so an ordinary read finds the record of another contact", async () => {
+  const [id, other] = [await contact(), await contact("Bruno Verdi")];
+  await outside(other, "panels.estimate", "own", "theirs");
+  const digest = (token: string) => createHash("sha256").update(token, "ascii").digest();
+  await within(other, undefined, async (_target, ordinary) => {
+    await within(id, "panels.save@1", async (_own, token) => {
+      const [refused, read] = await asViewer(business, company, seller, async (client) => [
+        await client.query(
+          `select weft.interactive_record_write($1,$2,$3,'create','panels.estimate','early',
+             '{"label":"Early","value":1}',null,null) as answer`,
+          [digest(token), PLUGIN, id],
+        ),
+        await client.query(
+          "select weft.plugin_record_read($1,$2,$3,'panels.estimate','own','{value}') as answer",
+          [digest(ordinary), PLUGIN, other],
+        ),
+      ]);
+      expect(refused?.rows).toEqual([{ answer: { status: "denied" } }]);
+      expect(read?.rows).toMatchObject([{ answer: { status: "ok", record: { value: "theirs" } } }]);
+    });
+  });
 });
 
 it("closes a named catalogue that has a level or belongs to contacts, in the database too", async () => {
@@ -1959,10 +2004,10 @@ it.each(
     (["read", "write"] as const).map((kind) => [name, kind, exchange] as const),
   ),
 )("weighs %s and the records of a %s at one moment", async (_name, kind, exchange) => {
-  // On a slow machine the host reaches its own short limits first and answers `busy`, which decides
+  // On a slow machine the host reaches its own short limits first and answers `failed`, which decides
   // nothing: the same exchange starts again with another contact.
-  let status = "busy";
-  while (status === "busy") status = await atOneMoment(kind, exchange);
+  let status = "failed";
+  while (status === "failed") status = await atOneMoment(kind, exchange);
   // Whether the change that waited has ended when a save asks for the reason is a matter of luck.
   expect(["permission_lost", exchange.status]).toContain(status);
 });
@@ -1996,7 +2041,7 @@ async function atOneMoment(
     const waiting = await blocked(answer);
     if (waiting === undefined) {
       const { status } = await answer;
-      expect(status, "an answer before the exchange").toBe("busy");
+      expect(status, "an answer before the exchange").toBe("failed");
       return status;
     }
     expect(waiting).toContain("interactive_check");
@@ -2132,14 +2177,18 @@ it("takes for a page only the records of its own scope, type and key", async () 
     );
   }
   await admin.query("reset session_replication_role");
-  // The administrator has no row policy, so the statement alone decides.
+  // The administrator has no row policy, so the statement alone decides. It asks for a live session.
+  const root = new pg.Pool({ connectionString: db.adminUrl, max: 1 });
   const page = async (target: string, resource: string, key: string | null = null) =>
     (
-      await admin.query<{ page: { items: { record_key: string }[]; ids: string[] } }>(
-        `select weft.interactive_page(jsonb_populate_record(null::weft.plugin_contexts,
-          jsonb_build_object('company_id',$1::uuid,'target',$2::uuid,'call_target',$3::uuid)),
+      await asViewer(root, company, seller, (client) =>
+        client.query<{ page: { items: { record_key: string }[]; ids: string[] } }>(
+          `select weft.interactive_page(jsonb_populate_record(null::weft.plugin_contexts,
+          jsonb_build_object('company_id',$1::uuid,'target',$2::uuid,'call_target',$3::uuid,'call_linked',false,
+            'person',$7::uuid)),
           $4,$5,array['record_key'],$6,null,50) as page`,
-        [company, id, target, PLUGIN, resource, key],
+          [company, id, target, PLUGIN, resource, key, seller.id],
+        ),
       )
     ).rows[0]?.page.items
       .map((item) => item.record_key)
@@ -2161,6 +2210,7 @@ it("takes for a page only the records of its own scope, type and key", async () 
       expect(await read("scope-c")).toMatchObject({ status: "missing" });
     });
   } finally {
+    await root.end();
     await admin.query("set session_replication_role=replica");
     for (const table of ["plugin_company_records", "plugin_data"])
       await admin.query(`delete from weft.${table} where record_key like 'scope-%'`);
@@ -2417,6 +2467,113 @@ it("says that a full queue and a contended person can be tried again", async () 
   expect(await call(id, { key })).toMatchObject({ status: "ok" });
 });
 
+it("lets a call that never started be sent again, and saves it once", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  stage.plugin = saving;
+  stage.unstarted = "not_started";
+  for (let again = 0; again < 3; again++)
+    expect(await call(id, { key })).toEqual({ status: "busy" });
+  stage.unstarted = undefined;
+  stage.waiting = async () => {
+    throw new RunnerError("not_started");
+  };
+  expect(await call(id, { key })).toEqual({ status: "busy" });
+  stage.waiting = async () => {};
+  expect(ran).toBe(0);
+  expect(await rows(id)).toEqual([]);
+  expect(await receipts(id)).toEqual([]);
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  // The answer of the call that saved was lost, and the page sends the key again.
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(ran).toBe(1);
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("answers busy when the launcher kept a start that was sent, and saves the key once", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  // The host sent the start, and the launcher closed before it reached the plugin.
+  stage.plugin = async () => {
+    throw new RunnerError("not_started");
+  };
+  expect(await call(id, { key })).toEqual({ status: "busy" });
+  expect(await rows(id)).toEqual([]);
+  stage.plugin = saving;
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("answers failed for a plugin that started and broke, and saves nothing twice", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  const broken = ["plugin_exited", "memory_limit", "runtime_failed", "launcher_timeout"];
+  for (const code of broken) {
+    stage.plugin = async (input, rpc) => {
+      // The write is staged, and then the plugin breaks.
+      await saving(input, rpc);
+      throw new RunnerError(code);
+    };
+    expect(await call(id, { key }), code).toEqual({ status: "failed" });
+    expect(await rows(id), code).toEqual([]);
+    expect(await receipts(id), code).toEqual([]);
+  }
+  stage.plugin = saving;
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(ran).toBe(broken.length + 1);
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("never answers busy after the plugin started, and saves nothing twice", async () => {
+  const id = await contact();
+  const key = randomUUID();
+  stage.plugin = saving;
+  const holder = await db.connect("admin");
+  // The plugin ended well, and then the database is too slow to save.
+  stage.after = async () => {
+    stage.after = async () => {};
+    await holder.query("begin");
+    await holder.query("lock table weft.interactive_receipts in access exclusive mode");
+  };
+  expect(await call(id, { key })).toEqual({ status: "failed" });
+  await holder.query("rollback");
+  expect(ran).toBe(1);
+  expect(await rows(id)).toEqual([]);
+  expect(await receipts(id)).toEqual([]);
+  // The same lock before the start is still a call that can be sent again.
+  await holder.query("begin");
+  await holder.query("lock table weft.interactive_receipts in access exclusive mode");
+  expect(await call(id, { key })).toEqual({ status: "busy" });
+  await holder.query("rollback");
+  expect(ran).toBe(1);
+  expect(await call(id, { key })).toMatchObject({ status: "ok" });
+  expect(await call(id, { key })).toEqual({ status: "already_saved" });
+  expect(await rows(id)).toHaveLength(1);
+  expect(await receipts(id)).toHaveLength(1);
+});
+
+it("answers unavailable when the runner could not start or clean up, and logs why", async () => {
+  const id = await contact();
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    for (const code of ["runner_unavailable", "cleanup_failed", "barrier_unavailable"]) {
+      stage.unstarted = code;
+      expect(await call(id), code).toEqual({ status: "unavailable" });
+      expect(log.mock.lastCall?.join(" ")).toBe(
+        `weft plugin runner: interactive operation unavailable ${code}`,
+      );
+    }
+  } finally {
+    log.mockRestore();
+  }
+  expect(await rows(id)).toEqual([]);
+});
+
 it("says in the log why the runner is unavailable, and nothing that a launcher made up", async () => {
   const id = await contact();
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
@@ -2610,4 +2767,733 @@ it("runs the operation of the sample plugin", async () => {
     output: { millimetres: 1400, previous: 1200 },
   });
   expect(await estimate(60, key)).toEqual({ status: "already_saved" });
+
+  // Steps of one visit, in a company type with people.
+  const step = (contactId: string, height: number) =>
+    call(contactId, {
+      pluginId: "com.example.workshop",
+      operation: "workshop.fit@1",
+      input: { visit: "visit-0001", height },
+    });
+  expect(await step(id, 90)).toEqual({ status: "ok", output: { number: 1 } });
+  expect(await step(id, 95)).toEqual({ status: "ok", output: { number: 2, previous: 90 } });
+  // Another contact cannot take a number of this visit, and learns nothing of its steps.
+  expect(await step(await contact("Bruno Verdi"), 70)).toEqual({ status: "conflict" });
+  const steps = await admin.query(
+    `select d.record_key,d.value,s.subject_id from weft.plugin_company_records d
+      join weft.record_subjects s on s.record_id=d.id where d.resource='workshop.fitting' order by 1`,
+  );
+  expect(steps.rows).toEqual([
+    { record_key: "visit-0001_01", value: { height: 90, by: seller.id }, subject_id: id },
+    { record_key: "visit-0001_02", value: { height: 95, by: seller.id }, subject_id: id },
+  ]);
+
+  // What the page asks after that answer: the present state, for this contact alone.
+  const latest = (contactId: string) =>
+    call(contactId, {
+      pluginId: "com.example.workshop",
+      operation: "workshop.latest@1",
+      input: {},
+      key: undefined,
+    });
+  expect(await latest(id)).toEqual({ status: "ok", output: { millimetres: 1400 } });
+  expect(await latest(await contact())).toEqual({ status: "ok", output: {} });
+});
+
+/** The body of 0128, before the part about the person was taken out of it. */
+const RIGHTS_BEFORE_0135 = `create function weft.rights_before_0135(
+  p_person uuid,p_chain text[],p_operation text,p_target uuid
+) returns table(fields text[],revisions uuid[]) language plpgsql stable set search_path='' as $$
+begin
+  if p_operation='core.plugin.records@1' and p_target=weft.require_company()
+    and not weft.record_web_owner(p_person) and exists(
+      select from weft.plugins p where p.plugin_id=any(p_chain) and not exists(
+        select from jsonb_array_elements(p.manifest#>'{data,grants}') g
+        where weft.company_only(p.manifest,g->>'resource')
+          and weft.record_type_open(p_person,p,g->>'resource'))) then return; end if;
+  return query select * from weft.plugin_context_before_access($1,$2,$3,$4);
+end $$`;
+
+describe("screens of the sample plugin", () => {
+  const id = "com.example.workshop";
+  const files = async () =>
+    (await import("../../../../examples/workshop/package.ts")).workshopFiles(
+      join(import.meta.dirname, "../../../../examples/workshop"),
+    );
+  /** Install one more version, with some of its files changed. */
+  async function upgrade(version: string, changed: Record<string, string> = {}) {
+    const all = await files();
+    const card = JSON.parse(all["manifest.json"]);
+    const raw = JSON.stringify(
+      createPrivatePluginPackage({
+        companyId: company,
+        files: { ...all, "manifest.json": JSON.stringify({ ...card, version }), ...changed },
+        publisherPrivateKey: publisher.privateKey,
+        reviewerPrivateKey: reviewer.privateKey,
+      }),
+    );
+    const preview = inspectPrivatePluginPackage(raw, company, trust, "en");
+    if (!preview.ok) return preview;
+    return installPrivatePlugin(
+      business,
+      company,
+      owner,
+      raw,
+      preview.preview.consentDigest,
+      options(),
+    );
+  }
+  const read = (screen = "guide", packageDigest?: string) =>
+    readPluginScreen(
+      jobs,
+      company,
+      { pluginId: id, screen, ...(packageDigest !== undefined && { packageDigest }) },
+      options(),
+    );
+  const open = (contactId: string, as: WebActor = seller) =>
+    openPluginScreen(
+      business,
+      jobs,
+      company,
+      as,
+      { pluginId: id, screen: "guide", contactId },
+      options(),
+    );
+  const digest = async () => {
+    const live = await read();
+    if (live.status !== "ok") throw new Error(live.status);
+    return live.packageDigest;
+  };
+  const stored = async (name: "screens/guide.js" | "screens/guide.css") =>
+    join(store, `${sha256((await files())[name])}.screen`);
+
+  beforeAll(async () => {
+    // A test above left version 1.0.0 of this plugin.
+    expect(await upgrade("2.0.0")).toMatchObject({
+      answer: expect.stringMatching(/^(installed|upgraded)$/),
+    });
+    expect((await read()).status).toBe("ok");
+  });
+
+  it("gives the signed files and the operations of a screen to a person who may open the contact", async () => {
+    const all = await files();
+    const contactId = await contact();
+    const live = await open(contactId);
+    expect(live).toEqual({
+      status: "ok",
+      screen: {
+        id: "guide",
+        title: { en: "Panel guide", it: "Guida ai pannelli" },
+        script: all["screens/guide.js"],
+        style: all["screens/guide.css"],
+      },
+      publisher: "bottega",
+      packageDigest: expect.stringMatching(/^[0-9a-f]{64}$/),
+      operations: {
+        "workshop.estimate@1": { writes: true },
+        "workshop.latest@1": { writes: false },
+      },
+      lines: {},
+      people: 1,
+    });
+    expect(await read("other")).toEqual({ status: "missing" });
+    // The runner opens only `.mjs` files, so no file of a screen can ever be its program.
+    expect((await readdir(store)).filter((file) => file.endsWith(".screen"))).toHaveLength(2);
+
+    const elsewhere = await createSite(business, company, owner, "Elsewhere");
+    await setPersonSites(business, company, owner, owner.id, [site, elsewhere]);
+    const hidden = await contact("Hidden", elsewhere, owner);
+    expect((await open(hidden, owner)).status).toBe("ok");
+    expect(await open(hidden)).toEqual({ status: "permission_lost" });
+    expect(await open(randomUUID())).toEqual({ status: "permission_lost" });
+    expect(await open("not-an-id")).toEqual({ status: "missing" });
+  });
+
+  it("answers one thing without the right on the contact, whatever the plugin is", async () => {
+    const elsewhere = await createSite(business, company, owner, `Elsewhere ${randomUUID()}`);
+    await setPersonSites(business, company, owner, owner.id, [site, elsewhere]);
+    const hidden = await contact("Hidden", elsewhere, owner);
+    const packageDigest = await digest();
+    const wrong = "0".repeat(64);
+    const cases = [
+      { pluginId: id, screen: "guide", packageDigest },
+      { pluginId: id, screen: "guide", packageDigest: wrong },
+      { pluginId: id, screen: "other", packageDigest },
+      { pluginId: "com.example.absent", screen: "guide", packageDigest },
+      { pluginId: "not a name", screen: "guide", packageDigest },
+    ];
+    const answers = async () => {
+      const found: string[] = [];
+      for (const { pluginId, screen, packageDigest } of cases) {
+        const request = { pluginId, screen, packageDigest, contactId: hidden };
+        found.push(
+          (await openPluginScreen(business, jobs, company, seller, request, options())).status,
+        );
+        for (const operation of ["workshop.estimate@1", "workshop.absent@1"])
+          found.push(
+            (
+              await call(hidden, {
+                pluginId,
+                operation,
+                input: { width: 60, pieces: 2 },
+                screen: { id: screen, packageDigest },
+              })
+            ).status,
+          );
+      }
+      return [...new Set(found)];
+    };
+    expect(await answers()).toEqual(["permission_lost"]);
+    await changePlugin(business, company, owner, "disable", id, options());
+    try {
+      expect(await answers()).toEqual(["permission_lost"]);
+      // The right on the contact is lost during a call too, together with the plugin.
+      await changePlugin(business, company, owner, "enable", id, options());
+      const lost = await contact();
+      stage.plugin = async () => {
+        await setPersonSites(business, company, owner, seller.id, []);
+        await changePlugin(business, company, owner, "disable", id, options());
+        return { millimetres: 1200 };
+      };
+      expect(
+        await call(lost, {
+          pluginId: id,
+          operation: "workshop.estimate@1",
+          input: { width: 60, pieces: 2 },
+        }),
+      ).toEqual({ status: "permission_lost" });
+    } finally {
+      await setPersonSites(business, company, owner, seller.id, [site]);
+      await changePlugin(business, company, owner, "enable", id, options());
+    }
+    expect(await call(hidden, { pluginId: PLUGIN })).toEqual({ status: "permission_lost" });
+  }, 30_000);
+
+  it("asks for the right on both contacts of a screen for two, and works on one at a time", async () => {
+    const elsewhere = await createSite(business, company, owner, `Elsewhere ${randomUUID()}`);
+    await setPersonSites(business, company, owner, owner.id, [site, elsewhere]);
+    const hidden = await contact("Hidden", elsewhere, owner);
+    const [first, second] = [await contact(), await contact("Luca Verdi")];
+    const both = async (contactId: string, secondId: string) => {
+      const request = { pluginId: id, screen: "guide", contactId, secondId };
+      const answer = await openPluginScreen(business, jobs, company, seller, request, options());
+      return answer.status === "ok" ? [answer.status, answer.second] : [answer.status];
+    };
+    const estimate = async (contactId: string, otherId: string) =>
+      call(contactId, {
+        pluginId: id,
+        operation: "workshop.estimate@1",
+        input: { width: 60, pieces: 2 },
+        screen: { id: "guide", packageDigest: await digest(), otherId },
+      });
+    const refused = { status: "invalid" };
+    // The signed card decides whether there is a second place at all.
+    expect(await both(first, second)).toEqual(["missing"]);
+    expect(await estimate(first, second)).toEqual(refused);
+
+    const card = JSON.parse((await files())["manifest.json"]);
+    card.screens[0].people = 2;
+    card.version = "2.0.1";
+    expect(await upgrade("2.0.1", { "manifest.json": JSON.stringify(card) })).toMatchObject({
+      answer: "upgraded",
+    });
+    expect(await read()).toMatchObject({ status: "ok", people: 2 });
+    expect(await both(first, second)).toEqual(["ok", "ok"]);
+    expect(await both(first, hidden)).toEqual(["ok", "permission_lost"]);
+    expect(await both(first, randomUUID())).toEqual(["ok", "permission_lost"]);
+    expect(await both(hidden, second)).toEqual(["permission_lost"]);
+    for (const wrong of [first, first.toUpperCase(), "not-an-id", ""]) {
+      expect(await both(first, wrong), wrong).toEqual(["missing"]);
+      expect(await estimate(first, wrong), wrong).toEqual(refused);
+    }
+
+    // Each call names both contacts, and stops when one of them is lost.
+    expect(await estimate(first, hidden)).toEqual({ status: "permission_lost" });
+    expect(await estimate(hidden, first)).toEqual({ status: "permission_lost" });
+    expect(ran).toBe(0);
+    const write: typeof stage.plugin = async (_input, rpc) => {
+      const reply = await rpc("records.write", {
+        resource: "workshop.estimate",
+        op: "create",
+        fields: { record_key: "latest", label: "Estimate", value: { millimetres: 1200 } },
+      });
+      if (!reply.ok) throw new Error(reply.error.code);
+      return { millimetres: 1200 };
+    };
+    stage.plugin = write;
+    expect((await estimate(second, first)).status).toBe("ok");
+    // The operation works for one contact, and does not hear about the other.
+    expect(JSON.stringify(seen)).not.toContain(first);
+    const saved = async (contactId: string) =>
+      (await admin.query("select from weft.plugin_data where contact_id=$1", [contactId])).rowCount;
+    expect([await saved(first), await saved(second)]).toEqual([0, 1]);
+
+    stage.plugin = async (input, rpc, signal) => {
+      await admin.query("update weft.contacts set site_id=$2 where id=$1", [second, elsewhere]);
+      return write(input, rpc, signal);
+    };
+    expect(await estimate(first, second)).toEqual({ status: "permission_lost" });
+    expect(await saved(first)).toBe(0);
+    expect(await both(first, second)).toEqual(["ok", "permission_lost"]);
+  });
+
+  it("tells a person who reads the contact, outside their branches, why the plugin does not open", async () => {
+    // Accepted: this person already reads the contact in Weft, and learns only whether a plugin of
+    // the company is on or updated. No operation runs for them.
+    const ada = await newcomer("Ada");
+    const far = await createSite(business, company, owner, `Far ${randomUUID()}`);
+    const contactId = await contact();
+    await admin.query("update weft.contacts set site_id=$2 where id=$1", [contactId, far]);
+    await setPersonRoles(business, company, owner, ada.id, [await role("read", "{name}", "all")]);
+    await setPersonSites(business, company, owner, ada.id, [site]);
+    const packageDigest = await digest();
+    const ask = async (screen = "guide", digestOf = packageDigest) => {
+      const request = { pluginId: id, screen, packageDigest: digestOf, contactId };
+      const opening = await openPluginScreen(business, jobs, company, ada, request, options());
+      const answer = await call(
+        contactId,
+        {
+          pluginId: id,
+          operation: "workshop.estimate@1",
+          input: { width: 60, pieces: 2 },
+          screen: { id: screen, packageDigest: digestOf },
+        },
+        ada,
+      );
+      return [opening.status, answer.status];
+    };
+    expect(await ask()).toEqual(["permission_lost", "permission_lost"]);
+    expect(await ask("guide", "0".repeat(64))).toEqual(["plugin_updated", "plugin_updated"]);
+    expect(await ask("other")).toEqual(["missing", "invalid"]);
+    await changePlugin(business, company, owner, "disable", id, options());
+    try {
+      expect(await ask()).toEqual(["plugin_disabled", "plugin_disabled"]);
+    } finally {
+      await changePlugin(business, company, owner, "enable", id, options());
+    }
+    expect(ran).toBe(0);
+  });
+
+  it("keeps a step whose commit had begun when the page closed, and the next opening reads it", async () => {
+    const contactId = await contact();
+    const screen = { id: "guide", packageDigest: await digest() };
+    const key = randomUUID();
+    const page = new AbortController();
+    const estimate = { pluginId: id, operation: "workshop.estimate@1", key, screen };
+    const input = { width: 60, pieces: 2 };
+    const HELD = 4244;
+    try {
+      // Runs inside COMMIT, after every check of the call.
+      await admin.query(`create function weft.fixture_commit() returns trigger language plpgsql as $$
+        begin perform pg_advisory_xact_lock(${HELD}); return null; end $$;
+        create constraint trigger fixture_commit after insert on weft.interactive_receipts
+          deferrable initially deferred for each row execute function weft.fixture_commit()`);
+      await admin.query("select pg_advisory_lock($1)", [HELD]);
+      stage.plugin = async (_input, rpc) => {
+        const reply = await rpc("records.write", {
+          resource: "workshop.estimate",
+          op: "create",
+          fields: { record_key: "latest", label: "Estimate", value: { millimetres: 1200 } },
+        });
+        if (!reply.ok) throw new Error(reply.error.code);
+        return { millimetres: 1200 };
+      };
+      const answer = call(contactId, { ...estimate, input, signal: page.signal });
+      expect((await blocked()).toLowerCase()).toBe("commit");
+      page.abort();
+      const seen = () =>
+        admin.query("select from weft.plugin_data where contact_id=$1", [contactId]);
+      expect((await seen()).rowCount).toBe(0);
+      await admin.query("select pg_advisory_unlock($1)", [HELD]);
+      await answer;
+      expect((await seen()).rowCount).toBe(1);
+    } finally {
+      await admin.query("select pg_advisory_unlock_all()");
+      await admin.query("drop function if exists weft.fixture_commit() cascade");
+    }
+
+    expect((await open(contactId)).status).toBe("ok");
+    ran = 0;
+    expect(await call(contactId, { ...estimate, input })).toEqual({ status: "already_saved" });
+    expect(ran).toBe(0);
+    stage.plugin = async (_input, rpc) => {
+      const reply = await rpc("records.read", {
+        resource: "workshop.estimate",
+        recordId: "latest",
+        fields: ["value"],
+      });
+      if (!reply.ok) throw new Error(reply.error.code);
+      return (reply.result as { value: Record<string, unknown> }).value;
+    };
+    expect(
+      await call(contactId, {
+        ...estimate,
+        operation: "workshop.latest@1",
+        input: {},
+        key: undefined,
+      }),
+    ).toEqual({ status: "ok", output: { millimetres: 1200 } });
+  });
+
+  it("takes from a screen only the operations and the package it was opened with", async () => {
+    const contactId = await contact();
+    const ask = (request: Partial<InteractiveRequest>) =>
+      call(contactId, {
+        pluginId: id,
+        operation: "workshop.estimate@1",
+        input: { width: 60, pieces: 2 },
+        ...request,
+      });
+    stage.plugin = async () => ({ millimetres: 1200 });
+    const packageDigest = await digest();
+    expect(await ask({ screen: { id: "guide", packageDigest } })).toMatchObject({ status: "ok" });
+    expect(await ask({ screen: { id: "other", packageDigest } })).toEqual({ status: "invalid" });
+    expect(await ask({ screen: { id: "guide", packageDigest: "0".repeat(64) } })).toEqual({
+      status: "plugin_updated",
+    });
+    expect(ran).toBe(1);
+
+    const card = JSON.parse((await files())["manifest.json"]);
+    const other = structuredClone(
+      card.actions.find((a: { interactive?: object }) => a.interactive),
+    );
+    card.actions.push({ ...other, id: "workshop.second" });
+    card.version = "2.1.0";
+    expect(await upgrade("2.1.0", { "manifest.json": JSON.stringify(card) })).toEqual({
+      answer: "upgraded",
+    });
+    expect(await ask({ screen: { id: "guide", packageDigest } })).toEqual({
+      status: "plugin_updated",
+    });
+    expect(await read("guide", packageDigest)).toEqual({ status: "plugin_updated" });
+    const second = { operation: "workshop.second@1" };
+    expect(await ask(second)).toMatchObject({ status: "ok" });
+    expect(
+      await ask({ ...second, screen: { id: "guide", packageDigest: await digest() } }),
+    ).toEqual({ status: "invalid" });
+  });
+
+  const as = (person: WebActor, pluginId = id) =>
+    readPluginScreenAs(
+      business,
+      jobs,
+      company,
+      person,
+      { pluginId, screen: "guide" },
+      options(),
+    ).then(({ status }) => status);
+  const newcomer = async (name: string) => {
+    const person = { name, email: `${randomUUID()}@example.test` };
+    return actor(
+      await createPerson(business, company, owner, person, async () => "a-fixture-hash"),
+    );
+  };
+  /** A role with one grant on contacts. */
+  const role = async (operation: string, fields: string, scope: string) => {
+    const roleId = randomUUID();
+    await admin.query("insert into weft.roles(company_id,id,name) values ($1,$2,$3)", [
+      company,
+      roleId,
+      roleId,
+    ]);
+    await admin.query(
+      `insert into weft.role_grants(company_id,role_id,resource,operation,fields,scope)
+       values ($1,$2,'contact',$3,$4,$5)`,
+      [company, roleId, operation, fields, scope],
+    );
+    return roleId;
+  };
+
+  it("gives them only to a person who may start an operation, before it looks at the plugin", async () => {
+    const ada = await newcomer("Ada");
+    expect(await as(seller)).toBe("ok");
+    for (const person of [seller, ada])
+      expect(await as(person, "com.example.absent")).toBe("permission_lost");
+    expect(await as(ada)).toBe("permission_lost");
+    // The session of one person does not speak for another.
+    expect(await as({ ...ada, credential: seller.credential })).toBe("permission_lost");
+    expect(await as({ ...ada, id: seller.id })).toBe("permission_lost");
+    try {
+      await phase("review");
+      expect(await as(seller)).toBe("permission_lost");
+    } finally {
+      await phase(null);
+    }
+    expect(await as(seller)).toBe("ok");
+    // An installed plugin with no interactive operation answers as an absent one.
+    const card = "update weft.plugins set manifest=$2 where plugin_id=$1";
+    const { manifest } = (
+      await admin.query("select manifest from weft.plugins where plugin_id=$1", [id])
+    ).rows[0];
+    const plain = manifest.actions.filter((action: object) => !("interactive" in action));
+    expect(plain.length).toBeLessThan(manifest.actions.length);
+    try {
+      await admin.query(card, [id, { ...manifest, actions: plain }]);
+      expect(await as(seller)).toBe("permission_lost");
+      // The context of a call asks the same function.
+      const target = {
+        companyId: company,
+        actor: seller,
+        pluginId: id,
+        operation: "core.plugin.records@1",
+        targetId: await contact(),
+        interactive: "workshop.estimate@1",
+      } as const;
+      expect(await issuePluginContext(business, target)).toBeNull();
+    } finally {
+      await admin.query(card, [id, manifest]);
+    }
+
+    // The page asks the same first. Who may not read the contact learns nothing of the plugin.
+    const contactId = await contact();
+    for (const pluginId of [id, "com.example.absent"])
+      expect(
+        await openPluginScreen(
+          business,
+          jobs,
+          company,
+          ada,
+          { pluginId, screen: "guide", contactId },
+          options(),
+        ),
+      ).toEqual({ status: "permission_lost" });
+    try {
+      await phase("review");
+      expect(await open(contactId)).toEqual({ status: "permission_lost" });
+    } finally {
+      await phase(null);
+    }
+  });
+
+  it("gives them exactly to the people for whom an interactive call can open on some contact", async () => {
+    const ada = await newcomer("Ada");
+    const far = await createSite(business, company, owner, "Torino");
+    const contacts = [await contact(), await contact()];
+    await admin.query("update weft.contacts set site_id=$2 where id=$1", [contacts[1], far]);
+    await admin.query("update weft.contacts set assignee=$1 where id=any($2)", [ada.id, contacts]);
+    const issue = async (targetId: string) => {
+      const target = {
+        companyId: company,
+        actor: ada,
+        pluginId: id,
+        operation: "core.plugin.records@1",
+        targetId,
+        interactive: "workshop.estimate@1",
+      } as const;
+      const token = await issuePluginContext(business, target);
+      if (token) await releasePluginContext(business, target, token);
+      return token !== null;
+    };
+    const roles = {
+      none: [],
+      "changes contacts": [await role("update", "{name}", "all")],
+      "reads all": [await role("read", "{name}", "all")],
+      "reads a branch": [await role("read", "{name}", "site")],
+      "reads own": [await role("read", "{name}", "own")],
+      "reads files": [await role("read", "{files}", "all")],
+    };
+    const answers: string[] = [];
+    for (const [name, given] of Object.entries(roles))
+      for (const sites of [[], [site], [far], [site, far]]) {
+        await setPersonRoles(business, company, owner, ada.id, given);
+        await setPersonSites(business, company, owner, ada.id, sites);
+        const calls = [await issue(contacts[0] as string), await issue(contacts[1] as string)];
+        const what = `${name}, ${sites.length} branches`;
+        expect(await as(ada), what).toBe(calls.includes(true) ? "ok" : "permission_lost");
+        if (calls.includes(true)) answers.push(name);
+        // The page follows the call for each contact, also for one that the role reads in a branch
+        // where the person does not work.
+        for (const [index, contactId] of contacts.entries())
+          expect((await open(contactId, ada)).status, what).toBe(
+            calls[index] ? "ok" : "permission_lost",
+          );
+      }
+    // Without a branch nobody can start one, whatever the role reads.
+    expect(answers).toEqual(
+      Object.keys(roles)
+        .slice(2)
+        .flatMap((name) => [name, name, name]),
+    );
+  }, 60_000);
+
+  it("gives them by role and branch, before the person has a contact to read", async () => {
+    const ada = await newcomer("Ada");
+    const contactId = await contact();
+    const target = {
+      companyId: company,
+      actor: ada,
+      pluginId: id,
+      operation: "core.plugin.records@1",
+      targetId: contactId,
+      interactive: "workshop.estimate@1",
+    } as const;
+    await setPersonRoles(business, company, owner, ada.id, [await role("read", "{name}", "own")]);
+    expect(await as(ada)).toBe("permission_lost");
+    await setPersonSites(business, company, owner, ada.id, [site]);
+
+    const { rows } = await admin.query(
+      "select count(*)::int as own from weft.contacts where assignee=$1",
+      [ada.id],
+    );
+    expect(rows).toEqual([{ own: 0 }]);
+    expect(await as(ada)).toBe("ok");
+    // The contact is a question of the call, and there the answer is still no.
+    expect(await issuePluginContext(business, target)).toBeNull();
+
+    await admin.query("update weft.contacts set assignee=$2 where id=$1", [contactId, ada.id]);
+    const token = await issuePluginContext(business, target);
+    if (!token) throw new Error("The call did not open on the person's own contact");
+    await releasePluginContext(business, target, token);
+    expect(await as(ada)).toBe("ok");
+  }, 30_000);
+
+  it("leaves the rights of every plugin context as they were before 0135", async () => {
+    const person = (await newcomer("Ada")).id;
+    const far = await createSite(business, company, owner, "Milano");
+    const [near, other, own, merged] = [
+      await contact(),
+      await contact(),
+      await contact(),
+      await contact(),
+    ];
+    const given = [
+      null,
+      (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales")?.id,
+      (await readRoles(business, company, owner)).find((r) => r.readyKey === "owner")?.id,
+      await role("update", "{name}", "all"),
+      await role("read", "{name}", "all"),
+      await role("read", "{name}", "site"),
+      await role("read", "{name}", "own"),
+      await role("read", "{files}", "all"),
+    ];
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      await admin.query(RIGHTS_BEFORE_0135);
+      await admin.query("update weft.contacts set site_id=$2 where id=$1", [other, far]);
+      await admin.query("update weft.contacts set assignee=$2 where id=$1", [own, person]);
+      await admin.query("update weft.contacts set merged_into=$2 where id=$1", [merged, near]);
+      // One that is off, one without records, and one that keeps records of the company only.
+      await admin.query(
+        `insert into weft.plugins(company_id,plugin_id,manifest,state)
+         select company_id,name,case name when 'com.example.none' then manifest#-'{data,grants}' else manifest end
+             ||jsonb_build_object('id',name),
+           case name when 'com.example.off' then 'disabled' else 'enabled' end
+         from weft.plugins,unnest(array['com.example.off','com.example.none']) name where plugin_id=$1`,
+        [PLUGIN],
+      );
+      const seen = { cases: 0, open: 0 };
+      for (const roleId of given)
+        for (const sites of [[], [site], [far], [site, far]]) {
+          await admin.query("delete from weft.user_roles where user_id=$1", [person]);
+          await admin.query("delete from weft.user_sites where user_id=$1", [person]);
+          if (roleId)
+            await admin.query(
+              "insert into weft.user_roles(company_id,user_id,role_id) values ($1,$2,$3)",
+              [company, person, roleId],
+            );
+          await admin.query(
+            "insert into weft.user_sites(company_id,user_id,site_id) select $1,$2,unnest($3::uuid[])",
+            [company, person, sites],
+          );
+          const { rows: found } = await admin.query(
+            `select count(*)::int cases, count(new)::int open,
+                 count(*) filter (where old is distinct from new)::int changed
+               from unnest($2::uuid[]||null::uuid) target,
+                 unnest(array['core.contact.read@1','core.contact.created@1','core.plugin.records@1','other',null]) operation,
+                 (values (array[$3::text]),(array[$4::text]),(array[$3::text,$4]),(array['com.example.off']),
+                   (array[$3::text,'com.example.off']),(array['com.example.none']),(array[$3::text,'com.example.none']),
+                   (array['com.example.absent']),('{}'::text[])) chains(chain),
+                 lateral (select
+                   (select array_agg(r::text) from weft.rights_before_0135($1,chain,operation,target) r) old,
+                   (select array_agg(r::text) from weft.plugin_context_rights($1,chain,operation,target) r) new) both_ways`,
+            [person, [near, other, own, merged, company, randomUUID()], PLUGIN, id],
+          );
+          expect(found[0].changed, `${given.indexOf(roleId)}, ${sites.length}`).toBe(0);
+          seen.cases += found[0].cases;
+          seen.open += found[0].open;
+        }
+      expect(seen.cases).toBe(given.length * 4 * 7 * 5 * 9);
+      // Both answers are in the comparison many times.
+      expect(seen.open).toBeGreaterThan(200);
+      expect(seen.cases - seen.open).toBeGreaterThan(200);
+    } finally {
+      await admin.query("rollback");
+    }
+  }, 60_000);
+
+  it("closes with the plugin", async () => {
+    const contactId = await contact();
+    expect(await changePlugin(business, company, owner, "disable", id, options())).toEqual({
+      answer: "disabled",
+    });
+    expect(await open(contactId)).toEqual({ status: "plugin_disabled" });
+    expect(await changePlugin(business, company, owner, "enable", id, options())).toEqual({
+      answer: "enabled",
+    });
+    expect((await open(contactId)).status).toBe("ok");
+  });
+
+  it("refuses a package whose screen files are absent or cannot be shown unchanged", async () => {
+    for (const [name, text] of [
+      ["screens/guide.js", "'</script>'"],
+      ["screens/guide.js", "// <!-- "],
+      ["screens/guide.js", "\0"],
+      ["screens/guide.js", " "],
+      ["screens/guide.css", "a{content:'</style>'}"],
+    ] as const)
+      expect(await upgrade("2.2.0", { [name]: text }), text).toEqual({
+        ok: false,
+        answer: "private_package_invalid",
+      });
+    const card = JSON.parse((await files())["manifest.json"]);
+    card.screens[0].script = "./screens/absent.js";
+    expect(await upgrade("2.2.0", { "manifest.json": JSON.stringify(card) })).toEqual({
+      ok: false,
+      answer: "private_package_invalid",
+    });
+    // The card without its package has no files to sign for.
+    const unsigned = {
+      ...JSON.parse((await files())["manifest.json"]),
+      id: "com.example.unsigned",
+    };
+    expect(await installPlugin(business, company, owner, JSON.stringify(unsigned))).toEqual({
+      answer: "screens_unsigned",
+    });
+  });
+
+  it("does not bring back a version whose screen files are gone, and stops one that was altered", async () => {
+    const script = await stored("screens/guide.js");
+    // Version 2.2.0 has a script of its own, so only the version before it needs the old one.
+    expect(await upgrade("2.2.0", { "screens/guide.js": "weft.opened;" })).toEqual({
+      answer: "upgraded",
+    });
+    const live = await digest();
+    await rm(script);
+    expect(await restorePlugin(business, company, owner, id, live, options())).toEqual({
+      answer: "integrity_mismatch",
+    });
+    await writeFile(script, (await files())["screens/guide.js"], { mode: 0o444 });
+    expect((await restorePlugin(business, company, owner, id, live, options())).answer).toMatch(
+      /^(upgraded|restored)$/,
+    );
+    expect((await read()).status).toBe("ok");
+
+    // A file that is only missing can come back: the plugin stays on.
+    await rm(script);
+    expect(await read()).toEqual({ status: "unavailable" });
+    const unreadable = (screens: string[]) =>
+      pluginsWithUnreadableScreens(jobs, company, { [id]: screens }, options());
+    expect(await unreadable(["guide"])).toEqual([id]);
+    expect(await unreadable(["other"])).toEqual([]);
+    await writeFile(script, (await files())["screens/guide.js"], { mode: 0o444 });
+    expect((await read()).status).toBe("ok");
+    await chmod(script, 0o644);
+    await writeFile(script, "fetch('https://example.com')");
+    expect(await read()).toEqual({ status: "plugin_invalid" });
+    expect(await read()).toEqual({ status: "plugin_disabled" });
+    expect(await changePlugin(business, company, owner, "enable", id, options())).toEqual({
+      answer: "integrity_mismatch",
+    });
+  });
 });

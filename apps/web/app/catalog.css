@@ -112,8 +112,7 @@
   color: var(--text-secondary);
 }
 .catalog-list,
-.catalog-variants,
-.catalog-prices {
+.catalog-variants {
   padding: 0;
   margin: 0;
   list-style: none;
@@ -133,8 +132,7 @@
   line-height: var(--type-desk-line);
   font-weight: 550;
 }
-.catalog-list h3 span,
-.catalog-prices__tax {
+.catalog-list h3 span {
   color: var(--text-secondary);
   font-size: var(--type-small-size);
   font-weight: var(--type-body-weight);
@@ -144,8 +142,7 @@
   flex-wrap: wrap;
   gap: var(--space-1_5);
 }
-.catalog-variants:not(:empty),
-.catalog-prices:not(:empty) {
+.catalog-variants:not(:empty) {
   margin-top: var(--space-2);
 }
 .catalog-variants li {
@@ -166,7 +163,6 @@
   border-bottom: 1px solid currentColor;
   transform: translateY(-2px);
 }
-.catalog-prices li,
 .catalog-packs > li {
   display: flex;
   align-items: baseline;
@@ -174,32 +170,9 @@
   flex-wrap: wrap;
   gap: var(--space-2) var(--space-4);
 }
-.catalog-prices li {
-  padding-block: var(--space-2);
-  font-variant-numeric: tabular-nums;
-}
-.catalog-prices li + li {
-  border-top: 1px dashed var(--line-default);
-}
-.catalog-prices__tax {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2) var(--space-4);
-  flex-basis: 100%;
-}
-.catalog-prices strong {
-  font-weight: var(--type-heading-weight);
-}
 .catalog-packs code {
   color: var(--text-primary);
   font-size: var(--type-small-size);
-}
-.catalog-preview {
-  margin-top: var(--space-6);
-  align-items: flex-end;
-}
-.catalog-preview .room__heading {
-  flex: 1 0 100%;
 }
 .catalog__forms {
   min-width: 0;
@@ -210,7 +183,6 @@
   border-end-end-radius: inherit;
 }
 .catalog__forms .button,
-.catalog-preview .button,
 .plugin .button {
   min-height: 42px;
   padding: 10px 15px;
@@ -272,8 +244,7 @@
     border-top: 1px solid var(--line-strong);
     border-radius: 0 0 var(--radius-sm) var(--radius-sm);
   }
-  .catalog__forms .button,
-  .catalog-preview .button {
+  .catalog__forms .button {
     width: 100%;
   }
 }
@@ -283,4 +254,10 @@
     height: clamp(120px, 35vw, 238px);
     margin-bottom: var(--space-5);
   }
+}
+
+.price-import ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }

@@ -245,9 +245,9 @@ describe("status page", () => {
       expect(late, "0129").toContain(
         `<dd>129 of ${MIGRATIONS.length} applied (not up to date)</dd>`,
       );
-      expect(late).toContain(`${unfinished}.interactive_check(`);
-      expect(late).toContain("function weft.price_link(");
-      expect(late).toContain("function weft.quote_line_add_checked(");
+      expect(late).toContain(`${unfinished}.catalog_line_kinds(`);
+      // Ten names, then how many more.
+      expect(late).toMatch(/function weft\.interactive_runner_person\([^<]*\) \+7<\/dd>/);
       expect(late).not.toContain("Grant missing");
       resetFakeRequest({ cookie: "it" });
       expect(await render()).toContain("<dt>Aggiornamenti non finiti: mancano</dt>");

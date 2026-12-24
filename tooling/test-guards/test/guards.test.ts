@@ -20,6 +20,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { publicEnvironment } from "../../../scripts/browser-environment.mjs";
 import { zipEntries } from "../../../scripts/scan-browser-artefact.mjs";
+import { HALVES, halfOf } from "../../../scripts/test-halves.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const SCRIPTS = join(HERE, "../../../scripts");
@@ -538,7 +539,8 @@ describe("check-test-scripts", () => {
     const passed = checkTestScripts(clean);
     expect(passed.output).toContain("check-test-scripts: 1 workspace packages");
     expect(passed.status).toBe(0);
-  });
+    // It took 2.9 s in CI: the limit of the slowest of these tests, for the same starts.
+  }, 15_000);
 
   it("resolves what a published browser test loads with Playwright's own resolver, so it reads the file that runs, and refuses a load by path or an alias into node_modules or outside the repository", () => {
     const browser = `${RUNNER} --class browser --require "test/home.public.browser.test.ts::home opens"`;
@@ -672,7 +674,8 @@ describe("check-test-scripts", () => {
     const passed = checkTestScripts(clean);
     expect(passed.output).toContain("check-test-scripts: 1 workspace packages");
     expect(passed.status).toBe(0);
-  });
+    // It took 4.0 s in CI: the limit of the slowest of these tests, for the same starts.
+  }, 15_000);
 
   it("refuses an approved name that Playwright leaves to Node.js when Node.js loads a module of the repository by it: a package import, a self-reference or a linked workspace package", () => {
     const browser = `${RUNNER} --class browser --require "test/home.public.browser.test.ts::home opens"`;
@@ -927,7 +930,8 @@ describe("check-test-scripts", () => {
       expect(result.output).not.toContain(`${published("home")}:`);
       expect(result.status).toBe(1);
     }
-  });
+    // It took 2.6 s in CI: the limit of the slowest of these tests, for the same starts.
+  }, 15_000);
 
   it("resolves an approved name in a process started from absolute paths: a bin named node that a dependency installs cannot steer the probe, and is refused, as it would run before the browser tests", () => {
     const root = publishingWorkspace(
@@ -1052,6 +1056,32 @@ describe("check-test-scripts", () => {
       expect(result.output, yaml).toContain(`pnpm's settings set ${setting} (pnpm config list`);
       expect(result.status, yaml).toBe(1);
     }
+    // It took 3.6 s in CI: the limit of the slowest of these tests, for the same starts.
+  }, 15_000);
+
+  it("fails a package with browser engine tests that CI would not run whole", () => {
+    const missing = checkTestScripts(
+      workspace(
+        "packages:\n  - packages/*\n",
+        { "packages/web": GUARDED },
+        { "packages/web/test/a.engines.test.ts": "" },
+      ),
+    );
+    expect(missing.output).toContain(
+      'packages/web: has browser engine tests (*.engines.test.ts) but no "test:engines" script, so CI never runs them',
+    );
+    expect(missing.status).toBe(1);
+    const free = checkTestScripts(
+      workspace(
+        "packages:\n  - packages/*\n",
+        { "packages/web": { ...GUARDED, "test:engines": `${RUNNER} --class engines` } },
+        { "packages/web/test/a.engines.test.ts": "" },
+      ),
+    );
+    expect(free.output).toContain(
+      'packages/web: "test:engines" script must name at least one required test with --require',
+    );
+    expect(free.status).toBe(1);
   });
 
   it("fails a package with browser tests and no test:browser script", () => {
@@ -1198,7 +1228,8 @@ function runTests(
   const env = {
     ...Object.fromEntries(
       Object.entries(process.env).filter(
-        ([key]) => !key.startsWith("VITEST") && key !== "WEFT_BROWSER_RUNS",
+        ([key]) =>
+          !key.startsWith("VITEST") && !["WEFT_BROWSER_RUNS", "WEFT_TEST_HALF"].includes(key),
       ),
     ),
     ...extra,
@@ -1209,6 +1240,27 @@ function runTests(
     env,
   });
   return { status: run.status, output: `${run.stdout}${run.stderr}` };
+}
+
+/** The source of a test file with one test. */
+const realTest = (name: string, body = "expect(1).toBe(1);") =>
+  `import { expect, it } from "vitest";\nit("${name}", () => { ${body} });\n`;
+
+/** A package with these files and the real Vitest. */
+function realVitestPackage(files: Record<string, string>): string {
+  const root = tempDir();
+  const vitest = realpathSync(join(HERE, "../node_modules/vitest"));
+  write(root, "package.json", JSON.stringify({ name: "real", type: "module" }));
+  mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
+  symlinkSync(vitest, join(root, "node_modules/vitest"));
+  write(
+    root,
+    "node_modules/.bin/vitest",
+    `#!/bin/sh\nexec "${process.execPath}" "${join(vitest, "vitest.mjs")}" "$@"\n`,
+  );
+  chmodSync(join(root, "node_modules/.bin/vitest"), 0o755);
+  for (const [file, source] of Object.entries(files)) write(root, file, source);
+  return root;
 }
 
 describe("run-tests", () => {
@@ -1274,27 +1326,17 @@ describe("run-tests", () => {
       expect(result.status).toBe(2);
     }
     const noClass = runTests(root, ["--require", "test/a.test.ts::a"]);
-    expect(noClass.output).toContain('--class must be one of unit, db, browser, got ""');
+    expect(noClass.output).toContain('--class must be one of unit, db, browser, engines, got ""');
     expect(noClass.status).toBe(2);
   });
 
   it("with the real Vitest, runs plain tests for unit and only database tests for db", () => {
-    const root = tempDir();
-    const vitest = realpathSync(join(HERE, "../node_modules/vitest"));
-    write(root, "package.json", JSON.stringify({ name: "real", type: "module" }));
-    mkdirSync(join(root, "node_modules/.bin"), { recursive: true });
-    symlinkSync(vitest, join(root, "node_modules/vitest"));
-    write(
-      root,
-      "node_modules/.bin/vitest",
-      `#!/bin/sh\nexec "${process.execPath}" "${join(vitest, "vitest.mjs")}" "$@"\n`,
-    );
-    chmodSync(join(root, "node_modules/.bin/vitest"), 0o755);
-    const test = (name: string, body: string) =>
-      `import { expect, it } from "vitest";\nit("${name}", () => { ${body} });\n`;
-    write(root, "test/plain.test.ts", test("plain", "expect(1).toBe(1);"));
-    write(root, "test/data.db.test.ts", test("data", "expect(2).toBe(2);"));
-    write(root, "test/page.browser.test.ts", test("page", "expect(1).toBe(2);"));
+    const root = realVitestPackage({
+      "test/plain.test.ts": realTest("plain"),
+      "test/data.db.test.ts": realTest("data"),
+      "test/page.browser.test.ts": realTest("page", "expect(1).toBe(2);"),
+      "test/frame.engines.test.ts": realTest("frame", "expect(3).toBe(3);"),
+    });
 
     const unit = runTests(root, ["--class", "unit", "--require", "test/plain.test.ts::plain"]);
     expect(unit.output).toContain("run-tests: unit: 1 passed");
@@ -1304,10 +1346,110 @@ describe("run-tests", () => {
     expect(db.output).toContain("run-tests: db: 1 passed");
     expect(db.status).toBe(0);
 
+    const engines = runTests(root, [
+      "--class",
+      "engines",
+      "--require",
+      "test/frame.engines.test.ts::frame",
+    ]);
+    expect(engines.output).toContain("run-tests: engines: 1 passed");
+    expect(engines.status).toBe(0);
+
     const narrowed = runTests(root, ["--class", "db", "--require", "test/plain.test.ts::plain"]);
     expect(narrowed.output).toContain('required test did not pass: "plain" in test/plain.test.ts');
     expect(narrowed.status).toBe(1);
   }, 60_000);
+
+  it("with the real Vitest, runs every database test in exactly one half, each half answering for its own required tests", () => {
+    const names = ["a", "b", "c", "d", "e"];
+    const root = realVitestPackage(
+      Object.fromEntries(names.map((name) => [`test/${name}.db.test.ts`, realTest(name)])),
+    );
+    const id = (name: string) => `test/${name}.db.test.ts::${name}`;
+    const args = (ids: string[]) => ["--class", "db", ...ids.flatMap((i) => ["--require", i])];
+    const ran = ["1", "2"].map((half) => {
+      const run = runTests(root, args(names.map(id)), { WEFT_TEST_HALF: half });
+      expect(run.status, run.output).toBe(0);
+      const report = JSON.parse(readFileSync(join(root, ".test-results/vitest.json"), "utf8"));
+      const own: string[] = report.testResults.flatMap(
+        (file: { assertionResults: { fullName: string }[] }) =>
+          file.assertionResults.map((test) => test.fullName),
+      );
+      expect(run.output).toContain(
+        `run-tests: db (half ${half} only): ${own.length} passed, 0 skipped; ${own.length} required test(s) present. ${5 - own.length} other required test(s) run with the other half's tests.`,
+      );
+      return own;
+    });
+    expect(ran.map((own) => own.length)).toEqual([3, 2]);
+    expect(ran.flat().sort()).toEqual(names);
+
+    // A file that Vitest leaves out fails its half, though the other half has other files.
+    const bin = join(root, "node_modules/.bin/vitest");
+    const script = readFileSync(bin, "utf8");
+    const dropped = `test/${ran[0]?.[0]}.db.test.ts`;
+    writeFileSync(bin, script.replace('"$@"', `"$@" --exclude "${dropped}"`));
+    const fewer = runTests(root, args(names.map(id)), { WEFT_TEST_HALF: "1" });
+    expect(fewer.output).toContain(`run-tests: half 1: ${dropped} did not run`);
+    expect(fewer.status).toBe(1);
+    // So does a file of the other half.
+    writeFileSync(bin, script.replace('"$@"', `"$@" "test/${ran[1]?.[0]}.db.test.ts"`));
+    const more = runTests(root, args(names.map(id)), { WEFT_TEST_HALF: "1" });
+    expect(more.output).toContain(`half 1: test/${ran[1]?.[0]}.db.test.ts is not of this half`);
+    expect(more.status).toBe(1);
+    writeFileSync(bin, script);
+
+    // A required name that its file does not have fails the half that ran the file.
+    const renamed = `test/${ran[1]?.[0]}.db.test.ts::renamed`;
+    expect(runTests(root, args([renamed]), { WEFT_TEST_HALF: "1" }).status).toBe(0);
+    const own = runTests(root, args([renamed]), { WEFT_TEST_HALF: "2" });
+    expect(own.output).toContain('required test did not pass: "renamed"');
+    expect(own.status).toBe(1);
+
+    // A required file that the package does not have fails both.
+    for (const half of ["1", "2"]) {
+      const missing = runTests(root, args([id("gone")]), { WEFT_TEST_HALF: half });
+      expect(missing.output).toContain('required test did not pass: "gone"');
+      expect(missing.status).toBe(1);
+    }
+  }, 60_000);
+
+  it("fails a half that has no file, before Vitest starts", () => {
+    const root = fakePackage((r) => reportWith(r, "test/a.db.test.ts", "a"));
+    write(root, "test/a.db.test.ts", "");
+    const args = ["--class", "db", "--require", "test/a.db.test.ts::a"];
+    expect(runTests(root, args, { WEFT_TEST_HALF: "1" }).status).toBe(0);
+    const empty = runTests(root, args, { WEFT_TEST_HALF: "2" });
+    expect(empty.output).toContain("run-tests: half 2 has no test file");
+    expect(empty.status).toBe(1);
+  });
+
+  it("gives every file of any list to exactly one half, whatever the order of the list", () => {
+    for (let count = 0; count <= 40; count++) {
+      const files = Array.from({ length: count }, (_, i) => ({
+        path: `test/${(i * 7) % 41}.db.test.ts`,
+        size: (i * i) % 5,
+      }));
+      const halves = HALVES.map((half) => halfOf(files, half));
+      expect(halves.flat().sort(), String(count)).toEqual(files.map(({ path }) => path).sort());
+      expect(Math.abs((halves[0]?.length ?? 0) - (halves[1]?.length ?? 0))).toBeLessThan(2);
+      expect(HALVES.map((half) => halfOf(files.toReversed(), half))).toEqual(halves);
+    }
+    expect(() => halfOf([], "3")).toThrow('unknown half "3"');
+  });
+
+  it("refuses a half that is not 1 or 2, or of another class", () => {
+    const root = fakePackage((r) => reportWith(r, "test/a.test.ts", "a"));
+    for (const [testClass, half] of [
+      ["db", "3"],
+      ["db", ""],
+      ["unit", "1"],
+      ["browser", "1"],
+    ] as const) {
+      const run = runTests(root, ["--class", testClass], { WEFT_TEST_HALF: half });
+      expect(run.output).toContain('WEFT_TEST_HALF must be "1" or "2", with --class db only');
+      expect(run.status).toBe(2);
+    }
+  });
 });
 
 /**

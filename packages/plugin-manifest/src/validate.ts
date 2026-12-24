@@ -25,6 +25,7 @@ import {
 } from "./names.ts";
 import { readManifestShape, readViewShape } from "./plain.ts";
 import { freezeTree, MANIFEST_FORMAT_VERSION } from "./schema.ts";
+import type { ManifestScreen } from "./screens.ts";
 /**
  * Checks a plugin manifest (format 2) and returns a plain copy.
  * Fail closed: an unknown property, a wildcard field, a second grant for the
@@ -271,6 +272,8 @@ export interface PluginManifest {
     readonly subscribes: readonly ManifestEvent[];
   };
   readonly ui: readonly ManifestView[];
+  /** Full page views. Only a signed private package can carry them. */
+  readonly screens?: readonly ManifestScreen[];
   readonly connectors: readonly ManifestConnector[];
   readonly jobs: readonly ManifestJob[];
   readonly migrations?: { readonly kind: "declarative"; readonly steps: string };
@@ -780,7 +783,8 @@ export function pluginRecordPurposes(manifest: PluginManifest, resource: string)
   return purposes;
 }
 
-/** An interactive operation uses only this plugin's records of the contact, and its catalogues. */
+/** An interactive operation uses only this plugin's records of the contact, the types it links to
+ * the contact, and its catalogues. */
 function checkInteractive(
   manifest: PluginManifest,
   action: ManifestAction,
@@ -800,8 +804,10 @@ function checkInteractive(
   for (const side of ["inputSchema", "outputSchema"] as const)
     if (!validInteractiveValue(card[side])) return { code: "value", path: `${path}.${side}` };
   const { data } = manifest;
-  // The host opens a contact only for a plugin that may read its own records there.
+  // The host opens a contact only for a plugin that may read its own records there. A linked type
+  // is such a record, and below it needs its own grant.
   if (
+    !card.linked &&
     !data.grants.some(
       ({ op, resource }) => op === "read" && data.adds.recordTypes.includes(resource),
     )
@@ -819,6 +825,36 @@ function checkInteractive(
       !data.grants.some((grant) => grant.resource === resource && grant.op === "read")
     )
       return { code: "reference", path: `${path}.reads[${index}]` };
+  }
+  const { proof, state } = data.consentEvidence ?? {};
+  for (const [index, resource] of (card.linked ?? []).entries()) {
+    const purposes = pluginRecordPurposes(manifest, resource);
+    if (
+      !data.adds.companyRecordTypes?.includes(resource) ||
+      data.companySchemas?.[resource]?.scope === "company" ||
+      // An operation must not write the proof that lets it run.
+      resource === proof ||
+      resource === state ||
+      (purposes.size > 0 && !(card.purpose !== undefined && purposes.has(card.purpose))) ||
+      !data.grants.some((grant) => grant.resource === resource && grant.op === "read")
+    )
+      return { code: "reference", path: `${path}.linked[${index}]` };
+  }
+}
+
+function checkScreens(manifest: PluginManifest): ManifestIssue | undefined {
+  for (const [index, screen] of (manifest.screens ?? []).entries()) {
+    const path = `manifest.screens[${index}]`;
+    for (const [at, reference] of screen.operations.entries())
+      if (
+        !manifest.actions.some(
+          (action) => action.interactive && `${action.id}@${action.version}` === reference,
+        )
+      )
+        return { code: "reference", path: `${path}.operations[${at}]` };
+    // The contact page opens a screen from the plugin's own tab.
+    if (!manifest.ui.some((view) => view.slot === "contact.detail.tab" && view.content))
+      return { code: "reference", path };
   }
 }
 
@@ -1181,7 +1217,7 @@ function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
       return { code: "version_range", path: `manifest.requiresCapabilities.${name}` };
     }
   }
-  return checkLinks(manifest);
+  return checkScreens(manifest) ?? checkLinks(manifest);
 }
 
 /** Recheck a parsed card (for example from JSONB) without generating a summary. */
@@ -1253,6 +1289,7 @@ export function checkStoredManifest(
     repeated(manifest.events.emits, versioned, "manifest.events.emits") ??
     repeated(manifest.events.subscribes, versioned, "manifest.events.subscribes") ??
     repeated(manifest.ui, (view) => `${view.slot}/${view.lineKind ?? ""}`, "manifest.ui") ??
+    repeated(manifest.screens ?? [], (screen) => screen.id, "manifest.screens") ??
     repeated(manifest.connectors, (connector) => connector.id, "manifest.connectors") ??
     repeated(manifest.jobs, (job) => job.id, "manifest.jobs");
   const issue = duplicate ?? checkRules(manifest);

@@ -27,6 +27,7 @@ type PluginTab = {
   editors?: readonly { resource: string; recordKey: string }[];
   modelAssets?: ModelChoices;
   generation?: string;
+  screens?: readonly { id: string; title: { en: string; it: string } }[];
   saluti?: { status: "plugin_context_contended" } | { name: string | null; phoneDenied: boolean };
 };
 type SlotRead = "idle" | "loading" | "unavailable" | readonly PluginTab[];
@@ -319,7 +320,10 @@ function ContactTabs({
         ))}
       </div>
       {views.map(
-        ({ pluginId, content, saluti, editors, busy, threads, modelAssets, generation }, index) => (
+        (
+          { pluginId, content, saluti, editors, busy, threads, modelAssets, generation, screens },
+          index,
+        ) => (
           <div
             className="slot__panel"
             key={pluginId}
@@ -335,6 +339,16 @@ function ContactTabs({
               <p role="status">{t("contacts.slot.pluginBusy")}</p>
             ) : selected === index ? (
               <div className="slot__blocks">
+                {screens?.map((screen) => (
+                  // A page of its own, outside the app: a plain link, never fetched ahead.
+                  <a
+                    className="button"
+                    key={screen.id}
+                    href={`/contacts/${encodeURIComponent(contactId)}/screens/${encodeURIComponent(pluginId)}/${encodeURIComponent(screen.id)}`}
+                  >
+                    {t("contacts.slot.screen", { title: screen.title[locale] })}
+                  </a>
+                ))}
                 {threads?.length ? (
                   <ul className="room__list">
                     {threads.map((thread) => (

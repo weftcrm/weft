@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
 import { isDottedName, isPluginId } from "@weft/plugin-manifest";
+import { isSeriesPrefix } from "@weft/plugin-sdk";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { type RecordPolicy, recordPolicy } from "./authorize.ts";
@@ -14,7 +15,7 @@ const CONTACT_READ = "core.contact.read@1";
 const CONTACT_CREATED = "core.contact.created@1";
 const PLUGIN_RECORDS = "core.plugin.records@1";
 /** The two sets of database functions take the same arguments. */
-const recordFunction = (target: PluginContextTarget, name: "list" | "read" | "write") =>
+const recordFunction = (target: PluginContextTarget, name: "list" | "read" | "series" | "write") =>
   `weft.${target.interactive === undefined ? "plugin" : "interactive"}_record_${name}`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN = /^[0-9a-f]{64}$/;
@@ -201,6 +202,20 @@ export async function releasePluginContext(
   );
 }
 
+/**
+ * Whether this person may start this now. The context is given back at once, and one that is not
+ * given back ends by itself in thirty seconds.
+ */
+export async function mayIssuePluginContext(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+): Promise<boolean> {
+  const token = await issuePluginContext(pool, target);
+  if (token === null) return false;
+  await releasePluginContext(pool, target, token).catch(() => undefined);
+  return true;
+}
+
 async function project<T>(
   pool: pg.Pool,
   target: PluginContextTarget,
@@ -326,6 +341,39 @@ export async function liveConsent(
   );
 }
 
+const START = "select weft.interactive_start($1,$2,$3) as start";
+/** What Weft tells an interactive operation when it starts. Neither the page nor the plugin gives it. */
+export interface InteractiveStart {
+  /** The branch of the contact. A contact always has exactly one. */
+  readonly site: string;
+  /** The record that proves the live consent, or null. The plugin sees only its key. */
+  readonly proof: {
+    readonly key: string;
+    /** The ids and versions of the proof and of its state. Another record can have the same key. */
+    readonly evidence: unknown;
+  } | null;
+}
+/** The start of an interactive operation, or null when the person has no right on the contact. */
+export async function interactiveStart(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  bounds?: PluginCallBounds,
+): Promise<InteractiveStart | null> {
+  return asPluginViewer(
+    pool,
+    target,
+    async (client) => {
+      const values = [tokenDigest(token), target.pluginId, target.targetId];
+      return (
+        (await client.query<{ start: InteractiveStart | null }>(START, values)).rows[0]?.start ??
+        null
+      );
+    },
+    bounds,
+  );
+}
+
 /** An explicit projection. An unauthorized field refuses the whole request. */
 export async function projectPluginContact(
   pool: pg.Pool,
@@ -401,6 +449,23 @@ export type PluginRecordListResult =
 export type PluginRecordReadResult =
   | { readonly status: "ok"; readonly record: PluginRecordRow; readonly ids?: readonly string[] }
   | { readonly status: "missing" | "denied" | "invalid" | "budget_exceeded" | "timeout" };
+
+export type PluginRecordSeriesResult =
+  | {
+      readonly status: "ok";
+      readonly items: readonly PluginRecordRow[];
+      readonly highest: string | null;
+      readonly ids?: readonly string[];
+    }
+  | {
+      readonly status:
+        | "denied"
+        | "invalid"
+        | "unsupported_type"
+        | "budget_exceeded"
+        | "too_many_records"
+        | "timeout";
+    };
 
 export type PluginRecordWriteResult =
   | {
@@ -592,6 +657,44 @@ export async function readPluginRecord(
   return { status: "denied" };
 }
 
+/** Every record of the context's contact under one prefix, in one snapshot, or a refusal. */
+export async function readPluginSeries(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  resource: string,
+  prefix: string,
+  bounds?: PluginCallBounds,
+): Promise<PluginRecordSeriesResult> {
+  const hash = tokenDigest(token);
+  if (
+    !hash ||
+    !validTarget(target) ||
+    target.operation !== PLUGIN_RECORDS ||
+    !isDottedName(resource) ||
+    !isSeriesPrefix(prefix)
+  )
+    return { status: "invalid" };
+  try {
+    const answer = await asPluginViewer(
+      pool,
+      target,
+      async (client) =>
+        (
+          await client.query<{ answer: PluginRecordSeriesResult }>(
+            `select ${recordFunction(target, "series")}($1, $2, $3, $4, $5) as answer`,
+            [hash, target.pluginId, target.targetId, resource, prefix],
+          )
+        ).rows[0]?.answer,
+      bounds,
+    );
+    return answer ?? { status: "denied" };
+  } catch (error) {
+    if (error instanceof PluginStatementTimeoutError) return { status: "timeout" };
+    throw error;
+  }
+}
+
 /** Reject strings PostgreSQL cannot represent before its JSON parser can echo input. */
 export function pluginRecordJson(input: unknown): string {
   try {
@@ -764,6 +867,8 @@ export interface InteractiveCheck {
 export interface InteractiveJob {
   readonly read: Iterable<string>;
   readonly writes?: readonly PluginRecordWrite[];
+  /** What the job was given when it started. A record may name it. */
+  readonly start?: InteractiveStart | undefined;
 }
 export type InteractiveCheckStatus =
   | "ready"
@@ -797,7 +902,7 @@ export async function checkInteractive(
   target: PluginContextTarget,
   token: string,
   check: InteractiveCheck,
-  { read, writes }: InteractiveJob = { read: [] },
+  { read, writes, start }: InteractiveJob = { read: [] },
   bounds?: PluginCallBounds,
 ): Promise<InteractiveCheckStatus> {
   const hash = tokenDigest(token);
@@ -827,6 +932,14 @@ export async function checkInteractive(
         if (!live || !isDeepStrictEqual(live.manifest, check.manifest))
           throw new CommitRefusedError("denied");
         if (live.status !== "ready") return live.status;
+        if (start !== undefined) {
+          const values = [hash, target.pluginId, target.targetId];
+          const now = await client.query<{ start: InteractiveStart | null }>(START, values);
+          // The contact moved to another branch, or the consent holds with another proof or ended and
+          // came back. The same call can start again with what holds now.
+          if (!isDeepStrictEqual(now.rows[0]?.start, start))
+            throw new CommitRefusedError("timeout");
+        }
         for (const write of writes ?? []) {
           bounds?.signal?.throwIfAborted();
           const status = (await queryRecordWrite(client, hash, target, write))?.status;

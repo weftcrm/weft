@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Runs one approved test class (scripts/test-classes.mjs) in the current
-// package, with Vitest (unit, db) or Playwright (browser), and fails unless
+// package, with Vitest (unit, db, engines) or Playwright (browser), and fails unless
 // tests really ran: at least one test must pass, none may fail, and every
 // --require'd test must have passed. A required test is named by its file
 // (relative to the package) and its full name (describe blocks and title), so a
@@ -64,7 +64,15 @@
 // of its kind passed. So a public run fails when the public test is skipped or
 // missing, and the sealed job never runs it.
 //
-// Usage: node ../../scripts/run-tests.mjs --class <unit|db|browser> [--require "<file>::<full name>"]...
+// WEFT_TEST_HALF ("1" or "2") runs one half of the database class, as CI does
+// in two parallel jobs. scripts/test-halves.mjs gives every file of the package
+// to exactly one half. A half passes its own list to Vitest and fails when the
+// files that Vitest reports are not exactly that list, or when it is empty. It
+// answers for the required tests of its files; a required test of a file that
+// the package does not have fails both. Neither half alone is the suite: CI's
+// required check needs both.
+//
+// Usage: node ../../scripts/run-tests.mjs --class <unit|db|browser|engines> [--require "<file>::<full name>"]...
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -86,6 +94,7 @@ import { fileURLToPath } from "node:url";
 import { stripVTControlCharacters } from "node:util";
 import { browserEnvironment, playwrightLaunch, publicEnvironment } from "./browser-environment.mjs";
 import { inClass, publishes, TEST_CLASSES } from "./test-classes.mjs";
+import { HALVES, halfOf } from "./test-halves.mjs";
 
 const args = process.argv.slice(2);
 const required = [];
@@ -136,6 +145,15 @@ if (browserRuns === undefined) {
 }
 const runsPublic = browserRuns.includes("public");
 const runsSealed = browserRuns.includes("sealed");
+
+/** The half of the database class to run (see the header): both unless WEFT_TEST_HALF names one. */
+const half = process.env.WEFT_TEST_HALF;
+if (half !== undefined && (className !== "db" || !HALVES.includes(half))) {
+  console.error(
+    `run-tests: WEFT_TEST_HALF must be "1" or "2", with --class db only, or unset for the whole class, got "${half}" with --class ${className}`,
+  );
+  process.exit(2);
+}
 
 const cwd = realpathSync(process.cwd());
 const fileOf = (path) => {
@@ -197,6 +215,28 @@ function readReport(path, runner) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
+/** Every file of the class in the package, and those of this half: undefined without halves. */
+const allFiles = half === undefined ? undefined : classFiles();
+const halfFiles =
+  allFiles &&
+  halfOf(
+    allFiles.map((path) => ({ path, size: lstatSync(join(cwd, path)).size })),
+    half,
+  );
+if (halfFiles?.length === 0) {
+  console.error(`run-tests: half ${half} has no test file`);
+  process.exit(1);
+}
+
+/** What differs between the files that Vitest ran and the files of this half. */
+function halfProblems(ran) {
+  if (halfFiles === undefined) return [];
+  return [
+    ...halfFiles.filter((file) => !ran.includes(file)).map((file) => `${file} did not run`),
+    ...ran.filter((file) => !halfFiles.includes(file)).map((file) => `${file} is not of this half`),
+  ].map((problem) => `half ${half}: ${problem}`);
+}
+
 /** Vitest: the outcome of each test, from its JSON report. */
 function runVitest() {
   const output = join(process.cwd(), ".test-results", "vitest.json");
@@ -211,6 +251,8 @@ function runVitest() {
     "--reporter=default",
     "--reporter=json",
     `--outputFile.json=${output}`,
+    // Vitest reads a name as a part of a path, so each is given whole.
+    ...(halfFiles ?? []).map((file) => join(cwd, file)),
   ]);
   const results = readReport(output, "Vitest");
   return {
@@ -223,18 +265,18 @@ function runVitest() {
     passed: results.numPassedTests,
     failed: results.numFailedTests,
     skipped: results.numPendingTests + results.numTodoTests,
-    problems: [],
+    problems: halfProblems(results.testResults.map((file) => fileOf(file.name))),
   };
 }
 
-/** The browser tests of the package, relative to it, outside the folders no class reads. */
-function browserFiles(folder = cwd, prefix = "") {
+/** The files of the class in the package, relative to it, outside the folders no class reads. */
+function classFiles(folder = cwd, prefix = "") {
   const found = [];
   for (const entry of readdirSync(join(folder, prefix), { withFileTypes: true })) {
     const path = prefix === "" ? entry.name : `${prefix}/${entry.name}`;
     if (entry.isDirectory()) {
       if (!["node_modules", ".git", ".next", "dist", ".test-results"].includes(entry.name)) {
-        found.push(...browserFiles(folder, path));
+        found.push(...classFiles(folder, path));
       }
     } else if (inClass(testClass, path)) {
       found.push(path);
@@ -698,7 +740,7 @@ function runPlaywright() {
   rmSync(output, { recursive: true, force: true });
   markUnverified();
   const config = fileURLToPath(new URL("./playwright.config.mjs", import.meta.url));
-  const files = browserFiles();
+  const files = classFiles();
   const sealedFiles = files.filter((file) => !publishes(file));
   // What the log may name of a sealed test, fixed before Playwright starts:
   // the package's files, and each sealed file's literals.
@@ -818,7 +860,10 @@ if (outcome.failed > 0) problems.push(`${outcome.failed} test(s) failed`);
 // the other job's to run.
 const ownKind = ({ file }) =>
   browserRuns.length !== 1 || (publishes(file) ? runsPublic : runsSealed);
-const own = required.filter(ownKind);
+// With one half only, the required tests of the files of the other half are its own.
+const ownHalf = ({ file }) =>
+  allFiles === undefined || halfFiles.includes(file) || !allFiles.includes(file);
+const own = required.filter((test) => ownKind(test) && ownHalf(test));
 for (const { file, name } of own) {
   if (!passed.has(`${file}::${name}`))
     problems.push(`required test did not pass: "${name}" in ${file}`);
@@ -827,10 +872,11 @@ if (problems.length > 0) {
   for (const problem of problems) console.error(`run-tests: ${problem}`);
   process.exit(1);
 }
-const label = browserRuns.length === 1 ? `${className} (${browserRuns[0]} only)` : className;
+const only = half === undefined ? browserRuns.length === 1 && browserRuns[0] : `half ${half}`;
+const label = only ? `${className} (${only} only)` : className;
 const elsewhere =
   own.length < required.length
-    ? ` ${required.length - own.length} other required test(s) run with the ${runsPublic ? "sealed" : "published"} tests.`
+    ? ` ${required.length - own.length} other required test(s) run with the ${half !== undefined ? "other half's" : runsPublic ? "sealed" : "published"} tests.`
     : "";
 console.log(
   `run-tests: ${label}: ${outcome.passed} passed, ${outcome.skipped} skipped; ${own.length} required test(s) present.${elsewhere}`,
