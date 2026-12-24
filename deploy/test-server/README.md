@@ -164,7 +164,7 @@ Never print this file, and never copy a value out of it. It has one format, whic
 | `WEFT_DISK_ALERT_BYTES`                                                                           | the disk alert, in bytes; below the cap                                                                                                                                                                        | the install (4000000000)               |
 | `WEFT_SALES_ACCEPTANCE`                                                                           | Sales checklist (internal: test server only)                                                                                                                                                                   | the owner, set to `1`                  |
 | `WEFT_SMTP_*`, `WEFT_MAIL_ALLOWLIST`                                                              | mail                                                                                                                                                                                                           | the owner                              |
-| `WEFT_PLUGIN_BROKER_UID`                                                                          | optional. First measured broker UID. When set, and the overlay directories are ready, `install.sh` also loads `compose.plugins.yaml` so MCP can reach the launcher. Absent, the plugin list tools stay hidden. | the operator, from the measured report |
+| `WEFT_PLUGIN_BROKER_UID`                                                                          | optional. First measured broker UID. When set, and the overlay directories are ready, `install.sh` also loads `compose.plugins.yaml` so the app and MCP can reach the launcher. Absent, plugin code stays off. | the operator, from the measured report |
 
 ## Measure the code-plugin barrier on the target
 
@@ -245,7 +245,7 @@ Settings can read release evidence. Only the privileged launcher can compare
 live host facts and broker identities. It refuses a changed host with
 `barrier_report_mismatch`. Declarative plugins remain available.
 
-### Optional MCP plugin launcher
+### Optional plugin launcher
 
 After the final target report is approved, check out the reviewed release that
 contains it on that same host. Run the separate launcher installer as root.
@@ -266,21 +266,30 @@ Running the normal installer does not install or start this privileged service.
 
 Set `WEFT_PLUGIN_BROKER_UID=61000` in the root-owned `weft.env`, substituting
 that same measured UID, and run `deploy/test-server/install.sh` again. The
-optional Compose file gives only MCP the measured supplemental group (the
-first UID plus four). MCP mounts the launcher channel directory read-only and
-its dedicated artefact store writable. It keeps its existing non-root identity
-and database role. The channel directory survives launcher restarts so the
-container connects to the replacement socket without a remount. The Docker
-socket and the signing key stay on the host. This setup expects rootful Docker
-without user namespace remapping of the measured group.
+optional Compose file gives the web app and MCP, and no other service, the
+measured supplemental group (the first UID plus four). Both mount the launcher
+channel directory read-only and the artefact store writable. They keep their
+existing non-root identities and database roles. The channel directory survives
+launcher restarts so the container connects to the replacement socket without a
+remount. The Docker socket and the signing key stay on the host. This setup
+expects rootful Docker without user namespace remapping of the measured group.
 
 Expect only `sales_quotes_list` and `sales_orders_list` once the company has
 assistants enabled and the matching official Vendite card enabled. Use the
 existing remove-and-restore flow if Settings asks for a release restore. The
 installer leaves the overlay off when the host directories are missing or
 have the wrong ownership or mode. MCP hides plugin tools if the signed report,
-launcher connection or artefact store fails its checks. The rest of MCP and
-the web app keep their own configuration.
+launcher connection or artefact store fails its checks, and a plugin screen
+that needs code answers `unavailable`. The rest of MCP and the web app keep
+working.
+
+The installer creates `/var/lib/weft-plugin-launcher/trust`, owned by root, and
+the web app mounts it read-only. Put the public trust file for signed private
+packages there as `private-plugin-keys.json`, readable by everyone and writable
+by root. Without it, private packages stay off.
+
+Upgrade the launcher and the web app together. An older launcher refuses the
+web app's request, and code plugins stay unavailable until both match.
 
 To stop exposure immediately, stop `weft-plugin-launcher.service`. To remove
 the mounts on the next install, remove `WEFT_PLUGIN_BROKER_UID` from `weft.env`
