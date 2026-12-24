@@ -8490,6 +8490,9 @@ it("records one consent answer and rejects stale links and declarations as evide
     "interactive_consent",
     // 0131: the same contact, inside the final check. No role of the application may call it.
     "interactive_live",
+    // The start of an interactive call: a consent that is not live, or that a decision
+    // holds back, only takes the proof away. The state itself is not in the answer.
+    "interactive_start",
     "internal_asset",
     "sheet_open_payload_before_purpose",
     "trace_original",
