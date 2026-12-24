@@ -288,7 +288,7 @@ async function interactive(
       target,
       token,
       check,
-      { read, proof: work.proof, ...(writes && { writes: staged }) },
+      { read, start: work.start, ...(writes && { writes: staged }) },
       { signal, statementTimeoutMs: COMMIT_MS },
     ),
   );

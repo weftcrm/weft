@@ -407,9 +407,9 @@ and an update to one leaves the installed version in place. After it, `pnpm db:m
 release stops with "the database is newer than the code". To return to an older release, restore
 the backup made before the upgrade.
 `0135_interactive_person` grants one function to `weft_business`. An old process refuses it on its next
-connection. A new process on a database without it runs every operation and gives no plugin screen.
+connection. A new process on a database without it gives no plugin screen.
 `0136_linked_records` grants two more, with the same effect on an old process. On a database without it, a
-new process fails every interactive operation that has a `purpose`, and that call saves nothing.
+new process fails every interactive operation, and the call saves nothing.
 Migration `0053_credentials` rewrites the audit, attempt and team effect tables
 under exclusive locks. Allow downtime and free disk. See
 [Assistant credentials](/docs/self-hosting/security). Migration `0059_assistant_reads` is the per-person and per-connection quota for MCP reads. Migration `0060_assistant_writes` adds the per-person write windows and the request-key table. A hand-run install also starts `node src/main.ts` from `packages/mcp` with `WEFT_ASSISTANT_DATABASE_URL` (the `weft_assistant` login), `WEFT_COMPANY_ID`, `WEFT_BASE_URL` and `WEFT_EDGE_SECRET`. Assistants stay disabled until an owner turns them on.

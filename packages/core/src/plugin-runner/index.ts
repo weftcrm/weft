@@ -16,8 +16,8 @@ import { asViewer, ViewerMismatchError } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import {
   declaredHistory,
-  type InteractiveProof,
-  interactiveProof,
+  type InteractiveStart,
+  interactiveStart,
   internalDeclaration,
   listPluginRecords,
   liveConsent,
@@ -101,8 +101,8 @@ export interface InteractiveWork {
   readonly reads: readonly string[];
   /** Types with subjects: it reads and creates only records of the contact alone. */
   readonly linked: readonly string[];
-  /** Set when the job starts, for an operation with a purpose. */
-  proof?: InteractiveProof;
+  /** Set when the job starts. */
+  start?: InteractiveStart;
   readonly signal: AbortSignal;
   result(value: unknown): void;
   /** Writes the plugin asked for. Nothing here reaches the database during the job. */
@@ -522,17 +522,21 @@ async function startPluginRunner(
           if (!(await current(signal))) throw new RunnerError("context_denied");
           const recordId = target.targetId;
           if (!work) return emit({ operation: target.operation, recordId });
-          if (work.purpose !== undefined) {
-            const proof = await interactiveProof(pools.business, target, token, {
-              signal,
-              statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS,
-            });
-            if (proof === null) throw new RunnerError("context_denied");
-            work.proof = proof;
-          }
-          const { operation, proof, input: values } = work;
-          const operatorId = target.actor.id;
-          emit({ operation, recordId, operatorId, ...(proof && { proofId: proof.key }), values });
+          const start = await interactiveStart(pools.business, target, token, {
+            signal,
+            statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS,
+          });
+          if (!start || (work.purpose !== undefined && !start.proof))
+            throw new RunnerError("context_denied");
+          work.start = start;
+          emit({
+            operation: work.operation,
+            recordId,
+            operatorId: target.actor.id,
+            siteId: start.site,
+            ...(start.proof && { proofId: start.proof.key }),
+            values: work.input,
+          });
         },
         async call(raw, signal) {
           const call = request(raw, token);

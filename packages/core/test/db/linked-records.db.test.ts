@@ -77,6 +77,9 @@ let owner: WebActor;
 let seller: WebActor;
 let colleague: WebActor;
 let site: string;
+/** Another branch of the seller, and one where the seller does not work. */
+let branch: string;
+let closedBranch: string;
 let store: string;
 let plugin: string;
 const publisher = generateKeyPairSync("ed25519");
@@ -217,7 +220,9 @@ beforeAll(async () => {
   if (!role) throw new Error("Missing ready Sales role");
   await setPersonRoles(business, company, owner, id, [role.id]);
   site = await createSite(business, company, owner, "Bottega");
-  await setPersonSites(business, company, owner, id, [site]);
+  branch = await createSite(business, company, owner, "Laboratorio");
+  closedBranch = await createSite(business, company, owner, "Magazzino");
+  await setPersonSites(business, company, owner, id, [site, branch]);
   await setPersonSites(business, company, owner, owner.id, [site]);
   seller = await actor(id);
   // Reads the contacts of the site, and restricted records only when in charge.
@@ -492,23 +497,69 @@ it("tells the operation who asks, and which record proves the consent", async ()
       operation: "visits.show@1",
       recordId: id,
       operatorId: seller.id,
+      siteId: site,
       proofId: proof.record_key,
       values: {},
     },
-    { operation: "visits.look@1", recordId: id, operatorId: seller.id, values: {} },
+    {
+      operation: "visits.look@1",
+      recordId: id,
+      operatorId: seller.id,
+      siteId: site,
+      values: {},
+    },
   ]);
+});
+
+/** Another way of Weft, as the import, moves a contact to another branch. */
+const move = (id: string, to: string) =>
+  admin.query("update weft.contacts set site_id=$2 where id=$1", [id, to]);
+
+it.each([
+  ["show", "suggestions"],
+  ["save", "suggestions"],
+  ["look", undefined],
+])("gives nothing when the contact moves to another branch during a %s", async (name, purpose) => {
+  const id = purpose ? await agreed() : await contact();
+  const step = `move-${randomUUID()}`;
+  stage.plugin = async ({ recordId }, rpc) => {
+    if (name === "save") await rpc("records.write", ask(STEP, step, recordId));
+    return { text: "done" };
+  };
+  stage.after = () => move(id, branch);
+  const key = name === "save" ? randomUUID() : undefined;
+  expect(await call(id, `visits.${name}@1`, key), "moved").toEqual({ status: "busy" });
+  expect(await kept(STEP, id)).toEqual([]);
+  // The same call starts again with the branch that holds now.
+  expect(await call(id, `visits.${name}@1`, key)).toMatchObject({ status: "ok" });
+  expect(seen).toMatchObject([{ siteId: site }, { siteId: branch }]);
+  expect(await kept(STEP, id)).toHaveLength(name === "save" ? 1 : 0);
+});
+
+it("tells the branch only to a person who may open the contact at that moment", async () => {
+  const id = await contact();
+  await within(id, "visits.look@1", async ({ token }) => {
+    const start = () =>
+      asViewer(business, company, seller, async (client) => {
+        const sql = "select weft.interactive_start($1,$2,$3) as start";
+        return (await client.query(sql, [token, PLUGIN, id])).rows[0]?.start;
+      });
+    expect(await start()).toEqual({ site, proof: null });
+    await move(id, closedBranch);
+    expect(await start(), "closed branch").toBeNull();
+  });
 });
 
 it("starts nothing when no record proves the consent any more", async () => {
   const id = await agreed();
   // The consent can end between its check and the question for its proof.
-  const name = "weft.interactive_proof(bytea,text,uuid)";
+  const name = "weft.interactive_start(bytea,text,uuid)";
   const whole = await admin.query<{ def: string }>(
     "select pg_get_functiondef($1::regprocedure) as def",
     [name],
   );
   const def = whole.rows[0]?.def ?? "";
-  await admin.query(def.replace("return answer;", "return null;"));
+  await admin.query(def.replace("return answer;", `return answer||'{"proof":null}';`));
   try {
     expect(await call(id, "visits.show@1"), "no proof").toMatchObject({
       status: "permission_lost",
@@ -948,7 +999,7 @@ const refusals: Record<string, Refusal> = {
     answer: null,
   },
   "a question for a proof without a purpose": {
-    sql: "select weft.interactive_proof($1,$2,$3) as answer",
+    sql: "select weft.interactive_start($1,$2,$3)->'proof' as answer",
     answer: null,
     operation: "visits.keep@1",
   },

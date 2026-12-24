@@ -468,6 +468,7 @@ it("answers a read and a write, and keeps no answer", async () => {
       operation: "panels.price@1",
       recordId: id,
       operatorId: seller.id,
+      siteId: site,
       values: { width: 21 },
     },
   ]);
@@ -1587,12 +1588,12 @@ it("keeps the parts of a call away from every role of the application", async ()
     "interactive_consent",
     "interactive_issue",
     "interactive_person",
-    "interactive_proof",
     "interactive_record_list",
     "interactive_record_read",
     "interactive_record_series",
     "interactive_record_write",
     "interactive_runner_person",
+    "interactive_start",
   ]);
 });
 

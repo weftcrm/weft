@@ -12,7 +12,7 @@ const read = "weft.interactive_record_read(bytea,text,uuid,text,text,text[])";
 const readable = "weft.interactive_readable(weft.plugin_contexts,text,uuid[])";
 const write = "weft.interactive_record_write(bytea,text,uuid,text,text,text,jsonb,integer,uuid)";
 const series = "weft.interactive_record_series(bytea,text,uuid,text,text)";
-const proof = "weft.interactive_proof(bytea,text,uuid)";
+const start = "weft.interactive_start(bytea,text,uuid)";
 
 const SAVES = "saves a step for the contact, and reads it back alone and in its series";
 const SHARED = "treats a visits.step of two people as a key never used";
@@ -79,7 +79,7 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   identity: mutant(
     "gives nothing and saves nothing with another proof under the same key, for a save",
     "same key",
-    proof,
+    start,
     "'evidence',evidence",
     "'evidence',null",
   ),
@@ -144,8 +144,22 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   proof: mutant(
     "tells the operation who asks, and which record proves the consent",
     "start",
-    proof,
+    start,
     "and weft.valid_evidence(",
     "and true or weft.valid_evidence(",
+  ),
+  branch: mutant(
+    "gives nothing when the contact moves to another branch during a save",
+    "moved",
+    start,
+    "'site',c.site_id",
+    "'site',null",
+  ),
+  branch_right: mutant(
+    "tells the branch only to a person who may open the contact at that moment",
+    "closed branch",
+    start,
+    ")).id is not null;",
+    ")).id is not null or true;",
   ),
 };

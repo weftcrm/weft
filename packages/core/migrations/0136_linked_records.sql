@@ -186,31 +186,37 @@ begin
   return answer;
 end $$;
 
--- The record that proves the live consent of this operation's purpose, the first by key when there
--- are more: its key, for the plugin, and what weft.valid_evidence weighs, for the host. Another
--- record can take the key, and a consent can end and come back, so the key alone names no proof.
--- Null when no proof holds, and for an operation without a purpose.
-create function weft.interactive_proof(p_token bytea,p_plugin text,p_target uuid) returns jsonb
+-- What Weft itself tells an operation when it starts, in the one statement that proves the right on
+-- the contact. 'site' is the branch of the contact, which always has exactly one. 'proof' is the
+-- record that proves the live consent of the operation's purpose, the first by key when there are
+-- more: its key, for the plugin, and what weft.valid_evidence weighs, for the host. Another record
+-- can take the key, and a consent can end and come back, so the key alone names no proof. It is
+-- null when no proof holds, and for an operation without a purpose. The host asks again at the end
+-- and compares the whole answer.
+create function weft.interactive_start(p_token bytea,p_plugin text,p_target uuid) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
 declare ctx weft.plugin_contexts; answer jsonb;
 begin
   ctx := weft.interactive_enter(p_token,p_plugin,p_target);
   if ctx.id is null then return null; end if;
-  select jsonb_build_object('key',proof.record_key,'evidence',evidence) into answer from weft.plugins p
-    cross join lateral weft.interactive_action(p.manifest,ctx.interactive) a
-    cross join lateral (select p.manifest#>'{data,consentEvidence}' e) spec
-    join weft.record_subjects l on l.company_id=p.company_id and l.kind='plugin' and l.subject_id=p_target
-    join weft.plugin_company_records state on state.company_id=p.company_id and state.plugin=p.id
-      and state.id=l.record_id and state.resource=e->>'state'
-    join weft.plugin_company_records proof on proof.company_id=p.company_id and proof.plugin=p.id
-      and proof.resource=e->>'proof' and proof.record_key=state.value->>(e#>>'{fields,proofRef}')
-    cross join lateral jsonb_build_object('state',state.id,'version',state.version,
-      'proof',proof.id,'proofVersion',proof.version) evidence
-    where p.company_id=ctx.company_id and p.plugin_id=p_plugin
-      and weft.valid_evidence(p_target,a->>'purpose',evidence)
-    order by proof.record_key collate "C",state.id limit 1;
+  select jsonb_build_object('site',c.site_id,'proof',(
+    select jsonb_build_object('key',proof.record_key,'evidence',evidence) from weft.plugins p
+      cross join lateral weft.interactive_action(p.manifest,ctx.interactive) a
+      cross join lateral (select p.manifest#>'{data,consentEvidence}' e) spec
+      join weft.record_subjects l on l.company_id=p.company_id and l.kind='plugin' and l.subject_id=p_target
+      join weft.plugin_company_records state on state.company_id=p.company_id and state.plugin=p.id
+        and state.id=l.record_id and state.resource=e->>'state'
+      join weft.plugin_company_records proof on proof.company_id=p.company_id and proof.plugin=p.id
+        and proof.resource=e->>'proof' and proof.record_key=state.value->>(e#>>'{fields,proofRef}')
+      cross join lateral jsonb_build_object('state',state.id,'version',state.version,
+        'proof',proof.id,'proofVersion',proof.version) evidence
+      where p.company_id=ctx.company_id and p.plugin_id=p_plugin
+        and weft.valid_evidence(p_target,a->>'purpose',evidence)
+      order by proof.record_key collate "C",state.id limit 1)) into answer
+    from weft.contacts c where c.company_id=ctx.company_id and c.id=p_target
+      and (weft.plugin_context_for(p_token,ctx.person,p_plugin,'core.plugin.records@1',p_target,clock_timestamp())).id is not null;
   perform weft.interactive_leave(ctx.id);
   return answer;
 end $$;
-revoke all on function weft.interactive_proof(bytea,text,uuid) from public;
-grant execute on function weft.interactive_proof(bytea,text,uuid) to weft_business;
+revoke all on function weft.interactive_start(bytea,text,uuid) from public;
+grant execute on function weft.interactive_start(bytea,text,uuid) to weft_business;

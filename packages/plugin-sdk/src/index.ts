@@ -42,6 +42,9 @@ export interface PluginInteractiveInput<Values = Readonly<Record<string, unknown
   recordId: string;
   /** The person who asks, given by Weft. */
   operatorId: string;
+  /** The branch of the contact, given by Weft. A contact always has exactly one. If it changes
+   * during the job, nothing is saved and the page gets `busy`. */
+  siteId: string;
   /** Only with a `purpose`: the key of the record that proves the contact's live consent. */
   proofId?: string;
   /** Already checked against the declared `inputSchema`. */
