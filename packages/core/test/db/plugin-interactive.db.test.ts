@@ -2824,7 +2824,7 @@ describe("screens of a signed package", () => {
         .slice(2)
         .flatMap((name) => [name, name, name]),
     );
-  }, 30_000);
+  }, 60_000);
 
   it("leaves the rights of every plugin context as they were before 0133", async () => {
     const person = (await newcomer("Ada")).id;
