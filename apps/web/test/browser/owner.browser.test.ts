@@ -9188,6 +9188,57 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(said).toContainText("di nuovo in vendita");
       await expect(row).toHaveCount(0);
     });
+    await test.step("the owner imports a file of prices by keyboard, once", async () => {
+      const rows = [
+        {
+          product: "Sedia",
+          variant: "Mensola rovere 90",
+          cents: 13_000,
+          article: { kind: "workshop.shelf", item: { model: "oak", width: 90 } },
+        },
+        { product: "Sgabello", variant: "Alto", cents: 4_500 },
+      ];
+      const list = { name: "Estate", currency: "EUR", vatIncluded: true };
+      await admin.goto("/vendite/price-lists");
+      await admin.locator("summary", { hasText: "Importa prezzi" }).press("Enter");
+      const give = async (cents: number) => {
+        const text = JSON.stringify({
+          list,
+          rows: [...rows, { ...rows[1], variant: "Basso", cents }],
+        });
+        await admin.getByLabel("File dei prezzi (JSON, fino a 64 KB)").setInputFiles({
+          name: "listino.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(text),
+        });
+        await admin.getByRole("button", { name: "Esamina il file" }).press("Enter");
+        await expect(admin.getByRole("heading", { name: "2. Spiegazione" })).toBeFocused();
+      };
+      const confirm = admin.getByRole("button", { name: "Importa i prezzi" });
+      await give(-1);
+      await expect(admin.getByText("Importo, riga 3: il valore non è ammesso")).toBeVisible();
+      await expect(confirm).toHaveCount(0);
+      await give(3_900);
+      await expect(admin.getByText("Importo, righe 1–3")).toBeVisible();
+      await expectAccessible(admin, "the explanation of a file of prices");
+      for (const width of [820, 390, 1280]) {
+        await admin.setViewportSize({ width, height: 900 });
+        expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      }
+      await admin.keyboard.press("Tab");
+      await expect(confirm).toBeFocused();
+      await admin.keyboard.press("Enter");
+      await expect(admin.getByText("Prezzi importati. Prezzi nel file: 3.")).toBeVisible();
+      await expect(admin.getByRole("heading", { name: "Importa prezzi" })).toBeFocused();
+      const table = admin.getByRole("table", { name: /^Estate/ });
+      await expect(table.locator("tr[data-price]")).toHaveCount(3);
+      await expect(table).toContainText("Modello Rovere · Larghezza (cm) 90");
+      await give(3_900);
+      await expect(admin.getByText("Questi prezzi erano già importati.")).toBeVisible();
+      await expect(confirm).toHaveCount(0);
+    });
     await test.step("8. Sales off preserves both prints and Sales on restores editing", async () => {
       await admin.goto("/settings");
       const sales = admin.locator("section[aria-labelledby=settings-plugins] li", {

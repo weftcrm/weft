@@ -760,9 +760,9 @@ export const exclusions = [
     "saveRecordAction",
   ),
   exclude(
-    "Create products, variants and price lists, withdraw prices, verify tax regimes and configure stages in Weft.",
+    "Create products, variants and price lists, import prices from a file, withdraw prices, verify tax regimes and configure stages in Weft.",
     "catalog.price_linked catalog.price_list_created catalog.price_withdrawn catalog.product_created catalog.regime_checked catalog.variant_created deal_stage.changed deal_stage.created deal_stage.moved",
-    "changePriceAction createPriceListAction createProductAction createVariantAction checkRegimeAction createDealStageAction renameDealStageAction moveDealStageAction",
+    "vendite/price-lists/import changePriceAction createPriceListAction createProductAction createVariantAction checkRegimeAction createDealStageAction renameDealStageAction moveDealStageAction",
   ),
   exclude(
     "Enter discounts in Weft, including on new order lines. Use Weft for quote revisions, signed acceptance, printing, PDF downloads, print settings, supplier-link settings, cover letters, supplier links, bank accounts, payments and line kind registration.",

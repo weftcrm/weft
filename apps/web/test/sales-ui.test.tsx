@@ -36,6 +36,7 @@ describe("catalog controls", () => {
     expect(catalogControls([read])).toEqual({
       read: true,
       addProduct: false,
+      importPrices: false,
       addList: false,
       setPrice: false,
       withdrawPrice: false,
@@ -54,6 +55,7 @@ describe("catalog controls", () => {
     expect(can).toEqual({
       read: true,
       addProduct: true,
+      importPrices: true,
       addList: true,
       setPrice: true,
       withdrawPrice: false,

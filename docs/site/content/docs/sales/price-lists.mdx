@@ -1,6 +1,6 @@
 ---
 title: Price lists
-description: Euro price lists, VAT included or excluded, how to find, change, withdraw and link a price, and the line preview.
+description: Euro price lists, VAT included or excluded, how to find, change, withdraw, link and import prices, and the line preview.
 ---
 
 # Price lists
@@ -40,6 +40,57 @@ Some plugins sell their own articles, such as a shelf of one model and one width
 
 **Link** appears only when an enabled plugin has such articles.
 
+## Import prices from a file
+
+**Import prices** adds a whole price list at once: the list, its products, their variants and the prices, with the plugin articles if you have them. The file is one JSON object. Weft does not read a spreadsheet: export it to JSON first.
+
+```json
+{
+  "list": { "name": "Showroom 2027", "currency": "EUR", "vatIncluded": true },
+  "rows": [
+    { "product": "Bench", "variant": "Short", "cents": 18000 },
+    {
+      "product": "Shelf",
+      "variant": "Oak 80 cm",
+      "cents": 32000,
+      "article": { "kind": "workshop.shelf", "item": { "model": "oak", "width": 80 } }
+    }
+  ]
+}
+```
+
+`cents` is the amount in whole cents: `18000` is 180.00 euro. `article` is optional. `kind` is the kind of line of the plugin and `item` has the fields and the values that name the article. The publisher of the plugin gives you both. The file can have no other field.
+
+1. **Exam.** Choose the file and select **Examine the file**. Nothing is saved.
+2. **Explanation.** Weft says what is new, what is equal and what is refused, with the field and the number of the row. Row 1 is the first price in `rows`.
+3. **Confirmation.** Select **Import the prices**. Weft saves the whole file, or nothing.
+
+Weft finds a list, a product and a variant by its exact name, also with capital letters and spaces. One wrong row refuses the file, and Weft says which rows are wrong:
+
+- An import adds prices and changes none. If a price in Sales has another amount, the file is refused. Change that price in the table, or correct the file.
+- A withdrawn price with the same amount stays withdrawn.
+- A price that is already there can get its article, if it has none. The rules of [a single link](#link-a-price-to-a-plugin-article) apply.
+- If Sales has two products with the same name, Weft cannot choose, and refuses the row.
+
+Weft never rounds a number. If it cannot keep one exactly, it refuses the file and names the line.
+
+A name with a character that a person cannot see, such as a zero-width space, a change of direction or a non-breaking space, is refused too, because it looks the same as another name. Accents and combined letters are fine. Copies from a web page or a spreadsheet often have such a character: type the name again.
+
+If you import the same file again, Weft says that the prices were already imported and writes nothing. If the answer to a confirmation does not arrive, confirm again. If the file or the prices changed after the exam, Weft asks for a new one.
+
+The [tax regime](/docs/sales/tax) must be chosen and verified first. Otherwise Weft does not read the file, says what is missing and links to the page where you record the check of the accountant.
+
+Limits:
+
+- A file has at most 64 KB and 100 prices. Divide a longer list into more files with the same `list`.
+- While Weft saves, other changes to products and prices wait. 100 prices take one or two seconds. If Weft itself has to wait too long, it says that the server is busy and saves nothing. Try again in a moment.
+- An import cannot be undone as a whole. The history has a line for each product, variant, list and price, as if you had typed them.
+- Weft keeps no copy of the file and does not record its name.
+
+### Compatibility
+
+The import needs `0136_catalog_line_kinds` and no other change of the database. A later version of Weft can accept more fields. It does not give another meaning to the fields of this page.
+
 ## Tax preview
 
 The line preview runs only when the [tax regime](/docs/sales/tax) is ready. Type the category id from the selected pack, such as `standard` for the Italian ordinary rate. The preview uses the rate that covers today in the company’s time zone and rounds half up. It does not write a document.
@@ -48,6 +99,6 @@ With the Italian pack and the ordinary category, 120.00 euro on a VAT-included l
 
 ## Who can do what
 
-**Owner** can do everything on this page. **Sales** can add a list, set a price and change its amount, but cannot withdraw, put back or link a price. That needs the permission to delete in the catalogue. **Read only** can see the prices. **Site manager** and **Warehouse** are refused. The page shows only the buttons that you can use, and the server checks the permission again.
+**Owner** can do everything on this page. **Sales** can add a list, set a price, change its amount and import a file without articles, but cannot withdraw, put back or link a price. That needs the permission to delete in the catalogue. **Read only** can see the prices. **Site manager** and **Warehouse** are refused. The page shows only the buttons that you can use, and the server checks the permission again. An import checks the session and the permissions at each step: if you lose one in the middle, nothing is saved.
 
 A [quote](/docs/sales/quotes) copies the item price and VAT mode when the line is added. A later change applies to the next line, including on the same draft. The quote's saved tax categories and rates still apply.

@@ -1377,6 +1377,28 @@ One article has one price on sale in the whole company, not one for each list. *
 
 The page takes the names of the articles from the database ([0136](../packages/core/migrations/0136_catalog_line_kinds.sql)), which gives only the fields that name an article, and only to a person who may read the prices. **Reason:** reading the card itself needs the rights of the owner over plugins, and a person who may read a price must be able to read what it is for. The table loads whole and searches in the browser: 200 prices are one page of about 320 KB before compression, and the search then needs no request.
 
+## Prices from a file
+
+**2026-12-24.** A person who may add lists and prices imports one JSON file with a list, its products, variants and prices, and optionally the article of each price ([`price-exam.ts`](../packages/core/src/price-exam.ts), [`price-import.ts`](../packages/core/src/price-import.ts)). The page has the three steps and the words of the import of a settings file: exam, explanation, confirmation. It needs no migration and no dependency.
+
+The save is a chain of the actions that the forms use, in one transaction: the first one carries the others as its follow-ups. **Reason:** each row passes the rights, the checks and the history that it would have by hand, and one failure takes all of them back. An action of its own would need a migration and a second copy of those checks.
+
+The confirmation carries the digest of the exam. The first action takes the lock of the company, repeats the exam there and saves only when the digest is the same. **Reason:** the names of lists and products are not unique in the database, so nothing else stops two imports of one file from making two lists. When the repeated exam finds all the prices, the call is removed and the answer is that they were already imported, so two confirmations at once leave one import and no failed line in the history.
+
+The save asks three times whether Sales has an approved barrier report: before the lock, after the wait for it, and when the last row is written. No row asks. **Reason:** the report can go away while a confirmation waits or saves, but the check reads the files of the runner from the disk, and asked again for each row it took most of the time of the save, with the lock held.
+
+One statement proves the session, the second factor and the rights to read and to write, and gives the lists and prices in the same moment. It runs at the exam and again under the lock, and the proof runs once more before an answer leaves. **Reason:** the functions that read the catalogue give nothing, and no error, to a person who may not read, so a right that was lost in the middle looked like a Sales without prices. Whoever loses the session or a right gets an empty 403. The answer after a save is the exception: the prices are there, and it has only the number of the rows.
+
+A number of the file must be the same decimal after it is read, or the file is refused with the line. [`exact-number.ts`](../packages/core/src/exact-number.ts) holds that one rule. **Reason:** `JSON.parse` makes `1e-400` a price of zero and says nothing.
+
+A name with a control or format character, a separator, a space that is not the ordinary one or another character that a person cannot see is refused with its row. **Reason:** two such names look the same, and an import finds the products by their names. The forms of Sales refuse only control characters.
+
+An import never changes a price. Another amount in Sales refuses the file. **Reason:** a file is written on another day, and nobody has compared its amounts with those of today. A change has its own button, which compares the price that the person saw.
+
+The right, Sales and the tax regime are asked before a byte of the body is read. The explanation has fields and numbers of rows and no name or amount, and neither has the address, the log or an error. The amounts stay where the history of a price keeps them today.
+
+**Limits:** 64 KB and 100 prices, because a save holds the lock of the company: 100 new prices, each with an article, took one second on a development machine, and up to two on a busy one. Other changes of the catalogue and of the team wait meanwhile, and an assistant, which waits two seconds at most, has to try again. A confirmation that waits ten seconds for the lock, or five for a connection, answers that the server is busy and that nothing was saved. The file is JSON only: a spreadsheet needs a reader that is a dependency, and a guess about columns. An import cannot be undone as a whole.
+
 ## Plugin records read as a series (0133_record_series)
 
 **2026-12-24.** [Migration 0133](../packages/core/migrations/0133_record_series.sql) adds `weft.plugin_record_series`, one read of all the records of a contact under a prefix. A person with many steps needed one call per record, without a common moment and without knowing whether the last ones were missing.
