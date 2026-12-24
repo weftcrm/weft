@@ -617,6 +617,8 @@ async function install(
   change?: (line: { access?: string; blocks: { name?: string; component: string }[] }) => void,
 ) {
   const card = structuredClone(example);
+  // This package has flows alone, without the files of the sample's screen.
+  delete card.screens;
   card.id = pluginId;
   change?.(card.ui[1].content.flow);
   if (access) card.ui[0].content.flow.access = access;
