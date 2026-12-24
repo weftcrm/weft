@@ -18,9 +18,18 @@ import { readBoundedText } from "../../read-body";
 
 export const dynamic = "force-dynamic";
 
-/** The input and the four short fields around it. */
+/** The input and the short fields around it. */
 const MAX_BODY = MAX_INTERACTIVE_INPUT_BYTES + 1_024;
-const KEYS = new Set(["contactId", "operation", "input", "key"]);
+const KEYS = new Set(["contactId", "operation", "input", "key", "screen"]);
+
+/** The screen that asks, as Weft's own page around it names it. */
+function screenOf(value: unknown) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const { id, packageDigest, ...rest } = value as Record<string, unknown>;
+  return typeof id === "string" && typeof packageDigest === "string" && !Object.keys(rest).length
+    ? { id, packageDigest }
+    : null;
+}
 const STATUS: Readonly<Record<InteractiveRefusal, number>> = {
   invalid: 400,
   permission_lost: 403,
@@ -87,6 +96,8 @@ export async function POST(
     const { contactId, operation, input, key } = body as Record<string, unknown>;
     if (Object.keys(body).some((name) => !KEYS.has(name)) || typeof contactId !== "string")
       return reply({ status: "invalid" });
+    const screen = "screen" in body ? screenOf(body.screen) : undefined;
+    if (screen === null) return reply({ status: "invalid" });
     return reply(
       await runInteractiveOperation(pool, host, company, person, {
         pluginId: (await params).pluginId,
@@ -94,6 +105,7 @@ export async function POST(
         operation,
         input,
         ...(key !== undefined && { key }),
+        ...(screen && { screen }),
         signal: request.signal,
       }),
     );

@@ -81,7 +81,7 @@ const send = (message) => post(JSON.stringify(message));
 const receive = ({ data }) => {
   const message = JSON.parse(data);
   if (message.type === "ping") send({ type: "pong" });
-  if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: message.colorScheme }));
+  if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: message.colorScheme, view: message.view }));
   if (message.type === "answer") settle(message.id, message.answer);
 };
 // A call that has its answer is over: what still waits for the port must not leave after it.
@@ -104,12 +104,18 @@ addEventListener("message", (event) => {
   for (const text of early.values()) post(text);
   early.clear();
 }, true);
+// The form that Weft's page takes. It closes the screen for any other.
+const fits = ({ type, operation, input, lines }) =>
+  type === "call" ? typeof operation === "string" && input !== null && typeof input === "object" && !Array.isArray(input) : Array.isArray(lines);
 // Always ends: with an answer, at once for a value that cannot be sent, when the time is over, or
 // with the view.
 const ask = (message) => new Promise((resolve) => {
   const id = ++last;
   let text;
-  try { text = JSON.stringify({ ...message, id }); } catch {}
+  try {
+    const written = JSON.stringify({ ...message, id });
+    if (fits(JSON.parse(written))) text = written;
+  } catch {}
   if (text === undefined || text.length > ${MAX_MESSAGE}) return resolve({ status: "invalid" });
   if (over) return resolve({ status: "lost" });
   waiting.set(id, resolve);
@@ -119,6 +125,7 @@ const ask = (message) => new Promise((resolve) => {
 const weft = Object.freeze({
   opened,
   call: (operation, input) => ask({ type: "call", operation, input }),
+  propose: (lines) => ask({ type: "propose", lines }),
   close: () => {
     finish();
     send({ type: "close" });

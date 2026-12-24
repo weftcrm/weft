@@ -10,6 +10,7 @@ import {
 } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
+import { hasContact } from "../contacts.ts";
 import {
   checkInteractive,
   issuePluginContext,
@@ -35,6 +36,8 @@ export interface InteractiveRequest {
   readonly input: unknown;
   /** One UUID for one intention to write. The page sends it again after a lost answer. */
   readonly key?: unknown;
+  /** The screen that asks, and the package it was drawn from. */
+  readonly screen?: { readonly id: string; readonly packageDigest: string };
   /** Ends when the person leaves the page. */
   readonly signal: AbortSignal;
 }
@@ -85,6 +88,13 @@ const OPEN_CODES: ReadonlySet<string> = new Set([
   "unsupported_platform",
 ]);
 
+function unavailable(code: string): InteractiveAnswer {
+  // The code can be any text that came from the socket of the launcher.
+  const reason = OPEN_CODES.has(code) ? code : "other";
+  console.error("weft plugin runner: interactive operation unavailable", reason);
+  return { status: "unavailable" };
+}
+
 /** JSON text without the strings PostgreSQL refuses, or undefined. */
 function jsonWithin(value: unknown, limit: number): string | undefined {
   try {
@@ -127,17 +137,20 @@ export async function runInteractiveOperation(
   options: PrivatePluginOptions = {},
 ): Promise<InteractiveAnswer> {
   const { signal } = request;
+  let started = false;
+  // `busy` promises that the plugin did not start, whatever was too slow after it did.
+  const busy = (): InteractiveAnswer => ({ status: started ? "failed" : "busy" });
   try {
-    return await interactive(business, jobs, companyId, actor, request, options);
+    const answer = await interactive(business, jobs, companyId, actor, request, options, (sent) => {
+      started = sent;
+    });
+    return answer.status === "busy" ? busy() : answer;
   } catch (error) {
     if (signal.aborted) return { status: "cancelled" };
-    if (error instanceof PluginContextContendedError) return { status: "busy" };
+    if (error instanceof PluginContextContendedError) return busy();
     if (!(error instanceof RunnerError)) throw error;
-    if (error.code === "runner_busy") return { status: "busy" };
-    // The code can be any text that came from the socket of the launcher.
-    const reason = OPEN_CODES.has(error.code) ? error.code : "other";
-    console.error("weft plugin runner: interactive operation unavailable", reason);
-    return { status: "unavailable" };
+    if (error.code === "runner_busy" || error.code === "not_started") return busy();
+    return unavailable(error.code);
   }
 }
 
@@ -148,17 +161,15 @@ async function interactive(
   actor: PersonActor,
   request: InteractiveRequest,
   options: PrivatePluginOptions,
+  started: (sent: boolean) => void,
 ): Promise<InteractiveAnswer> {
   const { pluginId, contactId, operation, signal } = request;
   const refused = (status: InteractiveRefusal) => ({ status }) as const;
-  if (
-    !isPluginId(pluginId) ||
-    !UUID.test(contactId) ||
-    contactId === companyId ||
-    typeof operation !== "string" ||
-    actor.credential.kind !== "web"
-  )
+  if (!UUID.test(contactId) || contactId === companyId || actor.credential.kind !== "web")
     return refused("invalid");
+  // Before anything about the plugin: without this right there is one answer for every request.
+  if (!(await hasContact(business, companyId, actor, contactId))) return refused("permission_lost");
+  if (!isPluginId(pluginId) || typeof operation !== "string") return refused("invalid");
   const settings = interactiveSettings();
   const store = options.store ?? settings.store;
   if (!store) {
@@ -173,9 +184,19 @@ async function interactive(
   const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
   if (!pkg) return refused("plugin_disabled");
   if (pkg.answer !== "verified" || !pkg.digest) return refused("plugin_invalid");
+  const { screen } = request;
+  // A page drawn from another package may not speak for this one.
+  if (screen && screen.packageDigest !== pkg.packageDigest) return refused("plugin_updated");
   const checked = checkStoredManifest(pkg.manifest);
   if (!checked.ok) return refused("plugin_invalid");
   const { manifest } = checked;
+  if (
+    screen &&
+    !manifest.screens?.some(
+      ({ id, operations }) => id === screen.id && operations.includes(operation),
+    )
+  )
+    return refused("invalid");
   const action = manifest.actions.find((a) => `${a.id}@${a.version}` === operation);
   const card: InteractiveCard | undefined = action?.interactive;
   if (!action || !card) return refused("invalid");
@@ -218,6 +239,8 @@ async function interactive(
 
   /** Say why a call lost its right to go on, from what is true now. */
   const lost = async (): Promise<InteractiveAnswer> => {
+    if (!(await hasContact(business, companyId, actor, contactId)))
+      return refused("permission_lost");
     const live = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
     if (!live) return refused("plugin_disabled");
     if (live.answer !== "verified") return refused("plugin_invalid");
@@ -244,6 +267,7 @@ async function interactive(
     reads: card.reads ?? [],
     ...(card.purpose !== undefined && { purpose: card.purpose }),
     signal,
+    started: () => started(true),
     result(value) {
       produced = { value };
     },
@@ -273,9 +297,16 @@ async function interactive(
     await runner.close();
   }
   signal.throwIfAborted();
+  // Certain, also when the start was on its way: the launcher kept it from the plugin.
+  if (outcome === "not_started") started(false);
   if (outcome === null || outcome === "context_denied") return lost();
   if (outcome === "plugin_changed") return refused("plugin_updated");
-  if (outcome === "runner_busy" || outcome === "busy") return refused("busy");
+  // The server was full or too slow, and nothing of the plugin ran.
+  if (outcome === "runner_busy" || outcome === "busy" || outcome === "not_started")
+    return refused("busy");
+  // The runner could not start the plugin, or could not prove that it cleaned up after it.
+  if (["runner_unavailable", "cleanup_failed", "barrier_unavailable"].includes(outcome))
+    return unavailable(outcome);
   if (outcome !== "complete") return refused("failed");
   const output = produced && readInteractiveValue(produced.value, card.outputSchema);
   const outputText = output && jsonWithin(output, MAX_INTERACTIVE_OUTPUT_BYTES);

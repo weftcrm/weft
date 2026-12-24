@@ -113,6 +113,20 @@ function armDeadline(socket: Socket, milliseconds: number) {
   return () => clearTimeout(timer);
 }
 
+/**
+ * What an outcome says about the plugin, for the lease and for each run. The broker releases the
+ * code of a plugin only when it gets the start frame, so without that frame nothing of the plugin
+ * ran, whatever went wrong. Then any time limit is `not_started`, and the same work can be asked
+ * again. `started` is true as well when it is not certain.
+ */
+export function settledOutcome(outcome: string, started: boolean): string {
+  if (started)
+    return outcome === "runtime_timeout" || outcome === "not_started" ? "runtime_failed" : outcome;
+  if (["runtime_timeout", "launcher_timeout", "wall_timeout"].includes(outcome))
+    return "not_started";
+  return outcome === "runtime_failed" ? "runner_unavailable" : outcome;
+}
+
 /** Transport seam used by the engineering entry point and the supervisor tests. */
 export async function openSupervisor(
   config: Omit<EngineeringRunnerConfig, "mode"> & {
@@ -154,7 +168,9 @@ export async function openSupervisor(
     token = initial.token;
   } catch (error) {
     control.destroy();
-    throw error instanceof RunnerError ? error : new RunnerError("barrier_unavailable");
+    throw new RunnerError(
+      error instanceof RunnerError ? settledOutcome(error.code, false) : "barrier_unavailable",
+    );
   } finally {
     cancelHandshake();
     lifetime?.removeEventListener("abort", abortControl);
@@ -165,6 +181,18 @@ export async function openSupervisor(
   let unhealthy = false;
 
   async function supervise(work: SupervisedWork, stop: AbortSignal): Promise<string> {
+    let started = false;
+    const outcome = await attempt(work, stop, (sent) => {
+      started = sent;
+    });
+    return settledOutcome(outcome, started);
+  }
+
+  async function attempt(
+    work: SupervisedWork,
+    stop: AbortSignal,
+    starting: (sent: boolean) => void,
+  ): Promise<string> {
     const deadline = AbortSignal.timeout(config.deadlines?.workMs ?? WORK_TIMEOUT_MS);
     const signal = AbortSignal.any([stop, deadline, ...(work.signal ? [work.signal] : [])]);
     if (signal.aborted || !(await work.current(signal))) return "context_denied";
@@ -214,6 +242,8 @@ export async function openSupervisor(
             unhealthy = true;
             return message.outcome;
           }
+          // The launcher closed first and kept the start frame from the broker.
+          if (message.outcome === "not_started") starting(false);
           if (forced) return forced;
           broker.finish();
           if (message.outcome === "closed" || message.outcome === "broker_failed") return outcome;
@@ -227,6 +257,7 @@ export async function openSupervisor(
               await work.start((input) => {
                 end.throwIfAborted();
                 if (ready) throw new RunnerError("protocol");
+                starting(true);
                 channel.write(
                   encode(
                     {

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The frame of a plugin screen, in Chromium, Firefox and WebKit. The document comes from the app's
-// own proxy and route, with a real database and real signed packages. The page around it is a
-// small one of this test: it opens the frame, takes its word and answers its calls.
+// The full page view of a plugin, in Chromium, Firefox and WebKit. The handlers are the app's own
+// (proxy.ts and the routes), behind a small HTTP server, with a real database and real signed
+// packages. Only two things stand in: the contact page to go back to, and, where a test says so,
+// the answer of the plugin's operation.
 //
 // The hostile screen (hostile-screen.ts) tries to leave its frame. What left is counted by
 // listeners outside. Each kind of request is first proved to arrive from a frame without the
@@ -27,12 +28,15 @@ import {
 } from "@playwright/test";
 import {
   BUSINESS_ROLE,
+  changePlugin,
+  createContact,
   createOwner,
   createPerson,
   createPrivatePluginPackage,
   createSite,
   encodePrivateTrustConfig,
   inspectPrivatePluginPackage,
+  installOfficialPlugin,
   installPrivatePlugin,
   issueInstallCode,
   JOBS_ROLE,
@@ -42,6 +46,7 @@ import {
   readRoles,
   setPersonRoles,
   setPersonSites,
+  VENDITE_ID,
   withCompany,
 } from "@weft/core";
 import * as gate from "@weft/core/plugin-barrier";
@@ -49,12 +54,14 @@ import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/co
 import { NextRequest } from "next/server";
 import type pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { withScreen, workshopFiles } from "../../../../examples/workshop/package";
+import { workshopFiles } from "../../../../examples/workshop/package";
+import { POST as checkRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/check/route";
+import { GET as pageRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/route";
 import { GET as frameRoute } from "../../app/plugins/[pluginId]/screens/[screen]/route";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
-import { framePath, GUARD, PROOF } from "../../lib/plugin-screen/frame";
+import { GUARD, PROOF } from "../../lib/plugin-screen/frame";
 import { proxy } from "../../proxy";
-import { hostileScript, LINKS, MOVES, OPERATION, REQUESTS } from "./hostile-screen";
+import { BROKEN, hostileScript, LINKS, MOVES, OPERATION, REQUESTS } from "./hostile-screen";
 
 const ENGINES = { chromium, firefox, webkit } as const;
 const GUIDE = join(
@@ -63,6 +70,7 @@ const GUIDE = join(
 );
 const WORKSHOP = join(import.meta.dirname, "../../../../examples/workshop");
 const PLUGIN = "com.example.workshop";
+const NAME = "Anna Bianchi";
 const SECRET = randomUUID() + randomUUID();
 const company = randomUUID();
 const publisher = generateKeyPairSync("ed25519");
@@ -75,29 +83,46 @@ const trust = parsePrivateTrustConfig(trustJson);
 
 let db: TestDatabase;
 let business: pg.Pool;
+let admin: pg.Client;
 let owner: PersonActor;
 let seller: string;
+let site: string;
 let folder: string;
-let packageDigest: string;
+let contactId: string;
 let server: Server;
 let base: string;
+let path: string;
 let version = 0;
 
-const PATH = "/around";
-type Call = { operation: string; input: Record<string, unknown> };
+type Call = {
+  contactId: string;
+  operation: string;
+  input: Record<string, unknown>;
+  key?: string;
+  screen?: { id: string; packageDigest: string };
+};
 /** What stands between the browser and the handlers, reset before each test. */
 const stage = {
+  /** The network of the shop: every request fails while it is true. */
+  offline: false,
   /**
    * `true` is a frame with no policy and no guard, to prove that the test can see a leak.
    * "policy" is the policy alone, so the guard does not hide what the policy lets through.
    */
   bare: false as boolean | "policy",
+  /** A frame without its `sandbox` attribute: the headers of the document alone have to hold. */
+  headersAlone: false,
   /** Changes the document of the frame on its way. */
-  document: (html: string) => html,
-  answer: (_call: Call, _attack: string): object | Promise<object> => ({ status: "failed" }),
+  document: (html: string): string | Promise<string> => html,
+  answer: async (_call: Call, _attack: string): Promise<Response> =>
+    Response.json({ status: "failed" }),
+  asked: [] as string[],
   frames: [] as { url: string; headers: IncomingMessage["headers"] }[],
   /** How many times the document itself went out. */
   given: 0,
+  checks: 0,
+  /** Holds the answer of a check, with the body of its question. */
+  check: async (_body: string) => {},
 };
 /** Names of what arrived outside, by how. */
 let arrived = new Set<string>();
@@ -112,59 +137,43 @@ const listen = (of: Server | TcpServer) =>
 /** The guard as a hostile Weft would serve it: `weft` works, and nothing is taken away. */
 const TOOTHLESS = GUARD.replace(/const names = [\s\S]*?\n\nlet port/, "let port");
 
-/**
- * The smallest page that does its two duties: one address for the frame, and its word. It gives
- * the frame no `sandbox` attribute, so the headers of the document alone have to hold.
- */
-function around(): Response {
-  const address = framePath(PLUGIN, "guide");
-  return new Response(
-    `<!doctype html><title>Around</title><header>Weft</header><div id="stage"></div><script nonce="test">
-const frame = document.createElement("iframe");
-frame.setAttribute("referrerpolicy", "no-referrer");
-frame.src = "${address}?package=${packageDigest}";
-frame.onload = () => {
-  frame.onload = null;
-  const { port1, port2 } = new MessageChannel();
-  const post = (message) => port1.postMessage(JSON.stringify(message));
-  port1.onmessage = async ({ data }) => {
-    const { type, id, operation, input } = JSON.parse(data);
-    if (type === "ready") {
-      document.body.dataset.ready = "yes";
-      post({ type: "open", locale: "en", colorScheme: "light" });
-    }
-    if (type === "close") document.body.dataset.closed = "yes";
-    if (type !== "call") return;
-    const answer = await fetch("/answer", { method: "POST", body: JSON.stringify({ operation, input }) });
-    post({ type: "answer", id, answer: await answer.json() });
-  };
-  frame.contentWindow.postMessage("weft", "*", [port2]);
-};
-document.getElementById("stage").append(frame);
-</script>`,
-    {
-      headers: {
-        "content-type": "text/html",
-        ...(stage.bare !== true && {
-          "content-security-policy": `default-src 'none'; script-src 'nonce-test'; connect-src 'self'; frame-src ${base}${address}`,
-        }),
-      },
-    },
-  );
-}
-
 async function handle(request: NextRequest): Promise<Response> {
-  if (request.nextUrl.pathname === PATH) return around();
-  if (request.nextUrl.pathname === "/answer")
-    return Response.json(
-      await stage.answer((await request.json()) as Call, request.headers.get("x-attack") ?? ""),
-    );
+  stage.asked.push(request.nextUrl.search);
   const refused = await proxy(request);
   if (refused) return refused;
   const { pathname } = request.nextUrl;
   const names = pathname.split("/").map(decodeURIComponent);
-  const [, room, first = "", kind, third = ""] = names;
-  if (room === "plugins" && kind === "screens" && request.method === "GET") {
+  const [, room, first = "", kind, third = "", fourth = "", last] = names;
+  const verb = request.method;
+  if (room === "contacts" && kind === undefined)
+    return new Response(`<!doctype html><title>Contact</title><p id="contact">${NAME}`, {
+      headers: { "content-type": "text/html" },
+    });
+  if (room === "contacts" && kind === "screens") {
+    const context = { params: Promise.resolve({ id: first, pluginId: third, screen: fourth }) };
+    if (verb === "POST" && last === "check") {
+      stage.checks++;
+      const { check } = stage;
+      const body = await request.clone().text();
+      const answer = await checkRoute(request, context);
+      await check(body);
+      return answer;
+    }
+    if (verb === "GET" && last === undefined) {
+      const page = await pageRoute(request, context);
+      if (stage.headersAlone)
+        return new Response(
+          (await page.text()).replace('frame.setAttribute("sandbox", "allow-scripts");', ""),
+          { headers: page.headers },
+        );
+      if (stage.bare !== true) return page;
+      const headers = new Headers(page.headers);
+      headers.delete("content-security-policy");
+      headers.delete("permissions-policy");
+      return new Response(page.body, { status: page.status, headers });
+    }
+  }
+  if (room === "plugins" && kind === "screens" && verb === "GET") {
     stage.frames.push({
       url: base + pathname + request.nextUrl.search,
       headers: Object.fromEntries(request.headers),
@@ -192,12 +201,15 @@ async function handle(request: NextRequest): Promise<Response> {
       } else headers.delete("permissions-policy");
       html = html.replace(GUARD, () => TOOTHLESS).replace(PROOF, "");
     }
-    return new Response(stage.document(html), { headers });
+    return new Response(await stage.document(html), { headers });
   }
+  if (room === "plugins" && kind === "interactive" && verb === "POST")
+    return stage.answer((await request.json()) as Call, request.headers.get("x-attack") ?? "");
   return new Response("nothing here", { status: 404 });
 }
 
 async function serve(incoming: IncomingMessage, outgoing: ServerResponse) {
+  if (stage.offline) return void incoming.socket.destroy();
   try {
     const chunks: Buffer[] = [];
     for await (const chunk of incoming) chunks.push(chunk as Buffer);
@@ -211,6 +223,7 @@ async function serve(incoming: IncomingMessage, outgoing: ServerResponse) {
         ...(chunks.length > 0 && { body: Buffer.concat(chunks) }),
       }),
     );
+    if (stage.offline) return void incoming.socket.destroy();
     // `Headers` joins the two policies with a comma, which a browser reads as two.
     outgoing.writeHead(response.status, Object.fromEntries(response.headers));
     outgoing.end(Buffer.from(await response.arrayBuffer()));
@@ -229,22 +242,55 @@ const cookie = (token: string) => ({
   sameSite: "Lax" as const,
 });
 
-/** Installs the next version of the sample plugin, with this script for its screen. */
-async function install(script: string) {
-  const files = withScreen(workshopFiles(WORKSHOP), script);
-  const pkg = createPrivatePluginPackage({
-    companyId: company,
-    files: {
-      ...files,
-      "manifest.json": JSON.stringify({
-        ...JSON.parse(files["manifest.json"]),
-        version: `1.${version++}.0`,
-      }),
+/** A kind of quote line with rules, for the proposals of the hostile screen. */
+const name = (text: string) => ({ it: text, en: text });
+const SHELF = {
+  key: "workshop.shelf",
+  schema: "./schemas/shelf.json",
+  capability: "sales.quotes",
+  version: "1.0.0",
+  printable: true,
+  itemRef: "price",
+  check: {
+    name: name("Shelf"),
+    text: name("Shelf {model} {width} cm"),
+    fields: [
+      { key: "model", name: name("Model"), values: { oak: name("Oak"), pine: name("Pine") } },
+      { key: "width", name: name("Width"), min: 60, max: 120 },
+    ],
+    item: ["model", "width"],
+    parts: {
+      names: { left: name("Left"), right: name("Right") },
+      fields: [
+        { key: "finish", name: name("Finish"), values: { raw: name("Raw"), oil: name("Oil") } },
+      ],
+      layouts: [{ parts: ["left", "right"], when: {} }],
     },
-    publisherPrivateKey: publisher.privateKey,
-    reviewerPrivateKey: reviewer.privateKey,
-  });
-  const raw = JSON.stringify(pkg);
+    rows: [{ when: { finish: { in: ["raw", "oil"] } } }],
+  },
+};
+
+/** Installs the next version of the sample plugin, with this script or its own. */
+async function install(script?: string) {
+  const files = workshopFiles(WORKSHOP);
+  const card = JSON.parse(files["manifest.json"]);
+  card.version = `1.${version++}.0`;
+  // Every version has it: an upgrade may not take a line kind away.
+  card.requiresCapabilities = { "sales.quotes": "1.0.0" };
+  card.data.adds.lineKinds = [...(card.data.adds.lineKinds ?? []), SHELF];
+  const raw = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: company,
+      files: {
+        ...files,
+        "manifest.json": JSON.stringify(card),
+        "schemas/shelf.json": "{}",
+        ...(script !== undefined && { "screens/guide.js": script }),
+      },
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
   const preview = inspectPrivatePluginPackage(raw, company, trust, "en");
   if (!preview.ok) throw new Error(preview.answer);
   const { answer } = await installPrivatePlugin(
@@ -256,7 +302,6 @@ async function install(script: string) {
     { store: folder, trust },
   );
   expect(answer).toMatch(/^(installed|upgraded)$/);
-  packageDigest = pkg.packageDigest;
 }
 
 const hostile = () =>
@@ -279,6 +324,7 @@ beforeAll(async () => {
   db = await createTestDatabase();
   const runtime = db.pool(RUNTIME_ROLE);
   business = db.pool(BUSINESS_ROLE);
+  admin = await db.connect("admin");
   const hash = async () => "hash-of-the-fixture-password";
   const session = async (id: string): Promise<PersonActor> => ({
     kind: "user",
@@ -299,10 +345,20 @@ beforeAll(async () => {
     { name: "Giulia", email: "giulia@example.test" },
     hash,
   );
-  const sales = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
-  await setPersonRoles(business, company, owner, seller, [sales?.id as string]);
-  const site = await createSite(business, company, owner, "Bottega");
+  const role = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+  if (!role) throw new Error("Missing ready Sales role");
+  await setPersonRoles(business, company, owner, seller, [role.id]);
+  site = await createSite(business, company, owner, "Bottega");
   await setPersonSites(business, company, owner, seller, [site]);
+  await setPersonSites(business, company, owner, owner.id, [site]);
+  contactId = await createContact(business, company, await session(seller), {
+    kind: "person",
+    name: NAME,
+    siteId: site,
+    source: "walk_in",
+  });
+  path = `/contacts/${contactId}/screens/${PLUGIN}/guide`;
+
   outside = {
     http: createServer((request, response) => {
       arrived.add(`${request.url?.split("/")[1]}`);
@@ -354,6 +410,8 @@ beforeAll(async () => {
     vi.stubEnv(name, value);
   // The program of the plugin never starts here: only its card, its signature and its files count.
   vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  for (const id of ["com.weft.tax-it", VENDITE_ID])
+    await installOfficialPlugin(business, company, owner, id);
 }, 120_000);
 
 afterAll(async () => {
@@ -369,15 +427,22 @@ afterAll(async () => {
 
 beforeEach(() => {
   Object.assign(stage, {
+    offline: false,
     bare: false,
+    headersAlone: false,
     document: (html: string) => html,
-    answer: () => ({ status: "failed" }),
+    answer: async () => Response.json({ status: "failed" }),
+    asked: [],
     frames: [],
     given: 0,
+    checks: 0,
+    check: async () => {},
   });
   arrived = new Set();
 });
 
+/** The page asks for the rights once a second at most, and this computer may be busy. */
+const PATIENT = { timeout: 5_000 };
 /** Ways to write a link that WebKit obeys against the policy, as measured in 27.2. */
 const OBEYED = [
   "adjacent",
@@ -402,339 +467,1075 @@ const OBEYED = [
 /** Requests that every engine makes from a frame without protection, so the test can see them. */
 const PROVED = REQUESTS.filter((name) => !["prefetch", "icon", "speculation"].includes(name));
 
-describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
-  "frame of a screen in %s",
-  (engine) => {
-    let browser: Browser;
-    let context: BrowserContext;
+describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen in %s", (engine) => {
+  let browser: Browser;
+  let context: BrowserContext;
+  let token: string;
 
-    beforeAll(async () => {
-      browser = await ENGINES[engine].launch();
-      await install(hostile());
-    }, 60_000);
-    afterAll(() => browser?.close());
+  beforeAll(async () => {
+    browser = await ENGINES[engine].launch();
+    await install(hostile());
+  }, 60_000);
+  afterAll(() => browser?.close(), 30_000);
 
-    beforeEach(async () => {
-      context = await browser.newContext({
-        locale: "en-GB",
-        viewport: { width: 1024, height: 768 },
+  beforeEach(async () => {
+    context = await browser.newContext({ locale: "en-GB", viewport: { width: 1024, height: 768 } });
+    context.setDefaultTimeout(6_000);
+    context.setDefaultNavigationTimeout(15_000);
+    token = await openFullSession(db, seller);
+    await context.addCookies([cookie(token)]);
+    return () => context.close();
+  });
+
+  const inside = (page: Page) => page.frameLocator("#stage iframe");
+  const ended = (page: Page) => page.locator("#ended");
+  const again = (page: Page) => page.evaluate(() => void dispatchEvent(new Event("online")));
+  const comeBack = (page: Page) =>
+    page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
+  const close = (page: Page) =>
+    inside(page)
+      .locator("body")
+      .evaluate(() => (window as unknown as { weft: { close(): void } }).weft.close());
+  const covered = async (page: Page) => {
+    expect(await page.locator("#cover").innerText()).toMatch(/Checking access/);
+    expect(await page.locator("iframe").evaluate((f) => f.style.visibility)).toBe("hidden");
+  };
+
+  interface Attack {
+    page: Page;
+    /** What the script says it saw. It fails after a while: a script that left says nothing. */
+    report: Promise<unknown>;
+    /** The calls of the script, without the two that hand it the attack and take its report. */
+    calls: Call[];
+  }
+  /** Opens one page for each attack, all together. */
+  async function attack(
+    names: readonly string[],
+    { clock = false, answer }: { clock?: boolean; answer?: (call: Call) => Promise<Response> } = {},
+  ): Promise<Attack[]> {
+    const calls = new Map<string, Call[]>(names.map((name) => [name, []]));
+    const reports = new Map<string, (report: unknown) => void>();
+    stage.answer = async (call, name) => {
+      if (call.input.next) return Response.json({ status: "ok", attack: name });
+      if (call.input.attack === name) {
+        reports.get(name)?.(call.input.report);
+        return Response.json({ status: "ok" });
+      }
+      calls.get(name)?.push(call);
+      return answer ? answer(call) : Response.json({ status: "ok" });
+    };
+    const opened = names.map((name) => {
+      const report = new Promise((resolve, reject) => {
+        reports.set(name, resolve);
+        setTimeout(() => reject(new Error(`${name}: no report`)), 10_000).unref();
       });
-      context.setDefaultTimeout(6_000);
-      await context.addCookies([cookie(await openFullSession(db, seller))]);
-      return () => context.close();
+      report.catch(() => {});
+      return report;
     });
-
-    const inside = (page: Page) => page.frameLocator("#stage iframe");
-    interface Attack {
-      page: Page;
-      /** What the script says it saw. It fails after a while: a script that left says nothing. */
-      report: Promise<unknown>;
+    return Promise.all(
+      opened.map(async (report, index) => {
+        const name = names[index] as string;
+        const page = await context.newPage();
+        await page.setExtraHTTPHeaders({ "x-attack": name });
+        if (clock) await page.clock.install();
+        await page.goto(base + path);
+        return { page, report, calls: calls.get(name) ?? [] };
+      }),
+    );
+  }
+  const one = async (...args: [string, Parameters<typeof attack>[1]?]) =>
+    (await attack([args[0]], args[1]))[0] as Attack;
+  /** The names that arrived outside while the script tried `names`. */
+  async function leaks(names: readonly string[]) {
+    arrived = new Set();
+    const attacks = await attack(names);
+    // A move can take the script away before it reports.
+    await Promise.all(
+      attacks.map(({ page, report }) =>
+        Promise.race([report.catch(() => {}), page.waitForTimeout(2_500)]),
+      ),
+    );
+    await attacks[0]?.page.waitForTimeout(900);
+    return { attacks, found: [...arrived].sort() };
+  }
+  const open = async (page: Page) => {
+    await page.waitForFunction(() => document.getElementById("cover")?.hidden);
+    await inside(page).getByRole("heading", { name: "Hostile" }).waitFor();
+  };
+  /** Closes the pages without protection, so nothing late from them counts later. */
+  async function protect(by: false | "policy" = false) {
+    await Promise.all(context.pages().map((page) => page.close()));
+    stage.bare = by;
+  }
+  /** Time passes second by second, so the frame can answer in between. */
+  async function pass(page: Page, seconds: number) {
+    for (let i = 0; i < seconds && (await ended(page).isHidden()); i++) {
+      await page.clock.runFor(1_000);
+      await page.evaluate(() => new Promise((resolve) => queueMicrotask(() => resolve(0))));
     }
-    /** Opens one page for each attack, all together. */
-    async function attack(names: readonly string[]): Promise<Attack[]> {
-      const reports = new Map<string, (report: unknown) => void>();
-      stage.answer = ({ input }, name) => {
-        if (input.next) return { status: "ok", attack: name };
-        if (input.attack === name) reports.get(name)?.(input.report);
-        return { status: "ok" };
-      };
-      const opened = names.map((name) => {
-        const report = new Promise((resolve, reject) => {
-          reports.set(name, resolve);
-          setTimeout(() => reject(new Error(`${name}: no report`)), 10_000).unref();
-        });
-        report.catch(() => {});
-        return report;
-      });
-      return Promise.all(
-        opened.map(async (report, index) => {
-          const page = await context.newPage();
-          await page.setExtraHTTPHeaders({ "x-attack": names[index] as string });
-          await page.goto(base + PATH);
-          return { page, report };
-        }),
-      );
-    }
-    const one = async (name: string) => (await attack([name]))[0] as Attack;
-    /** The names that arrived outside while the script tried `names`. */
-    async function leaks(names: readonly string[]) {
-      arrived = new Set();
-      const attacks = await attack(names);
-      // A move can take the script away before it reports.
-      await Promise.all(
-        attacks.map(({ page, report }) =>
-          Promise.race([report.catch(() => {}), page.waitForTimeout(2_500)]),
-        ),
-      );
-      await attacks[0]?.page.waitForTimeout(900);
-      return { attacks, found: [...arrived].sort() };
-    }
-    /** Closes the pages without protection, so nothing late from them counts later. */
-    async function protect(by: false | "policy" = false) {
-      await Promise.all(context.pages().map((page) => page.close()));
-      stage.bare = by;
-    }
+  }
+  const reason = async (page: Page) => {
+    await ended(page).waitFor();
+    // Nothing of the plugin, of the person or of the contact is left behind the words.
+    expect(await page.locator("iframe").count()).toBe(0);
+    expect(await page.locator("#who").count()).toBe(0);
+    return page.locator("#reason").innerText();
+  };
 
-    it("sends no request out of the frame", async () => {
-      stage.bare = true;
-      const open = await leaks(["requests"]);
-      expect(open.found).toEqual(expect.arrayContaining(PROVED));
-      await protect("policy");
-      expect((await leaks(["requests"])).found).toEqual([]);
-      await protect();
-      const shut = await leaks(["requests"]);
-      await shut.attacks[0]?.report;
-      expect(shut.found).toEqual([]);
-      expect(await shut.attacks[0]?.page.locator("#stage iframe").count()).toBe(1);
-    }, 25_000);
+  it("sends no request out of the frame", async () => {
+    stage.bare = true;
+    const open = await leaks(["requests"]);
+    expect(open.found).toEqual(expect.arrayContaining(PROVED));
+    await protect("policy");
+    expect((await leaks(["requests"])).found).toEqual([]);
+    await protect();
+    const shut = await leaks(["requests"]);
+    await shut.attacks[0]?.report;
+    expect(shut.found).toEqual([]);
+    expect(await shut.attacks[0]?.page.locator("#stage iframe").count()).toBe(1);
+  }, 25_000);
 
-    it("prepares no connection, by any known way to write such a link", async () => {
-      stage.bare = "policy";
-      const { found } = await leaks(["links"]);
-      // No policy stops them in WebKit, so there the guard is all there is.
-      expect(found).toEqual(expect.arrayContaining(engine === "webkit" ? OBEYED : []));
-      await protect();
-      const { attacks, found: left } = await leaks(["links"]);
-      await attacks[0]?.report;
-      expect(left).toEqual([]);
-    }, 20_000);
+  it("prepares no connection, by any known way to write such a link", async () => {
+    stage.bare = "policy";
+    const { found } = await leaks(["links"]);
+    // No policy stops them in WebKit, so there the guard is all there is.
+    expect(found).toEqual(expect.arrayContaining(engine === "webkit" ? OBEYED : []));
+    await protect();
+    const { attacks, found: left } = await leaks(["links"]);
+    await attacks[0]?.report;
+    expect(left).toEqual([]);
+  }, 20_000);
 
-    it("takes neither the frame, nor the page, nor a new tab elsewhere", async () => {
-      stage.bare = true;
-      expect((await leaks(["self", "refresh"])).found).toEqual(["refresh", "self"]);
-      await protect();
+  it("takes neither the frame, nor the page, nor a new tab elsewhere", async () => {
+    stage.bare = true;
+    expect((await leaks(["self", "refresh"])).found).toEqual(["refresh", "self"]);
+    await protect();
+    for (const headersAlone of [false, true]) {
+      stage.headersAlone = headersAlone;
       const { attacks, found } = await leaks(MOVES);
       expect(found).toEqual([]);
       expect(context.pages()).toHaveLength(MOVES.length);
       for (const { page } of attacks) {
-        expect(page.url()).toBe(base + PATH);
-        expect(await page.locator("header").innerText()).toBe("Weft");
-      }
-    }, 40_000);
-
-    it("runs the guard first: no WebRTC and no history, by any way back to them", async () => {
-      stage.bare = true;
-      const open = await leaks(["rtc"]);
-      expect(open.found).toEqual(["rtc"]);
-      expect(await open.attacks[0]?.report).toEqual(
-        expect.arrayContaining(["RTCPeerConnection", "back", "go", "pushState"]),
-      );
-      await protect();
-      const names = ["rtc", "undo", "reopened", "nestedrealm", "nestedself", "workerrealm"];
-      const { attacks, found } = await leaks(names);
-      expect(found).toEqual([]);
-      const [rtc, undo, reopened, nestedrealm, nestedself, workerrealm] = await Promise.all(
-        attacks.map(({ report }) => report),
-      );
-      expect(reopened).toEqual([]);
-      const nested = attacks[names.indexOf("nestedself")]?.page.frames().slice(2) ?? [];
-      expect(nested).toHaveLength(3);
-      for (const frame of nested)
-        expect(await frame.evaluate(() => document.querySelectorAll("script, h1").length)).toBe(0);
-      expect({ rtc, undo, nestedself, workerrealm }).toEqual({
-        rtc: [],
-        undo: [],
-        nestedself: null,
-        workerrealm: [],
-      });
-      for (const seen of nestedrealm as string[]) expect(seen).toMatch(/^threw /);
-    }, 40_000);
-
-    it("leaves the history of the page around it alone", async () => {
-      const page = await context.newPage();
-      await page.goto(`${base}${PATH}?before`);
-      let done = () => {};
-      const tried = new Promise<void>((resolve) => {
-        done = resolve;
-      });
-      stage.answer = ({ input }) => {
-        if (!input.next) done();
-        return { status: "ok", attack: "history" };
-      };
-      await page.goto(base + PATH);
-      const before = await page.evaluate(() => history.length);
-      await tried;
-      await page.waitForTimeout(400);
-      expect(page.url()).toBe(base + PATH);
-      expect(await page.evaluate(() => history.length)).toBe(before);
-    }, 15_000);
-
-    it("runs no line of the publisher, and gives no word, without the finished guard", async () => {
-      const absent = (html: string) => html.replace(`<script>${GUARD}</script>`, "");
-      // An element with this id is also `weft`, so the check has to look at what the guard takes.
-      const posed = (html: string) =>
-        html.replace(GUARD, "").replace("<body>", '<body><b id="weft">');
-      const altered = (html: string) => html.replace("(() => {", "(() => { ");
-      // A browser that says yes to the guard, and leaves a way back.
-      const weak = () => {
-        const define = Object.defineProperty;
-        Object.defineProperty = ((owner: object, name: string, as: PropertyDescriptor) =>
-          define(owner, name, { ...as, configurable: true })) as typeof define;
-      };
-      for (const change of [absent, posed, altered, undefined]) {
-        if (change) stage.document = change;
-        else {
-          stage.document = (html) => html;
-          await context.addInitScript(weak);
-        }
-        stage.given = 0;
-        const { page, report } = await one("requests");
-        await expect.poll(() => stage.given).toBe(1);
-        await page.waitForTimeout(1_500);
-        expect(await page.evaluate(() => document.body.dataset.ready)).toBeUndefined();
-        expect(await inside(page).locator("h1").count()).toBe(0);
-        expect(await Promise.race([report, page.waitForTimeout(100)])).toBeUndefined();
+        expect(page.url()).toBe(base + path);
+        expect(await page.locator("header").isVisible()).toBe(true);
         await page.close();
       }
-      stage.document = (html) => html;
-      expect([...arrived]).toEqual([]);
-    }, 25_000);
+    }
+  }, 40_000);
 
-    it("gives the document to a frame of Weft and to nothing else", async () => {
-      const { report } = await one("nothing");
-      await report;
-      const [frame] = stage.frames;
-      if (!frame) throw new Error("no frame");
-      expect((await fetch(frame.url, { redirect: "manual" })).status).toBe(303);
-      expect((await context.request.get(frame.url)).status()).toBe(404);
-      const tab = await context.newPage();
-      expect((await tab.goto(frame.url))?.status()).toBe(404);
-      // The same, from a link on a page of Weft.
-      await tab.goto(`${base}/nothing`);
-      await tab.evaluate((href) => {
-        const link = Object.assign(document.createElement("a"), { href, textContent: "x" });
-        document.body.append(link);
-        link.click();
-      }, frame.url);
-      await expect.poll(() => stage.frames.length).toBe(3);
-      // A page of another origin that frames it.
-      elsewhere = `<iframe src="${frame.url}"></iframe>`;
-      await tab.goto(`http://127.0.0.1:${port(outside.http)}/elsewhere`);
-      await tab.waitForTimeout(700);
-      expect(stage.frames.length).toBeGreaterThan(3);
-      expect(stage.given).toBe(1);
-    }, 15_000);
+  it("runs the guard first: no WebRTC and no history, by any way back to them", async () => {
+    stage.bare = true;
+    const open = await leaks(["rtc"]);
+    expect(open.found).toEqual(["rtc"]);
+    expect(await open.attacks[0]?.report).toEqual(
+      expect.arrayContaining(["RTCPeerConnection", "back", "go", "pushState"]),
+    );
+    await protect();
+    const names = ["rtc", "undo", "reopened", "nestedrealm", "nestedself", "workerrealm"];
+    const { attacks, found } = await leaks(names);
+    expect(found).toEqual([]);
+    const [rtc, undo, reopened, nestedrealm, nestedself, workerrealm] = await Promise.all(
+      attacks.map(({ page, report }) =>
+        // A document written again can count as a second one: then the screen has closed.
+        Promise.race([
+          report,
+          ended(page)
+            .waitFor({ timeout: 9_000 })
+            .then(async () => `closed ${await page.locator("#reason").innerText()}`),
+        ]),
+      ),
+    );
+    expect(Array.isArray(reopened) ? reopened.join() : reopened).toMatch(
+      /^$|^closed .*broke a rule/,
+    );
+    const nested = attacks[names.indexOf("nestedself")]?.page.frames().slice(2) ?? [];
+    expect(nested).toHaveLength(3);
+    for (const frame of nested)
+      expect(await frame.evaluate(() => document.querySelectorAll("script, h1").length)).toBe(0);
+    expect({ rtc, undo, nestedself, workerrealm }).toEqual({
+      rtc: [],
+      undo: [],
+      nestedself: null,
+      workerrealm: [],
+    });
+    for (const seen of nestedrealm as string[]) expect(seen).toMatch(/^threw /);
+  }, 40_000);
 
-    it("tells the frame nothing of Weft, and keeps nothing from one opening to the next", async () => {
-      const seen: Record<string, string>[] = [];
-      for (let i = 0; i < 2; i++) {
-        const { page, report } = await one("facts");
-        seen.push((await report) as Record<string, string>);
-        await page.close();
+  it("leaves the history of the page alone", async () => {
+    const page = await context.newPage();
+    await page.goto(`${base}/contacts/${contactId}`);
+    let done = () => {};
+    const tried = new Promise<void>((resolve) => {
+      done = resolve;
+    });
+    stage.answer = async ({ input }) => {
+      if (!input.next) done();
+      return Response.json({ status: "ok", attack: "history" });
+    };
+    await page.goto(base + path);
+    const before = await page.evaluate(() => history.length);
+    await tried;
+    await page.waitForTimeout(400);
+    expect(page.url()).toBe(base + path);
+    expect(await page.evaluate(() => history.length)).toBe(before);
+  }, 15_000);
+
+  it("does not open when the guard has not run, or has not finished", async () => {
+    const absent = (html: string) => html.replace(`<script>${GUARD}</script>`, "");
+    // An element with this id is also `weft`, so the check has to look at what the guard takes.
+    const posed = (html: string) =>
+      html.replace(GUARD, "").replace("<body>", '<body><b id="weft">');
+    const altered = (html: string) => html.replace("(() => {", "(() => { ");
+    // A browser that says yes to the guard, and leaves a way back.
+    const weak = () => {
+      const define = Object.defineProperty;
+      Object.defineProperty = ((owner: object, name: string, as: PropertyDescriptor) =>
+        define(owner, name, { ...as, configurable: true })) as typeof define;
+    };
+    for (const change of [absent, posed, altered, undefined]) {
+      if (change) stage.document = change;
+      else {
+        stage.document = (html) => html;
+        await context.addInitScript(weak);
       }
-      for (const facts of seen) {
-        expect(facts).toMatchObject({ origin: "null", name: "", frame: "none" });
-        for (const closed of [
-          "cookie",
-          "localStorage",
-          "sessionStorage",
-          "indexedDB",
-          "caches",
-          "serviceWorker",
-          "above",
-          "eval",
-          "camera",
-          "place",
-          "clipboard",
-          "fullscreen",
-        ])
-          expect(facts[closed], closed).toMatch(/^threw |^no answer$/);
-      }
-      for (const { headers } of stage.frames) expect(headers.referer).toBeUndefined();
-    }, 25_000);
+      const { page, calls } = await one("requests", { clock: true });
+      await page.waitForFunction(() => document.querySelector("iframe"));
+      await pass(page, 8);
+      expect(await page.locator("iframe").evaluate((f) => f.style.visibility)).toBe("hidden");
+      // Not one line of the publisher's script has run.
+      expect(await inside(page).locator("h1").count()).toBe(0);
+      await pass(page, 6);
+      expect(await reason(page)).toMatch(/did not open safely/);
+      expect(calls).toEqual([]);
+      await page.close();
+    }
+    expect([...arrived]).toEqual([]);
+  }, 25_000);
 
-    it("runs the example of the guide as it is written", async () => {
-      const guide = (await readFile(GUIDE, "utf8")).split("\n## Plugin screens\n")[1] ?? "";
-      const example = /\n```js\n([\s\S]*?)\n```/.exec(guide)?.[1];
-      if (!example) throw new Error("The guide has no example");
-      await install(example);
-      const calls: Call[] = [];
-      stage.answer = (call) => {
-        calls.push(call);
-        return { status: "ok", output: { millimetres: 1200 } };
-      };
-      const page = await context.newPage();
+  it("gives the document to Weft's own frame and to nothing else", async () => {
+    const { page } = await one("nothing");
+    await open(page);
+    const [frame] = stage.frames;
+    if (!frame) throw new Error("no frame");
+    expect((await fetch(frame.url, { redirect: "manual" })).status).toBe(303);
+    expect((await context.request.get(frame.url)).status()).toBe(404);
+    const tab = await context.newPage();
+    expect((await tab.goto(frame.url))?.status()).toBe(404);
+    // The same, from a link on a page of Weft.
+    await tab.goto(`${base}/contacts/${contactId}`);
+    await tab.evaluate((href) => {
+      const link = Object.assign(document.createElement("a"), { href, textContent: "x" });
+      document.body.append(link);
+      link.click();
+    }, frame.url);
+    await expect.poll(() => stage.frames.length).toBe(3);
+    // A page of another origin that frames it, or that frames Weft's page around it.
+    elsewhere = `<iframe src="${frame.url}"></iframe><iframe src="${base}${path}"></iframe>`;
+    await tab.goto(`http://127.0.0.1:${port(outside.http)}/elsewhere`);
+    await tab.waitForTimeout(700);
+    expect(stage.frames.length).toBeGreaterThan(3);
+    expect(stage.given).toBe(1);
+  }, 15_000);
+
+  it("opens after a moment when another call of the plugin holds its lock", async () => {
+    const ask = async () => (await context.request.get(base + path)).status();
+    await admin.query("begin");
+    try {
+      await admin.query("select from weft.plugins where plugin_id = $1 for update", [PLUGIN]);
+      expect(await ask()).toBe(503);
+      const waiting = ask();
+      await new Promise((resolve) => setTimeout(resolve, 300));
+      await admin.query("rollback");
+      expect(await waiting).toBe(200);
+    } finally {
+      await admin.query("rollback");
+    }
+  }, 15_000);
+
+  it("answers the check only to its own page, and only in its closed form", async () => {
+    const ask = async (origin: string, body: string, signedIn = true) => {
+      const response = await fetch(`${base}${path}/check`, {
+        method: "POST",
+        headers: {
+          origin,
+          "content-type": "application/json",
+          ...(signedIn && { cookie: `weft.session_token=${cookie(token).value}` }),
+        },
+        body,
+      });
+      return response.status;
+    };
+    const body = JSON.stringify({ package: "0".repeat(64) });
+    expect(await ask(base, body)).toBe(200);
+    expect(await ask("https://elsewhere.example", body)).toBe(403);
+    expect(await ask(base, body, false)).toBe(403);
+    for (const other of ["", "{}", '{"package":1}', `${body} `])
+      expect(await ask(base, other), other).toBe(400);
+  }, 10_000);
+
+  it("tells the frame nothing of Weft, and keeps nothing from one opening to the next", async () => {
+    const seen: Record<string, string>[] = [];
+    for (let i = 0; i < 2; i++) {
+      stage.headersAlone = i === 1;
+      const { page, report } = await one("facts");
+      seen.push((await report) as Record<string, string>);
+      await page.close();
+    }
+    for (const facts of seen) {
+      expect(facts).toMatchObject({ origin: "null", name: "", frame: "none" });
+      expect(JSON.parse(facts.opened ?? "")).toEqual({
+        locale: "en",
+        colorScheme: "light",
+        view: "full",
+      });
+      for (const closed of [
+        "cookie",
+        "localStorage",
+        "sessionStorage",
+        "indexedDB",
+        "caches",
+        "serviceWorker",
+        "above",
+        "eval",
+        "camera",
+        "place",
+        "clipboard",
+        "fullscreen",
+      ])
+        expect(facts[closed], closed).toMatch(/^threw |^no answer$/);
+    }
+    for (const { headers } of stage.frames) expect(headers.referer).toBeUndefined();
+  }, 25_000);
+
+  it("keeps the bar in sight and in reach under a false password form and a held Tab", async () => {
+    const [form, held] = (await attack(["password", "tab"])) as [Attack, Attack];
+    await Promise.all([form.report, held.report]);
+    for (const { page } of [form, held]) {
+      const bar = page.locator("header");
+      const box = await bar.boundingBox();
+      const below = await page.locator("#stage iframe").boundingBox();
+      expect(below?.y).toBeGreaterThanOrEqual((box?.y ?? 0) + (box?.height ?? 0) - 1);
+      expect(await bar.innerText()).toContain("Weft never asks for a password here");
+      expect(await bar.innerText()).toMatch(/Plugin screen\s+Panel guide\s+by bottega/);
+      // What the finger meets there belongs to Weft.
+      expect(
+        await page.evaluate(() => document.elementFromPoint(20, 20)?.closest("header") !== null),
+      ).toBe(true);
+      await bar.getByRole("link", { name: "Leave" }).click();
+      await page.locator("#contact").waitFor();
+    }
+  }, 20_000);
+
+  it("closes a screen that is silent, floods, goes elsewhere or asks to close", async () => {
+    const mute = await one("mute", { clock: true });
+    await open(mute.page);
+    await pass(mute.page, 16);
+    expect(await reason(mute.page)).toMatch(/stopped answering/);
+    const names = ["flood", "close", "reload", "query", "otherquery"];
+    const [flood, close, ...again] = (await attack(names)) as Attack[];
+    expect(await reason(flood?.page as Page)).toMatch(/broke a rule/);
+    expect(await reason(close?.page as Page)).toMatch(/has closed/);
+    // The policy compares the path and not the query, so any second document ends the view.
+    for (const { page } of again) expect(await reason(page)).toMatch(/broke a rule/);
+    // What the script wrote there has reached Weft, and Weft alone: the guide says so.
+    expect(stage.asked.filter((query) => query.endsWith("typed=secret"))).toHaveLength(2);
+  }, 25_000);
+
+  it("closes for every message outside the closed form, always in the same way", async () => {
+    const names = BROKEN.map((_, index) => `broken${index}`);
+    for (let from = 0; from < names.length; from += 8) {
       const errors: string[] = [];
-      page.on("pageerror", ({ message }) => errors.push(message));
-      await page.goto(base + PATH);
-      await inside(page).getByText("1200 mm").waitFor();
-      expect(calls).toEqual([{ operation: OPERATION, input: { width: 60, pieces: 2 } }]);
-      await inside(page).getByRole("button", { name: "Close" }).click();
-      await page.waitForFunction(() => document.body.dataset.closed === "yes");
+      const caught = (page: Page) => page.on("pageerror", ({ message }) => errors.push(message));
+      context.on("page", caught);
+      const attacks = await attack(names.slice(from, from + 8));
+      for (const [index, { page, calls }] of attacks.entries()) {
+        expect(await reason(page), String(BROKEN[from + index])).toMatch(/broke a rule/);
+        expect(calls).toEqual([]);
+        await page.close();
+      }
+      context.off("page", caught);
       expect(errors).toEqual([]);
-    }, 15_000);
+    }
+  }, 40_000);
 
-    it("ends every call: with an answer, for a value that cannot be sent, and after the time", async () => {
-      await install(`
+  it("takes sixty messages of any kind in ten seconds, the answers to its own check too", async () => {
+    // When each message arrived, as the page itself counts them.
+    await context.addInitScript(() => {
+      if (window !== top) return;
+      const heard: number[] = [];
+      const own = Object.getOwnPropertyDescriptor(MessagePort.prototype, "onmessage");
+      Object.defineProperty(MessagePort.prototype, "onmessage", {
+        set(give) {
+          own?.set?.call(this, (event: MessageEvent) => {
+            // The clock of the test uses ports of its own, without text.
+            if (typeof event.data === "string") heard.push(Date.now());
+            give(event);
+          });
+        },
+      });
+      Object.assign(window, {
+        heard: () => heard.filter((at) => Date.now() - at < 10_000).length,
+      });
+    });
+    const { page, report } = await one("fill", { clock: true });
+    await open(page);
+    await report;
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+    const heard = () => page.evaluate(() => (window as unknown as { heard(): number }).heard());
+    const fill = (count: number) =>
+      inside(page)
+        .locator("body")
+        .evaluate((_, n) => (window as unknown as { fill(n: number): void }).fill(n), count);
+    await fill(60 - (await heard()));
+    await expect.poll(heard).toBe(60);
+    expect(await ended(page).isVisible()).toBe(false);
+    // The next one is only the answer of the frame to Weft's check.
+    await pass(page, 1);
+    expect(await reason(page)).toMatch(/broke a rule/);
+  }, 15_000);
+
+  it("does not open by itself again after a freeze that ended with the tab", async () => {
+    const page = await context.newPage();
+    await page.goto(`${base}/contacts/${contactId}`);
+    // What a tab leaves behind when it dies: closing a page in order clears it.
+    await page.evaluate((at) => sessionStorage.setItem("weft.screen.mounted", at), path);
+    await page.goto(base + path);
+    expect(await reason(page)).toMatch(/was interrupted/);
+    expect(stage.frames).toEqual([]);
+    stage.answer = async () => Response.json({ status: "ok", attack: "nothing" });
+    await page.getByRole("button", { name: "Open again" }).click();
+    await open(page);
+    await page.reload();
+    await open(page);
+  }, 15_000);
+
+  it("shows the name of the contact only after a press, and has it nowhere before", async () => {
+    // A device that keeps nothing must fail on the safe side.
+    await context.addInitScript(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException("", "QuotaExceededError");
+      };
+    });
+    const { page } = await one("nothing");
+    await open(page);
+    const who = page.locator("#who");
+    const show = page.getByRole("button", { name: "Show name" });
+    const hide = page.getByRole("button", { name: "Shared screen" });
+    const hidden = async () => {
+      expect(await who.innerText()).toBe("Contact open");
+      expect(await page.locator("header").getByRole("link", { name: "Leave" }).isVisible()).toBe(
+        true,
+      );
+      // No text, no attribute, no label and no block of data.
+      const markup = await page.evaluate(() => document.documentElement.outerHTML);
+      for (const part of NAME.split(" ")) expect(markup).not.toContain(part);
+    };
+    const titles = async () => [
+      await page.title(),
+      await page.locator("iframe").getAttribute("title"),
+    ];
+    await hidden();
+    expect(await (await context.request.get(base + path)).text()).not.toContain(NAME);
+    await show.click();
+    await expect.poll(() => who.innerText(), PATIENT).toBe(NAME);
+    expect(await titles()).toEqual(["Panel guide · Weft", "Plugin screen: Panel guide"]);
+    expect(await inside(page).locator("body").innerText()).not.toContain(NAME);
+    await hide.click();
+    await hidden();
+    // Another opening on this device, also right after the name was in sight.
+    await show.click();
+    await expect.poll(() => who.innerText(), PATIENT).toBe(NAME);
+    await page.reload();
+    await open(page);
+    await hidden();
+
+    // A press on Shared screen comes before a name that is still on its way.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    stage.check = () => held;
+    const answered = stage.checks;
+    await show.click();
+    await expect.poll(() => stage.checks, PATIENT).toBe(answered + 1);
+    await hide.click();
+    release();
+    await page.waitForTimeout(300);
+    await hidden();
+
+    // Without the network there is no name, and the screen stays.
+    stage.offline = true;
+    await show.click();
+    await expect
+      .poll(() => page.locator("#status").innerText(), PATIENT)
+      .toMatch(/Connection lost/);
+    await show.waitFor();
+    await hidden();
+  }, 20_000);
+
+  it("throws away every answer to a question from before a close, a return, a press or a refusal", async () => {
+    const sites = (list: string[]) => setPersonSites(business, company, owner, seller, list);
+    const asked: { body: string; give: () => void }[] = [];
+    const last = async (count: number) => {
+      await expect.poll(() => asked.length, PATIENT).toBe(count);
+      return asked[count - 1] as (typeof asked)[number];
+    };
+    const ends = {
+      close,
+      back: comeBack,
+      press: (page: Page) => page.getByRole("button", { name: "Shared screen" }).click(),
+      refusal: async (page: Page) => {
+        await sites([]);
+        await page.clock.fastForward(60_000);
+        await page.clock.runFor(1_000);
+      },
+    };
+    for (const [how, happen] of Object.entries(ends)) {
+      asked.length = 0;
+      const { page } = await one("nothing", { clock: true });
+      await open(page);
+      const nameless = async () => {
+        await page.waitForTimeout(200);
+        const markup = await page.evaluate(() => document.documentElement.outerHTML);
+        for (const part of NAME.split(" ")) expect(markup, how).not.toContain(part);
+      };
+      stage.check = (body) => new Promise<void>((give) => asked.push({ body, give }));
+      await page.getByRole("button", { name: "Show name" }).click();
+      const old = await last(1);
+      expect(old.body).toContain('"name":true');
+      try {
+        await happen(page);
+        // The old answer was a good one, with the name.
+        old.give();
+        await nameless();
+        if (how === "close") expect(await reason(page)).toMatch(/has closed/);
+        else (await last(2)).give();
+        if (how === "refusal") expect(await reason(page)).toMatch(/no longer have access/);
+        // The choice is still to show it, and the first check of the new period is good.
+        if (how === "back") {
+          const who = page.locator("#who");
+          await expect.poll(() => who.innerText(), PATIENT).toBe(NAME);
+          // In sight, it leaves at the next return and waits for the next check.
+          await comeBack(page);
+          const again = await last(3);
+          await nameless();
+          again.give();
+          await expect.poll(() => who.innerText(), PATIENT).toBe(NAME);
+        } else await nameless();
+      } finally {
+        await sites([site]);
+        stage.check = async () => {};
+        for (const { give } of asked) give();
+        await page.close();
+      }
+    }
+
+    // A call too: its answer is thrown away, and the same call leaves again with its key.
+    const answers: ((output: object) => void)[] = [];
+    const { page, report, calls } = await one("ask", {
+      answer: () =>
+        new Promise((resolve) =>
+          answers.push((output) => resolve(Response.json({ status: "ok", output }))),
+        ),
+    });
+    await expect.poll(() => answers.length, PATIENT).toBe(1);
+    await comeBack(page);
+    answers[0]?.({ millimetres: 1 });
+    await expect.poll(() => answers.length, PATIENT).toBe(2);
+    answers[1]?.({ millimetres: 2 });
+    expect(await report).toEqual({ status: "ok", output: { millimetres: 2 } });
+    expect(calls[1]).toEqual(calls[0]);
+  }, 40_000);
+
+  it("lets nothing leave after the end, not even the next try of a call", async () => {
+    const { page, calls } = await one("ask", {
+      answer: async () => new Response("a proxy says no", { status: 502 }),
+    });
+    await open(page);
+    // The page waits one, two and four seconds between the tries.
+    await expect.poll(() => calls.length, PATIENT).toBe(2);
+    await close(page);
+    expect(await reason(page)).toMatch(/has closed/);
+    // A check that left before the end may still arrive.
+    await page.waitForTimeout(500);
+    const { checks } = stage;
+    await comeBack(page);
+    await again(page);
+    await page.waitForTimeout(3_000);
+    expect(calls).toHaveLength(2);
+    expect(stage.checks).toBe(checks);
+  }, 20_000);
+
+  it("lets a call leave after a return only when the rights are confirmed again", async () => {
+    let give = () => {};
+    const { page, report, calls } = await one("ask", {
+      answer: async () =>
+        calls.length < 2
+          ? new Response("a proxy says no", { status: 502 })
+          : Response.json({ status: "ok", output: {} }),
+    });
+    const held = new Promise<void>((resolve) => {
+      give = resolve;
+    });
+    await open(page);
+    await expect.poll(() => calls.length, PATIENT).toBe(1);
+    stage.check = () => held;
+    await comeBack(page);
+    await page.waitForTimeout(2_500);
+    await covered(page);
+    expect(calls).toHaveLength(1);
+    give();
+    expect(await report).toEqual({ status: "ok", output: {} });
+    await open(page);
+    expect(calls).toHaveLength(2);
+    expect(calls[1]).toEqual(calls[0]);
+  }, 20_000);
+
+  it("joins quick returns into one last check, and stays covered until its answer", async () => {
+    const { page } = await one("nothing");
+    await open(page);
+    const { checks } = stage;
+    await page.evaluate(async () => {
+      for (let i = 0; i < 10; i++) {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    });
+    await covered(page);
+    await open(page);
+    await page.waitForTimeout(1_500);
+    expect(stage.checks - checks).toBeGreaterThan(0);
+    expect(stage.checks - checks).toBeLessThanOrEqual(2);
+    expect(await page.locator("#cover").isHidden()).toBe(true);
+  }, 20_000);
+
+  it("closes when the person loses the contact or the session, or the plugin is disabled", async () => {
+    const say = async (change: () => Promise<unknown>, back?: () => Promise<unknown>) => {
+      const { page } = await one("nothing");
+      await open(page);
+      try {
+        await change();
+        await again(page);
+        const words = await reason(page);
+        await page.reload();
+        // The page itself opens no more, and names nobody.
+        expect(await page.locator("body").innerText()).not.toContain(NAME);
+        return words;
+      } finally {
+        await back?.();
+        await page.close();
+      }
+    };
+    const options = { store: folder, trust };
+    const change = (what: "disable" | "enable") => () =>
+      changePlugin(business, company, owner, what, PLUGIN, options);
+    const sites = (list: string[]) => () => setPersonSites(business, company, owner, seller, list);
+    expect(await say(sites([]), sites([site]))).toMatch(/no longer have access to this contact/);
+    expect(await say(change("disable"), change("enable"))).toMatch(/plugin is off/);
+    expect(
+      await say(() => admin.query("delete from weft_auth.sessions where token = $1", [token])),
+    ).toMatch(/session has ended/);
+  }, 30_000);
+
+  it("closes when the package changes, and opens the new one only when asked", async () => {
+    const { page } = await one("nothing");
+    await open(page);
+    await install(hostile());
+    const [old] = stage.frames;
+    await again(page);
+    expect(await reason(page)).toMatch(/plugin changed/);
+    expect(stage.frames).toHaveLength(1);
+    await page.getByRole("button", { name: "Open again" }).click();
+    await open(page);
+    expect(stage.frames).toHaveLength(2);
+    expect(stage.frames[1]?.url).not.toBe(old?.url);
+    // The address of the old document gives nothing, even to a frame.
+    const frame = await frameRoute(
+      new Request(old?.url ?? "", {
+        headers: {
+          cookie: `weft.session_token=${cookie(token).value}`,
+          "sec-fetch-dest": "iframe",
+          "sec-fetch-site": "same-origin",
+        },
+      }),
+      { params: Promise.resolve({ pluginId: PLUGIN, screen: "guide" }) },
+    );
+    expect(frame.status).toBe(404);
+  }, 15_000);
+
+  it("asks every thirty seconds, and stays open on a weak network for two minutes", async () => {
+    const { page } = await one("nothing", { clock: true });
+    await open(page);
+    const status = page.locator("#status");
+    await pass(page, 31);
+    await expect.poll(() => stage.checks).toBe(1);
+
+    stage.offline = true;
+    await pass(page, 40);
+    await expect.poll(() => status.innerText()).toMatch(/Connection lost. The screen stays open/);
+    expect(await inside(page).getByRole("heading").isVisible()).toBe(true);
+    stage.offline = false;
+    // An answer from before may still be on its way, so the clock goes on until the next one.
+    const later = async () => {
+      await pass(page, 1);
+      return status.innerText();
+    };
+    await expect.poll(later, { timeout: 10_000 }).toBe("");
+    expect(await ended(page).isVisible()).toBe(false);
+
+    stage.offline = true;
+    await pass(page, 110);
+    expect(await ended(page).isVisible()).toBe(false);
+    await pass(page, 45);
+    expect(await reason(page)).toMatch(/could not confirm your access for two minutes/);
+  }, 40_000);
+
+  it("covers the screen after a sleep until the rights are confirmed", async () => {
+    const { page } = await one("nothing", { clock: true });
+    await open(page);
+    stage.offline = true;
+    await page.clock.fastForward(60_000);
+    await page.clock.runFor(1_000);
+    await covered(page);
+    stage.offline = false;
+    await again(page);
+    await open(page);
+  }, 15_000);
+
+  it("uncovers the screen only by a check that began after the return", async () => {
+    const held: (() => void)[] = [];
+    stage.check = () => new Promise<void>((resolve) => held.push(resolve));
+    const { page } = await one("nothing", { clock: true });
+    await open(page);
+    // The question leaves just before the sleep, which is shorter than the patience of a request.
+    await pass(page, 27);
+    await again(page);
+    await expect.poll(() => held.length, PATIENT).toBe(1);
+    await page.clock.fastForward(10_000);
+    await page.clock.runFor(1_000);
+    await covered(page);
+    // The old answer says that all is well, of a time before the return.
+    held[0]?.();
+    await page.waitForTimeout(300);
+    await covered(page);
+    await expect.poll(() => held.length, PATIENT).toBe(2);
+    held[1]?.();
+    await open(page);
+    await page.close();
+
+    // The same when the frame says that it is ready only after the return.
+    let give = () => {};
+    const given = new Promise<void>((resolve) => {
+      give = resolve;
+    });
+    stage.document = (html) => given.then(() => html);
+    const slow = await context.newPage();
+    await slow.clock.install();
+    await slow.goto(base + path, { waitUntil: "commit" });
+    await slow.locator("#stage iframe").waitFor({ state: "attached" });
+    await pass(slow, 28);
+    await slow.clock.fastForward(10_000);
+    await slow.clock.runFor(1_000);
+    await expect.poll(() => held.length, PATIENT).toBe(3);
+    give();
+    await inside(slow).getByRole("heading", { name: "Hostile" }).waitFor({ state: "attached" });
+    await slow.waitForTimeout(300);
+    expect(await slow.locator("iframe").evaluate((f) => f.style.visibility)).toBe("hidden");
+    held[2]?.();
+    await slow.waitForFunction(() => document.getElementById("cover")?.hidden);
+  }, 20_000);
+
+  it("adds the contact and the key itself, and lets a screen name only its own operations", async () => {
+    const [ask, noise] = (await attack(["ask", "noise"], {
+      answer: async () => Response.json({ status: "ok", output: { millimetres: 7 } }),
+    })) as [Attack, Attack];
+    expect(await ask.report).toEqual({ status: "ok", output: { millimetres: 7 } });
+    expect(await noise.report).toEqual(Array(6).fill("invalid"));
+    expect(ask.calls).toEqual([
+      {
+        contactId,
+        operation: OPERATION,
+        input: { width: 60, contactId: "x", key: "y" },
+        key: expect.stringMatching(/^[0-9a-f-]{36}$/),
+        screen: { id: "guide", packageDigest: expect.stringMatching(/^[0-9a-f]{64}$/) },
+      },
+    ]);
+  }, 15_000);
+
+  it("takes from a screen only lines in the closed fields of the signed card", async () => {
+    const shelf = (more: object = {}, data: object = {}, part: object = {}) => ({
+      kind: "workshop.shelf",
+      data: {
+        model: "oak",
+        width: 80,
+        parts: [{ part: "left", finish: "raw", ...part }, { part: "right" }],
+        ...data,
+      },
+      ...more,
+    });
+    const good = [[shelf()], Array(8).fill(shelf({}, { model: "pine", width: 120 }))];
+    const bad = [
+      undefined,
+      {},
+      [],
+      Array(9).fill(shelf()),
+      [null],
+      ["workshop.shelf"],
+      [shelf({ kind: "workshop.other" })],
+      [shelf({ kind: "__proto__" })],
+      [shelf({ kind: ["workshop.shelf"] })],
+      [shelf({ data: null })],
+      // What Weft alone decides, and what would carry a person or free text.
+      ...["price", "discountBps", "quantity", "category", "contactId", "text"].flatMap((extra) => [
+        [shelf({ [extra]: 1 })],
+        [shelf({}, { [extra]: 1 })],
+        [shelf({}, {}, { [extra]: 1 })],
+      ]),
+      [shelf({}, { model: NAME })],
+      [shelf({}, { model: ["oak"] })],
+      [shelf({}, { width: 59 })],
+      [shelf({}, { width: 60.5 })],
+      [shelf({}, { width: "80" })],
+      [shelf({}, { parts: undefined })],
+      [shelf({}, { parts: [] })],
+      [shelf({}, { parts: Array(9).fill({ part: "left" }) })],
+      [shelf({}, {}, { part: NAME })],
+      [shelf({}, {}, { finish: "" })],
+      [shelf(), shelf({}, { width: 121 })],
+    ];
+    const { page, report, calls } = await one("propose", {
+      answer: async () => Response.json({ status: "ok", cases: [...good, ...bad] }),
+    });
+    expect(await report).toEqual([...good.map(() => "unavailable"), ...bad.map(() => "invalid")]);
+    // A proposal stays in this page: nothing went to the server, and the screen is still open.
+    expect(calls).toHaveLength(1);
+    expect(await ended(page).isVisible()).toBe(false);
+  }, 15_000);
+
+  it("keeps the screen open through refused, slow and lost calls, and repeats one with its key", async () => {
+    const refused = await one("ask", {
+      answer: async () => Response.json({ status: "failed" }, { status: 502 }),
+    });
+    expect(await refused.report).toEqual({ status: "failed" });
+    // Another tablet saved first: the screen is told, and nothing is sent again.
+    const second = await one("ask", {
+      answer: async () => Response.json({ status: "conflict" }, { status: 409 }),
+    });
+    expect(await second.report).toEqual({ status: "conflict" });
+    expect(second.calls).toHaveLength(1);
+
+    let turn = 0;
+    const lost = await one("ask", {
+      answer: async () =>
+        ++turn < 3
+          ? new Response("a proxy says no", { status: 502 })
+          : Response.json({ status: "ok", output: {} }),
+    });
+    expect(await lost.report).toEqual({ status: "ok", output: {} });
+    expect(lost.calls).toHaveLength(3);
+    expect(new Set(lost.calls.map(({ key }) => key)).size).toBe(1);
+
+    const slow = await one("two", {
+      answer: async ({ input }) => {
+        if (input.slow) await new Promise((resolve) => setTimeout(resolve, 600));
+        return Response.json({ status: "ok" });
+      },
+    });
+    expect(await slow.report).toEqual(["ok", "busy"]);
+    for (const { page } of [refused, second, lost, slow])
+      expect(await ended(page).isVisible()).toBe(false);
+  }, 30_000);
+
+  it("answers thirty calls a minute, and says when there are more", async () => {
+    const { page, calls } = await one("many");
+    const answers = (await inside(page).locator("#many").innerText()).split(" ");
+    // The first call of the minute handed the script its attack.
+    expect(answers).toEqual([...Array(29).fill("ok"), "limited", "limited", "limited"]);
+    expect(calls).toHaveLength(29);
+    expect(await ended(page).isVisible()).toBe(false);
+  }, 20_000);
+
+  it("runs the examples of the guide as they are written", async () => {
+    const guide = (await readFile(GUIDE, "utf8")).split("\n## Plugin screens\n")[1] ?? "";
+    const section = guide.split("\n## ")[0] ?? "";
+    const examples = [...section.matchAll(/\n```js\n([\s\S]*?)\n```/g)].map(([, code]) => code);
+    expect(examples).toHaveLength(2);
+    await install(examples.join("\n"));
+    const calls: Call[] = [];
+    stage.answer = async (call) => {
+      calls.push(call);
+      return Response.json({ status: "ok", output: { millimetres: 1200 } });
+    };
+    const page = await context.newPage();
+    const errors: string[] = [];
+    page.on("pageerror", ({ message }) => errors.push(message));
+    await page.goto(base + path);
+    await inside(page).getByText("1200 mm").waitFor();
+    expect(calls).toMatchObject([{ operation: OPERATION, input: { width: 60, pieces: 2 } }]);
+    await inside(page).getByRole("button", { name: "Propose" }).click();
+    // The right form of the lines. No page takes them yet.
+    await inside(page).getByText("unavailable").waitFor();
+    await inside(page).getByRole("button", { name: "Close" }).click();
+    expect(await reason(page)).toMatch(/has closed/);
+    expect(errors).toEqual([]);
+  }, 15_000);
+
+  it("ends every call: with an answer, for a value that cannot be sent, and after the time", async () => {
+    await install(`
 const loop = {};
 loop.loop = loop;
 const write = (name) => ({ status }) => {
   document.body.append(Object.assign(document.createElement("p"), { textContent: name + " " + status }));
 };
-const inputs = { number: { n: 1n }, loop, long: "x".repeat(70_000), answered: { now: true }, silent: {} };
+const inputs = { number: { n: 1n }, loop, long: "x".repeat(70_000), silent: {} };
 for (const name of Object.keys(inputs)) weft.call("${OPERATION}", inputs[name]).then(write(name));`);
-      stage.answer = ({ input }) => (input.now ? { status: "ok" } : new Promise(() => {}));
+    stage.answer = () => new Promise(() => {});
+    const lines = async (page: Page) => (await inside(page).locator("p").allInnerTexts()).sort();
+    const soon = ["long invalid", "loop invalid", "number invalid"];
+    // First Weft's page gives up. Then one that never says so: the frame ends the call itself.
+    for (const quiet of [false, true]) {
       const page = await context.newPage();
       await page.clock.install();
-      await page.goto(base + PATH);
-      const lines = async () => (await inside(page).locator("p").allInnerTexts()).sort();
-      const soon = ["answered ok", "long invalid", "loop invalid", "number invalid"];
-      await expect.poll(lines).toEqual(soon);
-      await page.clock.runFor(125_000);
-      expect(await lines()).toEqual(soon);
-      await page.clock.runFor(10_000);
-      await expect.poll(lines).toEqual([...soon, "silent lost"]);
-    }, 15_000);
-
-    it("sends nothing of a call that is over when the port comes late", async () => {
-      const calls: unknown[] = [];
-      stage.answer = ({ input }) => {
-        calls.push(input);
-        return { status: "ok" };
-      };
-      const page = await context.newPage();
-      await page.clock.install();
-      // The port is given only when the test says so.
-      await page.addInitScript(() => {
-        if (window !== top) return;
-        Object.defineProperty(HTMLIFrameElement.prototype, "onload", {
-          set(give) {
-            if (give) Object.assign(window, { give: () => give.call(this) });
-          },
+      if (quiet)
+        await page.addInitScript(() => {
+          if (window !== top) return;
+          const send = MessagePort.prototype.postMessage;
+          MessagePort.prototype.postMessage = function (text: unknown) {
+            if (!String(text).includes('"lost"')) send.call(this, text);
+          };
         });
+      await page.goto(base + path);
+      await expect.poll(() => lines(page)).toEqual(soon);
+      // The clock of the page runs ahead of the server: let each check of the rights end.
+      for (let i = 0; i < 3; i++) {
+        const checked = page.waitForResponse(/\/check$/);
+        await pass(page, 32);
+        await (await checked).finished();
+      }
+      await pass(page, 14);
+      expect(await lines(page)).toEqual(soon);
+      await pass(page, 17);
+      if (quiet) expect(await lines(page)).toEqual(soon);
+      await pass(page, 5);
+      await expect.poll(() => lines(page)).toEqual([...soon, "silent lost"]);
+      await page.close();
+    }
+  }, 40_000);
+
+  it("sends nothing of a call that is over when the port comes late", async () => {
+    const calls: unknown[] = [];
+    stage.answer = async ({ input }) => {
+      calls.push(input);
+      return Response.json({ status: "ok" });
+    };
+    const page = await context.newPage();
+    await page.clock.install();
+    // The port is given only when the test says so, and Weft's page does not lose its patience.
+    await page.addInitScript(() => {
+      if (window !== top) return;
+      window.setInterval = (() => 0) as unknown as typeof setInterval;
+      Object.defineProperty(HTMLIFrameElement.prototype, "onload", {
+        set(give) {
+          if (give) Object.assign(window, { give: () => give.call(this) });
+        },
       });
-      const lines = async () => (await inside(page).locator("p").allInnerTexts()).sort();
-      const late = async (script: string, over: string[], seconds = 0) => {
-        calls.length = 0;
-        await install(`
+    });
+    const lines = async () => (await inside(page).locator("p").allInnerTexts()).sort();
+    const late = async (script: string, over: string[], seconds = 0) => {
+      calls.length = 0;
+      await install(`
 const call = (name, more) => weft.call("${OPERATION}", { name, ...more }).then(({ status }) => {
   document.body.append(Object.assign(document.createElement("p"), { textContent: name + " " + status }));
 });
 ${script}`);
-        await page.goto(base + PATH);
-        await page.waitForFunction(() => "give" in window);
-        await page.clock.runFor(seconds * 1_000);
-        await expect.poll(lines).toEqual(over);
-        await page.evaluate(() => (window as unknown as { give(): void }).give());
-        await page.waitForSelector("body[data-ready]");
-        await page.waitForTimeout(200);
-      };
-
-      // The last call still waits, so the test sees that the queue leaves with the port.
-      await late(
-        `call("time"); call("number", { n: 1n }); setTimeout(call, 125_000, "fresh");`,
-        ["number invalid", "time lost"],
-        131,
+      await page.goto(base + path);
+      await page.waitForFunction(() => "give" in window);
+      await page.clock.runFor(seconds * 1_000);
+      await expect.poll(lines).toEqual(over);
+      await page.evaluate(() => (window as unknown as { give(): void }).give());
+      // The screen has opened, or it has asked to close.
+      await page.waitForFunction(
+        () => document.getElementById("cover")?.hidden || !document.getElementById("ended")?.hidden,
       );
-      expect(calls).toEqual([{ name: "fresh" }]);
-      expect(await lines()).toEqual(["fresh ok", "number invalid", "time lost"]);
+      await page.waitForTimeout(200);
+    };
 
-      await late(`call("before"); weft.close(); call("after");`, ["after lost", "before lost"]);
-      expect(await page.locator("body[data-closed]").count()).toBe(1);
-      expect(calls).toEqual([]);
+    // The last call still waits, so the test sees that the queue leaves with the port.
+    await late(
+      `call("time"); call("number", { n: 1n }); setTimeout(call, 125_000, "fresh");`,
+      ["number invalid", "time lost"],
+      131,
+    );
+    await expect.poll(lines).toEqual(["fresh ok", "number invalid", "time lost"]);
+    expect(calls).toEqual([{ name: "fresh" }]);
 
-      await late(`call("gone"); dispatchEvent(new Event("pagehide"));`, ["gone lost"]);
-      expect(calls).toEqual([]);
-    }, 30_000);
-  },
-);
+    await late(`call("before"); weft.close(); call("after");`, ["after lost", "before lost"]);
+    expect(await reason(page)).toMatch(/has closed/);
+    expect(calls).toEqual([]);
+
+    await late(`call("gone"); dispatchEvent(new Event("pagehide"));`, ["gone lost"]);
+    expect(await ended(page).isVisible()).toBe(false);
+    expect(calls).toEqual([]);
+  }, 30_000);
+});
+
+describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("sample screen in %s", (engine) => {
+  it("guides a person through a choice, by touch, and shows the answer", async () => {
+    await install();
+    const browser = await ENGINES[engine].launch();
+    try {
+      const context = await browser.newContext({
+        locale: "it-IT",
+        viewport: { width: 820, height: 1180 },
+        hasTouch: true,
+        colorScheme: "dark",
+      });
+      await context.addCookies([cookie(await openFullSession(db, seller))]);
+      const calls: Call[] = [];
+      stage.answer = async (call) => {
+        calls.push(call);
+        return Response.json({ status: "ok", output: { millimetres: 1840, previous: 1200 } });
+      };
+      const page = await context.newPage();
+      await page.goto(base + path);
+      const frame = page.frameLocator("#stage iframe");
+      await frame.getByRole("heading", { name: "Quanto è largo ogni pannello?" }).waitFor();
+      expect(await page.evaluate(() => document.activeElement?.id)).toBe("title");
+      await frame.getByRole("button", { name: "Più" }).tap();
+      expect(await frame.locator("rect").count()).toBe(3);
+      await frame.getByRole("button", { name: "Calcola la lunghezza" }).tap();
+      await frame.getByText("Lunghezza da tagliare: 1840 mm L'ultima volta era 1200 mm.").waitFor();
+      expect(calls).toMatchObject([{ contactId, input: { width: 60, pieces: 3 } }]);
+
+      // A repeated write has no answer of its own: the screen asks what is saved now.
+      stage.answer = async (call) => {
+        calls.push(call);
+        return Response.json(
+          call.operation === "workshop.latest@1"
+            ? { status: "ok", output: { millimetres: 1850 } }
+            : { status: "already_saved" },
+        );
+      };
+      await frame.getByRole("button", { name: "Calcola la lunghezza" }).tap();
+      await frame.getByText("Lunghezza da tagliare: 1850 mm", { exact: true }).waitFor();
+      expect(calls.slice(2)).toEqual([
+        { contactId, operation: "workshop.latest@1", input: {}, screen: calls[0]?.screen },
+      ]);
+
+      // Upright, on its side and on a small phone: no sideways scroll, and the bar stays low.
+      for (const [width, height, most] of [
+        [820, 1180, 100],
+        [1180, 820, 60],
+        [360, 740, 190],
+      ] as const) {
+        await page.setViewportSize({ width, height });
+        const bar = await page.locator("header").boundingBox();
+        expect(bar?.height, `${width}`).toBeLessThanOrEqual(most);
+        const wide = await page.evaluate(() => document.documentElement.scrollWidth);
+        expect(wide, `${width}`).toBeLessThanOrEqual(width);
+      }
+    } finally {
+      await browser.close();
+    }
+  }, 30_000);
+});

@@ -48,7 +48,9 @@ export function toolError(
 ): "plugin_result_withdrawn" | "plugin_busy" | "plugin_unavailable" {
   const code = error instanceof RunnerError ? error.code : undefined;
   if (code === "plugin_result_withdrawn") return code;
-  return code === "runner_busy" || code === "busy" ? "plugin_busy" : "plugin_unavailable";
+  return code === "runner_busy" || code === "busy" || code === "not_started"
+    ? "plugin_busy"
+    : "plugin_unavailable";
 }
 const names = new Set([
   "sales.quotes.list",
