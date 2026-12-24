@@ -82,7 +82,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "false",
   ),
   owner_link: m(queueOriginals, "set link_hash=null", "set link_hash=a.link_hash"),
-  owner_subject: m(matchesOriginal, "and s.subject_id=any(weft.purpose_tree(e.subject_id))", ""),
+  owner_subject: m(matchesOriginal, "and s.subject_id=any(weft.purpose_closes(e))", ""),
   owner_plugin: m(matchesOriginal, "a.history_plugin=e.plugin", "true"),
   owner_use: m(queueOriginals, "and a.consent_purpose=new.purpose", ""),
   owner_again: m(queueOriginals, "set outcome='pending'", "set outcome='kept'"),
@@ -150,7 +150,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   finish_review: m(
     "weft.purpose_finish(uuid)",
-    "status=case when review or not complete then 'review' else 'done' end",
+    "status=case when review or not complete or unnamed then 'review' else 'done' end",
     "status='done'",
   ),
   // Every link of the person and the merge tree.
@@ -310,7 +310,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   person_scope: m(
     "weft.purpose_stopped(uuid,text,uuid[],text)",
-    "and weft.purpose_tree(e.subject_id) && persons",
+    "and weft.purpose_closes(e) && persons",
     "and true",
   ),
   tenant_scope: m(
@@ -595,8 +595,8 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   withdrawer_stop: m(
     "weft.purpose_stopped(uuid,text,uuid[],text)",
-    " or (e.status='review' and e.reason='withdrawer_unknown')",
-    "",
+    "(e.reason='withdrawer_unknown' or (e.reason='merge_check' and e.note is null))",
+    "(e.reason='merge_check' and e.note is null)",
   ),
   withdrawer_status: m(
     "weft.consent_status(uuid,weft.plugins,text)",
@@ -899,8 +899,8 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   blocks_status: m(
     "weft.purpose_erasure_blocks(uuid,uuid,text)",
-    " or (e.status='review' and e.reason='withdrawer_unknown'))",
-    ")",
+    "(e.reason='withdrawer_unknown' or (e.reason='merge_check' and e.note is null))",
+    "(e.reason='merge_check' and e.note is null)",
   ),
   blocks_issue: m(
     "weft.consent_issue(uuid,uuid,text,text,text,uuid,date,bytea,boolean)",
@@ -972,6 +972,85 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "'version',version,'hadProof',had_proof)",
     "'version',version)",
   ),
+  // A replay takes the contacts that the journal names, and no merge of the copy.
+  names_engine: m(
+    "weft.enqueue_purpose_erasure(uuid,uuid,text,text,uuid,uuid)",
+    "'queued',snapshot,weft.replay_people(person))",
+    "'queued',snapshot,null)",
+  ),
+  names_documents: m(
+    "weft.document_forget(uuid)",
+    "coalesce(weft.replay_people(who),weft.document_contact_family(who))",
+    "weft.document_contact_family(who)",
+  ),
+  names_all: m("weft.replay_people(uuid)", "coalesce(r.people,array[who])", "array[who]"),
+  names_written: m("weft.rights_append(integer,uuid)", "if op=7 then", "if false then"),
+  names_echo: m(
+    "weft.rights_name(uuid,uuid[])",
+    "or exists(select from weft.rights_replays r\n    where r.company_id=weft.require_company() and r.xact=pg_current_xact_id())",
+    "",
+  ),
+  names_again: m(
+    "weft.enqueue_purpose_erasure(uuid,uuid,text,text,uuid,uuid)",
+    "people=excluded.people",
+    "people=weft.purpose_erasures.people",
+  ),
+  names_request: m(
+    "weft.person_request(uuid,text)",
+    "perform weft.rights_name(weft.rights_last(5,p_subject),weft.document_contact_family(p_subject));",
+    "null;",
+  ),
+  names_withdrawal: m(
+    "weft.capture_withdrawal()",
+    "perform weft.rights_name(weft.rights_last(case when health then 4 else 3 end,new.id),gone);",
+    "null;",
+  ),
+  check_reason: m(
+    "weft.purpose_finish(uuid)",
+    "case when unnamed then 'merge_check' when complete",
+    "case when complete",
+  ),
+  check_queued: m(
+    "weft.purpose_finish(uuid)",
+    "unnamed := unnamed and e.people is not null;",
+    "null;",
+  ),
+  check_closed: m(
+    "weft.purpose_closes(weft.purpose_erasures)",
+    "(e).reason='merge_check'",
+    "false",
+  ),
+  check_stop: m(
+    "weft.purpose_stopped(uuid,text,uuid[],text)",
+    "(e.reason='withdrawer_unknown' or (e.reason='merge_check' and e.note is null))",
+    "e.reason='withdrawer_unknown'",
+  ),
+  check_block: m(
+    "weft.purpose_erasure_blocks(uuid,uuid,text)",
+    "(e.reason='withdrawer_unknown' or (e.reason='merge_check' and e.note is null))",
+    "e.reason='withdrawer_unknown'",
+  ),
+  check_declaration: m(
+    "weft.decide_purpose_erasure(uuid,text,text)",
+    "case when e.reason='merge_check' then e.declaration_id else weft.purpose_snapshot(e.plugin, e.purpose) end",
+    "weft.purpose_snapshot(e.plugin, e.purpose)",
+  ),
+  past_time: m(
+    "weft.name_past_erasures()",
+    "weft.merged_throughout(old.subject_id,old.created_at,old.updated_at)",
+    "weft.purpose_tree(old.subject_id)",
+  ),
+  past_between: m(
+    "weft.merged_throughout(uuid,timestamptz,timestamptz)",
+    "((m.merged_at>since and m.merged_at<=until) or",
+    "(false or",
+  ),
+  past_separated: m(
+    "weft.merged_throughout(uuid,timestamptz,timestamptz)",
+    "or (m.undone_at>since and m.undone_at<=until)",
+    "",
+  ),
+  past_checked: m("weft.name_past_erasures()", ",'merge_check')", ")"),
 };
 
 export async function applyMutant(admin: pg.Client, name: string | undefined) {

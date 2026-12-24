@@ -840,6 +840,7 @@
   "rights.purposeReason.declaration_missing": "Il plugin non dichiara quali suoi dati appartengono a questa finalità. Quello che si poteva cancellare è stato cancellato; il resto attende il tuo motivo scritto.",
   "rights.purposeReason.declaration_incomplete": "La dichiarazione del plugin non copre ogni tipo dei suoi dati per questa finalità. Quello che si poteva cancellare è stato cancellato; il resto attende il tuo motivo scritto.",
   "rights.purposeReason.withdrawer_unknown": "Non sappiamo quale delle persone ha ritirato il consenso. I dati sono bloccati finché non decidi.",
+  "rights.purposeReason.merge_check": "Il registro dei diritti non dice quali contatti erano uniti quando questa cancellazione è finita. I dati di questo contatto sono stati cancellati. Quelli dei contatti uniti ora a lui restano chiusi. Controlla le unioni, poi cancella per tutti, oppure conserva il resto con un motivo scritto.",
   "rights.purposeWithdrawerChoose": "Scegli la persona che ha ritirato il consenso:",
   "rights.purposeItem.record": "Record del plugin",
   "rights.purposeItem.company": "Record del plugin",

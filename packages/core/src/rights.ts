@@ -118,6 +118,7 @@ export const purposeErasureReasons = [
   "declaration_missing",
   "declaration_incomplete",
   "withdrawer_unknown",
+  "merge_check",
 ] as const;
 export const purposeItemReasons = [
   "shared",

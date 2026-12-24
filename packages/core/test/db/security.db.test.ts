@@ -373,6 +373,7 @@ describe("row-level security", () => {
       "record_type_versions",
       "record_types",
       "records",
+      "rights_replays",
       "role_grants",
       "roles",
       "sales_print_settings",

@@ -425,7 +425,7 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                   action={decidePurposeErasureAction}
                   field="erasure"
                   id={erasure.id}
-                  erase={erasure.reason === "merge_close"}
+                  erase={erasure.reason === "merge_close" || erasure.reason === "merge_check"}
                   t={t}
                 />
               ) : null}

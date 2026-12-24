@@ -840,6 +840,7 @@
   "rights.purposeReason.declaration_missing": "The plugin does not declare which of its data belongs to this purpose. What could be erased was erased; the rest waits for your written reason.",
   "rights.purposeReason.declaration_incomplete": "The plugin's declaration does not cover every type of its data for this purpose. What could be erased was erased; the rest waits for your written reason.",
   "rights.purposeReason.withdrawer_unknown": "We do not know which of these people withdrew consent. The data stays blocked until you decide.",
+  "rights.purposeReason.merge_check": "The rights journal does not say which contacts were merged when this erasure ended. The data of this contact was erased. The data of contacts merged into it now stays closed. Check the merges, then erase for all of them, or keep the rest with a written reason.",
   "rights.purposeWithdrawerChoose": "Choose the person who withdrew consent:",
   "rights.purposeItem.record": "Plugin record",
   "rights.purposeItem.company": "Plugin record",

@@ -4,7 +4,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type pg from "pg";
-import { afterAll, beforeAll, beforeEach, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
 import { hashImportToken } from "../../src/import/session.ts";
 import type { OpenedImportSession, PluginContextTarget } from "../../src/index.ts";
@@ -57,6 +57,7 @@ import {
   sampleConsentCard,
   type TestDatabase,
 } from "../../src/testing.ts";
+import { archive } from "./archive.ts";
 import { applyMutant } from "./purpose-erasure.mutants.ts";
 
 const company = randomUUID();
@@ -1669,16 +1670,18 @@ it("asks the owner after a merge closes a declaration and erases only on the own
     false,
   );
   expect(await decidePurposeErasure(business, company, owner, review.id, "erase", null)).toBe(true);
-  // Journalled like a declared No, with the declaration it erases by.
-  expect(
+  // Journalled like a declared No, with the declaration it erases by. The names of the contacts
+  // follow at once, for the erasure and for the shared documents, and the end adds nothing.
+  const last = async (entries: number) =>
     (
       await admin.query(
-        "select operation from weft.person_rights where company_id=$1 order by ordinal desc limit 2",
-        [company],
+        "select operation from weft.person_rights where company_id=$1 order by ordinal desc limit $2",
+        [company, entries],
       )
-    ).rows.map((row) => row.operation),
-  ).toEqual([7, 6]);
+    ).rows.map((row) => row.operation);
+  expect(await last(6)).toEqual([11, 10, 11, 10, 7, 6]);
   await drain();
+  expect(await last(6)).toEqual([11, 10, 11, 10, 7, 6]);
   expect(await value(body)).toEqual({});
   expect(await erasure(subject, plugin)).toMatchObject({ status: "done" });
   // A merge that closes a declaration of a purpose without health data asks nothing.
@@ -5111,4 +5114,359 @@ it("reviews uncertain originals from both consent forms through keep, replay and
   expect(
     (await admin.query("select from weft.private_assets where id=any($1)", [ids])).rowCount,
   ).toBe(0);
+});
+
+describe("a restore and the merges", () => {
+  let series = 900;
+  // What one contact holds for the purpose: a record that names a file, a private original and the
+  // shared copy of a quote.
+  async function holdings(plugin: string, contact: string) {
+    const digest = createHash("sha256").update(contact).digest();
+    const scan = (
+      await admin.query<{ id: string }>(
+        `insert into weft.files(company_id,contact_id,sha256,byte_size,media_type,display_name,added_by)
+         values ($1,$2,$3,10,'image/png','scan.png',$4) returning id`,
+        [company, contact, digest, owner.id],
+      )
+    ).rows[0]!.id;
+    const body = await data(plugin, contact, contact, { weight: 90, model: "M", scan });
+    const [asset, quote, shared] = [randomUUID(), randomUUID(), randomUUID()];
+    // A contact with a quote of its own cannot be merged into another.
+    const holder = await person("Quote holder");
+    series += 1;
+    await admin.query("set session_replication_role = replica");
+    await admin.query(
+      `insert into weft.quotes(company_id,id,contact_id,title,number,number_year,number_seq,revision,lineage)
+       values ($1,$2,$3,'Order',$4,2026,$5,1,$2)`,
+      [company, quote, holder, `Q-${series}`, series],
+    );
+    await admin.query("set session_replication_role = origin");
+    await admin.query(
+      `insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint,consent_purpose,history_plugin,owner_uncertain)
+       values ($1,$2,'consent','application/pdf','x.pdf',$5,sha256($5),'archive',$3,false),
+              ($1,$4,'operational','application/pdf','y.pdf',$6,sha256($6),null,null,false)`,
+      [company, asset, plugin, shared, Buffer.from(asset), Buffer.from(shared)],
+    );
+    await link(asset, [contact], "asset");
+    return { contact, body, scan, asset, quote, shared };
+  }
+  type Holdings = Awaited<ReturnType<typeof holdings>>;
+  // A merge or a separation closes the shared copies, so each test shares again after it.
+  const share = (...all: Holdings[]) =>
+    Promise.all(
+      all.map(({ quote, shared, contact }) =>
+        admin.query(
+          `insert into weft.quote_shares(company_id,quote_id,asset_id,issuer,revision,seconds,max_opens,fields,source_hash,line_id,participants,expires_at)
+           values($1,$2,$3,$4,1,600,1,'{}',sha256('copy'),gen_random_uuid(),array[$5::uuid],now()+interval '10 minutes')`,
+          [company, quote, shared, owner.id, contact],
+        ),
+      ),
+    );
+  async function seen({ body, scan, asset, shared }: Holdings) {
+    const count = async (table: string, id: string) =>
+      (await admin.query(`select from weft.${table} where id=$1`, [id])).rowCount;
+    return {
+      record: await value(body),
+      file: await count("files", scan),
+      original: await count("private_assets", asset),
+      shared: await count("private_assets", shared),
+    };
+  }
+  const GONE = { record: { model: "M" }, file: 0, original: 0, shared: 0 };
+  const whole = ({ scan }: Holdings) => ({
+    record: { weight: 90, model: "M", scan },
+    file: 1,
+    original: 1,
+    shared: 1,
+  });
+  const merge = (survivor: string, absorbed: string) =>
+    mergeContacts(business, company, owner, survivor, absorbed);
+  const separate = (survivor: string, absorbed: string) =>
+    unmergeContacts(business, company, owner, survivor, absorbed);
+  const journal = async () =>
+    (
+      await admin.query<{ id: string; operation: number; subject: string }>(
+        `select id,operation,subject_id as subject from weft.person_rights
+         where company_id=$1 order by ordinal`,
+        [company],
+      )
+    ).rows;
+  // The names that the journal holds for the last erasure of this plugin.
+  async function names(plugin: string) {
+    const entries = await journal();
+    const { rows } = await admin.query<{ id: string }>(
+      `select j.id from weft.person_rights j join weft.purpose_declarations d
+         on d.company_id=j.company_id and d.id=j.subject_id
+       where j.company_id=$1 and j.operation=7 and d.body->>'plugin'=$2 order by j.ordinal desc limit 1`,
+      [company, plugin],
+    );
+    const at = entries.findIndex(({ operation, subject }) =>
+      operation === 10 ? subject === rows[0]!.id : false,
+    );
+    if (at < 0) return null;
+    const rest = entries.slice(at + 1);
+    const end = rest.findIndex(({ operation }) => operation !== 11);
+    return (end < 0 ? rest : rest.slice(0, end)).map(({ subject }) => subject);
+  }
+  // Makes the journal and the erasures as a version without the names left them.
+  async function older() {
+    await admin.query("delete from weft.person_rights where company_id=$1 and operation>9", [
+      company,
+    ]);
+    await admin.query("update weft.person_rights set ordinal=ordinal+1000000 where company_id=$1", [
+      company,
+    ]);
+    await admin.query(
+      `update weft.person_rights p set ordinal=n.at from (select id,row_number() over(order by ordinal) at
+         from weft.person_rights where company_id=$1) n where p.id=n.id`,
+      [company],
+    );
+    await admin.query("update weft.purpose_erasures set people=null where company_id=$1", [
+      company,
+    ]);
+  }
+  const blocked = async (plugin: string, contact: string) =>
+    withCompany(db.pool(MIGRATOR_ROLE), company, async (client) => {
+      const { rows } = await client.query<{ blocks: boolean; stops: boolean }>(
+        `select weft.purpose_erasure_blocks($1,$2,'archive') as blocks,
+                weft.purpose_stopped($2,$3,array[$1::uuid]) as stops`,
+        [contact, plugin, BODY],
+      );
+      return rows[0];
+    });
+
+  it.each([false, true])(
+    "erases the absorbed contact too, with a copy taken after the merge: %s",
+    { timeout: 60000 },
+    async (after) => {
+      const { card, plugin } = await install(archiveCard(`com.example.tree${after ? "b" : "a"}`));
+      const survivor = await person("Survivor sample");
+      const absorbed = await holdings(plugin, await person("Absorbed sample"));
+      if (after) await merge(survivor, absorbed.contact);
+      await share(absorbed);
+      const restore = await archive(admin);
+      if (!after) await merge(survivor, absorbed.contact);
+      await withdraw(await evidence(card.id, survivor));
+      await drain();
+      expect(await seen(absorbed)).toEqual(GONE);
+      expect(await names(plugin)).toEqual([survivor, absorbed.contact].sort());
+      const written = await journal();
+      const replay = await rightsReplica();
+      await restore();
+      expect(await seen(absorbed)).toEqual(whole(absorbed));
+      await replay();
+      expect((await erasure(survivor, plugin))?.status).toBe("done");
+      expect(await seen(absorbed)).toEqual(GONE);
+      await drain();
+      expect(await seen(absorbed)).toEqual(GONE);
+      // The copy holds the same journal, with nothing of its own.
+      expect(await journal()).toEqual(written);
+    },
+  );
+
+  it("keeps the data and the proof of a person who had left the merge before the withdrawal", {
+    timeout: 60000,
+  }, async () => {
+    const { card, plugin } = await install(archiveCard("com.example.left"));
+    const survivor = await holdings(plugin, await person("Left survivor"));
+    const separated = await holdings(plugin, await person("Left separated"));
+    const mine = await evidence(card.id, survivor.contact, "mine");
+    await evidence(card.id, separated.contact, "theirs");
+    const proofs = async () =>
+      (
+        await admin.query<{ key: string }>(
+          `select record_key as key from weft.plugin_company_records where plugin=$1 order by 1`,
+          [plugin],
+        )
+      ).rows.map(({ key }) => key);
+    await merge(survivor.contact, separated.contact);
+    await share(survivor, separated);
+    const restore = await archive(admin);
+    await separate(survivor.contact, separated.contact);
+    await withdraw(mine);
+    await drain();
+    expect(await names(plugin)).toEqual([survivor.contact]);
+    const left = await proofs();
+    expect(left).toContain("document-theirs");
+    expect(left).not.toContain("document-mine");
+    const replay = await rightsReplica();
+    await restore();
+    await replay();
+    for (const at of ["replayed", "open again"]) {
+      expect(await seen(survivor), at).toEqual(GONE);
+      expect(await seen(separated), at).toEqual(whole(separated));
+      expect(await proofs(), at).toEqual(left);
+      expect((await erasure(survivor.contact, plugin))?.status, at).toBe("done");
+      await drain();
+    }
+  });
+
+  it("takes the shared documents of the whole person when an absorbed contact withdraws", {
+    timeout: 60000,
+  }, async () => {
+    const { card, plugin } = await install(archiveCard("com.example.climb"));
+    const survivor = await holdings(plugin, await person("Climb survivor"));
+    const absorbed = await holdings(plugin, await person("Climb absorbed"));
+    await evidence(card.id, absorbed.contact);
+    const state = await admin.query<{ id: string }>(
+      "select id from weft.plugin_company_records where plugin=$1 and resource=$2",
+      [plugin, STATE],
+    );
+    const restore = await archive(admin);
+    await merge(survivor.contact, absorbed.contact);
+    await share(survivor, absorbed);
+    await withdrawUnnamed(state.rows[0]!.id);
+    await drain();
+    const live = { ...whole(survivor), shared: 0 };
+    expect(await seen(survivor)).toEqual(live);
+    expect(await seen(absorbed)).toEqual(GONE);
+    const replay = await rightsReplica();
+    await restore();
+    await share(survivor, absorbed);
+    await replay();
+    expect(await seen(survivor)).toEqual(live);
+    expect(await seen(absorbed)).toEqual(GONE);
+  });
+
+  it("ends what the copy had queued with the merges of the copy", { timeout: 60000 }, async () => {
+    const { card, plugin } = await install(archiveCard("com.example.queuedcopy"));
+    const survivor = await person("Queued survivor");
+    const absorbed = await holdings(plugin, await person("Queued absorbed"));
+    const later = await holdings(plugin, await person("Queued later"));
+    await merge(survivor, absorbed.contact);
+    await withdraw(await evidence(card.id, survivor));
+    expect(await erasure(survivor, plugin)).toMatchObject({ status: "queued" });
+    await older();
+    const restore = await archive(admin);
+    await withdraw(await evidence(card.id, later.contact, "later"));
+    await drain();
+    await older();
+    const replay = await rightsReplica();
+    await restore();
+    await replay();
+    // The later erasure has no names. The queued one needs none: no merge can change meanwhile.
+    expect(await erasure(later.contact, plugin)).toMatchObject({ reason: "merge_check" });
+    expect(await erasure(survivor, plugin)).toMatchObject({ status: "done", reason: null });
+    expect(await seen(absorbed)).toMatchObject({ record: GONE.record, file: 0, original: 0 });
+  });
+
+  it("names the contacts of a request that waits, for their shared documents", {
+    timeout: 60000,
+  }, async () => {
+    const { plugin } = await install(archiveCard("com.example.waits"));
+    const survivor = await person("Waits survivor");
+    const absorbed = await holdings(plugin, await person("Waits absorbed"));
+    const restore = await archive(admin);
+    await merge(survivor, absorbed.contact);
+    await share(absorbed);
+    expect(await personRights(business, company, owner, survivor, "erase")).toMatchObject({
+      review: true,
+    });
+    expect((await seen(absorbed)).shared).toBe(0);
+    expect((await journal()).slice(-4).map(({ operation }) => operation)).toEqual([5, 10, 11, 11]);
+    const replay = await rightsReplica();
+    await restore();
+    await share(absorbed);
+    await replay();
+    expect((await seen(absorbed)).shared).toBe(0);
+  });
+
+  it("gives an older journal the contacts that were merged when the erasure ended", {
+    timeout: 60000,
+  }, async () => {
+    const { card, plugin } = await install(archiveCard("com.example.older"));
+    const survivor = await person("Older survivor");
+    const absorbed = await holdings(plugin, await person("Older absorbed"));
+    await older();
+    const restore = await archive(admin);
+    await merge(survivor, absorbed.contact);
+    await withdraw(await evidence(card.id, survivor));
+    await drain();
+    // The merges of today do not count.
+    await separate(survivor, absorbed.contact);
+    await older();
+    expect(await names(plugin)).toBeNull();
+    await drain();
+    expect(await names(plugin)).toEqual([survivor, absorbed.contact].sort());
+    const entries = (await journal()).length;
+    await drain();
+    expect((await journal()).length).toBe(entries);
+    const replay = await rightsReplica();
+    await restore();
+    await replay();
+    expect(await seen(absorbed)).toEqual({ ...GONE, shared: 1 });
+    expect((await erasure(survivor, plugin))?.status).toBe("done");
+  });
+
+  it.each(["merge", "separation"] as const)(
+    "does not name the contacts of an older erasure when a %s came between two of them",
+    { timeout: 60000 },
+    async (change) => {
+      const { card, plugin } = await install(archiveCard(`com.example.between.${change}`));
+      const survivor = await person("Between survivor");
+      const absorbed = await holdings(plugin, await person("Between absorbed"));
+      if (change === "separation") await merge(survivor, absorbed.contact);
+      await withdraw(await evidence(card.id, survivor));
+      await drain();
+      if (change === "merge") await merge(survivor, absorbed.contact);
+      else await separate(survivor, absorbed.contact);
+      await withdraw(await evidence(card.id, survivor, "two"));
+      await drain();
+      expect(await names(plugin)).toEqual(
+        change === "merge" ? [survivor, absorbed.contact].sort() : [survivor],
+      );
+      await older();
+      await drain();
+      expect(await names(plugin)).toBeNull();
+    },
+  );
+
+  it.each(["erase", "keep"] as const)(
+    "asks the owner to check the merges when an older journal names nobody: %s",
+    { timeout: 60000 },
+    async (decision) => {
+      const { card, plugin } = await install(archiveCard(`com.example.check.${decision}`));
+      const survivor = await holdings(plugin, await person("Check survivor"));
+      const absorbed = await holdings(plugin, await person("Check absorbed"));
+      await merge(survivor.contact, absorbed.contact);
+      await share(survivor, absorbed);
+      await older();
+      const restore = await archive(admin);
+      await withdraw(await evidence(card.id, survivor.contact));
+      await drain();
+      await older();
+      const replay = await rightsReplica();
+      await restore();
+      await replay();
+      await drain();
+      expect(await seen(survivor)).toEqual(GONE);
+      expect(await seen(absorbed)).toEqual(whole(absorbed));
+      const waiting = (await erasure(survivor.contact, plugin))!;
+      expect(waiting).toMatchObject({ status: "review", reason: "merge_check" });
+      // Until the owner decides, nothing of the purpose opens for either contact.
+      for (const contact of [survivor.contact, absorbed.contact])
+        expect(await blocked(plugin, contact)).toEqual({ blocks: true, stops: true });
+      expect(await names(plugin)).toBeNull();
+      expect(
+        (await openPurposeErasures(business, company, owner)).find(({ id }) => id === waiting.id),
+      ).toMatchObject({ status: "review", reason: "merge_check" });
+      // An update that erases less does not change what this erasure takes.
+      await weaken(
+        "update weft.plugins set manifest=jsonb_set(manifest,'{data,purposeErasure,records}',$2::jsonb) where id=$1",
+        [plugin, JSON.stringify(WEAKER)],
+      );
+      expect(
+        await decidePurposeErasure(business, company, owner, waiting.id, decision, "Not merged"),
+      ).toBe(true);
+      await drain();
+      expect(await erasure(survivor.contact, plugin)).toMatchObject({ status: "done" });
+      for (const contact of [survivor.contact, absorbed.contact])
+        expect(await blocked(plugin, contact)).toEqual({ blocks: false, stops: false });
+      if (decision === "keep") expect(await seen(absorbed)).toEqual(whole(absorbed));
+      else {
+        expect(await seen(absorbed)).toEqual(GONE);
+        expect(await names(plugin)).toEqual([survivor.contact, absorbed.contact].sort());
+      }
+    },
+  );
 });

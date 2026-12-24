@@ -2724,6 +2724,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0139_settings_import.sql",
     "packages/core/migrations/0141_older_plugin_entries.sql",
     "packages/core/migrations/0142_merged_contacts.sql",
+    "packages/core/migrations/0143_rights_people.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6975,6 +6976,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.record_types": "Field definitions and catalog configuration",
     "weft.records": "Record erasure or plugin review",
     "weft.role_grants": "Staff accounts and authorization only",
+    "weft.rights_replays":
+      "Marker of a journal replay for its transaction only, removed after each entry",
     "weft.roles": "Staff accounts and authorization only",
     "weft.sales_print_settings": "Field definitions and catalog configuration",
     "weft.sales_revisions": "Quote export and contract review",
@@ -7139,10 +7142,13 @@ it("exports merged rights by site and replays one held request before resolution
   await replicateRights(migrator, company, replica);
   const decisions = async () =>
     (await replica.verifiedSnapshot(company))?.entries
-      .filter((e) => e.subject === survivor)
+      // Operation 11 only names a contact of the request before it.
+      .filter((e) => e.subject === survivor && e.operation !== 11)
       .map((e) => e.operation);
   expect(await decisions()).toEqual([5]);
-  await admin.query("delete from weft.person_rights where subject_id=$1", [survivor]);
+  await admin.query("delete from weft.person_rights where subject_id=$1 or operation>9", [
+    survivor,
+  ]);
   // Simulate an older backup with a still-live original.
   await admin.query("alter table weft.private_assets disable trigger immutable_original");
   try {
@@ -7159,7 +7165,9 @@ it("exports merged rights by site and replays one held request before resolution
   expect(await openRights(business, company, owner)).toEqual([]);
   await replicateRights(migrator, company, replica);
   expect(await decisions()).toEqual([5, 1]);
-  await admin.query("delete from weft.person_rights where subject_id=$1", [survivor]);
+  await admin.query("delete from weft.person_rights where subject_id=$1 or operation>9", [
+    survivor,
+  ]);
   await admin.query("alter table weft.contacts disable trigger rights_guard");
   try {
     await admin.query("update weft.contacts set erased_at=null,name='Survivor' where id=$1", [
