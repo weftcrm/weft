@@ -40,6 +40,7 @@ SERVICES = ("edge", "work", "retain", "mcp", "app")
 # and the erasures, which have no provider setting and no way out.
 REVIEW_SERVICES, REVIEW_ROLES = ("app", "edge", "retain"), ("runtime", "business", "jobs")
 DRILL_MARK = "Weft recovery drill"
+TRUST = "/var/lib/weft-plugin-launcher/trust"
 CLEAN = {"PATH": "/usr/local/bin:/usr/bin:/bin", "HOME": "/root"}
 # A row is written before its bytes. Until it is published, no bytes is a
 # normal state: the retain process drops the row when the upload never ends.
@@ -186,6 +187,9 @@ def dc(*args, env=None, **options):
         require(uid.isdigit() and 1000 <= int(uid) <= 65528, "invalid WEFT_PLUGIN_BROKER_UID")
         files.extend(["-f", BASE / "compose.plugins.yaml"])
         env = {**(env or {}), "WEFT_PLUGIN_CORE_GID": str(int(uid) + 4)}
+        if "app" in args:
+            # The web app mounts it. The operator puts the public keys of signed packages here.
+            run("install", "-d", "-m", "755", TRUST)
     return run("docker", "compose", "-p", "weft", "--env-file", settings, *files, *args,
                env={"WEFT_RELEASE": release, **entry(), **(env or {})}, **options)
 

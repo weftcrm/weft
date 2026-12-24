@@ -97,16 +97,25 @@ let seller: PersonActor;
 let site: string;
 let contact: string;
 let cookie: string;
-let published: { app: Record<string, string>; mcp: Record<string, string> };
+/** The files that Compose gets for each published installation, in this order. */
+const DEPLOYMENTS = {
+  "one server": ["test-server/compose.yaml", "test-server/compose.plugins.yaml"],
+  // deploy/production/test_server.py proves that its operator gives Compose these three.
+  "a dedicated server": [
+    "test-server/compose.yaml",
+    "production/compose.yaml",
+    "test-server/compose.plugins.yaml",
+  ],
+};
+type Settings = { app: Record<string, string>; mcp: Record<string, string> };
+const deployed = new Map<string, Settings>();
+let published: Settings;
 /** The operation of every job that started. */
 let started: string[] = [];
 
-/** The variables that the installer gives to one service, with the paths of this test. */
-async function serviceSettings(service: "app" | "mcp"): Promise<Record<string, string>> {
-  const text = await readFile(
-    new URL("../../../../deploy/test-server/compose.plugins.yaml", import.meta.url),
-    "utf8",
-  );
+/** The variables that one file gives to one service, with the paths of this test. */
+async function fileSettings(file: string, service: "app" | "mcp") {
+  const text = await readFile(new URL(`../../../../deploy/${file}`, import.meta.url), "utf8");
   const block = text.split(new RegExp(`^  ${service}:$`, "m"))[1]?.split(/^ {2}\w/m)[0] ?? "";
   const names = block.split(/^ {4}environment:$/m)[1]?.split(/^ {4}\w/m)[0] ?? "";
   return Object.fromEntries(
@@ -117,6 +126,11 @@ async function serviceSettings(service: "app" | "mcp"): Promise<Record<string, s
         .replace(`${ROOT}/trust`, directory),
     ]),
   );
+}
+async function serviceSettings(files: string[], service: "app" | "mcp") {
+  const settings: Record<string, string> = {};
+  for (const file of files) Object.assign(settings, await fileSettings(file, service));
+  return settings;
 }
 
 /** Leaves the web app with these plugin settings alone. */
@@ -273,7 +287,12 @@ beforeAll(async () => {
   directory = await mkdtemp(join(tmpdir(), "weft-published-"));
   await writeFile(join(directory, "private-plugin-keys.json"), trustText);
   await mkdir(join(directory, "store"));
-  published = { app: await serviceSettings("app"), mcp: await serviceSettings("mcp") };
+  for (const [name, files] of Object.entries(DEPLOYMENTS))
+    deployed.set(name, {
+      app: await serviceSettings(files, "app"),
+      mcp: await serviceSettings(files, "mcp"),
+    });
+  published = deployed.get("one server") as Settings;
   db = await createTestDatabase();
   admin = await db.connect("admin");
   await closeRuntimePool();
@@ -597,44 +616,65 @@ const price = () =>
     params({ pluginId: PANELS }),
   );
 
-it("opens only the interactive operation to a package with code in a published installation", async () => {
-  use(published.app);
-  const before = await traces();
-  const answers: Record<string, unknown> = {};
-  for (const [name, enter] of Object.entries(entries)) answers[name] = await enter();
-  expect(answers).toEqual({
-    "contact tab": [],
-    menu: [],
-    "record action": [409, "plugin_disabled"],
-    "action from a contact": [409, "plugin_disabled"],
-    "action from the menu": [409, "plugin_disabled"],
-    "plugin record, written": [403, "denied"],
-    "plugin record, read": [403, "denied"],
-    "model of a file": 404,
-    "flow of a contact": "plugin_invalid",
-    "flow of a quote line": [],
-    document: "unavailable",
-    // The action does not even read the event of the new contact.
-    "new contact, as an event": 0,
-    "event of a contact": "unavailable",
-    "Sales action": "invalid",
-  });
-  expect(started).toEqual([]);
-  expect(await traces()).toEqual(before);
-
-  // Not even the review that the launcher asks for: MCP leaves the store as it is.
-  await Promise.all((await reviews()).map((path) => rm(path)));
-  use(published.mcp);
-  expect(await assistant()).toBe("context_denied");
-  expect(await reviews()).toEqual([]);
-
-  use(published.app);
-  const response = await price();
-  expect(await response.json()).toEqual({ status: "ok", output: { note: "done" } });
-  expect(started).toEqual([
-    "panels.price@1 at /var/lib/weft-plugin-launcher/channel/launcher.sock",
-  ]);
+it("reads the settings that each published installation gives to the web app and to MCP", () => {
+  const store = join(directory, "store");
+  for (const name of Object.keys(DEPLOYMENTS)) {
+    const { app, mcp } = deployed.get(name) as Settings;
+    // The database of each service proves that the files were read, and not only the last one.
+    expect(Object.keys(app), name).toContain("WEFT_BUSINESS_DATABASE_URL");
+    expect(Object.keys(mcp), name).toContain("WEFT_ASSISTANT_DATABASE_URL");
+    const plugins = (settings: Record<string, string>) =>
+      Object.fromEntries(Object.entries(settings).filter(([key]) => key.includes("PLUGIN")));
+    expect(plugins(app), name).toEqual({
+      WEFT_INTERACTIVE_PLUGIN_STORE: store,
+      WEFT_INTERACTIVE_PLUGIN_KEYS: join(directory, "private-plugin-keys.json"),
+    });
+    expect(plugins(mcp), name).toEqual({ WEFT_PLUGIN_ARTEFACT_STORE: store });
+  }
 });
+
+it.each(Object.keys(DEPLOYMENTS))(
+  "opens only the interactive operation to a package with code in a published installation: %s",
+  async (name) => {
+    const published = deployed.get(name) as Settings;
+    use(published.app);
+    const before = await traces();
+    const answers: Record<string, unknown> = {};
+    for (const [name, enter] of Object.entries(entries)) answers[name] = await enter();
+    expect(answers).toEqual({
+      "contact tab": [],
+      menu: [],
+      "record action": [409, "plugin_disabled"],
+      "action from a contact": [409, "plugin_disabled"],
+      "action from the menu": [409, "plugin_disabled"],
+      "plugin record, written": [403, "denied"],
+      "plugin record, read": [403, "denied"],
+      "model of a file": 404,
+      "flow of a contact": "plugin_invalid",
+      "flow of a quote line": [],
+      document: "unavailable",
+      // The action does not even read the event of the new contact.
+      "new contact, as an event": 0,
+      "event of a contact": "unavailable",
+      "Sales action": "invalid",
+    });
+    expect(started).toEqual([]);
+    expect(await traces()).toEqual(before);
+
+    // Not even the review that the launcher asks for: MCP leaves the store as it is.
+    await Promise.all((await reviews()).map((path) => rm(path)));
+    use(published.mcp);
+    expect(await assistant()).toBe("context_denied");
+    expect(await reviews()).toEqual([]);
+
+    use(published.app);
+    const response = await price();
+    expect(await response.json()).toEqual({ status: "ok", output: { note: "done" } });
+    expect(started).toEqual([
+      "panels.price@1 at /var/lib/weft-plugin-launcher/channel/launcher.sock",
+    ]);
+  },
+);
 
 it("changes nothing where an installation already runs code on every entry", async () => {
   use(own());
