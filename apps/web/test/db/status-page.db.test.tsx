@@ -247,7 +247,8 @@ describe("status page", () => {
       );
       expect(late).toContain(`${unfinished}.interactive_check(`);
       expect(late).toContain("function weft.price_link(");
-      expect(late).toContain("function weft.quote_line_add_checked(");
+      // Ten names, then how many more.
+      expect(late).toMatch(/function weft\.price_withdraw\([^<]*\) \+2<\/dd>/);
       expect(late).not.toContain("Grant missing");
       resetFakeRequest({ cookie: "it" });
       expect(await render()).toContain("<dt>Aggiornamenti non finiti: mancano</dt>");
