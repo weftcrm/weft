@@ -242,11 +242,13 @@ describe("migration runner", () => {
     const shipped = await loadShippedMigrations();
     await migrate(migrator, shipped, 127);
     const types = ["lab.recipe", "lab.price"];
+    // The card alone names lab.empty: it has no record.
     const card = (id: string) => ({
       id,
       data: {
-        adds: { companyRecordTypes: types },
+        adds: { companyRecordTypes: [...types, "lab.empty"] },
         companySchemas: {
+          "lab.empty": { scope: "company" },
           "lab.recipe": { scope: "company", access: "owner" },
           "lab.price": { scope: "company" },
         },
@@ -354,7 +356,7 @@ describe("migration runner", () => {
 
     // They take every company type still visible: the card, the version kept for a restore and
     // the records. A plugin that is gone leaves nothing to know: null, which only the owner reads.
-    const everything = ["lab.former", "lab.price", "lab.recipe"];
+    const everything = ["lab.empty", "lab.former", "lab.price", "lab.recipe"];
     expect(
       (await admin.query("select plugin_name,company_types from weft.plugin_sheets order by 1"))
         .rows,

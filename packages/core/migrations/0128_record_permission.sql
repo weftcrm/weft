@@ -70,8 +70,8 @@ begin
       union select c,d.plugin,d.resource,'owner' from weft.plugin_company_records d
         where d.company_id=c and d.owner_only;
     -- Rows of before did not keep their types. They take every company type of their
-    -- plugin that is still visible: in the card, in the version kept for a restore, in the
-    -- records and in the levels. Without the plugin nothing is known and they stay null.
+    -- plugin that is still visible: in the card, in the version kept for a restore and in
+    -- the records. Without the plugin nothing is known and they stay null.
     with known as (
       select p.id,p.plugin_id,array(
         select jsonb_array_elements_text(case when jsonb_typeof(m#>'{data,adds,companyRecordTypes}')='array'
@@ -79,7 +79,6 @@ begin
           from (values(p.manifest),((select k.previous_package->'manifest' from weft.private_plugin_packages k
             where k.company_id=c and k.plugin=p.id))) v(m)
         union select d.resource from weft.plugin_company_records d where d.company_id=c and d.plugin=p.id
-        union select l.resource from weft.plugin_record_levels l where l.company_id=c and l.plugin=p.id
         order by 1) types
       from weft.plugins p where p.company_id=c
     ), sheets as (
