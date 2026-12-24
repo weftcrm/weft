@@ -1276,3 +1276,18 @@ The choice is fixed at the first declaration. `weft.keep_record_access` compares
 Known limits: no screen or web route issues a company context yet, so the permission has no page. Weft checks the declared sources and not what plugin code does with a value it read.
 
 **Reason:** Some company data must reach the few people who prepare production without making them owners. A permission in the existing role model needs no second list of people, and a type that cannot be copied needs one check, at the read.
+
+## Access to what a confirmed sheet leaves behind (0129_sheet_access)
+
+**2026-12-24.** [Migration 0129](../packages/core/migrations/0129_sheet_access.sql) gives one rule to everything that Weft makes from a confirmed sheet. `weft.sheets_open` asks what the sheet itself asks: every person of the sheet is open to the reader, and a sheet of an owner-only flow is for the owner in a web session. `weft.share_open` applies it to a supplier file, through the sheets of its line. A file is closed when its own sheet is closed, or when the current sheet of the line is. `weft.fact_source_open` applies it to the history.
+
+- **Files and lists.** The contact's files, the stored PDF, the lines and links of a quote use the same functions. The ordinary quote link no longer takes the data of a production link.
+- **History.** A fact about a file now stores the ids of the file and of its link. It never stores names or values. A fact without them, written earlier or past its 365 days, is for the owner only: nothing proves which sheet it is about.
+- **Revoking.** The button closes every production link of the quote, also those that the person does not see, because closing fast is the safe side. A fixed sentence says so to everybody. It gives no number and does not depend on what the person sees, since either would show that hidden links exist. For the same reason the button stays when the list is empty.
+- **Flows.** An open flow cannot read a sheet of an owner-only flow, not even for the owner: the new sheet would be open. A repeated request id that belongs to a hidden sheet of someone else answers as an unknown id. The second sheet takes an id derived from it and from the person, so that a lost answer is still found again.
+- **Open pages.** The flow page sends the chosen sheets and records with each check, and the document page asks again while it holds a PDF. A refusal removes them from the page. A network failure does not.
+- **Locks.** Accepting a weaker erasure takes the team lock first, as every other operation on the same rows. It could deadlock with a change of the plugin.
+
+Known limits: a type that becomes owner-only does not close the sheets already confirmed. A file already downloaded cannot be taken back.
+
+**Reason:** A copy is as private as its source. One rule used by every surface needs one proof, and a new surface has a function to call.

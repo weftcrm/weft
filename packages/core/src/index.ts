@@ -1008,6 +1008,7 @@ export {
   type DocumentList,
   documentList,
   documentSettings,
+  documentStillReadable,
   originalDocument,
   previewPluginDocument,
   saveDocumentSettings,

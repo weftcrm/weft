@@ -5,7 +5,7 @@
 // caught only when the assertion with its message is the one that fails.
 import type pg from "pg";
 
-interface RecordMutant {
+export interface RecordMutant {
   /** Function to change, as `weft.name(argument types)`. */
   readonly fn: string;
   readonly from: string;
@@ -31,10 +31,10 @@ const CARD = "refuses a card that names a reserved type anywhere but in its decl
 const FIXED = "fixes a reserved type when it is declared";
 const STOPPED = "closes a reserved type to everybody while its plugin is off, damaged or removed";
 
-const mutant = (test: string, fails: string, fn: string, from: string, to: string) =>
+export const mutant = (test: string, fails: string, fn: string, from: string, to: string) =>
   ({ test, fails, fn, from, to }) satisfies RecordMutant;
 
-export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
+export const MUTANTS: Readonly<Record<string, RecordMutant>> = {
   template: mutant(
     "gives the permission to the owner and offers it for a custom role only",
     "owner template",
@@ -172,9 +172,13 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   ),
 };
 
-export async function applyRecordMutant(admin: pg.Client | pg.Pool, name: string | undefined) {
+export async function applyRecordMutant(
+  admin: pg.Client | pg.Pool,
+  name: string | undefined,
+  mutants = MUTANTS,
+) {
   if (!name) return;
-  const change = RECORD_MUTANTS[name];
+  const change = mutants[name];
   if (!change) throw Error(`unknown mutant ${name}`);
   const found = await admin.query<{ def: string }>(
     "select pg_get_functiondef(to_regprocedure($1)) as def",

@@ -1,0 +1,708 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// What was made from a confirmed sheet asks for the access of that sheet: the
+// supplier PDF, its history, the document list, another flow and a repeated
+// confirmation. The database decides on every path. Synthetic data only.
+import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import pg from "pg";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import { asViewer } from "../../src/contacts.ts";
+import { listContactPrivateAssets } from "../../src/files.ts";
+import {
+  addQuoteLine,
+  BUSINESS_ROLE,
+  createContact,
+  createCustomRole,
+  createOwner,
+  createPerson,
+  createPriceList,
+  createPrivatePluginPackage,
+  createProduct,
+  createQuote,
+  createSite,
+  createVariant,
+  encodePrivateTrustConfig,
+  inspectPrivatePluginPackage,
+  installOfficialPlugin,
+  installPrivatePlugin,
+  issueInstallCode,
+  JOBS_ROLE,
+  listPrices,
+  loadPrivatePlugin,
+  parsePrivateTrustConfig,
+  RUNTIME_ROLE,
+  readQuoteShare,
+  readRecordHistory,
+  readRoles,
+  selectRegime,
+  setPersonRoles,
+  setPersonSites,
+  setPrice,
+  VENDITE_ID,
+  withCompany,
+} from "../../src/index.ts";
+import * as docs from "../../src/plugin-documents.ts";
+import { pluginFlow } from "../../src/plugin-runner/flow.ts";
+import * as gate from "../../src/plugin-runner/gate.ts";
+import * as runner from "../../src/plugin-runner/index.ts";
+import * as plugins from "../../src/plugins.ts";
+import type { WebActor } from "../../src/testing.ts";
+import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { applyRecordMutant } from "./record-permission.mutants.ts";
+import { MUTANTS } from "./sheet-access.mutants.ts";
+
+const company = randomUUID();
+const hash = async () => "hash-of-the-fixture-password";
+const example = JSON.parse(
+  readFileSync(new URL("../../../../examples/workshop/manifest.json", import.meta.url), "utf8"),
+);
+const publisher = generateKeyPairSync("ed25519");
+const reviewer = generateKeyPairSync("ed25519");
+const trust = parsePrivateTrustConfig(
+  encodePrivateTrustConfig({
+    reviewerActive: reviewer.publicKey,
+    publishers: { bottega: [publisher.publicKey] },
+  }),
+);
+
+let db: TestDatabase;
+let business: pg.Pool;
+let jobs: pg.Pool;
+let admin: pg.Pool;
+let owner: WebActor;
+/** Works on their own contacts and quotes. */
+let seller: WebActor;
+/** May read and write every quote of the site, but no contact is assigned to them. */
+let clerk: WebActor;
+let site: string;
+let priceId: string;
+
+async function actor(id: string): Promise<WebActor> {
+  return {
+    kind: "user",
+    id,
+    credential: { kind: "web" as const, session: await openFullSession(db, id) },
+  };
+}
+
+async function member(name: string, role: string) {
+  const id = await createPerson(
+    business,
+    company,
+    owner,
+    { name, email: `${name.toLowerCase()}@example.test` },
+    hash,
+  );
+  await setPersonRoles(business, company, owner, id, [role]);
+  await setPersonSites(business, company, owner, id, [site]);
+  return actor(id);
+}
+
+beforeAll(async () => {
+  db = await createTestDatabase();
+  const runtime = db.pool(RUNTIME_ROLE);
+  business = db.pool(BUSINESS_ROLE);
+  jobs = db.pool(JOBS_ROLE);
+  admin = new pg.Pool({ connectionString: db.adminUrl });
+  vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  await withCompany(runtime, company, (client) =>
+    client.query("insert into weft.companies (id, name) values ($1, 'Bottega')", [company]),
+  );
+  const code = await issueInstallCode(runtime, company);
+  owner = await actor(
+    await createOwner(runtime, company, { code, name: "Marco", email: "marco@example.test" }, hash),
+  );
+  const base = [business, company, owner] as const;
+  site = await createSite(...base, "Laboratorio");
+  await setPersonSites(...base, owner.id, [site]);
+  const ready = (await readRoles(...base)).find((r) => r.readyKey === "sales");
+  if (!ready) throw Error("missing sales role");
+  seller = await member("Paolo", ready.id);
+  clerk = await member(
+    "Rita",
+    await createCustomRole(...base, {
+      name: "Preventivi",
+      required: false,
+      bundles: [
+        { resource: "quote", operation: "read", fields: ["title", "lines"], scope: "all" },
+        { resource: "quote", operation: "update", fields: ["lines"], scope: "all" },
+        { resource: "contact", operation: "read", fields: ["name", "files"], scope: "all" },
+      ],
+    }),
+  );
+  await installOfficialPlugin(...base, "com.weft.tax-it");
+  await installOfficialPlugin(...base, VENDITE_ID);
+  await selectRegime(...base, "it");
+  const variant = await createVariant(...base, await createProduct(...base, "Board"), "Oak");
+  await setPrice(...base, await createPriceList(...base, "Prices", "EUR", true), variant, 12_000n);
+  const price = (await listPrices(...base)).find((row) => row.variantId === variant);
+  if (!price) throw Error("missing price");
+  priceId = price.id;
+  await applyRecordMutant(admin, process.env.WEFT_RECORD_MUTANT, MUTANTS);
+}, 120_000);
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+});
+
+afterAll(async () => {
+  vi.restoreAllMocks();
+  await admin?.end();
+  await db?.drop();
+});
+
+/** Runs SQL as the admin inside the company, with the triggers on or off. */
+async function fixture(sql: string, args: unknown[], triggers = true) {
+  const client = await admin.connect();
+  try {
+    await client.query("begin");
+    await client.query("select set_config('weft.company_id',$1,true)", [company]);
+    if (!triggers) await client.query("set local session_replication_role=replica");
+    const done = await client.query(sql, args);
+    expect(done.rowCount, sql).toBeGreaterThan(0);
+    await client.query("commit");
+    return done.rows;
+  } finally {
+    await client.query("rollback");
+    client.release();
+  }
+}
+
+const assign = (contact: string, person: WebActor, triggers = true) =>
+  fixture("update weft.contacts set assignee=$2 where id=$1", [contact, person.id], triggers);
+const person = (name: string, who = owner) =>
+  createContact(business, company, who, { kind: "person", name, siteId: site });
+
+async function quoted(contact: string, who = owner) {
+  const quote = await createQuote(business, company, who, contact, "Panels");
+  const line = await addQuoteLine(business, company, who, quote, {
+    kind: "vendite.product",
+    priceId,
+    category: "standard",
+    body: "Board",
+    quantity: 1,
+  });
+  return { quote, line };
+}
+
+/** Actions of the history that a person reads on a contact or a quote. */
+async function history(who: WebActor, kind: "contact" | "quote", record: string) {
+  const view = await readRecordHistory(business, company, who, kind, record);
+  return (view?.rows ?? []).map((row) => row.action);
+}
+
+// ---- Supplier documents ----------------------------------------------------
+
+const manifest = structuredClone(example);
+manifest.id = "com.example.documents";
+manifest.actions.push({ id: "workshop.supplier", version: 1, risk: "read", effects: [] });
+manifest.documents = {
+  supplierDocument: "workshop.supplier@1",
+  purchaseFields: ["finish"],
+  supplierRows: ["Oak"],
+};
+const blocks = [
+  { component: "choice", name: "finish", options: ["Oak"] },
+  { component: "person", name: "second" },
+];
+const generation = randomUUID();
+const installation = randomUUID();
+
+/** A confirmed sheet of a line. A later one replaces the earlier as the line's current sheet. */
+async function confirmed(
+  made: { quote: string; line: string; people: string[] },
+  access?: "owner",
+  version = 1,
+  release = generation,
+) {
+  const sheet = randomUUID();
+  await fixture(
+    `insert into weft.plugin_sheets(company_id,plugin,plugin_name,generation,id,subject_id,resource,target,version,request_id,fingerprint,actor,serial,payload)
+      select company_id,$2,$3,$4,$5,contact_id,'workshop.sheet',
+        jsonb_build_object('slot','sales.quote.line','quote',id,'line',$6::text,'revision',revision,'access',$7::text),
+        $10::int,gen_random_uuid(),'fixture',$8,$10::int,$9 from weft.quotes where id=$1`,
+    [
+      made.quote,
+      installation,
+      manifest.id,
+      release,
+      sheet,
+      made.line,
+      access ?? null,
+      owner.id,
+      { template: { blocks }, values: { finish: "Oak", second: made.people[1] } },
+      version,
+    ],
+  );
+  await fixture(
+    "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) select $1,'plugin',$2,x,'plugin','restricted',true from unnest($3::uuid[]) x",
+    [company, sheet, made.people],
+  );
+  return sheet;
+}
+
+/** An accepted quote with one confirmed sheet, on a flow of the given access. */
+async function production(options: { access?: "owner"; second?: boolean; who?: WebActor }) {
+  const who = options.who ?? owner;
+  const contact = await person("First " + randomUUID().slice(0, 4), who);
+  const { quote, line } = await quoted(contact, who);
+  const people = [contact];
+  if (options.second) {
+    const second = await person("Second", who);
+    people.push(second);
+    await fixture(
+      "insert into weft.contact_relations(company_id,first_id,second_id,type) values($1,least($2::uuid,$3::uuid),greatest($2::uuid,$3::uuid),'family')",
+      [company, contact, second],
+    );
+  }
+  const known = await admin.query("select from weft.plugins where id=$1", [installation]);
+  if (!known.rowCount) {
+    await fixture(
+      "insert into weft.plugins(company_id,id,plugin_id,manifest,state,context_revision) values($1,$2,$3,$4,'enabled',$5)",
+      [
+        company,
+        installation,
+        manifest.id,
+        {
+          ...manifest,
+          ui: [
+            { slot: "sales.quote.line", content: { flow: { resource: "workshop.sheet", blocks } } },
+          ],
+        },
+        generation,
+      ],
+    );
+    await docs.saveDocumentSettings(
+      { pool: business, companyId: company, actor: owner },
+      { plugin: manifest.id, generation, suppliers: ["Joinery"] },
+    );
+  }
+  const sheet = await confirmed({ quote, line, people }, options.access);
+  await fixture(
+    `update weft.quotes set status='accepted',accepted_by=$2,accepted_at=now(),signed_upload=gen_random_uuid(),
+      signed_sha256=sha256('fixture'),signed_size=1,signed_type='application/pdf' where id=$1`,
+    [quote, who.id],
+    false,
+  );
+  return { contact, quote, line, sheet, people };
+}
+
+/** Prepares the supplier PDF as the page does, with a plugin that answers one row. */
+async function preview(who: WebActor, quote: string, line: string) {
+  vi.spyOn(plugins, "loadPrivatePlugin").mockResolvedValue({
+    answer: "verified",
+    manifest,
+    revision: generation,
+    digest: "code",
+    publisherKey: "key",
+    packageDigest: "package",
+  });
+  vi.spyOn(runner, "runHostedPlugin").mockImplementation(async (_pool, _jobs, work) => {
+    if ("interaction" in work) work.interaction?.result({ pages: [["Oak"]] });
+    return "complete";
+  });
+  const client = { pool: business, companyId: company, actor: who };
+  return docs.previewPluginDocument(client, business, quote, "en", { line, supplier: "Joinery" });
+}
+
+/** Issues the link of the supplier PDF and returns the file. */
+async function issue(who: WebActor, quote: string, line: string) {
+  const { id } = await preview(who, quote, line);
+  const client = { pool: business, companyId: company, actor: who };
+  const issued = await docs.confirmPluginDocument(client, quote, id, true);
+  const asset = new URL("https://x" + ("url" in issued ? issued.url : "")).searchParams.get("file");
+  if (!asset) throw Error("missing file");
+  return asset;
+}
+
+const list = (who: WebActor, quote: string) =>
+  docs.documentList({ pool: business, companyId: company, actor: who }, quote);
+
+/** The two ways to a contact's file: its list and its bytes. */
+async function files(who: WebActor, contact: string, asset: string) {
+  const listed = await listContactPrivateAssets(business, company, who, contact);
+  const read = await asViewer(business, company, who, (client) =>
+    client.query("select from weft.asset_view_chunk($1,$2,0)", [asset, contact]),
+  );
+  return { listed: listed.map((row) => row.id).includes(asset), read: read.rowCount === 1 };
+}
+
+it("keeps the supplier PDF of an owner flow out of the contact's files", async () => {
+  const made = await production({ access: "owner" });
+  const asset = await issue(owner, made.quote, made.line);
+  expect(await files(owner, made.contact, asset), "owner files").toEqual({
+    listed: true,
+    read: true,
+  });
+  await assign(made.contact, seller);
+  expect(await files(seller, made.contact, asset), "seller files").toEqual({
+    listed: false,
+    read: false,
+  });
+  // An open sheet on the same line later does not open the PDF of the earlier one.
+  await confirmed(made, undefined, 2);
+  expect(await files(seller, made.contact, asset), "replaced sheet").toEqual({
+    listed: false,
+    read: false,
+  });
+});
+
+it("leaves the supplier PDF of an open flow to whoever may open its sheet", async () => {
+  const made = await production({ who: seller });
+  const asset = await issue(seller, made.quote, made.line);
+  expect(await files(seller, made.contact, asset), "open files").toEqual({
+    listed: true,
+    read: true,
+  });
+  expect(await history(seller, "contact", made.contact), "open contact").toContain(
+    "core.asset.linked",
+  );
+  expect(await history(seller, "quote", made.quote), "open quote").toContain(
+    "core.quote.share_issued",
+  );
+  expect(await list(seller, made.quote), "open list").toMatchObject({
+    bound: true,
+    lines: [made.line],
+    links: [{ line: made.line, recipient: "Joinery" }],
+  });
+  await assign(made.contact, owner);
+  await assign(made.contact, seller);
+  expect(await files(seller, made.contact, asset), "open files later").toMatchObject({
+    read: true,
+  });
+  // As for the original: a line that belongs to the owner now closes its earlier PDF too.
+  await confirmed(made, "owner", 2, randomUUID());
+  expect(await files(seller, made.contact, asset), "reserved later").toMatchObject({ read: false });
+});
+
+it("asks for the access of the sheet in the history of its PDF", async () => {
+  const made = await production({ access: "owner" });
+  await issue(owner, made.quote, made.line);
+  await docs.documentList({ pool: business, companyId: company, actor: owner }, made.quote);
+  const { revokeQuoteShare } = await import("../../src/index.ts");
+  await revokeQuoteShare(business, company, owner, made.quote);
+  await assign(made.contact, seller);
+  const contact = await history(seller, "contact", made.contact);
+  expect(contact, "seller contact").not.toContain("core.asset.linked");
+  const quote = await history(clerk, "quote", made.quote);
+  expect(quote).toContain("core.quote.created");
+  expect(quote, "clerk issued").not.toContain("core.quote.share_issued");
+  expect(quote, "clerk revoked").not.toContain("core.quote.share_revoked");
+  expect(await history(owner, "quote", made.quote), "owner quote").toEqual(
+    expect.arrayContaining(["core.quote.share_issued", "core.quote.share_revoked"]),
+  );
+  expect(await history(owner, "contact", made.contact), "owner contact").toContain(
+    "core.asset.linked",
+  );
+});
+
+it("shows a fact written without the id of its file to the owner only", async () => {
+  const made = await production({ who: seller });
+  await issue(seller, made.quote, made.line);
+  expect(await history(seller, "contact", made.contact)).toContain("core.asset.linked");
+  await fixture(
+    `delete from weft.audit_content a using weft.audit_facts f where f.id=a.fact_id
+      and f.target_id=any($1::uuid[]) and f.action_id in ('core.asset.linked','core.quote.share_issued')`,
+    [[made.contact, made.quote]],
+    false,
+  );
+  expect(await history(seller, "contact", made.contact), "old file").not.toContain(
+    "core.asset.linked",
+  );
+  expect(await history(seller, "quote", made.quote), "old link").not.toContain(
+    "core.quote.share_issued",
+  );
+  await assign(made.contact, owner);
+  expect(await history(owner, "contact", made.contact), "old for the owner").toContain(
+    "core.asset.linked",
+  );
+});
+
+it("lists the documents of a quote with the access of the reader", async () => {
+  const hidden = { bound: false, lines: [], links: [] };
+  const reserved = await production({ access: "owner" });
+  await issue(owner, reserved.quote, reserved.line);
+  expect(await list(owner, reserved.quote), "owner list").toMatchObject({
+    bound: true,
+    lines: [reserved.line],
+    links: [{ line: reserved.line, recipient: "Joinery" }],
+  });
+  expect(await list(clerk, reserved.quote), "reserved list").toMatchObject(hidden);
+  expect(
+    await readQuoteShare(business, company, clerk, reserved.quote),
+    "ordinary link",
+  ).toMatchObject({ live: false, opensUsed: 0 });
+
+  // The buyer is assigned to the reader, the second person is not.
+  const pair = await production({ second: true });
+  await issue(owner, pair.quote, pair.line);
+  await fixture(
+    "update weft.contacts set assignee=$2 where id=$1",
+    [pair.contact, clerk.id],
+    false,
+  );
+  await fixture(
+    `insert into weft.role_grants(company_id,role_id,resource,operation,fields,scope)
+      select company_id,role_id,'contact','read',array['notes'],'all' from weft.user_roles where user_id=$1`,
+    [clerk.id],
+    false,
+  );
+  expect(await list(clerk, pair.quote), "pair list").toMatchObject(hidden);
+  await fixture(
+    "update weft.contacts set assignee=$2 where id=$1",
+    [pair.people[1], clerk.id],
+    false,
+  );
+  expect(await list(clerk, pair.quote), "whole pair").toMatchObject({
+    bound: true,
+    lines: [pair.line],
+  });
+});
+
+it("tells an open page when a document may no longer be read", async () => {
+  const made = await production({ who: seller, second: true });
+  const { id } = await preview(seller, made.quote, made.line);
+  const check = (who: WebActor) =>
+    docs.documentStillReadable({ pool: business, companyId: company, actor: who }, made.quote, id);
+  expect(await check(seller), "own preview").toBe(true);
+  const events = await admin.query(
+    "select from weft.plugin_document_events where quote_id=$1 and decision not in ('preview')",
+    [made.quote],
+  );
+  expect(events.rowCount).toBe(0);
+  // A move also deletes the previews. Here they stay, so that only the check can refuse.
+  // The seller keeps the buyer and the quote, but not the second person of the sheet.
+  await assign(made.people[1] ?? "", owner, false);
+  expect(await check(seller), "preview after the move").toBe(false);
+  await assign(made.contact, owner, false);
+  expect(await check(owner), "preview of another person").toBe(false);
+});
+
+// ---- Flows -----------------------------------------------------------------
+
+/** A signed package: a survey of the contact, and an open line that can read it. */
+async function install(pluginId: string, access?: "owner") {
+  const card = structuredClone(example);
+  card.id = pluginId;
+  if (access) card.ui[0].content.flow.access = access;
+  const raw = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: company,
+      files: { "manifest.json": JSON.stringify(card) },
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
+  const seen = inspectPrivatePluginPackage(raw, company, trust, "en");
+  if (!seen.ok) throw Error(JSON.stringify(seen));
+  const base = [business, company, owner] as const;
+  expect(
+    await installPrivatePlugin(...base, raw, seen.preview.consentDigest, { trust }),
+  ).toMatchObject({ answer: "installed" });
+  const loaded = await loadPrivatePlugin(jobs, company, pluginId, null, { trust });
+  if (loaded?.answer !== "verified") throw Error("unverified");
+  const call = (who: WebActor, target: object, data: object = {}) =>
+    pluginFlow(
+      business,
+      jobs,
+      company,
+      who,
+      pluginId,
+      { generation: loaded.revision, target, phase: "open", ...data },
+      { trust },
+    );
+  const open = async (who: WebActor, target: object) => {
+    const state = await call(who, target);
+    if (state.status !== "ok") throw Error("open " + JSON.stringify(state));
+    return { stamp: state.stamp, mode: state.mode };
+  };
+  const survey = async (who: WebActor, contact: string, request: string = randomUUID()) => {
+    const target = { slot: "contact.detail.tab", contact };
+    const saved = await call(who, target, {
+      ...(await open(who, target)),
+      phase: "confirm",
+      values: { width: 42, finish: "oak", code: "S" },
+      decisions: { code: { action: "include" } },
+      request,
+    });
+    if (!saved.saved) throw Error("survey " + JSON.stringify(saved));
+    return saved.saved.id;
+  };
+  return { call, open, survey };
+}
+
+const typed = { origin: "typed", width: 42, finish: "oak", layout: "single", piece: "P" };
+const row = (made: { quote: string; line: string }) => ({
+  slot: "sales.quote.line",
+  quote: made.quote,
+  line: made.line,
+  revision: 1,
+});
+
+it("refuses the sheet of an owner flow to an open flow, also for the owner", async () => {
+  const flow = await install("com.example.reserved", "owner");
+  const contact = await person("Reserved survey");
+  const survey = await flow.survey(owner, contact);
+  const target = row(await quoted(contact));
+  const opened = await flow.open(owner, target);
+  const values = { ...typed, origin: "survey", survey };
+  expect(
+    await flow.call(owner, target, { ...opened, phase: "calculate", values, decisions: {} }),
+    "owner sheet",
+  ).toEqual({ status: "source_unavailable" });
+  expect(
+    await flow.call(owner, target, {
+      ...opened,
+      phase: "list",
+      values: { origin: "survey" },
+      list: { field: "survey", query: "", page: 0 },
+    }),
+    "owner options",
+  ).toMatchObject({ status: "ok", options: { items: [] } });
+});
+
+it("hides the confirmation of an owner sheet in the contact's history", async () => {
+  const flow = await install("com.example.history", "owner");
+  const contact = await person("Survey history");
+  await flow.survey(owner, contact);
+  const both = ["core.plugin.number.assigned", "core.plugin.record.created"];
+  expect(await history(owner, "contact", contact), "owner survey").toEqual(
+    expect.arrayContaining(both),
+  );
+  await assign(contact, seller);
+  const seen = await history(seller, "contact", contact);
+  expect(seen).toContain("core.contact.created");
+  expect(
+    seen.filter((action) => both.includes(action)),
+    "seller survey",
+  ).toEqual([]);
+});
+
+it("keeps an open flow, its sources and its history as they were", async () => {
+  const flow = await install("com.example.open");
+  const contact = await person("Open survey", seller);
+  const survey = await flow.survey(seller, contact);
+  const target = row(await quoted(contact, seller));
+  const opened = await flow.open(seller, target);
+  const values = { ...typed, origin: "survey", survey };
+  const calculated = await flow.call(seller, target, {
+    ...opened,
+    phase: "calculate",
+    values,
+    decisions: {},
+  });
+  expect(calculated, "open sheet").toMatchObject({ status: "ok" });
+  expect(await history(seller, "contact", contact), "open survey").toEqual(
+    expect.arrayContaining(["core.plugin.number.assigned", "core.plugin.record.created"]),
+  );
+  // An open page checks the sheets and the records it shows, not only the people.
+  const check = (shown: object) =>
+    flow.call(seller, target, { ...opened, phase: "check", values: shown });
+  expect(await check(values), "live check").toMatchObject({ status: "ok" });
+  expect(await check({ ...typed, stock: "missing" }), "record check").toEqual({
+    status: "source_unavailable",
+  });
+  await fixture(
+    `update weft.plugin_sheets set target=target||'{"access":"owner"}' where id=$1`,
+    [survey],
+    false,
+  );
+  expect(await check(values), "sheet check").toEqual({ status: "source_unavailable" });
+  expect(await check(typed), "other check").toMatchObject({ status: "ok" });
+});
+
+it("answers a repeated id of a hidden sheet as an unknown one", async () => {
+  const flow = await install("com.example.repeated", "owner");
+  const request = randomUUID();
+  const hidden = await flow.survey(owner, await person("Hidden survey"), request);
+  const contact = await person("Own quote", seller);
+  const target = row(await quoted(contact, seller));
+  const opened = await flow.open(seller, target);
+  const values = { ...typed };
+  const read = await flow.call(seller, target, { ...opened, phase: "check", values });
+  const confirm = () =>
+    flow.call(seller, target, {
+      ...opened,
+      phase: "confirm",
+      values,
+      decisions: { piece: { action: "include" } },
+      request,
+      basis: read.basis,
+    });
+  const first = await confirm();
+  expect(first, "hidden id").toMatchObject({ status: "ok" });
+  expect(first.saved?.id).not.toBe(hidden);
+  // A lost answer is still resolved by the same request, without a second sheet.
+  const again = await confirm();
+  expect(again.saved?.id, "same receipt").toBe(first.saved?.id);
+  // An id of a sheet that the person can read is still a conflict.
+  const other = row(await quoted(contact, seller));
+  const elsewhere = await flow.open(seller, other);
+  const own = randomUUID();
+  const again2 = { phase: "confirm", values, decisions: { piece: { action: "include" } } };
+  const basis = (await flow.call(seller, other, { ...elsewhere, phase: "check", values })).basis;
+  expect(
+    await flow.call(seller, other, { ...elsewhere, ...again2, request: own, basis }),
+  ).toMatchObject({ status: "ok" });
+  const third = row(await quoted(contact, seller));
+  expect(
+    await flow.call(seller, third, {
+      ...(await flow.open(seller, third)),
+      ...again2,
+      request: own,
+      basis,
+    }),
+    "own id",
+  ).toEqual({ status: "version_changed" });
+});
+
+// ---- Locks -----------------------------------------------------------------
+
+it("takes the team lock before it writes the acceptance of a weaker erasure", async () => {
+  const begin = async (client: pg.PoolClient) => {
+    await client.query("begin");
+    await client.query("select set_config('weft.company_id',$1,true)", [company]);
+    await client.query("select weft.prove_session($1)", [owner.credential.session]);
+  };
+  const accept = "select weft.accept_weaker_erasure('com.example.weaker')";
+  const team = "select weft.lock_team($1)";
+  const [one, two] = [await admin.connect(), await admin.connect()];
+  try {
+    // An acceptance that nobody used stays: the next one removes it.
+    await begin(one);
+    await one.query(accept);
+    await one.query("commit");
+    await begin(one);
+    await one.query(accept);
+    await begin(two);
+    const pid = (await two.query("select pg_backend_pid() pid")).rows[0].pid;
+    const second = (async () => {
+      await two.query(team, [company]);
+      await two.query(accept);
+      await two.query("commit");
+      return "done";
+    })().catch((error: { code?: string }) => error.code);
+    await vi.waitFor(async () => {
+      const waiting = await admin.query(
+        "select from pg_stat_activity where pid=$1 and wait_event_type='Lock'",
+        [pid],
+      );
+      expect(waiting.rowCount).toBe(1);
+    }, 10_000);
+    const first = await one
+      .query(team, [company])
+      .then(() => one.query("commit"))
+      .then(
+        () => "done",
+        (error: { code?: string }) => error.code,
+      );
+    if (first !== "done") await one.query("rollback");
+    expect([first, await second], "lock order").toEqual(["done", "done"]);
+  } finally {
+    await one.query("rollback");
+    await two.query("rollback");
+    one.release();
+    two.release();
+  }
+});

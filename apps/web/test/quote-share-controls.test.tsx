@@ -18,8 +18,13 @@ vi.mock("../app/vendite/quotes/letter-actions", () => ({
   saveQuoteLetterAction: none,
   sendQuoteLetterAction: none,
 }));
+vi.mock("../app/vendite/document-actions", () => ({
+  documentAction: none,
+  documentStillOpen: none,
+}));
 vi.mock("../app/vendite/quotes/letter-assistant", () => ({ consultLetter: none }));
 
+import { Documents } from "../app/vendite/documents";
 import { QuoteLetterShare } from "../app/vendite/quotes/[id]/letter-share";
 import { ShareIssueForm } from "../app/vendite/quotes/[id]/share-issue";
 import { translator } from "../i18n/translate";
@@ -95,5 +100,35 @@ describe("quote letter and supplier link controls", () => {
       />,
     );
     expect(markup).toContain(`>${expected}</p>`);
+  });
+
+  it("says that revoking closes links the person may not see, and never how many", () => {
+    const page = (it: boolean, links: number, accepted = true) =>
+      renderToStaticMarkup(
+        <Documents
+          quote="q"
+          it={it}
+          lines={["one"]}
+          accepted={accepted}
+          list={{
+            fiscal: null,
+            bound: links > 0,
+            active: true,
+            suppliers: ["Joinery"],
+            lines: links ? ["one"] : [],
+            originals: [],
+            links: Array(links).fill({ line: "one", recipient: "Joinery", reference: "r" }),
+          }}
+        />,
+      );
+    const revoke = (markup: string) =>
+      markup.match(/<form[^>]*><input[^>]*><input[^>]*value="revoke".*?<\/form>/)?.[0];
+    // The same words for a person who sees a link and for one who sees none.
+    expect(revoke(page(false, 1))).toBe(revoke(page(false, 0)));
+    expect(revoke(page(true, 1))).toBe(revoke(page(true, 0)));
+    expect(revoke(page(false, 0))).toContain("including links that you may not see");
+    expect(revoke(page(true, 0))).toContain("anche quelli che potresti non vedere");
+    expect(revoke(page(true, 1))?.replace(/<[^>]*>/g, "")).not.toMatch(/\d/);
+    expect(revoke(page(true, 0, false))).toBeUndefined();
   });
 });

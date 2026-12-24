@@ -105,6 +105,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0126_original_owner.sql",
   "packages/core/migrations/0127_web_reminders.sql",
   "packages/core/migrations/0128_record_permission.sql",
+  "packages/core/migrations/0129_sheet_access.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",

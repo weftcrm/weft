@@ -510,7 +510,9 @@ export default async function QuoteEditorPage({
         current={named?.id}
         printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
       />
-      {documents?.bound && letter?.canWrite ? (
+      {documents &&
+      letter?.canWrite &&
+      (documents.bound || (documents.active && quote.status === "accepted")) ? (
         <Documents
           list={documents}
           quote={id}

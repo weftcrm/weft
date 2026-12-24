@@ -116,6 +116,10 @@ function Editor({
   const structured = usesStructure(flow);
   // The server decides what is shown and saved; the browser repeats it only to draw.
   const owners = fieldPersons(flow);
+  // Fields whose answer is a sheet or a record that the page reads from elsewhere.
+  const sources = new Set(
+    flow.blocks.flatMap((b) => (b.component === "sheet" || b.component === "pick" ? [b.name] : [])),
+  );
   const closed = new Set<string>();
   if (state?.people)
     for (const b of flow.blocks) {
@@ -170,6 +174,26 @@ function Editor({
     setDecisions({});
     const { [name]: _, ...rest } = origins;
     setOrigins(proposed ? { ...rest, [name]: "proposed" } : rest);
+  }
+  // What came from a chosen sheet or record leaves the page with the right to read it.
+  // Answers that the person typed stay.
+  function forget() {
+    key.current = "";
+    setValues((all) =>
+      Object.fromEntries(Object.entries(all).filter(([k]) => !sources.has(k) && !origins[k])),
+    );
+    setOrigins({});
+    setProposals({});
+    setLists({});
+    setNames({});
+    setDecisions({});
+    setApproved(false);
+    setStep(0);
+    setState((now) => {
+      if (!now) return now;
+      const { output: _, sources: __, picked: ___, basis: ____, ...rest } = now;
+      return rest;
+    });
   }
   // One page of choices, or the proposals of one step, without touching the draft.
   async function ask(phase: "list" | "propose", extra: object): Promise<Reply | undefined> {
@@ -257,8 +281,14 @@ function Editor({
             target: { ...target, sheet: selected || target.sheet },
             phase,
             ...(phase !== "open" && { mode: state?.mode, stamp: state?.stamp }),
-            // A check reads the consent of the people chosen now, and only that.
-            ...(phase === "check" && structured && { values: answers }),
+            // A check reads again the consent of the people chosen now and the access to
+            // the chosen sheets and records. A signed sheet keeps its own copy of those.
+            ...(phase === "check" &&
+              structured && {
+                values: signed
+                  ? Object.fromEntries(Object.entries(answers).filter(([k]) => !sources.has(k)))
+                  : answers,
+              }),
             ...((phase === "confirm" || phase === "calculate") && {
               values: answers,
               decisions: phase === "confirm" ? decisions : {},
@@ -336,6 +366,7 @@ function Editor({
           setDirty(false);
           setCompare(false);
         }
+        if (next.status === "source_unavailable") forget();
         if (!check || next.status !== "unavailable") setError(next.status);
         return;
       }

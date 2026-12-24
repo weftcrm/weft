@@ -103,6 +103,17 @@ export async function verifyDocumentCase(
 export function originalDocument(client: Client, quote: string, id: string) {
   return request<{ pdf: string }>(client, "original", quote, { id });
 }
+/** Whether the person may still read a document that an open page shows. */
+export async function documentStillReadable(client: Client, quote: string, id: string) {
+  try {
+    await request(client, "check", quote, { id });
+    return true;
+  } catch (error) {
+    // Only a refusal closes the page's copy: a lost connection says nothing.
+    if (["P0002", "42501"].includes((error as { code?: string }).code ?? "")) return false;
+    throw error;
+  }
+}
 
 // Allow room for the operation, token, result envelope and line terminator.
 // The protocol encoder independently checks the exact framed size.

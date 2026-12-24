@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 import type { DocumentList, documentSettings } from "@weft/core";
-import { useActionState, useState } from "react";
+import { useActionState, useEffect, useEffectEvent, useState } from "react";
 import { Input } from "../../ui/input";
 import { Submit } from "../../ui/submit";
-import { documentAction } from "./document-actions";
+import { documentAction, documentStillOpen } from "./document-actions";
 
 export function DocumentSettings({
   it,
@@ -98,22 +98,65 @@ export function DocumentSettings({
   );
 }
 
-export function Documents({
-  quote,
-  list,
-  it,
-  order,
-  lines,
-  accepted,
-}: {
+interface DocumentsProps {
   quote: string;
   list: DocumentList;
   it: boolean;
   order?: string;
   lines?: string[];
   accepted?: boolean;
-}) {
+}
+
+/** A document that may no longer be read takes the whole state of the page with it. */
+export function Documents(props: DocumentsProps) {
+  const [closed, close] = useState(0);
+  return (
+    <OpenDocuments
+      key={closed}
+      {...props}
+      closed={closed > 0}
+      close={() => close((times) => times + 1)}
+    />
+  );
+}
+
+function OpenDocuments({
+  quote,
+  list,
+  it,
+  order,
+  lines,
+  accepted,
+  closed,
+  close,
+}: DocumentsProps & { closed: boolean; close: () => void }) {
   const [state, action] = useActionState(documentAction, {});
+  const shown = state.pdf ? state.id : undefined;
+  const refused = useEffectEvent(close);
+  // The file stays in the page's memory, so the page asks again while it holds one.
+  useEffect(() => {
+    if (!shown) return;
+    let current = true;
+    const check = () => {
+      if (document.visibilityState !== "visible") return;
+      documentStillOpen(quote, shown).then(
+        (open) => {
+          if (current && !open) refused();
+        },
+        () => undefined,
+      );
+    };
+    const timer = setInterval(check, 15000);
+    const events = ["focus", "online", "pageshow"] as const;
+    for (const event of events) window.addEventListener(event, check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      current = false;
+      clearInterval(timer);
+      for (const event of events) window.removeEventListener(event, check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [quote, shown]);
   const hidden = <input type="hidden" name="quote" value={quote} />;
   if (!list.active && !list.originals.length) return null;
   return (
@@ -212,16 +255,25 @@ export function Documents({
               </form>
             ),
           )}
-          {list.links.length ? (
+          {/* Never depends on the links this person sees: that would say that others exist. */}
+          {accepted ? (
             <form action={action}>
               {hidden}
               <input type="hidden" name="mode" value="revoke" />
+              <p className="field__hint">
+                {it
+                  ? "La revoca chiude tutti i link di produzione di questo preventivo, anche quelli che potresti non vedere."
+                  : "Revoking closes every production link of this quote, including links that you may not see."}
+              </p>
               <Submit label={it ? "Revoca tutti i link" : "Revoke all links"} />
             </form>
           ) : null}
         </>
       )}
       {state.message ? <p role="status">{state.message}</p> : null}
+      {closed && !state.message && !state.pdf ? (
+        <p role="status">{it ? "Documento non disponibile." : "Document unavailable."}</p>
+      ) : null}
       {state.pdf ? (
         <a
           download="document.pdf"

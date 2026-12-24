@@ -696,6 +696,13 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - A database at 0127 and one at 0128 were compared on both versions: tables, indexes, triggers and policies are equal, and `weft.sheet_archive` with 40,000 sheets, 2,000 of them for the contact, has the same plan, buffers and answer.
 - The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0128_record_permission.sql`.
 
+## Access to what a confirmed sheet leaves behind (0129_sheet_access)
+
+- On PostgreSQL 18 and 19, the [sheet access suite](../packages/core/test/db/sheet-access.db.test.ts) compares the owner, an assigned seller and a clerk on the files of a contact, the stored PDF, the documents and links of a quote, the history of the contact and of the quote, older facts without ids, sheets read by other flows, repeated request ids, the check of an open page and the lock order. An open flow keeps its answers.
+- `MUTANT_SUITE=sheet-access scripts/record-mutants.sh` runs the mutants of [sheet-access.mutants.ts](../packages/core/test/db/sheet-access.mutants.ts) in the way described above.
+- The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) refuses a chosen sheet and an open PDF, and checks that both leave the page while typed answers stay. It revokes the production links under the fixed sentence. The [control test](../apps/web/test/quote-share-controls.test.tsx) compares that part of the page with and without visible links.
+- The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0129_sheet_access.sql`.
+
 ## Orbio Incognito provider (0104_ai_provider_consent)
 
 - [Provider unit tests](../plugins/orbio/test/provider.test.ts) check unambiguous catalogue decoding, pinned destination `fetch` options (`redirect: "error"`, `cache: "no-store"`), stopping at invalid SDK evidence before releasing a prompt, and passing only the chosen private pair and `maxOutput` limit. [Core Orbio tests](../packages/core/test/orbio.test.ts) check that confidential own-key health transfers require both health and private-transfer authorization checks.

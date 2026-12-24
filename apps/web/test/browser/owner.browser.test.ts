@@ -8595,11 +8595,32 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       // Read the confirmed survey: its values arrive as proposals, never as answers.
       await dialog.getByLabel(/Misure da/).selectOption("survey");
       const survey = dialog.getByRole("group", { name: /Foglio del rilievo/ });
-      await survey.getByLabel("Cerca").press("Enter");
-      await survey.getByRole("radio", { name: /Foglio firmato 1/ }).focus();
-      await page.keyboard.press("Space");
+      const chooseSurvey = async () => {
+        await survey.getByLabel("Cerca").press("Enter");
+        await survey.getByRole("radio", { name: /Foglio firmato 1/ }).focus();
+        await page.keyboard.press("Space");
+        await expect(survey.getByText(/Scelto: Foglio firmato 1/)).toBeVisible();
+        await expect(dialog.getByText("Proposto: Rovere")).toBeVisible();
+      };
+      await chooseSurvey();
+      // The open page asks about the chosen sheet too. Without the access to it, what came
+      // from the sheet leaves the page and what the person typed stays.
+      const asked = async (answer?: { status: number; json: object }) => {
+        const body = page
+          .waitForRequest((r) => r.url().endsWith("/flow") && r.postDataJSON()?.phase === "check")
+          .then((r) => r.postDataJSON());
+        if (answer) await page.route(endpoint, (route) => route.fulfill(answer), { times: 1 });
+        await page.evaluate(() => window.dispatchEvent(new Event("online")));
+        expect((await body).values.survey.id).toMatch(/^[a-f0-9-]{36}$/);
+      };
+      await asked();
       await expect(survey.getByText(/Scelto: Foglio firmato 1/)).toBeVisible();
-      await expect(dialog.getByText("Proposto: Rovere")).toBeVisible();
+      await asked({ status: 409, json: { status: "source_unavailable" } });
+      await expect(survey.getByText(/Scelto:/)).toHaveCount(0);
+      await expect(survey.getByRole("radio")).toHaveCount(0);
+      await expect(dialog.getByText("Proposto: Rovere")).toHaveCount(0);
+      await expect(dialog.getByLabel(/Larghezza/)).toHaveValue("90");
+      await chooseSurvey();
       await dialog
         .locator(".flow-proposal")
         .filter({ hasText: "Proposto: 90 cm" })
@@ -8680,6 +8701,29 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await expect(documents).not.toContainText("Campione");
         await expect(documents.getByRole("button", { name: "Conferma emissione" })).toHaveCount(0);
         expect(await documents.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+        // While it holds the file, the page asks whether it may still be read.
+        const ask = async () => {
+          const answer = page.waitForResponse(
+            (r) => r.request().method() === "POST" && "next-action" in r.request().headers(),
+          );
+          await page.evaluate(() => window.dispatchEvent(new Event("online")));
+          return (await answer).text();
+        };
+        expect(await ask()).toMatch(/^\d+:true$/m);
+        await expect(documents.locator("a[download]")).toHaveCount(1);
+        await page.route(
+          (url) => url.pathname === quote,
+          async (route) => {
+            const response = await route.fetch();
+            const body = (await response.text()).replace(/^(\d+):true$/m, "$1:false");
+            await route.fulfill({ response, body });
+          },
+          { times: 1 },
+        );
+        expect(await ask()).toMatch(/^\d+:false$/m);
+        await expect(documents.locator("a[download]")).toHaveCount(0);
+        await expect(documents).not.toContainText("Campi esclusi");
+        await expect(documents.getByRole("status")).toHaveText("Documento non disponibile.");
       }
 
       await page.getByRole("button", { name: "Configura pannelli" }).first().tap();
@@ -8782,6 +8826,16 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await expect(locked.getByText(/Foglio firmato 2/)).toBeVisible();
         await expect(locked.getByRole("button", { name: "Nuova versione" })).toHaveCount(0);
         await locked.getByRole("button", { name: "Chiudi" }).click();
+        if (executable) {
+          // Closing is always offered, and the sentence never depends on the links shown.
+          const documents = page.locator("[data-plugin-documents]");
+          await expect(documents).toContainText(
+            "La revoca chiude tutti i link di produzione di questo preventivo, anche quelli che potresti non vedere.",
+          );
+          await documents.getByRole("button", { name: "Revoca tutti i link" }).click();
+          await expect(documents.getByRole("status")).toBeVisible();
+          await expect(documents).toContainText("anche quelli che potresti non vedere");
+        }
         return { pdf: bytes, signed };
       });
     async function checkCustomerAndDeal(view: Page) {
