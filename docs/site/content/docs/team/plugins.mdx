@@ -163,6 +163,7 @@ If the file, the plugin or the current version changed after the exam, Weft asks
 **Last imports** shows up to 50 imports, with the person, the time, the kind and the version. **History** also has a line for each. Neither keeps the name of the file or a value. To go back to earlier settings, import them again with a higher version.
 
 - A file has at most 16 KB, or less if the plugin says so.
+- Weft never rounds a number. If it cannot keep one exactly, it refuses the file and names the line.
 - The plugin checks the file on a server that is ready to run its code. Otherwise Weft could not check the file, and saves nothing.
 - The plugin decides who reads the imported settings. A type reserved to the owner stays reserved.
 

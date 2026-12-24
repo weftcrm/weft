@@ -30,7 +30,11 @@ export function PluginImportForm({
   const [chosen, setChosen] = useState(kinds[0]?.id);
   const [file, setFile] = useState<File | null>(null);
   const [explained, setExplained] = useState<Explained | null>(null);
-  const [answer, setAnswer] = useState<{ status: Failure; version?: number } | null>(null);
+  const [answer, setAnswer] = useState<{
+    status: Failure;
+    version?: number;
+    line?: number;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   const explanation = useRef<HTMLHeadingElement>(null);
@@ -94,6 +98,7 @@ export function PluginImportForm({
   const message = answer
     ? t(`settings.plugins.import.answer.${answer.status}`, {
         version: String(answer.version ?? ""),
+        line: String(answer.line ?? ""),
       })
     : undefined;
   const words = ({ field, line, code }: ImportFinding) => {

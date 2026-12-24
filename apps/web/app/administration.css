@@ -340,10 +340,10 @@
   grid-column: 1 / -1;
   justify-self: start;
 }
-.settings__body :where(.room__section) > .form--inline {
+.settings__body :where(.room__section, li > section) > .form--inline {
   align-items: end;
 }
-.settings__body :where(.room__section) > .form--inline label:has([type="file"]) {
+.settings__body :where(.room__section, li > section) > .form--inline label:has([type="file"]) {
   display: grid;
   gap: 4px;
 }
@@ -376,6 +376,14 @@
   max-width: 100%;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+[aria-labelledby="settings-plugins"] :where(li > section) > .room__section {
+  margin-top: var(--space-4);
+}
+[aria-labelledby="settings-plugins"] :where(li > section) ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
 }
 [aria-labelledby="settings-plugins"] [value="uninstall"] {
   color: var(--danger-text);

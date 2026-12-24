@@ -12,6 +12,7 @@ const VALIDATE = "packages/plugin-manifest/src/validate.ts";
 const PLUGINS = "packages/core/src/plugins.ts";
 const CHECK = "packages/core/src/plugin-runner/import-check.ts";
 const IMPORT = "packages/core/src/plugin-runner/settings-import.ts";
+const RUNNER = "packages/core/src/plugin-runner/index.ts";
 const SQL = "packages/core/migrations/0136_settings_import.sql";
 const ROUTE = "apps/web/app/settings/plugins/import/route.ts";
 const FORM = "apps/web/app/settings/plugin-import-form.tsx";
@@ -28,6 +29,7 @@ const DROPPED = "is dropped whole";
 const AGAIN = "asks a new exam when";
 const OWNER = "answers the same to everybody but the owner";
 const LATE = "asks a new exam when something changes after";
+const PROVED = "proves the session, the owner and the plugin";
 
 /** Each row: the edits [file, from, to], where its tests are, and the title that must fail. */
 runMutants({
@@ -103,7 +105,11 @@ runMutants({
     db,
     "is not there for a disabled plugin",
   ],
-  "one-value": [[[CHECK, "!exact(parsed.value)", "false"]], check, "never changes a number"],
+  "exact-number": [
+    [[CHECK, "if (inexact !== undefined) return { inexact };", ""]],
+    check,
+    "saves every number that it accepts",
+  ],
   "whole-answer": [
     [[CHECK, "if (!object(raw) || Object.keys(raw).length !== 3)", "if (!object(raw))"]],
     check,
@@ -135,10 +141,43 @@ runMutants({
     db,
     OWNER,
   ],
-  "owner-in-lock": [
-    [[SQL, "begin\n  perform weft.import_require_owner();\n", "begin\n"]],
+  "owner-in-lock": [[[SQL, "  perform weft.import_require_owner();\n", ""]], db, OWNER],
+  "session-in-lock": [
+    [
+      [
+        SQL,
+        "  perform weft.require_open_session();\n  perform weft.import_require_owner();\n",
+        "  perform weft.import_require_owner();\n",
+      ],
+    ],
     db,
-    OWNER,
+    PROVED,
+  ],
+  "session-in-list": [
+    [[SQL, "  perform weft.require_open_session();\n  viewer:=", "  viewer:="]],
+    db,
+    PROVED,
+  ],
+  "plugin-in-list": [
+    [
+      [
+        SQL,
+        "\n    and p.state='enabled' for share;\n  if not found then\n    raise",
+        ";\n  if not found then\n    raise",
+      ],
+    ],
+    db,
+    PROVED,
+  ],
+  "proof-before-the-check": [
+    [[RUNNER, "await (handOver ? handOver(give) : give());", "give();"]],
+    db,
+    "does not give the file to the check",
+  ],
+  "proof-before-the-answer": [
+    [[IMPORT, "return await whileProved(db, prepared, () => answer);", "return answer;"]],
+    db,
+    "gives only the closed answer",
   ],
   "file-size": [
     [[IMPORT, "if (request.file.byteLength > kind.maxBytes)", "if (false)"]],
@@ -160,18 +199,14 @@ runMutants({
     db,
     "refuses a file whole",
   ],
-  "exam-digest": [[[IMPORT, "request.digest === digest ?", "true ?"]], db, AGAIN],
+  "exam-digest": [[[IMPORT, "if (request.digest === answer.digest)", "if (true)"]], db, AGAIN],
   "digest-of-file": [[[IMPORT, "      sha256(request.file),\n", ""]], db, AGAIN],
   "digest-of-record": [
     [[IMPORT, "current ? [current.version, sha256(JSON.stringify(current.value))] : null", "null"]],
     db,
     AGAIN,
   ],
-  "digest-of-plugin": [
-    [[IMPORT, "      pkg.packageDigest,\n      pkg.revision,\n", ""]],
-    db,
-    AGAIN,
-  ],
+  "digest-of-plugin": [[[IMPORT, "      packageDigest,\n      revision,\n", ""]], db, AGAIN],
   "plugin-at-write": [
     [[IMPORT, 'if (rows[0]?.live !== true) throw new ImportEnded("exam_again");', ""]],
     db,
@@ -187,8 +222,8 @@ runMutants({
     [
       [
         SQL,
-        "begin\n  perform weft.import_require_owner();\n  perform weft.lock_team(tenant);\n",
-        "begin\n  perform weft.import_require_owner();\n",
+        "  perform weft.lock_team(tenant);\n  perform weft.require_open_session();\n",
+        "  perform weft.require_open_session();\n",
       ],
     ],
     db,

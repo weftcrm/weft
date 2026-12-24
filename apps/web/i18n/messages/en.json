@@ -1941,6 +1941,7 @@
   "settings.plugins.import.answer.imported": "Version {version} imported.",
   "settings.plugins.import.answer.already_imported": "Version {version} was already imported. Nothing changed.",
   "settings.plugins.import.answer.file_invalid": "This is not a settings file: it must be one JSON object with a whole number version. Nothing was saved.",
+  "settings.plugins.import.answer.number_inexact": "The number on line {line} has more digits than Weft can keep exactly. Write a shorter number. Nothing was saved.",
   "settings.plugins.import.answer.file_too_large": "The file is too large. Nothing was saved.",
   "settings.plugins.import.answer.version_conflict": "This version was already imported with other values. Nothing was saved. Give the file a higher version.",
   "settings.plugins.import.answer.version_older": "A higher version is already imported. Nothing was saved.",

@@ -7,13 +7,17 @@ insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,
   grant_resource,grant_operation,grant_fields)
 values ('core.plugin.settings_imported',1,'plugin','{}',365,'plugin','update','{lifecycle}');
 
--- One confirmation at a time. True only while the examined installation is still the current one.
+-- One statement that proves the session, the owner, the second factor and the plugin, before the
+-- file goes to the check, before an answer of the check leaves and before the write. The proof
+-- comes after the wait for the lock, and the rows it read stay as they are until the transaction
+-- ends. True only while the examined installation is still the current one.
 create function weft.plugin_import_lock(p_plugin text,p_revision uuid) returns boolean
 language plpgsql volatile security definer set search_path='' as $$
 declare tenant uuid:=weft.require_company();
 begin
-  perform weft.import_require_owner();
   perform weft.lock_team(tenant);
+  perform weft.require_open_session();
+  perform weft.import_require_owner();
   perform from weft.plugins p where p.company_id=tenant and p.plugin_id=p_plugin
     and p.state='enabled' and p.context_revision=p_revision for share;
   return found;
@@ -50,12 +54,20 @@ end $$;
 revoke all on function weft.plugin_import_record(text,text,integer) from public;
 grant execute on function weft.plugin_import_record(text,text,integer) to weft_business;
 
--- The last 50 imports of a plugin, newest first, for the owner with the second factor only.
+-- The last 50 imports of a plugin that is on, newest first. The same statement proves the session,
+-- the owner, the second factor and the plugin.
 create function weft.plugin_imports(p_plugin text)
 returns table(kind text,version integer,imported_at timestamptz,person text)
-language plpgsql stable security definer set search_path='' as $$
-declare tenant uuid:=weft.require_company(); viewer uuid:=weft.import_require_owner();
+language plpgsql volatile security definer set search_path='' as $$
+declare tenant uuid:=weft.require_company(); viewer uuid;
 begin
+  perform weft.require_open_session();
+  viewer:=weft.import_require_owner();
+  perform from weft.plugins p where p.company_id=tenant and p.plugin_id=p_plugin
+    and p.state='enabled' for share;
+  if not found then
+    raise exception 'settings import denied' using errcode='42501';
+  end if;
   return query select c.body->>'kind',(c.body->>'version')::integer,f.occurred_at,
       weft.person_name_for(viewer,f.actor_name::uuid)
     from weft.plugins p

@@ -1941,6 +1941,7 @@
   "settings.plugins.import.answer.imported": "Versione {version} importata.",
   "settings.plugins.import.answer.already_imported": "La versione {version} era già importata. Non è cambiato niente.",
   "settings.plugins.import.answer.file_invalid": "Non è un file di impostazioni: deve essere un solo oggetto JSON con una versione, numero intero. Non è stato salvato niente.",
+  "settings.plugins.import.answer.number_inexact": "Il numero alla riga {line} ha più cifre di quante Weft ne possa conservare esattamente. Scrivi un numero più corto. Non è stato salvato niente.",
   "settings.plugins.import.answer.file_too_large": "Il file è troppo grande. Non è stato salvato niente.",
   "settings.plugins.import.answer.version_conflict": "Questa versione è già importata con altri valori. Non è stato salvato niente. Dai al file una versione più alta.",
   "settings.plugins.import.answer.version_older": "È già importata una versione più alta. Non è stato salvato niente.",

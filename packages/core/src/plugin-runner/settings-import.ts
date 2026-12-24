@@ -46,6 +46,8 @@ export type ImportAnswer =
     }
   | { readonly status: "refused"; readonly version: number; readonly findings: ImportFindings }
   | { readonly status: "imported" | "already_imported"; readonly version: number }
+  /** The number on this line would be saved as another number. */
+  | { readonly status: "number_inexact"; readonly line: number }
   | { readonly status: ImportRefusal };
 
 export interface ImportRequest {
@@ -92,6 +94,8 @@ async function asOwner<T>(
       const code = (error as { code?: unknown } | null)?.code;
       // The database refuses the session, or a right that was lost meanwhile.
       if (error instanceof ViewerMismatchError || code === "42501") return null;
+      // Only `whileProved` sets a time limit.
+      if (code === "57014") throw new ImportEnded("busy");
       // A person has one plugin context at a time, and another tab holds it for a moment.
       if (code !== "55P03") throw error;
       if (attempt === 20) throw new ImportEnded("busy");
@@ -109,7 +113,10 @@ export async function mayImportSettings(
   return (await asOwner(business, companyId, actor, async () => true)) === true;
 }
 
-/** The last 50 imports of a plugin, newest first. Null for anybody but the owner. */
+/**
+ * The last 50 imports of a plugin that is on, newest first. Null for anybody but the owner. The
+ * statement that reads them also proves the session, the owner and the plugin.
+ */
 export async function listPluginImports(
   business: pg.Pool,
   companyId: string,
@@ -191,15 +198,39 @@ function requireNewer(current: Current | undefined, file: { value: unknown; vers
   if (version < last) throw new ImportEnded("version_older");
 }
 
-/** Run the check of the plugin: it gets the file and the last imported value, and nothing else. */
-async function runCheck(
-  { business, jobs, companyId, actor }: Db,
-  pluginId: string,
-  packageDigest: string,
-  check: string,
-  context: { file: string; current: unknown },
-  options: PrivatePluginOptions & { store: string; socketPath?: string },
-): Promise<unknown> {
+/**
+ * Ends the import unless one statement proves the session, the owner, the second factor and the
+ * examined installation. All four stay as they are until the transaction ends.
+ */
+async function requireExamined(client: pg.PoolClient, pluginId: string, revision: string) {
+  const { rows } = await client.query<{ live: boolean }>(
+    "select weft.plugin_import_lock($1,$2) as live",
+    [pluginId, revision],
+  );
+  if (rows[0]?.live !== true) throw new ImportEnded("exam_again");
+}
+
+/** Do `work` while the person and the plugin are proved. Null when the person is not the owner. */
+function whileProved<T>(
+  { business, companyId, actor }: Db,
+  { target, revision }: Prepared,
+  work: () => T,
+): Promise<T | null> {
+  return asOwner(business, companyId, actor, async (client) => {
+    await client.query("set local statement_timeout = '2s'");
+    await requireExamined(client, target.pluginId, revision);
+    return work();
+  });
+}
+
+/**
+ * Run the check of the plugin: it gets the file and the present record of its own kind, because it
+ * says what changes, and nothing else.
+ */
+async function runCheck(db: Db, prepared: Prepared): Promise<unknown> {
+  const { business, jobs, companyId, actor } = db;
+  const { target, kind, file, current, packageDigest, options } = prepared;
+  const { pluginId } = target;
   const { store, socketPath } = options;
   const runner = await startTargetPluginRunner(
     {
@@ -218,10 +249,21 @@ async function runCheck(
       produced = value;
     };
     // This entry of the runner refuses every call of the plugin to the host.
-    const outcome = await runner.runDeclaredAction(companyId, pluginId, check, actor, {
+    const outcome = await runner.runDeclaredAction(companyId, pluginId, kind.check, actor, {
       packageDigest,
       values: {},
-      interaction: { context, result },
+      interaction: {
+        context: { file: file.text, current: current?.value ?? null },
+        result,
+        // The wait for the runner can be long: the file leaves only if nothing changed meanwhile.
+        handOver: async (give) => {
+          const given = await whileProved(db, prepared, () => {
+            give();
+            return true;
+          });
+          if (!given) throw new RunnerError("context_denied");
+        },
+      },
     });
     if (outcome === "runner_busy" || outcome === "busy") throw new ImportEnded("busy");
     return outcome === "complete" ? produced : undefined;
@@ -230,8 +272,8 @@ async function runCheck(
   }
 }
 
-/** The whole exam. It saves nothing, and the confirmation repeats it. */
-async function examine(db: Db, request: ImportRequest, options: PrivatePluginOptions) {
+/** Everything before the check. Null when the person is not the owner. */
+async function prepare(db: Db, request: ImportRequest, options: PrivatePluginOptions) {
   const { business, jobs, companyId, actor } = db;
   const { pluginId } = request;
   if (!isPluginId(pluginId)) throw new ImportEnded("plugin_unavailable");
@@ -251,6 +293,7 @@ async function examine(db: Db, request: ImportRequest, options: PrivatePluginOpt
   if (request.file.byteLength > kind.maxBytes) throw new ImportEnded("file_too_large");
   const file = readImportFile(request.file);
   if (!file) throw new ImportEnded("file_invalid");
+  if ("inexact" in file) throw new ImportEnded({ status: "number_inexact", line: file.inexact });
 
   const target = { companyId, pluginId, publisher: checked.manifest.publisher };
   const look = await asOwner(business, companyId, actor, async (client) => {
@@ -266,44 +309,52 @@ async function examine(db: Db, request: ImportRequest, options: PrivatePluginOpt
   const { current } = look;
   requireNewer(current, file);
 
-  const context = { file: file.text, current: current?.value ?? null };
-  const produced = await runCheck(db, pluginId, pkg.packageDigest, kind.check, context, {
-    ...trusted,
-    // The published store belongs to the persistent launcher, which has its own socket.
-    ...(options.store === undefined && settings.published && { socketPath: MCP_LAUNCHER_SOCKET }),
-  });
-  const findings = readImportFindings(produced, kind, file.lines);
-  if (!findings) throw new ImportEnded("check_failed");
-  if (findings.refused.length)
-    throw new ImportEnded({ status: "refused", version: file.version, findings });
+  return {
+    target,
+    kind,
+    file,
+    current,
+    packageDigest: pkg.packageDigest,
+    revision: pkg.revision,
+    options: {
+      ...trusted,
+      // The published store belongs to the persistent launcher, which has its own socket.
+      ...(options.store === undefined && settings.published && { socketPath: MCP_LAUNCHER_SOCKET }),
+    },
+  };
+}
+type Prepared = NonNullable<Awaited<ReturnType<typeof prepare>>>;
+
+/** The answer of the exam. It saves nothing, and the confirmation repeats it. */
+async function examine(db: Db, prepared: Prepared, request: ImportRequest): Promise<ImportAnswer> {
+  const { target, kind, file, current, packageDigest, revision } = prepared;
+  const findings = readImportFindings(await runCheck(db, prepared), kind, file.lines);
+  if (!findings) return { status: "check_failed" };
+  const { version } = file;
+  if (findings.refused.length) return { status: "refused", version, findings };
   const digest = sha256(
     JSON.stringify([
-      companyId,
-      pluginId,
+      target.companyId,
+      target.pluginId,
       kind.id,
-      pkg.packageDigest,
-      pkg.revision,
+      packageDigest,
+      revision,
       sha256(request.file),
       current ? [current.version, sha256(JSON.stringify(current.value))] : null,
       findings,
     ]),
   );
-  return { target, kind, file, current, findings, digest, revision: pkg.revision };
+  return { status: "examined", digest, version, findings };
 }
 
 /** Write an examined file and its history in one transaction. */
 function confirm(
   { business, companyId, actor }: Db,
-  exam: NonNullable<Awaited<ReturnType<typeof examine>>>,
+  { target, kind, file, current, revision }: Prepared,
 ): Promise<ImportAnswer | null> {
-  const { target, kind, file, current, revision } = exam;
   return asOwner(business, companyId, actor, async (client) => {
     // A second confirmation waits here for the first, then finds its record.
-    const { rows } = await client.query<{ live: boolean }>(
-      "select weft.plugin_import_lock($1,$2) as live",
-      [target.pluginId, revision],
-    );
-    if (rows[0]?.live !== true) throw new ImportEnded("exam_again");
+    await requireExamined(client, target.pluginId, revision);
     return withRecord(client, target, kind, async (now, write) => {
       if (!isDeepStrictEqual(now, current)) {
         if (!isDeepStrictEqual(now?.value, file.value)) throw new ImportEnded("exam_again");
@@ -318,6 +369,15 @@ function confirm(
       return { status: "imported", version: file.version };
     });
   });
+}
+
+/** The closed answer for an error of an import. Any other error goes on. */
+function ended(error: unknown): ImportAnswer {
+  if (error instanceof ImportEnded) return error.answer;
+  if (!(error instanceof RunnerError)) throw error;
+  if (error.code === "runner_busy") return { status: "busy" };
+  console.error("weft plugin runner: settings import unavailable", openReason(error));
+  return { status: "unavailable" };
 }
 
 /**
@@ -335,17 +395,16 @@ export async function importPluginSettings(
   if (!(await mayImportSettings(business, companyId, actor))) return null;
   const db = { business, jobs, companyId, actor };
   try {
-    const exam = await examine(db, request, options);
-    if (!exam) return null;
-    const { digest, findings, file } = exam;
-    if (request.digest === undefined)
-      return { status: "examined", digest, version: file.version, findings };
-    return request.digest === digest ? await confirm(db, exam) : { status: "exam_again" };
+    const prepared = await prepare(db, request, options);
+    if (!prepared) return null;
+    let answer = await examine(db, prepared, request).catch(ended);
+    if (answer.status === "examined" && request.digest !== undefined) {
+      if (request.digest === answer.digest) return await confirm(db, prepared);
+      answer = { status: "exam_again" };
+    }
+    // The check can take seconds. Its answer, or its failure, leaves only to the same owner.
+    return await whileProved(db, prepared, () => answer);
   } catch (error) {
-    if (error instanceof ImportEnded) return error.answer;
-    if (!(error instanceof RunnerError)) throw error;
-    if (error.code === "runner_busy") return { status: "busy" };
-    console.error("weft plugin runner: settings import unavailable", openReason(error));
-    return { status: "unavailable" };
+    return ended(error);
   }
 }

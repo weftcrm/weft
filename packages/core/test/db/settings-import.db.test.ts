@@ -37,6 +37,7 @@ import {
 import { trustServes } from "../../src/plugin-integrity/private.ts";
 import { RunnerError } from "../../src/plugin-runner/errors.ts";
 import * as gate from "../../src/plugin-runner/gate.ts";
+import { readImportFile } from "../../src/plugin-runner/import-check.ts";
 import * as supervisor from "../../src/plugin-runner/supervisor.ts";
 import {
   createTestDatabase,
@@ -44,6 +45,7 @@ import {
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
+import { generatedNumbers } from "../generated-numbers.ts";
 
 vi.setConfig({ testTimeout: 60_000 });
 const PLUGIN = "com.example.workshop";
@@ -81,7 +83,12 @@ async function sample(input: Input): Promise<unknown> {
   }
   throw new RunnerError("protocol");
 }
-const stage: { check: (input: Input, rpc: Rpc) => Promise<unknown>; after: () => Promise<void> } = {
+const stage: {
+  before: () => Promise<void>;
+  check: (input: Input, rpc: Rpc) => Promise<unknown>;
+  after: () => Promise<void>;
+} = {
+  before: async () => {},
   check: sample,
   after: async () => {},
 };
@@ -127,6 +134,26 @@ const facts = async () =>
         where f.action_id='core.plugin.settings_imported' order by f.occurred_at`,
     )
   ).rows;
+
+/** The same owner in a session of their own, and what can end it. */
+async function guest() {
+  const session = await openFullSession(db, owner.id);
+  const change = async (sql: string, values: unknown[] = [session]) => {
+    await admin.query("set session_replication_role=replica");
+    try {
+      expect((await admin.query(sql, values)).rowCount).toBe(1);
+    } finally {
+      await admin.query("set session_replication_role=origin");
+    }
+  };
+  const actor = { ...owner, credential: { kind: "web", session } } as WebActor;
+  return { actor, change };
+}
+const ENDED = {
+  "signed out": "delete from weft_auth.sessions where token=$1",
+  expired: "update weft_auth.sessions set expires_at=now() - interval '1 second' where token=$1",
+  "without the second factor": "update weft_auth.sessions set second_factor_at=null where token=$1",
+} as const;
 
 async function install(version: string) {
   const files = withImport(workshopFiles(EXAMPLE));
@@ -188,9 +215,16 @@ beforeAll(async () => {
         const signal = AbortSignal.timeout(8_000);
         if (!(await work.current(signal))) return "context_denied";
         let input: unknown;
-        await work.start((value) => {
-          input = value;
-        }, signal);
+        await stage.before();
+        try {
+          await work.start((value) => {
+            input = value;
+          }, signal);
+        } catch (error) {
+          // The real one ends the job and gives the code.
+          if (error instanceof RunnerError) return error.code;
+          throw error;
+        }
         seen.push(input as Input);
         work.result?.(
           await stage.check(input as Input, (method, params) =>
@@ -212,6 +246,7 @@ afterAll(async () => {
   if (store) await rm(store, { recursive: true, force: true });
 });
 beforeEach(async () => {
+  stage.before = async () => {};
   stage.check = sample;
   stage.after = async () => {};
   seen = [];
@@ -363,7 +398,20 @@ describe("import of a settings file", () => {
     const { digest } = await exam(rates(1));
     const holder = await db.connect("admin");
     await holder.query("begin");
-    await holder.query("select weft.lock_team($1)", [company]);
+    // The lock is taken once both files are at the check, so only the confirmations wait for it.
+    let checking = 0;
+    let locked = () => {};
+    const held = new Promise<void>((resolve) => {
+      locked = resolve;
+    });
+    stage.check = async (input) => {
+      if (++checking === 2) {
+        await holder.query("select weft.lock_team($1)", [company]);
+        locked();
+      }
+      await held;
+      return sample(input);
+    };
     let done = 0;
     const both = [send(rates(1), digest), send(rates(1), digest)].map((answer) =>
       answer.finally(() => done++),
@@ -484,16 +532,139 @@ describe("import of a settings file", () => {
     };
     await refusedTo(seller);
     // The same owner, in a session that did not pass the second factor.
-    const session = await openFullSession(db, owner.id);
-    await admin.query("set session_replication_role=replica");
-    const { rowCount } = await admin.query(
-      "update weft_auth.sessions set second_factor_at=null where token=$1",
-      [session],
-    );
-    await admin.query("set session_replication_role=origin");
-    expect(rowCount).toBe(1);
-    await refusedTo({ ...owner, credential: { kind: "web", session } } as WebActor);
+    const { actor, change } = await guest();
+    await change(ENDED["without the second factor"]);
+    await refusedTo(actor);
     expect(await record()).toBeUndefined();
+  });
+
+  it("does not give the file to the check after the person or the plugin changed", async () => {
+    for (const [name, sql] of Object.entries(ENDED)) {
+      const { actor, change } = await guest();
+      stage.before = () => change(sql);
+      expect(await send(rates(1), undefined, actor), name).toBeNull();
+    }
+    stage.before = async () => {
+      await changePlugin(business, company, owner, "disable", PLUGIN, options());
+      await changePlugin(business, company, owner, "enable", PLUGIN, options());
+      await install("1.0.3");
+    };
+    expect(await send(rates(1))).toEqual({ status: "exam_again" });
+    expect(seen).toEqual([]);
+  });
+
+  it("gives only the closed answer after the person or the plugin changed during the check", async () => {
+    const { digest } = await exam(rates(1));
+    const empty = { new: [], changed: [], refused: [] };
+    const results: (() => Promise<unknown>)[] = [
+      async () => empty,
+      async () => ({ ...empty, refused: [{ code: "not_a_rate", field: "oak", line: 3 }] }),
+      async () => "not an answer",
+      async () => {
+        throw new RunnerError("protocol");
+      },
+    ];
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    try {
+      for (const [name, sql] of Object.entries(ENDED))
+        for (const known of [undefined, digest])
+          for (const result of results) {
+            const { actor, change } = await guest();
+            stage.check = async () => {
+              await change(sql);
+              return result();
+            };
+            expect(await send(rates(1), known, actor), name).toBeNull();
+          }
+      let version = 10;
+      for (const result of results) {
+        stage.check = async () => {
+          await install(`1.0.${version++}`);
+          return result();
+        };
+        expect(await send(rates(1))).toEqual({ status: "exam_again" });
+      }
+    } finally {
+      log.mockRestore();
+    }
+    expect(await record()).toBeUndefined();
+    expect(await facts()).toEqual([]);
+  });
+
+  it("proves the session, the owner and the plugin in the statement that needs them", async () => {
+    const revision = async () =>
+      (
+        await admin.query("select context_revision r from weft.plugins where plugin_id=$1", [
+          PLUGIN,
+        ])
+      ).rows[0].r;
+    const statements = async () => [
+      `select weft.plugin_import_lock('${PLUGIN}', '${await revision()}')`,
+      `select * from weft.plugin_imports('${PLUGIN}')`,
+    ];
+    for (const sql of await statements())
+      for (const [name, end] of Object.entries(ENDED)) {
+        const { actor, change } = await guest();
+        await asViewer(business, company, actor, async (client) => {
+          await client.query(sql);
+          // Until this transaction ends, the change waits.
+          await admin.query("set lock_timeout='100ms'");
+          try {
+            await expect(change(end), `${name}: ${sql}`).rejects.toMatchObject({ code: "55P03" });
+          } finally {
+            await admin.query("reset lock_timeout");
+          }
+        });
+        await expect(
+          asViewer(business, company, actor, async (client) => {
+            // The transaction has proved the session, which ends before the statement.
+            await change(end);
+            await client.query(sql);
+          }),
+          `${name}: ${sql}`,
+        ).rejects.toMatchObject({ code: "42501" });
+      }
+    await changePlugin(business, company, owner, "disable", PLUGIN, options());
+    try {
+      expect(await listPluginImports(business, company, owner, PLUGIN)).toBeNull();
+    } finally {
+      await changePlugin(business, company, owner, "enable", PLUGIN, options());
+    }
+    expect(await listPluginImports(business, company, owner, PLUGIN)).toEqual([]);
+  });
+
+  it("saves the numbers of the file, or refuses the file with the line of the first", async () => {
+    const empty = { new: [], changed: [], refused: [] };
+    stage.check = async () => empty;
+    for (const [file, line] of [
+      ['{"version": 1.00000000000000000001}', 1],
+      ['{\n"version": 1,\n"oak": 0.1234567890123456789}', 3],
+      ['{"version": 1,\n"oak": 12345678901234567890}', 2],
+      ['{"version": 1, "oak": 1e999}', 1],
+    ] as const)
+      expect(await send(file), file).toEqual({ status: "number_inexact", line });
+    expect(seen).toEqual([]);
+
+    const kept: string[] = [];
+    for (const number of generatedNumbers(400))
+      if ("text" in (readImportFile(Buffer.from(`{"version":1,"n":${number}}`)) ?? {}))
+        kept.push(number);
+    expect(kept.length).toBeGreaterThan(100);
+    // PostgreSQL compares the text of the file with the record as numbers of any length.
+    for (let start = 0; start < kept.length; start += 100) {
+      const some = kept.slice(start, start + 100);
+      const version = 1 + start / 100;
+      await imported(`{"version": ${version}.0, "n": [${some.join(", ")}]}`);
+      const { rows } = await admin.query(
+        `select f.text from weft.plugin_company_records d,
+             unnest($1::text[]) with ordinality f(text, place)
+          where d.resource='workshop.rates'
+            and (d.value->'n'->>(f.place::int - 1))::numeric is distinct from f.text::numeric`,
+        [some],
+      );
+      expect(rows).toEqual([]);
+      expect(await record()).toMatchObject({ value: { version } });
+    }
   });
 
   it("records no import that the record does not hold", async () => {
@@ -561,8 +732,6 @@ describe("import of a settings file", () => {
       '{"version": 1.5}',
       '{"version": 2147483648}',
       '{"version": 1, "version": 2}',
-      '{"version": 1, "oak": 12345678901234567890}',
-      '{"version": 1, "oak": 1e999}',
       '{"version": 1, "oak": "\\ud800"}',
     ])
       expect(await send(file), file).toEqual({ status: "file_invalid" });

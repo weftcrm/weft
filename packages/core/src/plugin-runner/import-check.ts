@@ -24,18 +24,41 @@ export function importVersion(value: unknown): number | undefined {
     : undefined;
 }
 
-/** False for a number that JavaScript cannot hold: it would be imported as another number. */
-const exact = (value: unknown): boolean =>
-  typeof value === "number"
-    ? Number.isSafeInteger(value) || (Number.isFinite(value) && !Number.isInteger(value))
-    : typeof value !== "object" || value === null || Object.values(value).every(exact);
+/** A JSON number as sign, digits without outer zeros and power of ten: equal only for equal values. */
+function decimal(text: string): string | undefined {
+  const parts = /^(-?)(\d+)(?:\.(\d+))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (!parts) return undefined;
+  const [, sign, whole = "", fraction = "", power = "0"] = parts;
+  const digits = whole + fraction;
+  let start = 0;
+  let end = digits.length;
+  while (digits[start] === "0") start++;
+  if (start === end) return "0";
+  while (digits[end - 1] === "0") end--;
+  const exponent = BigInt(power) - BigInt(fraction.length) + BigInt(digits.length - end);
+  return `${sign}${digits.slice(start, end)}e${exponent}`;
+}
 
-/** The file as text and value. No error leaves here: that of JSON.parse quotes the file. */
+/** The line of the first number that would be saved as another number. The text is valid JSON. */
+function inexactLine(text: string): number | undefined {
+  // A string is matched whole, so a number inside one is text.
+  for (const { 0: token, index } of text.matchAll(/"[^"\\]*(?:\\.[^"\\]*)*"|-?\d[\d.eE+-]*/g))
+    if (token[0] !== '"' && decimal(token) !== decimal(JSON.stringify(JSON.parse(token))))
+      return text.slice(0, index).split("\n").length;
+  return undefined;
+}
+
+/**
+ * The file as text and value, or the line of a number that Weft cannot keep as it is written.
+ * No error leaves here: that of JSON.parse quotes the file.
+ */
 export function readImportFile(bytes: Uint8Array) {
   try {
     const text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
     const parsed = parseBoundedJson(text);
-    if (!("value" in parsed) || !exact(parsed.value)) return undefined;
+    if (!("value" in parsed)) return undefined;
+    const inexact = inexactLine(text);
+    if (inexact !== undefined) return { inexact };
     const json = pluginRecordJson(parsed.value);
     const value: unknown = JSON.parse(json);
     const version = importVersion(value);

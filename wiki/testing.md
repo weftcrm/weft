@@ -809,4 +809,4 @@ The [guard matrix](plugin-screen-guards.md) says which test notices when each gu
 
 [`plugin-import-route.test.ts`](../apps/web/test/plugin-import-route.test.ts) proves that the route reads nothing before it knows the owner. [`plugin-import-form.test.tsx`](../apps/web/test/plugin-import-form.test.tsx) drives the three steps, the focus and a lost answer. On Linux, the browser test of a sale also imports the rates of the sample with the keyboard, and checks both explanations for accessibility. [One more](../apps/web/test/db/published-plugins.db.test.ts) sends a file through the route with the settings of a published installation.
 
-`node scripts/import-mutants.mjs` takes one guard away at a time and expects a test to fail. It needs `DATABASE_URL`, changes files of the checkout and puts them back. Pass names to run some rows only. **Measured on 2026-12-24:** all 42 rows were caught.
+`node scripts/import-mutants.mjs` takes one guard away at a time and expects a test to fail. It needs `DATABASE_URL`, changes files of the checkout and puts them back. Pass names to run some rows only. **Measured on 2026-12-24:** all 47 rows were caught.

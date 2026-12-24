@@ -387,6 +387,8 @@ Some settings are a whole file that the owner prepares on a computer, for exampl
 
 The file is one JSON object with a whole number `version` at the top, from 1 to 2147483647. Weft reads the version itself. The rest is yours to define.
 
+Weft keeps every number exactly as the file writes it, or refuses the file and names the line. `1.0` and `1e3` are other ways to write `1` and `1000`, and they pass. A number with more digits than a JavaScript number holds, such as `0.1234567890123456789`, does not. Write such a value as a string.
+
 Declare the kinds next to `actions`:
 
 ```json
@@ -417,7 +419,7 @@ Declare the kinds next to `actions`:
 Weft starts the bundle in the same isolated runner as every operation. The start frame has `input.operation` and `input.context`:
 
 - `file`: the text of the file. It is valid JSON with a valid version.
-- `current`: the value that the record holds now, or `null`.
+- `current`: the value that the record holds now, or `null`. It is the record of this kind, of your own plugin: the check needs it to say what changes.
 
 The check gets nothing else. Every call to the host is refused, also a read, and a check that made one has no valid answer. Finish with `{ "type": "done", "token": "…", "result": … }`, where the result has exactly these three lists of at most 200 entries each:
 
@@ -445,6 +447,8 @@ The check gets nothing else. Every call to the host is refused, also a read, and
 | has a higher version | examined |
 
 A write of your plugin to the same record counts as a change. A record without a valid `version` counts as version 0. Read the record in your operations with `records.read`, as any other.
+
+Weft proves the owner, the session, the second factor and the installed plugin right before the file goes to the check, and again before the answer leaves. If the plugin changed meanwhile, the owner gets no explanation and examines the file again.
 
 The history keeps who, when, the kind and the version of the file, for 365 days. It keeps no file name, digest or value.
 

@@ -112,6 +112,13 @@ it("examines, explains with the focus on the explanation, and imports with the s
   expect(refresh).toHaveBeenCalledOnce();
 });
 
+it("names the line of a number that Weft cannot keep", async () => {
+  await exam();
+  await reply({ status: "number_inexact", line: 3 });
+  expect(alert()).toContain("The number on line 3 has more digits");
+  expect(button("Import version 2")).toBeUndefined();
+});
+
 it("explains a refused file and offers no confirmation", async () => {
   await show("it");
   await exam();

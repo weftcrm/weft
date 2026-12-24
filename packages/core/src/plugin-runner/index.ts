@@ -205,7 +205,12 @@ type PrivateAction = {
   operation: string;
   packageDigest: string;
   values: Readonly<Record<string, unknown>>;
-  interaction?: { context: unknown; result: (value: unknown) => void };
+  interaction?: {
+    context: unknown;
+    result: (value: unknown) => void;
+    /** Calls `give` to send the context, or throws. Without it the context leaves at once. */
+    handOver?: (give: () => void) => Promise<void>;
+  };
 };
 
 /** Contact, action and event hosts share the target gate. No development fallback. */
@@ -925,15 +930,18 @@ async function startPluginRunner(
         current,
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
-          emit(
-            submission
-              ? {
-                  operation,
-                  values: submission.values,
-                  ...(submission.interaction && { context: submission.interaction.context }),
-                }
-              : { operation },
-          );
+          const give = () =>
+            emit(
+              submission
+                ? {
+                    operation,
+                    values: submission.values,
+                    ...(submission.interaction && { context: submission.interaction.context }),
+                  }
+                : { operation },
+            );
+          const handOver = submission?.interaction?.handOver;
+          await (handOver ? handOver(give) : give());
         },
         ...(submission?.interaction && { result: submission.interaction.result }),
         async call(raw, signal) {
