@@ -284,10 +284,12 @@ if [ -f "$ENV_FILE" ]; then
       [ ! -L "$plugin_base/channel" ] && [ -d "$plugin_base/channel" ] &&
       [ "$(stat -c '%u:%g:%a' "$plugin_base/channel")" = "0:$core_gid:750" ] &&
       [ ! -L "$plugin_base/artefacts" ] && [ -d "$plugin_base/artefacts" ] &&
-      [ "$(stat -c '%u:%g:%a' "$plugin_base/artefacts")" = "0:$core_gid:770" ]; then
+      [ "$(stat -c '%u:%g:%a' "$plugin_base/artefacts")" = "0:$core_gid:770" ] &&
+      [ ! -L "$plugin_base/trust" ] &&
+      { [ ! -e "$plugin_base/trust" ] || [ "$(stat -c '%u:%a:%F' "$plugin_base/trust")" = '0:755:directory' ]; }; then
       plugin_core_gid=$core_gid
     else
-      say "plugin launcher directories are unavailable; leaving plugin MCP tools disabled"
+      say "plugin launcher directories are unavailable; leaving code plugins disabled in the web app and MCP"
     fi
   fi
 else
@@ -383,6 +385,8 @@ say "settings in $ENV_FILE (root only)"
 # 4. The compose files and the measurement, next to the settings.
 install -m 600 "$here/compose.yaml" "$WEFT_HOME/compose.yaml"
 install -m 600 "$here/compose.plugins.yaml" "$WEFT_HOME/compose.plugins.yaml"
+# The operator puts the public trust file here. Only root can change it.
+[ -z "$plugin_core_gid" ] || install -d -o 0 -g 0 -m 755 /var/lib/weft-plugin-launcher/trust
 # The disk preflight can run against a release that has no MCP service yet.
 plugin_overlay_ready=yes
 install -m 644 "$here/Caddyfile" "$WEFT_HOME/Caddyfile"

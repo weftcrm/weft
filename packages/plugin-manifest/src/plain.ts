@@ -3,13 +3,15 @@
 import { isProxy } from "node:util/types";
 import { VIEW_COMPONENT_SCHEMA, VIEW_SLOT_SCHEMA } from "@weft/plugin-ui";
 import type { ManifestIssue } from "./errors.ts";
+import type { InteractiveObject } from "./interactive.ts";
 import type { McpCard } from "./mcp-schema.ts";
 import { MANIFEST_SCHEMA } from "./schema.ts";
 
 type Scalar = string | number | boolean | null;
 type Json = Scalar | Json[] | { [key: string]: Json };
 type Schema = {
-  readonly $ref?: "#/$defs/fieldList";
+  /** A name under $defs. No definition leads back to itself. */
+  readonly $ref?: string;
   readonly type?: "object" | "array" | "integer" | "number" | "boolean" | "string" | "null";
   readonly const?: Scalar;
   readonly enum?: readonly Scalar[];
@@ -63,7 +65,10 @@ function isIssue(value: unknown): value is ManifestIssue {
 
 /** Copy only validated own data properties. Accessors and proxies never run. */
 function read(value: unknown, schema: Schema, path: string): { value: Json } | ManifestIssue {
-  if (schema.$ref) return read(value, MANIFEST_SCHEMA.$defs.fieldList, path);
+  if (schema.$ref) {
+    const defs = MANIFEST_SCHEMA.$defs as Readonly<Record<string, Schema>>;
+    return read(value, defs[schema.$ref.slice("#/$defs/".length)] as Schema, path);
+  }
   if (schema.anyOf) {
     let first: ManifestIssue | undefined;
     for (const option of schema.anyOf) {
@@ -224,4 +229,13 @@ export function readMcpValue(
 ) {
   const checked = read(value, schema, "value");
   return isIssue(checked) ? undefined : checked.value;
+}
+
+/** Validate and copy one side of an interactive call. Nothing outside its schema passes. */
+export function readInteractiveValue(
+  value: unknown,
+  schema: InteractiveObject,
+): Readonly<Record<string, unknown>> | undefined {
+  const checked = read(value, schema, "value");
+  return isIssue(checked) ? undefined : (checked.value as Record<string, unknown>);
 }

@@ -5,6 +5,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
 import { requireTargetBarrier } from "./gate.ts";
 import { LAUNCHER_SOCKET, type LaunchRequest } from "./launcher-protocol.ts";
+import type { QueueTicket } from "./launcher-queue.ts";
 import { launcherPackets } from "./launcher-transport.ts";
 import { DIGEST, engineering, type Limits, limitsFor } from "./linux.ts";
 import {
@@ -58,13 +59,20 @@ export async function startTargetSupervisor(config: {
   artefactStore: string;
   signal?: AbortSignal;
   socketPath?: string;
+  queue?: QueueTicket;
 }) {
   config.signal?.throwIfAborted();
   if (process.platform !== "linux") throw new RunnerError("unsupported_platform");
   if (!isAbsolute(config.artefactStore)) throw new RunnerError("invalid_artefact");
   const { image, limits, deadlines } = await requireTargetBarrier(config.releaseRoot);
   return openSupervisor(
-    { artefactStore: config.artefactStore, image, limits, deadlines },
+    {
+      artefactStore: config.artefactStore,
+      image,
+      limits,
+      deadlines,
+      ...(config.queue && { queue: config.queue }),
+    },
     (request) => connectLauncher(request, config.socketPath),
     deadlines.launcherChannelMs,
     config.signal,
@@ -107,7 +115,10 @@ function armDeadline(socket: Socket, milliseconds: number) {
 
 /** Transport seam used by the engineering entry point and the supervisor tests. */
 export async function openSupervisor(
-  config: Omit<EngineeringRunnerConfig, "mode"> & { deadlines?: typeof TARGET_DEADLINES },
+  config: Omit<EngineeringRunnerConfig, "mode"> & {
+    deadlines?: typeof TARGET_DEADLINES;
+    queue?: QueueTicket;
+  },
   connect: (request: LaunchRequest) => Socket,
   launcherTimeoutMs: number,
   lifetime?: AbortSignal,
@@ -119,6 +130,7 @@ export async function openSupervisor(
     image: config.image,
     store: config.artefactStore,
     limits,
+    ...(config.queue && { queue: config.queue }),
   });
   const controlFrames = launcherPackets(control);
   const cancelHandshake = armDeadline(control, launcherTimeoutMs);

@@ -28,13 +28,17 @@ import { pluginMcpTools } from "../../src/plugin-runner/mcp-tools.ts";
 import { startTargetSupervisor } from "../../src/plugin-runner/supervisor.ts";
 
 import { createTestDatabase } from "../../src/testing.ts";
+import { interactiveCanary } from "./interactive-canary.ts";
+import { approveBundle, readTestSigners } from "./test-approval.ts";
 
-const [releaseRoot, artefactStore] = process.argv.slice(2);
-assert.ok(releaseRoot && artefactStore);
+const [releaseRoot, artefactStore, signersPath] = process.argv.slice(2);
+assert.ok(releaseRoot && artefactStore && signersPath);
 assert.notEqual(process.getuid?.(), 0);
 const digest = createHash("sha256")
   .update(await readFile(new URL("plugin.mjs", import.meta.url)))
   .digest("hex");
+const signers = readTestSigners(await readFile(signersPath, "utf8"));
+await approveBundle(artefactStore, digest, signers);
 const supervisor = await startTargetSupervisor({ releaseRoot, artefactStore });
 try {
   const outcome = await supervisor.run({
@@ -146,6 +150,7 @@ try {
     assert.equal(response.output.references?.length, 1);
     assert.equal(response.output.references[0]?.id, id);
   }
+  await interactiveCanary(db, f, releaseRoot, artefactStore, signers);
 } finally {
   await rm(files, { recursive: true, force: true });
   await db.drop();

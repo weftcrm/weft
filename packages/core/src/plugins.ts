@@ -26,8 +26,11 @@ import {
 } from "./plugin-integrity/index.ts";
 import {
   configuredPrivateTrustConfig,
+  interactiveSettings,
+  interactiveTrustConfig,
   type PrivateReviewMode,
   type PrivateTrustConfig,
+  trustServes,
   verifyPrivatePluginPackage,
   verifyStoredManifestBinding,
   verifyStoredPrivateApproval,
@@ -36,6 +39,7 @@ import { additiveUpgrade, supportsEngine } from "./plugin-integrity/upgrade.ts";
 import {
   ArtefactMismatch,
   verifyStoredArtefact,
+  writeApproval,
   writeArtefact,
 } from "./plugin-runner/artefact-store.ts";
 import { targetBarrierStatus } from "./plugin-runner/gate.ts";
@@ -311,6 +315,14 @@ export interface PrivatePluginOptions {
   readonly acceptWeakerErasure?: boolean;
 }
 
+/** What installing, enabling or restoring a private package may use. */
+async function installationSettings(options: PrivatePluginOptions) {
+  return {
+    trust: options.trust !== undefined ? options.trust : await interactiveTrustConfig(),
+    store: options.store ?? interactiveSettings().store,
+  };
+}
+
 /**
  * Verify a signed private plugin package, enforce explicit permission consent,
  * stage any code bundle in the external content-addressed store, and install it
@@ -324,7 +336,7 @@ export async function installPrivatePlugin(
   consentDigest: string,
   options: PrivatePluginOptions = {},
 ): Promise<PluginInstallResult> {
-  const trust = options.trust !== undefined ? options.trust : await configuredPrivateTrustConfig();
+  const { trust, store } = await installationSettings(options);
   const verified = verifyPrivatePluginPackage(rawJson, companyId, trust, { now: options.now });
   if (!verified.ok) {
     return verified.answer === "manifest"
@@ -335,7 +347,6 @@ export async function installPrivatePlugin(
     return { answer: "consent_required" };
   }
   const checkoutRoot = options.checkoutRoot ?? repositoryRoot();
-  const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
 
   return transition(() =>
     asViewer(business, companyId, actor, async (client) => {
@@ -361,6 +372,7 @@ export async function installPrivatePlugin(
         if (!store) return answer(integrityUnavailable("private_artefact_store").answer);
         try {
           await writeArtefact(store, verified.codeDigest, verified.codeBytes, checkoutRoot);
+          await writeApproval(store, verified.codeDigest, verified.approval, checkoutRoot);
         } catch (error) {
           if (error instanceof ArtefactMismatch) {
             return refusePrivateIntegrity(
@@ -462,10 +474,9 @@ export async function restorePlugin(
       )
         return answer("invalid_transition");
       if (!supportsEngine(row.manifest.engines.weft)) return answer("engine_mismatch");
-      const trust =
-        options.trust === undefined ? await configuredPrivateTrustConfig() : options.trust;
+      const { trust, store } = await installationSettings(options);
       if (
-        !trust ||
+        !trustServes(trust, row.manifest, row.code_digest) ||
         !verifyStoredPrivateApproval(
           row.approval,
           {
@@ -486,7 +497,6 @@ export async function restorePlugin(
       if (refused) return refused;
       if (row.code_digest !== null) {
         const root = options.checkoutRoot ?? repositoryRoot();
-        const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
         if (!store || (await targetBarrierStatus(root)) !== "barrier_ready")
           return answer("denied");
         try {
@@ -593,9 +603,9 @@ export async function changePlugin(
               const barrier = await targetBarrierStatus(checkoutRoot);
               if (barrier !== "barrier_ready") return answer("denied");
             }
-            const trust =
-              options.trust !== undefined ? options.trust : await configuredPrivateTrustConfig();
-            if (!trust) return answer(integrityUnavailable("private_trust").answer);
+            const { trust, store } = await installationSettings(options);
+            if (!trustServes(trust, priv.verified_manifest, priv.code_digest))
+              return answer(integrityUnavailable("private_trust").answer);
             const checkedApproval = verifyStoredPrivateApproval(
               priv.approval,
               {
@@ -614,7 +624,6 @@ export async function changePlugin(
               return refusePrivateIntegrity(client, pluginId, priv.publisher, true);
             }
             if (priv.code_digest !== null) {
-              const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
               if (!store) return answer(integrityUnavailable("private_artefact_store").answer);
               try {
                 await verifyStoredArtefact(store, priv.code_digest, checkoutRoot);
@@ -765,6 +774,8 @@ export async function loadPrivatePlugin(
     if (!store) return integrityUnavailable("private_artefact_store");
     try {
       await verifyStoredArtefact(store, live.code_digest, checkoutRoot);
+      // Also gives the launcher the review of a package installed before it asked for one.
+      await writeApproval(store, live.code_digest, checkedApproval.approval, checkoutRoot);
     } catch (error) {
       if (error instanceof ArtefactMismatch) {
         await quarantine();

@@ -1,63 +1,52 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createPublicKey, sign as edSign, verify as edVerify, type KeyObject } from "node:crypto";
-import { constants } from "node:fs";
-import { open } from "node:fs/promises";
-import { isAbsolute } from "node:path";
+import { createPublicKey, sign as edSign, type KeyObject } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   type CheckResult,
   checkManifest,
   checkManifestJson,
-  isPluginId,
   MAX_MANIFEST_BYTES,
   type PluginManifest,
   type SummaryLang,
   summarize,
 } from "@weft/plugin-manifest";
 import { ARTEFACT_DIGEST, MAX_FILE_BYTES, sha256 } from "../plugin-runner/artefact-store.ts";
-import { keyFingerprint, publicDer, type ReportKeys } from "../plugin-runner/report-key.ts";
+import { keyFingerprint, publicDer } from "../plugin-runner/report-key.ts";
 import { taxPackDeclaresCode } from "../tax-content.ts";
+import {
+  approvalPayload,
+  decodeCanonicalBase64,
+  exactKeys,
+  isPlainObject,
+  MAX_APPROVAL_WINDOW_MS,
+  type PrivatePackageApproval,
+  type PrivateReviewMode,
+  type PrivateTrustConfig,
+  readPrivateTrustConfig,
+  type SignedPrivateApproval,
+  UUID_PATTERN,
+  verifyCanonicalSignature,
+  verifyStoredPrivateApproval,
+} from "./approval.ts";
 import { officialPlugin } from "./index.ts";
 import { MAX_FILES, MAX_PACKAGE_BYTES, MAX_PATH_BYTES, validSegment } from "./package.ts";
 
 import { erasureUpgrade, validSteps } from "./upgrade.ts";
 
 export const MAX_PRIVATE_PACKAGE_BYTES = 2 * 1024 * 1024;
-export const MAX_TRUST_CONFIG_BYTES = 64 * 1024;
-export const MAX_APPROVAL_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
-const CLOCK_SKEW_MS = 5 * 60 * 1000;
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const PUBLISHER_PATTERN = /^[a-z][a-z0-9-]{0,62}$/;
-const VERSION_PATTERN = /^(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})$/;
-const ISO_UTC = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/;
 const ENTRY = "plugin.mjs";
 
-export type PrivateReviewMode = "automatic" | "manual";
-
-export interface PrivateTrustConfig {
-  readonly reviewers: ReportKeys & { readonly revoked?: readonly KeyObject[] };
-  readonly publishers: Readonly<Record<string, readonly KeyObject[]>>;
-}
-
-export interface PrivatePackageApproval {
-  readonly schema: 1;
-  readonly companyId: string;
-  readonly pluginId: string;
-  readonly publisher: string;
-  readonly version: string;
-  readonly publisherKey: string;
-  readonly packageDigest: string;
-  readonly codeDigest: string | null;
-  readonly reviewMode: PrivateReviewMode;
-  readonly issuedAt: string;
-  readonly expiresAt: string;
-}
-
-export interface SignedPrivateApproval {
-  readonly approval: PrivatePackageApproval;
-  readonly reviewerKey: string;
-  readonly signature: string;
-}
+export {
+  MAX_APPROVAL_WINDOW_MS,
+  MAX_TRUST_CONFIG_BYTES,
+  type PrivatePackageApproval,
+  type PrivateReviewMode,
+  type PrivateTrustConfig,
+  parsePrivateTrustConfig,
+  readPrivateTrustConfig,
+  type SignedPrivateApproval,
+  verifyStoredPrivateApproval,
+} from "./approval.ts";
 
 export interface PrivatePluginPackage {
   readonly schema: 1;
@@ -135,39 +124,6 @@ export type PrivateInspectionResult =
   | { readonly ok: true; readonly preview: PrivatePackagePreview }
   | Exclude<PrivateVerificationResult, VerifiedPrivatePackage>;
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function exactKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
-  const actual = Object.keys(value);
-  return actual.length === keys.length && keys.every((key) => Object.hasOwn(value, key));
-}
-
-function parseEd25519PublicKey(encoded: unknown): KeyObject {
-  if (typeof encoded !== "string") throw new Error("Invalid public key");
-  const bytes = Buffer.from(encoded, "base64");
-  const key = createPublicKey({ key: bytes, type: "spki", format: "der" });
-  if (key.asymmetricKeyType !== "ed25519" || publicDer(key).toString("base64") !== encoded) {
-    throw new Error("Invalid Ed25519 public key");
-  }
-  return key;
-}
-
-function decodeCanonicalBase64(encoded: unknown, maxBytes: number): Buffer | null {
-  if (typeof encoded !== "string") return null;
-  if (encoded.length > Math.ceil(maxBytes / 3) * 4 + 4) return null;
-  const bytes = Buffer.from(encoded, "base64");
-  if (bytes.length > maxBytes || bytes.toString("base64") !== encoded) return null;
-  return bytes;
-}
-
-function verifyCanonicalSignature(payload: Buffer, key: KeyObject, signature: unknown): boolean {
-  const bytes = decodeCanonicalBase64(signature, 64);
-  if (!bytes || bytes.length !== 64) return false;
-  return edVerify(null, payload, key, bytes);
-}
-
 export function canonicalDigestsJson(digests: Readonly<Record<string, string>>): string {
   const ordered: Record<string, string> = {};
   for (const path of Object.keys(digests).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
@@ -220,112 +176,56 @@ function publisherPayload(input: {
   );
 }
 
-function approvalPayload(approval: PrivatePackageApproval): Buffer {
-  return Buffer.from(
-    JSON.stringify({
-      schema: approval.schema,
-      companyId: approval.companyId,
-      pluginId: approval.pluginId,
-      publisher: approval.publisher,
-      version: approval.version,
-      publisherKey: approval.publisherKey,
-      packageDigest: approval.packageDigest,
-      codeDigest: approval.codeDigest,
-      reviewMode: approval.reviewMode,
-      issuedAt: approval.issuedAt,
-      expiresAt: approval.expiresAt,
-    }),
-  );
-}
-
-/**
- * Parse a private-plugin trust anchor file containing Weft's private-review
- * keys and registered external publisher public keys.
- */
-export function parsePrivateTrustConfig(text: string): PrivateTrustConfig {
-  const parsed: unknown = JSON.parse(text);
-  if (!isPlainObject(parsed) || !exactKeys(parsed, ["reviewers", "publishers"])) {
-    throw new Error("Invalid private trust config");
-  }
-  const { reviewers, publishers } = parsed;
-  if (
-    !isPlainObject(reviewers) ||
-    !exactKeys(reviewers, ["active", "retired", ...("revoked" in reviewers ? ["revoked"] : [])])
-  ) {
-    throw new Error("Invalid reviewer keys");
-  }
-  if (!Array.isArray(reviewers.retired) || reviewers.retired.length > 12) {
-    throw new Error("Invalid retired reviewer keys");
-  }
-  const active = parseEd25519PublicKey(reviewers.active);
-  const retired = reviewers.retired.map(parseEd25519PublicKey);
-  const withdrawn = "revoked" in reviewers ? reviewers.revoked : [];
-  if (!Array.isArray(withdrawn) || withdrawn.length > 128)
-    throw new Error("Invalid revoked reviewer keys");
-  const revoked = withdrawn.map(parseEd25519PublicKey);
-  const reviewerKeys = [active, ...retired, ...revoked];
-  if (new Set(reviewerKeys.map(keyFingerprint)).size !== reviewerKeys.length) {
-    throw new Error("Duplicate reviewer key");
-  }
-  if (!isPlainObject(publishers)) throw new Error("Invalid publisher keys");
-  const publisherMap: Record<string, readonly KeyObject[]> = Object.create(null);
-  const entries = Object.entries(publishers);
-  if (entries.length > 256) throw new Error("Too many publishers");
-  for (const [name, list] of entries) {
-    if (
-      !PUBLISHER_PATTERN.test(name) ||
-      !Array.isArray(list) ||
-      list.length === 0 ||
-      list.length > 8
-    ) {
-      throw new Error("Invalid publisher key list");
-    }
-    const keys = list.map(parseEd25519PublicKey);
-    if (new Set(keys.map(keyFingerprint)).size !== keys.length) {
-      throw new Error("Duplicate publisher key");
-    }
-    publisherMap[name] = Object.freeze(keys);
-  }
-  return Object.freeze({
-    reviewers: Object.freeze({
-      active,
-      retired: Object.freeze(retired),
-      revoked: Object.freeze(revoked),
-    }),
-    publishers: Object.freeze(publisherMap),
-  });
-}
-
-export async function readPrivateTrustConfig(path: string): Promise<PrivateTrustConfig | null> {
-  if (!isAbsolute(path)) return null;
-  try {
-    const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    try {
-      const stats = await file.stat();
-      if (!stats.isFile() || stats.size === 0 || stats.size > MAX_TRUST_CONFIG_BYTES) return null;
-      const buffer = Buffer.alloc(stats.size + 1);
-      let length = 0;
-      while (length < buffer.length) {
-        const { bytesRead } = await file.read(buffer, length, buffer.length - length);
-        if (bytesRead === 0) break;
-        length += bytesRead;
-      }
-      if (length !== stats.size) return null;
-      return parsePrivateTrustConfig(
-        new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, length)),
-      );
-    } finally {
-      await file.close();
-    }
-  } catch {
-    return null;
-  }
-}
-
 export async function configuredPrivateTrustConfig(): Promise<PrivateTrustConfig | null> {
   const path = process.env.WEFT_PRIVATE_PLUGIN_KEYS;
   if (!path) return null;
   return readPrivateTrustConfig(path);
+}
+
+/**
+ * The settings of the interactive operation, and of installing a package that has one.
+ *
+ * The published web app gets its store and its keys only under these two names. Contact tabs,
+ * record actions, flows, documents, events and assistants read the ordinary names, find nothing
+ * and refuse a package with code before a job, a queued event or a read. That is the whole gate:
+ * do not give the published web app the ordinary store. An installation that sets the ordinary
+ * store itself keeps it for everything.
+ */
+export function interactiveSettings() {
+  const {
+    WEFT_PRIVATE_PLUGIN_KEYS: keys,
+    WEFT_PLUGIN_ARTEFACT_STORE: store,
+    WEFT_INTERACTIVE_PLUGIN_KEYS: interactiveKeys,
+    WEFT_INTERACTIVE_PLUGIN_STORE: interactiveStore,
+  } = process.env;
+  if (store) return { keys, store, published: false, codeOnly: false } as const;
+  return {
+    keys: keys || interactiveKeys,
+    store: interactiveStore,
+    published: true,
+    // Ordinary keys without a store still install packages without code, as they always did.
+    codeOnly: !keys,
+  } as const;
+}
+
+/** The keys for `interactiveSettings`, with what the published web app may use them for. */
+export async function interactiveTrustConfig(): Promise<PrivateTrustConfig | null> {
+  const { keys, published, codeOnly } = interactiveSettings();
+  const trust = keys ? await readPrivateTrustConfig(keys) : null;
+  if (!trust || !published) return trust;
+  return { ...trust, serves: codeOnly ? "interactive" : "interactive_or_data" };
+}
+
+/** Whether these keys may serve this package at all. */
+export function trustServes(
+  trust: PrivateTrustConfig | null,
+  manifest: PluginManifest,
+  codeDigest: string | null,
+): trust is PrivateTrustConfig {
+  if (!trust?.serves) return trust !== null;
+  return codeDigest === null
+    ? trust.serves === "interactive_or_data"
+    : manifest.actions.some((action) => action.interactive !== undefined);
 }
 
 /** Serialize a trust config to JSON for configuration and tests. */
@@ -479,156 +379,6 @@ function validatePaths(paths: readonly string[]): boolean {
 }
 
 /**
- * Verify a signed company-scoped approval against trust anchors and expected
- * package identity. `mode: "install"` enforces the 7-day offline activation
- * window and active reviewer key; `mode: "runtime"` allows already-installed
- * plugins to keep running offline and across reviewer key rotation.
- */
-export function verifyStoredPrivateApproval(
-  signed: unknown,
-  expected: {
-    readonly companyId: string;
-    readonly pluginId: string;
-    readonly publisher: string;
-    readonly version: string;
-    readonly publisherKey: string;
-    readonly packageDigest: string;
-    readonly codeDigest: string | null;
-  },
-  trust: PrivateTrustConfig,
-  options: { readonly mode: "install" | "runtime"; readonly now?: Date | undefined },
-):
-  | { readonly ok: true; readonly approval: SignedPrivateApproval }
-  | {
-      readonly ok: false;
-      readonly answer:
-        | "private_approval_invalid"
-        | "private_approval_expired"
-        | "private_company_mismatch"
-        | "private_identity_mismatch"
-        | "private_publisher_untrusted";
-    } {
-  if (!isPlainObject(signed) || !exactKeys(signed, ["approval", "reviewerKey", "signature"])) {
-    return { ok: false, answer: "private_approval_invalid" };
-  }
-  const { approval, reviewerKey, signature } = signed;
-  if (
-    typeof reviewerKey !== "string" ||
-    !ARTEFACT_DIGEST.test(reviewerKey) ||
-    !isPlainObject(approval) ||
-    !exactKeys(approval, [
-      "schema",
-      "companyId",
-      "pluginId",
-      "publisher",
-      "version",
-      "publisherKey",
-      "packageDigest",
-      "codeDigest",
-      "reviewMode",
-      "issuedAt",
-      "expiresAt",
-    ])
-  ) {
-    return { ok: false, answer: "private_approval_invalid" };
-  }
-  if (
-    approval.schema !== 1 ||
-    typeof approval.companyId !== "string" ||
-    !UUID_PATTERN.test(approval.companyId) ||
-    typeof approval.pluginId !== "string" ||
-    !isPluginId(approval.pluginId) ||
-    typeof approval.publisher !== "string" ||
-    !PUBLISHER_PATTERN.test(approval.publisher) ||
-    typeof approval.version !== "string" ||
-    !VERSION_PATTERN.test(approval.version) ||
-    typeof approval.publisherKey !== "string" ||
-    !ARTEFACT_DIGEST.test(approval.publisherKey) ||
-    typeof approval.packageDigest !== "string" ||
-    !ARTEFACT_DIGEST.test(approval.packageDigest) ||
-    (approval.codeDigest !== null &&
-      (typeof approval.codeDigest !== "string" || !ARTEFACT_DIGEST.test(approval.codeDigest))) ||
-    (approval.reviewMode !== "automatic" && approval.reviewMode !== "manual") ||
-    typeof approval.issuedAt !== "string" ||
-    !ISO_UTC.test(approval.issuedAt) ||
-    typeof approval.expiresAt !== "string" ||
-    !ISO_UTC.test(approval.expiresAt)
-  ) {
-    return { ok: false, answer: "private_approval_invalid" };
-  }
-
-  const issuedMs = Date.parse(approval.issuedAt);
-  const expiresMs = Date.parse(approval.expiresAt);
-  if (
-    !Number.isFinite(issuedMs) ||
-    !Number.isFinite(expiresMs) ||
-    expiresMs <= issuedMs ||
-    expiresMs - issuedMs > MAX_APPROVAL_WINDOW_MS
-  ) {
-    return { ok: false, answer: "private_approval_invalid" };
-  }
-
-  const typedApproval = approval as unknown as PrivatePackageApproval;
-
-  // Verify reviewer key and signature first so unsigned claims are always rejected.
-  if (trust.reviewers.revoked?.some((key) => keyFingerprint(key) === reviewerKey))
-    return { ok: false, answer: "private_approval_invalid" };
-  const isActiveReviewer = keyFingerprint(trust.reviewers.active) === reviewerKey;
-  const reviewer = isActiveReviewer
-    ? trust.reviewers.active
-    : options.mode === "runtime"
-      ? trust.reviewers.retired.find((candidate) => keyFingerprint(candidate) === reviewerKey)
-      : undefined;
-  if (!reviewer || !verifyCanonicalSignature(approvalPayload(typedApproval), reviewer, signature)) {
-    return { ok: false, answer: "private_approval_invalid" };
-  }
-
-  // Verify the publisher key is still registered for this publisher.
-  const registeredPublisherKeys = trust.publishers[expected.publisher];
-  if (
-    !registeredPublisherKeys?.some(
-      (candidate) => keyFingerprint(candidate) === expected.publisherKey,
-    )
-  ) {
-    return { ok: false, answer: "private_publisher_untrusted" };
-  }
-
-  // Enforce company scoping ("visto per azienda").
-  if (typedApproval.companyId.toLowerCase() !== expected.companyId.toLowerCase()) {
-    return { ok: false, answer: "private_company_mismatch" };
-  }
-
-  // Enforce exact identity and digest binding.
-  if (
-    typedApproval.pluginId !== expected.pluginId ||
-    typedApproval.publisher !== expected.publisher ||
-    typedApproval.version !== expected.version ||
-    typedApproval.publisherKey !== expected.publisherKey ||
-    typedApproval.packageDigest !== expected.packageDigest ||
-    typedApproval.codeDigest !== expected.codeDigest
-  ) {
-    return { ok: false, answer: "private_identity_mismatch" };
-  }
-
-  // Enforce the 7-day offline activation window on install/activation.
-  if (options.mode === "install") {
-    const nowMs = (options.now ?? new Date()).getTime();
-    if (issuedMs > nowMs + CLOCK_SKEW_MS || nowMs > expiresMs) {
-      return { ok: false, answer: "private_approval_expired" };
-    }
-  }
-
-  return {
-    ok: true,
-    approval: {
-      approval: typedApproval,
-      reviewerKey,
-      signature: signature as string,
-    },
-  };
-}
-
-/**
  * Verify a signed private plugin package: structure, manifest v2, file digests,
  * registered publisher Ed25519 signature, and company-scoped private approval.
  */
@@ -750,6 +500,8 @@ export function verifyPrivatePluginPackage(
   const checked = checkManifestJson(parsed.manifest);
   if (!checked.ok) return { ok: false, answer: "manifest", refusal: checked };
   const manifest = checked.manifest;
+  if (!trustServes(trust, manifest, computedDigests[ENTRY] ?? null))
+    return { ok: false, answer: "private_trust_unavailable" };
 
   const path = manifest.migrations?.steps.replace(/^\.\//, "");
   const steps =

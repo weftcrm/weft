@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { isPluginId } from "@weft/plugin-manifest";
+import { isDeepStrictEqual } from "node:util";
+import { isPluginId, type PluginManifest, pluginRecordPurposes } from "@weft/plugin-manifest";
 import { isDisplayRead, type RpcRequest, type RpcResponse } from "@weft/plugin-sdk";
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
@@ -14,6 +15,7 @@ import {
   listPluginRecords,
   liveConsent,
   type PluginContextTarget,
+  type PluginRecordWrite,
   pluginNumber,
   projectPluginContact,
   projectPluginEventForDispatch,
@@ -30,6 +32,7 @@ import {
 import { sweepOfficialPluginStages } from "../plugin-integrity/stages.ts";
 import { loadOfficialPlugin, loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
 import { repositoryRoot } from "../repository-root.ts";
+import type { QueueTicket } from "./launcher-queue.ts";
 import { DIGEST } from "./linux.ts";
 import { object, RunnerError, request, TOKEN, UUID } from "./protocol.ts";
 import {
@@ -68,6 +71,105 @@ function sameCard(
   other: Pick<EngineeringArtefact, "publisher" | "version">,
 ) {
   return card.publisher === other.publisher && card.version === other.version;
+}
+
+/** One interactive operation, already checked by the caller against the verified manifest. */
+export interface InteractiveWork {
+  /** `<id>@<version>` of the declared action. */
+  readonly operation: string;
+  readonly input: Readonly<Record<string, unknown>>;
+  readonly manifest: PluginManifest;
+  /** The same manifest as the database holds it. */
+  readonly stored: unknown;
+  readonly writes: boolean;
+  readonly purpose?: string;
+  /** Company catalogues that the operation may read, and nothing else of the company. */
+  readonly reads: readonly string[];
+  readonly signal: AbortSignal;
+  result(value: unknown): void;
+  /** Writes the plugin asked for. Nothing here reaches the database during the job. */
+  readonly staged: PluginRecordWrite[];
+  /** Ids of the records the plugin read, of its contact and of catalogues. */
+  readonly read: Set<string>;
+}
+/** These fit in the budget of one context, with room to spare. */
+export const MAX_INTERACTIVE_WRITES = 8;
+/** The database refuses a longer list too: it proves each one again before the answer leaves. */
+export const MAX_INTERACTIVE_READ = 500;
+
+/** Remembers what one call is about to answer with, or refuses it whole. */
+function remember(work: InteractiveWork | undefined, ids: readonly string[] | undefined): boolean {
+  if (!work) return true;
+  if (!ids) return false;
+  const read = new Set([...work.read, ...ids]);
+  if (read.size > MAX_INTERACTIVE_READ) return false;
+  for (const id of ids) work.read.add(id);
+  return true;
+}
+
+/** The queue counts equal labels. They tell the launcher nothing about who or what. */
+export function queueTicket(
+  kind: QueueTicket["kind"],
+  companyId: string,
+  actor?: string,
+  plugin?: string,
+): QueueTicket {
+  const label = (scope: string, value: string) =>
+    createHash("sha256")
+      .update(JSON.stringify([scope, companyId.toLowerCase(), value.toLowerCase()]))
+      .digest("hex");
+  return {
+    kind,
+    ...(actor !== undefined && { caller: label("person", actor) }),
+    ...(plugin !== undefined && { plugin: label("plugin", plugin) }),
+  };
+}
+
+/**
+ * An interactive operation keeps to this plugin's records of one contact, and to the catalogues it
+ * names. It has no connector, number, link or revert. The database holds the same rule for the
+ * records; here a refused call also stays out of the staged writes.
+ */
+export function interactiveRefusal(
+  work: InteractiveWork,
+  contact: string,
+  call: RpcRequest,
+): string | undefined {
+  const { data } = work.manifest;
+  if (call.method === "consent.status")
+    // A saved record would keep what may only be displayed.
+    return work.writes ||
+      work.purpose === undefined ||
+      call.params.purpose !== work.purpose ||
+      (call.params.subject !== undefined && call.params.subject !== contact)
+      ? "denied"
+      : undefined;
+  if (
+    call.method !== "records.list" &&
+    call.method !== "records.read" &&
+    call.method !== "records.write"
+  )
+    return "denied";
+  const { resource, op, policy, idempotencyKey } = call.params;
+  if (typeof resource !== "string") return "denied";
+  const purposes = pluginRecordPurposes(work.manifest, resource);
+  if (purposes.size > 0 && !(work.purpose !== undefined && purposes.has(work.purpose)))
+    return "denied";
+  const own = data.adds.recordTypes.includes(resource);
+  if (call.method !== "records.write")
+    return own || work.reads.includes(resource) ? undefined : "denied";
+  const subjects = (policy as RecordPolicy | undefined)?.subjects;
+  if (
+    !work.writes ||
+    !own ||
+    (op !== "create" && op !== "update") ||
+    // A record of this contact alone: no other person joins it here.
+    (subjects !== undefined && subjects.length !== 1)
+  )
+    return "denied";
+  // The key of the call covers every write in it.
+  if (idempotencyKey !== undefined) return "invalid";
+  return work.staged.length >= MAX_INTERACTIVE_WRITES ? "budget_exceeded" : undefined;
 }
 
 type Pools = { readonly business: pg.Pool; readonly jobs: pg.Pool };
@@ -146,6 +248,9 @@ export async function startTargetPluginRunner(
     readonly artefactStore: string;
     readonly artefacts: Artefacts;
     readonly privateOptions?: Pick<PrivatePluginOptions, "trust" | "now">;
+    readonly queue?: QueueTicket;
+    readonly signal?: AbortSignal;
+    readonly socketPath?: string;
   },
   pools: Pools,
 ) {
@@ -153,7 +258,14 @@ export async function startTargetPluginRunner(
     config.artefacts,
     config.artefactStore,
     pools,
-    () => startTargetSupervisor(config),
+    () =>
+      startTargetSupervisor({
+        releaseRoot: config.releaseRoot,
+        artefactStore: config.artefactStore,
+        ...(config.queue && { queue: config.queue }),
+        ...(config.signal && { signal: config.signal }),
+        ...(config.socketPath && { socketPath: config.socketPath }),
+      }),
     { checkoutRoot: config.releaseRoot, ...config.privateOptions },
   );
 }
@@ -217,7 +329,10 @@ async function startPluginRunner(
     if (verified && verified.answer !== "verified") return verified.answer;
     if (verified !== undefined && verified.digest !== work.digest) return INTEGRITY_REFUSAL;
     const outcome = await supervisor.run(work);
-    if (outcome === "invalid_artefact" && verified !== undefined)
+    if (
+      (outcome === "invalid_artefact" || outcome === "unapproved_artefact") &&
+      verified !== undefined
+    )
       return integrityUnavailable("runner_artefact").answer;
     return outcome;
   }
@@ -227,7 +342,10 @@ async function startPluginRunner(
     bearerHash: Buffer,
     card: EngineeringArtefact,
     signal: AbortSignal,
-    fn: "plugin_runner_person" | "plugin_runner_records_person" = "plugin_runner_person",
+    fn:
+      | "plugin_runner_person"
+      | "plugin_runner_records_person"
+      | "interactive_runner_person" = "plugin_runner_person",
   ) {
     try {
       return await asViewer(pools.business, target.companyId, target.actor, async (client) => {
@@ -332,7 +450,11 @@ async function startPluginRunner(
         },
       });
     },
-    async runPluginRecords(target: PluginContextTarget, token: string): Promise<string> {
+    async runPluginRecords(
+      target: PluginContextTarget,
+      token: string,
+      work?: InteractiveWork,
+    ): Promise<string> {
       const card = await resolveCard(target.companyId, target.pluginId, target.publisher);
       if (
         !card ||
@@ -340,28 +462,26 @@ async function startPluginRunner(
         !TOKEN.test(token) ||
         !UUID.test(target.companyId) ||
         !UUID.test(target.targetId) ||
+        target.interactive !== work?.operation ||
         (target.publisher !== undefined && target.publisher !== card.publisher)
       )
         return "context_denied";
       const bearerHash = hash(token);
+      const runnerPerson = work ? "interactive_runner_person" : "plugin_runner_records_person";
       const installed = await personCard(
         target,
         bearerHash,
         card,
         AbortSignal.timeout(1_000),
-        "plugin_runner_records_person",
+        runnerPerson,
       );
       if (!installed || !sameCard(card, installed)) return "context_denied";
+      // The context stays bound to this revision, so one comparison is enough.
+      if (work && !isDeepStrictEqual(installed.manifest, work.stored)) return "plugin_changed";
       let displayOnly = false;
       let liveManifest = installed.manifest;
       const current = async (signal: AbortSignal): Promise<boolean> => {
-        const live = await personCard(
-          target,
-          bearerHash,
-          card,
-          signal,
-          "plugin_runner_records_person",
-        );
+        const live = await personCard(target, bearerHash, card, signal, runnerPerson);
         if (
           live === undefined ||
           live.installation !== installed.installation ||
@@ -377,14 +497,21 @@ async function startPluginRunner(
         digest: card.digest,
         token,
         current,
+        ...(work && { signal: work.signal, result: work.result }),
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
-          emit({ operation: target.operation, recordId: target.targetId });
+          emit(
+            work
+              ? { operation: work.operation, recordId: target.targetId, values: work.input }
+              : { operation: target.operation, recordId: target.targetId },
+          );
         },
         async call(raw, signal) {
           const call = request(raw, token);
           if (!(await current(signal))) throw new RunnerError("context_denied");
           const bounds = { signal, statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS };
+          const refusal = work && interactiveRefusal(work, target.targetId, call);
+          if (refusal) return denied(call, refusal);
           if (
             call.method === "consent.declared" ||
             call.method === "consent.history" ||
@@ -435,6 +562,8 @@ async function startPluginRunner(
             );
             signal.throwIfAborted();
             if (listed.status === "timeout") throw new RunnerError("timeout");
+            if (listed.status === "ok" && !remember(work, listed.ids))
+              return denied(call, "budget_exceeded");
             return listed.status === "ok"
               ? {
                   id: call.id,
@@ -463,6 +592,8 @@ async function startPluginRunner(
             );
             signal.throwIfAborted();
             if (found.status === "timeout") throw new RunnerError("timeout");
+            if (found.status === "ok" && !remember(work, found.ids))
+              return denied(call, "budget_exceeded");
             return found.status === "ok"
               ? { id: call.id, ok: true, result: found.record }
               : denied(call, found.status);
@@ -559,21 +690,21 @@ async function startPluginRunner(
                 return denied(call, "invalid");
               }
             }
-            const written = await writePluginRecord(
-              pools.business,
-              target,
-              token,
-              {
-                op,
-                resource,
-                recordKey,
-                fields: writeFields,
-                ...(policy ? { policy } : {}),
-                ...(typeof expectedVersion === "number" ? { expectedVersion } : {}),
-                ...(typeof idempotencyKey === "string" ? { idempotencyKey } : {}),
-              },
-              bounds,
-            );
+            const write: PluginRecordWrite = {
+              op,
+              resource,
+              recordKey,
+              fields: writeFields,
+              ...(policy ? { policy } : {}),
+              ...(typeof expectedVersion === "number" ? { expectedVersion } : {}),
+              ...(typeof idempotencyKey === "string" ? { idempotencyKey } : {}),
+            };
+            if (work) {
+              work.staged.push(write);
+              const version = op === "create" ? 1 : Number(expectedVersion) + 1;
+              return { id: call.id, ok: true, result: { status: "staged", recordKey, version } };
+            }
+            const written = await writePluginRecord(pools.business, target, token, write, bounds);
             signal.throwIfAborted();
             if (written.status === "timeout") throw new RunnerError("timeout");
             if (written.status === "saved" || written.status === "replayed") {
@@ -738,7 +869,7 @@ async function startPluginRunner(
                  lateral jsonb_array_elements(p.manifest->'actions') a
                where p.package_digest = $3 and p.code_digest = $4
                  and (a->>'id') || '@' || (a->>'version') = $5
-                 and not (a ? 'record')
+                 and not (a ? 'record') and not (a ? 'interactive')
              ) as result`
           : "select (count(*) > 0) as result from weft.plugin_private_live($1, $2)";
       const current = async (signal: AbortSignal) => {

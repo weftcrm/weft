@@ -141,6 +141,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0128_record_permission.sql",
     "packages/core/migrations/0129_technical_holder.sql",
     "packages/core/migrations/0130_checked_lines.sql",
+    "packages/core/migrations/0131_interactive_operations.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",

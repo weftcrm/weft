@@ -525,6 +525,26 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
         );
       }
     }
+    if (action.interactive) {
+      const { purpose, reads } = action.interactive;
+      sentences.push(
+        lang === "it"
+          ? `Risponde a una persona che attende, dalla scheda di un contatto, con ${reference}.`
+          : `Answers a person who waits, from one contact, with ${reference}.`,
+      );
+      if (purpose)
+        sentences.push(
+          lang === "it"
+            ? `Funziona solo con il consenso attivo per ${declared(purpose)}.`
+            : `Works only with live consent for ${declared(purpose)}.`,
+        );
+      if (reads)
+        sentences.push(
+          lang === "it"
+            ? `Con ${reference} legge anche i record aziendali ${reads.map(declared).join(", ")}.`
+            : `With ${reference} it also reads the company records ${reads.map(declared).join(", ")}.`,
+        );
+    }
     for (const effect of action.effects) {
       const sentence = SIDE_EFFECT[effect]?.[lang];
       if (sentence) sentences.push(sentence);
