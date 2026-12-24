@@ -8262,6 +8262,38 @@ async function openDealAndQuote(page: Page, deal: string, title: string) {
   await expectAt(page, /code=created$/);
 }
 
+/** Holds the real answer of the next server action of a quote page. */
+async function holdAnswer(page: Page) {
+  const actions = "**/vendite/quotes/**";
+  let release = () => {};
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let ready = () => {};
+  const answered = new Promise<void>((resolve) => {
+    ready = resolve;
+  });
+  let taken = false;
+  const late = async (route: Route) => {
+    if (taken || !route.request().headers()["next-action"]) return route.fallback();
+    taken = true;
+    const response = await route.fetch();
+    ready();
+    await released;
+    await route.fulfill({ response });
+  };
+  await page.route(actions, late);
+  return {
+    answered,
+    release: async () => {
+      const arrived = page.waitForResponse((r) => !!r.request().headers()["next-action"]);
+      release();
+      await (await arrived).finished();
+      await page.unroute(actions, late);
+    },
+  };
+}
+
 test("S42 accepts a sale across two sites on a fresh install", async ({ browser }) => {
   test.setTimeout(150_000);
   const company = randomUUID();
@@ -8792,36 +8824,6 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         );
         // An opening that was already on its way when the server refused, or when the person
         // asked again, shows nothing and leaves the message. Its real answer is held here.
-        const actions = "**/vendite/quotes/**";
-        const holdOpening = async () => {
-          let release = () => {};
-          const released = new Promise<void>((resolve) => {
-            release = resolve;
-          });
-          let ready = () => {};
-          const answered = new Promise<void>((resolve) => {
-            ready = resolve;
-          });
-          let taken = false;
-          const late = async (route: Route) => {
-            if (taken || !route.request().headers()["next-action"]) return route.fallback();
-            taken = true;
-            const response = await route.fetch();
-            ready();
-            await released;
-            await route.fulfill({ response });
-          };
-          await page.route(actions, late);
-          return {
-            answered,
-            release: async () => {
-              const arrived = page.waitForResponse((r) => !!r.request().headers()["next-action"]);
-              release();
-              await (await arrived).finished();
-              await page.unroute(actions, late);
-            },
-          };
-        };
         const file = documents.locator("a[download]");
         const gone = documents.getByText(
           "Il documento non è più in questa pagina. Aprilo di nuovo.",
@@ -8838,7 +8840,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         // The rest of the preview is still on the page: an answer that is not used leaves it.
         const kept = documents.getByText(/^Campi esclusi · /);
         const fields = (await kept.textContent()) ?? "";
-        const refusedOpening = await holdOpening();
+        const refusedOpening = await holdAnswer(page);
         await open();
         await refusedOpening.answered;
         await page.route(checked, (route) => route.fulfill({ status: 403, body: "" }), {
@@ -8853,11 +8855,11 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await expect(kept).toHaveText(fields);
         // The second request waits for the first one, so the page shows the first answer, if at
         // all, while the second is still held.
-        const first = await holdOpening();
+        const first = await holdAnswer(page);
         await open();
         await first.answered;
         await open();
-        const second = await holdOpening();
+        const second = await holdAnswer(page);
         await first.release();
         await second.answered;
         await expect(file).toHaveCount(0);
@@ -8974,7 +8976,41 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           await expect(documents).toContainText(
             "La revoca chiude tutti i link di questo preventivo, anche quello del preventivo intero e quelli che potresti non vedere.",
           );
+          // The link of an issue is shown once. A refusal while its answer is on the way hides it:
+          // the page says how to find the document and how to replace the link.
+          const link = documents.locator("code", { hasText: "/files/s?file=" });
+          const listed = documents.locator("form span", { hasText: / · [0-9a-f-]{36}$/ });
+          const issue = async (refused: boolean) => {
+            await documents.getByRole("button", { name: "Anteprima" }).first().click();
+            const confirm = documents.getByRole("button", { name: "Conferma emissione" });
+            await expect(confirm).toBeVisible();
+            const answer = await holdAnswer(page);
+            await confirm.click();
+            await answer.answered;
+            if (refused) {
+              const checked = page.waitForResponse("**/vendite/quotes/document");
+              await page.evaluate(() => window.dispatchEvent(new Event("online")));
+              expect((await checked).status()).toBe(403);
+              await expect(documents.locator("a[download]")).toHaveCount(0);
+            }
+            await answer.release();
+            await expect(documents.locator("button[aria-busy=true]")).toHaveCount(0);
+          };
+          await issue(true);
+          await expect(documents).toContainText("Il documento potrebbe essere stato emesso.");
+          await expect(documents).toContainText("il nuovo link chiude quello precedente");
+          await expect(link).toHaveCount(0);
+          await page.reload();
+          await expect(link).toHaveCount(0);
+          await expect(listed).toHaveCount(1);
+          const first = (await listed.textContent()) ?? "";
+          await issue(false);
+          await expect(link).toHaveCount(1);
+          await expect(documents).not.toContainText("potrebbe essere stato emesso");
+          await expect(listed).toHaveCount(1);
+          await expect(listed).not.toHaveText(first);
           await documents.getByRole("button", { name: "Revoca tutti i link" }).click();
+          await expect(link).toHaveCount(0);
           await expect(documents.getByRole("status")).toBeVisible();
           await expect(documents).toContainText("quelli che potresti non vedere");
         }

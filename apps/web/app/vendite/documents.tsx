@@ -112,18 +112,31 @@ export function Documents({ quote, list, it, order, lines, accepted }: Documents
   // The file is held apart from the rest of the answer, so that it can leave the page alone.
   const [file, setFile] = useState<{ id: string; pdf: string }>();
   const [removed, setRemoved] = useState(false);
+  // So is the link of an issue. Without its address, it is a link that the page may not show.
+  const [issued, setIssued] = useState<{ url?: string }>();
   // Every request and every refusal takes the next number. A document that arrives under an
   // earlier number is old: it changes nothing, so the message about the refusal stays, and so
   // does the preview with its excluded fields. An answer without a document is never old: it
-  // says what happened, and the link of an issue is shown only once.
+  // says what happened. But whoever is at the page after a refusal may be another person, so an
+  // issue sent before it says only where to find the document, never its link.
   const turn = useRef(0);
+  const refusal = useRef(0);
   const [state, send] = useActionState(
-    async (previous: Omit<DocumentState, "pdf">, request: { turn: number; data: FormData }) => {
-      const { pdf, ...rest } = await documentAction({}, request.data);
-      if (request.turn !== turn.current) return pdf ? previous : rest;
+    async (
+      previous: Omit<DocumentState, "pdf" | "url">,
+      request: { turn: number; data: FormData },
+    ) => {
+      const { pdf, url, ...rest } = await documentAction({}, request.data);
+      const current = request.turn === turn.current;
+      if (pdf && !current) return previous;
+      const refused = request.turn < refusal.current;
+      const done = request.data.get("mode") === "confirm" && (url || rest.id);
       startTransition(() => {
-        setFile(pdf && rest.id ? { id: rest.id, pdf } : undefined);
-        setRemoved(false);
+        if (current) {
+          setFile(pdf && rest.id ? { id: rest.id, pdf } : undefined);
+          setRemoved(false);
+        }
+        setIssued(done && refused ? {} : url ? { url } : undefined);
       });
       return rest;
     },
@@ -137,8 +150,9 @@ export function Documents({ quote, list, it, order, lines, accepted }: Documents
   useEffect(() => {
     if (!shown) return;
     return watchDocument(quote, shown, () => {
-      turn.current++;
+      refusal.current = ++turn.current;
       setFile(undefined);
+      setIssued((link) => link && {});
       setRemoved(true);
     });
   }, [quote, shown]);
@@ -255,7 +269,20 @@ export function Documents({ quote, list, it, order, lines, accepted }: Documents
           ) : null}
         </>
       )}
-      {state.message ? <p role="status">{state.message}</p> : null}
+      {issued && !issued.url ? (
+        <p role="status">
+          {it
+            ? "Il documento potrebbe essere stato emesso. Chi accede di nuovo lo trova nell’elenco."
+            : "The document may have been issued. A person who signs in again finds it in the list."}
+          {order
+            ? null
+            : it
+              ? " Il link non è mostrato qui. Dalla stessa riga si crea un nuovo link, con Anteprima e poi Conferma emissione: il nuovo link chiude quello precedente."
+              : " The link is not shown here. The same line creates a new link, with Preview and then Confirm issue: the new link closes the previous one."}
+        </p>
+      ) : state.message ? (
+        <p role="status">{state.message}</p>
+      ) : null}
       {removed ? (
         <p role="status">
           {it
@@ -291,9 +318,9 @@ export function Documents({ quote, list, it, order, lines, accepted }: Documents
           <Submit primary label={it ? "Conferma emissione" : "Confirm issue"} />
         </form>
       ) : null}
-      {state.url ? (
+      {issued?.url ? (
         <p className="form__notice">
-          {it ? "Copia ora il link." : "Copy the link now."} <code>{state.url}</code>
+          {it ? "Copia ora il link." : "Copy the link now."} <code>{issued.url}</code>
         </p>
       ) : null}
     </section>
