@@ -25,8 +25,10 @@ import {
   JOBS_ROLE,
   type LineItem,
   linkPrice,
+  listPriceLists,
   listPrices,
   listProducts,
+  listVariants,
   type PersonActor,
   parsePrivateTrustConfig,
   previewCheckedQuoteLine,
@@ -40,6 +42,7 @@ import {
   withCompany,
 } from "@weft/core";
 import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
+import { NextRequest } from "next/server";
 import type pg from "pg";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, expect, it, vi } from "vitest";
@@ -50,12 +53,17 @@ import {
   type PriceChange,
   setPriceAction,
 } from "../../app/vendite/price-lists/actions";
+import { POST } from "../../app/vendite/price-lists/import/route";
 import PriceListsPage from "../../app/vendite/price-lists/page";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
 import { fakeRequest, resetFakeRequest } from "../fake-request";
 import { withShelfLines } from "../shelf-lines";
 
 vi.mock("next/headers", () => import("../fake-request"));
+vi.mock("next/navigation", async (original) => ({
+  ...(await original<typeof import("next/navigation")>()),
+  useRouter: () => ({ refresh: vi.fn() }),
+}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const BASE = "http://127.0.0.1:3100";
@@ -71,6 +79,7 @@ const trustText = encodePrivateTrustConfig({
 });
 let db: TestDatabase;
 let business: pg.Pool;
+let admin: pg.Client;
 let folder: string;
 let owner: PersonActor;
 let seller: PersonActor;
@@ -94,6 +103,7 @@ beforeAll(async () => {
   await writeFile(join(folder, "trust.json"), trustText);
   db = await createTestDatabase();
   business = db.pool(BUSINESS_ROLE);
+  admin = await db.connect("admin");
   const runtime = db.pool(RUNTIME_ROLE);
   await Promise.all([closeRuntimePool(), closeBusinessPool(), closePluginHostPool()]);
   for (const [name, value] of Object.entries({
@@ -201,7 +211,9 @@ afterAll(async () => {
 
 /** A new price of the list, and what the page of the price lists knows about it. */
 async function newPrice(name: string, amount: bigint) {
-  const [product] = await listProducts(business, company, owner);
+  const product = (await listProducts(business, company, owner)).find(
+    (one) => one.name === "Shelf",
+  );
   const variant = await createVariant(business, company, owner, product?.id, name);
   await setPrice(business, company, owner, list, variant, amount);
   const now = async () =>
@@ -367,4 +379,271 @@ it("links a price to an article once, and the article can be sold from then on",
     done: false,
   });
   expect(await sold()).toMatchObject({ text: "Shelf Pine 70 cm", amountMinor: "8000" });
+});
+
+const shelf = (width: number, model = "pine") => ({ kind: KIND, item: { model, width } });
+const file = (rows: readonly unknown[], name = "Showroom prices", vatIncluded = true) =>
+  JSON.stringify({ list: { name, currency: "EUR", vatIncluded }, rows });
+/** The answer of the import to a person, and its exam when `digest` is absent. */
+async function send(text: string, digest?: string, person = owner, more = {}) {
+  const body = new FormData();
+  body.set("file", new File([text], "private-name.json"));
+  if (digest !== undefined) body.set("digest", digest);
+  const headers = { cookie: cookieOf(person), origin: BASE, ...more };
+  const url = `${BASE}/vendite/price-lists/import`;
+  const response = await POST(new NextRequest(url, { method: "POST", headers, body }));
+  const said = await response.text();
+  return { code: response.status, said, ...(said ? JSON.parse(said) : {}) };
+}
+/** What Sales and its history hold. */
+async function held() {
+  const read = [listPriceLists, listProducts, listVariants, listPrices] as const;
+  const counts: number[] = [];
+  for (const list of read) counts.push((await list(business, company, owner)).length);
+  const { rows } = await admin.query(
+    "select count(*)::int n from weft.audit_facts where company_id = $1",
+    [company],
+  );
+  return [...counts, rows[0].n];
+}
+const more = (before: number[], ...added: number[]) =>
+  before.map((count, index) => count + (added[index] ?? 0));
+/** Does `work` while another save holds the catalogue, until `waiting` calls wait for it. */
+async function during<T>(waiting: number, work: () => Promise<T>, change?: string): Promise<T> {
+  const other = await db.connect("admin");
+  try {
+    await other.query("begin");
+    await other.query("select weft.lock_team($1)", [company]);
+    if (change) await other.query(change);
+    const answer = work();
+    await expect
+      .poll(async () => {
+        const { rows } = await admin.query(
+          "select count(*)::int n from pg_locks where locktype='advisory' and not granted and database=(select oid from pg_database where datname=current_database())",
+        );
+        return rows[0].n;
+      })
+      .toBe(waiting);
+    await other.query("commit");
+    return await answer;
+  } finally {
+    await other.end();
+  }
+}
+
+it("explains a file of prices, imports it whole, and writes nothing the second time", async () => {
+  const text = file(
+    [
+      { product: "Shelf", variant: "Pine 60", cents: 8_123, article: shelf(60) },
+      { product: "Bench", variant: "Short", cents: 5_123 },
+      { product: "Bench", variant: "Long", cents: 7_123, article: null },
+    ],
+    "Winter",
+  );
+  let before = await held();
+  const exam = await send(text);
+  expect(exam).toMatchObject({
+    code: 200,
+    status: "examined",
+    rows: 3,
+    findings: {
+      new: [
+        { field: "list", rows: [] },
+        { field: "article", rows: [1] },
+        { field: "price", rows: [1, 2, 3] },
+        { field: "variant", rows: [1, 2, 3] },
+        { field: "product", rows: [2] },
+      ],
+      equal: [],
+      refused: [],
+    },
+  });
+  expect(exam.said).not.toMatch(/Winter|Bench|Pine|123|private-name/);
+  expect(await held()).toEqual(before);
+
+  const barrier = vi.mocked(gate.targetBarrierStatus);
+  // The runner stops being ready between the first questions and the save.
+  for (const status of ["barrier_ready", "barrier_ready", "barrier_report_missing"] as const)
+    barrier.mockResolvedValueOnce(status);
+  expect(await send(text, exam.digest)).toMatchObject({ status: "catalog_off" });
+  before = more(before, 0, 0, 0, 0, 1);
+  expect(await held()).toEqual(before);
+  barrier.mockClear();
+  expect(await send(text, exam.digest)).toMatchObject({ code: 200, status: "imported", rows: 3 });
+  // Twice before the save and once in it, and not again for each row.
+  expect(barrier).toHaveBeenCalledTimes(3);
+  // One list, one product, three variants and three prices, each with its line of history, and a link.
+  const after = more(before, 1, 1, 3, 3, 9);
+  expect(await held()).toEqual(after);
+  const winter = (await listPriceLists(business, company, owner)).find(
+    ({ name }) => name === "Winter",
+  );
+  expect(winter).toMatchObject({ vatIncluded: true });
+  const saved = (await listPrices(business, company, owner)).filter(
+    ({ priceListId }) => priceListId === winter?.id,
+  );
+  expect(saved.map(({ amountMinor, line }) => [amountMinor, line?.item ?? null])).toEqual(
+    expect.arrayContaining([
+      [8_123n, { model: "pine", width: 60 }],
+      [5_123n, null],
+      [7_123n, null],
+    ]),
+  );
+  // The answer to the confirmation was lost, or the person begins again.
+  for (const digest of [exam.digest, undefined])
+    expect(await send(text, digest)).toMatchObject({ status: "already_imported" });
+  expect(await held()).toEqual(after);
+});
+
+it("refuses the whole file for one row that differs from Sales, and changes no price", async () => {
+  const { now, at } = await newPrice("Oak 120", 10_000n);
+  await change({ do: "withdraw", ...(await at()) });
+  const rows = [
+    { product: "Shelf", variant: "Oak 120", cents: 10_000 },
+    { product: "Shelf", variant: "New 1", cents: 4_321 },
+  ];
+  const before = await held();
+  for (const [row, finding] of [
+    [
+      { product: "Shelf", variant: "Oak 80", cents: 12_201, article: shelf(80, "oak") },
+      { field: "price", code: "amount", rows: [3] },
+    ],
+    [
+      { product: "Shelf", variant: "New 2", cents: 1, article: shelf(121) },
+      { field: "article", code: "unknown_article", rows: [3] },
+    ],
+    [
+      { product: "Shelf", variant: "New 2", cents: 1, article: shelf(80, "oak") },
+      { field: "article", code: "article_taken", rows: [3] },
+    ],
+  ] as const) {
+    const answer = await send(file([...rows, row]), "0".repeat(64));
+    expect(answer).toMatchObject({ status: "refused", findings: { refused: [finding] } });
+  }
+  expect(await send(file(rows, "Showroom prices", false))).toMatchObject({
+    findings: { refused: [{ field: "list", code: "vat", rows: [] }] },
+  });
+  expect(await held()).toEqual(before);
+
+  // A withdrawn price with the same amount stays withdrawn.
+  const text = file(rows);
+  const exam = await send(text);
+  expect(exam.findings.equal).toEqual([
+    { field: "price", rows: [1] },
+    { field: "withdrawn", rows: [1] },
+  ]);
+  expect(await send(text, exam.digest)).toMatchObject({ status: "imported" });
+  expect(await now()).toMatchObject({ amountMinor: 10_000n, withdrawn: true });
+  expect(await held()).toEqual(more(before, 0, 0, 1, 1, 2));
+});
+
+it("imports once for two confirmations, and asks for a new exam after a change", async () => {
+  const text = file([{ product: "Table", variant: "Round", cents: 30_000 }], "Spring");
+  const { digest } = await send(text);
+  const before = await held();
+  const answers = await during(2, () => Promise.all([send(text, digest), send(text, digest)]));
+  expect(answers.map(({ status }) => status).sort()).toEqual(["already_imported", "imported"]);
+  const once = more(before, 1, 1, 1, 1, 4);
+  expect(await held()).toEqual(once);
+
+  // Another file, or another Sales, than the one of the exam.
+  const next = (cents: number) => file([{ product: "Table", variant: "Square", cents }], "Spring");
+  const exam = await send(next(31_000));
+  expect(await send(next(31_001), exam.digest)).toMatchObject({ status: "exam_again" });
+  // The other person saves first, while the confirmation waits.
+  const add = `insert into weft.product_variants (company_id, product_id, name)
+    select company_id, id, 'Square' from weft.products where name = 'Table'`;
+  expect(await during(1, () => send(next(31_000), exam.digest), add)).toMatchObject({
+    status: "exam_again",
+  });
+  // The history has a line for the attempt that was refused under the lock.
+  expect(await held()).toEqual(more(once, 0, 0, 1, 0, 1));
+});
+
+it("saves nothing of a file whose last row fails, and logs no value of it", async () => {
+  await admin.query(
+    "alter table weft.prices add constraint test_last check (amount_minor <> 66601)",
+  );
+  const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+  try {
+    const text = file(
+      [
+        { product: "Lamp", variant: "Small", cents: 66_600 },
+        { product: "Lamp", variant: "Large", cents: 66_601 },
+      ],
+      "Autumn",
+    );
+    const { digest } = await send(text);
+    const before = await held();
+    const failed = await send(text, digest);
+    expect(failed).toMatchObject({ code: 500, said: '{"status":"unavailable"}' });
+    // The history says that an attempt failed, and nothing else.
+    expect(await held()).toEqual(more(before, 0, 0, 0, 0, 1));
+    expect(log).toHaveBeenCalled();
+    expect(JSON.stringify(log.mock.calls)).not.toMatch(/6660|Lamp|Autumn/);
+  } finally {
+    log.mockRestore();
+    await admin.query("alter table weft.prices drop constraint test_last");
+  }
+});
+
+/** A body of this many KiB, and how many of them the route read. */
+async function stream(size: number, person: PersonActor, origin = BASE) {
+  const sent = { size: 0 };
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull(controller) {
+        if (sent.size === size) return controller.close();
+        sent.size++;
+        controller.enqueue(new Uint8Array(1024));
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const type = "multipart/form-data; boundary=----weft";
+  const headers = { cookie: cookieOf(person), origin, "content-type": type };
+  const init = { method: "POST", headers, body, duplex: "half" };
+  const response = await POST(new NextRequest(`${BASE}/`, init as never));
+  return [response.status, await response.text(), sent.size];
+}
+
+it("reads no file without the right or a verified tax regime, and says which", async () => {
+  // The ready role of Giulia adds prices and does not tie them to an article. Luca reads.
+  const plain = { product: "Shelf", variant: "Ash", cents: 900 };
+  expect(await send(file([plain]), undefined, seller)).toMatchObject({ status: "examined" });
+  expect(await send(file([{ ...plain, article: shelf(99) }]), undefined, seller)).toMatchObject({
+    findings: { refused: [{ field: "article", code: "article_right", rows: [1] }] },
+  });
+  expect(await stream(9, reader)).toEqual([403, "", 0]);
+  expect(await stream(9, owner, "https://other.example")).toEqual([403, "", 0]);
+  const [code, said, size] = await stream(1000, owner);
+  expect([code, said]).toEqual([413, '{"status":"file_too_large"}']);
+  expect(size).toBeLessThanOrEqual(74);
+  expect(await stream(1, owner)).toEqual([400, '{"status":"file_invalid"}', 1]);
+  expect(await send("{}")).toMatchObject({ code: 200, said: '{"status":"file_invalid"}' });
+  expect(await priceLists(seller)).toContain("Import prices");
+  expect(await priceLists(reader)).not.toContain("Import prices");
+
+  await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+  // The plugins that need Sales go off with it, so all of them come back together.
+  const turn = (state: string) => admin.query("update weft.plugins set state = $1", [state]);
+  await turn("disabled");
+  try {
+    expect(await stream(9, owner)).toEqual([200, '{"status":"catalog_off"}', 0]);
+  } finally {
+    await turn("enabled");
+  }
+
+  await installOfficialPlugin(business, company, owner, "com.weft.tax-sm");
+  await selectRegime(business, company, owner, "sm");
+  try {
+    expect(await stream(9, owner)).toEqual([200, '{"status":"regime_unverified"}', 0]);
+    const page = await priceLists(owner);
+    expect(page).toContain("chosen but not verified yet");
+    expect(page).toMatch(/href="\/vendite\/tax">Record the accountant/);
+    expect(page).not.toContain('type="file"');
+  } finally {
+    await selectRegime(business, company, owner, "it");
+  }
+  expect(await priceLists(owner)).toContain('type="file"');
 });

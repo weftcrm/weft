@@ -10,7 +10,7 @@ node scripts/screen-mutants.mjs second-policy guard-webrtc
 
 Where two guards stop the same thing, the row removes both, because one alone changes nothing that a test can see: `guard-webrtc` and `guard-history` also remove the check in front of the publisher's script, `guard-links` and `guard-new-names` also remove the check at the end of the guard, `guard-checks-itself` weakens both checks of the guard, and `only-weft-page` also removes `frame-ancestors`.
 
-**Measured on 2026-12-24:** all 48 rows were caught, in the engine or on the server in the last column.
+**Measured on 2026-12-24:** all 67 rows were caught, in the engine or on the server in the last column.
 
 | Row                   | What it protects                                                      | Measured in   |
 | --------------------- | --------------------------------------------------------------------- | ------------- |
@@ -58,6 +58,25 @@ Where two guards stop the same thing, the row removes both, because one alone ch
 | `price-same`          | A second press of the same button says that nothing was saved.        | PostgreSQL 19 |
 | `price-controls`      | The page offers a withdrawal only to who may withdraw.                | PostgreSQL 19 |
 | `price-once`          | A price with an article is not offered for another one.               | PostgreSQL 19 |
+| `import-origin`       | Only a page of Weft sends a file of prices.                           | PostgreSQL 19 |
+| `import-unread`       | No byte of a file is read while Sales or the tax regime is not ready. | PostgreSQL 19 |
+| `import-body`         | The server stops reading a body that is too large.                    | PostgreSQL 19 |
+| `import-right`        | Who may not add prices sends no file.                                 | PostgreSQL 19 |
+| `import-sales`        | No import while Sales is off.                                         | PostgreSQL 19 |
+| `import-regime`       | No import before the tax regime is verified.                          | PostgreSQL 19 |
+| `import-digest`       | A confirmation is for the file and the prices of its exam.            | PostgreSQL 19 |
+| `import-lock`         | Two confirmations wait for each other.                                | PostgreSQL 19 |
+| `import-again`        | The exam is repeated under the lock of the save.                      | PostgreSQL 19 |
+| `import-trace`        | The second of two confirmations says that the prices are there.       | PostgreSQL 19 |
+| `import-barrier`      | The save asks again whether Sales is on.                              | PostgreSQL 19 |
+| `import-whole`        | One refused row refuses the file.                                     | PostgreSQL 19 |
+| `import-amount`       | Another amount than the one in Sales is refused.                      | unit test     |
+| `import-withdrawn`    | A withdrawn price gets no article.                                    | unit test     |
+| `import-article`      | An article that the plugin does not know is refused.                  | unit test     |
+| `import-link`         | Who may not link a price imports no article.                          | unit test     |
+| `import-closed`       | The file has only its own fields.                                     | unit test     |
+| `import-rows`         | A file has at most 200 prices.                                        | unit test     |
+| `import-bytes`        | A file has at most 64 KB.                                             | unit test     |
 | `card-operation`      | A screen names only interactive operations.                           | manifest      |
 | `card-tab`            | The plugin has the tab that opens the screen.                         | manifest      |
 | `card-twice`          | A screen id appears once.                                             | manifest      |

@@ -1,0 +1,277 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// The exam of a file of prices: what it holds, compared with what Sales holds. It reads no database
+// and writes nothing. An import runs it twice: to explain the file to the person, and again under the
+// lock of the company, in the transaction that saves.
+import { createHash } from "node:crypto";
+import { parseBoundedJson } from "@weft/plugin-manifest";
+import type { LineItem, PricedKind } from "./catalog.ts";
+import { MONEY_CAP } from "./tax.ts";
+
+export const MAX_PRICE_FILE_BYTES = 64 * 1024;
+/** A save holds the lock of the company: 200 new linked prices take about five seconds. */
+export const MAX_PRICE_FILE_ROWS = 200;
+
+interface Article {
+  readonly kind: string;
+  readonly item: LineItem;
+}
+/** The rows are unknown until the exam looks at each one, so it can say which are wrong. */
+export interface PriceFile {
+  readonly list: { readonly name: string; readonly vatIncluded: boolean };
+  readonly rows: readonly unknown[];
+}
+/** What Sales holds now, from the statement SALES_PRICES. */
+export interface SalesPrices {
+  readonly lists: readonly { id: string; name: string; vat_included: boolean }[];
+  readonly products: readonly { id: string; name: string }[];
+  readonly variants: readonly { id: string; product_id: string; name: string }[];
+  readonly prices: readonly {
+    id: string;
+    price_list_id: string;
+    variant_id: string;
+    amount_minor: number;
+    withdrawn: boolean;
+    line_kind: string | null;
+    line_item: LineItem | null;
+  }[];
+  readonly kinds: readonly PricedKind[];
+}
+/** One question, so every part of the answer is of the same moment. */
+export const SALES_PRICES = `select jsonb_build_object(
+  'lists', (select coalesce(jsonb_agg(l), '[]') from weft.catalog_price_lists() l),
+  'products', (select coalesce(jsonb_agg(p), '[]') from weft.catalog_products() p),
+  'variants', (select coalesce(jsonb_agg(v), '[]') from weft.catalog_variants() v),
+  'prices', (select coalesce(jsonb_agg(p), '[]') from weft.catalog_prices() p),
+  'kinds', weft.catalog_line_kinds()) as sales`;
+
+export type PriceImportField =
+  "list" | "row" | "product" | "variant" | "price" | "article" | "withdrawn";
+export type PriceImportCode =
+  /** Not a value of this field, or a field that the file cannot have. */
+  | "invalid"
+  /** The file names the same thing twice. */
+  | "repeated"
+  /** Sales has more than one with this name. */
+  | "ambiguous"
+  | "vat"
+  | "amount"
+  /** Sales has this price for another article, or for none. */
+  | "other_article"
+  | "unknown_article"
+  | "plugin_off"
+  | "article_taken"
+  | "article_withdrawn"
+  | "article_right";
+/** A line of the explanation: a field and the numbers of its rows, never a value of the file. */
+export interface PriceImportFinding {
+  readonly field: PriceImportField;
+  readonly code?: PriceImportCode;
+  readonly rows: readonly number[];
+}
+export interface PriceImportFindings {
+  readonly new: readonly PriceImportFinding[];
+  readonly equal: readonly PriceImportFinding[];
+  readonly refused: readonly PriceImportFinding[];
+}
+
+// The form of a name in the database, and no half of a character, which it would save as another one.
+const NAME = /^[^\p{Cc}\p{Cs}]{1,80}$/u;
+const isName = (value: unknown): value is string =>
+  typeof value === "string" && NAME.test(value) && value.trim() !== "";
+function closed(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.keys(value).every((key) => keys.includes(key))
+  );
+}
+
+/** The file, or why it is not one. No error leaves here: that of JSON.parse quotes the file. */
+export function readPriceFile(
+  bytes: Uint8Array,
+): PriceFile | "file_invalid" | "file_too_large" | "too_many_rows" {
+  if (bytes.byteLength > MAX_PRICE_FILE_BYTES) return "file_too_large";
+  try {
+    const parsed = parseBoundedJson(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    const file = "value" in parsed && closed(parsed.value, ["list", "rows"]) && parsed.value;
+    if (!file || !closed(file.list, ["name", "currency", "vatIncluded"])) return "file_invalid";
+    const { name, currency, vatIncluded } = file.list;
+    if (!isName(name) || currency !== "EUR" || typeof vatIncluded !== "boolean")
+      return "file_invalid";
+    if (!Array.isArray(file.rows) || file.rows.length === 0) return "file_invalid";
+    if (file.rows.length > MAX_PRICE_FILE_ROWS) return "too_many_rows";
+    return { list: { name, vatIncluded }, rows: file.rows };
+  } catch {
+    return "file_invalid";
+  }
+}
+
+const articleKey = ({ kind, item }: Article) =>
+  JSON.stringify([kind, ...Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1))]);
+
+/** The question that the database asks again when it links a price. */
+function articleProblem({ kind, item }: Article, kinds: readonly PricedKind[]) {
+  const known = kinds.find(({ key }) => key === kind);
+  if (!known) return "unknown_article";
+  if (!known.item) return "plugin_off";
+  const fits = known.item.every(({ key, values, min = 0, max = -1 }) => {
+    const value = Object.hasOwn(item, key) ? item[key] : undefined;
+    return values
+      ? typeof value === "string" && Object.hasOwn(values, value)
+      : Number.isInteger(value) && (value as number) >= min && (value as number) <= max;
+  });
+  return fits && Object.keys(item).length === known.item.length ? undefined : "unknown_article";
+}
+
+/** What the import does for one row. The ids are those of Sales, and null for what is not there. */
+export interface PricePlanRow {
+  readonly product: string;
+  readonly variant: string;
+  readonly cents: number;
+  readonly article: Article | null;
+  readonly productId: string | null;
+  readonly variantId: string | null;
+  /** The price that Sales already has, with the same amount. */
+  readonly priceId: string | null;
+}
+export interface PriceExam {
+  readonly findings: PriceImportFindings;
+  readonly listId: string | null;
+  /** Only the rows with something to write. */
+  readonly plan: readonly PricePlanRow[];
+  /** A price that Sales already has, when it has all of them: the file was imported before. */
+  readonly imported: { id: string; amountMinor: string; withdrawn: boolean } | null;
+  /** Says whether a second exam found the same file, the same answer and the same rows of Sales. */
+  readonly digest: string;
+}
+
+export function examinePrices(
+  { list, rows }: PriceFile,
+  sales: SalesPrices,
+  /** Whether the person may tie a price to an article. The database asks again. */
+  mayLink: boolean,
+): PriceExam {
+  const found = { new: new Map(), equal: new Map(), refused: new Map() } as Record<
+    keyof PriceImportFindings,
+    Map<string, { field: PriceImportField; code?: PriceImportCode; rows: number[] }>
+  >;
+  const say = (
+    where: keyof PriceImportFindings,
+    row: number | null,
+    field: PriceImportField,
+    code?: PriceImportCode,
+  ) => {
+    const key = `${field} ${code}`;
+    const finding = found[where].get(key) ?? { field, ...(code && { code }), rows: [] };
+    if (row !== null) finding.rows.push(row);
+    found[where].set(key, finding);
+  };
+
+  const lists = sales.lists.filter(({ name }) => name === list.name);
+  const [known] = lists;
+  if (lists.length > 1) say("refused", null, "list", "ambiguous");
+  else if (!known) say("new", null, "list");
+  else if (known.vat_included !== list.vatIncluded) say("refused", null, "list", "vat");
+
+  const plan: PricePlanRow[] = [];
+  let there: PriceExam["imported"] = null;
+  const seen = new Set<string>();
+  const articles = new Set<string>();
+  const added = new Set<string>();
+  /** Looks at one row, and gives what refuses it. */
+  const look = (raw: unknown, row: number): [PriceImportField, PriceImportCode] | undefined => {
+    if (!closed(raw, ["product", "variant", "cents", "article"])) return ["row", "invalid"];
+    const { product, variant, cents, article = null } = raw;
+    if (!isName(product)) return ["product", "invalid"];
+    if (!isName(variant)) return ["variant", "invalid"];
+    if (!Number.isSafeInteger(cents) || (cents as number) < 0 || (cents as number) > MONEY_CAP)
+      return ["price", "invalid"];
+    if (
+      article !== null &&
+      !(
+        closed(article, ["kind", "item"]) &&
+        typeof article.kind === "string" &&
+        closed(article.item, Object.keys(article.item ?? {}))
+      )
+    )
+      return ["article", "invalid"];
+    const item = article as Article | null;
+
+    const name = JSON.stringify([product, variant]);
+    if (seen.has(name)) return ["row", "repeated"];
+    seen.add(name);
+    const products = sales.products.filter((one) => one.name === product);
+    if (products.length > 1) return ["product", "ambiguous"];
+    const productId = products[0]?.id ?? null;
+    const variants = sales.variants.filter(
+      (one) => one.product_id === productId && one.name === variant,
+    );
+    if (variants.length > 1) return ["variant", "ambiguous"];
+    const variantId = variants[0]?.id ?? null;
+    const price = sales.prices.find(
+      (one) => one.price_list_id === known?.id && one.variant_id === variantId,
+    );
+    if (price && price.amount_minor !== cents) return ["price", "amount"];
+    const current =
+      price?.line_kind && price.line_item
+        ? articleKey({ kind: price.line_kind, item: price.line_item })
+        : null;
+    const wanted = item && articleKey(item);
+    if (current !== null && current !== wanted) return ["article", "other_article"];
+    if (wanted !== null && articles.has(wanted)) return ["article", "repeated"];
+    if (wanted !== null) articles.add(wanted);
+    if (price && current === wanted) {
+      say("equal", row, "price");
+      if (price.withdrawn) say("equal", row, "withdrawn");
+      const { id, withdrawn } = price;
+      there ??= { id, amountMinor: String(cents), withdrawn };
+      return undefined;
+    }
+    if (item && wanted !== null) {
+      const problem = articleProblem(item, sales.kinds);
+      if (problem) return ["article", problem];
+      if (price?.withdrawn) return ["article", "article_withdrawn"];
+      const taken = sales.prices.some(
+        ({ withdrawn, line_kind, line_item }) =>
+          !withdrawn &&
+          line_kind &&
+          line_item &&
+          articleKey({ kind: line_kind, item: line_item }) === wanted,
+      );
+      if (taken) return ["article", "article_taken"];
+      if (!mayLink) return ["article", "article_right"];
+      say("new", row, "article");
+    }
+    if (!price) say("new", row, "price");
+    if (!variantId) say("new", row, "variant");
+    if (!productId && !added.has(product)) say("new", row, "product");
+    added.add(product);
+    plan.push({
+      product,
+      variant,
+      cents: cents as number,
+      article: item,
+      productId,
+      variantId,
+      priceId: price?.id ?? null,
+    });
+    return undefined;
+  };
+  for (const [index, raw] of rows.entries()) {
+    const refused = look(raw, index + 1);
+    if (refused) say("refused", index + 1, ...refused);
+  }
+
+  const findings = {
+    new: [...found.new.values()],
+    equal: [...found.equal.values()],
+    refused: [...found.refused.values()],
+  };
+  const listId = known?.id ?? null;
+  const digest = createHash("sha256")
+    .update(JSON.stringify([list, rows, findings, listId, plan]))
+    .digest("hex");
+  const imported = plan.length || findings.refused.length ? null : there;
+  return { findings, listId, plan, imported, digest };
+}

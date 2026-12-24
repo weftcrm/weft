@@ -584,6 +584,7 @@ describe("auth acceptance gate on the web", () => {
       "/two-factor/recover",
       "/two-factor/verify",
       "/vendite/action",
+      "/vendite/price-lists/import",
       "/vendite/quotes/[id]/accept",
       "/vendite/quotes/[id]/sign",
       "/vendite/quotes/document",

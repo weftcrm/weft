@@ -3,7 +3,8 @@
 // the record history: removing a row, and correcting a recorded check, are
 // later slices. Choosing the regime again is how a selection is replaced.
 
-import type { ActionCall, ActionData, ActionDef } from "./actions.ts";
+import type { ActionCall, ActionData, ActionDef, ActionFollow } from "./actions.ts";
+import { examinePrices, type PriceFile, SALES_PRICES, type SalesPrices } from "./price-exam.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
 
 export const PRODUCT_CREATED = "core.catalog.product_created";
@@ -27,6 +28,58 @@ export const REGIME_CHECKED_REF = `${REGIME_CHECKED}@1`;
 const KEEP = { keepDays: 365 } as const;
 const REMOVE_LATER = "removing a catalog row is a later slice";
 
+/** Sales is no longer as the person saw it in the exam of their file. Nothing is saved. */
+export class PriceImportChangedError extends Error {}
+
+/** The first action of this import has checked the barrier. Nothing outside this file can say so. */
+const CHECKED = Symbol("barrier checked");
+
+/** What the first action of an import of prices carries: the exam to repeat and the other actions. */
+export interface ImportInput {
+  readonly [CHECKED]?: true;
+  readonly exam?: { readonly file: PriceFile; readonly mayLink: boolean; readonly digest: string };
+  readonly then?: readonly ActionFollow[];
+}
+
+/**
+ * An import of prices is a chain of the ordinary actions in one transaction. The first one takes the
+ * lock that every change of the catalogue takes and repeats the exam there: names of lists and
+ * products are not unique in the database, so nothing else stops two imports of one file. It also
+ * checks the barrier for all of them: a check reads the runner from the disk, and the others wait.
+ */
+function importable<Input>(action: ActionDef<Input>): ActionDef<Input & ImportInput> {
+  return {
+    ...action,
+    statements: {
+      ...action.statements,
+      import_seen: "select weft.price_seen($1, $2, null, null, null, null, null, $3, $4)",
+      import_sales: SALES_PRICES,
+    },
+    async run(data, call) {
+      const { exam, then = [], [CHECKED]: checked } = call.input;
+      if (!checked) await requireSalesBarrier();
+      if (exam) {
+        // Without a price to compare it only takes the lock.
+        await data.run("import_seen", [null, null, null, null]);
+        const { rows } = await data.run<{ sales: SalesPrices }>("import_sales");
+        const now = rows[0] && examinePrices(exam.file, rows[0].sales, exam.mayLink);
+        if (now?.imported) {
+          const { id, amountMinor, withdrawn } = now.imported;
+          await data.run("import_seen", [call.callId, id, amountMinor, withdrawn]);
+          return UNCHANGED;
+        }
+        if (now?.digest !== exam.digest) throw new PriceImportChangedError("the exam is old");
+      }
+      const done = await action.run(data, call);
+      const follow = [...(done.follow ?? []), ...then].map((one) => ({
+        ...one,
+        input: { ...(one.input as object), [CHECKED]: true },
+      }));
+      return { ...done, follow };
+    },
+  };
+}
+
 const PRODUCT_CREATED_ACTION: ActionDef<{ id: string; name: string }> = {
   id: PRODUCT_CREATED,
   version: 1,
@@ -38,7 +91,6 @@ const PRODUCT_CREATED_ACTION: ActionDef<{ id: string; name: string }> = {
     create_product: "select weft.catalog_product_create($1, $2, $3) as previous",
   },
   async run(data, call) {
-    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("create_product", [
       call.callId,
       call.input.id,
@@ -59,7 +111,6 @@ const VARIANT_CREATED_ACTION: ActionDef<{ id: string; productId: string; name: s
     create_variant: "select weft.catalog_variant_create($1, $2, $3, $4) as previous",
   },
   async run(data, call) {
-    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("create_variant", [
       call.callId,
       call.input.id,
@@ -93,7 +144,6 @@ const PRICE_LIST_CREATED_ACTION: ActionDef<{
     create_list: "select weft.catalog_price_list_create($1, $2, $3, $4, $5) as previous",
   },
   async run(data, call) {
-    await requireSalesBarrier();
     const written = await data.run<{ previous: string[] | null }>("create_list", [
       call.callId,
       call.input.id,
@@ -149,6 +199,8 @@ const PRICE_SET_ACTION: ActionDef<{
   variantId: string;
   amountMinor: string;
   seen?: SeenInput;
+  /** An import only: the article of a first price, whose id the database gives. */
+  link?: { kind: string; item: string };
 }> = {
   id: PRICE_SET,
   version: 1,
@@ -159,9 +211,9 @@ const PRICE_SET_ACTION: ActionDef<{
   statements: {
     price_seen: PRICE_SEEN,
     set_price: "select weft.catalog_price_set($1, $2, $3, $4) as previous",
+    price_id: "select id from weft.catalog_prices() where price_list_id = $1 and variant_id = $2",
   },
   async run(data, call) {
-    await requireSalesBarrier();
     const next = { amountMinor: call.input.amountMinor, withdrawn: false };
     if (await requireSeen(data, call, next)) return UNCHANGED;
     const written = await data.run<{ previous: string[] | null }>("set_price", [
@@ -170,7 +222,14 @@ const PRICE_SET_ACTION: ActionDef<{
       call.input.variantId,
       call.input.amountMinor,
     ]);
-    return { content: { previous: written.rows[0]?.previous ?? [] } };
+    const content = { previous: written.rows[0]?.previous ?? [] };
+    const { listId, variantId, amountMinor, link } = call.input;
+    if (!link) return { content };
+    const [price] = (await data.run<{ id: string }>("price_id", [listId, variantId])).rows;
+    if (!price) throw new Error("the new price is not there");
+    const seen: SeenInput = { amountMinor, withdrawn: false, kind: null };
+    const target = { kind: "catalog", id: price.id };
+    return { content, follow: [{ action: PRICE_LINKED_REF, target, input: { ...link, seen } }] };
   },
 };
 
@@ -191,7 +250,6 @@ const PRICE_LINKED_ACTION: ActionDef<{ kind: string; item: string; seen: SeenInp
     link_price: "select weft.price_link($1, $2, $3, $4::jsonb) as previous",
   },
   async run(data, call) {
-    await requireSalesBarrier();
     await requireSeen(data, call);
     const written = await data.run<{ previous: string[] | null }>("link_price", [
       call.callId,
@@ -264,12 +322,12 @@ const REGIME_CHECKED_ACTION: ActionDef<{ pluginId: string }> = {
 };
 
 export const CATALOG_ACTIONS = Object.freeze([
-  PRICE_LIST_CREATED_ACTION,
-  PRICE_SET_ACTION,
-  PRICE_LINKED_ACTION,
+  importable(PRICE_LIST_CREATED_ACTION),
+  importable(PRICE_SET_ACTION),
+  importable(PRICE_LINKED_ACTION),
   PRICE_WITHDRAWN_ACTION,
-  PRODUCT_CREATED_ACTION,
+  importable(PRODUCT_CREATED_ACTION),
   REGIME_CHECKED_ACTION,
   REGIME_SELECTED_ACTION,
-  VARIANT_CREATED_ACTION,
+  importable(VARIANT_CREATED_ACTION),
 ]);
