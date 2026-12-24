@@ -583,6 +583,7 @@ describe("auth acceptance gate on the web", () => {
       "/settings/ai/personal/ask",
       "/settings/ai/personal/status",
       "/settings/audit",
+      "/settings/plugins/import",
       "/settings/plugins/private",
       "/sign",
       "/sign-out",

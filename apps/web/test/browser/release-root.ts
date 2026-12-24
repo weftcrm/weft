@@ -114,6 +114,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0135_interactive_person.sql",
   "packages/core/migrations/0137_linked_records.sql",
   "packages/core/migrations/0138_quote_proposal.sql",
+  "packages/core/migrations/0139_settings_import.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",

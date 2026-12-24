@@ -105,3 +105,43 @@ export function workshopFiles(directory: string, executable = true) {
     "screens/guide.js": readFileSync(join(directory, "screens/guide.js"), "utf8"),
   };
 }
+
+/** The files of a package whose owner can import the rates of the workshop from a file. */
+export function withImport<T extends { "manifest.json": string }>(files: T) {
+  const manifest = JSON.parse(files["manifest.json"]);
+  const rates = "workshop.rates";
+  manifest.data.adds.companyRecordTypes.push(rates);
+  manifest.data.companySchemas[rates] = { scope: "company", access: "owner" };
+  manifest.data.grants.push(
+    { resource: rates, op: "read", fields: ["value", "version"] },
+    { resource: rates, op: "create", fields: ["record_key", "label", "value"] },
+    { resource: rates, op: "update", fields: ["value"] },
+  );
+  manifest.actions.push({ id: "workshop.check_rates", version: 1, risk: "read", effects: [] });
+  manifest.imports = [
+    {
+      id: "rates",
+      title: { en: "Workshop rates", it: "Tariffe di laboratorio" },
+      resource: rates,
+      key: "current",
+      maxBytes: 4096,
+      check: "workshop.check_rates@1",
+      fields: {
+        oak: { en: "Oak, per metre", it: "Rovere, al metro" },
+        ash: { en: "Ash, per metre", it: "Frassino, al metro" },
+        hour: { en: "Hour of work", it: "Ora di lavoro" },
+      },
+      refusals: {
+        not_a_rate: {
+          en: "Write a number greater than zero.",
+          it: "Scrivi un numero maggiore di zero.",
+        },
+        unknown_field: {
+          en: "The file has a field that this plugin does not know.",
+          it: "Il file ha un campo che questo plugin non conosce.",
+        },
+      },
+    },
+  ];
+  return { ...files, "manifest.json": JSON.stringify(manifest) };
+}

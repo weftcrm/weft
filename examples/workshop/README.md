@@ -178,6 +178,24 @@ Weft checks the line, opens the page of a new quote and shows the summary. The s
 choice when the answer is not `opened`. Set a price for each article of `shelf.json` before you
 try it: a combination without a price is refused.
 
+## Import a settings file
+
+`withImport` in `package.ts` adds one kind of settings file to the signed package: the rates of
+the workshop, which only the owner reads. The owner chooses a JSON file on the page of the plugins:
+
+```json
+{
+  "version": 1,
+  "oak": 42,
+  "ash": 38,
+  "hour": 30
+}
+```
+
+`workshop.check_rates@1` receives the text of the file and the values imported before. It answers
+with the names of declared fields, line numbers and declared refusals. It has no access to records,
+to the network or to the browser.
+
 ## Structure of a product line
 
 The line flow uses every optional part of engine `0.1.1`, so its manifest
