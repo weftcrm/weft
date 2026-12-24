@@ -16,9 +16,23 @@ const SECOND = 1000, CHECK_EVERY = 30 * SECOND, RETRY_AFTER = 5 * SECOND, CONFIR
 const MOUNTED = "weft.screen.mounted";
 
 let frame, port, ready = false, loadedAt = 0, startedAt = 0, over = false;
-let confirmedAt = Date.now(), nextCheck = 0, grace = 0, asking, away = false, silent = 0, lastTick = Date.now();
+let confirmedAt = Date.now(), nextCheck = 0, grace = 0, asking = false, away = false, silent = 0, lastTick = Date.now();
 let messages = [], calls = [], calling = false;
-const leaving = new AbortController();
+// The page lives in periods. Whatever covers, hides or closes something starts the next one: open
+// requests stop, the name leaves the document, and an answer to an older period is thrown away.
+// A proposal is answered at once, in the period of its message.
+let period = 0, stop = new AbortController(), wanted = false, named = false;
+function next() {
+  period++;
+  stop.abort();
+  stop = new AbortController();
+  asking = named = false;
+  who();
+}
+// Written only when it changes, so a screen reader does not repeat it at every check.
+function who(text = config.text.contact) {
+  if (el("who") && el("who").textContent !== text) el("who").textContent = text;
+}
 const mark = (value) => {
   try { value ? sessionStorage.setItem(MOUNTED, value) : sessionStorage.removeItem(MOUNTED); } catch {}
 };
@@ -38,7 +52,7 @@ function cover(text) {
 function end(reason) {
   if (over) return;
   over = true;
-  leaving.abort();
+  next();
   if (port) port.close();
   if (frame) frame.remove();
   port = frame = undefined;
@@ -54,15 +68,15 @@ function end(reason) {
 el("again").onclick = () => location.reload();
 
 // Ask Weft about the rights of this person, and with them for the name when a person wants it.
-async function rights(more, signal) {
+async function rights(name) {
   try {
     const response = await fetch(config.check, {
       method: "POST",
       cache: "no-store",
       redirect: "manual",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ package: config.screen.packageDigest, ...more }),
-      signal: AbortSignal.any([leaving.signal, signal, AbortSignal.timeout(20 * SECOND)]),
+      body: JSON.stringify({ package: config.screen.packageDigest, ...(name && { name }) }),
+      signal: AbortSignal.any([stop.signal, AbortSignal.timeout(20 * SECOND)]),
     });
     const json = (response.headers.get("content-type") || "").startsWith("application/json");
     if (json) return await response.json();
@@ -73,28 +87,15 @@ async function rights(more, signal) {
 
 // A television can show this bar too. The name is not in this page until a person asks for it, and
 // leaves it again with the next press. Nothing about it is kept, so every opening starts without.
-let naming;
-const label = () => {
-  el("name").textContent = naming ? config.text.shared : config.text.showName;
-  el("name").title = naming ? config.text.sharedHint : "";
-};
-function hideName() {
-  if (naming) naming.abort();
-  naming = undefined;
-  el("who").textContent = config.text.contact;
-  label();
+// It comes only with a good check of the present period.
+function want(name) {
+  wanted = name;
+  el("name").textContent = name ? config.text.shared : config.text.showName;
+  el("name").title = name ? config.text.sharedHint : "";
 }
-el("name").onclick = async () => {
-  if (naming) return hideName();
-  const mine = naming = new AbortController();
-  label();
-  const { status, name } = await rights({ name: true }, mine.signal);
-  if (over || naming !== mine) return;
-  if (status === "ok") {
-    if (name) el("who").textContent = name;
-    return;
-  }
-  hideName();
+el("name").onclick = () => {
+  want(!wanted);
+  if (!wanted) next();
   check();
 };
 
@@ -102,30 +103,30 @@ el("name").onclick = async () => {
 // answer it stays, and the question is asked again until two minutes have passed.
 async function check() {
   if (asking || over) return;
-  const mine = asking = new AbortController();
-  const { status } = await rights({}, mine.signal);
-  // The person came back after this question left: the answer speaks of a time before.
-  if (over || asking !== mine) return;
-  asking = undefined;
+  asking = true;
+  const mine = period, withName = wanted;
+  const { status, name } = await rights(withName);
+  if (over || period !== mine) return;
+  asking = false;
   if (status === "ok") {
+    named = !!name;
+    who(name || undefined);
     away = false;
     confirmedAt = Date.now();
     nextCheck = confirmedAt + CHECK_EVERY;
     grace = 0;
     say("");
     if (ready) cover("");
+    // The person asked for the name while this question was on its way.
+    if (wanted && !withName) check();
   } else if (typeof status === "string" && status !== "busy" && status !== "unavailable") {
     end(Object.hasOwn(config.text.ended, status) ? status : "failed");
   } else {
     nextCheck = Date.now() + RETRY_AFTER;
     if (status !== "busy") say(config.text.lost);
+    // No name comes later by itself, when somebody else may be looking.
+    if (!named) want(false);
   }
-}
-
-// A question from before the person was away counts no more.
-function forget() {
-  if (asking) asking.abort();
-  asking = undefined;
 }
 
 function tick() {
@@ -138,12 +139,12 @@ function tick() {
   // The device slept, or the tab was away: hide the screen until the rights are confirmed.
   if (gap > 5 * SECOND) {
     silent = 0;
-    forget();
+    next();
+    nextCheck = now;
     if (age > CHECK_EVERY) {
       away = true;
       cover(config.text.checking);
       grace = now + 20 * SECOND;
-      nextCheck = now;
     }
   }
   if (age >= CONFIRM_WITHIN && now >= grace) return end("offline");
@@ -241,6 +242,7 @@ async function call({ id, operation, input }) {
     // All the turns together end before the frame stops waiting.
     const left = CONFIRM_WITHIN - (Date.now() - started);
     if (left <= 0) break;
+    const mine = period;
     let reply, code = 0;
     try {
       const response = await fetch(config.call, {
@@ -249,12 +251,14 @@ async function call({ id, operation, input }) {
         redirect: "manual",
         headers: { "content-type": "application/json" },
         body,
-        signal: AbortSignal.any([leaving.signal, AbortSignal.timeout(Math.min(60 * SECOND, left))]),
+        signal: AbortSignal.any([stop.signal, AbortSignal.timeout(Math.min(60 * SECOND, left))]),
       });
       code = response.status;
       if ((response.headers.get("content-type") || "").startsWith("application/json")) reply = await response.json();
     } catch {}
     if (over) return;
+    // Ask again in this period, with the same key.
+    if (period !== mine) continue;
     if (reply && reply.status === "busy" && ++busy < 5) continue;
     if (reply && typeof reply.status === "string") {
       value = reply;
@@ -298,14 +302,13 @@ function open() {
 
 addEventListener("pagehide", () => {
   over = true;
-  leaving.abort();
+  next();
   if (frame) frame.remove();
-  if (el("who")) hideName();
   mark("");
 });
 addEventListener("pageshow", (event) => { if (event.persisted) location.reload(); });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) { forget(); tick(); check(); }
+  if (!document.hidden) { next(); tick(); check(); }
 });
 addEventListener("online", () => check());
 // The keyboard of a tablet covers part of the page: keep the frame in the part that is seen.

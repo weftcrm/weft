@@ -383,7 +383,7 @@ const rows = {
     inEngine("chromium", "covers the screen"),
   ],
   "check-after-return": [
-    [[SCRIPT, "  if (asking) asking.abort();\n  asking = undefined;\n}", "}"]],
+    [[SCRIPT, "    next();\n    nextCheck = now;\n", "    nextCheck = now;\n"]],
     web,
     inEngine("chromium", "uncovers the screen"),
   ],
@@ -393,7 +393,13 @@ const rows = {
     inEngine("chromium", "uncovers the screen"),
   ],
   "shared-screen": [
-    [[SCRIPT, 'el("who").textContent = config.text.contact;', 'el("who").style.display = "none";']],
+    [
+      [
+        SCRIPT,
+        'if (el("who") && el("who").textContent !== text) el("who").textContent = text;',
+        'el("who").hidden = text === config.text.contact; if (!el("who").hidden) el("who").textContent = text;',
+      ],
+    ],
     web,
     inEngine("chromium", "shows the name"),
   ],
@@ -403,18 +409,24 @@ const rows = {
     inEngine("chromium", "shows the name"),
   ],
   "late-name": [
-    [
-      [SCRIPT, "  if (naming) naming.abort();\n", ""],
-      [SCRIPT, "if (over || naming !== mine) return;", "if (over) return;"],
-    ],
+    [[SCRIPT, "  if (!wanted) next();\n", ""]],
     web,
     inEngine("chromium", "shows the name"),
+  ],
+  "older-period": [
+    [
+      [SCRIPT, "  stop.abort();\n", ""],
+      [SCRIPT, "if (over || period !== mine) return;", "if (over) return;"],
+      [SCRIPT, "    if (period !== mine) continue;\n", ""],
+    ],
+    web,
+    inEngine("webkit", "throws away every answer"),
   ],
   "name-in-title": [
     [
       [
         SCRIPT,
-        'if (name) el("who").textContent = name;',
+        "who(name || undefined);",
         'if (name) document.title = el("who").textContent = name;',
       ],
     ],

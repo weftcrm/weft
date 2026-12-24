@@ -357,7 +357,7 @@ The server gives the other answers of the [table above](#call-it-from-a-page), a
 
 Weft adds the contact and the key of a write. The script never sees them, and cannot choose another contact. An operation sees the records of that contact alone. When the connection fails, Weft repeats the call with the same key, so a write is not made twice. A refused, slow or lost call never closes the screen: keep what the person chose and let them try again.
 
-After `already_saved` there is no `output`. This happens when Weft repeated a write whose first answer was lost. Declare an operation that reads the present state, and call it then. The sample does this with `workshop.latest@1`.
+After `already_saved` there is no `output`. This happens when Weft repeated a write whose first answer was lost, or came after the person had left the tab and returned, or had selected **Shared screen**. Weft throws such an answer away and makes the same call again. Declare an operation that reads the present state, and call it then. The sample does this with `workshop.latest@1`.
 
 After `conflict` nothing was saved, for example because the same step was saved on another tablet a moment before. Read the present state again, show it, and let the person go on from there.
 
