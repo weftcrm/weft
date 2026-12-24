@@ -513,6 +513,7 @@ export {
 } from "./plugin-integrity/private.ts";
 export { sweepOfficialPluginStages } from "./plugin-integrity/stages.ts";
 export { archivedSheets, lineFlows, pluginFlow } from "./plugin-runner/flow.ts";
+export type { ImportFinding, ImportFindings } from "./plugin-runner/import-check.ts";
 export { runHostedPlugin } from "./plugin-runner/index.ts";
 export {
   type InteractiveAnswer,
@@ -520,6 +521,13 @@ export {
   type InteractiveRequest,
   runInteractiveOperation,
 } from "./plugin-runner/interactive.ts";
+export {
+  type ImportAnswer,
+  importPluginSettings,
+  listPluginImports,
+  mayImportSettings,
+  type PluginImport,
+} from "./plugin-runner/settings-import.ts";
 export {
   type LivePluginScreen,
   type PluginScreenRequest,

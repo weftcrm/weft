@@ -85,6 +85,9 @@ const OPEN_CODES: ReadonlySet<string> = new Set([
   "unsupported_platform",
 ]);
 
+/** The code can be any text that came from the socket of the launcher. */
+export const openReason = ({ code }: RunnerError) => (OPEN_CODES.has(code) ? code : "other");
+
 /** JSON text without the strings PostgreSQL refuses, or undefined. */
 function jsonWithin(value: unknown, limit: number): string | undefined {
   try {
@@ -134,9 +137,7 @@ export async function runInteractiveOperation(
     if (error instanceof PluginContextContendedError) return { status: "busy" };
     if (!(error instanceof RunnerError)) throw error;
     if (error.code === "runner_busy") return { status: "busy" };
-    // The code can be any text that came from the socket of the launcher.
-    const reason = OPEN_CODES.has(error.code) ? error.code : "other";
-    console.error("weft plugin runner: interactive operation unavailable", reason);
+    console.error("weft plugin runner: interactive operation unavailable", openReason(error));
     return { status: "unavailable" };
   }
 }

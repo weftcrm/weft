@@ -69,6 +69,7 @@ const LABELS = {
   "core.plugin.bound": "history.plugin.bound",
   "core.plugin.suspended": "history.plugin.suspended",
   "core.plugin.enabled": "history.plugin.enabled",
+  "core.plugin.settings_imported": "history.plugin.settingsImported",
   "core.plugin.installed": "history.plugin.installed",
   "core.plugin.integrity_mismatch": "history.plugin.integrityMismatch",
   "core.plugin.purged": "history.plugin.purged",

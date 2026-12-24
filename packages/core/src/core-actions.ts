@@ -2254,6 +2254,20 @@ const CORE = createActionRegistry([
     },
   },
   {
+    id: "core.plugin.settings_imported",
+    version: 1,
+    target: "plugin",
+    allow: {
+      system: [],
+      grant: { resource: "plugin", operation: "update", fields: ["lifecycle"] },
+    },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "Import a newer version of the file." },
+    async run() {
+      throw new Error("Use the settings import");
+    },
+  },
+  {
     id: "core.plugin.calendar.settings",
     version: 1,
     target: "user",
