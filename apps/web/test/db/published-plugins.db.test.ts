@@ -554,7 +554,7 @@ const entries: Record<string, () => Promise<unknown>> = {
   },
   "event of a contact": async () => {
     const fact = await admin.query<{ id: string }>(
-      "select id::text from weft.audit_facts where company_id=$1 and action_id='core.contact.created' order by 1 desc limit 1",
+      "select id::text from weft.audit_facts where company_id=$1 and action_id='core.contact.created' order by occurred_at desc limit 1",
       [company],
     );
     return runHostedPlugin(business, jobs, {

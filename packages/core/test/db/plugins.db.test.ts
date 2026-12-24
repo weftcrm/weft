@@ -8443,6 +8443,8 @@ it("records one consent answer and rejects stale links and declarations as evide
     "import_original",
     // 0129: the state of one purpose, for the contact of an interactive call.
     "interactive_consent",
+    // 0129: the same contact, inside the final check. No role of the application may call it.
+    "interactive_live",
     "internal_asset",
     "sheet_open_payload_before_purpose",
     "trace_original",
