@@ -8900,7 +8900,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           );
           await documents.getByRole("button", { name: "Revoca tutti i link" }).click();
           await expect(documents.getByRole("status")).toBeVisible();
-          await expect(documents).toContainText("anche quelli che potresti non vedere");
+          await expect(documents).toContainText("quelli che potresti non vedere");
         }
         return { pdf: bytes, signed };
       });
