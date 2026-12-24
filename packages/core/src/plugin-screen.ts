@@ -3,12 +3,7 @@ import { isPluginId, type LineField, type PluginManifest } from "@weft/plugin-ma
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer, hasContact, isRefusal } from "./contacts.ts";
-import {
-  issuePluginContext,
-  PluginContextContendedError,
-  type PluginContextTarget,
-  releasePluginContext,
-} from "./plugin-context.ts";
+import { mayIssuePluginContext, PluginContextContendedError } from "./plugin-context.ts";
 import { INTEGRITY_UNAVAILABLE } from "./plugin-integrity/index.ts";
 import { UUID } from "./plugin-runner/protocol.ts";
 import {
@@ -28,6 +23,8 @@ export interface LivePluginScreen {
   readonly operations: Readonly<Record<string, { readonly writes: boolean }>>;
   /** What the screen may propose for a quote: the kinds of line with rules on the signed card. */
   readonly lines: Readonly<Record<string, ScreenLine>>;
+  /** How many contacts the signed card lets the screen work on. */
+  readonly people: 1 | 2;
 }
 /** Every field a line can have, with its closed list of values or the ends of its range. */
 type LineRules = Readonly<
@@ -49,6 +46,13 @@ export type ScreenRefusal =
   | "busy"
   | "unavailable";
 export type ScreenAnswer = LivePluginScreen | { readonly status: ScreenRefusal };
+
+/** A screen that may be open now, with the answer about the second contact when one was named. */
+export type OpenPluginScreen = LivePluginScreen & { readonly second?: "ok" | "permission_lost" };
+
+/** One contact cannot sit in both places. */
+export const isOtherContact = (secondId: string, contactId: string) =>
+  UUID.test(secondId) && secondId.toLowerCase() !== contactId.toLowerCase();
 
 export interface PluginScreenRequest {
   readonly pluginId: string;
@@ -220,6 +224,7 @@ export async function readPluginScreen(
     packageDigest: pkg.packageDigest,
     operations: operationsOf(pkg.manifest, declared.operations),
     lines: linesOf(pkg.manifest),
+    people: declared.people ?? 1,
   };
 }
 
@@ -227,16 +232,19 @@ export async function readPluginScreen(
  * Whether this person may have this screen open on this contact now: the rule of an
  * interactive call, without a call. The right on the contact comes first: without it there is one
  * answer, whatever the package, the screen or the plugin. A page asks again while it is open.
+ *
+ * With `secondId` it also says whether the same person may work on that contact. A no about the
+ * second contact is not a no about the screen.
  */
 export async function openPluginScreen(
   business: pg.Pool,
   jobs: pg.Pool,
   companyId: string,
   actor: PersonActor,
-  request: PluginScreenRequest & { readonly contactId: string },
+  request: PluginScreenRequest & { readonly contactId: string; readonly secondId?: string },
   options: PrivatePluginOptions = {},
-): Promise<ScreenAnswer> {
-  const { contactId } = request;
+): Promise<OpenPluginScreen | { readonly status: ScreenRefusal }> {
+  const { contactId, secondId } = request;
   if (!UUID.test(contactId)) return { status: "missing" };
   if (!(await hasContact(business, companyId, actor, contactId)))
     return { status: "permission_lost" };
@@ -247,20 +255,23 @@ export async function openPluginScreen(
     return found.status === "ok" ? live : found;
   }
   if (live.status !== "ok") return live;
-  const target: PluginContextTarget = {
-    companyId,
-    actor,
-    pluginId: request.pluginId,
-    publisher: live.publisher,
-    operation: "core.plugin.records@1",
-    targetId: contactId,
-  };
+  if (secondId !== undefined && (live.people !== 2 || !isOtherContact(secondId, contactId)))
+    return { status: "missing" };
+  const mayUse = (targetId: string) =>
+    mayIssuePluginContext(business, {
+      companyId,
+      actor,
+      pluginId: request.pluginId,
+      publisher: live.publisher,
+      operation: "core.plugin.records@1",
+      targetId,
+    });
   try {
-    const token = await issuePluginContext(business, target);
-    if (token === null) return { status: "permission_lost" };
-    // A context that is not given back ends by itself in thirty seconds.
-    await releasePluginContext(business, target, token).catch(() => undefined);
-    return live;
+    if (!(await mayUse(contactId))) return { status: "permission_lost" };
+    if (secondId === undefined) return live;
+    const second =
+      (await hasContact(business, companyId, actor, secondId)) && (await mayUse(secondId));
+    return { ...live, second: second ? "ok" : "permission_lost" };
   } catch (error) {
     if (error instanceof PluginContextContendedError) return { status: "busy" };
     throw error;

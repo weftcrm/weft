@@ -14,6 +14,7 @@ import { hasContact } from "../contacts.ts";
 import {
   checkInteractive,
   issuePluginContext,
+  mayIssuePluginContext,
   PluginContextContendedError,
   type PluginContextTarget,
   type PluginRecordWrite,
@@ -22,6 +23,7 @@ import {
 } from "../plugin-context.ts";
 import { integrityUnavailable } from "../plugin-integrity/index.ts";
 import { interactiveSettings, interactiveTrustConfig } from "../plugin-integrity/private.ts";
+import { isOtherContact } from "../plugin-screen.ts";
 import { loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
 import { repositoryRoot } from "../repository-root.ts";
 import { type InteractiveWork, queueTicket, startTargetPluginRunner } from "./index.ts";
@@ -37,7 +39,15 @@ export interface InteractiveRequest {
   /** One UUID for one intention to write. The page sends it again after a lost answer. */
   readonly key?: unknown;
   /** The screen that asks, and the package it was drawn from. */
-  readonly screen?: { readonly id: string; readonly packageDigest: string };
+  readonly screen?: {
+    readonly id: string;
+    readonly packageDigest: string;
+    /**
+     * The contact in the other place of a screen for two. The operation never sees it: the call
+     * only stops when this person may no longer work on it.
+     */
+    readonly otherId?: string;
+  };
   /** Ends when the person leaves the page. */
   readonly signal: AbortSignal;
 }
@@ -179,10 +189,14 @@ async function interactive(
   const checked = checkStoredManifest(pkg.manifest);
   if (!checked.ok) return refused("plugin_invalid");
   const { manifest } = checked;
+  const otherId = screen?.otherId;
   if (
     screen &&
     !manifest.screens?.some(
-      ({ id, operations }) => id === screen.id && operations.includes(operation),
+      ({ id, operations, people }) =>
+        id === screen.id &&
+        operations.includes(operation) &&
+        (otherId === undefined || (people === 2 && isOtherContact(otherId, contactId))),
     )
   )
     return refused("invalid");
@@ -215,6 +229,12 @@ async function interactive(
     }),
   };
 
+  /** Two people sit in front of this screen: the right on one is not the right on the other. */
+  const mayUseOther = async () =>
+    otherId === undefined ||
+    ((await hasContact(business, companyId, actor, otherId)) &&
+      (await mayIssuePluginContext(business, { ...target, targetId: otherId })));
+
   /** Why the call cannot go on, or that it was saved before. Undefined when it may run. */
   const settled = async (token: string): Promise<InteractiveAnswer | undefined> => {
     const status = await checkInteractive(business, target, token, check, undefined, {
@@ -243,6 +263,7 @@ async function interactive(
   }));
   if (before === null || before.answer?.status === "permission_lost") return lost();
   if (before.answer) return before.answer;
+  if (!(await mayUseOther())) return refused("permission_lost");
 
   let produced: { value: unknown } | undefined;
   const staged: PluginRecordWrite[] = [];
@@ -293,6 +314,8 @@ async function interactive(
   const outputText = output && jsonWithin(output, MAX_INTERACTIVE_OUTPUT_BYTES);
   if (!output || outputText === undefined) return refused("invalid_output");
 
+  // The call can have waited for its turn, and worked for seconds.
+  if (!(await mayUseOther())) return refused("permission_lost");
   const saved = await withContext(business, target, (token) =>
     checkInteractive(
       business,

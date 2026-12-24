@@ -2724,6 +2724,7 @@ describe("screens of the sample plugin", () => {
         "workshop.latest@1": { writes: false },
       },
       lines: {},
+      people: 1,
     });
     expect(await read("other")).toEqual({ status: "missing" });
     // The runner opens only `.mjs` files, so no file of a screen can ever be its program.
@@ -2797,6 +2798,74 @@ describe("screens of the sample plugin", () => {
     }
     expect(await call(hidden, { pluginId: PLUGIN })).toEqual({ status: "permission_lost" });
   }, 30_000);
+
+  it("asks for the right on both contacts of a screen for two, and works on one at a time", async () => {
+    const elsewhere = await createSite(business, company, owner, `Elsewhere ${randomUUID()}`);
+    await setPersonSites(business, company, owner, owner.id, [site, elsewhere]);
+    const hidden = await contact("Hidden", elsewhere, owner);
+    const [first, second] = [await contact(), await contact("Luca Verdi")];
+    const both = async (contactId: string, secondId: string) => {
+      const request = { pluginId: id, screen: "guide", contactId, secondId };
+      const answer = await openPluginScreen(business, jobs, company, seller, request, options());
+      return answer.status === "ok" ? [answer.status, answer.second] : [answer.status];
+    };
+    const estimate = async (contactId: string, otherId: string) =>
+      call(contactId, {
+        pluginId: id,
+        operation: "workshop.estimate@1",
+        input: { width: 60, pieces: 2 },
+        screen: { id: "guide", packageDigest: await digest(), otherId },
+      });
+    const refused = { status: "invalid" };
+    // The signed card decides whether there is a second place at all.
+    expect(await both(first, second)).toEqual(["missing"]);
+    expect(await estimate(first, second)).toEqual(refused);
+
+    const card = JSON.parse((await files())["manifest.json"]);
+    card.screens[0].people = 2;
+    card.version = "2.0.1";
+    expect(await upgrade("2.0.1", { "manifest.json": JSON.stringify(card) })).toMatchObject({
+      answer: "upgraded",
+    });
+    expect(await read()).toMatchObject({ status: "ok", people: 2 });
+    expect(await both(first, second)).toEqual(["ok", "ok"]);
+    expect(await both(first, hidden)).toEqual(["ok", "permission_lost"]);
+    expect(await both(first, randomUUID())).toEqual(["ok", "permission_lost"]);
+    expect(await both(hidden, second)).toEqual(["permission_lost"]);
+    for (const wrong of [first, first.toUpperCase(), "not-an-id", ""]) {
+      expect(await both(first, wrong), wrong).toEqual(["missing"]);
+      expect(await estimate(first, wrong), wrong).toEqual(refused);
+    }
+
+    // Each call names both contacts, and stops when one of them is lost.
+    expect(await estimate(first, hidden)).toEqual({ status: "permission_lost" });
+    expect(await estimate(hidden, first)).toEqual({ status: "permission_lost" });
+    expect(ran).toBe(0);
+    const write: typeof stage.plugin = async (_input, rpc) => {
+      const reply = await rpc("records.write", {
+        resource: "workshop.estimate",
+        op: "create",
+        fields: { record_key: "latest", label: "Estimate", value: { millimetres: 1200 } },
+      });
+      if (!reply.ok) throw new Error(reply.error.code);
+      return { millimetres: 1200 };
+    };
+    stage.plugin = write;
+    expect((await estimate(second, first)).status).toBe("ok");
+    // The operation works for one contact, and does not hear about the other.
+    expect(JSON.stringify(seen)).not.toContain(first);
+    const saved = async (contactId: string) =>
+      (await admin.query("select from weft.plugin_data where contact_id=$1", [contactId])).rowCount;
+    expect([await saved(first), await saved(second)]).toEqual([0, 1]);
+
+    stage.plugin = async (input, rpc, signal) => {
+      await admin.query("update weft.contacts set site_id=$2 where id=$1", [second, elsewhere]);
+      return write(input, rpc, signal);
+    };
+    expect(await estimate(first, second)).toEqual({ status: "permission_lost" });
+    expect(await saved(first)).toBe(0);
+    expect(await both(first, second)).toEqual(["ok", "permission_lost"]);
+  });
 
   it("tells a person who reads the contact, outside their branches, why the plugin does not open", async () => {
     // Accepted: this person already reads the contact in Weft, and learns only whether a plugin of
