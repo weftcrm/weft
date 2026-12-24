@@ -236,7 +236,7 @@ Weft remembers a key for thirty days, with the plugin, the contact, the person, 
 | `already_saved` | 200 | This key was saved before. There is no `output`. |
 | `busy` | 503 | The queue is full or the wait is over. Nothing was saved. Try again after `Retry-After`. |
 | `invalid` | 400 | The request does not match the declaration. |
-| `permission_lost` | 403 | The session, the role or the place does not allow it. Without the right on the contact this is the only answer, whatever the plugin, its version or the operation. It also comes when a record that the job read is no longer open to the person. A restored copy answers this to every call until its review is closed. |
+| `permission_lost` | 403 | The session, the role or the place does not allow it. Without the right to read the contact this is the only answer, whatever the plugin, its version or the operation. It also comes when a record that the job read is no longer open to the person. A restored copy answers this to every call until its review is closed. |
 | `consent_missing` | 409 | There is no live consent for the declared purpose, or this person may not read it. |
 | `plugin_disabled`, `plugin_updated`, `plugin_invalid` | 409 | The plugin changed or cannot be verified. |
 | `conflict` | 409 | A record changed after the plugin read it. |
@@ -420,6 +420,7 @@ Tell the owner of the installation about these limits. They are the reason why s
 - **A long loop freezes the page**, with Weft's bar, until the person closes the tab. Weft does not open that screen again by itself. Keep each piece of work short.
 - **A screen can hold the Tab key.** Do not do it. A person can always leave by touch, or with the browser.
 - **A screen can draw a false password field.** What a person types can reach your own records. The bar says that Weft never asks for a password there. Never draw such a field.
+- **A person who reads a contact outside their own branches learns whether the plugin is on or updated.** They cannot open the screen or run an operation there.
 - **A screen can measure how long its own calls take**, and it can learn the address of the Weft server.
 
 ### Compatibility

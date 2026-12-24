@@ -1452,7 +1452,7 @@ The page asks for the rights every 30 seconds with a POST, so an ended session i
 
 The name of the contact is not in the page. The bar says **Contact open**, and the name comes from the check of the rights only when a person selects **Show name**. **Shared screen** takes it out of the document again, and also ignores a name that is still on its way. The device keeps nothing about this choice. **Reason:** a first version showed the name and kept the choice to hide it in the browser. When the browser could not store it, the name came back in front of a television. A name that is absent until asked for has no such failure. The cost is one press in each opening.
 
-The right on the contact is the first question at the opening, at each check and at each call, before anything about the package, the screen or the plugin. **Reason:** a person outside the contact could read the state of the plugin from different refusals.
+The right to read the contact is the first question at the opening, at each check and at each call, before anything about the package, the screen or the plugin. **Reason:** a person outside the contact could read the state of the plugin from different refusals. One case is accepted: a person whose role reads a contact outside their own branches cannot open the screen, but learns whether the plugin is on or updated. That person already reads the contact in Weft.
 
 The page reads every message of the frame with one closed form: the known kinds, exactly their fields, and the right type for each. Anything else ends the view. More than 60 messages of any kind in 10 seconds end it too, and the answers to the pings of the page count.
 

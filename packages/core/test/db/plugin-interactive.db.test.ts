@@ -2798,6 +2798,43 @@ describe("screens of the sample plugin", () => {
     expect(await call(hidden, { pluginId: PLUGIN })).toEqual({ status: "permission_lost" });
   }, 30_000);
 
+  it("tells a person who reads the contact, outside their branches, why the plugin does not open", async () => {
+    // Accepted: this person already reads the contact in Weft, and learns only whether a plugin of
+    // the company is on or updated. No operation runs for them.
+    const ada = await newcomer("Ada");
+    const far = await createSite(business, company, owner, `Far ${randomUUID()}`);
+    const contactId = await contact();
+    await admin.query("update weft.contacts set site_id=$2 where id=$1", [contactId, far]);
+    await setPersonRoles(business, company, owner, ada.id, [await role("read", "{name}", "all")]);
+    await setPersonSites(business, company, owner, ada.id, [site]);
+    const packageDigest = await digest();
+    const ask = async (screen = "guide", digestOf = packageDigest) => {
+      const request = { pluginId: id, screen, packageDigest: digestOf, contactId };
+      const opening = await openPluginScreen(business, jobs, company, ada, request, options());
+      const answer = await call(
+        contactId,
+        {
+          pluginId: id,
+          operation: "workshop.estimate@1",
+          input: { width: 60, pieces: 2 },
+          screen: { id: screen, packageDigest: digestOf },
+        },
+        ada,
+      );
+      return [opening.status, answer.status];
+    };
+    expect(await ask()).toEqual(["permission_lost", "permission_lost"]);
+    expect(await ask("guide", "0".repeat(64))).toEqual(["plugin_updated", "plugin_updated"]);
+    expect(await ask("other")).toEqual(["missing", "invalid"]);
+    await changePlugin(business, company, owner, "disable", id, options());
+    try {
+      expect(await ask()).toEqual(["plugin_disabled", "plugin_disabled"]);
+    } finally {
+      await changePlugin(business, company, owner, "enable", id, options());
+    }
+    expect(ran).toBe(0);
+  });
+
   it("keeps a step whose commit had begun when the page closed, and the next opening reads it", async () => {
     const contactId = await contact();
     const screen = { id: "guide", packageDigest: await digest() };
