@@ -28,31 +28,56 @@ const ENDINGS = [
 ] as const;
 export type Ending = (typeof ENDINGS)[number];
 
+/** What the script writes about the second contact. */
+const SECOND = [
+  "open",
+  "named",
+  "lost",
+  "linked",
+  "searching",
+  "more",
+  "nobody",
+  "none",
+  "refused",
+  "failed",
+] as const;
+
+// A wide window keeps the bar in one row, with any font of the computer: there the names get
+// shorter, and never the notice about the password or a button.
 const STYLE = `${STANDALONE_COLORS}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{display:flex;flex-direction:column;height:100dvh;background:var(--bg-surface);color:var(--text-primary);font:.875rem/1.3 system-ui,sans-serif}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:0 .875rem;min-height:48px;padding:0 max(.875rem,env(safe-area-inset-right)) 0 max(.875rem,env(safe-area-inset-left));padding-top:env(safe-area-inset-top);background:var(--bg-chrome);border-bottom:1px solid var(--line-default);color:var(--text-secondary)}
 header strong,h1{color:var(--text-primary);font-size:.875rem;font-weight:600;margin:0}
-h1,#who{overflow:hidden;max-width:16rem;text-overflow:ellipsis;white-space:nowrap}
-#who{color:var(--text-primary)}
+h1,#by,#who,#other{overflow:hidden;max-width:16rem;text-overflow:ellipsis;white-space:nowrap}
+#who,#other{color:var(--text-primary)}
 h1:focus,h2:focus{outline:none}
-header button{margin-left:auto}
+#name{margin-left:auto}
 button,a{display:inline-flex;align-items:center;min-height:44px;padding:0 .75rem;border:1px solid transparent;border-radius:var(--corner);background:none;color:var(--text-primary);font:inherit;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
 :focus-visible{outline:3px solid var(--focus-ring);outline-offset:-3px}
+@media(min-width:64em){header{flex-wrap:nowrap;column-gap:.5rem}header>*{flex:none}h1,#by,#who,#other{flex:0 1 auto;min-width:2rem}header button,header a{padding-inline:.5rem}}
 #status{margin:0;background:var(--warning-soft);color:var(--warning-text);text-align:center}
 #status:not(:empty){padding:.5rem}
 main{display:flex;flex:1 0 60%;position:relative}
 #stage{flex:1;display:flex}
 #cover{position:absolute;inset:0;display:grid;place-content:center;margin:0;background:var(--bg-surface);font-size:1.125rem}
 iframe{flex:1;width:100%;border:0;background:var(--bg-surface)}
+#cover{z-index:1}
+#choose{position:absolute;inset:0;overflow:auto;padding:1.5rem max(1.5rem,calc(50% - 17rem));background:var(--bg-surface);font-size:1rem}
+#choose p{margin:0 0 1rem}
+#find label{display:flex;flex-wrap:wrap;align-items:center;gap:0 .5rem;min-height:44px}
+#find input:not([type=search]){width:1.25rem;height:1.25rem;margin:0}
+#people{margin:1rem 0;padding:0;border:0}
+#search{flex:1 1 12rem;min-height:44px;padding:0 .75rem;border:1px solid var(--line-default);border-radius:var(--corner);background:var(--bg-surface);color:inherit;font:inherit}
+small{color:var(--text-secondary)}
 #ended{margin:auto;padding:1.5rem;max-width:34rem}
 h2{margin:0 0 1.25rem;font-size:1.5rem;line-height:1.25;font-weight:600}
-#ended button{background:var(--accent-default);color:var(--accent-on);text-decoration:none}
+#ended button,#show,#take{background:var(--accent-default);color:var(--accent-on);text-decoration:none}
 .last{position:absolute;left:-999rem}
 .last:focus{position:fixed;left:.5rem;bottom:.5rem;background:var(--bg-surface)}
 [hidden]{display:none!important}
-@media print{#who{display:none}}
+@media print{#who,#other,#choose{display:none}}
 `;
 
 export interface ScreenPage {
@@ -67,7 +92,14 @@ function html(
   locale: Locale,
   contactId: string,
   origin: string,
-  parts: { title: string; bar: string; config?: object; frame?: string; ending?: Ending },
+  parts: {
+    title: string;
+    bar: string;
+    window?: string;
+    config?: object;
+    frame?: string;
+    ending?: Ending;
+  },
   status: number,
 ): Response {
   const t = translator(locale);
@@ -81,7 +113,7 @@ function html(
   const body = `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"><title>${escapeHtml(parts.title)} · Weft</title><style nonce="${nonce}">${STYLE}</style></head><body>
 <header><strong>Weft</strong>${parts.bar}<a href="${back}">${e("plugins.screen.leave")}</a></header>
 <p id="status" role="status"></p>
-<main><section id="stage"${ending ? " hidden" : ""}><p id="cover">${e("plugins.screen.opening")}</p><noscript>${e("plugins.screen.noScript")}</noscript></section>
+<main><section id="stage"${ending ? " hidden" : ""}><p id="cover">${e("plugins.screen.opening")}</p><noscript>${e("plugins.screen.noScript")}</noscript></section>${parts.window ?? ""}
 <section id="ended"${ending ? "" : " hidden"}><h2 id="reason" tabindex="-1">${ending ? e(`plugins.screen.ended.${ending}`) : ""}</h2>${config ? `<button id="again" type="button">${e("plugins.screen.again")}</button>` : ""}<a href="${back}">${e("plugins.screen.back")}</a></section></main>
 <a class="last" href="${back}">${e("plugins.screen.leave")}</a>
 ${script}</body></html>`;
@@ -97,23 +129,39 @@ ${script}</body></html>`;
   });
 }
 
+/** Weft's own window for the second contact of a screen for two. It holds no name. */
+function secondWindow(t: ReturnType<typeof translator>): string {
+  const e = (key: Parameters<typeof t>[0]) => escapeHtml(t(key));
+  return `<section id="choose" hidden aria-labelledby="choose-title"><h2 id="choose-title" tabindex="-1">${e("plugins.screen.second.title")}</h2>
+<div id="veil"><p>${e("plugins.screen.second.warning")}</p><button id="show" type="button">${e("plugins.screen.second.show")}</button></div>
+<form id="find" hidden autocomplete="off"><label>${e("plugins.screen.second.search")} <input id="search" type="search" maxlength="200" autocomplete="off" spellcheck="false"><button>${e("plugins.screen.second.find")}</button></label>
+<fieldset id="people" aria-label="${e("plugins.screen.second.people")}"></fieldset><p id="found" role="status"></p><button id="take" type="button">${e("plugins.screen.second.take")}</button></form>
+<button id="cancel" type="button">${e("plugins.screen.second.cancel")}</button></section>`;
+}
+
 /** The open page. The script opens the frame. */
 export function screenPage(page: ScreenPage): Response {
   const { locale, pluginId, contactId, live, origin } = page;
   const t = translator(locale);
   const title = live.screen.title[locale];
   const frame = framePath(pluginId, live.screen.id);
+  const two = live.people === 2;
+  const here = `/contacts/${encodeURIComponent(contactId)}/screens/${encodeURIComponent(pluginId)}/${encodeURIComponent(live.screen.id)}`;
   const bar =
     `<span>${escapeHtml(t("plugins.screen.label"))}</span><h1 id="title" tabindex="-1">${escapeHtml(title)}</h1>` +
-    `<span>${escapeHtml(t("plugins.screen.publisher", { publisher: live.publisher }))}</span>` +
+    `<span id="by">${escapeHtml(t("plugins.screen.publisher", { publisher: live.publisher }))}</span>` +
     // The name is not in this page. The script asks for it when a person presses the button.
     `<bdi id="who" aria-live="polite">${escapeHtml(t("plugins.screen.contact"))}</bdi>` +
+    (two
+      ? `<bdi id="other" aria-live="polite" hidden></bdi><button id="add" type="button" hidden>${escapeHtml(t("plugins.screen.second.add"))}</button>`
+      : "") +
     `<span>${escapeHtml(t("plugins.screen.password"))}</span>` +
     `<button id="name" type="button">${escapeHtml(t("plugins.screen.showName"))}</button>`;
   const config = {
     frame: `${frame}?package=${live.packageDigest}`,
     frameTitle: t("plugins.screen.frame", { title }),
-    check: `/contacts/${encodeURIComponent(contactId)}/screens/${encodeURIComponent(pluginId)}/${encodeURIComponent(live.screen.id)}/check`,
+    check: `${here}/check`,
+    contacts: `${here}/second`,
     call: `/plugins/${encodeURIComponent(pluginId)}/interactive`,
     contactId,
     locale,
@@ -127,10 +175,17 @@ export function screenPage(page: ScreenPage): Response {
       sharedHint: t("plugins.screen.sharedHint"),
       checking: t("plugins.screen.checking"),
       lost: t("plugins.screen.lost"),
+      second: Object.fromEntries(SECOND.map((key) => [key, t(`plugins.screen.second.${key}`)])),
       ended: Object.fromEntries(ENDINGS.map((key) => [key, t(`plugins.screen.ended.${key}`)])),
     },
   };
-  return html(locale, contactId, origin, { title, bar, config, frame }, 200);
+  return html(
+    locale,
+    contactId,
+    origin,
+    { title, bar, config, frame, ...(two && { window: secondWindow(t) }) },
+    200,
+  );
 }
 
 const STATUS: Readonly<Record<ScreenRefusal, number>> = {
