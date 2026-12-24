@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The types that an interactive operation names in `linked` (0135): it reaches the records whose
 // only person is the contact of the call, and creates such records. Synthetic data only.
-import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
 import type pg from "pg";
 import { afterAll, beforeAll, beforeEach, expect, it, vi } from "vitest";
+import { asViewer } from "../../src/contacts.ts";
 import {
   answerConsent,
   BUSINESS_ROLE,
@@ -345,6 +346,8 @@ async function within<T>(
       read?: string[];
       writes?: PluginRecordWrite[];
     }) => ReturnType<typeof checkInteractive>;
+    /** What the database knows of the token. */
+    token: Buffer;
   }) => Promise<T>,
   by = seller,
 ): Promise<T> {
@@ -361,6 +364,7 @@ async function within<T>(
   if (!token) throw new Error("No context");
   try {
     return await use({
+      token: createHash("sha256").update(token, "ascii").digest(),
       read: (resource, key) => readPluginRecord(business, target, token, resource, key, ALL),
       series: (resource, prefix) => readPluginSeries(business, target, token, resource, prefix),
       async check({ read = [], writes }) {
@@ -744,6 +748,241 @@ it("keeps a consent whose proof belongs to two people", async () => {
     expect.objectContaining({ proofId: (await kept(PROOF, id))[0].record_key }),
   ]);
   expect(await kept(STEP, id)).toHaveLength(2);
+});
+
+/** A change of what proves the consent. The consent holds before and after it, with the same key. */
+const proofs: Record<string, string> = {
+  "another proof": `with moved as (update weft.plugin_company_records set id=gen_random_uuid()
+      where id=$1 and $2::uuid is not null returning id)
+    update weft.record_subjects s set record_id=moved.id from moved where s.record_id=$1`,
+  "another state of the proof": `with moved as (update weft.plugin_company_records set id=gen_random_uuid()
+      where id=$2 and $1::uuid is not null returning id)
+    update weft.record_subjects s set record_id=moved.id from moved where s.record_id=$2`,
+  "a consent that ended and came back":
+    "update weft.plugin_company_records set version=version+2 where id=$2 and $1::uuid is not null",
+};
+it.each(
+  Object.keys(proofs).flatMap((name) => (["show", "save"] as const).map((kind) => [name, kind])),
+)("gives nothing and saves nothing with %s under the same key, for a %s", async (name, kind) => {
+  const id = await contact();
+  const [paper, step] = [`paper-${randomUUID()}`, `swap-${randomUUID()}`];
+  await records(PROOF, [id], [paper], {});
+  const state = { use: "suggestions", ref: paper, withdrawn: false, when: null };
+  await records(STATE, [id], [paper], state);
+  stage.plugin = async ({ recordId }, rpc) => {
+    if (kind === "save") await rpc("records.write", ask(STEP, step, recordId));
+    return { text: "done" };
+  };
+  stage.after = async () => {
+    const [[proof], [stored]] = [await ids(PROOF, id), await ids(STATE, id)];
+    // Without the triggers, which guard the evidence of a consent.
+    await admin.query("set session_replication_role=replica");
+    const { rowCount } = await admin.query(proofs[name] ?? "", [proof, stored]);
+    await admin.query("reset session_replication_role");
+    expect(rowCount).toBe(1);
+  };
+  const again = kind === "save" ? randomUUID() : undefined;
+  expect(await call(id, `visits.${kind}@1`, again), "same key").toEqual({ status: "busy" });
+  expect(await kept(STEP, id)).toEqual([]);
+  expect(await kept(PROOF, id)).toMatchObject([{ record_key: paper }]);
+  // The same call goes on with the proof that holds now.
+  expect(await call(id, `visits.${kind}@1`, again)).toEqual({
+    status: "ok",
+    output: { text: "done" },
+  });
+  expect(await kept(STEP, id)).toHaveLength(kind === "save" ? 1 : 0);
+});
+
+it("proves the right on the row that gives the value, not on the key", async () => {
+  const id = await contact();
+  await records(JOINT, [id], ["row_01"], "open");
+  const ordinary = "weft.plugin_record_read(bytea,text,uuid,text,text,text[])";
+  const hold = 4244;
+  // The ordinary read waits after it found its row. The value is read in the next statement.
+  await admin.query(`alter function ${ordinary} rename to fixture_read;
+    create function ${ordinary} returns jsonb language plpgsql volatile as $$
+    declare answer jsonb;
+    begin
+      answer := weft.fixture_read($1,$2,$3,$4,$5,$6);
+      perform pg_advisory_xact_lock(${hold});
+      return answer;
+    end $$`);
+  try {
+    await within(
+      id,
+      "visits.look@1",
+      async ({ read }) => {
+        await admin.query("select pg_advisory_lock($1)", [hold]);
+        const reading = read(JOINT, "row_01");
+        await vi.waitFor(async () => {
+          const waits =
+            "select 1 from pg_locks where locktype='advisory' and objid=$1 and not granted";
+          expect((await admin.query(waits, [hold])).rowCount).toBe(1);
+        });
+        // Another record takes the key, and only the person in charge may read it.
+        await admin.query("delete from weft.plugin_company_records where record_key='row_01'");
+        await records(JOINT, [id], ["row_01"], "reserved", { restricted: true });
+        await admin.query("select pg_advisory_unlock($1)", [hold]);
+        expect(await reading, "row").toEqual({ status: "missing" });
+      },
+      colleague,
+    );
+  } finally {
+    await admin.query("select pg_advisory_unlock_all()");
+    await admin.query(`drop function ${ordinary};
+      alter function weft.fixture_read(bytea,text,uuid,text,text,text[]) rename to plugin_record_read`);
+  }
+});
+
+/** Every way in which a function of a call can refuse. */
+interface Refusal {
+  readonly sql: string;
+  readonly values?: (id: string, other: string) => unknown[];
+  readonly answer: unknown;
+  /** After the check that opens the writes of this transaction. */
+  readonly checked?: true;
+  readonly operation?: string;
+}
+const WRITE =
+  "select weft.interactive_record_write($1,$2,$3,$4,$5,$6,$7,$8,null)->>'status' as answer";
+const writing =
+  (op: string, resource: string, key: string, shared = false, label = "Visit") =>
+  (id: string, other: string) => [
+    op,
+    resource,
+    key,
+    op === "update"
+      ? { label }
+      : {
+          label,
+          value: 1,
+          policy: { subjects: shared ? [id, other] : [id], origin: "plugin", label: "operational" },
+        },
+    op === "update" ? 1 : null,
+  ];
+const CHECK = `select status as answer from weft.interactive_check($1,$2,$3,$4,'bottega',$5,$6,$7,true,$8)`;
+const refusals: Record<string, Refusal> = {
+  "a write before the check": {
+    sql: WRITE,
+    values: writing("create", JOINT, "early"),
+    answer: "denied",
+  },
+  "an update": {
+    sql: WRITE,
+    values: writing("update", JOINT, "mine"),
+    answer: "denied",
+    checked: true,
+  },
+  "a write for two people": {
+    sql: WRITE,
+    values: writing("create", JOINT, "two", true),
+    answer: "denied",
+    checked: true,
+  },
+  "a write of another type": {
+    sql: WRITE,
+    values: writing("create", OTHER, "new"),
+    answer: "denied",
+    checked: true,
+  },
+  "a write under a taken key": {
+    sql: WRITE,
+    values: writing("create", JOINT, "mine"),
+    answer: "record_exists",
+    checked: true,
+  },
+  "a write with a wrong field": {
+    sql: WRITE,
+    values: writing("create", JOINT, "wrong", false, ""),
+    answer: "invalid",
+    checked: true,
+  },
+  "a write that fails": {
+    sql: WRITE,
+    values: writing("create", JOINT, "boom"),
+    answer: "23514",
+    checked: true,
+  },
+  "a read of a record of two people": {
+    sql: `select weft.interactive_record_read($1,$2,$3,'${JOINT}','pair','{value}')->>'status' as answer`,
+    answer: "denied",
+  },
+  "a read of another type": {
+    sql: `select weft.interactive_record_read($1,$2,$3,'${OTHER}','pair','{value}')->>'status' as answer`,
+    answer: "denied",
+  },
+  "a list": {
+    sql: `select weft.interactive_record_list($1,$2,$3,'${JOINT}','{value}',10,null)->>'status' as answer`,
+    answer: "denied",
+  },
+  "a series with a wrong prefix": {
+    sql: `select weft.interactive_record_series($1,$2,$3,'${JOINT}','x')->>'status' as answer`,
+    answer: "invalid",
+  },
+  "a question about another person": {
+    sql: "select weft.interactive_consent($1,$2,$3,$4,'suggestions') as answer",
+    values: (_id, other) => [other],
+    answer: null,
+  },
+  "a question for a proof without a purpose": {
+    sql: "select weft.interactive_proof($1,$2,$3) as answer",
+    answer: null,
+    operation: "visits.keep@1",
+  },
+  "a check of a record that is gone": {
+    sql: CHECK,
+    answer: "denied",
+  },
+};
+it.each(Object.keys(refusals))("leaves an ordinary read as it was after %s", async (name) => {
+  const refusal = refusals[name] as Refusal;
+  const id = await agreed();
+  const other = await contact("Bruno Verdi");
+  await admin.query("delete from weft.plugin_company_records where resource=$1", [JOINT]);
+  await records(JOINT, [id, other], ["pair"], "of two");
+  await records(JOINT, [id], ["mine"], "of one");
+  const live = await admin.query<{ version: string; digest: string }>(
+    `select k.version,k.code_digest digest from weft.plugins p join weft.private_plugin_packages k
+       on k.company_id=p.company_id and k.plugin=p.id where p.id=$1`,
+    [plugin],
+  );
+  const { version, digest } = live.rows[0] ?? {};
+  const check = (read: string[]) => [digest, version, randomUUID(), "a".repeat(64), read];
+  await admin.query(`alter table weft.plugin_company_records
+    add constraint fixture_boom check (record_key<>'boom') not valid`);
+  try {
+    await within(id, undefined, ({ token: ordinary }) =>
+      within(id, refusal.operation ?? "visits.save@1", ({ token }) =>
+        asViewer(business, company, seller, async (client) => {
+          const read = async () =>
+            (
+              await client.query(
+                `select weft.plugin_record_read($1,$2,$3,'${JOINT}','pair','{value}') as answer`,
+                [ordinary, PLUGIN, id],
+              )
+            ).rows[0].answer;
+          const ask = async (sql: string, values: unknown[]) => {
+            await client.query("savepoint refusal");
+            try {
+              return (await client.query(sql, [token, PLUGIN, id, ...values])).rows[0]?.answer;
+            } catch (error) {
+              await client.query("rollback to savepoint refusal");
+              return (error as { code?: string }).code;
+            }
+          };
+          const before = await read();
+          expect(before).toMatchObject({ status: "ok", record: { value: "of two" } });
+          if (refusal.checked) expect(await ask(CHECK, check([]))).toBe("ready");
+          const values =
+            refusal.sql === CHECK ? check([randomUUID()]) : (refusal.values?.(id, other) ?? []);
+          expect(await ask(refusal.sql, values)).toEqual(refusal.answer);
+          expect(await read(), "after").toEqual(before);
+        }),
+      ),
+    );
+  } finally {
+    await admin.query("alter table weft.plugin_company_records drop constraint fixture_boom");
+  }
 });
 
 it("saves nothing when the consent ends during the job, or has another proof", async () => {

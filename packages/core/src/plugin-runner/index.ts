@@ -16,6 +16,7 @@ import { asViewer, ViewerMismatchError } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import {
   declaredHistory,
+  type InteractiveProof,
   interactiveProof,
   internalDeclaration,
   listPluginRecords,
@@ -101,7 +102,7 @@ export interface InteractiveWork {
   /** Types with subjects: it reads and creates only records of the contact alone. */
   readonly linked: readonly string[];
   /** Set when the job starts, for an operation with a purpose. */
-  proofId?: string;
+  proof?: InteractiveProof;
   readonly signal: AbortSignal;
   result(value: unknown): void;
   /** Writes the plugin asked for. Nothing here reaches the database during the job. */
@@ -522,16 +523,16 @@ async function startPluginRunner(
           const recordId = target.targetId;
           if (!work) return emit({ operation: target.operation, recordId });
           if (work.purpose !== undefined) {
-            const proofId = await interactiveProof(pools.business, target, token, {
+            const proof = await interactiveProof(pools.business, target, token, {
               signal,
               statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS,
             });
-            if (proofId === null) throw new RunnerError("context_denied");
-            work.proofId = proofId;
+            if (proof === null) throw new RunnerError("context_denied");
+            work.proof = proof;
           }
-          const { operation, proofId, input: values } = work;
+          const { operation, proof, input: values } = work;
           const operatorId = target.actor.id;
-          emit({ operation, recordId, operatorId, ...(proofId && { proofId }), values });
+          emit({ operation, recordId, operatorId, ...(proof && { proofId: proof.key }), values });
         },
         async call(raw, signal) {
           const call = request(raw, token);

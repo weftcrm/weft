@@ -80,6 +80,8 @@ begin
   return ctx;
 end $$;
 
+-- The right on a record of `linked` is on the record, not on its type. A read proves it in an earlier
+-- statement and only by key, so it is proved here again, on the row that gives the value.
 create or replace function weft.interactive_page(ctx weft.plugin_contexts,p_plugin text,p_resource text,p_fields text[],
   p_record_key text,p_after text,p_limit integer) returns jsonb
 language sql stable set search_path='' as $$
@@ -91,7 +93,7 @@ language sql stable set search_path='' as $$
         union all
         select r.id,r.record_key,r.label,r.value,r.version from weft.plugin_company_records r where r.company_id=p.company_id
           and r.plugin=p.id and r.resource=p_resource and r.company_scoped<>ctx.call_linked
-          and (ctx.call_linked or ctx.call_target=p.company_id)
+          and case when ctx.call_linked then weft.interactive_own(ctx,r) else ctx.call_target=p.company_id end
       ) d
       where p.company_id=ctx.company_id and p.plugin_id=p_plugin and (p_record_key is null or d.record_key=p_record_key)
         and (p_after is null or d.record_key collate "C">p_after collate "C")
@@ -139,34 +141,40 @@ $$;
 create or replace function weft.interactive_record_write(p_token bytea,p_plugin text,p_target uuid,p_op text,p_resource text,
   p_record_key text,p_fields jsonb,p_expected_version integer,p_idempotency_key uuid) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
-declare ctx weft.plugin_contexts; answer jsonb;
+declare ctx weft.plugin_contexts; tried boolean; answer jsonb:='{"status":"denied"}';
 begin
   if (p_op in ('create','update')) is not true or p_idempotency_key is not null
     or (p_fields ? 'policy' and lower((p_fields#>'{policy,subjects}')::text)::jsonb
       is distinct from jsonb_build_array(p_target)) then return '{"status":"denied"}'; end if;
   ctx := weft.interactive_enter(p_token,p_plugin,p_target,coalesce(p_resource,''),true);
-  if ctx.id is null or ctx.commit_xact is distinct from pg_current_xact_id()
-    or (ctx.call_linked and p_op<>'create') then return '{"status":"denied"}'; end if;
-  answer := weft.plugin_record_write(p_token,p_plugin,p_target,p_op,p_resource,p_record_key,p_fields,
-    p_expected_version,null);
+  if ctx.id is null then return '{"status":"denied"}'; end if;
+  -- The call is open now, so there is no way out before weft.interactive_leave. An exception undoes
+  -- the opening with everything else.
+  tried := ctx.commit_xact=pg_current_xact_id() and (p_op='create' or not ctx.call_linked);
+  if tried then
+    answer := weft.plugin_record_write(p_token,p_plugin,p_target,p_op,p_resource,p_record_key,p_fields,
+      p_expected_version,null);
+  end if;
   perform weft.interactive_leave(ctx.id);
   -- The key of a record that this call may not see is taken all the same: a conflict, as in 0131.
-  if ctx.call_linked and answer->>'status'='denied' and exists(select from weft.plugin_company_records d
+  if tried and ctx.call_linked and answer->>'status'='denied' and exists(select from weft.plugin_company_records d
       join weft.plugins p on p.company_id=d.company_id and p.id=d.plugin
       where d.company_id=ctx.company_id and p.plugin_id=p_plugin and d.resource=p_resource and d.record_key=p_record_key)
     then return '{"status":"record_exists"}'; end if;
   return answer;
 end $$;
 
--- The key of the record that proves the live consent of this operation's purpose, the first by key
--- when there are more. Null when no proof holds, and for an operation without a purpose.
-create function weft.interactive_proof(p_token bytea,p_plugin text,p_target uuid) returns text
+-- The record that proves the live consent of this operation's purpose, the first by key when there
+-- are more: its key, for the plugin, and what weft.valid_evidence weighs, for the host. Another
+-- record can take the key, and a consent can end and come back, so the key alone names no proof.
+-- Null when no proof holds, and for an operation without a purpose.
+create function weft.interactive_proof(p_token bytea,p_plugin text,p_target uuid) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
-declare ctx weft.plugin_contexts; answer text;
+declare ctx weft.plugin_contexts; answer jsonb;
 begin
   ctx := weft.interactive_enter(p_token,p_plugin,p_target);
   if ctx.id is null then return null; end if;
-  select proof.record_key into answer from weft.plugins p
+  select jsonb_build_object('key',proof.record_key,'evidence',evidence) into answer from weft.plugins p
     cross join lateral weft.interactive_action(p.manifest,ctx.interactive) a
     cross join lateral (select p.manifest#>'{data,consentEvidence}' e) spec
     join weft.record_subjects l on l.company_id=p.company_id and l.kind='plugin' and l.subject_id=p_target
@@ -174,10 +182,11 @@ begin
       and state.id=l.record_id and state.resource=e->>'state'
     join weft.plugin_company_records proof on proof.company_id=p.company_id and proof.plugin=p.id
       and proof.resource=e->>'proof' and proof.record_key=state.value->>(e#>>'{fields,proofRef}')
+    cross join lateral jsonb_build_object('state',state.id,'version',state.version,
+      'proof',proof.id,'proofVersion',proof.version) evidence
     where p.company_id=ctx.company_id and p.plugin_id=p_plugin
-      and weft.valid_evidence(p_target,a->>'purpose',jsonb_build_object('state',state.id,'version',state.version,
-        'proof',proof.id,'proofVersion',proof.version))
-    order by proof.record_key collate "C" limit 1;
+      and weft.valid_evidence(p_target,a->>'purpose',evidence)
+    order by proof.record_key collate "C",state.id limit 1;
   perform weft.interactive_leave(ctx.id);
   return answer;
 end $$;

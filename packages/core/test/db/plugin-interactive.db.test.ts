@@ -1589,6 +1589,29 @@ it("keeps the parts of a call away from every role of the application", async ()
   ]);
 });
 
+it("closes a write that came before its check, so an ordinary read finds the record of another contact", async () => {
+  const [id, other] = [await contact(), await contact("Bruno Verdi")];
+  await outside(other, "panels.estimate", "own", "theirs");
+  const digest = (token: string) => createHash("sha256").update(token, "ascii").digest();
+  await within(other, undefined, async (_target, ordinary) => {
+    await within(id, "panels.estimate@1", async (_own, token) => {
+      const [refused, read] = await asViewer(business, company, seller, async (client) => [
+        await client.query(
+          `select weft.interactive_record_write($1,$2,$3,'create','panels.estimate','early',
+             '{"label":"Early","value":1}',null,null) as answer`,
+          [digest(token), PLUGIN, id],
+        ),
+        await client.query(
+          "select weft.plugin_record_read($1,$2,$3,'panels.estimate','own','{value}') as answer",
+          [digest(ordinary), PLUGIN, other],
+        ),
+      ]);
+      expect(refused?.rows).toEqual([{ answer: { status: "denied" } }]);
+      expect(read?.rows).toMatchObject([{ answer: { status: "ok", record: { value: "theirs" } } }]);
+    });
+  });
+});
+
 it("closes a named catalogue that has a level or belongs to contacts, in the database too", async () => {
   const id = await contact();
   await catalogue("panels.stock", "oak", "panels.stock value");
@@ -2142,18 +2165,13 @@ it("takes for a page only the records of its own scope, type and key", async () 
   }
   await admin.query("reset session_replication_role");
   // The administrator has no row policy, so the statement alone decides.
-  const page = async (
-    target: string,
-    resource: string,
-    key: string | null = null,
-    linked = false,
-  ) =>
+  const page = async (target: string, resource: string, key: string | null = null) =>
     (
       await admin.query<{ page: { items: { record_key: string }[]; ids: string[] } }>(
         `select weft.interactive_page(jsonb_populate_record(null::weft.plugin_contexts,
-          jsonb_build_object('company_id',$1::uuid,'target',$2::uuid,'call_target',$3::uuid,'call_linked',$7::boolean)),
+          jsonb_build_object('company_id',$1::uuid,'target',$2::uuid,'call_target',$3::uuid,'call_linked',false)),
           $4,$5,array['record_key'],$6,null,50) as page`,
-        [company, id, target, PLUGIN, resource, key, linked],
+        [company, id, target, PLUGIN, resource, key],
       )
     ).rows[0]?.page.items
       .map((item) => item.record_key)
@@ -2161,8 +2179,6 @@ it("takes for a page only the records of its own scope, type and key", async () 
   try {
     expect(await page(id, "panels.estimate")).toEqual(["scope-a", "scope-b"]);
     expect(await page(company, "panels.stock")).toEqual(["scope-f"]);
-    // A type of `linked`: the records with people, never one of the whole company.
-    expect(await page(id, "panels.stock", null, true)).toEqual(["scope-g"]);
     expect(await page(id, "panels.estimate", "scope-b")).toEqual(["scope-b"]);
     expect(await page(id, "panels.estimate", "scope-d")).toEqual([]);
     expect(await page(id, "panels.estimate", "scope-c")).toEqual([]);

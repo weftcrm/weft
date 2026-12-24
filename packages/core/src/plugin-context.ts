@@ -328,19 +328,28 @@ export async function liveConsent(
 }
 
 const PROOF = "select weft.interactive_proof($1,$2,$3) as proof";
-/** The key of the record that proves the live consent of an interactive operation, or null. */
+/** The record that proves the live consent of an interactive operation. The plugin sees its key. */
+export interface InteractiveProof {
+  readonly key: string;
+  /** The ids and versions of the proof and of its state. Another record can have the same key. */
+  readonly evidence: unknown;
+}
+/** The proof of the live consent of an interactive operation, or null. */
 export async function interactiveProof(
   pool: pg.Pool,
   target: PluginContextTarget,
   token: string,
   bounds?: PluginCallBounds,
-): Promise<string | null> {
+): Promise<InteractiveProof | null> {
   return asPluginViewer(
     pool,
     target,
     async (client) => {
       const values = [tokenDigest(token), target.pluginId, target.targetId];
-      return (await client.query<{ proof: string | null }>(PROOF, values)).rows[0]?.proof ?? null;
+      return (
+        (await client.query<{ proof: InteractiveProof | null }>(PROOF, values)).rows[0]?.proof ??
+        null
+      );
     },
     bounds,
   );
@@ -840,7 +849,7 @@ export interface InteractiveJob {
   readonly read: Iterable<string>;
   readonly writes?: readonly PluginRecordWrite[];
   /** The proof that the job was given. A record may name it. */
-  readonly proofId?: string | undefined;
+  readonly proof?: InteractiveProof | undefined;
 }
 export type InteractiveCheckStatus =
   | "ready"
@@ -874,7 +883,7 @@ export async function checkInteractive(
   target: PluginContextTarget,
   token: string,
   check: InteractiveCheck,
-  { read, writes, proofId }: InteractiveJob = { read: [] },
+  { read, writes, proof }: InteractiveJob = { read: [] },
   bounds?: PluginCallBounds,
 ): Promise<InteractiveCheckStatus> {
   const hash = tokenDigest(token);
@@ -904,11 +913,13 @@ export async function checkInteractive(
         if (!live || !isDeepStrictEqual(live.manifest, check.manifest))
           throw new CommitRefusedError("denied");
         if (live.status !== "ready") return live.status;
-        if (proofId !== undefined) {
+        if (proof !== undefined) {
           const values = [hash, target.pluginId, target.targetId];
-          const now = await client.query<{ proof: string | null }>(PROOF, values);
-          // The consent holds with another proof. The same call can start again with that one.
-          if (now.rows[0]?.proof !== proofId) throw new CommitRefusedError("timeout");
+          const now = await client.query<{ proof: InteractiveProof | null }>(PROOF, values);
+          // The consent holds with another proof, or ended and came back. The same call can start
+          // again with what holds now.
+          if (!isDeepStrictEqual(now.rows[0]?.proof, proof))
+            throw new CommitRefusedError("timeout");
         }
         for (const write of writes ?? []) {
           bounds?.signal?.throwIfAborted();

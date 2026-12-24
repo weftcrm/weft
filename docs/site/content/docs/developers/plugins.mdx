@@ -260,7 +260,7 @@ The start frame has `input.operation`, `input.recordId` (the contact), `input.op
 - Records for several people (`policy.subjects` with more than one) are refused.
 - A record of a `linked` type with a second person does not exist for the call, also when the link to that person has ended. A read answers `denied`, as for a key that was never used, and a series leaves the record out. Read it on the ordinary road.
 - Keys belong to the company. If a new key is already taken, also by a record that the call cannot see, nothing is saved and the call answers `conflict`. When two pages choose the same next number, one is saved and the other gets `conflict`: read the series again.
-- If the consent holds at the end but another record proves it, nothing is saved and the call answers `busy`. The same key can be sent again, and the job then gets the new `proofId`.
+- If the consent holds at the end but its proof is not the same record as at the start, also when the new one has the same key, or if the consent ended and came back in between, nothing is saved and the call answers `busy`. The same key can be sent again, and the job then gets the new `proofId`.
 - `consent.status` answers only for the contact of the call and for the operation's own `purpose`. An operation that writes cannot call it, because a consent may only be displayed. `consent.declared` and `consent.history` answer `denied`.
 - Nothing survives the process. Each call has a new one.
 
@@ -296,7 +296,7 @@ People go first. After three people in a row, a waiting background job takes the
 
 - `linked` is optional. A card without it reaches the same records as before, and its owner approves the same text. An older Weft refuses a card with `linked` as an unknown property.
 - The start frame has two new fields, `operatorId` and, with a `purpose`, `proofId`. A handler that reads only the fields it knows needs no change.
-- From `0135_linked_records`, an operation with a `purpose` answers `busy` when the record that proves the consent changes during the job. Before, it was not compared.
+- From `0135_linked_records`, an operation with a `purpose` answers `busy` when the proof of the consent, or its state, is replaced or changed during the job. Before, it was not compared.
 - A plugin that does not declare `interactive` needs no change. Its card, its stored records and its jobs behave as before, except that a second job now waits where it was refused with `runner_busy`.
 - An older Weft refuses a card with `interactive` as an unknown property. Declare the first Weft plugin engine you tested in `engines.weft`.
 - Within one action version, keep the input and output compatible. To change the contract, declare a new version of the action.

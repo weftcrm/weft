@@ -56,6 +56,34 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "call_linked=true",
   ),
   page: mutant(SHARED, "own", page, "r.company_scoped<>ctx.call_linked", "r.company_scoped"),
+  row: mutant(
+    "proves the right on the row that gives the value, not on the key",
+    "row",
+    page,
+    "weft.interactive_own(ctx,r)",
+    "true",
+  ),
+  open: mutant(
+    "leaves an ordinary read as it was after a write before the check",
+    "after",
+    write,
+    "if tried then",
+    `if tried is not true then return '{"status":"denied"}'; end if; if tried then`,
+  ),
+  open_update: mutant(
+    "leaves an ordinary read as it was after an update",
+    "after",
+    write,
+    "if tried then",
+    `if p_op='update' then return '{"status":"denied"}'; end if; if tried then`,
+  ),
+  identity: mutant(
+    "gives nothing and saves nothing with another proof under the same key, for a save",
+    "same key",
+    proof,
+    "'evidence',evidence",
+    "'evidence',null",
+  ),
   ids: mutant(SAVES, "series", series, "return answer;", "return answer-'ids';"),
   alone: mutant(
     ending("gets a second person"),
@@ -99,7 +127,7 @@ export const RECORD_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "(select count(distinct r) from unnest(p_read) r)=",
     "0<=",
   ),
-  update: mutant(ALONE, "update", write, "(ctx.call_linked and p_op<>'create')", "false"),
+  update: mutant(ALONE, "update", write, "(p_op='create' or not ctx.call_linked)", "true"),
   taken: mutant(
     SHARED,
     "shared key",
