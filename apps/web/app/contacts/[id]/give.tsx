@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Handing the contact to a colleague, in two steps of one dialog: the person,
-// then what stops or stays closed for that person. The names of the relatives
-// who can pass too are chosen here. The database checks everything again.
-import type { ContactHandover, HandoverStop } from "@weft/core";
+// then what stops or stays closed for that person. The linked relatives pass
+// too with one box: all of them or none. The database checks everything again.
+import { type ContactHandover, HANDOVER_STOPS, type HandoverStop } from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
 import { Select } from "../../../ui/input";
 import { Submit } from "../../../ui/submit";
@@ -25,6 +25,43 @@ function Stops({
       ))}
     </ul>
   ) : null;
+}
+
+/** One box for all the relatives; unavailable, and silent on the reason, when one cannot pass. */
+function Family({
+  t,
+  family,
+  person,
+}: {
+  t: Translate;
+  family: ContactHandover["family"];
+  person: string;
+}) {
+  if (family?.length === 0) return null;
+  const stops = HANDOVER_STOPS.filter((stop) =>
+    family?.some((member) => member.stops.includes(stop)),
+  );
+  return (
+    <div className="field">
+      <label className="choices__option">
+        <input
+          type="checkbox"
+          name="family"
+          value={family?.map((member) => `${member.id}:${member.from}`).join(",")}
+          disabled={family === null}
+          aria-describedby={family === null ? "give-family-hint" : undefined}
+        />
+        {t("contacts.give.family")}
+        {family ? `: ${family.map((member) => member.name).join(", ")}` : null}
+      </label>
+      {family === null ? (
+        <p className="field__hint" id="give-family-hint">
+          {t("contacts.give.family.unavailable", { person })}
+        </p>
+      ) : null}
+      <Stops t={t} stops={stops} person={person} />
+    </div>
+  );
 }
 
 export function Give({
@@ -60,20 +97,7 @@ export function Give({
           <input type="hidden" name="to" value={receiver.id} />
           {view.stops.length ? null : <p className="room__text">{t("contacts.give.nothing")}</p>}
           <Stops t={t} stops={view.stops} person={receiver.name} />
-          {view.family.length ? (
-            <fieldset className="choices">
-              <legend className="field__label">{t("contacts.give.family")}</legend>
-              {view.family.map((member) => (
-                <div key={member.id}>
-                  <label className="choices__option">
-                    <input type="checkbox" name="family" value={`${member.id}:${member.from}`} />
-                    {member.name}
-                  </label>
-                  <Stops t={t} stops={member.stops} person={receiver.name} />
-                </div>
-              ))}
-            </fieldset>
-          ) : null}
+          <Family t={t} family={view.family} person={receiver.name} />
           <Submit label={t("contacts.give.confirm")} primary />
         </form>
       ) : view.people.length ? (

@@ -317,7 +317,7 @@ export async function checkDuplicatesAction(form: FormData): Promise<DuplicateWa
 }
 
 /**
- * Hands the contact, and the relatives chosen, to a colleague. A person who
+ * Hands the contact, alone or with all its relatives, to a colleague. A person who
  * no longer reads the contact goes back to the list: after giving it, or
  * because it passed to someone else first (?moved=, which names who has it).
  */

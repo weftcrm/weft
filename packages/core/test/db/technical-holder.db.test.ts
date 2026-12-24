@@ -238,6 +238,7 @@ it("gives the technical holder no new work", async () => {
     "calendar_job", // the person of the calendar
     "calendar_web", // the person of the session
     "contact_create", // the person of the session
+    "contact_unmerge_work", // the person of the contact that returns to them
     "conversation_sequences_prepare", // the author, who must be active
     "record_contract_write_base", // the person of the session
     "web_restart", // the same holder, in the thread that replaces the old one

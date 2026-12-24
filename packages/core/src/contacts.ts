@@ -283,7 +283,9 @@ export type ContactProblem =
   | "merge_quote"
   | "merge_accepted"
   | "relation"
-  | "passed";
+  | "passed"
+  | "family"
+  | "stays";
 
 /** A value the database would refuse, found before the call. */
 export class ContactInputError extends TypeError {

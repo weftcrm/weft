@@ -22,6 +22,7 @@ import {
   saveWebReminderLine,
   saveWebReminderSite,
   sendConversationReply,
+  sendConversationReplyAgain,
   setConversationChannelActive,
   simulateMail,
   verifyMail,
@@ -159,6 +160,34 @@ export async function sendReplyAction(form: FormData): Promise<void> {
   redirect(
     `${INBOX_PATH}?thread=${encodeURIComponent(threadId)}&notice=${uncertain ? "uncertain" : deduplicated ? "deduplicated" : "sent"}`,
   );
+}
+
+/** Sends, as the person's own message, a reply the hand-over of its contact stopped. */
+export async function sendAgainAction(form: FormData): Promise<void> {
+  const request = await headers();
+  await refuseRestricted(request);
+  const person = await requirePerson(request);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const threadId = field(form, "threadId");
+  if (!pool || !companyId || !threadId) redirect(`${INBOX_PATH}?notice=unavailable`);
+  let notice: "sent" | "uncertain" | "deduplicated" | "error";
+  try {
+    const result = await sendConversationReplyAgain(pool, companyId, person, {
+      threadId,
+      messageId: field(form, "messageId"),
+    });
+    notice =
+      result.deliveryStatus !== "sent"
+        ? "uncertain"
+        : result.deduplicated
+          ? "deduplicated"
+          : "sent";
+  } catch (error) {
+    logEvent("plugins.unavailable", error);
+    notice = "error";
+  }
+  redirect(`${INBOX_PATH}?thread=${encodeURIComponent(threadId)}&notice=${notice}`);
 }
 
 export async function saveTemplateAction(form: FormData): Promise<void> {

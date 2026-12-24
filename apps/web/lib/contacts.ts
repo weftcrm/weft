@@ -85,6 +85,8 @@ export const CONTACT_ERRORS = [
   "merge_accepted",
   "relation",
   "passed",
+  "family",
+  "stays",
   "failed",
   "disk_full",
   "disk_stale",
@@ -182,11 +184,12 @@ export function readNoteContact(form: FormData): string | undefined {
   return UUID.test(contact) ? contact.toLowerCase() : undefined;
 }
 
-/** Who gives the contact, who receives it and the relatives that follow; undefined for a broken form. */
+/** Who gives the contact, who receives it and the relatives, all in one value; undefined for a broken form. */
 export function readHandoverForm(form: FormData): HandoverInput | undefined {
   const [from, to] = [text(form, "from"), text(form, "to")];
-  const family = form.getAll("family").map((value) => {
-    const [id = "", holder = ""] = typeof value === "string" ? value.split(":") : [];
+  const members = text(form, "family");
+  const family = (members ? members.split(",") : []).map((member) => {
+    const [id = "", holder = ""] = member.split(":");
     return { id, from: holder };
   });
   const ids = [from, to, ...family.flatMap((member) => [member.id, member.from])];

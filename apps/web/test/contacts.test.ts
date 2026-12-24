@@ -477,15 +477,17 @@ describe("merge form", () => {
   it("reads who gives, who receives and the relatives, or nothing", () => {
     const entries = { from: ME, to: MILANO };
     expect(readHandoverForm(form(entries))).toEqual({ ...entries, reason: "given", family: [] });
-    const data = form(entries);
-    data.append("family", `${CONTACT}:${ME}`);
-    expect(readHandoverForm(data)?.family).toEqual([{ id: CONTACT, from: ME }]);
-    data.append("family", CONTACT);
-    expect(readHandoverForm(data)).toBeUndefined();
+    const member = `${CONTACT}:${ME}`;
+    const read = (family: string) => readHandoverForm(form({ ...entries, family }))?.family;
+    expect(read(member)).toEqual([{ id: CONTACT, from: ME }]);
+    expect(read(`${member},${MILANO}:${ME}`)).toEqual([
+      { id: CONTACT, from: ME },
+      { id: MILANO, from: ME },
+    ]);
+    expect(read(`${member},`)).toBeUndefined();
+    expect(read(`${member},${CONTACT}`)).toBeUndefined();
+    expect(read(Array(11).fill(member).join(","))).toBeUndefined();
     expect(readHandoverForm(form({ from: ME }))).toBeUndefined();
-    const many = form(entries);
-    for (let count = 0; count < 11; count += 1) many.append("family", `${CONTACT}:${ME}`);
-    expect(readHandoverForm(many)).toBeUndefined();
   });
 
   it("answers with keys the page knows", () => {

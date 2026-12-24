@@ -1728,9 +1728,9 @@ const CONTACT_RELATION_CHANGED: ActionDef<ContactRelationChange> = {
 };
 
 /**
- * A person hands a contact to a colleague of its site. The relatives named
- * follow in the same transaction, each with a fact of its own; the inverse is
- * the same action the other way.
+ * A person hands a contact to a colleague of its site. The relatives follow in
+ * the same transaction, each with a fact of its own, once the database has found
+ * the same ones again; the inverse is the same action the other way.
  */
 const CONTACT_HANDED_OVER: ActionDef<HandoverInput> = {
   id: "core.contact.handed_over",
@@ -1739,7 +1739,7 @@ const CONTACT_HANDED_OVER: ActionDef<HandoverInput> = {
   allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["assignee"] } },
   undo: { kind: "inverse", action: "core.contact.handed_over@1" },
   content: { keepDays: 365 },
-  statements: { hand_over: "select weft.contact_hand_over($1, $2, $3, $4, $5) as previous" },
+  statements: { hand_over: "select weft.contact_hand_over($1, $2, $3, $4, $5, $6) as previous" },
   async run(data, call) {
     const { from, to, reason, family = [] } = call.input;
     if (family.length > HANDOVER_FAMILY_LIMIT) throw new TypeError("too many relatives");
@@ -1749,6 +1749,7 @@ const CONTACT_HANDED_OVER: ActionDef<HandoverInput> = {
       from,
       to,
       reason,
+      family.length ? family.map((member) => `${member.id}:${member.from}`) : null,
     ]);
     return {
       content: { previous: result.rows[0]?.previous },

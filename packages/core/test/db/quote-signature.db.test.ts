@@ -28,6 +28,7 @@ import {
   createSite,
   createVariant,
   downloadSignedCopy,
+  handOverContact,
   installOfficialPlugin,
   issueInstallCode,
   listPrices,
@@ -642,6 +643,62 @@ describe("signing", () => {
       await count("select count(*)::int n from weft.quote_signatures where quote_id=$1", [quote]),
     ).toBe(1);
   });
+
+  it.each(["the hand-over", "the customer"] as const)(
+    "keeps one outcome when the contact passes while the customer signs: %s first",
+    async (first) => {
+      const colleague = await member(`Elena${first.length}`, milano);
+      const contact = await person("Bruna Neri", `+39 338 500 ${7000 + first.length}`);
+      const quote = await chairs(contact);
+      const { token } = await start(quote, contact, String(7000 + first.length));
+      const code = await codeFor(token);
+      const give = () =>
+        handOverContact(business, company, giulia, contact, {
+          from: giulia.id,
+          to: colleague.id,
+          reason: "given",
+        });
+      const sign = () => confirmSignature(business, company, token, code);
+      // Another connection holds the contact: both calls really wait, in this order.
+      const holder = await admin.connect();
+      const waiting = () =>
+        count(
+          "select count(*)::int n from pg_stat_activity where datname = $1 and wait_event_type = 'Lock'",
+          [database.name],
+        );
+      let given: Promise<void>;
+      let signed: ReturnType<typeof sign>;
+      try {
+        await holder.query("begin");
+        await holder.query("select weft.lock_team($1)", [company]);
+        await holder.query("select 1 from weft.quotes where id = $1 for update", [quote]);
+        if (first === "the hand-over") {
+          given = give();
+          await expect.poll(waiting, { timeout: 20_000 }).toBe(1);
+          signed = sign();
+        } else {
+          signed = sign();
+          await expect.poll(waiting, { timeout: 20_000 }).toBe(1);
+          given = give();
+        }
+        await expect.poll(waiting, { timeout: 20_000 }).toBe(2);
+        await holder.query("commit");
+      } finally {
+        holder.release();
+      }
+      await given;
+      const result = await signed;
+      const holds = await count(
+        "select count(*)::int n from weft.contacts where id = $1 and assignee = $2",
+        [contact, colleague.id],
+      );
+      expect(holds, "passed").toBe(1);
+      const won = first === "the customer";
+      expect(result.ok, "signed").toBe(won);
+      expect(await orders(quote)).toBe(won ? 1 : 0);
+      expect(await status(quote)).toBe(won ? "accepted" : "draft");
+    },
+  );
 
   it("gives one order when a paper acceptance comes at the same time", async () => {
     const quote = await chairs();

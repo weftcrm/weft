@@ -62,17 +62,88 @@ language sql stable set search_path='' as $$
     and (a.kind='task' or a.scheduled_at>statement_timestamp())
 $$;
 
--- What a hand-over stops or leaves closed, for the confirmation only. Threads:
--- a mailbox is personal, a WhatsApp or website line has its own operators.
+-- A hand-over of this contact, or the undo of a merge into it, runs in this
+-- transaction. Only weft.team_effect writes such a row, and nobody else sees it
+-- before the commit, when the fact is already recorded.
+create index team_effects_running on weft.team_effects(company_id,target_id) where not recorded;
+create function weft.contact_handover_running(p_contact uuid) returns boolean
+language sql stable set search_path='' as $$
+  select exists(select from weft.team_effects e where e.company_id=weft.require_company()
+    and e.target_kind='contact' and e.target_id=p_contact and not e.recorded
+    and e.action_id in('core.contact.handed_over','core.contact.unmerged'))
+$$;
+
+-- A task that only the person in charge reads follows the contact, whoever hands
+-- it over. Every other change still asks for a person who reads it (0070).
+create or replace function weft.check_task_subjects() returns trigger
+language plpgsql set search_path = '' as $$
+declare task uuid := coalesce(new.id,old.id);
+begin
+  if exists (select from weft.record_subjects where kind='activity' and record_id=task)
+    and not (tg_op='UPDATE' and new.assignee is distinct from old.assignee
+      and (to_jsonb(new)-'{assignee,revision}'::text[])=(to_jsonb(old)-'{assignee,revision}'::text[])
+      and weft.contact_handover_running(new.contact_id))
+    and not weft.subjects_visible(weft.require_full_person(),'activity',task,true) then
+    raise exception 'activity target denied' using errcode='42501';
+  end if;
+  if tg_op='DELETE' then return old; end if;
+  return new;
+end $$;
+
+-- The rights of after_access (0097) without the state of the plugin: a case
+-- changes person also while the plugin is off.
+do $$
+declare
+  found text:=pg_get_functiondef('weft.after_access(uuid,weft.contacts,uuid,boolean,uuid)'::regprocedure);
+  state text:=E'    and exists(select from weft.plugins where company_id=c.company_id and plugin_id=''com.weft.after-sales''\n      and manifest->>''publisher''=''weft'' and state=''enabled'')\n';
+  rights text:=replace(replace(found,state,''),'FUNCTION weft.after_access(','FUNCTION weft.after_access_rights(');
+begin
+  if length(rights)<>length(found)-length(state)+length('_rights') then raise exception 'unexpected after_access'; end if;
+  execute rights;
+end $$;
+revoke all on function weft.after_access_rights(uuid,weft.contacts,uuid,boolean,uuid) from public;
+create or replace function weft.after_access(reader uuid,c weft.contacts,ord uuid,writing boolean,site uuid)
+returns boolean language sql stable set search_path='' as $$
+  select exists(select from weft.plugins where company_id=c.company_id and plugin_id='com.weft.after-sales'
+      and manifest->>'publisher'='weft' and state='enabled')
+    and weft.after_access_rights(reader,c,ord,writing,site)
+$$;
+
+-- Whether a person who receives contact c writes on a line: a mailbox is
+-- personal, a WhatsApp or website line has its own operators, any other line is
+-- open. Without a thread the line alone answers. The confirmation and the save
+-- both ask here, and the answer does not depend on a plugin that is off.
+create function weft.contact_line_open(p_person uuid,c weft.contacts,p_channel uuid,p_thread uuid) returns boolean
+language sql stable set search_path='' as $$
+  select coalesce((select b.operator_id=p_person and b.site_id=c.site_id and weft.mail_operator(p_person,b.site_id)
+        and (p_thread is null or exists(select from weft.conversation_threads t
+          where t.company_id=b.company_id and t.id=p_thread and t.received_by=p_person))
+      from weft.mailboxes b where b.company_id=c.company_id and b.channel_id=p_channel),
+    (select weft.queue_operator(p_person,q) from weft.conversation_queues q where q.company_id=c.company_id and q.channel_id=p_channel),true)
+$$;
+create function weft.contact_sequence_open(p_person uuid,c weft.contacts,e weft.conversation_sequence_enrollments)
+returns boolean language sql stable set search_path='' as $$
+  select not exists(select from weft.conversation_threads t where t.company_id=e.company_id and t.id=e.thread_id
+      and t.state<>'open')
+    and coalesce((select weft.contact_line_open(p_person,c,h.id,e.thread_id) from weft.conversation_channels h
+      where h.company_id=e.company_id and h.kind=e.channel_kind and h.line_key=e.line_key),true)
+$$;
+
+-- A reply registered and not yet handed to its channel. A reminder has its own
+-- worker, which chooses the author again (0127).
+create function weft.reply_waiting(m weft.conversation_messages) returns boolean
+language sql immutable set search_path='' as $$
+  select m.direction='outbound' and m.delivery_status='queued' and not m.imported and m.web_enrollment is null
+$$;
+
+-- What a hand-over stops or leaves closed, for the confirmation only.
 create function weft.contact_handover_stops(p_contact uuid,p_from uuid,p_to uuid) returns text[]
 language sql stable set search_path='' as $$
-  with threads as (
-    select t.id,b.channel_id is not null mail,
-      case when b.channel_id is not null then b.operator_id=p_to
-        when q.channel_id is not null then weft.queue_operator(p_to,q) else true end open
-    from weft.conversation_threads t
-    left join weft.mailboxes b on b.company_id=t.company_id and b.channel_id=t.channel_id
-    left join weft.conversation_queues q on q.company_id=t.company_id and q.channel_id=t.channel_id
+  with who as (select c from weft.contacts c where c.company_id=weft.require_company() and c.id=p_contact),
+  threads as (
+    select t.id,exists(select from weft.mailboxes b where b.company_id=t.company_id and b.channel_id=t.channel_id) mail,
+      weft.contact_line_open(p_to,who.c,t.channel_id,t.id) open
+    from weft.conversation_threads t,who
     where t.company_id=weft.require_company() and t.contact_id is not null
       and weft.web_thread_contact(t)=p_contact
   )
@@ -85,10 +156,12 @@ language sql stable set search_path='' as $$
           and r.state='open' and r.expires_at>statement_timestamp()) then 'quotes' end,
     case when exists(select from weft.consent_requests r where r.company_id=weft.require_company()
       and p_contact in(r.subject,r.responder) and r.expires_at>statement_timestamp()) then 'consents' end,
-    case when exists(select from weft.conversation_sequence_enrollments e join threads t on t.id=e.thread_id
+    case when exists(select from weft.conversation_messages m join threads t on t.id=m.thread_id
+      where m.company_id=weft.require_company() and m.author_id=p_from and weft.reply_waiting(m)) then 'replies' end,
+    case when exists(select from weft.conversation_sequence_enrollments e,who
       where e.company_id=weft.require_company() and e.author_id=p_from and e.state in('active','paused')
-        and weft.conversation_contact(e.contact_id)=p_contact
-        and weft.web_reminder_managed(e.sequence_id) is null and not t.open) then 'sequences' end,
+        and weft.conversation_contact(e.contact_id)=p_contact and weft.web_reminder_managed(e.sequence_id) is null
+        and not weft.contact_sequence_open(p_to,who.c,e)) then 'sequences' end,
     case when exists(select from threads where not mail and not open) then 'chats' end,
     case when exists(select from threads where mail and not open) then 'mail' end],null)
 $$;
@@ -158,19 +231,63 @@ begin
     end if;
     actor:=weft.proven_person();
     -- A write with no proved person (the migrator, a repair by hand) notifies no one.
-    if actor is not null and current_setting('weft.contact_handover',true) is distinct from 'on' then
+    if actor is not null and not weft.contact_handover_running(new.contact_id) then
       perform weft.notify_task_assigned(new,actor);
     end if;
   end if;
   return null;
 end $$;
 
+-- The relatives that pass with a contact, as the page shows them: linked as
+-- family, and not already with p_to. Null when p_giver cannot give one of them to
+-- p_to: they pass all together or not at all, and nothing says who or why.
+create function weft.contact_handover_family(p_giver uuid,p_contact uuid,p_to uuid) returns jsonb
+language sql stable set search_path='' as $$
+  select case when count(*)>10 or not coalesce(bool_and(
+      'name'=any(weft.visible_fields(p_giver,'contact',f.id,array[f.site_id],f.assignee))
+      and weft.grant_covers(p_giver,'contact','update','{assignee}',f.id,array[f.site_id],f.assignee)
+      and weft.contact_receiver_allowed(p_to,f)),true) then null
+    else coalesce(jsonb_agg(jsonb_build_object('id',f.id,'name',f.name,'from',f.assignee,
+      'stops',weft.contact_handover_stops(f.id,f.assignee,p_to)) order by lower(f.name),f.id),'[]') end
+  from weft.contact_relations r join weft.contacts f on f.company_id=r.company_id
+    and f.id=case when r.first_id=p_contact then r.second_id else r.first_id end
+  where r.company_id=weft.require_company() and p_contact in(r.first_id,r.second_id) and r.type='family'
+    and f.merged_into is null and f.erased_at is null and f.assignee is distinct from p_to
+$$;
+
+-- What is still of the old person on a contact that passed: nothing, or the
+-- whole hand-over is refused. It counts rows, not what somebody may read.
+create function weft.contact_handover_left(p_contact uuid,p_from uuid) returns text[]
+language sql stable set search_path='' as $$
+  with quotes as (select id from weft.quotes where company_id=weft.require_company() and contact_id=p_contact)
+  select array_remove(array[
+    case when exists(select from weft.activities a where a.company_id=weft.require_company()
+      and a.contact_id=p_contact and a.assignee=p_from and weft.activity_ahead(a)) then 'activities' end,
+    case when exists(select from weft.after_sales a where a.company_id=weft.require_company() and a.assignee=p_from
+      and a.state not in('resolved','delivered','cancelled') and weft.after_contact(a.contact_id)=p_contact) then 'cases' end,
+    case when exists(select from weft.conversation_sequence_enrollments e where e.company_id=weft.require_company()
+      and e.author_id=p_from and e.state in('active','paused') and weft.conversation_contact(e.contact_id)=p_contact
+      and weft.web_reminder_managed(e.sequence_id) is null) then 'sequences' end,
+    case when exists(select from weft.conversation_messages m join weft.conversation_threads t
+      on t.company_id=m.company_id and t.id=m.thread_id where m.company_id=weft.require_company()
+      and m.author_id=p_from and weft.reply_waiting(m) and t.contact_id is not null
+      and weft.web_thread_contact(t)=p_contact) then 'replies' end,
+    case when exists(select from weft.quote_shares s join quotes q on q.id=s.quote_id
+        where s.company_id=weft.require_company() and s.issuer=p_from and s.revoked_at is null)
+      or exists(select from weft.quote_signing_requests r join quotes q on q.id=r.quote_id
+        where r.company_id=weft.require_company() and r.salesperson=p_from and r.state='open') then 'quotes' end,
+    case when exists(select from weft.record_shares s where s.company_id=weft.require_company()
+      and s.user_id=p_from and s.record_id=p_contact) then 'shares' end],null)
+$$;
+
 -- Hands p_contact over from p_from to p_to. weft.team_effect proves the open
 -- session and the right to give under the team lock, so two people who hand
 -- over the same contact wait for each other. The second reads a person in
 -- charge who is not p_from (55006), and nothing changes.
--- p_reason is 'given'. Taking a contact will use this same function.
-create function weft.contact_hand_over(p_call uuid,p_contact uuid,p_from uuid,p_to uuid,p_reason text)
+-- p_reason is 'given'. Taking a contact will use this same function. p_family is
+-- the relatives the person saw on the page, as id:person in charge, when they
+-- pass too: each has a call of its own after this one, in this transaction.
+create function weft.contact_hand_over(p_call uuid,p_contact uuid,p_from uuid,p_to uuid,p_reason text,p_family text[])
 returns text[] language plpgsql security definer set search_path='' as $$
 declare
   company uuid:=weft.team_effect(p_call,'core.contact.handed_over','contact',p_contact,
@@ -179,6 +296,7 @@ declare
   c weft.contacts;
   kept text[]:=array[p_from::text,p_to::text,p_reason];
   moved text[];
+  intact uuid[];
   e record;
 begin
   if p_reason is distinct from 'given' then raise exception 'unknown reason' using errcode='22023'; end if;
@@ -189,29 +307,38 @@ begin
   if not weft.contact_receiver_allowed(p_to,c) then
     raise exception 'this person cannot receive the contact' using errcode='42501';
   end if;
+  if p_family is not null and array(select f from unnest(p_family) f order by f) is distinct from (
+    select array(select (f->>'id')||':'||(f->>'from') from jsonb_array_elements(family) f order by 1)
+      from weft.contact_handover_family(person,p_contact,p_to) family where family is not null) then
+    raise exception 'the relatives of the contact changed' using errcode='55006',constraint='family';
+  end if;
+  -- The undo of a merge compares each row the merge moved (0017). What changes
+  -- here is not a change made by somebody, so a row that was intact stays so.
+  select array_agg(v.id) into intact from weft.contact_merge_moves v join weft.contact_merges m
+    on m.company_id=v.company_id and m.id=v.merge_id
+    where v.company_id=company and m.survivor_id=p_contact and m.undone_at is null
+      and v.digest=weft.merge_move_digest(v.kind,v.row_id);
   -- The assignment closes open consent requests (0109) and unissued documents (0125).
   update weft.contacts set assignee=p_to where company_id=company and id=p_contact returning * into c;
 
   -- An older change of one of these tasks cannot be undone any more: its undo
   -- compares the whole task (0020).
-  perform set_config('weft.contact_handover','on',true);
   with m as (update weft.activities a set assignee=p_to
     where a.company_id=company and a.contact_id=p_contact and a.assignee=p_from and weft.activity_ahead(a)
     returning a.id)
   select array_agg('activity:'||id order by id) into moved from m;
-  perform set_config('weft.contact_handover','off',true);
   kept:=kept||coalesce(moved,'{}');
 
   with m as (update weft.after_sales a set assignee=p_to,history=a.history||jsonb_build_array(jsonb_build_object(
       'state',a.state,'author',person,'at',clock_timestamp(),'reason',null,'assignee',p_to,'appointment',a.appointment))
-    where a.company_id=company and a.state in('assigned','scheduled') and a.assignee=p_from
-      and weft.after_contact(a.contact_id)=p_contact and weft.after_access(p_to,c,a.order_id,false,a.site_id)
+    where a.company_id=company and a.state not in('resolved','delivered','cancelled') and a.assignee=p_from
+      and weft.after_contact(a.contact_id)=p_contact and weft.after_access_rights(p_to,c,a.order_id,false,a.site_id)
     returning a.id)
   select array_agg('case:'||id order by id) into moved from m;
   kept:=kept||coalesce(moved,'{}');
 
   -- A sequence goes on only where the new person writes on its line.
-  for e in select s.*,weft.conversation_matches_thread(p_to,p_contact,s.thread_id,s.channel_kind,s.line_key) allowed
+  for e in select s.*,weft.contact_sequence_open(p_to,c,s) allowed
       from weft.conversation_sequence_enrollments s
       where s.company_id=company and s.author_id=p_from and s.state in('active','paused')
         and weft.conversation_contact(s.contact_id)=p_contact and weft.web_reminder_managed(s.sequence_id) is null
@@ -228,6 +355,19 @@ begin
     end if;
   end loop;
 
+  -- A reply not yet handed to its channel does not leave: the sender claims only
+  -- a queued one, under the team lock. The new person may send it again.
+  update weft.conversation_messages m set delivery_status='failed',web_failure='handed_over'
+    from weft.conversation_threads t where m.company_id=company and m.author_id=p_from and weft.reply_waiting(m)
+      and t.company_id=company and t.id=m.thread_id and t.contact_id is not null and weft.web_thread_contact(t)=p_contact;
+
+  -- A share names one person on purpose. It ends for the person who loses the
+  -- contact, on the contact and on what belongs to it.
+  delete from weft.record_shares s where s.company_id=company and s.user_id=p_from and s.record_id in(
+    select p_contact union all select id from weft.quotes where company_id=company and contact_id=p_contact
+    union all select id from weft.deals where company_id=company and contact_id=p_contact
+    union all select record_id from weft.record_subjects where company_id=company and subject_id=p_contact and kind='record');
+
   -- The links and signing requests of the old person end, whatever they still read.
   with ended as (update weft.quote_shares s set revoked_at=clock_timestamp() from weft.quotes q
     where s.company_id=company and s.issuer=p_from and s.revoked_at is null
@@ -241,14 +381,52 @@ begin
   update weft.meta_requests set queued=false
     where company_id=company and queued and weft.meta_contact(contact,site)=p_contact;
 
+  if weft.contact_handover_left(p_contact,p_from)<>'{}' then
+    raise exception 'some work of the contact cannot pass' using errcode='55006',constraint='stays';
+  end if;
+  update weft.contact_merge_moves v set digest=weft.merge_move_digest(v.kind,v.row_id)
+    where v.company_id=company and v.id=any(intact);
+
   perform weft.contact_handover_notice(p_from,'contact_lost',p_contact,person);
   perform weft.contact_handover_notice(p_to,'contact_received',p_contact,person);
   update weft.team_effects set previous=kept where id=p_call;
   return kept;
 end $$;
 
+-- When a merge is undone after a hand-over, the open work of the contact that
+-- returns goes to its own person: the one who received the other contact may not
+-- read this one. It runs before the rows go back.
+create function weft.contact_unmerge_work(p_merge uuid,p_survivor uuid,p_absorbed uuid) returns void
+language plpgsql set search_path='' as $$
+declare company uuid:=weft.require_company(); person uuid:=weft.require_person(); holder uuid; back uuid;
+begin
+  select assignee into strict holder from weft.contacts where company_id=company and id=p_survivor;
+  select assignee into strict back from weft.contacts where company_id=company and id=p_absorbed;
+  if holder=back or not exists(select from weft.audit_facts f join weft.contact_merges m on m.id=p_merge
+    where f.company_id=company and f.target_kind='contact' and f.target_id=p_survivor
+      and f.action_id='core.contact.handed_over' and f.outcome='succeeded' and f.occurred_at>m.merged_at) then return; end if;
+  update weft.activities a set assignee=back where a.company_id=company and a.contact_id=p_survivor
+    and a.assignee=holder and weft.activity_ahead(a) and exists(select from weft.contact_merge_moves v
+      where v.merge_id=p_merge and v.kind='activity' and v.row_id=a.id);
+  update weft.after_sales a set assignee=back,history=a.history||jsonb_build_array(jsonb_build_object(
+      'state',a.state,'author',person,'at',clock_timestamp(),'reason',null,'assignee',back,'appointment',a.appointment))
+    where a.company_id=company and a.assignee=holder and a.state not in('resolved','delivered','cancelled')
+      and a.contact_id in(with recursive tree(id) as (select p_absorbed union
+        select c.id from weft.contacts c join tree on c.merged_into=tree.id where c.company_id=company) select id from tree);
+end $$;
+do $$
+declare
+  found text:=pg_get_functiondef('weft.contact_unmerge(uuid,uuid,uuid)'::regprocedure);
+  place text:='    update weft.activities a set contact_id = p_absorbed';
+  added text:=E'    perform weft.contact_unmerge_work(undone.id, p_survivor, p_absorbed);\n';
+  changed text:=replace(found,place,added||place);
+begin
+  if length(changed)<>length(found)+length(added) then raise exception 'unexpected contact_unmerge'; end if;
+  execute changed;
+end $$;
+
 -- What the page of a contact offers: who can receive it and, for one of them,
--- what stops, with the family the person can hand over together.
+-- what stops, with the relatives that pass together or null when they cannot.
 create function weft.contact_handover_for(p_contact uuid,p_to uuid) returns jsonb
 language plpgsql stable security definer set search_path='' as $$
 declare company uuid:=weft.require_company(); viewer uuid:=weft.require_full_person(); c weft.contacts;
@@ -261,14 +439,7 @@ begin
       from weft_auth.users u join weft.user_sites s on s.user_id=u.id and s.site_id=c.site_id
       where weft.contact_receiver_allowed(u.id,c) and weft.activity_assignee_allowed(viewer,u.id)),
     'stops',to_jsonb(weft.contact_handover_stops(c.id,c.assignee,p_to)),
-    'family',(select coalesce(jsonb_agg(jsonb_build_object('id',f.id,'name',f.name,'from',f.assignee,
-        'stops',weft.contact_handover_stops(f.id,f.assignee,p_to)) order by lower(f.name),f.id),'[]')
-      from weft.contact_relations r join weft.contacts f on f.company_id=company
-        and f.id=case when r.first_id=c.id then r.second_id else r.first_id end
-      where r.company_id=company and c.id in(r.first_id,r.second_id) and r.type='family'
-        and 'name'=any(weft.visible_fields(viewer,'contact',f.id,array[f.site_id],f.assignee))
-        and weft.grant_covers(viewer,'contact','update','{assignee}',f.id,array[f.site_id],f.assignee)
-        and weft.contact_receiver_allowed(p_to,f)));
+    'family',weft.contact_handover_family(viewer,c.id,p_to));
 end $$;
 
 -- The name of who has a contact now, for a person who lost it in the last hour
@@ -325,11 +496,15 @@ begin
 end $$;
 
 revoke all on function weft.contact_receiver_allowed(uuid,weft.contacts),
+  weft.contact_handover_running(uuid),weft.contact_line_open(uuid,weft.contacts,uuid,uuid),
+  weft.contact_sequence_open(uuid,weft.contacts,weft.conversation_sequence_enrollments),
+  weft.reply_waiting(weft.conversation_messages),weft.contact_handover_family(uuid,uuid,uuid),
+  weft.contact_handover_left(uuid,uuid),weft.contact_unmerge_work(uuid,uuid,uuid),
   weft.activity_ahead(weft.activities),weft.contact_handover_stops(uuid,uuid,uuid),
   weft.contact_handover_notice(uuid,text,uuid,uuid),weft.notification_visible(uuid,weft.notifications),
-  weft.notification_view(uuid,weft.notifications),weft.contact_hand_over(uuid,uuid,uuid,uuid,text),
+  weft.notification_view(uuid,weft.notifications),weft.contact_hand_over(uuid,uuid,uuid,uuid,text,text[]),
   weft.contact_handover_for(uuid,uuid),weft.contact_holder_for(uuid),
   weft.history_inverse(uuid,weft.audit_facts),weft.record_history_for(text,uuid,uuid) from public;
-grant execute on function weft.contact_hand_over(uuid,uuid,uuid,uuid,text),weft.contact_handover_for(uuid,uuid),
+grant execute on function weft.contact_hand_over(uuid,uuid,uuid,uuid,text,text[]),weft.contact_handover_for(uuid,uuid),
   weft.contact_holder_for(uuid),weft.record_history_for(text,uuid,uuid) to weft_business;
 grant execute on function weft.record_history_for(text,uuid,uuid) to weft_assistant;

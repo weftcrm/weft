@@ -10809,3 +10809,80 @@ test("signs a quote on a tablet with an SMS code, refuses an expired code and ke
     await rm(folder, { recursive: true, force: true });
   }
 });
+
+// Last, so that no other journey meets these two contacts.
+test("Giulia gives a contact and the whole family to Marco with the keyboard alone, and the focus follows", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(120_000);
+  const context = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+  try {
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+    await page.setViewportSize({ width: 1440, height: 900 });
+    for (const name of ["Rosa Passaggio", "Ugo Passaggio"]) {
+      await page.goto("/contacts/new");
+      await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+      await page.getByLabel("Nome", { exact: true }).fill(name);
+      await submitUniqueContact(page);
+      await expectAt(page, CONTACT_PAGE);
+    }
+    const ugo = new URL(page.url()).pathname;
+    await page.getByRole("tab", { name: /^Relazioni/ }).click();
+    const relations = page.locator("#relations");
+    await relations.getByLabel("Cerca per nome del contatto").fill("Rosa");
+    await relations.getByRole("button", { name: "Cerca contatti", exact: true }).click();
+    await relations.getByLabel("Contatto e tipo di relazione").selectOption({
+      label: "Rosa Passaggio (Milano) · Famiglia",
+    });
+    await relations.getByRole("button", { name: "Aggiungi relazione", exact: true }).click();
+    await expect(relations.getByRole("status")).toHaveText("La relazione è stata salvata.");
+
+    // The person: the dialog takes the focus, and Escape gives it back.
+    await page.goto(ugo);
+    const opener = page.locator("#open-give");
+    const dialog = page.getByRole("dialog", { name: "Passa a un collega" });
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    const receiver = dialog.getByLabel("Assegnato a");
+    await expect(receiver).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(opener).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(receiver).toBeFocused();
+    await page.keyboard.type("Marco");
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Continua" })).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    // The confirmation: the box of the family has the focus; Escape changes nothing.
+    const family = dialog.getByRole("checkbox", {
+      name: "Anche i familiari collegati: Rosa Passaggio",
+    });
+    await expect(dialog.getByRole("heading", { name: "Passa a Marco" })).toBeVisible();
+    await expect(family).toBeFocused();
+    await expectAccessible(page, "the confirmation of a hand-over");
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(opener).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(family).toBeFocused();
+    await page.keyboard.press("Space");
+    await expect(family).toBeChecked();
+    await page.keyboard.press("Tab");
+    await expect(dialog.getByRole("button", { name: "Passa", exact: true })).toBeFocused();
+    await page.keyboard.press("Enter");
+
+    // Both left Giulia's contacts: the list says so.
+    await expectAt(page, /\/contacts\?.*done=handed_over/);
+    await expect(page.getByText("Il contatto è passato alla nuova persona.")).toBeVisible();
+    await page.goto("/contacts?q=Passaggio");
+    await expect(page.getByRole("link", { name: /Passaggio/ })).toHaveCount(0);
+    expectNoPageErrors(errors);
+  } finally {
+    await context.close();
+  }
+});

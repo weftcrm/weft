@@ -23,6 +23,7 @@ export {
   type ConversationThreadDetail,
   type ConversationWaitRule,
   type CrossSiteDuplicateNotice,
+  canSendAgain,
   changeConversationEnrollment,
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
@@ -49,6 +50,7 @@ export {
   saveConversationTemplate,
   saveConversationWaitRule,
   sendConversationReply,
+  sendConversationReplyAgain,
   sequenceStepClientKey,
   setConversationChannelActive,
 } from "./conversations.ts";

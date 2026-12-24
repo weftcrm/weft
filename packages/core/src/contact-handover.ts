@@ -9,10 +9,11 @@ import { contactRelationCursor } from "./contact-relations.ts";
 import { asViewer, ContactInputError } from "./contacts.ts";
 import { CONTACT_HANDED_OVER_REF, performAction } from "./core-actions.ts";
 
-/** What a hand-over stops ("quotes", "consents", "sequences") or leaves closed. */
+/** What a hand-over stops ("quotes" to "sequences") or leaves closed. */
 export const HANDOVER_STOPS = Object.freeze([
   "quotes",
   "consents",
+  "replies",
   "sequences",
   "chats",
   "mail",
@@ -27,12 +28,15 @@ export interface ContactHandover {
   readonly from: string;
   readonly people: readonly { readonly id: string; readonly name: string }[];
   readonly stops: readonly HandoverStop[];
-  readonly family: readonly {
-    readonly id: string;
-    readonly name: string;
-    readonly from: string;
-    readonly stops: readonly HandoverStop[];
-  }[];
+  /** All the relatives that pass with the contact, or null when one of them cannot. */
+  readonly family:
+    | readonly {
+        readonly id: string;
+        readonly name: string;
+        readonly from: string;
+        readonly stops: readonly HandoverStop[];
+      }[]
+    | null;
 }
 
 /** The people who can receive the contact and, for `to`, what stops. Null when the viewer cannot give it. */
@@ -72,13 +76,15 @@ export interface HandoverInput {
   readonly from: string;
   readonly to: string;
   readonly reason: "given";
+  /** Every relative the page showed, with who had it: the save finds them again. */
   readonly family?: readonly { readonly id: string; readonly from: string }[];
 }
 
 /**
- * Hands the contact, and the relatives named, from the person in charge to
- * another. ContactInputError "passed" when one of them passed to someone else
- * in the meantime: nothing changed.
+ * Hands the contact, alone or with all its relatives, from the person in charge
+ * to another. ContactInputError "passed" when it passed to someone else in the
+ * meantime, "family" when its relatives are not those named, "stays" when open
+ * work of it cannot pass to this person. Nothing changed then.
  */
 export async function handOverContact(
   pool: pg.Pool,
@@ -100,8 +106,11 @@ export async function handOverContact(
     // The refusal of a relative arrives inside the failure of the first contact.
     for (let cause = error; cause instanceof Error; cause = cause.cause) {
       if (cause instanceof ActionDeniedError) throw cause;
-      const code = (cause as { code?: unknown }).code;
-      if (code === "55006") throw new ContactInputError("passed");
+      const { code, constraint } = cause as { code?: unknown; constraint?: unknown };
+      if (code === "55006")
+        throw new ContactInputError(
+          constraint === "family" || constraint === "stays" ? constraint : "passed",
+        );
       if (code === "42501") throw new ActionDeniedError(CONTACT_HANDED_OVER_REF, "database");
     }
     throw error;

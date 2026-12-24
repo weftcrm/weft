@@ -158,6 +158,7 @@ export function RecordDialog({
   shortcut?: string;
   reference?: string;
 }) {
+  const opener = useRef<HTMLButtonElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
   const open = useCallback(() => {
     const target = dialog.current;
@@ -166,11 +167,15 @@ export function RecordDialog({
     target.querySelector<HTMLElement>("select, input:not([type=hidden])")?.focus();
   }, []);
   useEffect(() => {
-    if (show) open();
+    if (!show) return;
+    // Opened by the address: closing it returns the focus to its button all the same.
+    opener.current?.focus({ preventScroll: true });
+    open();
   }, [show, open]);
   return (
     <>
       <button
+        ref={opener}
         type="button"
         id={`open-${id}`}
         className={`record-trigger record-trigger--${id === "give" ? "edit" : id}`}

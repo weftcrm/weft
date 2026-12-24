@@ -1404,7 +1404,7 @@ describe("bulk status and saved views on the list", () => {
 });
 
 describe("handing a contact over on the web", () => {
-  it("lets Giulia give Bruno and his wife to a colleague, who gives him back from the history", async () => {
+  it("lets Giulia give Bruno and his family to a colleague, who gives him back from the history", async () => {
     const nora = { name: "Nora", email: "nora@example.test", password: "una password per Nora" };
     as(full.marco);
     await expectEnds(addPerson(form({ ...nora, confirm: nora.password })), {
@@ -1429,11 +1429,13 @@ describe("handing a contact over on the web", () => {
     };
     const bruno = await add("Bruno");
     const wife = await add("Bruna");
+    const son = await add("Bruno junior");
     await admin.query("select set_config('weft.company_id',$1,false)", [company]);
-    await admin.query(
-      "insert into weft.contact_relations(company_id,first_id,second_id,type,revision) values($1,least($2::uuid,$3::uuid),greatest($2::uuid,$3::uuid),'family',gen_random_uuid())",
-      [company, bruno, wife],
-    );
+    for (const relative of [wife, son])
+      await admin.query(
+        "insert into weft.contact_relations(company_id,first_id,second_id,type,revision) values($1,least($2::uuid,$3::uuid),greatest($2::uuid,$3::uuid),'family',gen_random_uuid())",
+        [company, bruno, relative],
+      );
     // The page of a read-only colleague and of the giver, before and after the choice.
     expectLacks(await page(full.carla, bruno), "Give to a colleague");
     const first = await page(full.giulia, bruno);
@@ -1443,12 +1445,35 @@ describe("handing a contact over on the web", () => {
     const second = await page(full.giulia, bruno, { giveTo: id });
     expectHolds(second, "Give to Nora");
     expectHolds(second, "Nothing stops.");
-    expectHolds(second, `value="${wife}:${giulia}"`);
+    // One box for the whole family, with what the save finds again.
+    expectHolds(second, `value="${wife}:${giulia},${son}:${giulia}"`);
+    expectHolds(second, "Linked relatives too: Bruna, Bruno junior");
+    expect(second.split('name="family"').length, "one box").toBe(2);
 
     const entries = { contact: bruno, from: giulia, to: id, return: "/contacts?view=mine" };
+    // An older page knew only one of the two relatives.
+    as(full.giulia);
+    await expectEnds(handOverAction(form({ ...entries, family: `${wife}:${giulia}` })), {
+      redirect: `/contacts/${bruno}?handover=family&from=%2Fcontacts%3Fview%3Dmine#contact-channels`,
+    });
+    expectHolds(
+      await page(full.giulia, bruno, { handover: "family" }),
+      "The linked relatives changed in the meantime. Nothing changed.",
+    );
+    // A relative of somebody else closes the box, and the page says no more.
+    const luca = await idOf(LUCA.email);
+    await admin.query("update weft.contacts set assignee=$2 where id=$1", [son, luca]);
+    const closed = await page(full.giulia, bruno, { giveTo: id });
+    expectHolds(closed, "The linked relatives cannot pass to Nora with this contact.");
+    expect(/<input[^>]*disabled[^>]*name="family"|name="family"[^>]*disabled/.test(closed)).toBe(
+      true,
+    );
+    expectLacks(closed, `${wife}:${giulia}`);
+    await admin.query("update weft.contacts set assignee=$2 where id=$1", [son, giulia]);
+
     as(full.giulia);
     await expectListAnswer(
-      handOverAction(form({ ...entries, family: `${wife}:${giulia}` })),
+      handOverAction(form({ ...entries, family: `${wife}:${giulia},${son}:${giulia}` })),
       "done",
       "handed_over",
     );
@@ -1459,9 +1484,9 @@ describe("handing a contact over on the web", () => {
     expect(
       await count(
         "select count(*)::integer as n from weft.contacts where id = any($1) and assignee = $2",
-        [[bruno, wife], id],
+        [[bruno, wife, son], id],
       ),
-    ).toBe(2);
+    ).toBe(3);
 
     // Giulia still has the old page open: the list tells her who has him now.
     as(full.giulia);

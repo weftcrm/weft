@@ -216,24 +216,28 @@ A contact has one person in charge. That person, the owner or the site manager c
 
 1. Open the contact and choose **Give to a colleague** under **Details**, or from **More actions**.
 2. Choose the person under **Assigned to** and select **Continue**.
-3. Read what stops or stays closed. Tick any relatives under **Linked relatives too**. Choose **Give**.
+3. Read what stops or stays closed. Tick **Linked relatives too** if the family passes as well. Choose **Give**.
 
 The list offers active people of the contact's site whose role reads the contact's notes and works on it. The site of the contact does not change. The owner and the site manager can also give a contact to themselves, and then read its restricted text. While a [personal data request](#personal-data-requests) is open, only an owner can receive the contact.
 
-**What moves.** Notes, files, plugin records, deals, quotes and orders follow the contact. Open tasks, future calls and meetings, and open after-sales cases of the former person move to the new one. Finished work and the work of other colleagues stay where they are. A sequence continues in the name of the new person if they use its line.
+**What moves.** Notes, files, plugin records, deals, quotes and orders follow the contact. Open tasks, future calls and meetings, and open after-sales cases of the former person move to the new one. They move also while After-sales is off, and an activity that only the person in charge can read moves as well. Finished work and the work of other colleagues stay where they are. A sequence continues in the name of the new person if they use its line.
 
 **What stops or stays closed.** The dialog lists only the lines that apply to this contact:
 
-- the former person's open quote links and signing requests close, and so do open consent requests. The new person sends them again;
+- the former person's open quote links and signing requests close. The new person sends them again;
+- every open consent request of the contact closes, whoever made it, because the person in charge changes;
+- a reply of the former person that is saved and has not left yet is not sent. In [Conversations](/docs/crm/conversations#replies-stopped-by-a-hand-over) the new person sees it as not sent and can send it again. A reply already handed to its channel stays as it is;
 - a sequence on a line that the new person does not use stops;
 - WhatsApp and website chats stay closed to a person who is not an operator of their line;
 - emails in the former person's mailbox stay closed. Nobody else reads them.
 
 **Who learns about it.** Both people get [a notification](/docs/accounts/notifications#contacts-given-to-another-person). **History** shows who gave the contact, from whom and to whom, for 365 days. The new person, the site manager or the owner can choose **Undo** on the latest entry. The contact and its open work go back, under the same rules. Links, requests and sequences that stopped do not start again.
 
-A salesperson who gives a contact away no longer sees it. A page that was already open refuses the next change.
+A salesperson who gives a contact away no longer sees it, not even if someone had shared the contact or one of its quotes with them: those shares end. A page that was already open refuses the next change. Site managers, owners and people who read the whole site see it as before, by the rule of their role.
 
-**Relatives.** The dialog offers up to 10 contacts joined to this one by a **Family** [relation](#relations), when you can give them too. They pass together: if one of them cannot, nothing changes.
+**All of it or nothing.** If open work of the former person cannot pass to the new one, such as an after-sales case of another site, Weft refuses the whole hand-over and says so. Give that work to someone else first.
+
+**Relatives.** One box passes every contact joined to this one by a **Family** [relation](#relations), up to 10, or none of them. A relative who is already with the new person does not count. If you cannot give one of them, the box is not available, and the dialog does not say who or why. If a link or a person in charge changes while the dialog is open, nothing changes: open it again to see the new list.
 
 **Two people at once.** The first one succeeds. The other reads "Meanwhile it passed to Marco" and nothing changes.
 
@@ -241,8 +245,9 @@ A salesperson who gives a contact away no longer sees it. A page that was alread
 
 - You give one contact at a time, with its relatives. There is no bulk change, and a colleague cannot take a contact that is not theirs.
 - Give away the contacts of a person before you take them off a site. Weft does not move them for you.
-- An absorbed contact follows the main contact. If the merge is undone, it goes back to its own person. If open work moved in between, undo the hand-over first.
+- An absorbed contact follows the main contact. If the merge is undone, also after a hand-over, it goes back to its own person with the open work it brought.
 - A task that was deleted earlier and is restored later returns to the person it had then.
+- An activity marked as restricted that also names a contact of another person stays hidden from the new person.
 - Assistants cannot give contacts.
 - Custom roles created before `0136_contact_handover` cannot give contacts. Create a role with the **Assignee** field to allow it.
 

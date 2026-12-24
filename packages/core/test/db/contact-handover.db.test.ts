@@ -6,17 +6,23 @@
 // two people who hand over the same contact at one moment.
 //
 // Only invented people of "Bottega Esempio" appear, at example.test.
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import type pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { asViewer } from "../../src/contacts.ts";
 import {
   ActionDeniedError,
   addContactActivity,
   addContactNote,
+  attachContactFile,
   BUSINESS_ROLE,
   ContactInputError,
   changeContactTask,
   createContact,
+  createContactFileCapability,
   createOwner,
   createPerson,
   createQuote,
@@ -24,21 +30,32 @@ import {
   deactivatePerson,
   handOverContact,
   issueInstallCode,
+  issuePluginContext,
   mergeContacts,
+  openContactFileDownload,
   openNotification,
+  personRights,
+  projectPluginContact,
   RUNTIME_ROLE,
   readContact,
   readContactActivities,
+  readContactFiles,
   readContactHandover,
   readContactHolder,
+  readContactRelations,
+  readContacts,
+  readConversationThread,
   readNotifications,
   readRecordHistory,
   readRoles,
+  sendConversationReply,
+  sendConversationReplyAgain,
   setContactRelation,
   setPersonRoles,
   setPersonSites,
   undoHistory,
   unmergeContacts,
+  whatsappManage,
   withCompany,
 } from "../../src/index.ts";
 import type { WebActor } from "../../src/testing.ts";
@@ -93,6 +110,11 @@ const assignee = async (contact: string) =>
     ?.assignee;
 const reads = async (person: WebActor, contact: string) =>
   (await readContact(business, COMPANY, person, contact)) !== null;
+/** The database refuses a call it had admitted when the right ended while it waited. */
+const refusal = (error: unknown) => {
+  const code = String((error as { cause?: { code?: string } }).cause?.code ?? error);
+  return code === "42501" ? "denied" : code;
+};
 const refused = (action: Promise<unknown>) =>
   action.then(
     () => "done",
@@ -101,7 +123,7 @@ const refused = (action: Promise<unknown>) =>
         ? error.problem
         : error instanceof ActionDeniedError
           ? "denied"
-          : String((error as { cause?: { code?: string } }).cause?.code ?? error),
+          : refusal(error),
   );
 const bell = async (person: WebActor, contact?: string) => {
   const { rows } = await readNotifications(business, COMPANY, person);
@@ -118,6 +140,34 @@ const facts = (contact: string) =>
     [contact],
   );
 
+/** Calls that wait for the team lock now, in this database. */
+const waiting = async () =>
+  (
+    await sql<{ n: number }>(
+      "select count(*)::int n from pg_locks where locktype='advisory' and not granted and database=(select oid from pg_database where datname=current_database())",
+    )
+  )[0]?.n ?? 0;
+
+/**
+ * Two calls on two connections, the second behind the first: both really wait
+ * for the team lock, in this order, before either changes anything.
+ */
+async function inOrder(first: () => Promise<unknown>, second: () => Promise<unknown>) {
+  const holder = await database.connect("admin");
+  try {
+    await holder.query("begin");
+    await holder.query("select weft.lock_team($1)", [COMPANY]);
+    const one = refused(first());
+    await expect.poll(waiting, { timeout: 20_000 }).toBe(1);
+    const two = refused(second());
+    await expect.poll(waiting, { timeout: 20_000 }).toBe(2);
+    await holder.query("commit");
+    return [await one, await two];
+  } finally {
+    await holder.end();
+  }
+}
+
 /** Holds the team lock until `wait` calls queue behind it, runs `between`, then lets them go. */
 async function queued<T>(
   calls: (() => Promise<T>)[],
@@ -133,14 +183,7 @@ async function queued<T>(
         (error: unknown) => refused(Promise.reject(error)),
       ),
     );
-    await expect
-      .poll(async () => {
-        const [row] = await sql<{ n: number }>(
-          "select count(*)::int n from pg_locks where locktype='advisory' and not granted and database=(select oid from pg_database where datname=current_database())",
-        );
-        return row?.n ?? 0;
-      })
-      .toBeGreaterThanOrEqual(calls.length);
+    await expect.poll(waiting, { timeout: 20_000 }).toBeGreaterThanOrEqual(calls.length);
     await between(holder);
     await holder.query("commit");
     return await Promise.all(running);
@@ -183,7 +226,7 @@ async function thread(contact: string, kind: string, people: WebActor[]) {
     );
   if (kind === "whatsapp_business") {
     await sql(
-      "insert into weft.conversation_queues(company_id,channel_id,site_id,operators) values($1,$2,$3,$4)",
+      "insert into weft.conversation_queues(company_id,channel_id,site_id,operators,delegated,purpose) values($1,$2,$3,$4,true,'archive')",
       [COMPANY, channel, site.milano, people.map(({ id }) => id)],
     );
     await sql(
@@ -268,6 +311,63 @@ const consentRequest = (contact: string, operator: WebActor) =>
      values($1,$2,'archive',$3::uuid,sha256($3::text::bytea),$4,$5,$3::uuid,'self','link',sha256('k'),'none',now()+interval '1 hour','self')`,
     [COMPANY, PLUGIN, contact, operator.id, site.milano],
   );
+const afterSales = async (contact: string, state: string, person: WebActor, at = site.milano) =>
+  (
+    await sql<{ id: string }>(
+      `insert into weft.after_sales(company_id,contact_id,site_id,kind,detail,state,history,assignee,appointment)
+       values($1,$2,$3,'ticket','Sample',$4,'[]',$5,now()) returning id`,
+      [COMPANY, contact, at, state, person.id],
+    )
+  )[0]?.id as string;
+/** Runs `during` while the plugin is off. */
+async function without<T>(plugin: string, during: () => Promise<T>): Promise<T> {
+  const state = (value: string) =>
+    sql("update weft.plugins set state=$2 where plugin_id=$1", [plugin, value]);
+  await state("disabled");
+  try {
+    return await during();
+  } finally {
+    await state("enabled");
+  }
+}
+const share = (person: WebActor, resource: string, record: string) =>
+  sql("insert into weft.record_shares(company_id,resource,record_id,user_id) values($1,$2,$3,$4)", [
+    COMPANY,
+    resource,
+    record,
+    person.id,
+  ]);
+/** A reply as its author left it: registered, or already handed to the channel. */
+async function reply(on: { id: string }, author: WebActor, status: string, key = randomUUID()) {
+  await sql("set session_replication_role=replica");
+  const [row] = await sql<{ id: string }>(
+    `insert into weft.conversation_messages(company_id,channel_id,thread_id,direction,author_id,client_key,
+       delivery_status,body,origin,label,restricted)
+     select $1,t.channel_id,t.id,'outbound',$3,$4,$5,'See you on Monday','whatsapp','uncertain',true
+       from weft.conversation_threads t where t.id=$2 returning id`,
+    [COMPANY, on.id, author.id, key, status],
+  );
+  await sql(
+    `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+     select $1,'conversation_message',$2,contact_id,'whatsapp','uncertain',true from weft.conversation_threads where id=$3`,
+    [COMPANY, row?.id, on.id],
+  );
+  await sql("reset session_replication_role");
+  return row?.id as string;
+}
+const messageState = async (id: string) =>
+  (
+    await sql<{ delivery_status: string; web_failure: string | null }>(
+      "select delivery_status,web_failure from weft.conversation_messages where id=$1",
+      [id],
+    )
+  )[0];
+/** Marks an activity as one that only the person in charge reads. */
+const restrict = (id: string, contact: string) =>
+  sql(
+    "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'activity',$2,$3,'manual','health',true)",
+    [COMPANY, id, contact],
+  );
 const count = async (table: string, where: string, values: unknown[]) =>
   (await sql<{ n: number }>(`select count(*)::int n from weft.${table} where ${where}`, values))[0]
     ?.n;
@@ -280,6 +380,7 @@ const relate = (actor: WebActor, contact: string, relatedId: string, type: "fami
   } as never);
 
 beforeAll(async () => {
+  vi.stubEnv("WEFT_VAULT_KEY", randomBytes(32).toString("hex"));
   database = await createTestDatabase();
   const runtime = database.pool(RUNTIME_ROLE, 2);
   business = database.pool(BUSINESS_ROLE, 6);
@@ -304,7 +405,7 @@ beforeAll(async () => {
   who.carla = await newPerson("Carla", "read_only", site.milano);
   await sql(
     `insert into weft.plugins(company_id,id,plugin_id,manifest,state) values
-       ($1,$2,'com.example.archive','{"id":"com.example.archive"}','enabled'),
+       ($1,$2,'com.example.archive','{"id":"com.example.archive","data":{"grants":[{"resource":"core.contact","op":"read","fields":["name"]}]}}','enabled'),
        ($1,gen_random_uuid(),'com.weft.conversations','{"id":"com.weft.conversations","publisher":"weft","providesCapabilities":{"conversations.channel":"1"}}','enabled'),
        ($1,gen_random_uuid(),'com.weft.email','{"id":"com.weft.email","publisher":"weft"}','enabled'),
        ($1,gen_random_uuid(),'com.weft.whatsapp-business','{"id":"com.weft.whatsapp-business","publisher":"weft"}','enabled'),
@@ -317,6 +418,7 @@ beforeAll(async () => {
 }, 120_000);
 
 afterAll(async () => {
+  vi.unstubAllEnvs();
   await database?.drop();
 });
 
@@ -513,29 +615,210 @@ describe("what moves", () => {
 
   it("moves the after-sales cases that are still open", async () => {
     const anna = await newContact(who.giulia);
-    const add = async (state: string, person: WebActor, at = site.milano) =>
-      (
-        await sql<{ id: string }>(
-          `insert into weft.after_sales(company_id,contact_id,site_id,kind,detail,state,history,assignee,appointment)
-           values($1,$2,$3,'ticket','Sample',$4,'[]',$5,now()) returning id`,
-          [COMPANY, anna, at, state, person.id],
-        )
-      )[0]?.id as string;
+    const add = (state: string, person: WebActor) => afterSales(anna, state, person);
     const assigned = await add("assigned", who.giulia);
     const scheduled = await add("scheduled", who.giulia);
     const resolved = await add("resolved", who.giulia);
     const colleague = await add("assigned", who.sara);
-    const elsewhere = await add("assigned", who.giulia, site.torino);
     await give(who.sara, anna, who.giulia, who.marco);
     expect(await holderOf("after_sales", assigned), "assigned case").toBe(who.marco.id);
     expect(await holderOf("after_sales", scheduled)).toBe(who.marco.id);
     expect(await holderOf("after_sales", resolved), "closed case").toBe(who.giulia.id);
     expect(await holderOf("after_sales", colleague), "colleague case").toBe(who.sara.id);
-    expect(await holderOf("after_sales", elsewhere), "other branch").toBe(who.giulia.id);
     const [row] = await sql("select history from weft.after_sales where id=$1", [assigned]);
     expect(row?.history).toMatchObject([
       { state: "assigned", author: who.sara.id, assignee: who.marco.id, reason: null },
     ]);
+  });
+
+  it("moves the open cases also while the plugin is off", async () => {
+    const anna = await newContact(who.giulia);
+    const open = await afterSales(anna, "scheduled", who.giulia);
+    await without("com.weft.after-sales", async () =>
+      expect(await refused(give(who.giulia, anna, who.giulia, who.marco)), "plugin off").toBe(
+        "done",
+      ),
+    );
+    expect(await holderOf("after_sales", open)).toBe(who.marco.id);
+  });
+
+  it("refuses the whole hand-over when one open case would stay behind", async () => {
+    const anna = await newContact(who.giulia);
+    const task = await activity(anna, "task", who.giulia, "1 day");
+    const elsewhere = await afterSales(anna, "assigned", who.giulia, site.torino);
+    expect(await refused(give(who.sara, anna, who.giulia, who.marco)), "left behind").toBe("stays");
+    expect(await assignee(anna)).toBe(who.giulia.id);
+    expect(await holderOf("activities", task)).toBe(who.giulia.id);
+    // The same work closed, or of another person, holds nothing back.
+    await sql("update weft.after_sales set state='resolved' where id=$1", [elsewhere]);
+    await afterSales(anna, "assigned", who.sara, site.torino);
+    await give(who.sara, anna, who.giulia, who.marco);
+    expect(await assignee(anna)).toBe(who.marco.id);
+  });
+
+  it("ends the shares of the old person on the contact and its records", async () => {
+    const anna = await newContact(who.giulia);
+    const quote = await newQuote(anna);
+    const other = await newContact(who.luca, "Other");
+    await share(who.giulia, "contact", anna);
+    await share(who.giulia, "quote", quote);
+    await share(who.giulia, "contact", other);
+    await share(who.luca, "contact", anna);
+    await give(who.giulia, anna, who.giulia, who.marco);
+    expect(await reads(who.giulia, anna), "shared contact").toBe(false);
+    expect(await count("record_shares", "record_id=$1", [quote]), "shared quote").toBe(0);
+    expect(await reads(who.giulia, other), "other contact").toBe(true);
+    expect(await reads(who.luca, anna), "other person").toBe(true);
+  });
+
+  it("moves an activity that only the person in charge reads, whoever gives", async () => {
+    const anna = await newContact(who.giulia);
+    const task = await activity(anna, "task", who.giulia, "1 day");
+    await restrict(task, anna);
+    const titles = async (person: WebActor) =>
+      (await readContactActivities(business, COMPANY, person, anna))?.rows.map(({ id }) => id);
+    expect(await titles(who.sara), "manager before").toEqual([]);
+    expect(await refused(give(who.sara, anna, who.giulia, who.marco)), "restricted").toBe("done");
+    expect(await holderOf("activities", task)).toBe(who.marco.id);
+    expect(await titles(who.marco)).toEqual([task]);
+    expect(await titles(who.sara), "manager after").toEqual([]);
+    // Outside a hand-over the rule of the restricted task is the same as before.
+    const change = sql("update weft.activities set assignee=$2 where id=$1", [task, who.luca.id]);
+    expect(await refused(change), "outside a hand-over").not.toBe("done");
+  });
+
+  it("stops a reply that has not left, and lets the new person send it once", async () => {
+    const anna = await newContact(who.giulia);
+    const line = await thread(anna, "whatsapp_business", [who.giulia, who.marco]);
+    const waiting = await reply(line, who.giulia, "queued");
+    const left = await reply(line, who.giulia, "uncertain");
+    const letter = await reply(line, who.giulia, "queued", `quote-letter:${randomUUID()}`);
+    const colleague = await reply(line, who.sara, "queued");
+    const view = await readContactHandover(business, COMPANY, who.giulia, anna, who.marco.id);
+    expect(view?.stops, "announced").toEqual(["replies"]);
+    expect(await refused(give(who.giulia, anna, who.giulia, who.marco)), "gives").toBe("done");
+    expect(await messageState(waiting), "not sent").toEqual({
+      delivery_status: "failed",
+      web_failure: "handed_over",
+    });
+    expect(await messageState(left), "handed to the channel").toEqual({
+      delivery_status: "uncertain",
+      web_failure: null,
+    });
+    expect((await messageState(colleague))?.delivery_status, "colleague reply").toBe("queued");
+    // Its author cannot claim it any more, whenever the sender comes back.
+    const claimed = await asViewer(business, COMPANY, who.giulia, (client) =>
+      client.query("select weft.wa_dispatch('claim',$1,'{}') claim", [waiting]),
+    );
+    expect(claimed.rows[0]?.claim, "claim").toBeNull();
+    const shown = async (person: WebActor) =>
+      (await readConversationThread(business, COMPANY, person, line.id))?.messages;
+    expect(await shown(who.giulia)).toBeUndefined();
+    const seen = (await shown(who.marco))?.find(({ id }) => id === waiting);
+    expect(seen).toMatchObject({ body: "See you on Monday", webFailure: "handed_over" });
+    // The line is connected to a stand-in for the provider, inside its answer window.
+    const [on] = await sql<{ account: string }>(
+      "select account from weft.wa_lines l join weft.conversation_threads t on t.channel_id=l.channel_id where t.id=$1",
+      [line.id],
+    );
+    await whatsappManage(
+      { business, companyId: COMPANY, actor: who.paolo },
+      "save",
+      {
+        account: on?.account,
+        line: on?.account,
+        site: site.milano,
+        operators: [who.giulia.id, who.marco.id],
+        delegated: true,
+        purpose: "archive",
+      },
+      { app: randomUUID(), verify: randomUUID(), token: randomUUID() },
+    );
+    await sql(
+      "update weft.conversation_threads set wa_last=now(),peer_phone='390000' where id=$1",
+      [line.id],
+    );
+    const provider = vi.fn(async () => Response.json({ messages: [{ id: "wamid.again" }] }));
+    const again = (id: string) =>
+      sendConversationReplyAgain(business, COMPANY, who.marco, {
+        threadId: line.id,
+        messageId: id,
+        whatsappTransport: provider,
+      });
+    const first = await again(waiting);
+    const second = await again(waiting);
+    expect(second.messageId, "once").toBe(first.messageId);
+    expect(second.deduplicated).toBe(true);
+    expect(provider, "sent once").toHaveBeenCalledTimes(1);
+    expect(first.deliveryStatus).toBe("sent");
+    const own = await sql("select author_id,body from weft.conversation_messages where id=$1", [
+      first.messageId,
+    ]);
+    expect(own).toEqual([{ author_id: who.marco.id, body: "See you on Monday" }]);
+    expect((await messageState(waiting))?.delivery_status).toBe("failed");
+    // A message on its way and a quote letter have their own answers.
+    await expect(again(left)).rejects.toThrow(RangeError);
+    await expect(again(letter)).rejects.toThrow(RangeError);
+  });
+
+  it("checks the line of a sequence that has no thread yet", async () => {
+    const anna = await newContact(who.giulia);
+    const both = await thread(anna, "whatsapp_business", [who.giulia, who.marco]);
+    const hers = await thread(anna, "whatsapp_business", [who.giulia]);
+    const box = await thread(anna, "email", [who.giulia]);
+    const passes = await sequence(anna, who.giulia, { ...both, id: null });
+    await sql("update weft.conversation_threads set state='archived' where contact_id=$1", [anna]);
+    const only = await readContactHandover(business, COMPANY, who.giulia, anna, who.marco.id);
+    expect(only?.stops).not.toContain("sequences");
+    const phone = (change: string) =>
+      sql(
+        `update weft.role_grants set fields=${change} where role_id=$1 and resource='contact' and operation='read'`,
+        [roles.sales],
+      );
+    await phone("array_remove(fields,'phone')");
+    try {
+      const blind = await readContactHandover(business, COMPANY, who.giulia, anna, who.marco.id);
+      expect(blind?.stops, "phone").toContain("sequences");
+    } finally {
+      await phone("fields||'{phone}'");
+    }
+    const mail = await sequence(anna, who.giulia, { ...box, id: null });
+    // Sara may have a mailbox at this site, and this one is not theirs.
+    const bruno = await newContact(who.giulia, "Bruno");
+    await sequence(bruno, who.giulia, {
+      ...(await thread(bruno, "email", [who.giulia])),
+      id: null,
+    });
+    const boxed = await readContactHandover(business, COMPANY, who.giulia, bruno, who.sara.id);
+    expect(boxed?.stops, "mailbox").toContain("sequences");
+    const stops = await sequence(anna, who.giulia, { ...hers, id: null });
+    const view = await readContactHandover(business, COMPANY, who.giulia, anna, who.marco.id);
+    expect(view?.stops, "announced").toContain("sequences");
+    await give(who.giulia, anna, who.giulia, who.marco);
+    expect(await enrollment(passes), "passes").toMatchObject({ author_id: who.marco.id });
+    for (const id of [stops, mail])
+      expect(await enrollment(id), "stops").toMatchObject({ state: "stopped_access" });
+  });
+
+  it("passes a waiting sequence also while its channel is off", async () => {
+    const anna = await newContact(who.giulia);
+    const both = await thread(anna, "whatsapp_business", [who.giulia, who.marco]);
+    const passes = await sequence(anna, who.giulia, both);
+    await without("com.weft.whatsapp-business", async () => {
+      const view = await readContactHandover(business, COMPANY, who.giulia, anna, who.marco.id);
+      expect(view?.stops).toEqual([]);
+      await give(who.giulia, anna, who.giulia, who.marco);
+    });
+    expect(await enrollment(passes)).toMatchObject({ author_id: who.marco.id, state: "active" });
+  });
+
+  it("closes every open consent request of the contact, whoever made it", async () => {
+    const anna = await newContact(who.giulia);
+    await consentRequest(anna, who.sara);
+    const view = await readContactHandover(business, COMPANY, who.giulia, anna, who.marco.id);
+    expect(view?.stops).toEqual(["consents"]);
+    await give(who.giulia, anna, who.giulia, who.marco);
+    expect(await count("consent_requests", "subject=$1", [anna])).toBe(0);
   });
 
   it("passes a sequence where the new person writes on its line, and stops it elsewhere", async () => {
@@ -693,65 +976,368 @@ describe("at one moment", () => {
   });
 });
 
-describe("the family", () => {
-  it("offers the relatives the person can give, and passes them all or none", async () => {
-    const [anna, bruno, friend, away] = [
-      await newContact(who.giulia, "Anna"),
-      await newContact(who.giulia, "Bruno"),
-      await newContact(who.giulia, "Friend"),
-      await newContact(who.paolo, "Away", site.torino),
-    ];
-    await relate(who.giulia, anna, bruno, "family");
-    await relate(who.giulia, anna, friend, "related");
-    await relate(who.paolo, anna, away, "family");
-    const view = await readContactHandover(business, COMPANY, who.paolo, anna, who.marco.id);
-    expect(view?.family, "offered").toEqual([
-      { id: bruno, name: "Bruno", from: who.giulia.id, stops: [] },
-    ]);
-    // Bruno passed to Luca since the page was drawn: Anna stays too.
-    await give(who.giulia, bruno, who.giulia, who.luca);
-    const family = [{ id: bruno, from: who.giulia.id }];
-    expect(await refused(give(who.paolo, anna, who.giulia, who.marco, family)), "stale").toBe(
-      "passed",
-    );
-    expect(await assignee(anna), "all or none").toBe(who.giulia.id);
-    await give(who.paolo, anna, who.giulia, who.marco, [{ id: bruno, from: who.luca.id }]);
-    expect(await assignee(anna)).toBe(who.marco.id);
-    expect(await assignee(bruno)).toBe(who.marco.id);
-    expect((await facts(bruno)).filter(({ outcome }) => outcome === "succeeded")).toHaveLength(2);
+describe("while another call works on the contact", () => {
+  const claim = (person: WebActor, message: string) => () =>
+    asViewer(business, COMPANY, person, async (client) => {
+      const { rows } = await client.query("select weft.wa_dispatch('claim',$1,'{}') claim", [
+        message,
+      ]);
+      if (!rows[0]?.claim) throw new ContactInputError("contact");
+    });
+
+  it("keeps a note written first, and refuses the old person's note after", async () => {
+    const anna = await newContact(who.giulia);
+    const write = (body: string) => () => addContactNote(business, COMPANY, who.giulia, anna, body);
+    const pass = () => give(who.giulia, anna, who.giulia, who.marco);
+    expect(await inOrder(write("Before"), pass)).toEqual(["done", "done"]);
+    const bea = await newContact(who.giulia, "Bea");
+    const late = () => addContactNote(business, COMPANY, who.giulia, bea, "After");
+    expect(
+      await inOrder(() => give(who.giulia, bea, who.giulia, who.marco), late),
+      "after",
+    ).toEqual(["done", "denied"]);
+    const notes = async (contact: string) =>
+      (await readContact(business, COMPANY, who.marco, contact))?.notes.map(({ body }) => body);
+    expect(await notes(anna)).toEqual(["Before"]);
+    expect(await notes(bea)).toEqual([]);
   });
 
-  it("refuses a relative the person cannot give", async () => {
+  it("lets a reply leave or stops it, never both", async () => {
+    const prepared = async () => {
+      const contact = await newContact(who.giulia);
+      const line = await thread(contact, "whatsapp_business", [who.giulia, who.marco]);
+      await sql("update weft.conversation_threads set wa_last=now() where id=$1", [line.id]);
+      return { contact, message: await reply(line, who.giulia, "queued") };
+    };
+    const one = await prepared();
+    expect(
+      await inOrder(claim(who.giulia, one.message), () =>
+        give(who.giulia, one.contact, who.giulia, who.marco),
+      ),
+    ).toEqual(["done", "done"]);
+    expect((await messageState(one.message))?.delivery_status, "left").toBe("uncertain");
+    const two = await prepared();
+    expect(
+      await inOrder(
+        () => give(who.giulia, two.contact, who.giulia, who.marco),
+        claim(who.giulia, two.message),
+      ),
+    ).toEqual(["done", "contact"]);
+    expect(await messageState(two.message), "stopped").toEqual({
+      delivery_status: "failed",
+      web_failure: "handed_over",
+    });
+  });
+
+  it("does not record a reply of the old person after the hand-over", async () => {
     const anna = await newContact(who.giulia);
-    const luca = await newContact(who.luca, "Not hers");
-    const family = [{ id: luca, from: who.luca.id }];
-    expect(await refused(give(who.giulia, anna, who.giulia, who.marco, family))).toBe("denied");
+    const line = await thread(anna, "whatsapp_business", [who.giulia, who.marco]);
+    const late = () =>
+      sendConversationReply(business, COMPANY, who.giulia, {
+        threadId: line.id,
+        clientKey: randomUUID(),
+        body: "Too late",
+      });
+    expect(await inOrder(() => give(who.giulia, anna, who.giulia, who.marco), late)).toEqual([
+      "done",
+      "denied",
+    ]);
+    expect(await count("conversation_messages", "thread_id=$1", [line.id])).toBe(0);
+  });
+
+  it("answers one of a hand-over and a merge of the same contact", async () => {
+    const pair = async () =>
+      [await newContact(who.giulia, "Main"), await newContact(who.giulia, "Absorbed")] as [
+        string,
+        string,
+      ];
+    const [main, absorbed] = await pair();
+    expect(
+      await inOrder(
+        () => mergeContacts(business, COMPANY, who.giulia, main, absorbed),
+        () => give(who.sara, absorbed, who.giulia, who.marco),
+      ),
+      "absorbed first",
+    ).toEqual(["done", "denied"]);
+    expect(await assignee(absorbed)).toBe(who.giulia.id);
+    const [stays, given] = await pair();
+    expect(
+      await inOrder(
+        () => give(who.sara, given, who.giulia, who.marco),
+        () => mergeContacts(business, COMPANY, who.giulia, stays, given),
+      ),
+      "given first",
+    ).toEqual(["done", expect.not.stringMatching("done")]);
+    expect(await assignee(given)).toBe(who.marco.id);
+    expect(await count("contacts", "id=$1 and merged_into is null", [given])).toBe(1);
+  });
+
+  it("asks for the right again after the wait, when a role or a share was taken back", async () => {
+    const anna = await newContact(who.giulia);
+    const role = (key: string) => () =>
+      setPersonRoles(business, COMPANY, who.paolo, who.giulia.id, [roles[key] as string]);
+    try {
+      expect(
+        await inOrder(role("read_only"), () => give(who.giulia, anna, who.giulia, who.marco)),
+      ).toEqual(["done", "denied"]);
+    } finally {
+      await role("sales")();
+    }
     expect(await assignee(anna)).toBe(who.giulia.id);
-    expect(await assignee(luca)).toBe(who.luca.id);
+    // The colleague loses the role that works on the contact.
+    const leaving = await newPerson("Gaia", "sales", site.milano);
+    expect(
+      await inOrder(
+        () => setPersonRoles(business, COMPANY, who.paolo, leaving.id, [roles.read_only as string]),
+        () => give(who.giulia, anna, who.giulia, leaving),
+      ),
+    ).toEqual(["done", "denied"]);
+    expect(await assignee(anna)).toBe(who.giulia.id);
+  });
+
+  it("answers one of a hand-over and the erasure of the contact", async () => {
+    const erase = (contact: string) => async () => {
+      const done = await personRights(business, COMPANY, who.paolo, contact, "erase");
+      if (!done) throw new ContactInputError("contact");
+    };
+    const gone = await newContact(who.paolo);
+    expect(
+      await inOrder(erase(gone), () => give(who.sara, gone, who.paolo, who.marco)),
+      "erased first",
+    ).toEqual(["done", "denied"]);
+    expect(await assignee(gone)).toBe(who.paolo.id);
+    const kept = await newContact(who.paolo, "Kept");
+    expect(
+      await inOrder(() => give(who.sara, kept, who.paolo, who.marco), erase(kept)),
+      "given first",
+    ).toEqual(["done", "contact"]);
+    expect(await count("contacts", "id=$1 and erased_at is null", [kept])).toBe(1);
   });
 });
 
-describe("what the page may show", () => {
-  it("offers a relative only to a person who reads its name and may give it", async () => {
+describe("after the hand-over", () => {
+  it("closes pages, lists, files, links and issued contexts to the old person only", async () => {
+    const root = await mkdtemp(join(tmpdir(), "weft-handover-"));
+    try {
+      const name = `Unique ${randomUUID().slice(0, 8)}`;
+      const anna = await newContact(who.marco, name);
+      const beside = await newContact(who.marco, "Beside");
+      await relate(who.marco, beside, anna, "related");
+      await addContactNote(business, COMPANY, who.marco, anna, "Private note");
+      await sql(
+        `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+         select company_id,'note',id,contact_id,'manual','health',true from weft.notes where contact_id=$1`,
+        [anna],
+      );
+      const bytes = Buffer.from("%PDF-1.4\n%%EOF\n");
+      const tempPath = join(root, "upload");
+      await writeFile(tempPath, bytes);
+      const file = await attachContactFile(
+        database.pool(RUNTIME_ROLE, 1),
+        business,
+        COMPANY,
+        who.marco,
+        anna,
+        {
+          tempPath,
+          byteSize: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest(),
+          mediaType: "application/pdf",
+          displayName: "map.pdf",
+        },
+        root,
+      );
+      const link = await createContactFileCapability(business, COMPANY, who.marco, anna, file);
+      const target = (person: WebActor) =>
+        ({
+          companyId: COMPANY,
+          actor: person,
+          pluginId: "com.example.archive",
+          operation: "core.contact.read@1",
+          targetId: anna,
+        }) as const;
+      const context = await issuePluginContext(business, target(who.marco));
+      const sees = async (person: WebActor) => {
+        const page = await readContact(business, COMPANY, person, anna);
+        const download = await openContactFileDownload(
+          business,
+          COMPANY,
+          person,
+          anna,
+          file,
+          link.token,
+          root,
+        );
+        await download?.body.cancel();
+        return {
+          page: page !== null,
+          restricted: page?.notes.length ?? 0,
+          search: (await readContacts(business, COMPANY, person, { search: name })).length,
+          activities: (await readContactActivities(business, COMPANY, person, anna)) !== null,
+          history: (await readRecordHistory(business, COMPANY, person, "contact", anna)) !== null,
+          files: (await readContactFiles(business, COMPANY, person, anna)).length,
+          download: download !== undefined,
+          newContext: (await issuePluginContext(business, target(person))) !== null,
+        };
+      };
+      const related = async () =>
+        JSON.stringify(await readContactRelations(business, COMPANY, who.marco, beside));
+      const projected = () =>
+        projectPluginContact(business, target(who.marco), context as string, ["name"]);
+      const open = {
+        page: true,
+        restricted: 1,
+        search: 1,
+        activities: true,
+        history: true,
+        files: 1,
+        download: true,
+        newContext: true,
+      };
+      expect(await sees(who.marco)).toEqual(open);
+      expect(await related()).toContain(name);
+      expect(await projected()).toEqual({ answer: "ok", fields: { name } });
+      await give(who.marco, anna, who.marco, who.luca);
+      expect(await sees(who.marco), "old person").toEqual({
+        page: false,
+        restricted: 0,
+        search: 0,
+        activities: false,
+        history: false,
+        files: 0,
+        download: false,
+        newContext: false,
+      });
+      expect(await related()).not.toContain(name);
+      expect(await projected(), "issued context").toEqual({ answer: "denied" });
+      expect(await sees(who.luca), "new person").toEqual(open);
+      // The person responsible reads the branch as before, without what is restricted.
+      expect(await sees(who.sara)).toMatchObject({ page: true, restricted: 0 });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("leaves the copy of the data to the person in charge", async () => {
+    const anna = await newContact(who.paolo);
+    const copy = () => personRights(business, COMPANY, who.paolo, anna, "export");
+    expect(await copy()).not.toBeNull();
+    await give(who.paolo, anna, who.paolo, who.marco);
+    expect(await copy(), "export").toBeNull();
+  });
+});
+
+describe("the family", () => {
+  const family = async (actor: WebActor, contact: string, to: WebActor) =>
+    (await readContactHandover(business, COMPANY, actor, contact, to.id))?.family;
+  const ids = (members: readonly { id: string; from: string }[] | null | undefined) =>
+    (members ?? []).map(({ id, from }) => ({ id, from }));
+
+  it("offers all the relatives together, and passes them all or none", async () => {
+    const [anna, bruno, carlo, friend, theirs] = [
+      await newContact(who.giulia, "Anna"),
+      await newContact(who.giulia, "Bruno"),
+      await newContact(who.luca, "Carlo"),
+      await newContact(who.giulia, "Friend"),
+      await newContact(who.marco, "Already theirs"),
+    ];
+    await relate(who.paolo, anna, bruno, "family");
+    await relate(who.paolo, anna, carlo, "family");
+    await relate(who.paolo, anna, friend, "related");
+    await relate(who.paolo, anna, theirs, "family");
+    const seen = await family(who.paolo, anna, who.marco);
+    expect(seen, "offered").toEqual([
+      { id: bruno, name: "Bruno", from: who.giulia.id, stops: [] },
+      { id: carlo, name: "Carlo", from: who.luca.id, stops: [] },
+    ]);
+    const all = ids(seen);
+    const asked = (list: { id: string; from: string }[]) =>
+      refused(give(who.paolo, anna, who.giulia, who.marco, list));
+    expect(await asked(all.slice(0, 1)), "subset").toBe("family");
+    expect(await asked([...all, { id: friend, from: who.giulia.id }]), "more").toBe("family");
+    expect(await assignee(anna), "all or none").toBe(who.giulia.id);
+    await give(who.paolo, anna, who.giulia, who.marco, [...all].reverse());
+    for (const id of [anna, bruno, carlo]) expect(await assignee(id)).toBe(who.marco.id);
+    expect(await assignee(friend)).toBe(who.giulia.id);
+    expect((await facts(bruno)).map(({ outcome }) => outcome)).toEqual(["succeeded"]);
+  });
+
+  it("refuses everything when a link or a person changed since the page", async () => {
+    const pair = async () => {
+      const [anna, bruno] = [await newContact(who.giulia), await newContact(who.giulia, "Bruno")];
+      await relate(who.giulia, anna, bruno, "family");
+      return { anna, bruno, seen: ids(await family(who.paolo, anna, who.marco)) };
+    };
+    const gone = await pair();
+    await sql("update weft.contact_relations set type=null where $1 in(first_id,second_id)", [
+      gone.anna,
+    ]);
+    expect(
+      await refused(give(who.paolo, gone.anna, who.giulia, who.marco, gone.seen)),
+      "link",
+    ).toBe("family");
+    expect(await assignee(gone.bruno)).toBe(who.giulia.id);
+    const passed = await pair();
+    await give(who.giulia, passed.bruno, who.giulia, who.luca);
+    expect(
+      await refused(give(who.paolo, passed.anna, who.giulia, who.marco, passed.seen)),
+      "person",
+    ).toBe("family");
+    const added = await pair();
+    const carlo = await newContact(who.giulia, "Carlo");
+    await relate(who.giulia, added.anna, carlo, "family");
+    expect(
+      await refused(give(who.paolo, added.anna, who.giulia, who.marco, added.seen)),
+      "new relative",
+    ).toBe("family");
+    for (const { anna } of [gone, passed, added]) expect(await assignee(anna)).toBe(who.giulia.id);
+    // Without the relatives the contact passes alone.
+    await give(who.paolo, added.anna, who.giulia, who.marco);
+    expect(await assignee(carlo)).toBe(who.giulia.id);
+  });
+
+  it("does not offer the relatives when one of them cannot pass, and says no more", async () => {
     const anna = await newContact(who.giulia, "Anna");
     const hers = await newContact(who.giulia, "Hers");
     const lucas = await newContact(who.luca, "Not hers");
     await relate(who.paolo, anna, hers, "family");
     await relate(who.paolo, anna, lucas, "family");
+    // Giulia may read the names of the whole site, and still not give Luca's contact.
     await setPersonRoles(business, COMPANY, who.paolo, who.giulia.id, [
       roles.sales as string,
       roles.read_only as string,
     ]);
+    const view = await readContactHandover(business, COMPANY, who.giulia, anna, who.marco.id);
+    await setPersonRoles(business, COMPANY, who.paolo, who.giulia.id, [roles.sales as string]);
+    expect(view?.family, "right").toBeNull();
+    expect(JSON.stringify(view)).not.toContain(lucas);
+    const list = [
+      { id: hers, from: who.giulia.id },
+      { id: lucas, from: who.luca.id },
+    ];
+    expect(await refused(give(who.giulia, anna, who.giulia, who.marco, list))).toBe("family");
+    expect(await assignee(anna)).toBe(who.giulia.id);
+    const away = await newContact(who.paolo, "Away", site.torino);
+    const dario = await newContact(who.giulia, "Dario");
+    await relate(who.paolo, dario, away, "family");
+    expect(await family(who.paolo, dario, who.marco), "receiver").toBeNull();
+    const many = await newContact(who.giulia, "Many");
+    for (let count = 0; count < 11; count += 1)
+      await relate(who.giulia, many, await newContact(who.giulia, `Relative ${count}`), "family");
+    expect(await family(who.giulia, many, who.marco), "too many").toBeNull();
+    // Alone it passes all the same.
+    await give(who.giulia, dario, who.giulia, who.marco);
+    expect(await assignee(dario)).toBe(who.marco.id);
+  });
+});
+
+describe("what the page may show", () => {
+  it("offers the relatives only to a person who reads their names", async () => {
+    const anna = await newContact(who.giulia, "Anna");
+    await relate(who.paolo, anna, await newContact(who.giulia, "Hers"), "family");
     const family = async () =>
-      (await readContactHandover(business, COMPANY, who.giulia, anna, who.sara.id))?.family.map(
-        ({ name }) => name,
-      );
-    try {
-      expect(await reads(who.giulia, lucas)).toBe(true);
-      expect(await family(), "right").toEqual(["Hers"]);
-    } finally {
-      await setPersonRoles(business, COMPANY, who.paolo, who.giulia.id, [roles.sales as string]);
-    }
+      (await readContactHandover(business, COMPANY, who.giulia, anna, who.sara.id))?.family;
+    expect(await family()).toHaveLength(1);
     const names = (change: string) =>
       sql(
         `update weft.role_grants set fields=${change} where role_id=$1 and resource='contact' and operation='read'`,
@@ -759,7 +1345,7 @@ describe("what the page may show", () => {
       );
     await names("array_remove(fields,'name')");
     try {
-      expect(await family(), "name").toEqual([]);
+      expect(await family(), "name").toBeNull();
     } finally {
       await names("fields||'{name}'");
     }
@@ -885,5 +1471,54 @@ describe("merged contacts", () => {
     expect(await assignee(absorbed)).toBe(who.luca.id);
     expect(await reads(who.luca, absorbed)).toBe(true);
     expect(await assignee(main)).toBe(who.marco.id);
+  });
+
+  it("undoes a merge after a hand-over, and gives the open work back with the contact", async () => {
+    const main = await newContact(who.giulia, "Main");
+    const absorbed = await newContact(who.giulia, "Absorbed");
+    const own = await activity(main, "task", who.giulia, "1 day");
+    const task = await activity(absorbed, "task", who.giulia, "1 day");
+    const secret = await activity(absorbed, "task", who.giulia, "2 days");
+    await restrict(secret, absorbed);
+    const past = await activity(absorbed, "call", who.giulia, "-1 day");
+    const colleague = await activity(absorbed, "task", who.sara, "1 day");
+    const open = await afterSales(absorbed, "assigned", who.giulia);
+    await mergeContacts(business, COMPANY, who.giulia, main, absorbed);
+    await give(who.sara, main, who.giulia, who.marco);
+    for (const id of [own, task, secret])
+      expect(await holderOf("activities", id)).toBe(who.marco.id);
+    expect(await holderOf("after_sales", open)).toBe(who.marco.id);
+    expect(
+      await refused(unmergeContacts(business, COMPANY, who.sara, main, absorbed)),
+      "undo",
+    ).toBe("done");
+    expect(await holderOf("activities", own), "stays").toBe(who.marco.id);
+    for (const id of [task, secret, past])
+      expect(await holderOf("activities", id), "returns").toBe(who.giulia.id);
+    expect(await holderOf("activities", colleague), "colleague work").toBe(who.sara.id);
+    expect(await holderOf("after_sales", open), "case returns").toBe(who.giulia.id);
+  });
+
+  it("leaves every activity with its person when no hand-over came after the merge", async () => {
+    const main = await newContact(who.giulia, "Main");
+    await give(who.giulia, main, who.giulia, who.marco);
+    const absorbed = await newContact(who.luca, "Absorbed");
+    const task = await activity(absorbed, "task", who.marco, "1 day");
+    await mergeContacts(business, COMPANY, who.paolo, main, absorbed);
+    await unmergeContacts(business, COMPANY, who.paolo, main, absorbed);
+    expect(await holderOf("activities", task), "no hand-over").toBe(who.marco.id);
+  });
+
+  it("still refuses to undo a merge whose activities someone changed", async () => {
+    const main = await newContact(who.giulia, "Main");
+    const absorbed = await newContact(who.giulia, "Absorbed");
+    const task = await activity(absorbed, "task", who.giulia, "1 day");
+    await mergeContacts(business, COMPANY, who.giulia, main, absorbed);
+    await sql("update weft.activities set title='Changed' where id=$1", [task]);
+    await give(who.giulia, main, who.giulia, who.marco);
+    expect(
+      await refused(unmergeContacts(business, COMPANY, who.sara, main, absorbed)),
+      "changed activity",
+    ).not.toBe("done");
   });
 });

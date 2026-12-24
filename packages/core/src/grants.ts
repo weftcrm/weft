@@ -48,7 +48,7 @@ export const QUOTE_UPLOAD_GRANTS = [
 /** 0136_contact_handover for weft_business: who can receive a contact, who has it now, and the
  * admitted call of core.contact.handed_over@1. Earlier rollout tests exclude them. */
 export const HANDOVER_GRANTS: readonly string[] = [
-  "function weft.contact_hand_over(p_call uuid, p_contact uuid, p_from uuid, p_to uuid, p_reason text): EXECUTE",
+  "function weft.contact_hand_over(p_call uuid, p_contact uuid, p_from uuid, p_to uuid, p_reason text, p_family text[]): EXECUTE",
   "function weft.contact_handover_for(p_contact uuid, p_to uuid): EXECUTE",
   "function weft.contact_holder_for(p_contact uuid): EXECUTE",
 ];
