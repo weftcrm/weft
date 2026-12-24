@@ -34,8 +34,8 @@ wire text to check its size, depth and duplicate keys.
 An action can declare `interactive`: an operation that a page calls for one
 contact while a person waits. It holds a closed `inputSchema` and
 `outputSchema` (every text, number and list has its bound, five levels below
-the root), an optional consent `purpose`, and, for an operation that writes, a
-`receipt` record type that keeps each answer. `readInteractiveValue(value,
+the root), an optional consent `purpose`, and optional `reads`: one to four
+company catalogues of the plugin, without an access level, that it only reads. `readInteractiveValue(value,
 schema)` checks and copies one side of a call. A checker that does not know
 `interactive` refuses the card as an unknown property.
 

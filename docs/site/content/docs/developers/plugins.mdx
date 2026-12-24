@@ -192,23 +192,22 @@ An interactive operation is for a plugin screen where a person answers a questio
       "additionalProperties": false,
       "required": ["millimetres"],
       "properties": { "millimetres": { "type": "number", "minimum": 0, "maximum": 100000 } }
-    },
-    "receipt": "workshop.answer"
+    }
   }
 }
 ```
 
 **Schemas.** Both sides are closed objects. A `string` needs `maxLength`, a `number` or `integer` needs `minimum` and `maximum`, an `array` needs `maxItems`. Values can nest five levels below the root, and no value can be `null`: leave an optional property out. The input can hold 65,536 bytes of JSON and the output 65,280. The host refuses anything outside the schema, before the job for the input and after it for the output.
 
-**Risk.** An operation that only reads has `risk: "read"` and no `receipt`. One that writes has `risk: "internal_write"`, the effect `records.write` and a `receipt`. It cannot declare `record`, `mcp` or `calls`, and a view button or a flow cannot name it.
+**Risk.** An operation that only reads has `risk: "read"`. One that writes has `risk: "internal_write"` and the effect `records.write`. It cannot declare `record`, `mcp` or `calls`, and a view button or a flow cannot name it.
 
-**Receipt.** `receipt` names one of the plugin's contact record types, with a `read` grant on `value` and a `create` grant on `record_key`, `label` and `value`. The host keeps the answer of each saved call there. The plugin cannot read or write it during an interactive operation. Do not use the type for anything else.
+**Company catalogues.** An operation sees only the records of its contact. To read a price list or a stock list too, name one to four company record types in `reads`, for example `"reads": ["workshop.price"]`. Each must be a type of this plugin in `companyRecordTypes`, with `"scope": "company"`, a `read` grant and no `access` level. The operation reads them by key or list and never writes them, and the person needs the same rights on them as anywhere else. A company record that is linked to a contact, and any type you do not name, stays refused. The summary that the owner approves names these types. If a later version gives a named type an `access` level, Weft refuses to install that version.
 
-**Purpose.** With `purpose`, the operation runs and answers only while the contact's consent for that declared purpose is live, and only for a person who may read the protected records of the contact. Without it, the operation cannot reach a record type that the manifest ties to a purpose. When the card has `data.purposeErasure`, declare the receipt with `erase: "record"` for the same purpose, so saved answers leave with the data they came from.
+**Purpose.** With `purpose`, the operation runs and answers only while the contact's consent for that declared purpose is live, and only for a person who may read the protected records of the contact. Without it, the operation cannot reach a record type that the manifest ties to a purpose.
 
 ### Call it from a page
 
-Send a same-origin `POST` to `/plugins/<plugin id>/interactive` with a signed-in session:
+Send a same-origin `POST` to `/plugins/<plugin id>/interactive` with a signed-in session and the content type `application/json`. Any other content type answers 415:
 
 ```json
 {
@@ -219,11 +218,14 @@ Send a same-origin `POST` to `/plugins/<plugin id>/interactive` with a signed-in
 }
 ```
 
-Make one new UUID `key` for each intention to write, and send the same key again when the answer is lost. The host then returns the saved answer with `repeated: true` and writes nothing. The same key with another operation, contact, person or input answers `key_reused`. A read takes no key.
+Make one new UUID `key` for each intention to write, and send the same key again when the answer is lost. If that call was saved, the host answers `already_saved`, runs nothing and writes nothing. Weft does not keep the answer of a call, so ask one of your read operations for the present state. The same key with another operation, contact, person or input answers `key_reused`. A read takes no key.
+
+Weft remembers a key for thirty days, with the plugin, the contact, the person, the operation, the time and a salted digest of the input. It holds none of the values. Plugins cannot read it. The key goes away earlier with the contact or the plugin. It stays when a purpose is erased, and it is still found after the contact is merged into another one.
 
 | Status | HTTP | Meaning |
 | --- | --- | --- |
-| `ok` | 200 | `output` holds the result, `repeated` says that it was saved before. |
+| `ok` | 200 | `output` holds the result. |
+| `already_saved` | 200 | This key was saved before. There is no `output`. |
 | `busy` | 503 | The queue is full or the wait is over. Nothing was saved. Try again after `Retry-After`. |
 | `invalid` | 400 | The request does not match the declaration. |
 | `permission_lost` | 403 | The session, the role or the place does not allow it. |
@@ -231,7 +233,6 @@ Make one new UUID `key` for each intention to write, and send the same key again
 | `plugin_disabled`, `plugin_updated`, `plugin_invalid` | 409 | The plugin changed or cannot be verified. |
 | `conflict` | 409 | A record changed after the plugin read it. |
 | `key_reused` | 409 | The key belongs to another call. |
-| `result_unavailable` | 409 | The call was saved, but this version of the plugin cannot read its answer. |
 | `failed`, `invalid_output` | 502 | The plugin stopped or answered outside its schema. Nothing was saved. |
 | `unavailable` | 503 | The runner is not installed or not approved. |
 
@@ -241,13 +242,16 @@ After a lost connection, or any `5xx`, repeat a write with the same key. Do not 
 
 The start frame has `input.operation`, `input.recordId` (the contact) and `input.values`. Call `records.list`, `records.read` and `records.write` as in any records job. Finish with `{ "type": "done", "token": "…", "result": { … } }`.
 
-- The job sees only this plugin's records of that contact. Company records, connectors, number series, links and reverts answer `denied`.
-- `records.write` answers `status: "staged"`. The host saves all the writes, up to 8, together with the receipt in one transaction after the job, or saves none. A read in the same job does not see a staged write. Do not send an `idempotencyKey`: the key of the call covers every write.
+- The job sees only this plugin's records whose one person is that contact. A record shared with another person is absent from lists and answers as missing, for reading and for writing.
+- Company records answer `denied`, except the catalogues named in `reads`, which are read-only. Connectors, number series, links and reverts answer `denied`.
+- `records.write` answers `status: "staged"`. The host saves all the writes, up to 8, together with the key in one transaction after the job, or saves none. A read in the same job does not see a staged write. Do not send an `idempotencyKey`: the key of the call covers every write.
 - Records for several people (`policy.subjects` with more than one) are refused.
-- An operation that writes cannot call `consent.*`. Its answer is stored, and those values may only be displayed.
+- `consent.status` answers only for the contact of the call and for the operation's own `purpose`. An operation that writes cannot call it, because a consent may only be displayed. `consent.declared` and `consent.history` answer `denied`.
 - Nothing survives the process. Each call has a new one.
 
-The person's session, role and place, the plugin's version and state, and the consent are checked before the wait, when the turn comes, at every call of the job, and again in the transaction that saves. If the person leaves the page or one of these ends, the job does not start or stops, its writes are dropped and its result is not returned. A write can still be saved if the person leaves in the last instant, after the save began: the same key then returns it.
+PostgreSQL holds the rules on records and consent too, not only the host: the context of an interactive call reaches nothing through the other plugin functions.
+
+The person's session, role and place, the plugin's version and state, and the consent are checked before the wait, when the turn comes, at every call of the job, and again in the transaction that saves. That transaction holds the lock on the session until its commit, so a session that is revoked first saves nothing. The same checks apply before `already_saved`. If the person leaves the page or one of these ends, the job does not start or stops, its writes are dropped and its result is not returned. A write can still be saved if the person leaves in the last instant, after the save began: the same key then answers `already_saved`.
 
 The `workshop` example declares and handles `workshop.estimate@1`.
 
@@ -264,14 +268,15 @@ The host runs one plugin job at a time. Calls that arrive together wait in a sho
 | Longest wait of a person | 8 seconds |
 | Longest wait of a background job | 15 seconds |
 
-People go first. After three people in a row, a waiting background job takes the next turn. Every other plugin screen uses the same queue as a person. Contact events and assistant tools wait as background work. Keep an operation well under one second: everybody behind it waits.
+People go first. After three people in a row, a waiting background job takes the next turn. Every other plugin screen uses the same queue as a person. Contact events and assistant tools wait as background work, and count for their plugin. An assistant tool never waits longer than the time its caller has left for the job: a busy server answers `plugin_busy`, which can be tried again, and not `plugin_unavailable`. Keep an operation well under one second: everybody behind it waits.
 
 ### Compatibility
 
 - A plugin that does not declare `interactive` needs no change. Its card, its stored records and its jobs behave as before, except that a second job now waits where it was refused with `runner_busy`.
 - An older Weft refuses a card with `interactive` as an unknown property. Declare the first Weft plugin engine you tested in `engines.weft`.
-- Within one action version, keep the input and output compatible. A saved answer that no longer fits `outputSchema` answers `result_unavailable`. To change the contract, declare a new version of the action.
-- Keep the receipt type when you update. A key saved under another receipt type is not found, and the call runs again.
+- Within one action version, keep the input and output compatible. To change the contract, declare a new version of the action.
+- A saved key is still found after an update of the plugin. Removing the plugin with its data forgets its keys.
+- Signed private packages that are already installed keep working. Weft writes their review next to the bundle the next time it loads them, and the launcher asks for it before it runs the code.
 
 ## Private assistant writes
 
@@ -476,10 +481,21 @@ Reserve four consecutive unused UIDs for brokers and configure a broker
 GID separate from the core's control socket GID. Both accounts run
 without Docker group membership.
 
+The launcher runs only code that was approved. The official bundles of its
+own release always run. Any other bundle needs the file
+`<digest>.approval.json` beside it in the store: the signed review of exactly
+that code digest, by a reviewer key that is not revoked, for a publisher key
+that is still registered. The last argument below names a test trust file. It
+has the format of the [private plugin trust file](/docs/self-hosting/install#signed-private-plugin-packages)
+plus `"test": true`, and root must own it with no write permission for
+others. The launcher of an installation refuses a file with that mark. Leave
+the argument out to run only official code.
+
 ```sh
 /usr/bin/flock --nonblock --no-fork /run/weft-plugin-launcher.lock \
   /path/to/trusted/node packages/core/src/plugin-runner/launcher.ts development \
-  /path/to/artefact-store "$IMAGE_ID" "$CORE_GID" "$FIRST_BROKER_UID" "$BROKER_GID"
+  /path/to/artefact-store "$IMAGE_ID" "$CORE_GID" "$FIRST_BROKER_UID" "$BROKER_GID" \
+  /path/to/test-trust.json
 ```
 
 In the unprivileged core process, call

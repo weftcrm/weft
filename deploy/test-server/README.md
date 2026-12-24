@@ -286,7 +286,15 @@ working.
 The installer creates `/var/lib/weft-plugin-launcher/trust`, owned by root, and
 the web app mounts it read-only. Put the public trust file for signed private
 packages there as `private-plugin-keys.json`, readable by everyone and writable
-by root. Without it, private packages stay off.
+by root. The launcher reads the same file for every job. Without it, private
+packages stay off and only the code of the official release can run.
+
+The launcher runs a bundle only when the digest of the bytes it copied is
+official, or when a signed review of exactly that digest is in the store. It
+does not know which installation approved the package, and an old approved
+package can run until its reviewer key is revoked or its publisher key is
+removed from the trust file. It passes the input and output of a job through
+its memory and never writes them.
 
 Upgrade the launcher and the web app together. An older launcher refuses the
 web app's request, and code plugins stay unavailable until both match.

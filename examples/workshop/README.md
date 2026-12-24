@@ -118,12 +118,11 @@ Reopen to reauthorize or compare the current version with the draft.
 
 `workshop.estimate@1` is an interactive operation: a page asks for the length
 of a set of panels and waits for the answer. The manifest declares its closed
-input and output and the receipt type `workshop.answer`. `plugin.mjs` reads the
-last estimate of the contact, computes the new one, writes it to
-`workshop.estimate` and returns the length with the previous one. The host saves
-the estimate and the answer together, so a call repeated with the same key
-returns the first answer. It needs the executable package and a verified
-runner:
+input and output. `plugin.mjs` reads the last estimate of the contact, computes
+the new one, writes it to `workshop.estimate` and returns the length with the
+previous one. Weft remembers the key with the saved estimate and keeps no
+answer, so a call repeated with the same key saves nothing more and answers
+`already_saved`. It needs the executable package and a verified runner:
 
 ```js
 const response = await fetch("/plugins/com.example.workshop/interactive", {
@@ -140,7 +139,8 @@ const response = await fetch("/plugins/com.example.workshop/interactive", {
 ```
 
 A page repeats a `busy` answer after `Retry-After`, and a lost answer with the
-same key. Weft does not add a screen for this operation.
+same key. After `already_saved` it asks for the present state with a read
+operation, which this sample does not have. Weft does not add a screen for this operation.
 
 ## Structure of a product line
 
