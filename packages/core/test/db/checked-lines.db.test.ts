@@ -39,6 +39,7 @@ import {
   type LineSummary,
   linkPrice,
   listPlugins,
+  listPricedKinds,
   listPrices,
   listQuoteLineKinds,
   listShareFreeTexts,
@@ -1459,4 +1460,33 @@ it("keeps the inner functions away from every runtime role", async () => {
       (proname) => ({ proname, rolname: "weft_business" }),
     ),
   );
+});
+
+it("names the articles of a price in the words of the card, to who may read prices", async () => {
+  const kinds = (person = seller) => listPricedKinds(business, company, person);
+  const shown = (await kinds()).find(({ key }) => key === KIND);
+  const { name, fields } = RULES;
+  expect(shown).toEqual({ key: KIND, name, item: fields });
+  // With an article named by the model alone, the width is not a question about a price.
+  await rules({ ...RULES, item: ["model"] });
+  expect(
+    (await kinds()).find(({ key }) => key === KIND)?.item,
+    "only the fields of the article",
+  ).toEqual([fields[0]]);
+  const clerk = await actor(
+    await createPerson(
+      business,
+      company,
+      owner,
+      { name: "Piera", email: "piera@example.test" },
+      hash,
+    ),
+  );
+  expect(await kinds(clerk), "no role").toEqual([]);
+  await admin.query("update weft.plugins set state='disabled' where plugin_id=$1", [PLUGIN]);
+  expect((await kinds()).find(({ key }) => key === KIND)).toEqual({
+    key: KIND,
+    name: null,
+    item: null,
+  });
 });

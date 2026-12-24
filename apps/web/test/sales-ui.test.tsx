@@ -38,6 +38,7 @@ describe("catalog controls", () => {
       addProduct: false,
       addList: false,
       setPrice: false,
+      withdrawPrice: false,
       setRegime: false,
       install: false,
     });
@@ -55,6 +56,7 @@ describe("catalog controls", () => {
       addProduct: true,
       addList: true,
       setPrice: true,
+      withdrawPrice: false,
       setRegime: false,
       install: false,
     });
@@ -65,6 +67,8 @@ describe("catalog controls", () => {
       catalogControls([{ ...read, operation: "update", resource: "plugin", fields: ["lifecycle"] }])
         .install,
     ).toBe(true);
+    const removes = catalogControls([{ ...read, operation: "delete", fields: ["amount"] }]);
+    expect(removes).toMatchObject({ setPrice: false, withdrawPrice: true });
   });
 
   it("does not combine grants for different fields or treat a site as a company", () => {

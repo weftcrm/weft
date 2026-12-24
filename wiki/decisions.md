@@ -1355,9 +1355,15 @@ The text of a line has one limit, 500 characters for the whole sentence. The car
 
 **A missing function is a notice, not a refusal.** A role that holds more than its list is still refused. A function of the list that the database does not have, or that a role cannot execute, leaves the connection open: a new app must keep serving what works while an update is not finished. `missingFunctions` reads the lists of all roles with one query, and any role can ask. `/stato` names the functions and says which of the two cases it is. The log has one line for each process, with its first connection. Both name ten functions and count the rest. The call of such a function fails in its own transaction and writes nothing. We first refused the connection. That closed every page during an update, so it was dropped.
 
-Known limits: no page uses these functions yet. The link between a price and an article never moves. A plugin without a signed package cannot use rules: its lines are always refused.
+Known limits: the lines have no page yet. The link between a price and an article never moves. A plugin without a signed package cannot use rules: its lines are always refused.
 
 **Reason:** A wrong combination that reaches production costs more than a refused line. A rule that the database reads from a signed card has one place, no waiting and no second copy.
+
+## The page of the price lists (0136_catalog_line_kinds)
+
+The page of the price lists sends the amount that it showed together with the new one. When the price is different by then, it saves nothing and shows the present amount. **Reason:** two people work on the same list before a new season, and the second save would undo the first without a word. The comparison comes just before the save and not in its transaction, so two saves in the same instant still follow each other: the audit keeps both.
+
+The page takes the names of the articles from the database ([0136](../packages/core/migrations/0136_catalog_line_kinds.sql)), which gives only the fields that name an article, and only to a person who may read the prices. **Reason:** reading the card itself needs the rights of the owner over plugins, and a person who may read a price must be able to read what it is for. The table loads whole and searches in the browser: 200 prices are one page of about 320 KB before compression, and the search then needs no request.
 
 ## Plugin records read as a series (0133_record_series)
 

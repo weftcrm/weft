@@ -1,6 +1,6 @@
 ---
 title: Price lists
-description: Euro price lists, VAT included or excluded, and the line preview.
+description: Euro price lists, VAT included or excluded, how to find, change, withdraw and link a price, and the line preview.
 ---
 
 # Price lists
@@ -11,12 +11,41 @@ Open **Sales**, then **Price lists**. Each list has a name and a currency. The c
 
 A price is an amount in euro on one variant. Weft stores it as integer cents. `120` is 120.00 euro. `98,36` and `98.36` are 98.36 euro. An amount that does not fit that form, or that is above 9,999,999,999.99 euro, is refused.
 
+## Find a price
+
+The page has one table for each list. Type in **Search for a product** to find a product, a variant or the plugin article that uses the price. Accents and capital letters make no difference. **On sale**, **Withdrawn** and **All** show how many prices there are of each kind. A withdrawn price has a line through the amount. On a phone each price is a card.
+
+**Set price** adds the first price of a variant. **Add price list** and **Tax preview** open in the same place.
+
+## Change, withdraw and put back
+
+1. Select **Change**, type the new amount and select **Save price**. Enter saves and Escape closes the field without a change.
+2. Select **Withdraw** to take the price off sale. A withdrawn price takes no new line.
+3. Select **Put back on sale** to use it again with the same amount.
+
+If someone else changed the price while your page was open, Weft saves nothing, shows the present amount and says so. Look at it, then change it again if you still want to.
+
+Quotes that already hold a price keep the line and the saved amount: a draft can still be revised and accepted, and accepted quotes and orders do not change.
+
+## Link a price to a plugin article
+
+Some plugins sell their own articles, such as a shelf of one model and one width. Their lines take the amount from the price that is linked to the article. An article without a price cannot be proposed for a quote.
+
+1. Add a variant for the article in **Products**, and set its price.
+2. Select **Link**, choose the plugin article and its values, and confirm with **Link**.
+
+**Used by** then shows the article in the words of the plugin. Such a price is used only by the lines of that plugin, and no longer by ordinary lines. A price is linked once. To give the article another price row, withdraw the old one first: a list has one price on sale for each article. If the plugin is off, the page says so and the price stays.
+
+**Link** appears only when an enabled plugin has such articles.
+
+## Tax preview
+
 The line preview runs only when the [tax regime](/docs/sales/tax) is ready. Type the category id from the selected pack, such as `standard` for the Italian ordinary rate. The preview uses the rate that covers today in the company’s time zone and rounds half up. It does not write a document.
 
 With the Italian pack and the ordinary category, 120.00 euro on a VAT-included list is 98.36 euro net and 21.64 euro of VAT. The same 98.36 euro on a VAT-excluded list is the net, and the VAT is 21.64 euro.
 
-**Owner** and **Sales** can add a list and set a price. **Read only** can see them. **Site manager** and **Warehouse** are refused.
+## Who can do what
+
+**Owner** can do everything on this page. **Sales** can add a list, set a price and change its amount, but cannot withdraw, put back or link a price. That needs the permission to delete in the catalogue. **Read only** can see the prices. **Site manager** and **Warehouse** are refused. The page shows only the buttons that you can use, and the server checks the permission again.
 
 A [quote](/docs/sales/quotes) copies the item price and VAT mode when the line is added. A later change applies to the next line, including on the same draft. The quote's saved tax categories and rates still apply.
-
-The owner can withdraw a price. A withdrawn price takes no new line. Quotes that already hold it keep the line and the saved amount: a draft can still be revised and accepted, and accepted quotes and orders do not change. Setting the amount again puts the price back on sale, and also needs the permission to withdraw it. A plugin can tie a price to one of its own articles. Such a price is used only by the lines of that plugin. Both functions exist in the core and have no page yet.

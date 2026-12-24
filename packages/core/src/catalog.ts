@@ -18,7 +18,7 @@ import {
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
-import { lineRefusal } from "./quotes.ts";
+import { type LineLabel, lineRefusal } from "./quotes.ts";
 import { MONEY_CAP } from "./tax.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: names must not contain controls.
@@ -254,7 +254,7 @@ export interface CatalogPriceList {
 }
 
 /** An article of a checked line kind: the fields that name it and their values. */
-type LineItem = Readonly<Record<string, string | number>>;
+export type LineItem = Readonly<Record<string, string | number>>;
 
 export interface CatalogPrice {
   readonly id: string;
@@ -408,6 +408,39 @@ export async function readTaxReadiness(
   });
 }
 
+/** A field that names an article, with its closed list or its range of whole numbers. */
+export interface PricedField {
+  readonly key: string;
+  readonly name: LineLabel;
+  readonly values?: Readonly<Record<string, LineLabel>>;
+  readonly min?: number;
+  readonly max?: number;
+}
+export interface PricedKind {
+  readonly key: string;
+  /** Null when the plugin of the kind is off or damaged. */
+  readonly name: LineLabel | null;
+  readonly item: readonly PricedField[] | null;
+}
+
+/** The kinds of line whose price names an article, in the words of their signed cards. */
+export async function listPricedKinds(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+): Promise<readonly PricedKind[]> {
+  try {
+    return await asViewer(pool, companyId, actor, async (client) => {
+      const sql = "select weft.catalog_line_kinds() as kinds";
+      return (await client.query<{ kinds: readonly PricedKind[] }>(sql)).rows[0]?.kinds ?? [];
+    });
+  } catch (error) {
+    // The database is older than this process: the prices are there without their articles.
+    if ((error as { code?: string } | null)?.code === "42883") return [];
+    throw error;
+  }
+}
+
 /** The line the selected pack computes. The database clock chooses the rate. */
 export async function readTaxLine(
   pool: pg.Pool,
@@ -417,23 +450,40 @@ export async function readTaxLine(
   vatIncluded: boolean,
   category: string,
 ): Promise<TaxLineView> {
+  const amounts = [{ amountMinor, vatIncluded }];
+  const [line] = await readTaxLines(pool, companyId, actor, amounts, category);
+  return line ?? { code: "invalid", netMinor: null, vatMinor: null, grossMinor: null };
+}
+
+/** The same for many amounts, in their order and with one question. */
+export async function readTaxLines(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  amounts: readonly { readonly amountMinor: bigint; readonly vatIncluded: boolean }[],
+  category: string,
+): Promise<readonly TaxLineView[]> {
   return asViewer(pool, companyId, actor, async (client) => {
     const result = await client.query<{
       code: string;
       net_minor: string | null;
       vat_minor: string | null;
       gross_minor: string | null;
-    }>("select code, net_minor, vat_minor, gross_minor from weft.tax_line($1, $2, $3)", [
-      amountMinor.toString(),
-      vatIncluded,
-      category,
-    ]);
-    const row = result.rows[0];
-    return {
-      code: row?.code ?? "invalid",
-      netMinor: minor(row?.net_minor),
-      vatMinor: minor(row?.vat_minor),
-      grossMinor: minor(row?.gross_minor),
-    };
+    }>(
+      `select l.code, l.net_minor, l.vat_minor, l.gross_minor
+         from unnest($1::bigint[], $2::boolean[]) with ordinality a(amount, vat_included, n)
+         cross join lateral weft.tax_line(a.amount, a.vat_included, $3) l order by a.n`,
+      [
+        amounts.map(({ amountMinor }) => amountMinor.toString()),
+        amounts.map(({ vatIncluded }) => vatIncluded),
+        category,
+      ],
+    );
+    return result.rows.map((row) => ({
+      code: row.code,
+      netMinor: minor(row.net_minor),
+      vatMinor: minor(row.vat_minor),
+      grossMinor: minor(row.gross_minor),
+    }));
   });
 }

@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import "./price-lists.css";
 import {
+  type CatalogPrice,
   catalogWritesOpen,
+  listPricedKinds,
   listPriceLists,
   listPrices,
+  listProducts,
   listVariants,
   readBundles,
-  readTaxLine,
+  readTaxLines,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { requestLocale, requestTranslator } from "../../../i18n/request";
@@ -20,10 +24,19 @@ import { viewer } from "../../contacts/read";
 import { catalogTaxReadiness } from "../access";
 import { catalogControls } from "../controls";
 import { createPriceListAction, setPriceAction } from "./actions";
+import { PriceTable } from "./table";
 
 export const dynamic = "force-dynamic";
 
-const CODES = ["catalog_off", "created", "invalid", "denied", "unavailable"] as const;
+const CODES = [
+  "catalog_off",
+  "created",
+  "invalid",
+  "denied",
+  "price_taken",
+  "plugin_off",
+  "unavailable",
+] as const;
 const READINESS = ["missing", "disabled", "unverified", "ready"] as const;
 
 function readinessKey(code: string): MessageKey {
@@ -63,28 +76,70 @@ export default async function PriceListsPage({
   const controls = catalogControls(ready ? await readBundles(pool, companyId, person) : []);
   const readiness = ready ? await catalogTaxReadiness(person) : "missing";
   const denied = readiness === "denied";
-  const lists = ready && !denied ? await listPriceLists(pool, companyId, person) : [];
-  const prices = (ready && !denied ? await listPrices(pool, companyId, person) : []).filter(
-    (price) => !price.withdrawn,
+  const read = ready && !denied;
+  const lists = read ? await listPriceLists(pool, companyId, person) : [];
+  const prices = read ? await listPrices(pool, companyId, person) : [];
+  const kinds = read ? await listPricedKinds(pool, companyId, person) : [];
+  const products = new Map(
+    (read ? await listProducts(pool, companyId, person) : []).map(({ id, name }) => [id, name]),
   );
-  const variants = ready && !denied ? await listVariants(pool, companyId, person) : [];
-  const lines =
-    ready && category !== undefined && readiness === "ready"
-      ? await Promise.all(
-          prices.map(async (price) => {
-            const list = lists.find((item) => item.id === price.priceListId);
-            const line = await readTaxLine(
-              pool,
-              companyId,
-              person,
-              price.amountMinor,
-              list?.vatIncluded ?? true,
-              category,
-            );
-            return { id: price.id, line };
-          }),
+  const order = new Intl.Collator(locale, { numeric: true });
+  const variants = (read ? await listVariants(pool, companyId, person) : [])
+    .map(({ id, name, productId }) => ({ id, name, product: products.get(productId) ?? "" }))
+    .sort((a, b) => order.compare(a.product, b.product) || order.compare(a.name, b.name));
+  const sold = prices.filter((price) => !price.withdrawn);
+  const taxes =
+    read && category !== undefined && readiness === "ready"
+      ? await readTaxLines(
+          pool,
+          companyId,
+          person,
+          sold.map(({ amountMinor, priceListId }) => ({
+            amountMinor,
+            vatIncluded: lists.find((list) => list.id === priceListId)?.vatIncluded ?? true,
+          })),
+          category,
         )
       : [];
+  const taxOf = (price: CatalogPrice) => {
+    const line = taxes[sold.indexOf(price)];
+    if (line?.code !== "ready" || line.netMinor === null || line.vatMinor === null) return {};
+    const amount = (minor: bigint) => formatMinor(minor, locale);
+    return {
+      tax: `${t("catalog.net")} ${amount(line.netMinor)} · ${t("catalog.vat")} ${amount(line.vatMinor)}`,
+    };
+  };
+  /** What a price is for, in the words of the signed card when its plugin is on. */
+  const articleOf = ({ line }: CatalogPrice) => {
+    if (!line) return { linked: false, use: t("catalog.table.anyQuote") };
+    const kind = kinds.find((item) => item.key === line.kind);
+    if (!kind?.name) return { linked: true, use: t("catalog.table.pluginOff") };
+    const article = kind.item?.flatMap(({ key, name, values }) => {
+      const value = line.item[key];
+      const shown = values ? values[String(value)]?.[locale] : value;
+      return shown === undefined ? [] : [`${name[locale]} ${shown}`];
+    });
+    return { linked: true, use: kind.name[locale], article: article?.join(" · ") ?? "" };
+  };
+  const tables = lists.map((list) => ({
+    id: list.id,
+    name: list.name,
+    detail: `${list.currency} · ${t(list.vatIncluded ? "catalog.priceLists.vatIncluded" : "catalog.priceLists.vatExcluded")}`,
+    rows: variants.flatMap((variant) =>
+      prices
+        .filter((price) => price.priceListId === list.id && price.variantId === variant.id)
+        .map((price) => ({
+          id: price.id,
+          product: variant.product,
+          variant: variant.name,
+          withdrawn: price.withdrawn,
+          amount: formatMinor(price.amountMinor, locale),
+          amountMinor: price.amountMinor.toString(),
+          ...articleOf(price),
+          ...taxOf(price),
+        })),
+    ),
+  }));
   const key: MessageKey | undefined = code ? `catalog.notice.${code}` : undefined;
   return (
     <Room
@@ -117,85 +172,53 @@ export default async function PriceListsPage({
         </p>
       )}
       {denied ? null : (
-        <div className="catalog">
-          <section className="catalog__body">
-            <h2 className="room__heading">
-              <Icon name="tag" />
-              {t("catalog.prices")}
-              <span>{lists.length}</span>
-            </h2>
-            {lists.length === 0 ? (
-              <p className="room__text">{t("catalog.priceLists.empty")}</p>
+        <>
+          <div className="price-forms">
+            {writable && controls.setPrice && lists.length > 0 && variants.length > 0 ? (
+              <details open={prices.length === 0}>
+                <summary className="button button--primary">{t("catalog.priceLists.set")}</summary>
+                <form className="form" action={setPriceAction}>
+                  <div className="field">
+                    <label className="field__label" htmlFor="list">
+                      {t("catalog.priceLists.title")}
+                    </label>
+                    <select className="field__input" id="list" name="list" required>
+                      {lists.map((list) => (
+                        <option key={list.id} value={list.id}>
+                          {list.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="field">
+                    <label className="field__label" htmlFor="variant">
+                      {t("catalog.variant.name")}
+                    </label>
+                    <select className="field__input" id="variant" name="variant" required>
+                      {variants.map((variant) => (
+                        <option key={variant.id} value={variant.id}>
+                          {variant.product} · {variant.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <Input
+                    name="amount"
+                    label={t("catalog.priceLists.amount")}
+                    autoComplete="off"
+                    inputMode="decimal"
+                    placeholder="120"
+                  />
+                  <button className="button button--primary" type="submit">
+                    {t("catalog.priceLists.set")}
+                  </button>
+                </form>
+              </details>
             ) : null}
-            <ul className="catalog-list">
-              {lists.map((list) => (
-                <li key={list.id}>
-                  <h3>
-                    {list.name}
-                    <span>
-                      {list.currency} ·{" "}
-                      {list.vatIncluded
-                        ? t("catalog.priceLists.vatIncluded")
-                        : t("catalog.priceLists.vatExcluded")}
-                    </span>
-                  </h3>
-                  <ul className="catalog-prices">
-                    {prices
-                      .filter((price) => price.priceListId === list.id)
-                      .map((price) => {
-                        const variant = variants.find((item) => item.id === price.variantId);
-                        const line = lines.find((item) => item.id === price.id)?.line;
-                        return (
-                          <li key={price.id}>
-                            <span>{variant?.name ?? price.variantId}</span>
-                            <strong>
-                              {formatMinor(price.amountMinor, locale)} {list.currency}
-                            </strong>
-                            {line?.code === "ready" &&
-                            line.netMinor !== null &&
-                            line.vatMinor !== null ? (
-                              <span className="catalog-prices__tax">
-                                <span>
-                                  {t("catalog.net")}{" "}
-                                  <span>{formatMinor(line.netMinor, locale)}</span>
-                                </span>
-                                <span>
-                                  {t("catalog.vat")}{" "}
-                                  <span>{formatMinor(line.vatMinor, locale)}</span>
-                                </span>
-                              </span>
-                            ) : null}
-                          </li>
-                        );
-                      })}
-                  </ul>
-                </li>
-              ))}
-            </ul>
-            <form className="form form--inline catalog-preview" method="get">
-              <h3 className="room__heading">{t("catalog.preview")}</h3>
-              <Input
-                name="category"
-                label={t("catalog.priceLists.category")}
-                autoComplete="off"
-                required={false}
-                {...(category !== undefined ? { defaultValue: category } : {})}
-                placeholder={t("catalog.priceLists.categoryPlaceholder")}
-              />
-              <button className="button" type="submit">
-                {t("catalog.priceLists.preview")}
-              </button>
-            </form>
-          </section>
-          {writable &&
-          (controls.addList || (controls.setPrice && lists.length > 0 && variants.length > 0)) ? (
-            <div className="catalog__forms">
-              {controls.addList ? (
+            {writable && controls.addList ? (
+              <details open={lists.length === 0}>
+                <summary className="button">{t("catalog.priceLists.create")}</summary>
                 <form className="form" action={createPriceListAction}>
-                  <h2 className="room__heading">
-                    <Icon name="plus" />
-                    {t("catalog.priceLists.create")}
-                  </h2>
                   <Input
                     name="name"
                     label={t("catalog.priceLists.name")}
@@ -217,52 +240,39 @@ export default async function PriceListsPage({
                     {t("catalog.priceLists.create")}
                   </button>
                 </form>
-              ) : null}
-              {controls.setPrice && lists.length > 0 && variants.length > 0 ? (
-                <form className="form" action={setPriceAction}>
-                  <h2 className="room__heading">
-                    <Icon name="tag" />
-                    {t("catalog.priceLists.set")}
-                  </h2>
-                  <div className="field">
-                    <label className="field__label" htmlFor="list">
-                      {t("catalog.priceLists.title")}
-                    </label>
-                    <select className="field__input" id="list" name="list" required>
-                      {lists.map((list) => (
-                        <option key={list.id} value={list.id}>
-                          {list.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                  <div className="field">
-                    <label className="field__label" htmlFor="variant">
-                      {t("catalog.variant.name")}
-                    </label>
-                    <select className="field__input" id="variant" name="variant" required>
-                      {variants.map((variant) => (
-                        <option key={variant.id} value={variant.id}>
-                          {variant.name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+              </details>
+            ) : null}
+            {prices.length > 0 ? (
+              <details open={category !== undefined}>
+                <summary className="button">{t("catalog.preview")}</summary>
+                <form className="form" method="get">
                   <Input
-                    name="amount"
-                    label={t("catalog.priceLists.amount")}
+                    name="category"
+                    label={t("catalog.priceLists.category")}
                     autoComplete="off"
-                    inputMode="decimal"
-                    placeholder="120"
+                    required={false}
+                    {...(category !== undefined ? { defaultValue: category } : {})}
+                    placeholder={t("catalog.priceLists.categoryPlaceholder")}
                   />
                   <button className="button" type="submit">
-                    {t("catalog.priceLists.set")}
+                    {t("catalog.priceLists.preview")}
                   </button>
                 </form>
-              ) : null}
-            </div>
-          ) : null}
-        </div>
+              </details>
+            ) : null}
+          </div>
+          {lists.length === 0 ? (
+            <p className="room__text">{t("catalog.priceLists.empty")}</p>
+          ) : (
+            <PriceTable
+              locale={locale}
+              lists={tables}
+              kinds={kinds.filter((kind) => kind.name && kind.item)}
+              change={writable && controls.setPrice}
+              withdraw={writable && controls.withdrawPrice}
+            />
+          )}
+        </>
       )}
     </Room>
   );

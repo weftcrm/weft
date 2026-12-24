@@ -14,6 +14,7 @@ const add =
 const offer = "weft.quote_line_offer(uuid,text,jsonb,integer,text,integer,text)";
 const link = "weft.price_link(uuid,uuid,text,jsonb)";
 const amend = "weft.order_amend(jsonb,jsonb,jsonb,uuid)";
+const kinds = "weft.catalog_line_kinds()";
 const amount = "weft.catalog_price_set(uuid,uuid,uuid,bigint)";
 
 const REFUSES = "refuses a line that is not allowed and says why";
@@ -30,6 +31,7 @@ const WRITERS = "lets no other writer save a checked line or use its price";
 const COPIES = "copies a line into a revision and checks it with the rules of that day";
 const WITHDRAWS = "withdraws a price without touching the quotes that hold it";
 const LINKS = "links a price to one article once";
+const NAMES = "names the articles of a price in the words of the card, to who may read prices";
 const UPDATES = "follows a signed update and refuses to add or drop the check of a kind";
 
 const mutant = (test: string, fails: string, fn: string, from: string, to: string) =>
@@ -361,5 +363,19 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "weft.quote_line_kinds_seed(uuid)",
     "if found.checked is distinct from (kind ? 'check') then",
     "if false then",
+  ),
+  kinds_read: mutant(
+    NAMES,
+    "no role",
+    kinds,
+    "if not weft.catalog_can_read() then return '[]'; end if;",
+    "",
+  ),
+  kinds_item: mutant(
+    NAMES,
+    "only the fields of the article",
+    kinds,
+    "where r.rules->'item' ? (f.value->>'key')",
+    "",
   ),
 };

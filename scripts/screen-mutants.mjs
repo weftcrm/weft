@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const FRAME = "apps/web/lib/plugin-screen/frame.ts";
+const PRICES = "apps/web/app/vendite/price-lists/";
 const DOCUMENT = "apps/web/app/plugins/[pluginId]/screens/[screen]/route.ts";
 const CORE = "packages/core/src/";
 const PERSON = "packages/core/migrations/0135_interactive_person.sql";
@@ -21,6 +22,7 @@ const CARD = "packages/plugin-manifest/src/";
 /** Where the tests of a row are: the package, its class and its file. */
 const web = ["apps/web", "engines", "test/screens/plugin-screen.engines.test.ts"];
 const route = ["apps/web", "db", "test/db/published-plugins.db.test.ts"];
+const prices = ["apps/web", "db", "test/db/price-lists.db.test.ts"];
 const db = ["packages/core", "db", "test/db/plugin-interactive.db.test.ts"];
 const card = ["packages/plugin-manifest", "unit", "src/screens.test.ts"];
 const inEngine = (engine, title) => `frame of a screen in ${engine}\\W+${title}`;
@@ -314,6 +316,32 @@ const rows = {
     "screens of a signed package",
   ],
 
+  "price-amount": [
+    [
+      [
+        PRICES + "actions.ts",
+        '(asked.do === "amount" && price.amountMinor.toString() !== asked.seen)',
+        "false",
+      ],
+    ],
+    prices,
+    "changes a price from the amount",
+  ],
+  "price-state": [
+    [[PRICES + "actions.ts", 'price.withdrawn !== (asked.do === "restore") ||', ""]],
+    prices,
+    "changes a price from the amount",
+  ],
+  "price-controls": [
+    [[PRICES + "page.tsx", "withdraw={writable && controls.withdrawPrice}", "withdraw={writable}"]],
+    prices,
+    "shows each price with its article",
+  ],
+  "price-once": [
+    [[PRICES + "table.tsx", "withdraw && !row.linked && kinds.length > 0", "withdraw"]],
+    prices,
+    "shows each price with its article",
+  ],
   "card-operation": [
     [
       [
