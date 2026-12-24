@@ -703,6 +703,8 @@ def renew_owner(state):
 # The way on from every state of a machine. Each line counts when all its marks
 # are there. A line that ends with "then" goes on to the next one that counts.
 NEXT = [
+    ("unread", "check the original mounts of WEFT_HOME, WEFT_BACKUPS and WEFT_HEADS, or repair what "
+               "Weft refused, then status. Make nothing new"),
     ("blind", "connect the genuine witness and its journal, then status. Never make new ones"),
     ("half present", "empty unfinished, then"),
     ("bare history uncut", "isolate.sh on, then"),
@@ -972,7 +974,19 @@ def identify():
 
 
 def main():
-    global home, settings, keyfile, cfg, key, company, backups, heads, witness
+    """status says the way on also when it stops before it can read the state."""
+    global begun
+    begun = False
+    try:
+        operate()
+    except BaseException:
+        if sys.argv[1:2] == ["status"] and not begun:
+            print("Next:", way({"unread"}), file=sys.stderr)
+        raise
+
+
+def operate():
+    global begun, home, settings, keyfile, cfg, key, company, backups, heads, witness
     global release, target, phase, keep, max_age, max_sync, drill
     phase = "configuration"
     os.umask(0o077)
@@ -1021,6 +1035,7 @@ def main():
         target = run("git", "-c", f"safe.directory={ROOT}", "-C", ROOT, "rev-parse", "HEAD").decode().strip()
         release = target
         require(re.fullmatch("[a-f0-9]{40}", target), "invalid release")
+        begun = True
         try:
             if command not in ("install", "restore", "empty"):
                 require(recorded(), "missing or invalid WEFT_HOME/release")

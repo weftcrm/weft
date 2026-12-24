@@ -279,6 +279,9 @@ MUTANTS = {STORAGE: [
     ("first_witness_before_its_approval", "        witness.certify(owner, snapshot(), initial=True)\n",
      "        unfinished().unlink()\n        witness.certify(owner, snapshot(), initial=True)\n",
      "empty unfinished, then install. Nobody opened a copy"),
+    ("status_before_the_state", '["status"] and not begun', '["status"] and False',
+     "Lists differ: [] != ['check the original mounts"),
+    ("every_state_has_a_way", "        begun = True\n", "        begun = False\n", "2 != 1"),
     ("next_step_of_a_drill", '    ("half present", "empty unfinished, then"),\n', "",
      "(1, 'restore --drill') != (1, 'empty unfinished"),
     *[("every_state_has_a_way", f'    ("{marks}", ', '    ("never", ', why) for marks, why in [
