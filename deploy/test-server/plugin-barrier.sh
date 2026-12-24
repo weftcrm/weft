@@ -33,18 +33,49 @@ stage_status() { printf '%s\n' "$1" >"$stage/check"; printf 'weft barrier: %s\n'
 
 # Scope the cleanup to exact runner names and this run's labelled helpers.
 # User workloads cannot exist under these names while the launcher lock is held.
+# A plugin container matches both filters, because the measured image carries
+# the label. Each full ID is listed once: docker rm removes its arguments in
+# parallel, and the same container named twice races with itself.
+owned_containers() {
+  local named labelled id name
+  named=$(short_d ps -a --no-trunc --format '{{.ID}} {{.Names}}' --filter name=weft-plugin-) || return 1
+  labelled=$(short_d ps -aq --no-trunc --filter "label=$label") || return 1
+  while read -r id name; do
+    if [[ "$name" =~ ^weft-plugin-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]; then labelled+=$'\n'$id; fi
+  done <<<"$named"
+  sed '/^$/d' <<<"$labelled" | sort -u
+}
+
+# Docker may still be ending a removal whose client was killed. Only that
+# answer, with the status of a refused docker rm, is tolerated, and only if
+# every container is gone within the limit. A listing that fails says nothing
+# about what is left, so it is never tried again.
+remove_containers() {
+  local list answer attempt rc=0
+  local -a owned
+  list=$(owned_containers) || { printf 'weft barrier: container_list_failed\n' >&2; return 1; }
+  if [ -z "$list" ]; then return 0; fi
+  mapfile -t owned <<<"$list"
+  answer=$(short_d rm -fv "${owned[@]}" 2>&1 >/dev/null) || rc=$?
+  if [ "$rc" != 0 ] && { [ "$rc" != 1 ] ||
+    grep -Evq '^Error response from daemon: removal of container [^ ]+ is already in progress$' <<<"$answer"; }; then
+    printf '%s\nweft barrier: container_removal_failed (%s)\n' "$answer" "$rc" >&2
+    return 1
+  fi
+  for ((attempt=1; attempt<=20; attempt++)); do
+    list=$(owned_containers) || { printf 'weft barrier: container_list_failed\n' >&2; return 1; }
+    if [ -z "$list" ]; then return 0; fi
+    if [ "$attempt" -lt 20 ]; then sleep 0.25; fi
+  done
+  printf 'weft barrier: container_left\n' >&2
+  return 1
+}
+
 clean_docker() {
-  local names name networks failed=0
+  local name networks failed=0
   local -a owned=()
-  names=$(short_d ps -a --format '{{.Names}}' --filter name=weft-plugin-) || return 1
-  while IFS= read -r name; do
-    if [[ "$name" =~ ^weft-plugin-[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]]; then owned+=("$name"); fi
-  done <<<"$names"
-  names=$(short_d ps -aq --filter "label=$label") || return 1
-  while IFS= read -r name; do if [ -n "$name" ]; then owned+=("$name"); fi; done <<<"$names"
-  if [ "${#owned[@]}" -gt 0 ]; then short_d rm -fv "${owned[@]}" >/dev/null || failed=1; fi
+  remove_containers || failed=1
   networks=$(short_d network ls --format '{{.Name}}' --filter "label=$label") || return 1
-  owned=()
   while IFS= read -r name; do
     case "$name" in "$network"|weft-plugin-barrier-deps) owned+=("$name") ;; esac
   done <<<"$networks"
