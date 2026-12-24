@@ -35,6 +35,32 @@ export {
 } from "@weft/plugin-ui";
 export { type ActionRef, actionRef, parseActionRef } from "./action-ref.ts";
 export {
+  checkDocumentStyle,
+  isWoff2,
+  MAX_STYLE_BYTES,
+  STYLE_COUNTS,
+  STYLE_FUNCTIONS,
+  STYLE_LIMITS,
+  STYLE_PSEUDO,
+  STYLE_UNITS,
+  STYLE_VALUES,
+  STYLE_WORDS,
+} from "./document-style.ts";
+export {
+  checkDocumentDrawings,
+  checkPersonalDocument,
+  DOCUMENT_ATTRIBUTES,
+  DOCUMENT_LIMITS,
+  DOCUMENT_PROBLEMS,
+  DOCUMENT_TAGS,
+  type DocumentDrawings,
+  type DocumentNode,
+  type DocumentProblem,
+  MAX_DOCUMENT_BYTES,
+  MAX_DRAWINGS_BYTES,
+  type PersonalDocument,
+} from "./document-tree.ts";
+export {
   formatManifestIssue,
   isManifestErrorCode,
   type ManifestErrorCode,
@@ -79,6 +105,11 @@ export {
   RISKS,
   type Risk,
 } from "./names.ts";
+export {
+  type DocumentFont,
+  MAX_FONT_BYTES,
+  type ManifestPersonalDocument,
+} from "./personal-documents.ts";
 export { readInteractiveValue, readMcpValue } from "./plain.ts";
 export { MANIFEST_FORMAT_VERSION, MANIFEST_SCHEMA } from "./schema.ts";
 export { MAX_SCREENS, type ManifestScreen, screenFile, screenFileProblem } from "./screens.ts";

@@ -30,6 +30,7 @@ import {
   verifyCanonicalSignature,
   verifyStoredPrivateApproval,
 } from "./approval.ts";
+import { documentFiles, documentTemplate } from "./document.ts";
 import { officialPlugin } from "./index.ts";
 import { MAX_FILES, MAX_PACKAGE_BYTES, MAX_PATH_BYTES, validSegment } from "./package.ts";
 
@@ -88,7 +89,7 @@ export interface VerifiedPrivatePackage {
   readonly packageDigest: string;
   readonly codeDigest: string | null;
   readonly codeBytes: Buffer | undefined;
-  /** The scripts and styles of the declared screens, by digest. */
+  /** The files of the declared screens and personal documents, by digest. */
   readonly screenBytes: ReadonlyMap<string, Buffer>;
   readonly approval: SignedPrivateApproval;
   readonly consentDigest: string;
@@ -540,6 +541,17 @@ export function verifyPrivatePluginPackage(
       if (!screenText(kind, bytes)) return { ok: false, answer: "private_package_invalid" };
       screenBytes.set(computedDigests[file] as string, bytes);
     }
+  }
+
+  const { files } = parsed;
+  for (const document of manifest.personalDocuments ?? []) {
+    const file = (path: string) =>
+      Object.hasOwn(computedDigests, path)
+        ? Buffer.from(files[path] as string, "base64")
+        : undefined;
+    if (!documentTemplate(document, file)) return { ok: false, answer: "private_package_invalid" };
+    for (const path of documentFiles(document))
+      screenBytes.set(computedDigests[path] as string, file(path) as Buffer);
   }
 
   // Private packages cannot impersonate compiled official plugins or ship tax-pack code.

@@ -27,6 +27,7 @@ import {
  * as one grant per resource and operation) is checked after the JSON shape.
  * Nothing fetches this document or follows any of the paths it admits.
  */
+import { personalDocumentsSchema } from "./personal-documents.ts";
 import { screensSchema } from "./screens.ts";
 import { ANCHOR_KINDS } from "./sequence.ts";
 import { MANIFEST_TIME_ZONES, TZDATA_VERSION } from "./time-zones.ts";
@@ -509,6 +510,7 @@ export const MANIFEST_SCHEMA = freezeTree({
         },
       },
     },
+    personalDocuments: personalDocumentsSchema,
     screens: screensSchema(text(ACTION_REF_PATTERN, MAX_NAME_LENGTH + 11)),
     connectors: {
       type: "array",

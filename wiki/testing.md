@@ -802,3 +802,9 @@ The **Linux plugin barrier** job runs [`interactive-canary.ts`](../packages/core
 These are not proved, because no engine did them even without protection: loading an icon, speculation rules, and `prefetch` in WebKit. The headers `Permissions-Policy` and `X-DNS-Prefetch-Control` add to refusals that already hold without them. A `preconnect` is tried in 25 ways: with the policy alone, to show what WebKit obeys, and with the guard, where nothing may connect. The example of the guide for authors is taken out of its page and run.
 
 The [guard matrix](plugin-screen-guards.md) says which test notices when each guard goes away.
+
+## Personal documents
+
+[Manifest tests](../packages/plugin-manifest/src/documents.test.ts) try the elements, attributes, values, properties, selectors and rules that must be refused, and hold the limits with hostile input. A [guide test](../packages/core/test/document-guide.test.ts) compares every list with the [guide for authors](../docs/site/content/docs/developers/plugins.mdx), so a list cannot change alone. It is in core because the package under MIT may not read the documentation. [Runner tests](../packages/core/test/plugin-launcher.test.ts) prove that only the answer of a document may pass 64 KiB. [Database tests](../packages/core/test/db/plugin-interactive.db.test.ts) cover the save, the repeated key, the limit of a contact, and what ends a document: a withdrawal while the call waits, runs or is being saved, a withdrawal while somebody reads, the erasure of a person with and without a review, a merge and its undoing, an older copy that reads the journal, and the plugin that is updated, off or gone.
+
+The **Linux plugin barrier** job makes one document of about 180 KB through the real launcher, broker and container.

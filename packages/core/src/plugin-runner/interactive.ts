@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
+  checkPersonalDocument,
   checkStoredManifest,
+  type DocumentProblem,
   type InteractiveCard,
   isPluginId,
   MAX_INTERACTIVE_INPUT_BYTES,
@@ -12,6 +14,7 @@ import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
 import {
   checkInteractive,
+  type FrozenDocument,
   issuePluginContext,
   PluginContextContendedError,
   type PluginContextTarget,
@@ -43,6 +46,8 @@ export type InteractiveAnswer =
   | { readonly status: "ok"; readonly output: Readonly<Record<string, unknown>> }
   /** This key was saved before. Weft keeps no answer: ask a read operation for the present state. */
   | { readonly status: "already_saved" }
+  /** The document broke a rule: where and which one, for the author. Never what it said. */
+  | { readonly status: "invalid_output"; readonly problem: DocumentProblem }
   | { readonly status: InteractiveRefusal };
 export type InteractiveRefusal =
   | "invalid"
@@ -57,6 +62,8 @@ export type InteractiveRefusal =
   | "failed"
   | "invalid_output"
   | "conflict"
+  /** This contact has as many personal documents as Weft keeps. */
+  | "document_limit"
   | "key_reused"
   | "cancelled";
 
@@ -170,7 +177,7 @@ async function interactive(
     store,
     trust: options.trust !== undefined ? options.trust : await interactiveTrustConfig(),
   };
-  const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
+  const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, { ...trusted, operation });
   if (!pkg) return refused("plugin_disabled");
   if (pkg.answer !== "verified" || !pkg.digest) return refused("plugin_invalid");
   const checked = checkStoredManifest(pkg.manifest);
@@ -179,6 +186,8 @@ async function interactive(
   const action = manifest.actions.find((a) => `${a.id}@${a.version}` === operation);
   const card: InteractiveCard | undefined = action?.interactive;
   if (!action || !card) return refused("invalid");
+  const { template } = pkg;
+  if ((card.document !== undefined) !== (template !== undefined)) return refused("plugin_invalid");
   const input = readInteractiveValue(request.input, card.inputSchema);
   const inputText = input && jsonWithin(input, MAX_INTERACTIVE_INPUT_BYTES);
   if (!input || inputText === undefined) return refused("invalid");
@@ -240,10 +249,12 @@ async function interactive(
     input,
     manifest,
     stored: pkg.manifest,
-    writes,
+    // A document needs a key like a write, but only the declared effect opens the records.
+    writes: action.effects.includes("records.write"),
     reads: card.reads ?? [],
     ...(card.purpose !== undefined && { purpose: card.purpose }),
     signal,
+    document: template !== undefined,
     result(value) {
       produced = { value };
     },
@@ -276,10 +287,27 @@ async function interactive(
   if (outcome === null || outcome === "context_denied") return lost();
   if (outcome === "plugin_changed") return refused("plugin_updated");
   if (outcome === "runner_busy" || outcome === "busy") return refused("busy");
+  // The runner stops an answer larger than its frame before anybody can read it.
+  if (template && outcome === "size")
+    return { status: "invalid_output", problem: { code: "too_large", path: "document" } };
   if (outcome !== "complete") return refused("failed");
-  const output = produced && readInteractiveValue(produced.value, card.outputSchema);
-  const outputText = output && jsonWithin(output, MAX_INTERACTIVE_OUTPUT_BYTES);
-  if (!output || outputText === undefined) return refused("invalid_output");
+  let document: FrozenDocument | undefined;
+  let output: Readonly<Record<string, unknown>>;
+  if (template) {
+    const made = checkPersonalDocument(produced?.value, template.drawings);
+    if (!made.ok) return { status: "invalid_output", problem: made.problem };
+    const id = randomUUID();
+    const { lang } = made.value;
+    document = { id, template: JSON.stringify(template), lang, content: made.text };
+    // The page learns which document it is, and asks for it like anybody else.
+    output = { document: id };
+  } else {
+    const values =
+      produced && card.outputSchema && readInteractiveValue(produced.value, card.outputSchema);
+    if (!values || jsonWithin(values, MAX_INTERACTIVE_OUTPUT_BYTES) === undefined)
+      return refused("invalid_output");
+    output = values;
+  }
 
   const saved = await withContext(business, target, (token) =>
     checkInteractive(
@@ -287,7 +315,7 @@ async function interactive(
       target,
       token,
       check,
-      { read, ...(writes && { writes: staged }) },
+      { read, ...(writes && { writes: staged }), ...(document && { document }) },
       { signal, statementTimeoutMs: COMMIT_MS },
     ),
   );

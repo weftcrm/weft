@@ -196,6 +196,59 @@ it("rejects a forged launcher close from broker output without poisoning the sup
   }
 });
 
+it("takes an answer over 64 KiB only for a document, and no call or answer beyond its limit", async () => {
+  const send = (message: object) => (socket: Socket) => {
+    const bytes = Buffer.from(`${JSON.stringify(message)}\n`);
+    socket.write(brokerPacket(wire({ type: "ready" })));
+    for (let at = 0; at < bytes.length; at += 65_536)
+      socket.write(brokerPacket(bytes.subarray(at, at + 65_536)));
+    closed(socket);
+  };
+  const end = (length: number) =>
+    send({ type: "end", outcome: "complete", result: "x".repeat(length) });
+  const large = 256 * 1024;
+  const call = {
+    id: "1",
+    token: lease,
+    method: "records.write",
+    params: { a: "x".repeat(65_536) },
+  };
+  const fake = await fakeLauncher([
+    leased,
+    end(large),
+    end(large + 1024),
+    end(60_000),
+    end(65_536),
+    send(call),
+  ]);
+  try {
+    const supervisor = await openSupervisor(config, fake.connect, 1_000);
+    const run = async (document: boolean) => {
+      let length = 0;
+      const outcome = await supervisor.run({
+        ...work,
+        document,
+        result: (value) => {
+          length = String(value).length;
+        },
+      });
+      return [outcome, length];
+    };
+    try {
+      expect(await run(true)).toEqual(["complete", large]);
+      expect(await run(true)).toEqual(["size", 0]);
+      expect(await run(false)).toEqual(["complete", 60_000]);
+      expect(await run(false)).toEqual(["size", 0]);
+      // The larger answer opens nothing for the calls of the plugin.
+      expect(await run(true)).toEqual(["protocol", 0]);
+    } finally {
+      await supervisor.close();
+    }
+  } finally {
+    await fake.close();
+  }
+});
+
 it("times out a silent launcher handshake", async () => {
   const fake = await fakeLauncher([() => {}]);
   try {

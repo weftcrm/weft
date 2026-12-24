@@ -142,6 +142,13 @@ A page repeats a `busy` answer after `Retry-After`, and a lost answer with the
 same key. After `already_saved` it asks for the present state with a read
 operation, which this sample does not have. Weft does not add a screen for this operation.
 
+## A personal document
+
+`withDocument` in `package.ts` adds `workshop.plan@1` and the files of `documents/`. The operation answers with a
+[personal document](../../docs/site/content/docs/developers/plugins.mdx): a plan of the panels with a drawing and a
+table, in the language that the page asks for. `plan.json` holds the one board that every plan repeats, and `plan.css`
+the style. Weft checks the three parts and saves the plan with the consent for `archive`. All values are invented.
+
 ## Structure of a product line
 
 The line flow uses every optional part of engine `0.1.1`, so its manifest

@@ -385,6 +385,7 @@ describe("action registry", () => {
       "core.plugin.connector_changed@1",
       "core.plugin.data.created@1",
       "core.plugin.disabled@1",
+      "core.plugin.document.created@1",
       "core.plugin.enabled@1",
       "core.plugin.installed@1",
       "core.plugin.integrity_mismatch@1",

@@ -2710,6 +2710,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0133_record_series.sql",
     "packages/core/migrations/0134_sheet_access.sql",
     "packages/core/migrations/0135_interactive_person.sql",
+    "packages/core/migrations/0136_personal_documents.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6871,6 +6872,10 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.payment_events": "Quote export and contract review",
     "weft.person_appearance": "Staff accounts and authorization only",
     "weft.person_rights": "recovery references only",
+    "weft.personal_document_templates":
+      "Style, fonts and fixed drawings of a signed package, no person data",
+    "weft.personal_documents":
+      "Frozen pages deleted with the consent, on hold and on erasure. An export asks for a review.",
     "weft.pings": "Job scheduling and operational references",
     "weft.plugin_company_records": "Record erasure or plugin review",
     "weft.plugin_contexts": "Plugin transport and installation state, no core subject mapping",

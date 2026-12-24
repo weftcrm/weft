@@ -105,3 +105,42 @@ export function withScreen<T extends { "manifest.json": string }>(
     "screens/guide.css": style,
   };
 }
+
+/** The files of a package that also makes one personal document, the plan of the panels. */
+export function withDocument<T extends { "manifest.json": string }>(files: T, directory: string) {
+  const manifest = JSON.parse(files["manifest.json"]);
+  manifest.personalDocuments = [
+    {
+      id: "plan",
+      title: { en: "Panel plan", it: "Schema dei pannelli" },
+      style: "./documents/plan.css",
+      drawings: "./documents/plan.json",
+    },
+  ];
+  manifest.actions.push({
+    id: "workshop.plan",
+    version: 1,
+    risk: "internal_write",
+    effects: [],
+    interactive: {
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["lang", "width", "pieces"],
+        properties: {
+          lang: { type: "string", maxLength: 2, enum: ["en", "it"] },
+          width: { type: "number", minimum: 10, maximum: 500 },
+          pieces: { type: "integer", minimum: 1, maximum: 8 },
+        },
+      },
+      document: "plan",
+      purpose: "archive",
+    },
+  });
+  return {
+    ...files,
+    "manifest.json": JSON.stringify(manifest),
+    "documents/plan.css": readFileSync(join(directory, "documents/plan.css"), "utf8"),
+    "documents/plan.json": readFileSync(join(directory, "documents/plan.json"), "utf8"),
+  };
+}

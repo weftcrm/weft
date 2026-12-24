@@ -819,6 +819,14 @@ export interface InteractiveCheck {
 export interface InteractiveJob {
   readonly read: Iterable<string>;
   readonly writes?: readonly PluginRecordWrite[];
+  /** The checked document of an operation that makes one. */
+  readonly document?: FrozenDocument;
+}
+export interface FrozenDocument {
+  readonly id: string;
+  readonly template: string;
+  readonly lang: "en" | "it";
+  readonly content: string;
 }
 export type InteractiveCheckStatus =
   | "ready"
@@ -826,6 +834,7 @@ export type InteractiveCheckStatus =
   | "already_saved"
   | "key_reused"
   | "conflict"
+  | "document_limit"
   | "invalid"
   | "denied"
   | "consent_missing"
@@ -852,7 +861,7 @@ export async function checkInteractive(
   target: PluginContextTarget,
   token: string,
   check: InteractiveCheck,
-  { read, writes }: InteractiveJob = { read: [] },
+  { read, writes, document }: InteractiveJob = { read: [] },
   bounds?: PluginCallBounds,
 ): Promise<InteractiveCheckStatus> {
   const hash = tokenDigest(token);
@@ -894,6 +903,22 @@ export async function checkInteractive(
                 : "denied",
           );
         }
+        if (!document) return live.status;
+        const saved = await client.query<{ status: string }>(
+          "select weft.personal_document_save($1,$2,$3,$4,$5,$6,$7) as status",
+          [
+            hash,
+            target.pluginId,
+            target.targetId,
+            document.id,
+            document.template,
+            document.lang,
+            document.content,
+          ],
+        );
+        const status = saved.rows[0]?.status;
+        if (status !== "saved")
+          throw new CommitRefusedError(status === "limit" ? "document_limit" : "denied");
         return live.status;
       },
       bounds,

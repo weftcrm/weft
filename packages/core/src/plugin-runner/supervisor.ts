@@ -10,6 +10,7 @@ import { launcherPackets } from "./launcher-transport.ts";
 import { DIGEST, engineering, type Limits, limitsFor } from "./linux.ts";
 import {
   CALL_TIMEOUT_MS,
+  DOCUMENT_FRAME_BYTES,
   encode,
   HOST_FRAME_BYTES,
   JsonFrames,
@@ -29,6 +30,8 @@ export interface SupervisedWork {
   readonly token: string;
   readonly signal?: AbortSignal;
   result?(value: unknown): void;
+  /** The result is a personal document, which may be larger than any other answer. */
+  readonly document?: boolean;
   current(signal: AbortSignal): Promise<boolean>;
   start(emit: (input: unknown) => void, signal: AbortSignal): Promise<void>;
   call(call: RpcRequest, signal: AbortSignal): Promise<RpcResponse>;
@@ -203,7 +206,7 @@ export async function openSupervisor(
     let outcome = "broker_failed";
     try {
       let ready = false;
-      const broker = new JsonFrames();
+      const broker = new JsonFrames(work.document ? DOCUMENT_FRAME_BYTES : undefined);
       for await (const packet of launcherPackets(channel)) {
         if (packet.source === "launcher") {
           const message = object(JSON.parse(packet.body.toString("utf8")));
@@ -234,6 +237,7 @@ export async function openSupervisor(
                       token: work.token,
                       input,
                       ...(work.result && { result: true }),
+                      ...(work.document && { document: true }),
                     },
                     HOST_FRAME_BYTES,
                   ),

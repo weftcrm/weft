@@ -98,6 +98,8 @@ export interface InteractiveWork {
   /** Company catalogues that the operation may read, and nothing else of the company. */
   readonly reads: readonly string[];
   readonly signal: AbortSignal;
+  /** The operation hands over a personal document. */
+  readonly document?: boolean;
   result(value: unknown): void;
   /** Writes the plugin asked for. Nothing here reaches the database during the job. */
   readonly staged: PluginRecordWrite[];
@@ -509,7 +511,7 @@ async function startPluginRunner(
         digest: card.digest,
         token,
         current,
-        ...(work && { signal: work.signal, result: work.result }),
+        ...(work && { signal: work.signal, result: work.result, document: work.document }),
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
           emit(

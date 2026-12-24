@@ -8,6 +8,7 @@ import {
   isPluginId,
   MAX_MANIFEST_BYTES,
   type ManifestIssue,
+  type ManifestPersonalDocument,
   type ManifestScreen,
   type ManifestView,
   type PluginManifest,
@@ -18,6 +19,11 @@ import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
+import {
+  type DocumentTemplate,
+  documentFiles,
+  documentTemplate,
+} from "./plugin-integrity/document.ts";
 import {
   copyOfficialPlugin,
   INTEGRITY_REFUSAL,
@@ -232,8 +238,8 @@ const STORED = new Set(["installed", "enabled", "restored", "unchanged"]);
 async function installCard(client: pg.PoolClient, manifest: PluginManifest) {
   if (!supportsEngine(manifest.engines.weft)) return answer("engine_mismatch");
   if (taxPackDeclaresCode(manifest)) return answer("content_refused");
-  // A card alone has no signed files, so it cannot say what its screens would show.
-  if (manifest.screens) return answer("screens_unsigned");
+  // A card alone has no signed files, so it cannot say what its pages would show.
+  if (manifest.screens || manifest.personalDocuments) return answer("screens_unsigned");
   const official = officialPlugin(manifest.id, manifest.publisher);
   let document: unknown;
   if (official && providesTaxRegime(manifest)) {
@@ -375,6 +381,23 @@ async function readScreen(
   return { id: screen.id, title: screen.title, script, style };
 }
 
+async function readTemplate(
+  store: string,
+  document: ManifestPersonalDocument,
+  digests: Readonly<Record<string, string>>,
+  checkoutRoot: string,
+): Promise<DocumentTemplate> {
+  const files = new Map<string, Buffer>();
+  for (const path of documentFiles(document)) {
+    const digest = digests[path];
+    if (digest === undefined) throw new ArtefactMismatch("Document file is not in the package");
+    files.set(path, await verifyStoredArtefact(store, digest, checkoutRoot, "screen"));
+  }
+  const template = documentTemplate(document, (path) => files.get(path));
+  if (!template) throw new ArtefactMismatch("Document file cannot be used");
+  return template;
+}
+
 /** Before a package goes live again, every file it can send to a browser is still there. */
 async function checkScreens(
   store: string | undefined,
@@ -382,10 +405,13 @@ async function checkScreens(
   digests: Readonly<Record<string, string>>,
   checkoutRoot: string,
 ): Promise<"ok" | "mismatch" | "unavailable"> {
-  if (!manifest.screens) return "ok";
+  if (!manifest.screens && !manifest.personalDocuments) return "ok";
   if (!store) return "unavailable";
   try {
-    for (const screen of manifest.screens) await readScreen(store, screen, digests, checkoutRoot);
+    for (const screen of manifest.screens ?? [])
+      await readScreen(store, screen, digests, checkoutRoot);
+    for (const document of manifest.personalDocuments ?? [])
+      await readTemplate(store, document, digests, checkoutRoot);
     return "ok";
   } catch (error) {
     return error instanceof ArtefactMismatch ? "mismatch" : "unavailable";
@@ -798,8 +824,11 @@ export async function loadPrivatePlugin(
   companyId: string,
   id: string,
   publisher: string | null,
-  /** `screen` also reads the files of that screen. An id the card lacks gives none. */
-  options: PrivatePluginOptions & { readonly screen?: string } = {},
+  /**
+   * `screen` also reads the files of that screen, and `operation` those of the document that the
+   * operation makes. An id the card lacks gives none.
+   */
+  options: PrivatePluginOptions & { readonly screen?: string; readonly operation?: string } = {},
 ) {
   if (publisher !== null && officialPlugin(id, publisher)) return undefined;
   if (!host) return undefined;
@@ -885,12 +914,17 @@ export async function loadPrivatePlugin(
   const declared = options.screen
     ? live.manifest.screens?.find(({ id }) => id === options.screen)
     : undefined;
+  const made = live.manifest.actions.find((a) => `${a.id}@${a.version}` === options.operation)
+    ?.interactive?.document;
+  const document = made && live.manifest.personalDocuments?.find(({ id }) => id === made);
   let screen: PluginScreen | undefined;
-  if (declared) {
+  let template: DocumentTemplate | undefined;
+  if (declared || document) {
     const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
     if (!store) return integrityUnavailable("private_artefact_store");
     try {
-      screen = await readScreen(store, declared, live.digests, checkoutRoot);
+      if (declared) screen = await readScreen(store, declared, live.digests, checkoutRoot);
+      if (document) template = await readTemplate(store, document, live.digests, checkoutRoot);
     } catch (error) {
       if (error instanceof ArtefactMismatch) {
         await quarantine();
@@ -908,6 +942,7 @@ export async function loadPrivatePlugin(
     publisherKey: live.publisher_key,
     packageDigest: live.package_digest,
     ...(screen && { screen }),
+    ...(template && { template }),
   } as const;
 }
 

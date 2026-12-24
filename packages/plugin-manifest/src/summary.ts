@@ -583,6 +583,14 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
         : `Shows its own full page screen, ${title}, for one contact. The publisher draws it, not Weft. It can ask for: ${operations}. What a person types there can be saved in this plugin's records. Install it only if you trust the publisher.`,
     );
   }
+  for (const document of manifest.personalDocuments ?? []) {
+    const title = declared(document.title[lang]);
+    sentences.push(
+      lang === "it"
+        ? `Prepara un documento su un contatto, ${title}. Lo compone l'editore. Weft ne controlla forma e stile, lo salva com'è e lo mostra senza codice del plugin. Il contenuto può riguardare la salute. Si cancella quando la persona ritira il consenso o quando rimuovi il plugin.`
+        : `Prepares a document about one contact, ${title}. The publisher composes it. Weft checks its form and style, saves it as it is and shows it without code of the plugin. The content can be about health. It is deleted when the person withdraws the consent or when you remove the plugin.`,
+    );
+  }
   for (const kind of manifest.data.adds.lineKinds) {
     const key = declared(kind.key);
     const printable = kind.printable === true;

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+import { documentName } from "./personal-documents.ts";
+
 /**
  * An interactive operation: a person asks for a result on one contact and waits for it.
  * Its input and output have a closed schema, so the host can check both without knowing
@@ -93,31 +95,36 @@ export const interactiveDefs: Readonly<Record<string, object>> = Object.fromEntr
   ]),
 );
 
+const purpose = {
+  type: "string",
+  minLength: 1,
+  maxLength: 64,
+  pattern: "^[a-z][a-z0-9_.-]{0,63}(?![\\s\\S])",
+} as const;
+const reads = {
+  type: "array",
+  minItems: 1,
+  maxItems: 4,
+  uniqueItems: true,
+  items: {
+    type: "string",
+    minLength: 3,
+    maxLength: 120,
+    pattern: "^(?!core\\.)[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+(?![\\s\\S])",
+  },
+} as const;
+
+/** An operation answers with values, or it hands over one personal document. Never both. */
 export const interactiveSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["inputSchema", "outputSchema"],
+  required: ["inputSchema"],
   properties: {
     inputSchema: objectOf(level(1)),
     outputSchema: objectOf(level(1)),
-    purpose: {
-      type: "string",
-      minLength: 1,
-      maxLength: 64,
-      pattern: "^[a-z][a-z0-9_.-]{0,63}(?![\\s\\S])",
-    },
-    reads: {
-      type: "array",
-      minItems: 1,
-      maxItems: 4,
-      uniqueItems: true,
-      items: {
-        type: "string",
-        minLength: 3,
-        maxLength: 120,
-        pattern: "^(?!core\\.)[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+(?![\\s\\S])",
-      },
-    },
+    document: documentName,
+    purpose,
+    reads,
   },
 } as const;
 
@@ -143,7 +150,10 @@ export type InteractiveValue = InteractiveScalar | InteractiveObject | Interacti
 
 export interface InteractiveCard {
   readonly inputSchema: InteractiveObject;
-  readonly outputSchema: InteractiveObject;
+  /** Absent when the operation hands over a document. */
+  readonly outputSchema?: InteractiveObject;
+  /** The id of the personal document that this operation makes. It is saved with its writes. */
+  readonly document?: string;
   /** The operation runs, and answers, only while the contact's consent for it is live. */
   readonly purpose?: string;
   /**
