@@ -11,6 +11,7 @@ import {
   type ViewSlot,
 } from "@weft/plugin-ui";
 import { formatManifestIssue, type ManifestIssue } from "./errors.ts";
+import type { ManifestImport } from "./imports.ts";
 import { type InteractiveCard, validInteractiveValue } from "./interactive.ts";
 import { checkLineRules, type LineCheck } from "./line-check.ts";
 import { type McpCard, registerMcpName, validMcpCard, validResponseSchema } from "./mcp-schema.ts";
@@ -274,6 +275,8 @@ export interface PluginManifest {
   readonly ui: readonly ManifestView[];
   /** Full page views. Only a signed private package can carry them. */
   readonly screens?: readonly ManifestScreen[];
+  /** Settings files that the owner imports. Only a signed private package can carry them. */
+  readonly imports?: readonly ManifestImport[];
   readonly connectors: readonly ManifestConnector[];
   readonly jobs: readonly ManifestJob[];
   readonly migrations?: { readonly kind: "declarative"; readonly steps: string };
@@ -841,6 +844,42 @@ function checkScreens(manifest: PluginManifest): ManifestIssue | undefined {
   }
 }
 
+/** A kind fills a company type of this plugin, and an action that reaches nothing checks it. */
+function checkImports({ imports = [], data, actions }: PluginManifest): ManifestIssue | undefined {
+  const needs = { read: ["value", "version"], create: ["record_key", "label", "value"] };
+  for (const [index, { resource, check }] of imports.entries()) {
+    const path = `manifest.imports[${index}]`;
+    // A schema is refused elsewhere when the card does not add its type.
+    const schema = data.companySchemas?.[resource];
+    if (
+      schema?.scope !== "company" ||
+      schema.access === "plugin.reserved" ||
+      schema.immutable ||
+      !Object.entries({ ...needs, update: ["value"] }).every(([op, fields]) =>
+        data.grants.some(
+          (grant) =>
+            grant.op === op &&
+            grant.resource === resource &&
+            "fields" in grant &&
+            fields.every((field) => grant.fields.includes(field)),
+        ),
+      )
+    )
+      return { code: "reference", path: `${path}.resource` };
+    const action = actions.find(({ id, version }) => `${id}@${version}` === check);
+    if (!action) return { code: "reference", path: `${path}.check` };
+    if (
+      action.risk !== "read" ||
+      action.effects.length ||
+      action.calls.length ||
+      action.record ||
+      action.mcp ||
+      action.interactive
+    )
+      return { code: "risk", path: `${path}.check` };
+  }
+}
+
 function checkLinks(manifest: PluginManifest): ManifestIssue | undefined {
   for (const [index, trigger] of (manifest.sequenceTriggers ?? []).entries()) {
     const filter = trigger.triggerFilter;
@@ -1200,7 +1239,7 @@ function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
       return { code: "version_range", path: `manifest.requiresCapabilities.${name}` };
     }
   }
-  return checkScreens(manifest) ?? checkLinks(manifest);
+  return checkScreens(manifest) ?? checkImports(manifest) ?? checkLinks(manifest);
 }
 
 /** Recheck a parsed card (for example from JSONB) without generating a summary. */
@@ -1273,6 +1312,12 @@ export function checkStoredManifest(
     repeated(manifest.events.subscribes, versioned, "manifest.events.subscribes") ??
     repeated(manifest.ui, (view) => `${view.slot}/${view.lineKind ?? ""}`, "manifest.ui") ??
     repeated(manifest.screens ?? [], (screen) => screen.id, "manifest.screens") ??
+    repeated(manifest.imports ?? [], (kind) => kind.id, "manifest.imports") ??
+    repeated(
+      manifest.imports ?? [],
+      (kind) => `${kind.resource}/${kind.key}`,
+      "manifest.imports",
+    ) ??
     repeated(manifest.connectors, (connector) => connector.id, "manifest.connectors") ??
     repeated(manifest.jobs, (job) => job.id, "manifest.jobs");
   const issue = duplicate ?? checkRules(manifest);

@@ -142,6 +142,24 @@ A page repeats a `busy` answer after `Retry-After`, and a lost answer with the
 same key. After `already_saved` it asks for the present state with a read
 operation, which this sample does not have. Weft does not add a screen for this operation.
 
+## Import a settings file
+
+`withImport` in `package.ts` adds one kind of settings file to the signed package: the rates of
+the workshop, which only the owner reads. The owner chooses a JSON file on the page of the plugins:
+
+```json
+{
+  "version": 1,
+  "oak": 42,
+  "ash": 38,
+  "hour": 30
+}
+```
+
+`workshop.check_rates@1` receives the text of the file and the values imported before. It answers
+with the names of declared fields, line numbers and declared refusals. It has no access to records,
+to the network or to the browser.
+
 ## Structure of a product line
 
 The line flow uses every optional part of engine `0.1.1`, so its manifest

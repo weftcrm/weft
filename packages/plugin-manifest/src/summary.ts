@@ -583,6 +583,15 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
         : `Shows its own full page screen, ${title}, for one contact. The publisher draws it, not Weft. It can ask for: ${operations}. What a person types there can be saved in this plugin's records. Install it only if you trust the publisher.`,
     );
   }
+  for (const kind of manifest.imports ?? []) {
+    const title = declared(kind.title[lang]);
+    const resource = declared(kind.resource);
+    sentences.push(
+      lang === "it"
+        ? `Il titolare può importare il file ${title}, che riempie i record ${resource} della società. Il codice del plugin controlla il file e il contenuto importato prima, senza accesso ad altri dati.`
+        : `The owner can import the file ${title}, which fills the company records ${resource}. The code of the plugin checks the file and the content imported before, without access to other data.`,
+    );
+  }
   for (const kind of manifest.data.adds.lineKinds) {
     const key = declared(kind.key);
     const printable = kind.printable === true;
