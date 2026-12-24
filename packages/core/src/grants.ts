@@ -347,6 +347,7 @@ const WEB_PLUGINS = [
   "function weft.plugin_anchor(p_token bytea, p_plugin text, p_target uuid, p_source text, p_id uuid, p_type text, p_line text): EXECUTE",
   "function weft.plugin_number(p_token bytea, p_plugin text, p_target uuid, p_series text, p_resource text, p_key text, p_request uuid, p_assign boolean): EXECUTE",
   "function weft.plugin_record_read(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_record_key text, p_fields text[]): EXECUTE",
+  "function weft.plugin_record_series(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_prefix text): EXECUTE",
   "function weft.plugin_record_write(p_token bytea, p_plugin text, p_target uuid, p_op text, p_resource text, p_record_key text, p_fields jsonb, p_expected_version integer, p_idempotency_key uuid): EXECUTE",
   "function weft.plugin_record_undo(p_token bytea, p_plugin text, p_target uuid, p_resource text, p_record_key text, p_fact_id uuid): EXECUTE",
   "function weft.plugin_data_get(p_plugin_id text, p_resource text, p_key text): EXECUTE",

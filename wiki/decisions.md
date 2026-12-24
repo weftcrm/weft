@@ -1359,6 +1359,28 @@ Known limits: no page uses these functions yet. The link between a price and an 
 
 **Reason:** A wrong combination that reaches production costs more than a refused line. A rule that the database reads from a signed card has one place, no waiting and no second copy.
 
+## Plugin records read as a series (0133_record_series)
+
+**2026-12-24.** [Migration 0133](../packages/core/migrations/0133_record_series.sql) adds `weft.plugin_record_series`, one read of all the records of a contact under a prefix. A person with many steps needed one call per record, without a common moment and without knowing whether the last ones were missing.
+
+**The IDs stay in the database.** `weft.record_series` holds the one statement and also returns the ID of each record, for a later caller in the database that must check the records again. No role of the application may execute it. `weft.plugin_record_series` calls it and removes the IDs, so a plugin never sees them.
+
+The gate calls the functions of `records.read` and copies none of their rules. It chooses the job and counts the call. One statement then asks the context, the session, the type and the consent again and reads the visibility, the records and the number. Every function in it is stable, so all of it belongs to one snapshot, and a right taken away after the gate gives nothing. **Only company record types with subjects.** The call was asked for them. A type of one contact answers `unsupported_type` and has no numbering. Serving it needed a second branch for reading, consent, numbering and erasure, and the consent of further subjects would have needed its own rules.
+
+**The work follows the contact, not the prefix.** The statement starts from the links of the contact, with their index, and reads those records by their ID. Prefix and visibility come after. A scan of the prefix would read the records of everybody, so the time of an empty answer, or a time limit, would say how many hidden records exist. With 0, 1,000 and 50,000 of them the statement reads the same rows. One difference remains: a record of this contact that is hidden because of its second subject costs about 0.15 ms. We accept it. The person already has the right on this contact, a real numbering has fewer than 99 records, and all that a very slow call could show is that many records with another subject exist.
+
+Above 99 readable records or 64 KiB the call refuses. A cut list would look complete.
+
+**The highest number is a fact about records that the reader may not see, so it says the minimum.** It exists only for a numbering, a prefix followed by digits, and only for somebody who already reads a record of that numbering for that contact. Everybody else gets `null`, the same answer as for a prefix never used. A reader learns at most that a later number exists or existed, not whether it is hidden or lost, how many there are or whose they are. We considered a yes or no ("there are others"). It would hide the size of the gap, but a plugin could not tell a missing last step from a colleague's record many numbers later, and it reveals the same existence.
+
+**The number is kept in a table and lives as long as its records.** The history of actions cannot give it: it omits keys on purpose, and imports write none. `weft.plugin_record_runs` has one row per numbering, kept by triggers on the table of company records, so every present and future way of writing counts. The row goes with the last record. A record lost alone leaves its number.
+
+**A number goes with its person.** A deletion by the erasure engine takes the number of its record back to the highest record that remains. For a record lost earlier, the row keeps the IDs of the people of that one record, and only until a higher number arrives. A finished withdrawal or the erasure of the person finds these rows, calculates them again and removes the IDs. The export counts them, because until then they belong to that person. We considered calculating every numbering of the type again at each erasure. It keeps no ID, but it also forgets the losses of everybody else. The price that remains is that an earlier loss in that one numbering is forgotten, so a number may be used again.
+
+**Known limits:** the loss of every record of a numbering looks like a prefix never used. One call reads one contact. Reading both people of a visit in one call needs a context with two targets, the rights and the consent of each checked on their own, and an answer that says whose each record is.
+
+**Reason:** One statement and the existing functions give the common moment without a second set of rules, and a number that lives with its records and goes with its people says nothing about somebody who left.
+
 ## Dedicated machine recovery
 
 [Operator procedure](../docs/site/content/docs/self-hosting/dedicated.mdx) and [implementation](../deploy/production/server.py). Reuse the Compose services, disk measurement, launcher and migration checks. One small migration gives the technical holder its mark.

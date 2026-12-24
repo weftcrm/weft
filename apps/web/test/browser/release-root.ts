@@ -109,6 +109,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0130_checked_lines.sql",
   "packages/core/migrations/0131_interactive_operations.sql",
   "packages/core/migrations/0132_larger_card.sql",
+  "packages/core/migrations/0133_record_series.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",
