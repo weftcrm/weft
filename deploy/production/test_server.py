@@ -21,10 +21,14 @@ from storage import CHUNK, LEFTOVER, Closed, Sealer, Witness
 COMPANY = "11111111-1111-4111-8111-111111111111"
 RELEASE = "a" * 40
 SECRET = b"PGDMP of every person"
-OLGA = dict(id="olga", name="Olga", email="olga@example.org")
+OLGA, OTTO = [dict(id=n.lower(), name=n, email=n.lower() + "@example.org", active=False) for n in ("Olga", "Otto")]
 ANNA, BRUNO = [dict(id=n.lower(), name=n, email=n.lower() + "@example.org", roles=["Sales"])
                for n in ("Anna", "Bruno")]
+WAITING = [dict(id=f"weft.jobs:{n}", kind=kind, at="2030-01-31T08:15:00Z")
+           for n, kind in enumerate(("message: a", "message: a", "timer: b"), 1)]
 CLOSE = "CLOSE THE REVIEW"
+HASH = "$2a$10$" + "a" * 53
+WEB, WEB_LOGINS = ["app", "edge", "retain"], ["runtime", "business", "jobs"]
 DONE, HALF = server.digest(b"done"), server.digest(b"half")
 SETTINGS = {**{name: "ab" * 32 for name in server.KEYS}, "WEFT_COMPANY_ID": COMPANY,
             "WEFT_VAPID_PUBLIC_KEY": "B" + "a" * 86, "WEFT_VAPID_PRIVATE_KEY": "a" * 43,
@@ -52,8 +56,11 @@ class Machine(unittest.TestCase):
                            declarations=[], head=1)
         self.owner, self.services, self.logins, self.mark = "source", set(), set(server.ROLES), ""
         # What the database says about the review, and what the person decided.
-        self.review = dict(open=False, waiting=[], people=[], owner=True, codes=0, owners=[OLGA], requests=0)
-        self.decision, self.listed = None, {}
+        self.review = dict(open=False, waiting=[], people=[], owner=True, codes=0, requests=0, custody={},
+                           owners=[dict(OLGA)])
+        self.decision, self.listed, self.phase = None, {}, None
+        # Whether something of Weft is on this machine, and whether it is cut off.
+        self.present, self.isolation, self.lost, self.secrets = True, b"off", None, []
         self.files = {DONE: (4, "t")}
         (self.folder / DONE).write_bytes(b"done")
         self.disk = Mock(free=10**12, total=10**12)
@@ -80,6 +87,12 @@ class Machine(unittest.TestCase):
         return super().assertRaisesRegex(error, reason, *args, **options)
 
     @property
+    def changes(self):
+        """What was done, without what was only read to name the next command."""
+        return [call for call in self.calls if call[0] != "ps" and
+                not (call[0] == "sql" and call[1].startswith("select"))]
+
+    @property
     def running(self):
         return "work" in self.services
 
@@ -93,24 +106,34 @@ class Machine(unittest.TestCase):
             raise Closed("failed during " + server.phase)
 
     def run_fake(self, *args, **_):
+        if str(args[0]).endswith("isolate.sh"):
+            return self.isolation
+        if args[:3] == ("docker", "ps", "-aq"):
+            return b"db" if self.present else b""
         if "rev-parse" in args:
             return self.release.encode()
         if args[2] in ("ls", "rm"):
             self.step(*args)
+            self.present = self.present and args[2] != "rm"
             return "\n".join(self.listed.get(args[1], [])).encode() if args[2] == "ls" else b""
         if args[:3] == ("docker", "ps", "-q"):
             return b"app" if "app" in self.services else b""
         return str(self.docker).encode() if "inspect" in args else b""
 
-    def dc(self, *args, sink=None, **_):
+    def dc(self, *args, sink=None, **options):
         self.step(*args)
+        if "hash-password" in args:
+            self.secrets.append(options["input"].decode().strip())
+            return HASH.encode()
         if "pg_dump" in args:
             sink.write(SECRET)
         if args[0] == "rm":
             self.services = set()
         if args[:2] == ("up", "-d"):
+            self.present = True
             self.services |= set(args) & set(server.SERVICES)
             if "edge" in args:
+                self.edge = server.entry()
                 self.sealed_at_open = self.witness.read(newest=True)[0]["sealed"]
         return "\n".join(self.services).encode() if args[0] == "ps" else b""
 
@@ -120,7 +143,7 @@ class Machine(unittest.TestCase):
             self.logins = set(re.findall(r"weft_(\w+) login", query))
         if "comment on database" in query:
             self.mark = server.DRILL_MARK
-        for text, value in [("has_function_privilege", "t" if self.review["open"] else "f"),
+        for text, value in [("'weft_meta'::regnamespace", self.phase or ("review" if self.review["open"] else "open")),
                             ("shobj_description", self.mark),
                             ("system_identifier", self.owner), ("select id from weft.companies", COMPANY),
                             ("pg_stat_activity", "0"), ("pg_database_size", "100"),
@@ -140,12 +163,17 @@ class Machine(unittest.TestCase):
             self.decision, self.review["open"] = json.loads(data), False
         if command in ("owner", "setup"):
             self.renewed = data and json.loads(data)["owner"]
+            for person in self.review["owners"]:
+                person["active"] = person["active"] or person["id"] == self.renewed
             return json.dumps("https://weft.example.org/new-" + command)
+        if command == self.lost:
+            # The transaction ended, and the answer never came back.
+            raise Closed("failed during " + command)
         return json.dumps(self.review if command == "review" else self.snapshot())
 
     # The person at the keyboard.
     def weft(self, *args, answers=(), tty=False, **env):
-        out, answers = io.StringIO(), list(answers)
+        out, answers, self.next = io.StringIO(), list(answers), None
 
         def answer(question=""):
             self.assertTrue(answers, "nobody expected: " + question)
@@ -155,8 +183,13 @@ class Machine(unittest.TestCase):
                "WEFT_HEADS": str(self.heads), "WEFT_DRILL": "", **env}
         with patch.object(server.sys, "argv", ["server.py", *args]), patch.dict(os.environ, env), \
                 patch("builtins.input", answer), \
-                patch.object(server.sys.stdin, "isatty", lambda: tty), contextlib.redirect_stdout(out):
-            server.main()
+                patch.object(server.sys.stdin, "isatty", lambda: tty), contextlib.redirect_stdout(out), \
+                contextlib.redirect_stderr(out):
+            try:
+                server.main()
+            finally:
+                self.next = (re.findall(r"Next: (.*)", out.getvalue()) or [None])[-1]
+        self.assertEqual(answers, [], "nobody asked")
         return out.getvalue()
 
     def refused(self, reason, *args, **options):
@@ -175,6 +208,9 @@ class Machine(unittest.TestCase):
         out = self.weft("open", "--review", tty=True)
         return out + self.weft("review", tty=True, answers=[*answers, CLOSE]) + self.open()
 
+    def printed(self, out):
+        return re.search(r"(?m)^  password +(\S+)", out)[1]
+
     def opened(self):
         """A source that is open, with one backup made while it was closed."""
         self.weft("backup")
@@ -185,9 +221,12 @@ class Machine(unittest.TestCase):
         return sorted(self.backups.glob("*.weft"))[-1]
 
     def restore(self, *options, **more):
-        self.owner, self.services = "copy", set()
+        self.owner, self.services, self.present, self.isolation = "copy", set(), False, b"on"
         (self.folder / DONE).unlink(missing_ok=True)
-        return self.weft("restore", self.archive().name[-24:], *options, **more)
+        try:
+            return self.weft("restore", self.archive().name[-24:], *options, **more)
+        finally:
+            self.isolation = b"off"
 
     def age(self, seconds):
         """The last synchronization was some time ago."""
@@ -197,11 +236,13 @@ class Machine(unittest.TestCase):
 
     # Normal states never stop a command.
     def test_waiting_request(self):
-        self.review.update(requests=2, waiting=[dict(kind="message: sample", count=3)])
+        self.review.update(requests=2, waiting=WAITING, custody=dict(contacts=4))
         self.assertIn("2 privacy request(s) wait", self.weft("backup"))
         self.open()
         self.assertIn("2 privacy", self.weft("backup"))
-        self.assertIn("Waiting: 3 message: sample", self.weft("status"))
+        out = self.weft("status")
+        self.assertIn("Waiting: 2 message: a", out)
+        self.assertIn("Without a holder: 4 contacts", out)
         self.weft("seal")
         self.assertIn("2 privacy", self.restore())
 
@@ -303,7 +344,7 @@ class Machine(unittest.TestCase):
 
     def test_install_keeps_history(self):
         self.refused("existing rights history", "install", WEFT_COMPANY_NAME="Example")
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.changes, [])
 
     def test_stale_approval(self):
         self.weft("seal")
@@ -334,26 +375,66 @@ class Machine(unittest.TestCase):
     # The first step of a restored copy.
     def test_review_opens_only_the_web(self):
         self.weft("backup")
-        self.assertIn("open --review", self.restore())
+        self.restore()
+        self.assertEqual(self.next, "isolate.sh off, then open --review")
         self.refused("review of this restored copy is not closed", "open", "--allow-delivery", tty=True)
         self.assertEqual(self.services, set())
         self.weft("open", "--review", tty=True)
-        self.stands(["app", "edge"], ["runtime", "business"])
-        # Every normal command keeps the copy in this step.
+        self.stands(WEB, WEB_LOGINS)
+        # Every normal command keeps the copy in this step, and the same secret.
         self.weft("backup")
         self.weft("sync")
         self.broken = "pg_dump"
         self.refused("open again", "backup")
         self.broken = None
         self.refused("close the review", "update", tty=True)
-        self.stands(["app", "edge"], ["runtime", "business"])
-        self.assertIn("REVIEW OPEN", self.weft("status"))
+        self.stands(WEB, WEB_LOGINS)
+        self.assertEqual(self.edge, dict(WEFT_EDGE_FILE="Caddyfile.review", WEFT_GATE=HASH))
+        self.assertEqual(len(self.secrets), 1)
+        self.assertIn("IN REVIEW. Not admitted: 1 owner(s), 0 other", self.weft("status"))
         self.weft("seal")
-        self.refused("review of this restored copy is not closed", "open", "--allow-delivery", tty=True)
+        self.assertEqual(self.next, "open --review")
         self.weft("open", "--review", tty=True)
+        self.weft("review", tty=True, answers=[CLOSE])
+        self.open()
+        self.assertEqual(self.edge, dict(WEFT_EDGE_FILE="Caddyfile", WEFT_GATE=""))
+
+    def test_secret_of_the_review(self):
+        self.weft("backup")
+        self.restore()
+        first = self.weft("open", "--review", tty=True)
+        self.assertEqual(self.printed(first), self.secrets[0])
+        self.assertGreaterEqual(len(self.secrets[0]), 32)
+        self.assertNotIn(self.secrets[0], self.weft("status"))
+        self.assertFalse([p for p in self.root.rglob("*") if p.is_file() and self.secrets[0].encode() in p.read_bytes()],
+                         "the secret is on a disk")
+        self.weft("seal")
+        self.assertNotEqual(self.printed(self.weft("open", "--review", tty=True)), self.secrets[0])
+        # Nothing opens with the edge file of the other phase.
+        (self.home / "gate").unlink()
+        self.refused("the edge file is not the one of this phase. Weft is CLOSED", "backup")
+        self.assertEqual(self.services, set())
+
+    def test_unknown_phase(self):
+        self.opened()
+        self.phase = "sample"
+        self.refused("does not say if this copy is in review. Weft is CLOSED", "backup")
+        self.assertEqual(self.services, set())
+        self.refused("does not say if this copy is in review", "open", "--allow-delivery", tty=True)
+        self.refused("does not say if this copy is in review", "open", "--review", tty=True)
+
+    def test_isolation(self):
+        self.weft("backup")
+        self.calls.clear()
+        self.refused("run isolate.sh on", "restore", self.archive().name[-24:])
+        self.assertEqual(self.changes, [])
+        self.restore()
+        self.isolation = b"on"
+        self.refused("run isolate.sh off", "open", "--review", tty=True)
 
     def test_review_is_for_a_restored_copy(self):
         self.weft("seal")
+        self.assertEqual(self.next, "open --allow-delivery")
         self.refused("no review to do", "open", "--review", tty=True)
         self.refused("no review is open", "review", tty=True)
         self.assertEqual(self.services, set())
@@ -361,68 +442,165 @@ class Machine(unittest.TestCase):
     def reviewed(self, *answers, **found):
         self.weft("backup")
         self.restore()
-        self.review.update(waiting=[dict(kind="message: a", count=2), dict(kind="timer: b", count=1)],
-                           people=[ANNA, BRUNO], **found)
+        self.review.update(waiting=WAITING, people=[ANNA, BRUNO], owners=[dict(OLGA, active=True), OTTO], **found)
         self.weft("open", "--review", tty=True)
         return self.weft("review", tty=True, answers=answers)
 
+    def decided(self, release, enter):
+        self.assertEqual(self.decision, dict(shown=[item["id"] for item in WAITING],
+                                             release=[f"weft.jobs:{n}" for n in release], enter=enter))
+
     def test_review_defaults(self):
-        out = self.reviewed("", "", "", CLOSE)
-        self.assertEqual(self.decision, dict(release=[], enter=[]))
-        self.assertIn("2 message: a", self.weft("status"))
+        out = self.reviewed("", "", CLOSE)
+        self.decided([], [])
+        self.assertIn("3. timer: b 2030-01-31T08:15", out)
         self.assertIn("Enter again: nobody", out)
+        self.assertIn("Dismissed, owners included: Otto, Anna, Bruno", out)
         self.assertEqual(self.services, set())
-        self.assertTrue(self.witness.read()[0]["sealed"])
+        self.assertEqual(self.next, "open --allow-delivery")
         self.open()
         self.assertTrue(self.running)
 
     def test_review_choices(self):
-        self.reviewed("", "release", "2", CLOSE)
-        self.assertEqual(self.decision, dict(release=["timer: b"], enter=["bruno"]))
+        self.reviewed("2 9", "0", "x", "3-1", "2-3", "2", CLOSE)
+        self.decided([2, 3], ["bruno"])
         self.review["open"] = True
-        self.weft("review", tty=True, answers=["cancel", "", "all", CLOSE])
-        self.assertEqual(self.decision, dict(release=[], enter=["anna", "bruno"]))
+        self.weft("review", tty=True, answers=["all", "all", CLOSE])
+        self.decided([1, 2, 3], ["anna", "bruno"])
 
-    def test_review_stays_open(self):
-        with self.assertRaisesRegex(Closed, "answer cancel or release"):
-            self.reviewed("maybe")
-        for answers in (["", "", "3"], ["", "", "anna"], ["", "", "", "yes"]):
-            self.refused("no such person|review stays open", "review", tty=True, answers=answers)
-            self.assertIsNone(self.decision)
-            self.assertEqual(sorted(self.services), ["app", "edge"])
+    def test_review_shows_what_cannot_change(self):
+        self.weft("backup")
+        self.restore()
+        self.weft("open", "--review", tty=True)
+        self.calls.clear()
+        self.weft("review", tty=True, answers=[CLOSE])
+        names = [call[0] for call in self.calls]
+        self.assertLess(names.index("rm"), len(names) - 1 - names[::-1].index("close"))
+        self.assertIn("review", names[names.index("rm"):names.index("close")], "a list of a moving copy")
+
+    def test_failed_close_starts_nothing(self):
+        with self.assertRaisesRegex(Closed, "the review stays open"):
+            self.reviewed("", "", "yes")
+        self.assertIsNone(self.decision)
         self.refused("interactive terminal", "review")
-        self.broken = "close"
-        self.refused("during close. The review stays open", "review", tty=True, answers=["", "", "", CLOSE])
-        self.assertEqual(sorted(self.services), ["app", "edge"])
+        # Before the transaction, and after it when the answer is lost.
+        for why, name, following in [("broken", "close", "--review"), ("lost", "close", "--allow-delivery")]:
+            self.weft("seal")
+            self.weft("open", "--review", tty=True)
+            setattr(self, why, name)
+            self.refused("failed during close", "review", tty=True, answers=["", "", CLOSE])
+            setattr(self, why, None)
+            self.stands([], [])
+            self.assertTrue(self.witness.read()[0]["sealed"], "not sealed")
+            self.assertEqual(self.next, "seal, then open " + following)
+        self.weft("seal")
+        self.open()
+        self.assertTrue(self.running)
 
     def test_review_needs_an_owner(self):
         with self.assertRaisesRegex(Closed, "no owner has a complete sign-in"):
             self.reviewed(owner=False)
+        self.stands(WEB, WEB_LOGINS)
+        self.assertIn("The command owner admits one", self.next)
         self.review["owner"] = True
         self.review["codes"] = 1
-        self.assertIn("no recovery codes", self.weft("review", tty=True, answers=["", "", "", CLOSE]))
+        self.assertIn("no recovery codes", self.weft("review", tty=True, answers=["", "", CLOSE]))
+
+    # Every interruption names the command that goes on, and that command works.
+    def test_next_step(self):
+        self.opened()
+        self.weft("backup")
+        self.assertIsNone(self.next)
+        self.weft("status")
+        self.assertEqual(self.next, "nothing, Weft is open")
+        self.services = {"app"}
+        self.weft("status")
+        self.assertEqual(self.next, "seal, then open --allow-delivery")
+        self.weft("seal")
+        self.assertEqual(self.next, "open --allow-delivery")
+        # An update that stopped halfway.
+        self.release, self.broken = "b" * 40, "migrate"
+        self.refused("during migrate", "update")
+        self.assertEqual(self.next, "update, then open --allow-delivery")
+        self.broken = None
+        self.weft("update")
+        self.assertEqual(self.next, "open --allow-delivery")
+        self.open()
+        self.weft("backup")
+        self.weft("seal")
+        # A restore that stopped halfway never needs an archive to be removed.
+        self.broken = "replay"
+        with self.assertRaises(Closed):
+            self.restore()
+        self.assertRegex(self.next, "^empty unfinished, then the same restore")
+        self.listed = dict(container=["weft-db-1"])
+        self.assertIn("nobody opened", self.weft("empty", "unfinished", tty=True, answers=[os.uname().nodename]))
+        self.assertRegex(self.next or server.next_step(), "^restore")
+        self.refused("backup unavailable", "empty", "unfinished", tty=True)
+        self.broken = None
+        self.restore()
+        # The opening stops after the copy became the source.
+        self.broken = "-d"
+        self.refused("Weft is CLOSED", "open", "--review", tty=True)
+        self.assertEqual(self.next, "seal, then open --review")
+        self.broken = None
+        self.weft("seal")
+        with patch.object(server, "serve", Mock(side_effect=KeyboardInterrupt)), \
+                patch.object(server, "offline", Mock(side_effect=[None, KeyboardInterrupt])), \
+                self.assertRaises(KeyboardInterrupt):
+            self.weft("open", "--review", tty=True)
+        self.assertFalse(self.witness.read()[0]["sealed"])
+        self.assertEqual(self.next, "seal, then open --review")
+        self.weft("seal")
+        self.weft("open", "--review", tty=True)
+        self.assertEqual(self.witness.read()[0]["owner"], "copy")
+
+    def test_next_step_of_an_overtaken_copy(self):
+        self.weft("backup")
+        self.restore()
+        self.witness.certify("source", self.snapshot(), sealed=False)
+        self.refused("rights head unsealed", "open", "--review", tty=True)
+        self.assertRegex(self.next, "^find the source")
+
+    def test_compose_is_checked_first(self):
+        self.weft("backup")
+        self.broken = "config"
+        self.calls.clear()
+        with self.assertRaisesRegex(Closed, "Install the Docker Compose version named in the guide"):
+            self.restore()
+        self.assertFalse([call for call in self.calls if call[0] == "up"], "started before the check")
 
     # A way in for an owner who lost it.
     def test_owner(self):
         self.opened()
+        self.review["owners"][0]["active"] = True
         self.refused("interactive terminal", "owner")
-        for answers in (["2"], ["1", "anna@example.org"]):
-            self.refused("no such owner|nothing changed", "owner", tty=True, answers=answers)
+        for answer in ("anna@example.org", "", "NEW OWNER"):
+            self.refused("nothing changed", "owner", tty=True, answers=[answer])
         serial = self.witness.read()[0]["serial"]
-        out = self.weft("owner", tty=True, answers=["1", "olga@example.org"])
+        out = self.weft("owner", tty=True, answers=["olga@example.org"])
         self.assertIn("https://weft.example.org/new-owner", out)
         self.assertEqual(self.renewed, "olga")
         self.assertTrue(self.running)
         state = self.witness.read()[0]
         self.assertEqual((state["serial"], state["sealed"]), (serial + 1, False))
         self.weft("seal")
-        self.weft("owner", tty=True, answers=["1", "olga@example.org"])
+        self.weft("owner", tty=True, answers=["olga@example.org"])
         self.open()
+
+    def test_owners_enter_one_by_one(self):
+        self.weft("backup")
+        self.restore()
+        self.review["owners"].append(dict(OTTO))
+        out = self.weft("owner", tty=True, answers=["otto@example.org"])
+        self.assertIn("- Olga <olga@example.org> NOT ADMITTED", out)
+        self.assertEqual([p["active"] for p in self.review["owners"]], [False, True])
+        # With one of them inside, nobody else becomes the owner from here.
+        self.refused("nothing changed", "owner", tty=True, answers=["NEW OWNER"])
 
     def test_no_owner_left(self):
         self.weft("backup")
         self.restore()
-        self.review["owners"] = []
         self.refused("nothing changed", "owner", tty=True, answers=["yes"])
         out = self.weft("owner", tty=True, answers=["NEW OWNER"])
         self.assertIn("new-setup", out)
@@ -445,7 +623,8 @@ class Machine(unittest.TestCase):
         last = self.age(300)
         stop = server.time.strftime("%Y-%m-%dT%H:%MZ", server.time.gmtime(time.time() - 60))
         interval = f"{last}/{stop[:-1]}:59Z"
-        self.refused("interactive terminal", "restore", self.archive().name[-24:], "--accept-gap")
+        with self.assertRaisesRegex(Closed, "interactive terminal"):
+            self.restore("--accept-gap")
         for answers, why in [([stop, "yes"], "interval not accepted"), (["yesterday"], "use a UTC time"),
                              (["2020-01-01T00:00Z"], "the source stopped after"),
                              (["2999-01-01T00:00Z"], "the source stopped after")]:
@@ -456,7 +635,7 @@ class Machine(unittest.TestCase):
         self.assertIn(interval, out)
         self.assertNotIn("WARNING", out)
         self.assertFalse(self.running)
-        self.assertEqual(self.replayed, self.witness.read()[1])
+        self.assertEqual(self.replayed, dict(self.witness.read()[1], gap=True))
         for step in (lambda: None, self.admit):
             step()
             status = self.weft("status")
@@ -565,7 +744,7 @@ class Machine(unittest.TestCase):
         self.calls.clear()
         with self.assertRaisesRegex(Closed, "altered"):
             self.restore()
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.changes, [])
 
     def test_wrong_release_and_vault(self):
         self.weft("backup")
@@ -580,7 +759,7 @@ class Machine(unittest.TestCase):
             (self.home / "weft.env").write_text(text.replace(before, after))
             with self.assertRaisesRegex(Closed, why):
                 self.restore()
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.changes, [])
 
     def test_restore_needs_room(self):
         self.weft("backup")
@@ -588,7 +767,7 @@ class Machine(unittest.TestCase):
         self.disk = Mock(free=self.archive().stat().st_size, total=10**6)
         with self.assertRaisesRegex(Closed, "not enough free space beside the settings"):
             self.restore()
-        self.assertEqual(self.calls, [])
+        self.assertEqual(self.changes, [])
 
     # Emptying a machine.
     def test_empty(self):
@@ -704,7 +883,7 @@ class Machine(unittest.TestCase):
             fcntl.flock(other, fcntl.LOCK_EX)
             place, out = self.drill(WEFT_WAIT_SECONDS="0")
         self.assertIn("Drill passed", out)
-        self.assertEqual(self.replayed, self.witness.read()[1])
+        self.assertEqual(self.replayed, dict(self.witness.read()[1], gap=False))
         self.untouched(before)
         self.assertFalse((place / "ready").exists(), "an approval in a drill")
         receipt = json.loads((place / (COMPANY + ".tested")).read_bytes())
@@ -723,7 +902,7 @@ class Machine(unittest.TestCase):
         (self.heads / (COMPANY + ".tested")).write_bytes((place / (COMPANY + ".tested")).read_bytes())
         self.assertIn(f"drill of {number}", self.weft("status"))
         (self.heads / (COMPANY + ".tested")).write_bytes(b"")
-        self.assertIn("unreadable receipt", self.weft("status"))
+        self.refused("attention", "status")
 
     def test_drill_place(self):
         self.weft("backup")
@@ -749,6 +928,20 @@ class Streams(unittest.TestCase):
         with self.assertRaisesRegex(Closed, "failed during sample"):
             server.run("sh", "-c", "exit 10")
         server.run("sh", "-c", "exit 10", accept=(0, 10))
+
+    def test_edge_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            server.home = Path(tmp)
+            server.render()
+            normal, review = [(server.home / name).read_text() for name in ("Caddyfile", "Caddyfile.review")]
+        self.assertIn("reverse_proxy @assistant mcp:3000", normal)
+        self.assertEqual(review.count("{$WEFT_SITE_ADDRESS} {"), 1)
+        for text in ("admin off", "request>headers delete", "respond /ready 200"):
+            self.assertIn(text, review)
+        # One block, one gate before one destination: no route has a name.
+        site = review[review.index("{$WEFT_SITE_ADDRESS} {"):review.index("http://:8081")]
+        self.assertEqual(re.findall(r"^\t+(\w+)", site, re.M),
+                         ["tls", "route", "basic_auth", "review", "reverse_proxy", *["header_up"] * 4])
 
 
 if __name__ == "__main__":

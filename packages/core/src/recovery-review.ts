@@ -1,90 +1,24 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The first step of a restored copy. Only the owners enter, and the database
-// refuses to the web everything that reaches another person or a provider.
-// Closing the review gives it all back in one transaction.
+// The first step of a restored copy. The edge lets nobody in without the secret
+// of the console, and nobody is active until that console admits an owner. The
+// phase and every decision of the review commit together.
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { hashResetToken, resetLink, resetLinkKey, resetToken } from "./password-reset.ts";
-import { resetFactor, SUSPENDED, voidPasswords } from "./recovery-state.ts";
-import { BUSINESS_ROLE, RUNTIME_ROLE } from "./roles.ts";
+import { CUSTODY, HELD, OWNER, resetFactor, SUSPENDED, voidPasswords } from "./recovery-state.ts";
 
-/**
- * What the two web roles may not call during a review. Every function that
- * works without a signed-in person is here, or a test names why it may stay.
- */
-export const CLOSED: Record<string, readonly string[]> = {
-  [BUSINESS_ROLE]: [
-    // Public pages, links and signatures.
-    "asset_link",
-    "consent_answer",
-    "consent_issue",
-    "knowledge_public",
-    "prove_signing",
-    "quote_share_issue",
-    "quote_share_preview",
-    "quote_sign_start",
-    "quote_sign_view",
-    // What other systems send in.
-    "conversation_message_receive",
-    "inbound_accept",
-    "inbound_attempt",
-    "meta_inbound",
-    "sms_webhook_apply",
-    "sms_webhook_load",
-    "wa_ingest",
-    "web_receive",
-    // What leaves.
-    "connector_response",
-    "conversation_message_send",
-    "conversation_sequence_enroll",
-    "conversation_sequences_run_now",
-    "effect_start",
-    "quote_letter_begin_send",
-    "sms_send_start",
-    "sms_test_start",
-    "wa_credentials",
-    "wa_dispatch",
-    "web_send",
-    // Assistants.
-    "assistant_key_form",
-    "assistant_key_issue",
-    "oauth_consent_issue",
-    "oauth_continue",
-    "push_subscribe",
-    // Other people.
-    "import_session_open",
-    "team_create_person",
-    "team_reactivate_person",
-  ],
-  [RUNTIME_ROLE]: [
-    "oauth_client",
-    "oauth_redeem",
-    "oauth_register",
-    "oauth_rotate",
-    "request_password_reset",
-  ],
-};
-const DOOR = "weft.team_reactivate_person(uuid,uuid)";
+export type Phase = "open" | "review";
 
-async function setClosed(client: pg.ClientBase, closed: boolean) {
-  for (const [role, names] of Object.entries(CLOSED)) {
-    const { rows } = await client.query<{ command: string }>(
-      `select format('${closed ? "revoke" : "grant"} execute on function %s ${closed ? "from" : "to"} ${role}',oid::regprocedure) as command
-         from pg_proc where pronamespace='weft'::regnamespace and proname=any($1)`,
-      [names],
-    );
-    for (const { command } of rows) await client.query(command);
-  }
+/** Transactional, and part of every backup. The operator refuses any other value. */
+export async function setPhase(client: pg.ClientBase, phase: Phase) {
+  await client.query(`comment on schema weft_meta is '${phase}'`);
 }
 
-export const startReview = (client: pg.ClientBase) => setClosed(client, true);
-
-/** The privileges are the state: no file or setting can disagree with them. */
 export async function inReview(client: pg.ClientBase): Promise<boolean> {
-  const { rows } = await client.query<{ open: boolean }>(
-    `select has_function_privilege('${BUSINESS_ROLE}','${DOOR}','execute') as open`,
+  const { rows } = await client.query<{ phase: string | null }>(
+    "select obj_description('weft_meta'::regnamespace,'pg_namespace') as phase",
   );
-  return rows[0]?.open !== true;
+  return rows[0]?.phase === "review";
 }
 
 /** Work that stays inside the database. A kind nobody listed counts as outside work. */
@@ -93,13 +27,21 @@ export const INTERNAL = [
   "core.contact_custom_type.index_requested",
   "core.ping",
 ];
-type Source = { what: string; from: string; kind: string; when: string; cancel: string };
-/** Everything that waits and would reach somebody. A test lists the other tables with a due time. */
+type Source = {
+  what: string;
+  from: string;
+  kind: string;
+  at: string;
+  when: string;
+  cancel: string;
+};
+/** Everything that waits for a worker. A test names the other tables the workers change. */
 export const WAITING: Source[] = [
   {
     what: "job",
     from: "weft.jobs",
     kind: "kind",
+    at: "created_at",
     when: "state in ('queued','leased','failed') and kind<>all($1::text[])",
     cancel:
       "state='dead',last_error=null,lease_owner=null,lease_expires_at=null,finished_at=clock_timestamp()",
@@ -108,6 +50,7 @@ export const WAITING: Source[] = [
     what: "next job",
     from: "weft.outbox",
     kind: "kind",
+    at: "created_at",
     when: "dispatched_at is null and kind<>all($1::text[])",
     cancel: "dispatched_at=clock_timestamp()",
   },
@@ -115,6 +58,7 @@ export const WAITING: Source[] = [
     what: "timer",
     from: "weft.schedules",
     kind: "kind",
+    at: "next_run_at",
     when: "state='active' and kind<>all($1::text[])",
     cancel: "state='paused'",
   },
@@ -122,6 +66,7 @@ export const WAITING: Source[] = [
     what: "message",
     from: "weft.external_effects",
     kind: "coalesce(payload->>'template',payload->>'kind','other')",
+    at: "created_at",
     when: "state='pending'",
     cancel: "state='failed',updated_at=clock_timestamp()",
   },
@@ -129,6 +74,7 @@ export const WAITING: Source[] = [
     what: "conversation message",
     from: "weft.conversation_messages",
     kind: "origin",
+    at: "created_at",
     when: "direction='outbound' and delivery_status='queued'",
     cancel: "delivery_status='failed'",
   },
@@ -136,6 +82,7 @@ export const WAITING: Source[] = [
     what: "sequence",
     from: "weft.conversation_sequence_enrollments",
     kind: "channel_kind",
+    at: "next_due_at",
     when: "state='active'",
     cancel:
       "state='stopped_manual',next_due_at=null,revision=gen_random_uuid(),updated_at=clock_timestamp()",
@@ -144,49 +91,79 @@ export const WAITING: Source[] = [
     what: "plugin job",
     from: "weft.plugin_jobs",
     kind: "job_key",
+    at: "null",
     when: "state='queued'",
     cancel: "state='cancelled'",
   },
+  {
+    what: "RECEIVED message",
+    from: "weft.wa_events",
+    kind: "'whatsapp'",
+    at: "created_at",
+    when: "payload is not null",
+    cancel: "payload=null,media_bytes=null,media_lease=null",
+  },
+  {
+    what: "RECEIVED lead",
+    from: "weft.meta_requests",
+    kind: "'meta'",
+    at: "arrived",
+    when: "lead is not null and details is null",
+    cancel: "lead=null,page=null,form=null,queued=false,authorized=null,lease=null",
+  },
 ];
-const LABEL = (source: Source) => `'${source.what}: '||${source.kind}`;
 
+type Person = { id: string; name: string; email: string; roles: string[] };
 export type Review = {
-  waiting: { kind: string; count: number }[];
-  people: { id: string; name: string; email: string; roles: string[] }[];
+  waiting: { id: string; kind: string; at: string | null }[];
+  /** Suspended people who are not owners. */
+  people: Person[];
+  /** Owners the console admitted, and owners who are still suspended. */
+  owners: { id: string; name: string; email: string; active: boolean }[];
   /** An active owner has a complete sign-in in this copy. */
   owner: boolean;
   /** Active owners with a second factor and no recovery code. */
   codes: number;
+  /** What nobody can read as its holder until somebody assigns it again. */
+  custody: Record<string, number>;
 };
 
 export async function readReview(client: pg.ClientBase): Promise<Review> {
-  const waiting: Review["waiting"] = [];
-  for (const source of WAITING)
-    waiting.push(
-      ...(
-        await client.query<{ kind: string; count: number }>(
-          `select ${LABEL(source)} as kind,count(*)::integer as count from ${source.from}
-             where ${source.when} and $1::text[] is not null group by 1 order by 1`,
-          [INTERNAL],
-        )
-      ).rows,
-    );
-  const { rows } = await client.query<Omit<Review, "waiting">>(`select
-    coalesce((select jsonb_agg(jsonb_build_object('id',u.id,'name',u.name,'email',u.email,'roles',
-      array(select coalesce(r.ready_key,r.name) from weft.user_roles m join weft.roles r on r.id=m.role_id where m.user_id=u.id order by 1))
-      order by u.name,u.id) from weft_auth.users u where u.deactivated_at='${SUSPENDED}'),'[]') as people,
-    exists(select from weft_auth.sessions s join weft_auth.users u on u.id=s.user_id and u.deactivated_at is null
-      join weft.user_roles m on m.user_id=u.id join weft.roles r on r.id=m.role_id and r.ready_key='owner'
-      where s.expires_at>clock_timestamp() and s.credential_version=u.credential_version
-        and weft.session_full(u.id,s.second_factor_at,u.two_factor_enabled,s.first_factor)) as owner,
-    (select count(*)::integer from weft_auth.users u where u.deactivated_at is null and u.two_factor_enabled
-      and not exists(select from weft_auth.recovery_codes c where c.user_id=u.id and c.used_at is null)) as codes`);
+  const custody = HELD.map(
+    ({ table, column }) =>
+      `select '${table}' as name,count(*)::integer as n from weft.${table} where ${column}=(select id from weft_auth.users where email='${CUSTODY}')`,
+  );
+  const { rows } = await client.query<Review>(
+    `with waiting as (${WAITING.map(
+      (source, i) =>
+        `select ${i} as i,'${source.from}:'||id as id,'${source.what}: '||${source.kind} as kind,${source.at}::timestamptz as at
+           from ${source.from} where ${source.when}`,
+    ).join(" union all ")}),
+     people as (select u.id,u.name,u.email,u.deactivated_at is null as active,${OWNER} as owner from weft_auth.users u
+       where u.deactivated_at is null or u.deactivated_at='${SUSPENDED}')
+     select coalesce((select jsonb_agg(jsonb_build_object('id',id,'kind',kind,'at',at) order by i,kind,at,id) from waiting),'[]') as waiting,
+      coalesce((select jsonb_agg(jsonb_build_object('id',p.id,'name',name,'email',email,'roles',
+        array(select coalesce(r.ready_key,r.name) from weft.user_roles m join weft.roles r on r.id=m.role_id where m.user_id=p.id order by 1))
+        order by name,p.id) from people p where not owner and not active),'[]') as people,
+      coalesce((select jsonb_agg(jsonb_build_object('id',id,'name',name,'email',email,'active',active) order by name,id)
+        from people where owner),'[]') as owners,
+      exists(select from weft_auth.sessions s join people p on p.id=s.user_id and p.owner and p.active
+        join weft_auth.users u on u.id=p.id where s.expires_at>clock_timestamp() and s.credential_version=u.credential_version
+          and weft.session_full(u.id,s.second_factor_at,u.two_factor_enabled,s.first_factor)) as owner,
+      (select count(*)::integer from weft_auth.users u where u.deactivated_at is null and u.two_factor_enabled
+        and not exists(select from weft_auth.recovery_codes c where c.user_id=u.id and c.used_at is null)) as codes,
+      (select coalesce(jsonb_object_agg(name,n),'{}') from (select name,sum(n) as n from (${custody.join(" union all ")}) c
+        group by name having sum(n)>0) t) as custody`,
+    [INTERNAL],
+  );
   if (!rows[0]) throw new Error("No review");
-  return { ...rows[0], waiting };
+  return rows[0];
 }
 
 export type Decision = {
-  /** The kinds of waiting work that may continue. Every other kind is cancelled. */
+  /** Every waiting row the person saw. */
+  shown: string[];
+  /** The rows that may go on. The others are cancelled. */
   release: string[];
   /** The people who may enter again. */
   enter: string[];
@@ -206,17 +183,20 @@ export async function closeReview(client: pg.ClientBase, company: string, decisi
   if (!(await inReview(client))) throw new Error("No review is open");
   const seen = await readReview(client);
   if (!seen.owner) throw new Error("No owner has signed in to this copy");
-  const kinds = new Set(seen.waiting.map((item) => item.kind));
+  const waiting = new Set(seen.waiting.map((item) => item.id));
   const people = new Set(seen.people.map((person) => person.id));
+  const shown = new Set(decision.shown);
   if (
-    decision.release.some((kind) => !kinds.has(kind)) ||
+    shown.size !== waiting.size ||
+    decision.shown.some((id) => !waiting.has(id)) ||
+    decision.release.some((id) => !shown.has(id)) ||
     decision.enter.some((person) => !people.has(person))
   )
     throw new Error("The review changed. Start it again");
   for (const source of WAITING)
     await client.query(
-      `update ${source.from} set ${source.cancel} where ${source.when} and $1::text[] is not null and ${LABEL(source)}<>all($2::text[])`,
-      [INTERNAL, decision.release],
+      `update ${source.from} set ${source.cancel} where '${source.from}:'||id=any($1::text[])`,
+      [decision.shown.filter((id) => !decision.release.includes(id))],
     );
   await client.query(
     "update weft_auth.users set deactivated_at=null where id=any($1::uuid[]) and deactivated_at='infinity'",
@@ -227,26 +207,17 @@ export async function closeReview(client: pg.ClientBase, company: string, decisi
   await client.query(
     `update weft_auth.users set deactivated_at=clock_timestamp(),credential_version=credential_version+1 where deactivated_at='${SUSPENDED}'`,
   );
-  await setClosed(client, false);
+  await setPhase(client, "open");
   await record(client, "core.recovery.review_closed", "company", company);
-}
-
-export async function activeOwners(client: pg.ClientBase) {
-  return (
-    await client.query<{ id: string; name: string; email: string }>(
-      `select u.id,u.name,u.email from weft_auth.users u where u.deactivated_at is null and exists(
-         select from weft.user_roles m join weft.roles r on r.id=m.role_id and r.ready_key='owner' where m.user_id=u.id)
-         order by u.name,u.id`,
-    )
-  ).rows;
 }
 
 /** How long the link of {@link renewOwner} works: a day, the most the page accepts. */
 const LINK_MINUTES = 1440;
 
 /**
- * A new sign-in for an active owner: the old password, authenticator and
- * recovery codes stop, and the link asks for new ones.
+ * A new sign-in for one owner: the old password, authenticator and recovery
+ * codes stop, and the link asks for new ones. In a review this is the only way
+ * in. A dismissed owner stays out.
  */
 export async function renewOwner(
   client: pg.ClientBase,
@@ -255,8 +226,8 @@ export async function renewOwner(
   page: string,
 ): Promise<string> {
   await client.query("select weft.lock_team(weft.require_company())");
-  if (!(await activeOwners(client)).some((person) => person.id === owner))
-    throw new Error("Not an active owner");
+  const { owners } = await readReview(client);
+  if (!owners.some((person) => person.id === owner)) throw new Error("Not an owner of this copy");
   await client.query("delete from weft_auth.sessions where user_id=$1", [owner]);
   await client.query("delete from weft_auth.account_locks where user_id=$1", [owner]);
   await resetFactor(client, [owner]);
@@ -270,7 +241,7 @@ export async function renewOwner(
   const reset = randomUUID();
   const token = resetToken(resetLinkKey(secret), reset);
   await client.query(
-    `with person as (update weft_auth.users set credential_version=credential_version+1,updated_at=clock_timestamp()
+    `with person as (update weft_auth.users set deactivated_at=null,credential_version=credential_version+1,updated_at=clock_timestamp()
          where id=$2 returning credential_version)
        insert into weft_auth.password_resets(id,user_id,token_hash,credential_version,created_at,expires_at)
        select $1,$2,$3,credential_version,clock_timestamp(),clock_timestamp()+make_interval(mins=>$4) from person`,
@@ -283,7 +254,8 @@ export async function renewOwner(
 /** Nobody can manage the copy: a new person takes the path of the first owner. */
 export async function reopenSetup(client: pg.ClientBase, company: string) {
   await client.query("select weft.lock_team($1)", [company]);
-  if ((await activeOwners(client)).length > 0) throw new Error("An owner is active");
+  if ((await readReview(client)).owners.some((person) => person.active))
+    throw new Error("An owner is active");
   await client.query(
     "update weft.install_codes set used_at=null,owner_user_id=null,revoked_at=clock_timestamp() where used_at is not null",
   );

@@ -7,11 +7,13 @@ description: One Linux machine, encrypted backups, a rehearsal without downtime,
 
 Use one dedicated Linux machine for one company. The scripts use the [Compose services](/docs/self-hosting/docker-compose), without the example company. Use only the commands below. The test installer and direct Compose commands can bypass the recovery procedure.
 
-**Know the recovery limit first.** A backup is a picture of yesterday. What people decided later is not in it: an erasure, a withdrawn consent, a STOP, a dismissed colleague. Weft writes these decisions every few minutes on a separate disk, the **witness**. A restore applies them before anyone can enter, and then opens in two steps: first for the owners alone, later for everybody. When the machine is lost while Weft is open, the decisions after the last synchronization are lost too. Weft shows you that interval and asks you to accept it.
+**Know the recovery limit first.** A backup is a picture of yesterday. What people decided later is not in it: an erasure, a withdrawn consent, a STOP, a dismissed colleague. Weft writes these decisions every few minutes on a separate disk, the **witness**. A restore applies them before anyone can enter, and then opens in two steps: first behind one secret, for the owners you admit, later for everybody. When the machine is lost while Weft is open, the decisions after the last synchronization are lost too. Weft shows you that interval and asks you to accept it.
 
 ## Prepare the machine
 
 You need root on a systemd Linux with rootful Docker Engine 26 or newer, Compose 2, Buildx, local Docker volumes, Git, Bash, curl, util-linux, rsync, nftables, cryptsetup, Python 3 and the distribution's `python3-cryptography`. Encrypt every disk, including swap. Leave free space for the images, the database, the files and two more copies of one archive. A restore also needs twice the size of one archive beside the settings, and memory for the largest single file: Weft reads each file whole.
+
+Every command first asks the installed Compose to check the files of Weft, before it changes anything. The rehearsal in CI uses Compose 2.38.2 and prints it.
 
 You need three places. They must be three different filesystems.
 
@@ -23,7 +25,7 @@ You need three places. They must be three different filesystems.
 
 The witness must be in a place that does not break together with the machine. If one fire, one theft or one unpaid bill can take both, you cannot recover. Never restore the witness from a snapshot. Never replace it with an older copy.
 
-Find the stable name of the empty backup disk. A name such as `/dev/sdb` can move to another disk after a restart, so the script does not take it.
+Find the stable name of the blank backup disk. A name such as `/dev/sdb` can move to another disk after a restart, so the script does not take it.
 
 ```sh
 lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINTS,MODEL,SERIAL
@@ -31,7 +33,9 @@ ls -l /dev/disk/by-id
 deploy/production/prepare-disk.sh /dev/disk/by-id/CHANGE-ME
 ```
 
-Run it in the release checkout. It **erases the disk you name**, after you type the name again. It refuses a disk that is mounted, has partitions or holds any data, so it cannot take the system disk. It encrypts the disk, mounts it on `/mnt/weft-backups` and writes `/etc/crypttab` and `/etc/fstab`. The machine opens the disk alone at each start, with a key on its own encrypted system disk. The passphrase you choose opens the disk on another machine. Keep it with the recovery key.
+Run it in the release checkout. It takes only a whole disk that is not mounted, has no partitions and is **blank**. Blank means that the first and the last 64 MiB hold only zeros, and also 512 samples of 1 MiB between them. The script does not read the rest, so data that sits only between the samples is not seen: name a disk you know. After you type the name again, it repeats every check, then encrypts the disk, mounts it on `/mnt/weft-backups` and writes `/etc/crypttab` and `/etc/fstab`. The machine opens the disk alone at each start, with a key on its own encrypted system disk. The passphrase you choose opens the disk on another machine. Keep it with the recovery key.
+
+A used disk is refused, also when it shows no filesystem. If nobody needs what is on it, wipe it on purpose with the command that the refusal prints. **That command deletes everything on the disk for good.** If the script stops halfway, run the same command again. It adds only what is missing and never formats twice.
 
 The witness needs a filesystem with locks and durable writes. A small NFS version 4 export over a private network works. On the other machine, with your own addresses:
 
@@ -209,7 +213,7 @@ A timer that expired while the machine was off runs at the next start. When a di
 
 A command waits up to 10 minutes for another one to end (`WEFT_WAIT_SECONDS`). If a copy fails, Weft opens again without a new backup, and the command fails so that the alert starts. `status` warns when the last synchronization is older than 15 minutes (`WEFT_MAX_SYNC_MINUTES`) or the last backup older than 30 hours (`WEFT_MAX_AGE_HOURS`). Weft keeps 14 archives (`WEFT_KEEP`, at least 2).
 
-After a power cut in the middle of a command, look at `status`. If it says `Weft is closed`, run `seal` and `open --allow-delivery`. The same two commands bring Weft back when it could not write on the witness: Weft then stays closed on purpose, because a copy could no longer tell which decisions are missing.
+After a power cut in the middle of a command, run `status` and do what the line `Next:` says. A command that fails prints the same line. When Weft could not write on the witness it stays closed on purpose, because a copy could no longer tell which decisions are missing. See [after an interruption](#after-an-interruption).
 
 A request that waits for a person and an upload that never ended are normal. They stop no command. `status` shows how many requests wait. Their data stay held, also after a restore.
 
@@ -225,15 +229,15 @@ When an owner lost the password, the authenticator or the recovery codes, run th
 "$server" owner
 ```
 
-It lists the active owners. Choose one and type the email address. The old password, authenticator, recovery codes and sessions of that person stop. You get a link that works once, within 24 hours. Give it only to that person. At the next sign-in Weft asks for a new authenticator and shows new recovery codes.
+It lists the owners. Type the email address of one. The old password, authenticator, recovery codes and sessions of that person stop. You get a link that works once, within 24 hours. Give it only to that person. At the next sign-in Weft asks for a new authenticator and shows new recovery codes.
 
-If no active owner is left, the same command prints a one-time code for the `/setup` page. A new person becomes the owner there. A removed owner stays removed. Both steps stay in the history of Weft.
+If no active owner is left, you can type `NEW OWNER` instead. The command then prints a one-time code for the `/setup` page, and a new person becomes the owner there. A removed owner stays removed. Both steps stay in the history of Weft.
 
 ## Rehearse without stopping Weft
 
 Do this every few months, and after every update. You need an empty machine with the same release, and its image already built. The source stays open.
 
-On the empty machine, in the release checkout, cut the containers off from every other machine:
+On the empty machine, in the release checkout, cut the containers of Weft off from every other machine:
 
 ```sh
 deploy/production/isolate.sh on "weft-app:$(git rev-parse HEAD)"
@@ -241,7 +245,9 @@ install -d -m 700 /root/drill /root/drill/home /root/drill/backups /root/drill/b
   /root/drill/witness /root/drill/place
 ```
 
-The script adds its own firewall table, which holds with the iptables and with the nftables backend of Docker. It sends test packets with IPv4 and IPv6 and fails if one could leave. Continue only when it prints `Isolated`. Run it again after a restart.
+The script puts its own firewall table in place in one step, so there is no moment without rules, and then proves it with test packets, IPv4 and IPv6. `restore` refuses to start without this proof. `isolate.sh check` prints `on` or `off`. Run `on` again after a restart: the rules end there.
+
+It covers the containers of Weft, towards other machines and towards this one. It does not cover other containers, programs on the machine itself, or the Docker daemon, which still resolves names and pulls images.
 
 On the source, copy one archive, the witness and the settings. Copy the witness before the journal. Use the number printed by `backup`.
 
@@ -276,8 +282,8 @@ Use this when the source still works.
 
 1. On the source, stop the timers with `systemctl disable --now weft-sync.timer weft-backup.timer weft-status.timer`. Run `"$server" seal`, then `"$server" backup`. Leave Weft closed.
 2. On the new machine, prepare the disks, the settings file and the image as above. Do not run `init` or `install`. Put `weft.env` and `backup.key` in `WEFT_HOME`. Connect the genuine backup disk and witness. No other machine may use them.
-3. Run `deploy/production/isolate.sh on` as for a rehearsal. In the release that made the archive, run `"$server" restore "$number"`.
-4. Run `deploy/production/isolate.sh off` and move the DNS record to the new machine.
+3. Run `deploy/production/isolate.sh on "weft-app:$release"` as for a rehearsal. In the release that made the archive, run `"$server" restore "$number"`.
+4. Run `deploy/production/isolate.sh off` and move the DNS record to the new machine. `open` refuses while the isolation is on.
 5. [Open the copy in two steps](#open-a-restored-copy). Turn the timers on. Never open the old machine again.
 
 ## When the machine is lost
@@ -298,21 +304,30 @@ A missing, altered or foreign witness still stops the restore, with this option 
 
 ## Open a restored copy
 
-A restored copy opens in two steps. The database itself enforces the first one. Before you start, end the isolation with `deploy/production/isolate.sh off` and point the DNS record to this machine: an owner must reach the web.
+A restored copy opens in two steps. The database says in which step it is, and every command reads it there. Before you start, end the isolation with `deploy/production/isolate.sh off` and point the DNS record to this machine: an owner must reach the web.
 
-### Step 1: only the owners
+### Step 1: the review
 
 ```sh
 "$server" open --review
 ```
 
-Now only the web works, and only for an active owner who signs in again. Nobody else can sign in. No message leaves, no job starts, and assistants, connections and public links do not answer. Backups and synchronizations continue, and a restart stays in this step.
+The command prints a name and a password, only once. The edge asks for them before **every** address of Weft: pages, public forms, links, webhooks and assistants. Without them nothing answers, so nothing outside can reach this copy. Give them only to the owners. If they are lost, run `seal` and then `open --review` again: it makes new ones, and the old ones stop. Weft keeps only a hash.
 
-1. Run `"$server" owner` for each owner. The recovery codes of everybody are void after a restore, and this gives new ones. An owner who knows the old password and still has the authenticator can also enter with them, but then has no recovery codes.
-2. Sign in as an owner. Repeat the decisions you rebuilt with the people: erasures, withdrawn consent, STOP, objections, roles.
+After a restore **everybody is suspended, the owners too**. You decide at the terminal who is still an owner.
+
+1. Admit the owners one by one:
+
+   ```sh
+   "$server" owner
+   ```
+
+   It lists the owners this copy knows. Type the email address of one person, only if that person is still an owner today. A person removed after the backup can still be in the list: Weft cannot know it. You get a link that works once. The old password, authenticator, codes, links and sessions do not work.
+2. The owner opens the link, enters the name and the password of the review, and signs in with a new authenticator. Repeat together the decisions you rebuilt with the people: erasures, withdrawn consent, STOP, objections, roles.
 3. Read the lines that `restore` printed. `status` repeats them. They can say:
-   - Someone changed the password or the authenticator after the backup. An owner needs the command `owner`. The others ask for a new password by email after the opening, so configure mail first.
-   - A contact or a record belongs to a person this copy does not know, or was created after the last synchronization. An owner holds it now. Assign it again.
+   - **Waiting for a holder.** Contacts, records, tasks, conversations or mailboxes belonged to a person this copy does not know. A technical person with this name has them now. Nobody can sign in as that person, and Weft gives them to nobody by itself. Assign them again.
+   - **Credentials forgotten.** The copy deleted every key and token towards an outside service: direct AI, calendars, connectors, Meta, SMS, WhatsApp, and the keys of systems that send to Weft. It told no provider. When the machine was lost or stolen, revoke the old ones yourself on the page of each provider.
+   - Someone changed the password or the authenticator after the backup. After the opening those people ask for a new password by email, so configure mail first.
    - A contact said STOP from a number this copy does not have. Do not add that number without asking.
    - Written reasons of decisions about original files are only on the lost machine.
 4. Close the review in a terminal:
@@ -321,7 +336,12 @@ Now only the web works, and only for an active owner who signs in again. Nobody 
 "$server" review
 ```
 
-It asks two things. The first is the work that waited when the backup was made: jobs, timers, messages, sequences. The source may have done it already, so press Enter to cancel a kind, or type `release` to let it go on. Released work can reach a person twice: look at the provider first. The second is who may enter again: everybody, nobody or the numbers in the list. A person you leave out stays deactivated, and an owner can reactivate that person later in Settings.
+This stops the web first, so the lists cannot change while you read them. It asks two things.
+
+- **Which waiting work may go on.** It lists every job, timer, message and sequence that waited when the backup was made, with its number. The source may have done it already, and released work can reach a person twice: look at the provider first. Press Enter to cancel them all, or type numbers such as `1 3 5-9`, or `all`. If the list changed since you saw it, the command writes nothing and stops, and the next `review` shows the new list.
+- **Who may enter again.** Everybody, nobody or the numbers. A person you leave out stays deactivated, and so does every owner you did not admit. An owner can reactivate a person later in Settings.
+
+Backups, synchronizations and requested erasures go on during the review. No message leaves, no job starts and no file is indexed.
 
 ### Step 2: everybody
 
@@ -329,10 +349,10 @@ It asks two things. The first is the work that waited when the backup was made: 
 "$server" open --allow-delivery
 ```
 
-People sign in again. Everything that connects Weft to the outside starts off, because Weft cannot know what you revoked after the backup. Turn on again only what you still want, in Settings:
+The edge does not ask for the secret any more, and people sign in again. Everything that connects Weft to the outside starts off, because Weft cannot know what you revoked after the backup. Turn on again only what you still want, in Settings:
 
 - Assistants, and the personal AI account of each person.
-- Connectors, with their delegations. Create new keys for what sends data to Weft.
+- Connectors, with their delegations. Enter their keys again, and create new keys for what sends data to Weft.
 - Mailboxes, WhatsApp lines, telephone and other channels.
 - SMS, lead forms and calendars: connect them again from the start.
 - Automation rules.
@@ -369,7 +389,34 @@ Never start old code on a newer database. To go back, run `seal`. Then put the p
 "$server" empty "$number"
 ```
 
-The command first proves that you can come back: it opens and reads the archive you name with this key, checks the release and the PostgreSQL version, and reads the witness. It refuses while Weft is open here. Then it lists the containers, volumes and networks of this project, and removes only those, after you type the name of the machine. Keep `weft.env` and `backup.key` for the next `restore`.
+After a restore or an installation that stopped before its end, use the word `unfinished` instead of the number. Nobody ever opened such a copy, so the command needs no archive:
+
+```sh
+"$server" empty unfinished
+```
+
+With a number, the command first proves that you can come back: it opens and reads the archive you name with this key, checks the release and the PostgreSQL version, and reads the witness. It refuses while Weft is open here. Then it lists the containers, volumes and networks of this project, and removes only those, after you type the name of the machine. Keep `weft.env` and `backup.key` for the next `restore`.
+
+## After an interruption
+
+A power cut, a full disk or a closed terminal can stop any command. Nothing opens by itself afterwards, except a source that was open before a failed `backup`. Run `status`, or read the line `Next:` that the failed command printed. If `status` cannot run, find the state here.
+
+| What stopped | State found | Next command |
+| --- | --- | --- |
+| `prepare-disk.sh` | Any | The same command. It goes on where it stopped. |
+| `install` or `restore` | `ready` was never written. Nobody opened this copy. | `empty unfinished`, then the same command again. |
+| `restore --drill` | The same | `empty unfinished`, then the drill again. |
+| `open --review` | In review, and the web is not running | `open --review` again. It makes a new secret. |
+| `owner` | In review or open. The link was not shown. | `owner` again. The first link stops. |
+| `review`, before the decision was written | In review and closed | `seal`, `open --review`, then `review` again. The owners you admitted and their work are still there. |
+| `review`, after the decision was written | The review is closed, and Weft too | `seal`, then `open --allow-delivery` |
+| `open --allow-delivery` | Closed, or only some services run | `open --allow-delivery` again |
+| `seal`, `backup` | Closed | `seal`, then the opening of its step |
+| `update` | Closed, with the old or the new release | `update` again, then `open --allow-delivery` |
+
+When an opening answers `missing or stale recovery approval`, run `seal` first, then the same opening.
+
+Never restore again to repair an opening or a review. A new restore loses what the owners did in the copy. Only a copy that nobody ever opened can be emptied without loss.
 
 ## When a command refuses
 
@@ -379,18 +426,22 @@ The command first proves that you can come back: it opens and reads the archive 
 | `not enough free space for a backup` | Add space to `WEFT_BACKUPS`. Weft was not stopped. |
 | `not enough free space beside the settings` | Add space to `WEFT_HOME`, or to `WEFT_DRILL` in a drill. The archive is decrypted there. |
 | `Weft is open again, and this command did not finish` | Read the reason before it, repair it and run `backup`. |
-| `Weft is CLOSED. Repair the cause` | Usually the witness cannot be written, or a service did not start. Repair it, run `seal`, then open again. |
+| `Weft is CLOSED. Repair the cause` | Usually the witness cannot be written, or a service did not start. Repair it, then follow the line `Next:`. |
 | `missing file` or `file and record disagree` | A published file is missing or damaged on the Docker disk. Check that disk. Do not delete the record. |
-| `missing or stale recovery approval` | Run `seal` on the source, then `open`. On a copy, restore again. |
+| `missing or stale recovery approval` | Run `seal`, then the opening of its step. |
+| `the containers may reach other machines` | Run `isolate.sh on` with the image. After a restart, run it again. |
+| `the containers are cut off from every network` | Run `isolate.sh off`. |
+| `failed during the check of the Compose files` | Install a Compose version that this guide names. Nothing was changed. |
+| `operator attention required` | Read the lines with `WARNING` above it. A receipt that cannot be read counts too. |
 | `rights head unsealed` | The source did not stop cleanly. Seal it, or see [the lost machine](#when-the-machine-is-lost). |
 | `a newer rights journal exists` | This witness is old. Find the newest one. |
-| `restored copy cannot certify itself` | This is a copy that never opened. Use `open --review`, or use the source. |
+| `restored copy cannot certify itself` | This is a copy that never opened. Use `open --review`. |
 | `the review of this restored copy is not closed` | [Open it in two steps](#open-a-restored-copy). |
-| `no owner has a complete sign-in in this copy` | An owner must sign in, with the authenticator too. If that fails, run `owner`. |
+| `no owner has a complete sign-in in this copy` | Run `owner`. Then that owner signs in, with the authenticator too. |
 | `this is a recovery drill, it never opens` | Empty this machine, then restore without `--drill`. |
 | `this archive needs PostgreSQL` | Set the image of that major version in `WEFT_POSTGRES_IMAGE`. |
 | `use the archived release first` | Check out and build the release in the message. |
-| `need an empty dedicated Docker host` | [Empty the machine](#empty-a-machine). |
+| `need an empty dedicated Docker host` | Read `status` first. [Empty the machine](#empty-a-machine) only when nobody needs what is on it. |
 | `refused during ...` | The words after it name the step. Look at `docker ps -a` and `weft logs`. |
 
 The assistant service counts as healthy only when it answers and can sign in to the database. The checks of `work` and `retain` only prove that the process runs. After an opening, look at `status` an hour later: the number of waiting jobs must not grow.

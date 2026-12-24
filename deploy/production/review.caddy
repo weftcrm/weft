@@ -1,0 +1,17 @@
+# The whole site while a restored copy is in review. Every request needs the
+# secret of the console first, and no route is named here: what a later release
+# or a plugin adds is closed too. An empty hash is an error, so nothing starts.
+{$WEFT_SITE_ADDRESS} {
+	tls {$WEFT_EDGE_TLS}
+	route {
+		basic_auth bcrypt "Weft review" {
+			review {$WEFT_GATE}
+		}
+		reverse_proxy app:3000 {
+			header_up -Authorization
+			header_up -X-Weft-Mail-Overflow
+			header_up X-Weft-Client-Ip {remote_host}
+			header_up X-Weft-Edge-Secret {$WEFT_EDGE_SECRET}
+		}
+	}
+}

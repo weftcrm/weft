@@ -4,7 +4,7 @@
 // already keeps: never a name, a number, an address or a written note.
 import type pg from "pg";
 
-/** The sections of this version. A later version may add one, never change one. */
+/** The sections of this version. A copy refuses every other version. */
 export const STATE_VERSION = 1;
 export type RecoveryState = Record<string, unknown>;
 
@@ -44,11 +44,50 @@ const row =
     plain(value) &&
     Object.keys(value).sort().join() === Object.keys(checks).sort().join() &&
     Object.entries(value).every(([key, item]) => checks[key]?.(item));
-/** A person and a location, then the packed ids of what they hold there. */
-const places = map(pair, text("(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?"));
+
+/**
+ * Every column whose person may read the row, with the location that goes with
+ * it. What cannot go to its present holder waits in custody, or loses its
+ * holder where the database allows that. A test names the other columns.
+ */
+type Held = {
+  table: string;
+  column: string;
+  key?: string;
+  site?: boolean;
+  /** Without a holder the row is free for others, instead of in custody. */
+  free?: boolean;
+  only?: string;
+};
+export const HELD: Held[] = [
+  { table: "contacts", column: "assignee", site: true, only: "t.erased_at is null" },
+  { table: "records", column: "assignee", site: true },
+  { table: "after_sales", column: "assignee", site: true },
+  // A call or a meeting always stays with the person who made it.
+  { table: "activities", column: "assignee", only: "t.kind='task'" },
+  { table: "conversation_threads", column: "received_by" },
+  { table: "conversation_threads", column: "claimed_by", free: true },
+  { table: "mailboxes", column: "operator_id", key: "channel_id", site: true },
+];
+const heldName = (held: Held) => `${held.table}.${held.column}`;
+/** Nobody can sign in with this address, which no mail server can have. */
+export const CUSTODY = "custody@weft.invalid";
+
+/** Whole ids of 16 bytes, each one once in its column. */
+const holders = (site: boolean): Check => {
+  const groups = map(site ? pair : id, text("[A-Za-z0-9+/]+={0,2}"));
+  return (value) => {
+    if (!groups(value)) return false;
+    const packed = Object.values(value as Record<string, string>).map((v) =>
+      Buffer.from(v, "base64").toString("hex"),
+    );
+    const ids = packed.flatMap((hex) => hex.match(/.{1,32}/g) ?? []);
+    return packed.every((hex) => hex.length % 32 === 0) && new Set(ids).size === ids.length;
+  };
+};
 
 const SECTIONS: Record<string, Check> = {
-  version: (value) => count(value) && Number(value) >= STATE_VERSION,
+  version: (value) => value === STATE_VERSION,
   users: map(id, tuple(count, optional(hash), flag)),
   roles: list(pair),
   sites: list(pair),
@@ -56,9 +95,7 @@ const SECTIONS: Record<string, Check> = {
   shares: list(id),
   grants: list(text(`${UUID} \\S.*`)),
   policies: map(id, tuple(flag, flag)),
-  contacts: places,
-  records: places,
-  threads: map(id, id),
+  held: row(Object.fromEntries(HELD.map((held) => [heldName(held), holders(held.site === true)]))),
   operators: map(id, list(id)),
   mail: list(text("(?:[0-9a-f]{2})+")),
   sms: list(text("(?:[0-9a-f]{2})+")),
@@ -100,14 +137,12 @@ export function checkState(state: unknown): asserts state is RecoveryState {
   for (const [name, check] of Object.entries(SECTIONS))
     if (!check(given[name])) throw new Error(`Missing or malformed recovery section: ${name}`);
   const extra = Object.keys(given).filter((name) => !(name in SECTIONS));
-  if (extra.length > 0 && given.version === STATE_VERSION)
-    throw new Error(`Unknown recovery section: ${extra.join(", ")}`);
+  if (extra.length > 0) throw new Error(`Unknown recovery section: ${extra.join(", ")}`);
   const known = {
     users: new Set(Object.keys(given.users as object)),
     roles: new Set(Object.keys(given.policies as object)),
     locations: new Set(given.locations as string[]),
   };
-  const holders = (name: string) => Object.keys(given[name] as object);
   const refers = (name: string, pairs: string[], first: Set<string>, second?: Set<string>) => {
     for (const value of pairs) {
       const [a = "", b = ""] = value.split(" ");
@@ -118,16 +153,17 @@ export function checkState(state: unknown): asserts state is RecoveryState {
   refers("roles", given.roles as string[], known.users, known.roles);
   refers("sites", given.sites as string[], known.users, known.locations);
   refers("grants", given.grants as string[], known.roles);
-  refers("contacts", holders("contacts"), known.users, known.locations);
-  refers("records", holders("records"), known.users, known.locations);
-  refers("threads", Object.values(given.threads as object), known.users);
+  for (const held of HELD) {
+    const pairs = Object.keys((given.held as Record<string, object>)[heldName(held)] ?? {});
+    refers(heldName(held), pairs, known.users, held.site ? known.locations : undefined);
+  }
   refers("operators", Object.values(given.operators as object).flat(), known.users);
 }
 
 /** The restore suspends with this moment: such a person was never dismissed. */
 export const SUSPENDED = "infinity";
 const PRESENT = `(u.deactivated_at is null or u.deactivated_at='${SUSPENDED}')`;
-const OWNER = `exists(select from weft.user_roles m join weft.roles r on r.id=m.role_id and r.ready_key='owner' where m.user_id=u.id)`;
+export const OWNER = `exists(select from weft.user_roles m join weft.roles r on r.id=m.role_id and r.ready_key='owner' where m.user_id=u.id)`;
 
 const GRANT = "concat_ws(' ',g.role_id,g.resource,g.operation,g.scope,g.fields)";
 
@@ -148,39 +184,28 @@ const STOPPED = `
     where weft.wa_opposed(weft.require_company(),p.peer)`;
 
 type Row = { id: string; kind: string; version: number };
-type Place = { id: string; assignee: string; site_id: string };
 
-/** The present holder and location of every contact and record, 16 bytes each. */
-async function held(client: pg.ClientBase, table: "contacts" | "records") {
-  const { rows } = await client.query<Place>(
-    `select id,assignee,site_id from weft.${table}${table === "contacts" ? " where erased_at is null" : ""} order by id`,
+/** The present holder and location of every row, 16 bytes each. */
+async function holdings(client: pg.ClientBase, held: Held) {
+  const { column, key = "id", site, only = "true" } = held;
+  const { rows } = await client.query<{ who: string; ids: Buffer }>(
+    `select t.${column}${site ? "||' '||t.site_id" : ""} as who,string_agg(uuid_send(t.${key}),''::bytea order by t.${key}) as ids
+       from weft.${held.table} t where t.${column} is not null and ${only} group by 1 order by 1`,
   );
-  const groups = new Map<string, string[]>();
-  for (const row of rows) {
-    const key = `${row.assignee} ${row.site_id}`;
-    const group = groups.get(key);
-    if (group) group.push(row.id);
-    else groups.set(key, [row.id]);
-  }
-  return Object.fromEntries(
-    [...groups].map(([key, ids]) => [
-      key,
-      Buffer.from(ids.join("").replaceAll("-", ""), "hex").toString("base64"),
-    ]),
-  );
+  return Object.fromEntries(rows.map((row) => [row.who, row.ids.toString("base64")]));
 }
 
-function holdings(value: unknown): [ids: string[], people: string[], sites: string[]] {
-  const found: [string[], string[], string[]] = [[], [], []];
-  for (const [key, packed] of Object.entries(value as Record<string, string>)) {
-    const [person = "", site = ""] = key.split(" ");
+function unpack(value: Record<string, string>) {
+  const [ids, people, sites]: [string[], string[], (string | null)[]] = [[], [], []];
+  for (const [key, packed] of Object.entries(value)) {
+    const [person = "", site = null] = key.split(" ");
     for (const hex of Buffer.from(packed, "base64").toString("hex").match(/.{32}/g) ?? []) {
-      found[0].push(hex);
-      found[1].push(person);
-      found[2].push(site);
+      ids.push(hex);
+      people.push(person);
+      sites.push(site);
     }
   }
-  return found;
+  return [ids, people, sites];
 }
 
 export async function currentState(client: pg.ClientBase): Promise<RecoveryState> {
@@ -192,10 +217,8 @@ export async function currentState(client: pg.ClientBase): Promise<RecoveryState
       'roles',(select coalesce(jsonb_agg(user_id||' '||role_id),'[]') from weft.user_roles),
       'sites',(select coalesce(jsonb_agg(user_id||' '||site_id),'[]') from weft.user_sites),
       'locations',(select coalesce(jsonb_agg(id),'[]') from weft.sites),
-      'threads',(select coalesce(jsonb_object_agg(id,claimed_by),'{}') from weft.conversation_threads where claimed_by is not null),
-      'operators',(select coalesce(jsonb_object_agg(channel,people),'{}') from (
-        select q.channel_id as channel,array(select u.id from weft_auth.users u where u.id=any(q.operators)) as people from weft.conversation_queues q
-        union all select channel_id,array[operator_id] from weft.mailboxes) o),
+      'operators',(select coalesce(jsonb_object_agg(q.channel_id,array(select u.id from weft_auth.users u where u.id=any(q.operators))),'{}')
+        from weft.conversation_queues q),
       'shares',(select coalesce(jsonb_agg(id),'[]') from weft.record_shares),
       'grants',(select coalesce(jsonb_agg(${GRANT}),'[]') from weft.role_grants g
         join weft.roles r on r.id=g.role_id and r.ready_key is null),
@@ -217,11 +240,9 @@ export async function currentState(client: pg.ClientBase): Promise<RecoveryState
         where i.kind='original' and i.decided_at is not null and i.outcome in ('kept','erased'))
     ) as state`);
   if (!rows[0]) throw new Error("No recovery state");
-  const state = {
-    ...rows[0].state,
-    contacts: await held(client, "contacts"),
-    records: await held(client, "records"),
-  };
+  const held: Record<string, unknown> = {};
+  for (const one of HELD) held[heldName(one)] = await holdings(client, one);
+  const state = { ...rows[0].state, held };
   // A journal nobody could restore from is never published.
   checkState(state);
   return state;
@@ -237,13 +258,30 @@ export async function openReviews(client: pg.ClientBase): Promise<number> {
 }
 
 /**
+ * Every table with a credential towards a service outside. A copy forgets them
+ * all, whatever their switch says. A test names every other stored secret.
+ */
+export const OUTSIDE = {
+  direct_keys: "direct AI",
+  calendar_revocations: "Google Calendar",
+  calendar_accounts: "Google Calendar",
+  connector_keys: "connectors",
+  inbound_keys: "systems that send to Weft",
+  meta_apps: "Meta",
+  meta_forms: "Meta",
+  sms_settings: "SMS",
+  wa_keys: "WhatsApp",
+};
+
+/**
  * Nothing issued before the restore opens the copy, and nothing that reaches
- * outside starts by itself: the owner turns each connection on again.
+ * outside starts by itself: the owner makes each connection again.
  */
 const CLOSE = [
   "delete from weft_auth.sessions",
   "delete from weft_auth.verifications",
   "delete from weft_auth.recovery_codes",
+  "update weft_auth.accounts set access_token=null,refresh_token=null,id_token=null where coalesce(access_token,refresh_token,id_token) is not null",
   "update weft_auth.password_resets set revoked_at=clock_timestamp() where used_at is null and revoked_at is null",
   "update weft.install_codes set revoked_at=clock_timestamp() where used_at is null and revoked_at is null",
   "delete from weft.assistant_tokens",
@@ -261,10 +299,6 @@ const CLOSE = [
   "update weft.import_sessions set state='revoked',closed_at=clock_timestamp() where state='open'",
   "update weft.sms_codes set status='expired' where status='active'",
   "update weft.companies set assistants_enabled=false where id=weft.require_company() and assistants_enabled",
-  "update weft.ai_accounts set retry_at=clock_timestamp() where retry_at is null",
-  `update weft.direct_keys set settings=jsonb_set(settings,'{active}','false') where settings->>'active'='true'`,
-  "delete from weft.inbound_keys",
-  "update weft.connector_keys set delegations='{}' where delegations<>'{}'",
   "update weft.mailboxes set delegated=false where delegated",
   "update weft.conversation_queues set delegated=false where delegated",
   "update weft.wa_lines set web_reminders=false where web_reminders",
@@ -277,7 +311,12 @@ const CLOSE = [
  * Inside the transaction of an offline copy, after the rights replay. Returns
  * what the person who opens the copy must read: counts and opaque ids only.
  */
-export async function applyState(client: pg.ClientBase, state: unknown): Promise<string[]> {
+export async function applyState(
+  client: pg.ClientBase,
+  state: unknown,
+  /** Decisions are missing: nobody knows which password changed. */
+  gap = false,
+): Promise<string[]> {
   checkState(state);
   const notices: string[] = [];
   const run = async (sql: string, key: string) =>
@@ -285,6 +324,14 @@ export async function applyState(client: pg.ClientBase, state: unknown): Promise
   const note = (rows: { id: string }[], text: string) => {
     if (rows.length > 0) notices.push(`${rows.length} ${text}`);
   };
+  // Before the plugins go off: that would ask a provider to revoke a permission.
+  const forgotten = new Set<string>();
+  for (const [table, name] of Object.entries(OUTSIDE))
+    if ((await client.query(`delete from weft.${table}`)).rowCount) forgotten.add(name);
+  if (forgotten.size > 0)
+    notices.push(
+      `This copy forgot the credentials for: ${[...forgotten].join(", ")}. No provider was told. When the source is lost, revoke the old ones on the page of each provider, then connect again.`,
+    );
   for (const sql of CLOSE) await client.query(sql);
 
   await run(
@@ -346,7 +393,7 @@ export async function applyState(client: pg.ClientBase, state: unknown): Promise
     `select u.id,case when encode(sha256(f.secret),'hex') is distinct from p.value->>1 then 'both' else 'password' end as kind,
        (p.value->>0)::integer as version from jsonb_each($1::jsonb) p join weft_auth.users u on u.id=p.key::uuid
        left join weft_auth.two_factors f on f.user_id=u.id
-       where u.deactivated_at is null and (u.credential_version<>(p.value->>0)::integer
+       where u.deactivated_at is null and (${gap} or u.credential_version<>(p.value->>0)::integer
          or encode(sha256(f.secret),'hex') is distinct from p.value->>1) order by u.id`,
     "users",
   );
@@ -366,16 +413,8 @@ export async function applyState(client: pg.ClientBase, state: unknown): Promise
   );
   note(
     changed,
-    "person(s) changed the password or authenticator after the backup. An owner needs the command `owner`. The others ask for a new password by email after the opening.",
+    "person(s) need a new password, because it changed after the backup or nobody knows. They ask for it by email after the opening.",
   );
-  const owners = await client.query(
-    `select from weft_auth.users u where u.deactivated_at is null and ${OWNER} limit 1`,
-  );
-  if (owners.rowCount === 0)
-    notices.push(
-      "WARNING: no active owner is left in this copy. The command `owner` lets a new person become the owner.",
-    );
-
   await run(
     `insert into weft.mail_oppositions(company_id,address) select weft.require_company(),decode(p,'hex')
        from jsonb_array_elements_text($1::jsonb) p on conflict do nothing`,
@@ -434,13 +473,10 @@ export async function applyState(client: pg.ClientBase, state: unknown): Promise
   );
   await originals(client, run, note);
 
-  // Only the owners enter before the review is closed.
+  // Nobody comes back by inheritance. The console admits the owners one by one.
   await client.query(
-    `update weft_auth.users u set deactivated_at='${SUSPENDED}' where deactivated_at is null and not ${OWNER}`,
+    `update weft_auth.users set deactivated_at='${SUSPENDED}' where deactivated_at is null`,
   );
-  const unknown = Object.keys(state).filter((key) => !(key in SECTIONS));
-  if (unknown.length > 0)
-    notices.push(`A newer release also sent, and this one cannot apply: ${unknown.join(", ")}`);
   return notices;
 }
 
@@ -464,51 +500,57 @@ export async function voidPasswords(client: pg.ClientBase, people: string[]) {
 }
 
 /**
- * Whoever holds a contact, a record or a conversation can read it. What cannot
- * go to its present holder goes to an owner, never back to the old one: the
- * database does not allow a contact without a holder.
+ * The technical person who keeps what has no known holder. It has no sign-in,
+ * no role and no location, so nobody sees more before the work is assigned.
  */
+async function custodian(client: pg.ClientBase): Promise<string> {
+  await client.query(
+    `insert into weft_auth.users(name,email,deactivated_at) values ('Waiting for a holder','${CUSTODY}',clock_timestamp())
+       on conflict(email) do nothing`,
+  );
+  const { rows } = await client.query<{ id: string }>(
+    `update weft_auth.users set deactivated_at=clock_timestamp() where email='${CUSTODY}' returning id`,
+  );
+  const id = rows[0]?.id;
+  if (!id) throw new Error("No custody");
+  for (const table of ["weft.user_roles", "weft.user_sites", "weft_auth.accounts"])
+    await client.query(`delete from ${table} where user_id=$1`, [id]);
+  return id;
+}
+
 async function assign(
   client: pg.ClientBase,
   state: RecoveryState,
   note: (rows: { id: string }[], text: string) => void,
 ) {
-  // When no owner is active, a dismissed person: nobody can enter as one.
-  const keeper = await client.query<{ id: string }>(
-    `select u.id from weft_auth.users u where u.deactivated_at is not null or ${OWNER}
-       order by u.deactivated_at is null desc,u.id limit 1`,
-  );
-  const holder = keeper.rows[0]?.id ?? null;
-  for (const table of ["contacts", "records"] as const) {
-    const [ids, people, sites] = holdings(state[table]);
-    const moved = await client.query<Row>(
-      `update weft.${table} c set assignee=coalesce(n.holder,$4),site_id=coalesce(n.site,c.site_id)
-         from (select t.id,u.id as holder,p.site from weft.${table} t
-           left join unnest($1::uuid[],$2::uuid[],$3::uuid[]) p(id,person,site) on p.id=t.id
-           left join weft_auth.users u on u.id=p.person) n
-         where n.id=c.id and (c.assignee,c.site_id) is distinct from (coalesce(n.holder,$4),coalesce(n.site,c.site_id))
-           ${table === "contacts" ? "and c.erased_at is null" : ""}
-         returning c.id,case when n.holder is null then 'kept' else 'moved' end as kind`,
-      [ids, people, sites, holder],
+  const keeper = await custodian(client);
+  for (const held of HELD) {
+    const { table, column, key = "id", site, free, only = "true" } = held;
+    const known = "(select u.id from weft_auth.users u where u.id=p.person)";
+    const holder = free
+      ? known
+      : `case when p.person is not null or t.${column} is not null then coalesce(${known},$4::uuid) end`;
+    const { rows } = await client.query<Row>(
+      `update weft.${table} t set ${column}=n.holder${site ? ",site_id=n.site" : ""}
+         from (select t.${key} as id,${holder} as holder${site ? ",coalesce(p.site,t.site_id) as site" : ""} from weft.${table} t
+           left join unnest($1::uuid[],$2::uuid[],$3::uuid[]) p(id,person,site) on p.id=t.${key} where ${only}) n
+         where n.id=t.${key} and (t.${column}${site ? ",t.site_id" : ",1"}) is distinct from (n.holder${site ? ",n.site" : ",1"})
+         returning n.id,case when n.holder=$4 then 'kept' end as kind`,
+      [
+        ...unpack((state.held as Record<string, Record<string, string>>)[heldName(held)] ?? {}),
+        keeper,
+      ],
     );
     note(
-      moved.rows.filter((row) => row.kind === "kept"),
-      `${table} belong to a person or are in a state this copy does not know. An owner holds them. Assign them again.`,
+      rows.filter((row) => row.kind === "kept"),
+      `row(s) of ${table} have a holder this copy does not know. Only the person "Waiting for a holder" has them. Assign them again.`,
     );
   }
   await client.query(
-    `update weft.conversation_threads t set claimed_by=(select id from weft_auth.users where id::text=$1::jsonb->>t.id::text)
-       where claimed_by is distinct from ($1::jsonb->>t.id::text)::uuid`,
-    [JSON.stringify(state.threads)],
+    `update weft.conversation_queues q set operators=array(select u.id
+       from jsonb_array_elements_text(coalesce($1::jsonb->q.channel_id::text,'[]')) p join weft_auth.users u on u.id=p::uuid)`,
+    [JSON.stringify(state.operators)],
   );
-  const operators = `array(select u.id from jsonb_array_elements_text(coalesce($1::jsonb->q.channel_id::text,'[]')) p join weft_auth.users u on u.id=p::uuid)`;
-  await client.query(`update weft.conversation_queues q set operators=${operators}`, [
-    JSON.stringify(state.operators),
-  ]);
-  await client.query(`update weft.mailboxes q set operator_id=coalesce((${operators})[1],$2)`, [
-    JSON.stringify(state.operators),
-    holder,
-  ]);
 }
 
 /** An owner decided about an original file: the replay must not ask again. */
