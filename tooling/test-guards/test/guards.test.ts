@@ -538,7 +538,8 @@ describe("check-test-scripts", () => {
     const passed = checkTestScripts(clean);
     expect(passed.output).toContain("check-test-scripts: 1 workspace packages");
     expect(passed.status).toBe(0);
-  });
+    // It took 2.9 s in CI: the limit of the slowest of these tests, for the same starts.
+  }, 15_000);
 
   it("resolves what a published browser test loads with Playwright's own resolver, so it reads the file that runs, and refuses a load by path or an alias into node_modules or outside the repository", () => {
     const browser = `${RUNNER} --class browser --require "test/home.public.browser.test.ts::home opens"`;
@@ -672,7 +673,8 @@ describe("check-test-scripts", () => {
     const passed = checkTestScripts(clean);
     expect(passed.output).toContain("check-test-scripts: 1 workspace packages");
     expect(passed.status).toBe(0);
-  });
+    // It took 4.0 s in CI: the limit of the slowest of these tests, for the same starts.
+  }, 15_000);
 
   it("refuses an approved name that Playwright leaves to Node.js when Node.js loads a module of the repository by it: a package import, a self-reference or a linked workspace package", () => {
     const browser = `${RUNNER} --class browser --require "test/home.public.browser.test.ts::home opens"`;
@@ -927,7 +929,8 @@ describe("check-test-scripts", () => {
       expect(result.output).not.toContain(`${published("home")}:`);
       expect(result.status).toBe(1);
     }
-  });
+    // It took 2.6 s in CI: the limit of the slowest of these tests, for the same starts.
+  }, 15_000);
 
   it("resolves an approved name in a process started from absolute paths: a bin named node that a dependency installs cannot steer the probe, and is refused, as it would run before the browser tests", () => {
     const root = publishingWorkspace(
@@ -1011,7 +1014,11 @@ describe("check-test-scripts", () => {
       expect(result.output, problem).toContain(problem);
       expect(result.status).toBe(1);
     }
-  });
+    // Six checkouts, and on each the guard starts pnpm twice and git, and loads
+    // TypeScript and Playwright. Every refusal is proved alone, so no start can
+    // go. In 40 CI runs the slowest green one took 4.9 s of the default 5 s:
+    // this limit is three times that.
+  }, 15_000);
 
   it("refuses a nodeOptions or scriptShell setting however pnpm-workspace.yaml writes it, as pnpm itself reads it: a flow mapping, quoted or complex keys", () => {
     const marker = "pnpm ran the checkout's code";
@@ -1048,7 +1055,8 @@ describe("check-test-scripts", () => {
       expect(result.output, yaml).toContain(`pnpm's settings set ${setting} (pnpm config list`);
       expect(result.status, yaml).toBe(1);
     }
-  });
+    // It took 3.6 s in CI: the limit of the slowest of these tests, for the same starts.
+  }, 15_000);
 
   it("fails a package with browser engine tests that CI would not run whole", () => {
     const missing = checkTestScripts(

@@ -32,8 +32,8 @@ import {
   relayStart,
 } from "./launcher-transport.ts";
 import {
-  cleanContainer,
   cleanLeftovers,
+  cleanRun,
   containerOptions,
   copyArtefact,
   createContainer,
@@ -49,7 +49,6 @@ import {
   sweepOrphans,
   verifyContainer,
   verifyLauncherNode,
-  waitForEmptyGroup,
 } from "./linux.ts";
 import { LAUNCHER_RUN_MS } from "./target-profile.ts";
 
@@ -305,17 +304,9 @@ async function run(
     } finally {
       signal.removeEventListener("abort", abort);
       stopRelay();
-      try {
-        await killGroup(brokerScope);
-        await waitForEmptyGroup(brokerScope);
-      } catch {
-        health.close(name, directory);
-        outcome = "cleanup_failed";
-      }
     }
   } catch (error) {
-    if (outcome !== "cleanup_failed")
-      outcome = error instanceof RunnerError ? error.code : "runtime_failed";
+    outcome = error instanceof RunnerError ? error.code : "runtime_failed";
     if (!signal.aborted && outcome === "runtime_timeout")
       console.error("weft launcher: Docker did not answer in time");
     if (!signal.aborted && outcome === "runtime_failed") {
@@ -328,8 +319,7 @@ async function run(
   } finally {
     attached?.kill("SIGKILL");
     try {
-      await cleanContainer(name);
-      await rm(directory, { recursive: true, force: true });
+      await cleanRun(name, directory);
     } catch {
       health.close(name, directory);
       outcome = "cleanup_failed";

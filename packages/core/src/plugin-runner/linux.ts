@@ -17,6 +17,8 @@ export const DOCKER = "/usr/bin/docker";
 export const DOCKER_HOST = ["--host", "unix:///var/run/docker.sock"];
 export const SLICE = "weftplugins.slice";
 export const GROUP = `/sys/fs/cgroup/${SLICE}`;
+const SYSTEM = "/sys/fs/cgroup/system.slice";
+const PLUGIN_SCOPE = /^docker-[0-9a-f]{64}\.scope$/;
 export const DIGEST = /^[0-9a-f]{64}$/;
 export const NAME = /^weft-plugin-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const BROKER_SCOPE = /^weft-plugin-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}-broker\.scope$/;
@@ -38,24 +40,52 @@ export function engineering(mode: unknown): void {
 /** Docker commands that create a container and have not ended, by the name of the container. */
 const creating = new Map<string, Promise<void>>();
 
-/** The milliseconds that are left of a time fixed at its creation. Throws when none is. */
-type TimeLeft = () => number;
+/** Runs one step of a cleanup. The signal ends with the time of the whole cleanup. */
+type Step = <T>(work: (signal: AbortSignal) => Promise<T>) => Promise<T>;
 
-function timeLeft(milliseconds: number, code: string): TimeLeft {
-  const end = Date.now() + milliseconds;
-  return () => {
-    const left = end - Date.now();
-    if (left <= 0) throw new RunnerError(code);
-    return left;
+/**
+ * Every cleanup runs here, against one time that is fixed when it begins. Whatever takes time in
+ * it, a Docker command or not, goes through `step`: no step starts after the end, none is waited
+ * for after the end, and a cleanup whose last step ended late did not end well. `code` says what
+ * a cleanup that took too long is.
+ */
+async function cleanup(
+  work: (step: Step) => Promise<void>,
+  code = "cleanup_failed",
+): Promise<void> {
+  const stop = new AbortController();
+  const end = performance.now() + CLEANUP_MS;
+  const late = () => stop.abort(new RunnerError(code));
+  const timer = setTimeout(late, CLEANUP_MS);
+  const ended = new Promise<never>((_, reject) => {
+    stop.signal.addEventListener("abort", () => reject(stop.signal.reason), { once: true });
+  });
+  ended.catch(() => undefined);
+  // The timer fires late in a busy process, so the clock is read too.
+  const look = () => {
+    if (performance.now() >= end) late();
+    stop.signal.throwIfAborted();
   };
+  try {
+    await work(async (start) => {
+      look();
+      try {
+        return await Promise.race([start(stop.signal), ended]);
+      } finally {
+        look();
+      }
+    });
+    look();
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
-/** The limit of one Docker command, cut to what is left of the whole work. */
-const dockerMs = (left?: TimeLeft): number => (left ? Math.min(DOCKER_MS, left()) : DOCKER_MS);
-
-async function within(work: Promise<unknown>, code: string, left?: TimeLeft): Promise<void> {
+async function within(work: Promise<unknown>, code: string, signal?: AbortSignal): Promise<void> {
   const stop = new AbortController();
-  const late = sleep(dockerMs(left), undefined, { signal: stop.signal }).then(() => {
+  const late = sleep(DOCKER_MS, undefined, {
+    signal: signal ? AbortSignal.any([stop.signal, signal]) : stop.signal,
+  }).then(() => {
     throw new RunnerError(code);
   });
   try {
@@ -86,12 +116,13 @@ export async function createContainer(name: string, options: readonly string[]):
 }
 
 /** `runtime_timeout` when Docker did not end the command in time, for example on a busy disk. */
-export async function docker(args: readonly string[], left?: TimeLeft): Promise<string> {
+export async function docker(args: readonly string[], signal?: AbortSignal): Promise<string> {
   const { stdout } = await exec(DOCKER, [...DOCKER_HOST, ...args], {
     // Next's ProcessEnv requires NODE_ENV. The child still receives only PATH and LANG.
     env: ENV as unknown as NodeJS.ProcessEnv,
     maxBuffer: 128 * 1024,
-    timeout: dockerMs(left),
+    timeout: DOCKER_MS,
+    ...(signal && { signal }),
     // It has no way to stay alive after its time.
     killSignal: "SIGKILL",
   }).catch((error: { killed?: boolean; code?: unknown }) => {
@@ -130,8 +161,9 @@ export function noCapabilities(status: string): boolean {
   );
 }
 
-async function file(group: string, name: string): Promise<string> {
-  return (await readFile(join(group, name), "utf8")).trim();
+async function file(group: string, name: string, signal?: AbortSignal): Promise<string> {
+  const options = { encoding: "utf8", ...(signal && { signal }) } as const;
+  return (await readFile(join(group, name), options)).trim();
 }
 
 export async function groupLimits(
@@ -358,10 +390,11 @@ export async function verifyContainer(name: string, limits: Limits): Promise<Lim
   throw new ContainerVerificationError("start_timeout");
 }
 
-export async function killGroup(group: string): Promise<void> {
+export async function killGroup(group: string, signal?: AbortSignal): Promise<void> {
   try {
     const kill = await open(join(group, "cgroup.kill"), constants.O_WRONLY);
     try {
+      signal?.throwIfAborted();
       await kill.writeFile("1");
     } finally {
       await kill.close();
@@ -376,103 +409,111 @@ function goneGroup(error: unknown): boolean {
   return code === "ENOENT" || code === "ENODEV";
 }
 
-export async function cleanContainer(
-  name: string,
-  left: TimeLeft = timeLeft(CLEANUP_MS, "cleanup_failed"),
-): Promise<void> {
-  if (!NAME.test(name)) throw new RunnerError("cleanup_failed");
-  await within(creating.get(name) ?? Promise.resolve(), "cleanup_failed", left);
-  const id = await docker(["ps", "-aq", "--no-trunc", "--filter", `name=^/?${name}$`], left);
-  left();
-  if (!id) return;
-  if (!DIGEST.test(id)) throw new RunnerError("cleanup_failed");
-  const scope = join(GROUP, `docker-${id}.scope`);
-  await killGroup(scope);
-  await docker(["rm", "--force", name], left);
-  await waitForEmptyGroup(scope, left);
-  left();
-}
-
-export async function waitForEmptyGroup(scope: string, left?: TimeLeft): Promise<void> {
+async function waitForEmptyGroup(scope: string, step: Step): Promise<void> {
   for (let attempt = 0; attempt < 20; attempt++) {
-    left?.();
     try {
-      if ((await file(scope, "cgroup.events")).includes("populated 0")) return;
+      const events = await step((signal) => file(scope, "cgroup.events", signal));
+      if (events.includes("populated 0")) return;
     } catch (error) {
       if (goneGroup(error)) return;
       throw error;
     }
-    await new Promise((resolve) => setTimeout(resolve, 25));
+    await step((signal) => sleep(25, undefined, { signal }));
   }
   throw new RunnerError("cleanup_failed");
+}
+
+async function emptyGroup(scope: string, step: Step): Promise<void> {
+  await step((signal) => killGroup(scope, signal));
+  await waitForEmptyGroup(scope, step);
+}
+
+async function removeContainer(name: string, step: Step): Promise<void> {
+  if (!NAME.test(name)) throw new RunnerError("cleanup_failed");
+  const pending = creating.get(name);
+  if (pending) await step((signal) => within(pending, "cleanup_failed", signal));
+  const id = await step((signal) =>
+    docker(["ps", "-aq", "--no-trunc", "--filter", `name=^/?${name}$`], signal),
+  );
+  if (!id) return;
+  if (!DIGEST.test(id)) throw new RunnerError("cleanup_failed");
+  const scope = join(GROUP, `docker-${id}.scope`);
+  await step((signal) => killGroup(scope, signal));
+  await step((signal) => docker(["rm", "--force", name], signal));
+  await waitForEmptyGroup(scope, step);
+}
+
+/** The broker and the container of a run. The container goes also when the broker does not. */
+async function removeRun(name: string, step: Step): Promise<void> {
+  if (!NAME.test(name)) throw new RunnerError("cleanup_failed");
+  const [broker] = await Promise.allSettled([
+    emptyGroup(join(SYSTEM, `${name}-broker.scope`), step),
+  ]);
+  await removeContainer(name, step);
+  if (broker.status === "rejected") throw broker.reason;
+}
+
+const removeFolder = (directory: string, step: Step) =>
+  step(() => rm(directory, { recursive: true, force: true }));
+
+export async function cleanContainer(name: string): Promise<void> {
+  await cleanup((step) => removeContainer(name, step));
+}
+
+/** Everything that a run may leave. It throws unless it proved in time that nothing is left. */
+export async function cleanRun(name: string, directory: string): Promise<void> {
+  await cleanup(async (step) => {
+    await removeRun(name, step);
+    await removeFolder(directory, step);
+  });
 }
 
 /**
  * Repeats the cleanup of runs whose first cleanup was not proved, and proves that nothing is
  * left. It removes only containers with the label of this launcher and the brokers and folders
  * of these runs. A process that still lives in the slice under any other name is a refusal.
- * All of it has one time, fixed here: a cleanup that ends later proved nothing, even when its last
- * step went well.
  */
 export async function cleanLeftovers(launcher: string, runs: ReadonlyMap<string, string>) {
-  const left = timeLeft(CLEANUP_MS, "cleanup_failed");
-  const own = async () =>
-    (
-      await docker(
-        ["ps", "-a", "--format", "{{.Names}}", "--filter", `label=${LAUNCHER_LABEL}=${launcher}`],
-        left,
+  await cleanup(async (step) => {
+    const label = `label=${LAUNCHER_LABEL}=${launcher}`;
+    const own = async () =>
+      (
+        await step((signal) =>
+          docker(["ps", "-a", "--format", "{{.Names}}", "--filter", label], signal),
+        )
       )
-    )
-      .split("\n")
-      .filter(Boolean);
-  for (const name of runs.keys()) {
-    if (!NAME.test(name)) throw new RunnerError("cleanup_failed");
-    const broker = `/sys/fs/cgroup/system.slice/${name}-broker.scope`;
-    left();
-    await killGroup(broker);
-    await waitForEmptyGroup(broker, left);
+        .split("\n")
+        .filter(Boolean);
     // Waits for a creation that has not ended, so that the lists below are complete.
-    await cleanContainer(name, left);
-  }
-  for (const name of await own()) await cleanContainer(name, left);
-  if ((await own()).length > 0) throw new RunnerError("cleanup_failed");
-  for (const entry of await readdir(GROUP))
-    if (/^docker-[0-9a-f]{64}\.scope$/.test(entry))
-      await waitForEmptyGroup(join(GROUP, entry), left);
-  for (const directory of runs.values()) {
-    left();
-    await rm(directory, { recursive: true, force: true });
-  }
-  left();
+    for (const name of runs.keys()) await removeRun(name, step);
+    for (const name of await own()) await removeContainer(name, step);
+    if ((await own()).length > 0) throw new RunnerError("cleanup_failed");
+    for (const entry of await step(() => readdir(GROUP)))
+      if (PLUGIN_SCOPE.test(entry)) await waitForEmptyGroup(join(GROUP, entry), step);
+    for (const directory of runs.values()) await removeFolder(directory, step);
+  });
 }
 
-/** Runs before a lease, so a sweep that takes too long is a Docker that is too slow. */
+/** Runs before a lease, so a sweep that takes too long is a server that is too slow. */
 export async function sweepOrphans(): Promise<void> {
-  const left = timeLeft(CLEANUP_MS, "runtime_timeout");
-  const system = "/sys/fs/cgroup/system.slice";
-  for (const entry of (await readdir(system)).filter((name) => BROKER_SCOPE.test(name))) {
-    const scope = join(system, entry);
-    left();
-    await killGroup(scope);
-    await waitForEmptyGroup(scope, left);
-  }
-  const containers = await docker(
-    ["ps", "-a", "--format", "{{.Names}}", "--filter", "name=weft-plugin-"],
-    left,
-  );
-  for (const name of containers.split("\n").filter((name) => NAME.test(name))) {
-    await cleanContainer(name, left);
-  }
-  for (const entry of await readdir(GROUP)) {
-    if (!/^docker-[0-9a-f]{64}\.scope$/.test(entry)) continue;
-    const scope = join(GROUP, entry);
-    try {
-      if (!(await file(scope, "cgroup.events")).includes("populated 0")) {
-        await killGroup(scope);
+  await cleanup(async (step) => {
+    for (const entry of await step(() => readdir(SYSTEM)))
+      if (BROKER_SCOPE.test(entry)) await emptyGroup(join(SYSTEM, entry), step);
+    const containers = await step((signal) =>
+      docker(["ps", "-a", "--format", "{{.Names}}", "--filter", "name=weft-plugin-"], signal),
+    );
+    for (const name of containers.split("\n").filter((name) => NAME.test(name)))
+      await removeContainer(name, step);
+    for (const entry of await step(() => readdir(GROUP))) {
+      if (!PLUGIN_SCOPE.test(entry)) continue;
+      const scope = join(GROUP, entry);
+      try {
+        const events = await step((signal) => file(scope, "cgroup.events", signal));
+        if (!events.includes("populated 0")) await step((signal) => killGroup(scope, signal));
+        await step(() => rmdir(scope));
+      } catch (error) {
+        if (!goneGroup(error)) throw error;
       }
-      await rmdir(scope);
-    } catch (error) {
-      if (!goneGroup(error)) throw error;
     }
-  }
+  }, "runtime_timeout");
 }

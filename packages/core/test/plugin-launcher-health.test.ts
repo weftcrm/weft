@@ -10,8 +10,10 @@ import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { LauncherHealth, RETRY_CLEANUP_MS } from "../src/plugin-runner/launcher-health.ts";
 import { relayStart } from "../src/plugin-runner/launcher-transport.ts";
 import {
+  CLEANUP_MS,
   cleanContainer,
   cleanLeftovers,
+  cleanRun,
   containerOptions,
   createContainer,
   DEFAULT_LIMITS,
@@ -19,6 +21,7 @@ import {
   GROUP,
   LAUNCHER_LABEL,
   probe,
+  sweepOrphans,
 } from "../src/plugin-runner/linux.ts";
 
 /** A Docker with containers and their labels. While `slow` holds, its client never ends. */
@@ -26,11 +29,15 @@ const host = vi.hoisted(() => ({
   slow: false,
   keeps: false,
   commands: [] as string[],
-  /** The time limit of each command, and what happens while it runs. */
-  limits: [] as number[],
-  runs: () => {},
+  /** Sees each step that takes time, a Docker command or not, before it is done. */
+  step: (_what: string): unknown => undefined,
+  /** The brokers of system.slice. */
+  brokers: [] as string[],
+  children: [] as ChildProcess.ChildProcess[],
   containers: new Map<string, string>(),
   scopes: [] as string[],
+  /** Whether a process lives in these scopes. */
+  busy: true,
   /** Ends a creation that Docker still works on, as its client sees it. */
   created: undefined as undefined | (() => void),
 }));
@@ -53,8 +60,8 @@ vi.mock("node:child_process", async (original) => {
     execFile(_file: string, all: string[], options: { timeout: number }, done: Done) {
       const args = all.slice(2);
       host.commands.push(args.join(" "));
-      host.limits.push(options.timeout);
-      host.runs();
+      // A command that hangs never calls back.
+      if (host.step(`docker ${args[0]}`) instanceof Promise) return undefined;
       if (args[0] === "create") {
         host.created = () => {
           host.containers.set(mine, label(own));
@@ -64,15 +71,24 @@ vi.mock("node:child_process", async (original) => {
       }
       // A real process, so that the error is the one that Node gives for a time limit.
       if (host.slow)
-        return real.execFile("/bin/sleep", ["60"], { timeout: options.timeout / 100 }, (error) =>
-          done(error),
-        );
+        return host.children[
+          host.children.push(
+            real.execFile(
+              "/bin/sleep",
+              ["60"],
+              { ...options, timeout: options.timeout / 100 },
+              (error) => done(error),
+            ),
+          ) - 1
+        ];
       const filter = args[args.indexOf("--filter") + 1] ?? "";
       let stdout = "";
       if (args[0] === "ps" && filter.startsWith("label="))
         stdout = [...host.containers]
           .flatMap(([n, l]) => (filter === `label=${l}` ? n : []))
           .join("\n");
+      else if (args.includes("{{.Names}}"))
+        stdout = [...host.containers.keys()].filter((n) => n.startsWith("weft-plugin-")).join("\n");
       else if (args[0] === "ps")
         stdout = [...host.containers.keys()].some((n) => filter.includes(n)) ? "a".repeat(64) : "";
       else if (args[0] === "rm" && !host.keeps) host.containers.delete(args.at(-1) ?? "");
@@ -84,14 +100,34 @@ vi.mock("node:fs/promises", async (original) => {
   const real = await original<typeof Files>();
   return {
     ...real,
-    readdir: vi.fn(async (path: string) => (path === GROUP ? host.scopes : real.readdir(path))),
+    readdir: vi.fn(async (path: string) => {
+      if (path !== GROUP && path !== SYSTEM) return real.readdir(path);
+      await host.step(`readdir ${path}`);
+      return path === GROUP ? host.scopes : host.brokers;
+    }),
+    rm: vi.fn(async (path: string, options: object) => {
+      await host.step("rm");
+      return real.rm(path, options);
+    }),
+    rmdir: vi.fn(async () => void (await host.step("rmdir"))),
+    open: vi.fn(async (path: string, ...rest: []) => {
+      if (!path.endsWith("cgroup.kill")) return real.open(path, ...rest);
+      await host.step("open cgroup.kill");
+      return {
+        writeFile: async () => void (await host.step("write cgroup.kill")),
+        close: async () => {},
+      };
+    }),
     statfs: vi.fn(async (path: string) =>
       path === GROUP ? { type: 0x63677270 } : real.statfs(path),
     ),
     access: vi.fn(async () => undefined),
     readFile: vi.fn(async (path: string, ...rest: []) => {
-      if (host.scopes.some((scope) => path === join(GROUP, scope, "cgroup.events")))
-        return "populated 1\nfrozen 0";
+      if (path.endsWith("cgroup.events")) {
+        await host.step("read cgroup.events");
+        const busy = host.scopes.some((scope) => path === join(GROUP, scope, "cgroup.events"));
+        return `populated ${busy && host.busy ? 1 : 0}\nfrozen 0`;
+      }
       const { totalMemoryMiB, totalTasks, totalCpuPercent } = DEFAULT_LIMITS;
       const slice: Record<string, string> = {
         "cpu.max": `${totalCpuPercent * 1_000} 100000`,
@@ -104,6 +140,7 @@ vi.mock("node:fs/promises", async (original) => {
   };
 });
 
+const SYSTEM = "/sys/fs/cgroup/system.slice";
 const own = "00000000-0000-4000-8000-00000000000a";
 const mine = "weft-plugin-00000000-0000-4000-8000-000000000001";
 const foreign = "weft-plugin-00000000-0000-4000-8000-000000000002";
@@ -114,9 +151,11 @@ beforeEach(() => {
     slow: false,
     keeps: false,
     commands: [],
-    limits: [],
-    runs: () => {},
+    step: () => undefined,
+    brokers: [],
+    children: [],
     scopes: [],
+    busy: true,
     created: undefined,
   });
   host.containers = new Map([
@@ -251,40 +290,116 @@ it("proves nothing before a creation that was too slow has ended", async () => {
   expect(host.containers.has(mine)).toBe(false);
 });
 
-it("gives a whole cleanup one time, and each command only what is left of it", async () => {
-  const names = Array.from(
-    { length: 6 },
-    (_, n) => `weft-plugin-00000000-0000-4000-8000-0000000000b${n}`,
-  );
-  // One run: two commands remove its container, and two list what is left.
-  const cases = [
-    { takes: 2_400, runs: 1, proved: true, limits: [5_000, 5_000, 5_000, 2_800] },
-    // The last command ends well, but one second after the end. No run has a folder to remove.
-    { takes: 2_750, runs: 1, folders: false, proved: false, limits: [5_000, 5_000, 4_500, 1_750] },
-    // Nothing more starts after the end.
-    { takes: 4_000, runs: 6, proved: false, limits: [5_000, 5_000, 2_000] },
-  ];
-  let now = Date.now();
-  vi.spyOn(Date, "now").mockImplementation(() => now);
+/** The three cleanups, each with something to do in every kind of step it has. */
+const cleanups = {
+  "of a run": { clean: () => cleanRun(mine, "/nowhere/weft"), code: "cleanup_failed" },
+  "that is repeated": {
+    clean: () => cleanLeftovers(own, new Map([[mine, "/nowhere/weft"]])),
+    code: "cleanup_failed",
+  },
+  "before a lease": { clean: () => sweepOrphans(), code: "runtime_timeout" },
+};
+
+it.each(Object.entries(cleanups))(
+  "gives a cleanup %s one time, whichever step is the slow one",
+  async (name, { clean, code }) => {
+    const fill = () => {
+      host.containers = new Map([[mine, label(own)]]);
+      host.scopes = [`docker-${"b".repeat(64)}.scope`];
+      // Only the sweep ends a process that no container explains.
+      host.busy = name === "before a lease";
+      host.brokers = [`${mine}-broker.scope`];
+    };
+    let steps: string[] = [];
+    host.step = (what) => void steps.push(what);
+    fill();
+    await clean();
+    const all = steps;
+    expect(all).toEqual(expect.arrayContaining(["docker rm", "write cgroup.kill"]));
+    expect(all).toContain(name === "before a lease" ? "rmdir" : "rm");
+
+    // The names that fail say which step escaped the time.
+    const escaped: string[] = [];
+    for (const kind of ["ends late", "hangs"])
+      for (const [slow, step] of all.entries()) {
+        vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+        steps = [];
+        host.step = (what) => {
+          steps.push(what);
+          if (steps.length !== slow + 1) return undefined;
+          if (kind === "hangs") {
+            setImmediate(() => vi.advanceTimersByTime(CLEANUP_MS));
+            return new Promise(() => {});
+          }
+          vi.advanceTimersByTime(CLEANUP_MS + 1_000);
+          return undefined;
+        };
+        fill();
+        const answer = await clean().then(
+          () => "finished",
+          (error) => error.code,
+        );
+        if (answer !== code) escaped.push(`${kind}, ${step}: ${answer}`);
+        await new Promise((resolve) => setImmediate(resolve));
+        if (steps.length !== slow + 1)
+          escaped.push(`${kind}, ${step}: then ${steps.slice(slow + 1)}`);
+        vi.useRealTimers();
+      }
+    expect(escaped).toEqual([]);
+  },
+);
+
+it("reads the clock too, because a busy process runs its timers late", async () => {
+  let now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const steps: string[] = [];
+  host.step = (what) => {
+    steps.push(what);
+    if (what.startsWith("docker")) now += 4_000;
+  };
   try {
-    for (const { takes, runs, proved, limits, folders } of cases) {
-      const left = names.slice(0, runs);
-      host.containers = new Map(left.map((name) => [name, label(own)]));
-      host.limits = [];
-      host.runs = () => {
-        now += takes;
-      };
-      const cleaned = cleanLeftovers(
-        own,
-        folders === false ? new Map() : new Map(left.map((name) => [name, "/nowhere/weft"])),
-      );
-      if (proved) await cleaned;
-      else await expect(cleaned).rejects.toMatchObject({ code: "cleanup_failed" });
-      expect(host.limits, String(takes)).toEqual(limits);
-    }
+    await expect(cleanLeftovers(own, new Map())).rejects.toMatchObject({ code: "cleanup_failed" });
   } finally {
-    vi.mocked(Date.now).mockRestore();
+    clock.mockRestore();
   }
+  expect(steps).toHaveLength(5);
+  expect(steps.at(-1)).toBe("docker rm");
+});
+
+it("does not say that a cleanup is finished when only its last step ended late", async () => {
+  let now = performance.now();
+  const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+  const steps: string[] = [];
+  host.step = (what) => {
+    steps.push(what);
+    if (what === "rm") now += CLEANUP_MS;
+  };
+  try {
+    await expect(cleanRun(mine, "/nowhere/weft")).rejects.toMatchObject({ code: "cleanup_failed" });
+  } finally {
+    clock.mockRestore();
+  }
+  expect(steps.at(-1)).toBe("rm");
+});
+
+it("stops a Docker command that still runs when the time of the cleanup ends", async () => {
+  host.slow = true;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  const cleaned = expect(cleanContainer(mine)).rejects.toMatchObject({ code: "cleanup_failed" });
+  await new Promise((resolve) => setImmediate(resolve));
+  const [child] = host.children;
+  expect(child?.killed).toBe(false);
+  vi.advanceTimersByTime(CLEANUP_MS);
+  await cleaned;
+  expect(child?.killed).toBe(true);
+});
+
+it("removes the container of a run also when its broker does not end", async () => {
+  host.step = (what) => {
+    if (what === "open cgroup.kill" && host.commands.length === 0) throw new Error("broker");
+  };
+  await expect(cleanRun(mine, "/nowhere/weft")).rejects.toThrow("broker");
+  expect(host.containers.has(mine)).toBe(false);
 });
 
 /** A job that waits for its start in front of a broker, while the launcher is open. */
