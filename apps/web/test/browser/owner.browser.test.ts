@@ -8342,12 +8342,9 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         WEFT_COMPANY_ID: company,
         WEFT_PRIVATE_PLUGIN_KEYS: trustPath,
         WEFT_SALES_ACCEPTANCE: "1",
-        ...(executable
-          ? {
-              WEFT_PLUGIN_ARTEFACT_STORE: sampleStore,
-              WORKSHOP_SOCKET: join(sampleStore, "test.sock"),
-            }
-          : {}),
+        // The files of the sample's screen are kept here, also without its program.
+        WEFT_PLUGIN_ARTEFACT_STORE: sampleStore,
+        ...(executable ? { WORKSHOP_SOCKET: join(sampleStore, "test.sock") } : {}),
         WEFT_DATABASE_URL: database,
         WEFT_BUSINESS_DATABASE_URL: acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL"),
         WEFT_JOBS_DATABASE_URL: acceptanceDatabase("WEFT_JOBS_DATABASE_URL"),
@@ -8485,6 +8482,19 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await button("Chiudi").click();
       await page.setViewportSize({ width: 820, height: 1000 });
       await page.goto(contact);
+      // The full page screen of the plugin, from its tab and back.
+      await page.getByRole("link", { name: "Guida ai pannelli" }).click();
+      await expect(page).toHaveTitle("Guida ai pannelli · Weft");
+      await expect(page.locator("#who")).toHaveText("Contatto aperto");
+      await page.getByRole("button", { name: "Mostra nome" }).tap();
+      await expect(page.locator("#who")).toHaveText("Anna Bianchi");
+      await page.getByRole("button", { name: "Schermo condiviso" }).tap();
+      await expect(page.locator("#who")).toHaveText("Contatto aperto");
+      const screen = page.frameLocator("iframe");
+      await screen.getByRole("button", { name: "Più" }).tap();
+      await expect(screen.locator("rect")).toHaveCount(3);
+      await page.getByRole("banner").getByRole("link").tap();
+      await expectAt(page, new RegExp(`${contact}$`));
       const endpoint = "**/plugins/com.example.workshop/flow";
       // Exercise the selector with a two-person response before the real single-contact exchange.
       const first = { id: randomUUID(), name: "First sample" };

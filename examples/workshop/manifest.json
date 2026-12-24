@@ -92,12 +92,40 @@
           }
         }
       }
+    },
+    {
+      "id": "workshop.latest",
+      "version": 1,
+      "risk": "read",
+      "effects": ["records.read"],
+      "interactive": {
+        "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "millimetres": { "type": "number", "minimum": 0, "maximum": 100000 }
+          }
+        }
+      }
     }
   ],
   "events": {
     "emits": [],
     "subscribes": []
   },
+  "screens": [
+    {
+      "id": "guide",
+      "title": {
+        "en": "Panel guide",
+        "it": "Guida ai pannelli"
+      },
+      "script": "./screens/guide.js",
+      "style": "./screens/guide.css",
+      "operations": ["workshop.estimate@1", "workshop.latest@1"]
+    }
+  ],
   "ui": [
     {
       "slot": "contact.detail.tab",

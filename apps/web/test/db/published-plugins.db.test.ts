@@ -446,8 +446,13 @@ const entries: Record<string, () => Promise<unknown>> = {
       ask(`/contacts/${contact}/plugin-tabs`),
       params({ id: contact }),
     );
-    const tabs = (await response.json()) as { pluginId: string }[];
-    return [PANELS, SHEETS].filter((id) => tabs.some((tab) => tab.pluginId === id));
+    const tabs = (await response.json()) as { pluginId: string; content: { blocks: object[] } }[];
+    // A tab with no block has only the link of a screen, which runs no code.
+    return [PANELS, SHEETS].flatMap((id) =>
+      tabs
+        .filter((tab) => tab.pluginId === id)
+        .map(({ content }) => (content.blocks.length ? id : `links of ${id}`)),
+    );
   },
   menu: async () => {
     ask("/");
@@ -699,7 +704,7 @@ it.each(Object.keys(DEPLOYMENTS))(
     const answers: Record<string, unknown> = {};
     for (const [name, enter] of Object.entries(entries)) answers[name] = await enter();
     expect(answers).toEqual({
-      "contact tab": [],
+      "contact tab": [`links of ${PANELS}`, `links of ${SHEETS}`],
       menu: [],
       "record action": [409, "plugin_disabled"],
       "action from a contact": [409, "plugin_disabled"],
@@ -793,7 +798,10 @@ it("gives a screen only to a person who may start its operations, and one answer
     await refused("files gone");
     expect(log).toHaveBeenCalled();
     // The reason is for the owner alone.
-    expect((await readPluginsFor(owner))?.screenless).toEqual([PANELS]);
+    // Both plugins here have the same two files.
+    expect((await readPluginsFor(owner))?.screenless.toSorted()).toEqual(
+      [PANELS, SHEETS].toSorted(),
+    );
     for (const [index, name] of script.entries())
       await writeFile(join(stored, name), text[index] as Buffer, { mode: 0o444 });
     expect(await shown()).toBe(true);

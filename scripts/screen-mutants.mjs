@@ -12,6 +12,11 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const FRAME = "apps/web/lib/plugin-screen/frame.ts";
+const PAGE = "apps/web/lib/plugin-screen/page.ts";
+const SCRIPT = "apps/web/lib/plugin-screen/page-script.ts";
+const HOST = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/route.ts";
+const CHECK = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/check/route.ts";
+const TABS = "apps/web/app/contacts/[id]/plugin-tabs/route.ts";
 const PRICES = "apps/web/app/vendite/price-lists/";
 const CATALOG = "packages/core/src/catalog-actions.ts";
 const DOCUMENT = "apps/web/app/plugins/[pluginId]/screens/[screen]/route.ts";
@@ -27,7 +32,7 @@ const prices = ["apps/web", "db", "test/db/price-lists.db.test.ts"];
 const checked = ["packages/core", "db", "test/db/checked-lines.db.test.ts"];
 const db = ["packages/core", "db", "test/db/plugin-interactive.db.test.ts"];
 const card = ["packages/plugin-manifest", "unit", "src/screens.test.ts"];
-const inEngine = (engine, title) => `frame of a screen in ${engine}\\W+${title}`;
+const inEngine = (engine, title) => `plugin screen in ${engine}\\W+${title}`;
 
 const NO_WEBRTC_GUARD = [
   [FRAME, "for (const name of names) Object.defineProperty(window, name, gone);", ""],
@@ -83,6 +88,11 @@ const rows = {
     web,
     inEngine("firefox", "sends no request"),
   ],
+  "frame-address": [
+    [[PAGE, `frame-src \${parts.frame ? origin + parts.frame : "'none'"}`, "frame-src *"]],
+    web,
+    inEngine("webkit", "takes neither"),
+  ],
   sandbox: [
     [[FRAME, "sandbox allow-scripts;", "sandbox allow-scripts allow-popups allow-top-navigation;"]],
     web,
@@ -121,10 +131,10 @@ const rows = {
       [FRAME, "|| own.writable || own.configurable) return;", ") return;"],
     ],
     web,
-    inEngine("chromium", "runs no line of the publisher"),
+    inEngine("chromium", "does not open when the guard"),
   ],
-  "proof-finished": [[NO_PROOF], web, inEngine("chromium", "runs no line of the publisher")],
-  "proof-here": [[NO_PROOF_REST], web, inEngine("firefox", "runs no line of the publisher")],
+  "proof-finished": [[NO_PROOF], web, inEngine("chromium", "does not open when the guard")],
+  "proof-here": [[NO_PROOF_REST], web, inEngine("firefox", "does not open when the guard")],
   "guard-links": [
     [
       [FRAME, "for (const name of new Set(taken)) Object.defineProperty(owner, name, gone);", ""],
@@ -160,7 +170,7 @@ const rows = {
     [
       [
         FRAME,
-        "try { text = JSON.stringify({ ...message, id }); } catch {}",
+        "try {\n    const written = JSON.stringify({ ...message, id });\n    if (fits(JSON.parse(written))) text = written;\n  } catch {}",
         "text = JSON.stringify({ ...message, id });",
       ],
     ],
@@ -176,12 +186,12 @@ const rows = {
     [
       [
         GUIDE,
-        "weft.opened.then(async ({ locale, colorScheme }) => {",
-        "weft.opened.then(({ locale, colorScheme }) => {",
+        "weft.opened.then(async ({ locale, colorScheme, view }) => {",
+        "weft.opened.then(({ locale, colorScheme, view }) => {",
       ],
     ],
     web,
-    inEngine("chromium", "runs the example of the guide"),
+    inEngine("chromium", "runs the examples of the guide"),
   ],
   "call-late": [
     [[FRAME, "  early.delete(id);\n", ""]],
@@ -245,6 +255,211 @@ const rows = {
     route,
     "gives a screen only to a person",
   ],
+  "cover-until-ready": [
+    [[SCRIPT, 'frame.style.visibility = "hidden";\n  frame.onload', "frame.onload"]],
+    web,
+    inEngine("chromium", "does not open when the guard"),
+  ],
+  "close-without-ready": [
+    [[SCRIPT, 'end("failed");\n    return;', "return;\n    return;"]],
+    web,
+    inEngine("chromium", "does not open when the guard"),
+  ],
+  "one-document": [
+    [[SCRIPT, 'if (loadedAt) return end("failed");', "if (loadedAt) return;"]],
+    web,
+    inEngine("chromium", "closes a screen that is silent"),
+  ],
+  "message-budget": [
+    [[SCRIPT, "messages.length > 60", "messages.length > 61"]],
+    web,
+    inEngine("chromium", "takes sixty"),
+  ],
+  "message-form": [
+    [[SCRIPT, "if (Object.keys(message).length !== fields.length + 1) return;", ""]],
+    web,
+    inEngine("chromium", "closes for every"),
+  ],
+  "silent-frame": [
+    [[SCRIPT, 'if (++silent > 10) return end("stuck");', ""]],
+    web,
+    inEngine("chromium", "closes a screen that is silent"),
+  ],
+  interrupted: [
+    [[SCRIPT, 'else if (marked()) end("interrupted");', ""]],
+    web,
+    inEngine("chromium", "does not open by itself"),
+  ],
+  "own-operations": [
+    [
+      [
+        SCRIPT,
+        'if (!Object.hasOwn(config.operations, operation)) return answer({ status: "invalid" });',
+        "",
+      ],
+      [SCRIPT, "config.operations[operation].writes", "config.operations[operation]?.writes"],
+    ],
+    web,
+    inEngine("chromium", "adds the contact"),
+  ],
+  "contact-of-the-page": [
+    [[SCRIPT, "contactId: config.contactId,", "contactId: input.contactId,"]],
+    web,
+    inEngine("chromium", "adds the contact"),
+  ],
+  "same-key": [
+    [
+      [
+        SCRIPT,
+        "ask(url, body, Math.min",
+        "ask(url, JSON.stringify({ ...JSON.parse(body), key: crypto.randomUUID() }), Math.min",
+      ],
+    ],
+    web,
+    inEngine("chromium", "keeps the screen open through"),
+  ],
+  "one-call": [
+    [[SCRIPT, 'if (calling) return answer({ status: "busy" });', ""]],
+    web,
+    inEngine("chromium", "keeps the screen open through"),
+  ],
+  "call-budget": [
+    [[SCRIPT, 'if (calls.length >= 30) return answer({ status: "limited" });', ""]],
+    web,
+    inEngine("chromium", "answers thirty"),
+  ],
+  "proposal-fields": [
+    [
+      [
+        SCRIPT,
+        "if (!Object.hasOwn(rules, name)) return false;",
+        "if (!Object.hasOwn(rules, name)) return true;",
+      ],
+    ],
+    web,
+    inEngine("chromium", "takes from a screen only"),
+  ],
+  "proposal-values": [
+    [
+      [
+        SCRIPT,
+        "return Array.isArray(rule) ? rule.includes(given) : Number.isSafeInteger(given) && given >= rule.min && given <= rule.max;",
+        "return true;",
+      ],
+    ],
+    web,
+    inEngine("chromium", "takes from a screen only"),
+  ],
+  "proposal-shape": [
+    [
+      [
+        SCRIPT,
+        "if (!plain(line) || Object.keys(line).length !== 2 || !plain(line.data)) return false;",
+        "if (!plain(line) || !plain(line.data)) return false;",
+      ],
+    ],
+    web,
+    inEngine("chromium", "takes from a screen only"),
+  ],
+  "proposal-count": [
+    [[SCRIPT, "lines.length > 0 && lines.length <= 8 &&", "lines.length > 0 &&"]],
+    web,
+    inEngine("chromium", "takes from a screen only"),
+  ],
+  "refusal-closes": [
+    [[SCRIPT, 'end(Object.hasOwn(config.text.ended, status) ? status : "failed");', ""]],
+    web,
+    inEngine("chromium", "closes when the person"),
+  ],
+  "two-minutes": [
+    [[SCRIPT, 'if (age >= CONFIRM_WITHIN && now >= grace) return end("offline");', ""]],
+    web,
+    inEngine("chromium", "asks every thirty"),
+  ],
+  "weak-network": [
+    [[SCRIPT, 'if (status !== "busy") say(config.text.lost);', 'end("offline");']],
+    web,
+    inEngine("chromium", "asks every thirty"),
+  ],
+  "cover-after-sleep": [
+    [[SCRIPT, "  cover(config.text.checking);\n", ""]],
+    web,
+    inEngine("chromium", "covers the screen"),
+  ],
+  "check-after-return": [
+    [[SCRIPT, "  silent = 0;\n  next();\n", "  silent = 0;\n"]],
+    web,
+    inEngine("chromium", "uncovers the screen"),
+  ],
+  "ready-after-return": [
+    [[SCRIPT, 'if (good) cover("");', 'cover("");']],
+    web,
+    inEngine("chromium", "uncovers the screen"),
+  ],
+  "shared-screen": [
+    [
+      [
+        SCRIPT,
+        'if (el("who") && el("who").textContent !== text) el("who").textContent = text;',
+        'el("who").hidden = text === config.text.contact; if (!el("who").hidden) el("who").textContent = text;',
+      ],
+    ],
+    web,
+    inEngine("chromium", "shows the name"),
+  ],
+  "name-at-opening": [
+    [[SCRIPT, 'el("title").focus();', 'el("title").focus();\nel("name").click();']],
+    web,
+    inEngine("chromium", "shows the name"),
+  ],
+  "late-name": [
+    [[SCRIPT, "  if (!wanted) next();\n", ""]],
+    web,
+    inEngine("chromium", "shows the name"),
+  ],
+  "older-period": [
+    [
+      [SCRIPT, "  stop.abort();\n", ""],
+      [SCRIPT, "while (answer.mine !== period);", "while (false);"],
+      [SCRIPT, "    if (mine !== period) continue;\n", ""],
+    ],
+    web,
+    inEngine("webkit", "throws away every answer"),
+  ],
+  gate: [
+    [[SCRIPT, "  while (!over && !good && Date.now() < until) await wait(SECOND / 10);\n", ""]],
+    web,
+    inEngine("chromium", "lets a call leave"),
+  ],
+  "after-the-end": [
+    [
+      [SCRIPT, "if (!over) stop = new AbortController();", "stop = new AbortController();"],
+      [SCRIPT, "return over || left <= 0 ?", "return left <= 0 ?"],
+    ],
+    web,
+    inEngine("chromium", "lets nothing leave"),
+  ],
+  "joined-checks": [
+    [[SCRIPT, "    await wait(askedAt + SECOND - performance.now());\n", ""]],
+    web,
+    inEngine("chromium", "joins quick returns"),
+  ],
+  "name-in-title": [
+    [
+      [
+        SCRIPT,
+        "who(name || undefined);",
+        'if (name) document.title = el("who").textContent = name;',
+      ],
+    ],
+    web,
+    inEngine("chromium", "shows the name"),
+  ],
+  "password-note": [
+    [[PAGE, 't("plugins.screen.password")', '""']],
+    web,
+    inEngine("chromium", "keeps the bar"),
+  ],
   "only-weft-frame": [
     [[DOCUMENT, 'request.headers.get("sec-fetch-dest") !== "iframe" ||', ""]],
     web,
@@ -258,6 +473,33 @@ const rows = {
     web,
     inEngine("chromium", "gives the document"),
   ],
+  "wait-when-busy": [
+    [[HOST, "wait <= 800", "wait <= 0"]],
+    web,
+    inEngine("chromium", "opens after a moment"),
+  ],
+  "check-origin": [
+    [
+      [
+        CHECK,
+        'if (!sameOrigin(request.headers, authSettings().baseURL)) return reply("session", 403);',
+        "",
+      ],
+    ],
+    web,
+    inEngine("chromium", "answers the check"),
+  ],
+  "check-package": [
+    [[CHECK, "      packageDigest,\n", ""]],
+    web,
+    inEngine("chromium", "closes when the package"),
+  ],
+  "published-tab": [
+    [[TABS, "content: { title, messages, blocks: [] }", "content: tab.content"]],
+    ["apps/web", "db", "test/db/published-plugins.db.test.ts"],
+    "opens only the interactive operation",
+  ],
+
   "served-package": [
     [
       [
@@ -267,7 +509,89 @@ const rows = {
       ],
     ],
     db,
-    "screens of a signed package",
+    "screens of the sample plugin",
+  ],
+  "contact-opening": [
+    [
+      [
+        CORE + "plugin-screen.ts",
+        "if (!(await hasContact(business, companyId, actor, contactId)))",
+        "if (false)",
+      ],
+    ],
+    db,
+    "answers one thing",
+  ],
+  "contact-call": [
+    [
+      [
+        CORE + "plugin-runner/interactive.ts",
+        'if (!(await hasContact(business, companyId, actor, contactId))) return refused("permission_lost");',
+        "",
+      ],
+    ],
+    db,
+    "answers one thing",
+  ],
+  "contact-lost": [
+    [
+      [
+        CORE + "plugin-runner/interactive.ts",
+        'if (!(await hasContact(business, companyId, actor, contactId)))\n      return refused("permission_lost");',
+        "",
+      ],
+    ],
+    db,
+    "answers one thing",
+  ],
+  "saved-step": [
+    [[CORE + "plugin-context.ts", "check.once?.key ?? null,", "null,"]],
+    db,
+    "keeps a step",
+  ],
+  "screen-contact": [
+    [
+      [
+        CORE + "plugin-screen.ts",
+        'if (token === null) return { status: "permission_lost" };',
+        "if (token === null) return live;",
+      ],
+    ],
+    db,
+    "screens of the sample plugin",
+  ],
+  "call-package": [
+    [
+      [
+        CORE + "plugin-runner/interactive.ts",
+        "if (screen && screen.packageDigest !== pkg.packageDigest)",
+        "if (false)",
+      ],
+    ],
+    db,
+    "screens of the sample plugin",
+  ],
+  "call-operation": [
+    [
+      [
+        CORE + "plugin-runner/interactive.ts",
+        "id === screen.id && operations.includes(operation)",
+        "id === screen.id",
+      ],
+    ],
+    db,
+    "screens of the sample plugin",
+  ],
+  "call-screen": [
+    [
+      [
+        CORE + "plugin-runner/interactive.ts",
+        "id === screen.id && operations.includes(operation)",
+        "operations.includes(operation)",
+      ],
+    ],
+    db,
+    "screens of the sample plugin",
   ],
   "stored-digest": [
     [
@@ -278,22 +602,22 @@ const rows = {
       ],
     ],
     db,
-    "screens of a signed package",
+    "screens of the sample plugin",
   ],
   "restored-files": [
     [[CORE + "plugins.ts", 'if (screens !== "ok") return answer("integrity_mismatch");', ""]],
     db,
-    "screens of a signed package",
+    "screens of the sample plugin",
   ],
   "enabled-files": [
     [[CORE + "plugins.ts", 'if (screens === "mismatch")', "if (false)"]],
     db,
-    "screens of a signed package",
+    "screens of the sample plugin",
   ],
   "unsigned-screens": [
     [[CORE + "plugins.ts", 'if (manifest.screens) return answer("screens_unsigned");', ""]],
     db,
-    "screens of a signed package",
+    "screens of the sample plugin",
   ],
   "absent-file": [
     [
@@ -304,7 +628,7 @@ const rows = {
       ],
     ],
     db,
-    "screens of a signed package",
+    "screens of the sample plugin",
   ],
   "text-of-a-file": [
     [
@@ -315,7 +639,7 @@ const rows = {
       ],
     ],
     db,
-    "screens of a signed package",
+    "screens of the sample plugin",
   ],
 
   // Each change of a price without the question whether it is still the one that the person saw.
