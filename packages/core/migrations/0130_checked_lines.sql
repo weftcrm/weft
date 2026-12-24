@@ -175,26 +175,28 @@ revoke all on function weft.quote_lines_problem(uuid,boolean,uuid) from public;
 -- when a revision copies it.
 create function weft.quote_line_class() returns trigger language plpgsql security definer set search_path='' as $$
 declare kind_checked boolean; tied boolean; gone boolean; origin weft.quote_lines;
+  prior text:=current_setting('weft.company_id',true); outside boolean:=prior is distinct from new.company_id::text;
 begin
-  if current_setting('weft.company_id',true) is distinct from new.company_id::text then
-    raise exception 'a line is written inside its company' using errcode='42501';
-  end if;
+  -- The reads below see one company: that of the line, whoever writes it.
+  if outside then perform set_config('weft.company_id',new.company_id::text,true); end if;
   select k.checked,p.line_kind is not null,p.withdrawn_at is not null into kind_checked,tied,gone
     from (select) one left join weft.quote_line_kinds k on k.company_id=new.company_id and k.key=new.kind
     left join weft.prices p on p.company_id=new.company_id and p.id=new.price_id;
   new.checked:=coalesce(kind_checked,false);
-  if new.data is not null or not (new.checked or tied or gone) then return new; end if;
-  if tg_op='UPDATE' then origin:=old;
-  else select o.* into origin from weft.quotes q join weft.quote_lines o on o.company_id=q.company_id
-    and o.quote_id=q.revision_of and o.position=new.position where q.company_id=new.company_id and q.id=new.quote_id; end if;
-  if not origin.checked and (origin.kind,origin.price_id) is not distinct from (new.kind,new.price_id)
-    and (tg_op='UPDATE' or (origin.body,origin.quantity,origin.unit_minor)
-      is not distinct from (new.body,new.quantity,new.unit_minor)) then
-    new.checked:=false;
-  else
-    perform weft.line_refuse(jsonb_build_object('line',new.position,
-      'problem',case when new.checked or tied then 'proposal' else 'price_withdrawn' end));
+  if new.data is null and (new.checked or tied or gone) then
+    if tg_op='UPDATE' then origin:=old;
+    else select o.* into origin from weft.quotes q join weft.quote_lines o on o.company_id=q.company_id
+      and o.quote_id=q.revision_of and o.position=new.position where q.company_id=new.company_id and q.id=new.quote_id; end if;
+    if not origin.checked and (origin.kind,origin.price_id) is not distinct from (new.kind,new.price_id)
+      and (tg_op='UPDATE' or (origin.body,origin.quantity,origin.unit_minor)
+        is not distinct from (new.body,new.quantity,new.unit_minor)) then
+      new.checked:=false;
+    else
+      perform weft.line_refuse(jsonb_build_object('line',new.position,
+        'problem',case when new.checked or tied then 'proposal' else 'price_withdrawn' end));
+    end if;
   end if;
+  if outside then perform set_config('weft.company_id',coalesce(prior,''),true); end if;
   return new;
 end $$;
 revoke all on function weft.quote_line_class() from public;

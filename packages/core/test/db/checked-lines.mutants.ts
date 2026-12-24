@@ -242,6 +242,13 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "perform weft.quote_lines_ready(q.id);",
     "",
   ),
+  outside: mutant(
+    WRITERS,
+    "outside",
+    lineClass,
+    "if outside then perform set_config('weft.company_id',new",
+    "if false then perform set_config('weft.company_id',new",
+  ),
   hand_price: mutant(WRITERS, "hand price", lineClass, "p.line_kind is not null", "false"),
   form: mutant(WRITERS, "form", "weft.quote_line_kinds_for()", "not k.checked and", ""),
   order_kind: mutant(WRITERS, "order kind", amend, "if k.checked or", "if"),

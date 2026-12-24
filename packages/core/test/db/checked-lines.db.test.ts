@@ -735,6 +735,22 @@ it("lets no other writer save a checked line or use its price", async () => {
   expect(await change("data=jsonb_set(data,'{parts,0,finish}','\"oil\"')"), "data").toBe("altered");
   expect(await change("data=jsonb_set(data,'{parts,0,finish}','\"gold\"')"), "value").toBe("value");
   expect(await change("quantity=2"), "allowed").toBe("saved");
+  // A session with no company, or with another one, meets the rule of the company of the line.
+  const late = (kind: string) =>
+    direct(
+      `insert into weft.quote_lines(company_id,id,quote_id,position,kind,body,quantity)
+      select company_id,gen_random_uuid(),quote_id,90,$2,'Tardi',1 from weft.quote_lines where id=$1`,
+      [line?.id, kind],
+    );
+  try {
+    for (const session of ["", randomUUID()]) {
+      await admin.query("select set_config('weft.company_id',$1,false)", [session]);
+      expect(await late(KIND), "outside").toBe("proposal");
+      expect(await late("vendite.note"), "outside plain").toBe("saved");
+    }
+  } finally {
+    await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+  }
 });
 
 it("saves only the price, the tax and the total that the person confirmed", async () => {
