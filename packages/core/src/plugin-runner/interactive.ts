@@ -19,6 +19,7 @@ import {
   pluginRecordJson,
   releasePluginContext,
 } from "../plugin-context.ts";
+import { integrityUnavailable } from "../plugin-integrity/index.ts";
 import { interactiveSettings, interactiveTrustConfig } from "../plugin-integrity/private.ts";
 import { loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
 import { repositoryRoot } from "../repository-root.ts";
@@ -109,9 +110,12 @@ export async function runInteractiveOperation(
   } catch (error) {
     if (signal.aborted) return { status: "cancelled" };
     if (error instanceof PluginContextContendedError) return { status: "busy" };
-    if (error instanceof RunnerError)
-      return { status: error.code === "runner_busy" ? "busy" : "unavailable" };
-    throw error;
+    if (!(error instanceof RunnerError)) throw error;
+    if (error.code === "runner_busy") return { status: "busy" };
+    // A code can come from the socket of the launcher: print it only when it looks like ours.
+    const reason = /^[a-z_]{1,40}$/.test(error.code) ? error.code : "other";
+    console.error("weft plugin runner: interactive operation unavailable", reason);
+    return { status: "unavailable" };
   }
 }
 
@@ -135,7 +139,10 @@ async function interactive(
     return refused("invalid");
   const settings = interactiveSettings();
   const store = options.store ?? settings.store;
-  if (!store) return refused("unavailable");
+  if (!store) {
+    integrityUnavailable("private_artefact_store", undefined, "WEFT_INTERACTIVE_PLUGIN_STORE");
+    return refused("unavailable");
+  }
   const trusted: PrivatePluginOptions = {
     ...options,
     store,

@@ -676,6 +676,100 @@ it.each(Object.keys(DEPLOYMENTS))(
   },
 );
 
+it("says in the log why an interactive operation is unavailable, for every setting", async () => {
+  const other = join(directory, "other");
+  await mkdir(other);
+  await writeFile(join(other, "keys.json"), "{}");
+  const store = "WEFT_INTERACTIVE_PLUGIN_STORE";
+  const keys = "WEFT_INTERACTIVE_PLUGIN_KEYS";
+  const [ownStore, ownKeys] = ["WEFT_PLUGIN_ARTEFACT_STORE", "WEFT_PRIVATE_PLUGIN_KEYS"];
+  const integrity = "weft plugin integrity: verification unavailable";
+  const noStore = [503, "unavailable", `${integrity} private_artefact_store ${store}`];
+  const badStore = [409, "plugin_invalid", `${integrity} private_artefact_store`];
+  const noKeys = [409, "plugin_invalid", `${integrity} private_trust`];
+  const setting = (name: string) => [
+    503,
+    "unavailable",
+    `weft: plugins.unavailable setting=${name}`,
+  ];
+  const failed = (error: string) => [503, "unavailable", `weft: plugins.unavailable name=${error}`];
+  const signIn = failed("AuthConfigError");
+  const cases: [string, Record<string, string | undefined>, unknown[]][] = [
+    ["store missing", { [store]: undefined }, noStore],
+    ["store empty", { [store]: "" }, noStore],
+    ["store not there", { [store]: join(directory, "absent") }, badStore],
+    ["store relative", { [store]: "store" }, badStore],
+    ["store is a file", { [store]: join(other, "keys.json") }, badStore],
+    ["keys missing", { [keys]: undefined }, noKeys],
+    ["keys empty", { [keys]: "" }, noKeys],
+    ["keys not there", { [keys]: join(directory, "absent") }, noKeys],
+    ["keys malformed", { [keys]: join(other, "keys.json") }, noKeys],
+    ["both missing", { [store]: undefined, [keys]: undefined }, noStore],
+    ["ordinary store alone", { ...own(), [ownKeys]: undefined }, noKeys],
+    ["ordinary keys alone", { ...own(), [ownStore]: undefined, [store]: undefined }, noStore],
+    ...["WEFT_BUSINESS_DATABASE_URL", "WEFT_JOBS_DATABASE_URL"].flatMap((name): typeof cases => [
+      [`${name} missing`, { [name]: undefined }, setting(name)],
+      [`${name} empty`, { [name]: "" }, setting(name)],
+    ]),
+    [
+      "both databases missing",
+      { WEFT_BUSINESS_DATABASE_URL: undefined, WEFT_JOBS_DATABASE_URL: undefined },
+      setting("WEFT_BUSINESS_DATABASE_URL,WEFT_JOBS_DATABASE_URL"),
+    ],
+    ...["WEFT_BUSINESS_DATABASE_URL", "WEFT_JOBS_DATABASE_URL"].flatMap((name): typeof cases => [
+      [
+        `${name} malformed`,
+        { [name]: "postgres://secret-value:port/x" },
+        failed("TypeError code=other"),
+      ],
+      [
+        `${name} of another role`,
+        { [name]: db.urlFor(RUNTIME_ROLE) },
+        failed("UnsafeConnectionError"),
+      ],
+      [
+        `${name} without a server`,
+        { [name]: "postgres://secret-value@127.0.0.1:1/x" },
+        failed("Error code=ECONNREFUSED"),
+      ],
+    ]),
+    // The sign-in needs these before the operation does.
+    ["company not a uuid", { WEFT_COMPANY_ID: "bottega" }, signIn],
+    ...["WEFT_COMPANY_ID", "WEFT_DATABASE_URL", "WEFT_AUTH_SECRET", "WEFT_BASE_URL"].flatMap(
+      (name): typeof cases => [
+        [`${name} missing`, { [name]: undefined }, signIn],
+        [`${name} empty`, { [name]: "" }, signIn],
+      ],
+    ),
+  ];
+  const good = { ...process.env };
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const answers: unknown[] = [];
+  try {
+    for (const [name, wrong] of cases) {
+      use(published.app);
+      for (const [key, value] of Object.entries(wrong)) vi.stubEnv(key, value);
+      // A pool that is open would hide a wrong address.
+      await Promise.all([closeBusinessPool(), closePluginHostPool()]);
+      log.mockClear();
+      const response = await price();
+      const body = await response.json();
+      expect(Object.keys(body), name).toEqual(["status"]);
+      // The whole line, so a value of a setting cannot hide in it.
+      answers.push([name, response.status, body.status, ...log.mock.calls.map((l) => l.join(" "))]);
+      for (const key of Object.keys(wrong)) vi.stubEnv(key, good[key]);
+    }
+  } finally {
+    log.mockRestore();
+    use(published.app);
+    await Promise.all([closeBusinessPool(), closePluginHostPool()]);
+  }
+  expect(answers).toEqual(cases.map(([name, , expected]) => [name, ...expected]));
+  expect(started).toEqual([]);
+  // The settings were the only reason.
+  expect((await price()).status).toBe(200);
+});
+
 it("changes nothing where an installation already runs code on every entry", async () => {
   use(own());
   const answers: Record<string, unknown> = {};

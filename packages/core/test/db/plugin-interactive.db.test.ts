@@ -2387,6 +2387,51 @@ it("says that a full queue and a contended person can be tried again", async () 
   expect(await call(id, { key })).toMatchObject({ status: "ok" });
 });
 
+it("says in the log why the runner is unavailable, and nothing that a launcher made up", async () => {
+  const id = await contact();
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const lines: string[] = [];
+  try {
+    for (const code of [
+      "unsupported_platform",
+      "invalid_artefact",
+      "barrier_report_stale",
+      "barrier_unavailable",
+      "runner_unavailable",
+      "launcher_timeout",
+      "secret value",
+      "x".repeat(41),
+    ]) {
+      stage.waiting = async () => {
+        throw new RunnerError(code);
+      };
+      expect(await call(id, price), code).toEqual({ status: "unavailable" });
+    }
+    lines.push(...log.mock.calls.map((line) => line.join(" ")));
+    // A queue that is full is no fault of the server.
+    log.mockClear();
+    stage.waiting = async () => {
+      throw new RunnerError("runner_busy");
+    };
+    expect(await call(id, price)).toEqual({ status: "busy" });
+    expect(log).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
+  }
+  expect(lines).toEqual(
+    [
+      "unsupported_platform",
+      "invalid_artefact",
+      "barrier_report_stale",
+      "barrier_unavailable",
+      "runner_unavailable",
+      "launcher_timeout",
+      "other",
+      "other",
+    ].map((reason) => `weft plugin runner: interactive operation unavailable ${reason}`),
+  );
+});
+
 it("leaves no context behind", async () => {
   const id = await contact();
   await call(id);

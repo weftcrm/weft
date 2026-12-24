@@ -12,7 +12,7 @@ import { sameOrigin } from "../../../../lib/access";
 import { authSettings } from "../../../../lib/auth";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../lib/database";
-import { logEvent } from "../../../../lib/log";
+import { logEvent, logSettings } from "../../../../lib/log";
 import { ForbiddenError, requirePerson } from "../../../../lib/visitor";
 import { readBoundedText } from "../../read-body";
 
@@ -71,7 +71,14 @@ export async function POST(
     const pool = businessPool();
     const host = pluginHostPool();
     const company = instanceCompanyId();
-    if (!pool || !host || !company) return reply({ status: "unavailable" });
+    if (!pool || !host || !company) {
+      logSettings("plugins.unavailable", {
+        WEFT_BUSINESS_DATABASE_URL: pool,
+        WEFT_JOBS_DATABASE_URL: host,
+        WEFT_COMPANY_ID: company,
+      });
+      return reply({ status: "unavailable" });
+    }
     const raw = await readBoundedText(request, MAX_BODY);
     const parsed = raw === null ? undefined : parseBoundedJson(raw);
     const body = parsed && "value" in parsed ? parsed.value : undefined;

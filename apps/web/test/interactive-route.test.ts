@@ -4,7 +4,14 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { POST } from "../app/plugins/[pluginId]/interactive/route";
 import { ForbiddenError } from "../lib/visitor";
 
-const mocks = vi.hoisted(() => ({ run: vi.fn(), origin: vi.fn(), person: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  run: vi.fn(),
+  origin: vi.fn(),
+  person: vi.fn(),
+  business: vi.fn(),
+  jobs: vi.fn(),
+  company: vi.fn(),
+}));
 vi.mock("@weft/core", async (original) => ({
   ...(await original<typeof import("@weft/core")>()),
   runInteractiveOperation: mocks.run,
@@ -15,10 +22,10 @@ vi.mock("../lib/visitor", () => ({
 }));
 vi.mock("../lib/access", () => ({ sameOrigin: mocks.origin }));
 vi.mock("../lib/auth", () => ({ authSettings: () => ({ baseURL: "https://example.test" }) }));
-vi.mock("../lib/company", () => ({ instanceCompanyId: () => "company" }));
+vi.mock("../lib/company", () => ({ instanceCompanyId: mocks.company }));
 vi.mock("../lib/database", () => ({
-  businessPool: () => "business",
-  pluginHostPool: () => "jobs",
+  businessPool: mocks.business,
+  pluginHostPool: mocks.jobs,
 }));
 
 const person = { kind: "user", id: "person", credential: { kind: "web", session: "session" } };
@@ -43,6 +50,9 @@ beforeEach(() => {
   mocks.run.mockReset().mockResolvedValue({ status: "ok", output: { total: 1 } });
   mocks.origin.mockReset().mockReturnValue(true);
   mocks.person.mockReset().mockResolvedValue(person);
+  mocks.business.mockReset().mockReturnValue("business");
+  mocks.jobs.mockReset().mockReturnValue("jobs");
+  mocks.company.mockReset().mockReturnValue("company");
 });
 
 it("passes one call of the signed-in person to the host and stores no answer in a cache", async () => {
@@ -139,6 +149,31 @@ it("gives every refusal a status, and says when to try again", async () => {
     expect([status, response.status]).toEqual([status, code]);
     expect(response.headers.get("retry-after")).toBe(status === "busy" ? "2" : null);
     expect(await response.json()).toEqual({ status });
+  }
+});
+
+it("names the settings that are missing in the log alone", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  try {
+    const names = {
+      WEFT_BUSINESS_DATABASE_URL: mocks.business,
+      WEFT_JOBS_DATABASE_URL: mocks.jobs,
+      WEFT_COMPANY_ID: mocks.company,
+    };
+    for (const missing of [
+      ...Object.keys(names).map((name) => [name]),
+      ["WEFT_JOBS_DATABASE_URL", "WEFT_COMPANY_ID"],
+    ]) {
+      log.mockClear();
+      for (const name of missing) names[name as keyof typeof names].mockReturnValueOnce(undefined);
+      const response = await post(body).answer;
+      expect(response.status).toBe(503);
+      expect(await response.text()).toBe('{"status":"unavailable"}');
+      expect(log.mock.calls).toEqual([[`weft: plugins.unavailable setting=${missing.join(",")}`]]);
+    }
+    expect(mocks.run).not.toHaveBeenCalled();
+  } finally {
+    log.mockRestore();
   }
 });
 
