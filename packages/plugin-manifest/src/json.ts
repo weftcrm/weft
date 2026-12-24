@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 
 import { INTERACTIVE_DEPTH } from "./interactive.ts";
+import { MAX_MANIFEST_BYTES } from "./names.ts";
 import { type CheckResult, checkManifest, refused } from "./validate.ts";
 
-export const MAX_MANIFEST_BYTES = 64 * 1024;
 export const MAX_MANIFEST_DEPTH = 8;
 // The root object schema opens at depth 5. Each nested object adds its properties and itself.
 // The deepest rule may hold one list, its enum.

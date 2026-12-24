@@ -139,7 +139,8 @@ const SHIPPED = [
   "0129_technical_holder",
   "0130_checked_lines",
   "0131_interactive_operations",
-  "0132_record_series",
+  "0132_larger_card",
+  "0133_record_series",
 ];
 
 const databases: TestDatabase[] = [];

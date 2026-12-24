@@ -801,7 +801,7 @@ it("follows the plugin when it goes, and starts from the records that a migratio
     );
   // The fill of the migration, from its own file, gives what the triggers kept.
   const file = readFileSync(
-    new URL("../../migrations/0132_record_series.sql", import.meta.url),
+    new URL("../../migrations/0133_record_series.sql", import.meta.url),
     "utf8",
   );
   const fill = /insert into weft\.plugin_record_runs\(company_id[\s\S]*?group by [^;]*;/.exec(file);

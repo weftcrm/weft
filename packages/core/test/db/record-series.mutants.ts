@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Mutants of records.series (0132), one for each rule. Run them with
+// Mutants of records.series (0133), one for each rule. Run them with
 // MUTANT_SUITE=record-series scripts/record-mutants.sh.
 import type { RecordMutant } from "./record-permission.mutants.ts";
 

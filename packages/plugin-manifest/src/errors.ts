@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: MIT
 
+import { MAX_MANIFEST_BYTES } from "./names.ts";
+
+const LIMIT = `${MAX_MANIFEST_BYTES / 1024} KiB`;
+
 const messages = {
   consent_erasure_unavailable: {
     en: "Automatic erasure on refusal needs a complete purpose erasure declaration.",
@@ -86,7 +90,7 @@ const messages = {
     en: "Manifest file checks require macOS or Linux.",
     it: "Il controllo dei file manifesto richiede macOS o Linux.",
   },
-  size: { en: "The manifest exceeds 64 KiB.", it: "Il manifesto supera 64 KiB." },
+  size: { en: `The manifest exceeds ${LIMIT}.`, it: `Il manifesto supera ${LIMIT}.` },
   depth: {
     en: "The manifest is nested too deeply.",
     it: "Il manifesto contiene troppi livelli di annidamento.",

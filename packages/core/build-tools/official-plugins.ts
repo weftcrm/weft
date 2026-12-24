@@ -2,9 +2,12 @@
 import { lstat, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { checkManifestJson, MAX_MANIFEST_BYTES } from "@weft/plugin-manifest";
+import { checkManifestJson } from "@weft/plugin-manifest";
 import { readPackage, validSegment } from "../src/plugin-integrity/package.ts";
 import { readArtefactFile, sha256 } from "../src/plugin-runner/artefact-store.ts";
+
+/** The list of files of a release. It has its own limit, apart from the manifest. */
+const MAX_INVENTORY_BYTES = 64 * 1024;
 
 export async function generateRelease(root: string) {
   if (!(await lstat(root)).isDirectory()) throw new Error("Invalid official plugin root");
@@ -39,7 +42,7 @@ export async function generateRelease(root: string) {
       }
       continue;
     }
-    const bytes = await readArtefactFile(inventory, MAX_MANIFEST_BYTES);
+    const bytes = await readArtefactFile(inventory, MAX_INVENTORY_BYTES);
     let paths: unknown;
     try {
       paths = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));

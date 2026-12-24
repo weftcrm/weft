@@ -6,7 +6,7 @@
 import type pg from "pg";
 
 export interface RecordMutant {
-  /** Function to change, as `weft.name(argument types)`. */
+  /** Function to change, as `weft.name(argument types)`, or `constraint table name`. */
   readonly fn: string;
   readonly from: string;
   readonly to: string;
@@ -183,10 +183,19 @@ export async function applyMutant(
   if (!name) return;
   const change = mutants[name];
   if (!change) throw Error(`unknown mutant ${name}`);
-  const found = await admin.query<{ def: string }>(
-    "select pg_get_functiondef(to_regprocedure($1)) as def",
-    [change.fn],
-  );
+  const [word, table, constraint] = change.fn.split(" ");
+  const found =
+    word === "constraint"
+      ? await admin.query<{ def: string }>(
+          `select format('alter table %s drop constraint %I, add constraint %I %s', conrelid::regclass,
+             conname, conname, pg_get_constraintdef(oid)) as def
+           from pg_constraint where conrelid=to_regclass($1) and conname=$2`,
+          [table, constraint],
+        )
+      : await admin.query<{ def: string }>(
+          "select pg_get_functiondef(to_regprocedure($1)) as def",
+          [change.fn],
+        );
   const def = found.rows[0]?.def ?? "";
   // A fragment that is missing or repeated would change nothing, or something else.
   if (def.split(change.from).length !== 2)
