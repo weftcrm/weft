@@ -67,8 +67,10 @@ for each in $(lsblk -dnrpo NAME,TYPE | awk '$2 == "disk" { print $1 }'); do
   used=$((used + 1))
 done
 test "$used" -gt 0
-# Data without any signature: at the start, at the end, and only in the middle.
-for at in 0 767 400; do
+# Data without any signature: at the start, at the end, and only under a sample.
+# On this disk the samples start every 1.25 MiB from 64 MiB. A few bytes at 400
+# MiB sit between two of them: that is the limit the script and the guide state.
+for at in 0 767 401; do
   printf 'a sample archive' | dd of="$real" bs=1M seek="$at" conv=notrunc,fsync status=none
   before=$(sum)
   refused "is not blank" disk "$name" <<<"$name"
