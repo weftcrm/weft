@@ -102,7 +102,7 @@ export interface InteractiveWork {
   /** Types with subjects: it reads and creates only records of the contact alone. */
   readonly linked: readonly string[];
   /** Set when the job starts. */
-  start?: InteractiveStart;
+  start?: Omit<InteractiveStart, "names">;
   readonly signal: AbortSignal;
   /** The operation hands over a personal document. */
   readonly document?: boolean;
@@ -532,7 +532,8 @@ async function startPluginRunner(
           });
           if (!start || (work.purpose !== undefined && !start.proof))
             throw new RunnerError("context_denied");
-          work.start = start;
+          const { names, ...held } = start;
+          work.start = held;
           work.started();
           emit({
             operation: work.operation,
@@ -540,6 +541,7 @@ async function startPluginRunner(
             operatorId: target.actor.id,
             siteId: start.site,
             ...(start.proof && { proofId: start.proof.key }),
+            ...(names && { names }),
             values: work.input,
           });
         },

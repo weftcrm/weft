@@ -295,6 +295,40 @@ begin
   review:=review or exists(select from weft.personal_documents d where d.company_id=tenant and d.contact=any(visible));$part$);
 end $$;
 
+-- What a job knows when it starts. An operation that makes a document can ask for three names, as
+-- Weft shows them. They come from the statement that proves the right and the consent.
+create or replace function weft.interactive_start(p_token bytea,p_plugin text,p_target uuid) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare ctx weft.plugin_contexts; answer jsonb;
+begin
+  ctx := weft.interactive_enter(p_token,p_plugin,p_target);
+  if ctx.id is null then return null; end if;
+  select jsonb_build_object('site',c.site_id,'proof',held.proof)||case when held.named
+      then jsonb_build_object('names',jsonb_build_object('contact',c.name,'site',s.name,'operator',u.name))
+      else '{}' end into answer
+    from weft.contacts c join weft.sites s on s.company_id=c.company_id and s.id=c.site_id
+      join weft_auth.users u on u.id=ctx.person
+      left join lateral (
+        select jsonb_build_object('key',proof.record_key,'evidence',evidence) proof,
+          a ? 'document' and a->'names'='true' named from weft.plugins p
+          cross join lateral weft.interactive_action(p.manifest,ctx.interactive) a
+          cross join lateral (select p.manifest#>'{data,consentEvidence}' e) spec
+          join weft.record_subjects l on l.company_id=p.company_id and l.kind='plugin' and l.subject_id=p_target
+          join weft.plugin_company_records state on state.company_id=p.company_id and state.plugin=p.id
+            and state.id=l.record_id and state.resource=e->>'state'
+          join weft.plugin_company_records proof on proof.company_id=p.company_id and proof.plugin=p.id
+            and proof.resource=e->>'proof' and proof.record_key=state.value->>(e#>>'{fields,proofRef}')
+          cross join lateral jsonb_build_object('state',state.id,'version',state.version,
+            'proof',proof.id,'proofVersion',proof.version) evidence
+          where p.company_id=ctx.company_id and p.plugin_id=p_plugin
+            and weft.valid_evidence(p_target,a->>'purpose',evidence)
+          order by proof.record_key collate "C",state.id limit 1) held on true
+    where ctx.person=weft.require_web_credential() and c.company_id=ctx.company_id and c.id=p_target
+      and (weft.plugin_context_for(p_token,ctx.person,p_plugin,'core.plugin.records@1',p_target,clock_timestamp())).id is not null;
+  perform weft.interactive_leave(ctx.id);
+  return answer;
+end $$;
+
 insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,keep_days,
     grant_resource,grant_operation,grant_fields)
   values('core.plugin.document.created',1,'contact','{}',365,'contact','update','{notes}');

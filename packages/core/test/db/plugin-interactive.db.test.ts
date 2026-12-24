@@ -55,6 +55,7 @@ import {
 import {
   checkInteractive,
   type InteractiveCheck,
+  interactiveStart,
   liveConsent,
   type PluginRecordWrite,
   readPluginRecord,
@@ -206,6 +207,15 @@ function manifest(version: string) {
         document: "report",
         outputSchema: undefined,
       }),
+      {
+        ...action("panels.signed", true, {
+          purpose: "suggestions",
+          document: "report",
+          names: true,
+          outputSchema: undefined,
+        }),
+        effects: ["records.read"],
+      },
       action("panels.board", true, {
         purpose: "suggestions",
         document: "board",
@@ -2972,6 +2982,101 @@ describe("a personal document", () => {
     expect(JSON.stringify(facts.rows)).not.toContain("Report");
   });
 
+  it("holds three names when the card asks for them, and gives them to nothing else", async () => {
+    const id = await agreed("Dario Segreto");
+    const {
+      rows: [known],
+    } = await admin.query(
+      `select s.name as site, u.name as operator from weft.sites s, weft_auth.users u
+       where s.id=$1 and u.id=$2`,
+      [site, seller.id],
+    );
+    const names = { contact: "Dario Segreto", ...known };
+    const signed = { operation: "panels.signed@1" } as const;
+    const lines: unknown[] = [];
+    const logs = (["log", "info", "warn", "error"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((...line) => void lines.push(...line)),
+    );
+    let frame: Record<string, unknown> = {};
+    stage.plugin = async (input, rpc) => {
+      frame = input;
+      // It cannot keep them in a record, where the page of the plugin could read them.
+      expect((await health(rpc, names.contact)).ok).toBe(false);
+      // A name that changes now is no reason to refuse: the document keeps the one it got.
+      await admin.query("update weft.contacts set name='Dario Nuovo' where id=$1", [id]);
+      const given = frame.names as typeof names;
+      return tree(`${given.contact}, ${given.site}, ${given.operator}`);
+    };
+    const key = randomUUID();
+    const answer = await call(id, { ...signed, key }).finally(() => {
+      for (const log of logs) log.mockRestore();
+    });
+    expect(frame.names).toEqual(names);
+    expect(answer).toEqual({ status: "ok", output: { document: expect.any(String) } });
+    expect((await opening(answer))[0]?.content).toContain(
+      `Dario Segreto, ${known.site}, ${known.operator}`,
+    );
+    const left = await admin.query(
+      `select c.body from weft.audit_facts f join weft.audit_content c on c.fact_id=f.id
+        where f.target_id=$1 and f.action_id like 'core.plugin.%'`,
+      [id],
+    );
+    const saved = await receipts(id);
+    expect([left.rows.length > 0, saved.length]).toEqual([true, 1]);
+    expect(JSON.stringify([left.rows, saved, lines])).not.toContain("Dario");
+    expect(await rows(id)).toEqual([]);
+
+    // Neither another document nor any other operation gets them.
+    for (const operation of ["panels.report@1", "panels.look@1", "panels.price@1"]) {
+      stage.plugin = async (input) => {
+        frame = input as typeof frame;
+        return operation === "panels.report@1" ? tree() : {};
+      };
+      const key = operation === "panels.report@1" ? randomUUID() : undefined;
+      expect(await call(id, { operation, key }), operation).toMatchObject({ status: "ok" });
+      expect(frame.operation).toBe(operation);
+      expect(frame, operation).not.toHaveProperty("names");
+    }
+
+    await consent(id, "no");
+    expect(await stored(id)).toEqual([]);
+    ran = 0;
+    expect(await call(id, signed)).toEqual({ status: "consent_missing" });
+    expect(ran).toBe(0);
+  });
+
+  it("reads the three names only with the right, the consent and a card that may have them", async () => {
+    const id = await agreed("Dario Segreto");
+    const named = async (operation: string, by: WebActor = seller) =>
+      (
+        await within(
+          id,
+          operation,
+          (target, token) => interactiveStart(business, target, token),
+          by,
+        )
+      )?.names;
+    expect(await named("panels.signed@1")).toMatchObject({ contact: "Dario Segreto" });
+    // The database looks at the card itself, also at one that no check of ours would accept.
+    const { rows: cards } = await admin.query(
+      "select id, manifest from weft.plugins where plugin_id=$1",
+      [PLUGIN],
+    );
+    const { id: plugin, manifest: card } = cards[0];
+    const look = card.actions.findIndex((entry: { id: string }) => entry.id === "panels.look");
+    try {
+      await admin.query(
+        "update weft.plugins set manifest=jsonb_set(manifest,$2,'true') where id=$1",
+        [plugin, ["actions", String(look), "interactive", "names"]],
+      );
+      expect(await named("panels.look@1")).toBeUndefined();
+    } finally {
+      await admin.query("update weft.plugins set manifest=$2 where id=$1", [plugin, card]);
+    }
+    await consent(id, "no");
+    expect(await named("panels.signed@1").catch(() => undefined)).toBeUndefined();
+  });
+
   it("uses the drawings of the package", async () => {
     const id = await agreed();
     const draw = (name: string) => ({
@@ -3096,7 +3201,7 @@ describe("a personal document", () => {
       return tree();
     };
     const key = randomUUID();
-    expect(await call(id, { ...report, key })).toEqual({ status: "busy" });
+    expect(await call(id, { ...report, key })).toEqual({ status: "failed" });
     expect([await stored(id), await rows(id), await receipts(id)]).toEqual([[], [], []]);
     // Nothing was saved, so the same key starts again with the consent that holds now.
     stage.after = async () => {};

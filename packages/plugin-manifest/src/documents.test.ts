@@ -688,6 +688,31 @@ describe("the card of a document", () => {
     );
   });
 
+  it("asks for the three names only beside a document, without records, and tells the owner", () => {
+    const at = "manifest.actions[0].interactive";
+    const input = card([plan], { ...making, names: true });
+    expect(validate(input)).toBe(true);
+    const checked = checkManifest(input);
+    expect(checked.ok && checked.summary.en).toContain(
+      'For the document, "panels.plan@1" gets the names of the contact, of the branch and of the ' +
+        "person who makes it. They stay in the document.",
+    );
+    expect(checked.ok && checked.summary.it).toContain(
+      'Per il documento, "panels.plan@1" riceve il nome del contatto, della sede e della persona',
+    );
+    const without = checkManifest(card([plan]));
+    expect(without.ok && without.summary.en).not.toContain("gets the names");
+
+    const values = { inputSchema: closed, outputSchema: closed, purpose: "health", names: true };
+    for (const [interactive, action, expected] of [
+      [values, { risk: "read" }, `risk ${at}.names`],
+      [{ ...making, names: true }, { effects: ["records.write"] }, `risk ${at}.names`],
+    ] as const)
+      expect(issue(card([plan], interactive, action))).toBe(expected);
+    for (const names of [false, "contact", ["contact"], null])
+      expect(validate(card([plan], { ...making, names })), String(names)).toBe(false);
+  });
+
   it("refuses wrong names, files and fonts", () => {
     const font = plan.fonts[0];
     for (const [patch, path] of [

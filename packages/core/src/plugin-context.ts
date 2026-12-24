@@ -352,6 +352,8 @@ export interface InteractiveStart {
     /** The ids and versions of the proof and of its state. Another record can have the same key. */
     readonly evidence: unknown;
   } | null;
+  /** Only for an operation that makes a document and asks for them. */
+  readonly names?: { readonly contact: string; readonly site: string; readonly operator: string };
 }
 /** The start of an interactive operation, or null when the person has no right on the contact. */
 export async function interactiveStart(
@@ -870,7 +872,7 @@ export interface InteractiveJob {
   /** The checked document of an operation that makes one. */
   readonly document?: FrozenDocument;
   /** What the job was given when it started. A record may name it. */
-  readonly start?: InteractiveStart | undefined;
+  readonly start?: Omit<InteractiveStart, "names"> | undefined;
 }
 export interface FrozenDocument {
   readonly id: string;
@@ -943,10 +945,12 @@ export async function checkInteractive(
         if (live.status !== "ready") return live.status;
         if (start !== undefined) {
           const values = [hash, target.pluginId, target.targetId];
-          const now = await client.query<{ start: InteractiveStart | null }>(START, values);
+          const now = (await client.query<{ start: InteractiveStart | null }>(START, values))
+            .rows[0]?.start;
           // The contact moved to another branch, or the consent holds with another proof or ended and
-          // came back. The same call can start again with what holds now.
-          if (!isDeepStrictEqual(now.rows[0]?.start, start))
+          // came back. The same call can start again with what holds now. A name may change: the
+          // document keeps the one it was made with.
+          if (!now || !isDeepStrictEqual({ site: now.site, proof: now.proof }, start))
             throw new CommitRefusedError("timeout");
         }
         for (const write of writes ?? []) {

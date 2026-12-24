@@ -526,7 +526,7 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
       }
     }
     if (action.interactive) {
-      const { purpose, reads, linked } = action.interactive;
+      const { purpose, names, reads, linked } = action.interactive;
       sentences.push(
         lang === "it"
           ? `Risponde a una persona che attende, dalla scheda di un contatto, con ${reference}.`
@@ -537,6 +537,12 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
           lang === "it"
             ? `Funziona solo con il consenso attivo per ${declared(purpose)}.`
             : `Works only with live consent for ${declared(purpose)}.`,
+        );
+      if (names)
+        sentences.push(
+          lang === "it"
+            ? `Per il documento, ${reference} riceve il nome del contatto, della sede e della persona che lo prepara. Restano nel documento.`
+            : `For the document, ${reference} gets the names of the contact, of the branch and of the person who makes it. They stay in the document.`,
         );
       if (reads)
         sentences.push(

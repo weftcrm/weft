@@ -118,6 +118,7 @@ export const interactiveSchema = {
     inputSchema: objectOf(level(1)),
     outputSchema: objectOf(level(1)),
     document: documentName,
+    names: { const: true },
     purpose: {
       type: "string",
       minLength: 1,
@@ -155,6 +156,11 @@ export interface InteractiveCard {
   readonly outputSchema?: InteractiveObject;
   /** The id of the personal document that this operation makes. It is saved with its writes. */
   readonly document?: string;
+  /**
+   * Only beside `document`: the job starts with the names of the contact, of its branch and of the
+   * person who asks. The operation may not write records, so they stay inside the document.
+   */
+  readonly names?: true;
   /** The operation runs, and answers, only while the contact's consent for it is live. */
   readonly purpose?: string;
   /**

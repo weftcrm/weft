@@ -49,6 +49,9 @@ export interface PluginInteractiveInput<Values = Readonly<Record<string, unknown
   siteId: string;
   /** Only with a `purpose`: the key of the record that proves the contact's live consent. */
   proofId?: string;
+  /** Only when the card asks for `names` beside `document`: how Weft shows the contact, its branch
+   * and the person who asks, when the job starts. Put them in the document and nowhere else. */
+  names?: { contact: string; site: string; operator: string };
   /** Already checked against the declared `inputSchema`. */
   values: Values;
 }

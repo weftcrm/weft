@@ -803,6 +803,9 @@ function checkInteractive(
     action.risk !== (writes || card.document !== undefined ? "internal_write" : "read")
   )
     return { code: "risk", path };
+  // Names go into a document, which nobody but Weft shows. A record or an answer would let them out.
+  if (card.names && (card.document === undefined || writes))
+    return { code: "risk", path: `${path}.names` };
   if (card.document === undefined && !card.outputSchema)
     return { code: "required", path: `${path}.outputSchema` };
   if (card.document !== undefined) {
