@@ -1898,13 +1898,30 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("sample screen i
       for (const [width, height, most] of [
         [820, 1180, 100],
         [1180, 820, 60],
+        [1024, 768, 60],
         [360, 740, 190],
       ] as const) {
         await page.setViewportSize({ width, height });
-        const bar = await page.locator("header").boundingBox();
-        expect(bar?.height, `${width}`).toBeLessThanOrEqual(most);
-        const wide = await page.evaluate(() => document.documentElement.scrollWidth);
-        expect(wide, `${width}`).toBeLessThanOrEqual(width);
+        // The font of the system is wider on some computers, by about this much for each letter.
+        for (const spacing of ["", "0.7px"]) {
+          const seen = await page.evaluate((letters) => {
+            document.body.style.letterSpacing = letters;
+            const header = document.querySelector("header") as HTMLElement;
+            const whole = [
+              ...header.querySelectorAll<HTMLElement>("strong,span:not([id]),button,a"),
+            ];
+            return {
+              height: header.offsetHeight,
+              wide: document.documentElement.scrollWidth,
+              cut: whole
+                .filter((item) => item.scrollWidth > item.offsetWidth)
+                .map((item) => item.textContent),
+            };
+          }, spacing);
+          expect(seen.height, `${width} ${spacing}`).toBeLessThanOrEqual(most);
+          expect(seen.wide, `${width} ${spacing}`).toBeLessThanOrEqual(width);
+          expect(seen.cut, `${width} ${spacing}`).toEqual([]);
+        }
       }
     } finally {
       await browser.close();

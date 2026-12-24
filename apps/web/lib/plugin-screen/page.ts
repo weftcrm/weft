@@ -42,18 +42,21 @@ const SECOND = [
   "failed",
 ] as const;
 
+// A wide window keeps the bar in one row, with any font of the computer: there the names get
+// shorter, and never the notice about the password or a button.
 const STYLE = `${STANDALONE_COLORS}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
 body{display:flex;flex-direction:column;height:100dvh;background:var(--bg-surface);color:var(--text-primary);font:.875rem/1.3 system-ui,sans-serif}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:0 .875rem;min-height:48px;padding:0 max(.875rem,env(safe-area-inset-right)) 0 max(.875rem,env(safe-area-inset-left));padding-top:env(safe-area-inset-top);background:var(--bg-chrome);border-bottom:1px solid var(--line-default);color:var(--text-secondary)}
 header strong,h1{color:var(--text-primary);font-size:.875rem;font-weight:600;margin:0}
-h1,#who,#other{overflow:hidden;max-width:16rem;text-overflow:ellipsis;white-space:nowrap}
+h1,#by,#who,#other{overflow:hidden;max-width:16rem;text-overflow:ellipsis;white-space:nowrap}
 #who,#other{color:var(--text-primary)}
 h1:focus,h2:focus{outline:none}
 #name{margin-left:auto}
 button,a{display:inline-flex;align-items:center;min-height:44px;padding:0 .75rem;border:1px solid transparent;border-radius:var(--corner);background:none;color:var(--text-primary);font:inherit;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
 :focus-visible{outline:3px solid var(--focus-ring);outline-offset:-3px}
+@media(min-width:64em){header{flex-wrap:nowrap;column-gap:.5rem}header>*{flex:none}h1,#by,#who,#other{flex:0 1 auto;min-width:2rem}header button,header a{padding-inline:.5rem}}
 #status{margin:0;background:var(--warning-soft);color:var(--warning-text);text-align:center}
 #status:not(:empty){padding:.5rem}
 main{display:flex;flex:1 0 60%;position:relative}
@@ -146,7 +149,7 @@ export function screenPage(page: ScreenPage): Response {
   const here = `/contacts/${encodeURIComponent(contactId)}/screens/${encodeURIComponent(pluginId)}/${encodeURIComponent(live.screen.id)}`;
   const bar =
     `<span>${escapeHtml(t("plugins.screen.label"))}</span><h1 id="title" tabindex="-1">${escapeHtml(title)}</h1>` +
-    `<span>${escapeHtml(t("plugins.screen.publisher", { publisher: live.publisher }))}</span>` +
+    `<span id="by">${escapeHtml(t("plugins.screen.publisher", { publisher: live.publisher }))}</span>` +
     // The name is not in this page. The script asks for it when a person presses the button.
     `<bdi id="who" aria-live="polite">${escapeHtml(t("plugins.screen.contact"))}</bdi>` +
     (two
