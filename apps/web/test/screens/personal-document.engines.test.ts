@@ -355,6 +355,9 @@ beforeEach(() => {
 });
 
 /** Longer than all that the page waits by itself before it says something. */
+// These limits only end a test that hangs. A slow machine must not decide a result.
+vi.setConfig({ testTimeout: 60_000 });
+
 const until = <T>(look: () => T) => expect.poll(look, { timeout: 15_000 });
 
 type Seen = { requests: string[]; errors: string[] };
