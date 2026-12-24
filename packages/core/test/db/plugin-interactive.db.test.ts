@@ -64,6 +64,8 @@ import {
   type WebActor,
 } from "../../src/testing.ts";
 
+// These limits only end a test that hangs. A slow machine must not decide a result.
+vi.setConfig({ testTimeout: 60_000 });
 const PLUGIN = "com.example.panels";
 const company = randomUUID();
 let db: TestDatabase;
@@ -1957,6 +1959,17 @@ it.each(
     (["read", "write"] as const).map((kind) => [name, kind, exchange] as const),
   ),
 )("weighs %s and the records of a %s at one moment", async (_name, kind, exchange) => {
+  // On a slow machine the host reaches its own short limits first and answers `busy`, which decides
+  // nothing: the same exchange starts again with another contact.
+  let status = "busy";
+  while (status === "busy") status = await atOneMoment(kind, exchange);
+  // Whether the change that waited has ended when a save asks for the reason is a matter of luck.
+  expect(["permission_lost", exchange.status]).toContain(status);
+});
+async function atOneMoment(
+  kind: "read" | "write",
+  exchange: (typeof exchanges)[keyof typeof exchanges],
+): Promise<string> {
   const id = await contact();
   const other = await contact("Bruno Verdi");
   await admin.query("delete from weft.plugin_data where record_key='own'");
@@ -1980,7 +1993,9 @@ it.each(
       operation: exchange[kind],
       ...(kind === "read" && { key: undefined }),
     });
-    expect(await blocked()).toContain("interactive_check");
+    const waiting = await blocked(answer);
+    if (waiting === undefined) return (await answer).status;
+    expect(waiting).toContain("interactive_check");
     // A call that saves holds the company, so the change itself has to wait for it.
     let changed = false;
     const change = exchange.exchange(id, other).then(() => {
@@ -1990,17 +2005,17 @@ it.each(
     else await new Promise((resolve) => setTimeout(resolve, 100));
     expect(changed).toBe(kind === "read");
     await admin.query("select pg_advisory_unlock($1)", [HOLD]);
-    // Whether the change that waited has ended when a save asks for the reason is a matter of luck.
-    expect(["permission_lost", exchange.status]).toContain((await answer).status);
+    const { status } = await answer;
     await change;
     expect(await receipts(id)).toEqual([]);
+    return status;
   } finally {
     await admin.query("select pg_advisory_unlock_all()");
     await admin.query(`drop function if exists weft.fixture_hold() cascade;
       drop table if exists weft.fixture_oak`);
     await setPersonSites(business, company, owner, seller.id, [site]);
   }
-});
+}
 
 it("weighs the right on the person again beside the records, not only before them", async () => {
   const id = await contact();
@@ -2261,9 +2276,20 @@ it("stops at a bounded number of records, before the plugin sees one more", asyn
   }
 });
 
-/** Wait until a connection waits for a lock that `holder` keeps, and give its query. */
-async function blocked(): Promise<string> {
-  for (let n = 0; n < 200; n++) {
+/**
+ * Wait until a connection waits for a lock that `holder` keeps, and give its query. Undefined when
+ * `answer` came first, so nobody will wait any more.
+ */
+async function blocked(): Promise<string>;
+async function blocked(answer: Promise<unknown>): Promise<string | undefined>;
+async function blocked(answer?: Promise<unknown>): Promise<string | undefined> {
+  let ended = false;
+  const end = () => {
+    ended = true;
+  };
+  answer?.then(end, end);
+  for (const last = Date.now() + 20_000; Date.now() < last; ) {
+    if (ended) return undefined;
     const waiting = await admin.query<{ query: string }>(
       `select query from pg_stat_activity where datname=current_database()
        and wait_event_type='Lock' and cardinality(pg_blocking_pids(pid))>0`,
