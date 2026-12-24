@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   BUSINESS_ROLE,
+  changeQuoteRule,
   createContact,
   createCustomRole,
   createOwner,
@@ -156,6 +157,7 @@ const saveOf = (request: BoxRequest, answer: BoxAnswer) => ({
   title: "Entrance",
   dealId: "",
   seen: viewOf(answer).lines.flatMap(({ seen }) => (seen ? [seen] : [])),
+  total: viewOf(answer).seenTotal,
 });
 const quotes = async () => (await listQuotes(business, company, seller, contact)).map((q) => q.id);
 
@@ -368,18 +370,31 @@ it("saves a proposal once and puts the quote in the place of its address", async
   expect(viewOf(shown).total).toBe("488.00 EUR");
   const save = saveOf(request, shown);
   const place = `/vendite/quotes/${request.id}?code=proposed`;
-  // Two taps, and later a third one on a page that never heard of the first two.
-  const taps = [saveProposalAction(save), saveProposalAction(save)];
-  expect(await Promise.all(taps.map(sentTo))).toEqual([place, place]);
-  expect(await sentTo(saveProposalAction(save))).toBe(place);
+  // Two saves at once, and later a third one on a page that never heard of the first two.
+  const answers = await Promise.all(
+    [saveProposalAction(save), saveProposalAction(save)].map((work) =>
+      work.catch((error) => String(error.digest).split(";")[2]),
+    ),
+  );
+  const quote = {
+    href: `/vendite/quotes/${request.id}`,
+    label: expect.stringMatching(/· Entrance$/),
+  };
+  expect(answers).toHaveLength(2);
+  expect(answers).toContain(place);
+  expect(answers).toContainEqual({ used: { quote } });
+  expect(await saveProposalAction(save)).toEqual({ used: { quote } });
   expect((await quotes()).filter((id) => !before.includes(id))).toEqual([request.id]);
   const saved = await readQuoteDocument(business, company, seller, request.id);
   expect(saved?.lines?.map(({ body, quantity }) => [body, quantity])).toEqual([
     ["Shelf Oak 80 cm; Left: Raw; Right: Oil", 3],
     ["Shelf Oak 80 cm; Left: Raw; Right: To choose", 1],
   ]);
-  // The way back to the address of the proposal leads to the quote too.
-  expect(await sentTo(open(href))).toBe(place);
+  // The address of the proposal says where the lines are, with no box to save.
+  const again = await open(href);
+  expect(again).toContain("This proposal is saved already. It can be saved once.");
+  expect(again).toMatch(new RegExp(`<a href="${quote.href}">[^<]+ · Entrance</a>`));
+  expect(again).not.toContain("<form");
 
   as(reader);
   expect(await saveProposalAction({ ...save, id: randomUUID() })).toEqual({
@@ -403,6 +418,7 @@ it("shows the new summary when a price changes, and saves it only when asked aga
   const shown = await showProposalAction(request);
   await setPrice(business, company, owner, list, oak, 24_400n);
   const changed = await saveProposalAction(saveOf(request, shown));
+  if ("used" in changed) throw new Error("used");
   expect(changed.problem).toMatch(/^Something changed .* nothing was saved\./);
   expect(changed.view?.total).toBe("244.00 EUR");
   expect(await quotes()).toEqual(before);
@@ -420,9 +436,62 @@ it("adds a proposal to a draft of the same contact, once", async () => {
   const request = boxOf(href, { quoteId: draft });
   as(seller);
   const save = saveOf(request, await showProposalAction(request));
-  for (let i = 0; i < 2; i++)
-    expect(await sentTo(saveProposalAction(save))).toBe(`/vendite/quotes/${draft}?code=proposed`);
+  expect(await sentTo(saveProposalAction(save))).toBe(`/vendite/quotes/${draft}?code=proposed`);
+  expect(await saveProposalAction(save)).toMatchObject({
+    used: { quote: { href: `/vendite/quotes/${draft}` } },
+  });
   const saved = await readQuoteDocument(business, company, seller, draft);
   expect(saved?.lines).toHaveLength(2);
   expect(await quotes()).not.toContain(request.id);
+});
+
+it("shows the total of the whole draft, and no draft that the customer already has", async () => {
+  await changeQuoteRule(business, company, owner, "after_tax");
+  const draft = await createQuote(business, company, seller, contact, "Stairs", null, 5_000);
+  const first = boxOf((await propose([shelf()])).href ?? "", { quoteId: draft });
+  as(seller);
+  await sentTo(saveProposalAction(saveOf(first, await showProposalAction(first))));
+
+  const { href = "" } = await propose([shelf()]);
+  const request = boxOf(href, { quoteId: draft });
+  as(seller);
+  const shown = await showProposalAction(request);
+  // The final discount of 50% belongs to the whole quote and not to the lines alone.
+  expect(viewOf(shown)).toMatchObject({
+    total: "122.00 EUR",
+    draft: { before: "61.00 EUR", lines: "122.00 EUR" },
+  });
+
+  const page = await open(href);
+  expect(page).toContain("Stairs</option>");
+  expect(page).not.toContain("are not in the list");
+  // The lines are a form that is filled in already: the page names no plugin that vouches for them.
+  expect(page).toContain("Lines to save");
+  expect(page).not.toMatch(/configurator|plugin/i);
+
+  const startSigning = async (value: string) => {
+    const client = await db.connect("admin");
+    try {
+      await client.query("select set_config('weft.company_id',$1,false)", [company]);
+      await client.query(
+        `insert into weft.quote_signing_requests(company_id,id,quote_id,revision,number,document,document_digest,
+           locale,consent_text,text_digest,signer_id,signer_name,adult_confirmed_by,channel_id,phone_key,
+           phone_country,phone_last4,salesperson,token_hash,expires_at)
+         values ($1,gen_random_uuid(),$2,1,'1','{}',sha256('a'),'it','a',sha256('a'),$3,'Anna',$4,gen_random_uuid(),
+           sha256('a'),'IT','2233',$4,sha256('b'),clock_timestamp()+interval '1 minute')`,
+        [company, value, contact, seller.id],
+      );
+    } finally {
+      await client.end();
+    }
+  };
+  await startSigning(draft);
+  const problem = expect.stringMatching(
+    /^The customer already has this quote, so nothing was added/,
+  );
+  expect(await saveProposalAction(saveOf(request, shown))).toEqual({ problem });
+  expect(await showProposalAction(request)).toEqual({ problem });
+  const later = await open(href);
+  expect(later).not.toContain("Stairs</option>");
+  expect(later).toContain("Drafts that the customer already has are not in the list.");
 });

@@ -9172,7 +9172,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await propose.tap();
       await expectAt(page, /\/vendite\/quotes\/new\?/);
       expect(decodeURIComponent(page.url())).not.toMatch(/Anna|Bianchi/);
-      const box = page.getByRole("form", { name: "Proposta del configuratore" });
+      const box = page.getByRole("form", { name: "Righe da salvare" });
       await expect(box.getByRole("listitem", { name: "Riga 1: Mensola" })).toBeVisible();
       await expect(box.getByRole("status")).toContainText("Totale 122,00 EUR");
       await expect(box.getByText("Da completare")).toBeVisible();
@@ -9184,6 +9184,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         );
       }
       // Keyboard only: a wrong quantity, a right one, then Enter saves the summary of now.
+      const address = page.url();
       const save = box.getByRole("button", { name: "Salva preventivo" });
       await box.getByLabel("Quantità").focus();
       await page.keyboard.press("ControlOrMeta+a");
@@ -9203,6 +9204,41 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       // Back goes past the proposal, to the screen.
       await page.goBack();
       await expect(page).toHaveTitle("Scegli una mensola · Weft");
+
+      // The address of a saved proposal says where its lines are, and offers no second save.
+      const saved = page.getByRole("status").filter({ hasText: "Si salva una volta sola." });
+      await page.goto(address);
+      await expect(saved.getByRole("link")).toHaveAttribute(
+        "href",
+        /\/vendite\/quotes\/[a-f0-9-]{36}$/,
+      );
+      await expect(box).toHaveCount(0);
+      await expectAccessible(page, "a proposal that is saved already");
+
+      // For a draft the total is the one of the whole quote. Another tab saves the same proposal
+      // first: this one writes nothing, says where the lines are and moves the focus there.
+      const third = await opens();
+      await third.getByRole("button", { name: "Proponi per il preventivo" }).tap();
+      await expectAt(page, /\/vendite\/quotes\/new\?/);
+      const tab = await browser.newContext({
+        locale: "it-IT",
+        storageState: await page.context().storageState(),
+      });
+      const other = await tab.newPage();
+      await other.goto(page.url());
+      await box.getByLabel("Aggiungi a").selectOption({ index: 1 });
+      await expect(box.getByRole("status")).toContainText(
+        "Totale del preventivo dopo il salvataggio 366,00 EUR",
+      );
+      await expect(box.getByRole("status")).toContainText("Totale prima: 244,00 EUR");
+      await expect(box.getByRole("status")).toContainText("Righe proposte: 122,00 EUR");
+      await expectAccessible(page, "a proposal for a draft");
+      await other.getByRole("button", { name: "Salva preventivo" }).click();
+      await expectAt(other, /\/vendite\/quotes\/[a-f0-9-]{36}\?code=proposed$/);
+      await tab.close();
+      await box.getByRole("button", { name: "Aggiungi al preventivo" }).press("Enter");
+      await expect(saved).toBeFocused();
+      await expect(saved.getByRole("link")).toHaveCount(1);
 
       // A removed line leaves the focus on the heading of the box, and nothing to save.
       const second = await opens();

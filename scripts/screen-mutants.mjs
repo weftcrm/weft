@@ -444,13 +444,7 @@ const rows = {
     "says why a proposal does not open",
   ],
   "offer-reopened": [
-    [
-      [
-        QUOTE + "page.tsx",
-        "if (await proposalSaved(pool, company, person, contact, proposal))",
-        "if (false)",
-      ],
-    ],
+    [[QUOTE + "page.tsx", "  if (used)\n", "  if (used && false)\n"]],
     offer,
     "saves a proposal once",
   ],
@@ -459,7 +453,7 @@ const rows = {
       [
         QUOTE + "actions.ts",
         'if ("problem" in now) return now;',
-        'if ("problem" in now) return now;\n    return saveProposalAction({ ...save, seen: now.view.lines.flatMap(({ seen }) => seen ?? []) });',
+        'if ("problem" in now) return now;\n    return saveProposalAction({ ...save, seen: now.view.lines.flatMap(({ seen }) => seen ?? []), total: now.view.seenTotal });',
       ],
     ],
     offer,
@@ -467,26 +461,22 @@ const rows = {
   ],
   "offer-twice": [
     [
-      [CORE + "quote-proposal.ts", "if (await found()) return { quoteId, already: true };", ""],
-      [
-        CORE + "quote-proposal.ts",
-        'if (code === "23505" && (await found())) return { quoteId, already: true };',
-        "",
-      ],
+      [CORE + "quote-proposal.ts", "if (used) return { used };", ""],
+      [CORE + "quote-proposal.ts", "if (saved) return { used: saved };", ""],
     ],
     offer,
     "saves a proposal once",
   ],
-  "offer-draft": [
+  "offer-total": [
     [
       [
         CORE + "quote-proposal.ts",
-        "if (draft && !(await saved(pool, companyId, actor, contactId, draft)))",
-        "if (false)",
+        "if (TOTAL.some((part) => now[part] !== save.total?.[part])) throw new QuoteTotalError();",
+        "",
       ],
     ],
     lines,
-    "adds a proposal to a draft of the same contact",
+    "saves nothing when the total of the draft",
   ],
   "refusal-closes": [
     [[SCRIPT, 'end(Object.hasOwn(config.text.ended, status) ? status : "failed");', ""]],

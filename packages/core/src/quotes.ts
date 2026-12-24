@@ -100,6 +100,14 @@ export function lineRefusal(error: unknown): QuoteLineRefusedError | null {
   return code === "P3941" ? new QuoteLineRefusedError(detail) : null;
 }
 
+/** The customer already has this quote: a link that opens, a signature that has started, an order. */
+export class QuoteHeldError extends Error {
+  constructor() {
+    super("the customer already has this quote");
+    this.name = "QuoteHeldError";
+  }
+}
+
 export class QuoteTaxError extends Error {
   constructor() {
     super("A ready tax regime is required for a new quote");
@@ -259,6 +267,7 @@ export function refusal(error: unknown): never {
   if (code === "P3901") throw new QuoteIncompleteError("empty");
   if (code === "P3902") throw new QuoteIncompleteError("no_totals");
   if (code === "P3601") throw new QuoteTaxError();
+  if (code === "P3942") throw new QuoteHeldError();
   if (
     code === "23505" &&
     typeof cause === "object" &&

@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // A new quote from the lines that a plugin screen proposes.
 import "./proposal.css";
-import { parseProposal, proposalSaved } from "@weft/core";
+import { parseProposal, proposalPlace } from "@weft/core";
 import type { Metadata } from "next";
-import { RedirectType, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { requestLocale, requestTranslator } from "../../../../i18n/request";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool } from "../../../../lib/database";
-import { type BoxRequest, showProposal } from "../../../../lib/quote-proposal";
+import { type BoxRequest, showProposal, usedProposal } from "../../../../lib/quote-proposal";
 import { Icon } from "../../../../ui/icon";
 import { Room } from "../../../../ui/room";
 import { readContactFor, viewer } from "../../../contacts/read";
 import { contactQuotesWhenReady } from "../available";
 import { quoteLabel } from "../view";
 import { ProposalBox } from "./box";
+import { ProposalUsed } from "./used";
 
 export const dynamic = "force-dynamic";
 
@@ -72,8 +72,12 @@ export default async function NewQuotePage({
   // The rights on the contact and on its quotes come first: without them nothing else is read.
   const shown = await showProposal(pool, company, person, request, locale);
   if ("problem" in shown) return refused(shown.problem);
-  if (await proposalSaved(pool, company, person, contact, proposal))
-    redirect(`/vendite/quotes/${proposal}?code=proposed`, RedirectType.replace);
+  const used = await proposalPlace(pool, company, person, proposal);
+  if (used)
+    return page(
+      <a href={`/contacts/${contact}`}>{t("plugins.screen.back")}</a>,
+      <ProposalUsed locale={locale} used={usedProposal(t, used)} />,
+    );
   const [read, quotes] = await Promise.all([
     readContactFor(person, contact),
     contactQuotesWhenReady(pool, company, person, contact),

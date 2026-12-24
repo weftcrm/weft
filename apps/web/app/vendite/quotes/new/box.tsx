@@ -5,9 +5,10 @@ import { unstable_rethrow } from "next/navigation";
 import { startTransition, useEffect, useId, useRef, useState } from "react";
 import type { Locale } from "../../../../i18n/locale";
 import { translator } from "../../../../i18n/translate";
-import type { BoxLine, BoxRequest, BoxView } from "../../../../lib/quote-proposal";
+import type { BoxLine, BoxRequest, BoxView, UsedProposal } from "../../../../lib/quote-proposal";
 import { Icon } from "../../../../ui/icon";
-import { saveProposalAction, showProposalAction } from "./actions";
+import { type SaveAnswer, saveProposalAction, showProposalAction } from "./actions";
+import { ProposalUsed } from "./used";
 
 type Choice = { readonly value: string; readonly label: string };
 /** Long enough to type a number, short enough to read the total before the next field. */
@@ -42,6 +43,7 @@ export function ProposalBox({
   const [title, setTitle] = useState(named);
   const [deal, setDeal] = useState("");
   const [problem, setProblem] = useState<string>();
+  const [used, setUsed] = useState<UsedProposal>();
   // The summaries on the page do not belong to the fields of the page yet.
   const [stale, setStale] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -95,14 +97,21 @@ export function ProposalBox({
     setSaving(true);
     setProblem(undefined);
     startTransition(async () => {
-      let answer: Awaited<ReturnType<typeof saveProposalAction>>;
+      let answer: SaveAnswer;
       try {
-        answer = await saveProposalAction({ ...request, title, dealId: deal, seen });
+        answer = await saveProposalAction({
+          ...request,
+          title,
+          dealId: deal,
+          seen,
+          total: view.seenTotal,
+        });
       } catch (error) {
         // The way to the saved quote. Anything else is an answer that did not arrive.
         unstable_rethrow(error);
         answer = { problem: t("quotes.proposal.unavailable") };
       }
+      if ("used" in answer) return setUsed(answer.used);
       busy.current = false;
       setSaving(false);
       setProblem(answer.problem);
@@ -162,6 +171,9 @@ export function ProposalBox({
     </div>
   );
 
+  if (used)
+    return <ProposalUsed locale={locale} used={used} focus={(element) => element?.focus()} />;
+  const open = drafts.filter(({ value }) => view.drafts.includes(value));
   return (
     <form
       className="proposal"
@@ -257,12 +269,12 @@ export function ProposalBox({
         })}
       </ol>
       <div className="proposal__fields proposal__quote">
-        {drafts.length > 0
+        {open.length > 0
           ? select(
               "target",
               t("quotes.proposal.target"),
               request.quoteId,
-              [{ value: "", label: t("quotes.proposal.title") }, ...drafts],
+              [{ value: "", label: t("quotes.proposal.title") }, ...open],
               (quoteId) => change({ ...request, quoteId }, 0),
             )
           : null}
@@ -290,6 +302,7 @@ export function ProposalBox({
               : null}
           </>
         )}
+        {open.length < drafts.length ? <p>{t("quotes.proposal.heldDrafts")}</p> : null}
       </div>
       {problem ? (
         <p className="form__error" role="alert" tabIndex={-1} ref={message}>
@@ -299,9 +312,19 @@ export function ProposalBox({
       <footer>
         <p role="status" data-stale={stale}>
           <strong>
-            {t("quotes.proposal.total")} {view.total}
+            {t(view.draft ? "quotes.proposal.totalAfter" : "quotes.proposal.total")} {view.total}
           </strong>
-          {view.split}
+          <span>{view.split}</span>
+          {view.draft ? (
+            <>
+              <span>
+                {t("quotes.proposal.totalBefore")} {view.draft.before}
+              </span>
+              <span>
+                {t("quotes.proposal.lines")} {view.draft.lines}
+              </span>
+            </>
+          ) : null}
         </p>
         <div>
           <a className="button button--ghost" href={`/contacts/${request.contactId}`}>

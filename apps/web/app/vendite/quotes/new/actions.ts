@@ -6,6 +6,8 @@ import {
   type LineSummary,
   type PersonActor,
   QuoteLineRefusedError,
+  QuoteTotalError,
+  type SeenTotal,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { RedirectType, redirect } from "next/navigation";
@@ -20,6 +22,8 @@ import {
   boxInput,
   proposalProblem,
   showProposal,
+  type UsedProposal,
+  usedProposal,
 } from "../../../../lib/quote-proposal";
 import { refuseRestricted, requirePerson } from "../../../../lib/visitor";
 
@@ -48,15 +52,21 @@ export interface BoxSave extends BoxRequest {
   readonly dealId: string;
   /** The summaries on the page, line by line. */
   readonly seen: readonly LineSummary[];
+  readonly total: SeenTotal;
 }
+export type SaveAnswer =
+  | { readonly used: UsedProposal }
+  | {
+      readonly problem: string;
+      readonly view?: Extract<BoxAnswer, { view: unknown }>["view"];
+    };
 
 /**
  * Saves the lines that the page shows, all or none, and opens the quote in place of this address.
- * When something has changed it answers with the box of now, and the person decides again.
+ * When something has changed it answers with the box of now, and the person decides again. A
+ * proposal that is saved already writes nothing: the answer says where its lines went.
  */
-export async function saveProposalAction(
-  save: BoxSave,
-): Promise<{ problem: string; view?: Extract<BoxAnswer, { view: unknown }>["view"] }> {
+export async function saveProposalAction(save: BoxSave): Promise<SaveAnswer> {
   const by = await caller();
   const locale = await requestLocale();
   const t = translator(locale);
@@ -64,20 +74,22 @@ export async function saveProposalAction(
   let quote: string;
   try {
     const { target, lines } = boxInput(save, locale);
-    const { quoteId } = await createQuoteWithLines(
+    const saved = await createQuoteWithLines(
       by.pool,
       by.company,
       by.person,
-      { ...target, id: save.id, title: save.title, dealId: save.dealId },
+      { ...target, id: save.id, title: save.title, dealId: save.dealId, total: save.total },
       lines.map((line, index) => {
         const seen = save.seen[index] as LineSummary;
         // Without a choice the category is the one that the page showed.
         return { ...line, category: line.category ?? seen?.category, seen };
       }),
     );
-    quote = quoteId;
+    if ("used" in saved) return { used: usedProposal(t, saved.used) };
+    quote = saved.quoteId;
   } catch (error) {
-    if (!(error instanceof QuoteLineRefusedError)) return { problem: proposalProblem(t, error) };
+    if (!(error instanceof QuoteLineRefusedError || error instanceof QuoteTotalError))
+      return { problem: proposalProblem(t, error) };
     const now = await showProposal(by.pool, by.company, by.person, save, locale);
     if ("problem" in now) return now;
     return { ...now, problem: t("quotes.proposal.changed") };

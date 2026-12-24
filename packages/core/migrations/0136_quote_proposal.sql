@@ -58,12 +58,24 @@ language sql stable set search_path='' as $$
 $$;
 revoke all on function weft.line_choices(jsonb,jsonb) from public;
 
+-- A quote that the customer already has: a link that opens, a signature that has started, or an order.
+create function weft.quote_held(q weft.quotes) returns boolean
+language sql stable set search_path='' as $$
+  select q.status='accepted'
+    or exists(select from weft.quote_shares s where s.company_id=q.company_id and s.quote_id=q.id and weft.quote_share_live(s))
+    or exists(select from weft.quote_signing_requests r where r.company_id=q.company_id and r.quote_id=q.id
+      and r.state='open' and r.expires_at>clock_timestamp())
+$$;
+revoke all on function weft.quote_held(weft.quotes) from public;
+
 -- Up to eight proposed lines for a contact, as a save would write them now: in a new quote, or in
--- one of its drafts. Each line has its summary or the reason of its refusal. Saves nothing.
+-- one of its drafts. Each line has its summary or the reason of its refusal. With a draft come its
+-- lines of now, for the total of the whole quote. `drafts` are the ones that can take the lines.
+-- Saves nothing.
 create function weft.quote_proposal(p_contact uuid,p_quote uuid,p_discount integer,p_language text,p_lines jsonb)
 returns jsonb language plpgsql stable security definer set search_path='' as $$
 declare person uuid:=weft.require_web_credential(); snap jsonb; total integer:=p_discount; allowed boolean;
-  l jsonb; rules jsonb; verdict jsonb; offer jsonb; shown jsonb:='[]'; reason text;
+  q weft.quotes; before jsonb; l jsonb; rules jsonb; verdict jsonb; offer jsonb; shown jsonb:='[]'; reason text;
 begin
   if not weft.quote_sales_on() then raise exception 'sales quotes are not enabled' using errcode='55000'; end if;
   select weft.catalog_can_read() and weft.grant_covers(person,'quote','update','{lines}',p_quote,array[c.site_id],c.assignee)
@@ -77,9 +89,11 @@ begin
     if total<>0 and snap->>'rule'='none' then
       raise exception 'invalid document discount' using errcode='22023'; end if;
   else
-    select q.tax_snapshot,q.discount_bps into snap,total from weft.quotes q
-      where q.id=p_quote and q.contact_id=p_contact and q.status='draft';
-    if snap is null then raise exception 'no draft of this contact' using errcode='42501'; end if;
+    select x.* into q from weft.quotes x where x.id=p_quote and x.contact_id=p_contact;
+    if weft.quote_held(q) then raise exception 'the customer already has this quote' using errcode='P3942'; end if;
+    if q.status is distinct from 'draft' then
+      raise exception 'no draft of this contact' using errcode='42501'; end if;
+    snap:=q.tax_snapshot; total:=q.discount_bps; before:=weft.quote_document_for(p_quote)->'lines';
   end if;
   if (jsonb_array_length(p_lines) between 1 and 8) is not true then
     raise exception 'a proposal has one to eight lines' using errcode='22023'; end if;
@@ -98,7 +112,45 @@ begin
     end;
     shown:=shown||jsonb_build_array(offer||jsonb_build_object('name',rules->'name','choices',weft.line_choices(rules,l->'data')));
   end loop;
-  return jsonb_build_object('tax',snap,'discountBps',total,'lines',shown);
+  return jsonb_build_object('tax',snap,'discountBps',total,'lines',shown,'before',before,'drafts',
+    (select coalesce(jsonb_agg(x.id),'[]') from weft.quotes x
+      where x.contact_id=p_contact and x.status='draft' and not weft.quote_held(x)));
 end $$;
 revoke all on function weft.quote_proposal(uuid,uuid,integer,text,jsonb) from public;
 grant execute on function weft.quote_proposal(uuid,uuid,integer,text,jsonb) to weft_business;
+
+-- A proposal is saved once in the company. The identifier of its first line comes from the proposal
+-- alone, and the fact of that line stays when somebody deletes the line. Null when it is not saved
+-- yet. The quote is null for a person who may not read it.
+create index quote_line_facts_line_idx on weft.quote_line_facts (company_id, line_id);
+create function weft.quote_proposal_place(p_line uuid) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare home record;
+begin
+  perform weft.require_web_credential();
+  select q.id,q.contact_id into home from weft.quote_line_facts f join weft.quotes q on q.id=f.quote_id
+    where f.line_id=p_line limit 1;
+  if home.id is null then return null; end if;
+  return jsonb_build_object('quote',(select jsonb_build_object('id',q.id,'number',q.number,'revision',q.revision,
+    'title',q.title) from weft.quotes_for(home.contact_id) q where q.id=home.id));
+end $$;
+revoke all on function weft.quote_proposal_place(uuid) from public;
+grant execute on function weft.quote_proposal_place(uuid) to weft_business;
+
+-- The first step of a save, under the locks of the lines that follow. The answer is the quote before
+-- them: the caller works out the total with the proposed lines and compares it with the one shown.
+create function weft.quote_proposal_start(p_quote uuid,p_contact uuid,p_line uuid) returns jsonb
+language plpgsql volatile security definer set search_path='' as $$
+declare q weft.quotes;
+begin
+  perform weft.require_web_credential();
+  perform weft.lock_team(weft.require_company());
+  select x.* into q from weft.quotes x where x.id=p_quote and x.contact_id=p_contact for update;
+  if q.id is null then raise exception 'no quote of this contact' using errcode='42501'; end if;
+  if weft.quote_proposal_place(p_line) is not null then
+    raise exception 'this proposal is saved already' using errcode='23505'; end if;
+  if weft.quote_held(q) then raise exception 'the customer already has this quote' using errcode='P3942'; end if;
+  return weft.quote_document_for(p_quote);
+end $$;
+revoke all on function weft.quote_proposal_start(uuid,uuid,uuid) from public;
+grant execute on function weft.quote_proposal_start(uuid,uuid,uuid) to weft_business;

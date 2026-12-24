@@ -1,24 +1,30 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The box of a proposal: what a plugin screen proposes, in the words of the signed card and with
-// the summary that a save would write. The address of its page carries only fields of that card.
+// The box of a proposal: lines of a plugin, in the words of the signed card and with the summary
+// that a save would write. The address of its page carries only fields of that card. It is a form
+// that is filled in already: anybody can write one, and the save checks it like any other.
 import {
   ActionDeniedError,
   type CheckedLineInput,
   type LineSummary,
   type PersonActor,
+  type ProposalPlace,
   type ProposedLine,
   previewQuoteProposal,
   QuoteDeniedError,
+  QuoteHeldError,
   QuoteInputError,
   QuoteNumberTakenError,
   QuoteSalesOffError,
   QuoteTaxError,
+  type SeenTotal,
+  seenTotal,
 } from "@weft/core";
 import type pg from "pg";
 import type { Locale } from "../i18n/locale";
 import { type Translate, translator } from "../i18n/translate";
 import { logEvent } from "./log";
 import { formatMinor, parseEuros } from "./money";
+import { quoteLabel } from "./quote-label";
 import { lineSentence } from "./quote-line";
 
 export function proposalHref(contact: string, id: string, lines: readonly ProposedLine[]): string {
@@ -54,10 +60,27 @@ export interface BoxView {
     /** Sent back unchanged with the save. */
     readonly seen?: LineSummary;
   }[];
+  /** Of the whole quote after the save, with the lines that a draft has already. */
   readonly total: string;
   readonly split: string;
+  /** The same total, sent back unchanged with the save. */
+  readonly seenTotal: SeenTotal;
+  /** For a draft: its total of now, and what the proposed lines cost by themselves. */
+  readonly draft?: { readonly before: string; readonly lines: string };
+  /** The drafts of the contact that can take the lines. */
+  readonly drafts: readonly string[];
 }
 export type BoxAnswer = { readonly view: BoxView } | { readonly problem: string };
+
+/** Where a proposal was saved, for the page. Without a label the person may not read that quote. */
+export interface UsedProposal {
+  readonly quote?: { readonly href: string; readonly label: string };
+}
+export function usedProposal(t: Translate, { quote }: ProposalPlace): UsedProposal {
+  if (!quote) return {};
+  const label = `${quoteLabel(t, quote)} · ${quote.title}`;
+  return { quote: { href: `/vendite/quotes/${quote.id}`, label } };
+}
 
 /** Hundredths of a percent. An empty field is no discount. */
 function percentage(raw: unknown): number {
@@ -93,6 +116,7 @@ export function proposalProblem(t: Translate, error: unknown): string {
   if (error instanceof RangeError) return t("quotes.proposal.numbers");
   if (error instanceof QuoteDeniedError || error instanceof ActionDeniedError)
     return t("quotes.proposal.denied");
+  if (error instanceof QuoteHeldError) return t("quotes.proposal.held");
   if (error instanceof QuoteSalesOffError) return t("quotes.notice.sales_off");
   if (error instanceof QuoteTaxError) return t("quotes.notice.tax_required");
   if (error instanceof QuoteNumberTakenError) return t("quotes.notice.number_taken");
@@ -138,6 +162,16 @@ export async function showProposal(
           }),
         })),
         total: amount(payableMinor),
+        seenTotal: seenTotal(found.totals),
+        drafts: found.drafts,
+        ...(found.before && {
+          draft: {
+            before: amount(found.before.payableMinor),
+            lines: amount(
+              found.lines.reduce((sum, { summary }) => sum + BigInt(summary?.grossMinor ?? 0), 0n),
+            ),
+          },
+        }),
         split: `${t("catalog.net")} ${amount(netMinor)} · ${t("catalog.vat")} ${amount(vatMinor)}`,
       },
     };

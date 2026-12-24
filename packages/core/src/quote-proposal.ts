@@ -2,6 +2,8 @@
 
 // Lines that a plugin screen proposes for a contact. One page shows them with the summary the
 // database makes, and one save writes all of them: in a new quote, or in a draft of the contact.
+// The page is a form that is filled in already. Nothing in it proves where the lines come from, so
+// the rights and the rules are checked again when it is saved.
 import { createHash } from "node:crypto";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
@@ -9,6 +11,7 @@ import { ActionFailedError } from "./audit.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
 import {
+  type ProposalStart,
   QUOTE_CREATED_REF,
   QUOTE_LINE_ADDED_REF,
   type QuoteLineAddInput,
@@ -21,7 +24,7 @@ import {
   type LineSummary,
   offerValues,
   optionalUuid,
-  QuoteDeniedError,
+  type Quote,
   type QuoteDocument,
   QuoteInputError,
   quoteDocumentOf,
@@ -86,13 +89,46 @@ export interface OfferedLine {
   readonly refusal?: { problem: string; part?: LineLabel; field?: LineLabel };
 }
 
+type Totals = NonNullable<QuoteDocument["totals"]>;
+
 export interface QuoteProposal {
   readonly tax: NonNullable<QuoteDocument["tax"]>;
   readonly discountBps: number;
   readonly lines: readonly OfferedLine[];
-  /** Of the lines with a summary. */
-  readonly totals: NonNullable<QuoteDocument["totals"]>;
+  /** Of the whole quote after the save: the lines of the draft and the proposed ones with a summary. */
+  readonly totals: Totals;
+  /** Of the draft as it is now. Null for a new quote. */
+  readonly before: Totals | null;
+  /** The drafts of this contact that this person can add the lines to. */
+  readonly drafts: readonly string[];
 }
+
+/** The total that the page shows. It goes back unchanged with the save, which compares it. */
+export type SeenTotal = Readonly<Record<(typeof TOTAL)[number], string>>;
+const TOTAL = ["netMinor", "vatMinor", "payableMinor"] as const;
+export const seenTotal = (totals: Totals): SeenTotal => ({
+  netMinor: String(totals.netMinor),
+  vatMinor: String(totals.vatMinor),
+  payableMinor: String(totals.payableMinor),
+});
+
+/** The total is not the one that the page showed. Nothing was saved. */
+export class QuoteTotalError extends Error {
+  constructor() {
+    super("the total of the quote changed");
+    this.name = "QuoteTotalError";
+  }
+}
+
+/** A quote with these lines at its end, worked out by the function of every quote. */
+function totalsWith(quote: object, before: readonly unknown[], added: readonly LineSummary[]) {
+  const lines = [...before, ...added.map((money) => ({ money }))];
+  const { totals } = quoteDocumentOf({ ...quote, lines });
+  if (!totals) throw new QuoteInputError("a quote without a tax");
+  return totals;
+}
+
+type Stored = Omit<QuoteProposal, "totals" | "before"> & { before: readonly unknown[] | null };
 
 /** What a save would write now, line by line. A refused line says why. Saves nothing. */
 export async function previewQuoteProposal(
@@ -118,22 +154,25 @@ export async function previewQuoteProposal(
     ];
     const found = await asViewer(pool, companyId, actor, async (client) => {
       const sql = "select weft.quote_proposal($1, $2, $3, $4, $5::jsonb) as found";
-      return (await client.query<{ found: Omit<QuoteProposal, "totals"> }>(sql, values)).rows[0]
-        ?.found;
+      return (await client.query<{ found: Stored }>(sql, values)).rows[0]?.found;
     });
-    const money = found?.lines.flatMap(({ summary }) => (summary ? [{ money: summary }] : []));
-    const { totals } = quoteDocumentOf({ ...found, lines: money });
-    if (!found || !totals) throw new QuoteInputError("no proposal");
-    return { ...found, totals };
+    if (!found) throw new QuoteInputError("no proposal");
+    const { before, ...rest } = found;
+    const added = found.lines.flatMap(({ summary }) => (summary ? [summary] : []));
+    return {
+      ...rest,
+      totals: totalsWith(rest, before ?? [], added),
+      before: before && totalsWith(rest, before, []),
+    };
   } catch (error) {
     refusal(error);
   }
 }
 
-/** The same proposal saved in the same place has the same lines, so a second save finds them. */
-function lineId(proposal: string, target: string, index: number): string {
+/** The identifier of a proposed line. It names no destination, so a proposal has one place. */
+function lineId(proposal: string, index: number): string {
   const bytes = createHash("sha256")
-    .update(`weft.proposal:${proposal}:${target}:${index}`)
+    .update(`weft.proposal:${proposal}:${index}`)
     .digest()
     .subarray(0, 16);
   bytes[6] = ((bytes[6] ?? 0) & 0x0f) | 0x80;
@@ -141,34 +180,25 @@ function lineId(proposal: string, target: string, index: number): string {
   return bytes.toString("hex").replace(/^(.{8})(.{4})(.{4})(.{4})(.{12})$/, "$1-$2-$3-$4-$5");
 }
 
-/** Whether this proposal is already in a quote of this contact that the person may read. */
-async function saved(
-  pool: pg.Pool,
-  companyId: string,
-  actor: PersonActor,
-  contactId: string,
-  quoteId: string,
-  line?: string,
-): Promise<boolean> {
-  return asViewer(pool, companyId, actor, async (client) => {
-    const { rows } = await client.query<{ found: boolean }>(
-      `select exists(select from weft.quotes_for($1) q where q.id = $2)
-         and ($3::uuid is null or weft.quote_document_for($2)->'lines' @> jsonb_build_array(jsonb_build_object('id', $3::uuid))) as found`,
-      [contactId, quoteId, line ?? null],
-    );
-    return rows[0]?.found === true;
-  });
+/** Where a proposal was saved. The quote is null for a person who may not read it. */
+export interface ProposalPlace {
+  readonly quote: Pick<Quote, "id" | "number" | "revision" | "title"> | null;
 }
 
-/** Whether the quote that this proposal would create exists. Its page takes the place of the box. */
-export async function proposalSaved(
+/** The place of this proposal, also when its lines were deleted later. Null when it is not saved. */
+export async function proposalPlace(
   pool: pg.Pool,
   companyId: string,
   actor: PersonActor,
-  contactId: string,
-  id: string,
-): Promise<boolean> {
-  return saved(pool, companyId, actor, uuidOf(contactId, "a contact"), uuidOf(id, "a proposal"));
+  id: unknown,
+): Promise<ProposalPlace | null> {
+  const first = lineId(uuidOf(id, "a proposal"), 0);
+  return asViewer(pool, companyId, actor, async (client) => {
+    const sql = "select weft.quote_proposal_place($1) as place";
+    return (
+      (await client.query<{ place: ProposalPlace | null }>(sql, [first])).rows[0]?.place ?? null
+    );
+  });
 }
 
 /** `id` names the proposal, and the quote that it creates. It exists before the page opens. */
@@ -176,13 +206,16 @@ export type ProposalSave = ProposalTarget & {
   readonly id: unknown;
   readonly title?: unknown;
   readonly dealId?: unknown;
+  /** The total that the page showed. */
+  readonly total: SeenTotal;
 };
 export type SeenLine = CheckedLineInput & { readonly seen: LineSummary };
 
 /**
  * Creates a quote with these lines, or adds them to a draft, in one transaction. Each line carries
- * `seen`, the summary that the page showed. One line that is refused or has changed stops all of
- * them. The same `id` again changes nothing: the answer is the same quote.
+ * `seen`, the summary that the page showed. One line that is refused or has changed, or another
+ * total, stops all of them. The same `id` again writes nothing, whatever the destination: the
+ * answer is the place of the first save.
  */
 export async function createQuoteWithLines(
   pool: pg.Pool,
@@ -190,36 +223,48 @@ export async function createQuoteWithLines(
   actor: PersonActor,
   save: ProposalSave,
   lines: readonly SeenLine[],
-): Promise<{ readonly quoteId: string; readonly already: boolean }> {
+): Promise<{ readonly quoteId: string } | { readonly used: ProposalPlace }> {
   try {
-    const proposal = uuidOf(save.id, "a proposal");
+    const id = uuidOf(save.id, "a proposal");
     const contactId = uuidOf(save.contactId, "a contact");
     const draft = optionalUuid(save.quoteId, "a quote");
     if (lines.length < 1 || lines.length > MAX_PROPOSED_LINES)
       throw new QuoteInputError("a proposal has one to eight lines");
-    const quoteId = draft ?? proposal;
+    const quoteId = draft ?? id;
     const inputs = lines.map(
       (line, index): Pick<QuoteLineAddInput, "lineId" | "checked"> => ({
-        lineId: lineId(proposal, quoteId, index),
+        lineId: lineId(id, index),
         checked: [...offerValues(line), JSON.stringify(line.seen ?? null)],
       }),
     );
-    const first = inputs[0]?.lineId;
-    const found = () =>
-      saved(pool, companyId, actor, contactId, quoteId, draft ? first : undefined);
+    const proposal: ProposalStart = {
+      contactId,
+      firstLine: lineId(id, 0),
+      agree(stored) {
+        const quote = stored as { lines: readonly unknown[] };
+        const now = seenTotal(
+          totalsWith(
+            quote,
+            quote.lines,
+            lines.map(({ seen }) => seen),
+          ),
+        );
+        if (TOTAL.some((part) => now[part] !== save.total?.[part])) throw new QuoteTotalError();
+      },
+    };
     const input = draft
-      ? { ...inputs[0], more: inputs.slice(1) }
+      ? { ...inputs[0], more: inputs.slice(1), proposal }
       : {
           contactId,
           dealId: optionalUuid(save.dealId, "a deal"),
           title: titleOf(save.title),
           discountBps: discountOf(save.discountBps),
           lines: inputs,
+          proposal,
         };
-    if (await found()) return { quoteId, already: true };
-    // A draft of another contact is not in the reach of this proposal.
-    if (draft && !(await saved(pool, companyId, actor, contactId, draft)))
-      throw new QuoteDeniedError();
+    const place = () => proposalPlace(pool, companyId, actor, id);
+    const used = await place();
+    if (used) return { used };
     // Refused before the action, so no failed fact; the action checks again.
     await requireSalesBarrier();
     try {
@@ -232,12 +277,14 @@ export async function createQuoteWithLines(
         input,
       });
     } catch (error) {
-      // Two taps at once: the second waits for the first and then finds its rows.
-      const { code } = Object(error instanceof ActionFailedError ? error.cause : error);
-      if (code === "23505" && (await found())) return { quoteId, already: true };
+      const cause = error instanceof ActionFailedError ? error.cause : error;
+      if (cause instanceof QuoteTotalError) throw cause;
+      // Two saves at once: the second waits for the first and then finds its place.
+      const saved = Object(cause).code === "23505" ? await place() : null;
+      if (saved) return { used: saved };
       throw error;
     }
-    return { quoteId, already: false };
+    return { quoteId };
   } catch (error) {
     refusal(error);
   }

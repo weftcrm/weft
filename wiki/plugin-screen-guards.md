@@ -88,10 +88,10 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `offer-refused`       | A line that cannot be saved opens no page.                            | PostgreSQL 19 |
 | `offer-form`          | The server takes a kind and data, and nothing beside them.            | PostgreSQL 19 |
 | `offer-size`          | A proposal has at most 4,000 characters.                              | PostgreSQL 19 |
-| `offer-reopened`      | The address of a saved proposal leads to its quote.                   | PostgreSQL 19 |
+| `offer-reopened`      | The address of a saved proposal says where its lines are.             | PostgreSQL 19 |
 | `offer-waits`         | A changed summary waits for the person.                               | PostgreSQL 19 |
-| `offer-twice`         | The same proposal saves one quote.                                    | PostgreSQL 19 |
-| `offer-draft`         | A proposal goes only into a draft of its contact.                     | PostgreSQL 19 |
+| `offer-twice`         | The same proposal is saved once, and the answer says where.           | PostgreSQL 19 |
+| `offer-total`         | A save needs the total of the whole quote that the page showed.       | PostgreSQL 19 |
 | `published-tab`       | A published installation shows only the links of the tab.             | PostgreSQL 19 |
 | `served-package`      | The document and the check belong to the package that was asked for.  | PostgreSQL 19 |
 | `contact-opening`     | Without the contact, the opening and the check say one thing.         | PostgreSQL 19 |
