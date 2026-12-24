@@ -5,7 +5,10 @@ import { describe, expect, it, vi } from "vitest";
 const state = vi.hoisted(() => ({ problem: undefined as string | undefined }));
 vi.mock("react", async (original) => ({
   ...(await original<typeof import("react")>()),
-  useActionState: () => [{ attempt: 1, problem: state.problem }, () => undefined],
+  useActionState: (_: unknown, start: object) => [
+    { ...start, attempt: 1, problem: state.problem },
+    () => undefined,
+  ],
 }));
 const { none } = vi.hoisted(() => ({ none: () => undefined }));
 vi.mock("../app/vendite/quotes/letter-actions", () => ({
@@ -104,6 +107,7 @@ describe("quote letter and supplier link controls", () => {
       renderToStaticMarkup(
         <Documents
           quote="q"
+          person="p"
           it={it}
           lines={["one"]}
           accepted={accepted}

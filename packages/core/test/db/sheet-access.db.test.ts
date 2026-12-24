@@ -581,23 +581,30 @@ it("lists the documents of a quote with the access of the reader", async () => {
   });
 });
 
-it("tells an open page when a document may no longer be read", async () => {
+it("tells an open page when what it listed may no longer be opened", async () => {
   const made = await production({ who: seller, second: true });
-  const { id } = await preview(seller, made.quote, made.line);
-  const check = (who: WebActor) =>
-    docs.documentStillReadable({ pool: business, companyId: company, actor: who }, made.quote, id);
-  expect(await check(seller), "own preview").toBe(true);
+  const held = { ...(await list(seller, made.quote)), writes: true };
+  expect(held.lines).toEqual([made.line]);
+  const check = (who: WebActor, more: object = {}) =>
+    docs.documentsStillOpen({ pool: business, companyId: company, actor: who }, made.quote, {
+      ...held,
+      ...more,
+    });
+  expect(await check(seller), "own page").toBe(true);
+  // An issue uses up the preview. The page may still show the link.
+  await issue(seller, made.quote, made.line);
+  expect(await check(seller), "after the issue").toBe(true);
+  expect(await check(seller, { originals: [randomUUID()] }), "lost original").toBe(false);
   const events = await admin.query(
     "select from weft.plugin_document_events where quote_id=$1 and decision not in ('preview')",
     [made.quote],
   );
   expect(events.rowCount).toBe(0);
-  // A move also deletes the previews. Here they stay, so that only the check can refuse.
   // The seller keeps the buyer and the quote, but not the second person of the sheet.
   await assign(made.people[1] ?? "", owner, false);
-  expect(await check(seller), "preview after the move").toBe(false);
+  expect(await check(seller), "without the second person").toBe(false);
   await assign(made.contact, owner, false);
-  expect(await check(owner), "preview of another person").toBe(false);
+  expect(await check(seller), "without the quote").toBe(false);
 });
 
 // ---- Flows -----------------------------------------------------------------
@@ -986,7 +993,7 @@ it("gives the same answer in every reader for each right that is taken away", as
       [company, confirmation, second],
     );
     const asset = await issue(who, made.quote, made.line);
-    const shown = await preview(who, made.quote, made.line);
+    const held = { ...(await list(who, made.quote)), writes: true };
     vi.restoreAllMocks();
     vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
     const own = await person("Table own", who);
@@ -1034,10 +1041,10 @@ it("gives the same answer in every reader for each right that is taken away", as
         number: facts.includes("core.plugin.number.assigned"),
         pdf: facts.includes("core.asset.linked"),
         link: (await history(who, "quote", made.quote)).includes("core.quote.share_issued"),
-        page: await docs.documentStillReadable(
+        page: await docs.documentsStillOpen(
           { pool: business, companyId: company, actor: who },
           made.quote,
-          shown.id,
+          held,
         ),
         // The id of a sheet that the person can open is taken. Any other id is free.
         replay: repeated.status === "version_changed",

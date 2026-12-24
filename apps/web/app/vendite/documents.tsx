@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
 import type { DocumentList, documentSettings } from "@weft/core";
-import { startTransition, useActionState, useEffect, useRef, useState } from "react";
+import { useActionState, useEffect, useEffectEvent, useRef, useState } from "react";
 import { Input } from "../../ui/input";
 import { Submit } from "../../ui/submit";
 import { type DocumentState, documentAction } from "./document-actions";
-import { watchDocument } from "./document-check";
 
 export function DocumentSettings({
   it,
@@ -101,6 +100,7 @@ export function DocumentSettings({
 
 interface DocumentsProps {
   quote: string;
+  person: string;
   list: DocumentList;
   it: boolean;
   order?: string;
@@ -108,54 +108,74 @@ interface DocumentsProps {
   accepted?: boolean;
 }
 
-export function Documents({ quote, list, it, order, lines, accepted }: DocumentsProps) {
-  // The file is held apart from the rest of the answer, so that it can leave the page alone.
-  const [file, setFile] = useState<{ id: string; pdf: string }>();
-  const [removed, setRemoved] = useState(false);
-  // So is the link of an issue. Without its address, it is a link that the page may not show.
-  const [issued, setIssued] = useState<{ url?: string }>();
-  // Every request and every refusal takes the next number. A document that arrives under an
-  // earlier number is old: it changes nothing, so the message about the refusal stays, and so
-  // does the preview with its excluded fields. An answer without a document is never old: it
-  // says what happened. But whoever is at the page after a refusal may be another person, so an
-  // issue sent before it says only where to find the document, never its link.
-  const turn = useRef(0);
-  const refusal = useRef(0);
-  const [state, send] = useActionState(
-    async (
-      previous: Omit<DocumentState, "pdf" | "url">,
-      request: { turn: number; data: FormData },
-    ) => {
-      const { pdf, url, ...rest } = await documentAction({}, request.data);
-      const current = request.turn === turn.current;
-      if (pdf && !current) return previous;
-      const refused = request.turn < refusal.current;
-      const done = request.data.get("mode") === "confirm" && (url || rest.id);
-      startTransition(() => {
-        if (current) {
-          setFile(pdf && rest.id ? { id: rest.id, pdf } : undefined);
-          setRemoved(false);
-        }
-        setIssued(done && refused ? {} : url ? { url } : undefined);
-      });
-      return rest;
+/** What an action started: after how many refusals, and with which list on the page. */
+type Started = { refusals: number; list: DocumentList };
+type Issue = Started & { url: string | undefined };
+type Block = Started & { state: DocumentState; issue: Issue | undefined };
+
+export function Documents({ quote, person, list, it, order, lines, accepted }: DocumentsProps) {
+  // One rule for the whole block. While it shows or waits for a file, a pending confirmation or
+  // a link, it asks whether the person may still open all that it listed. A refusal closes all
+  // that was started before it, whenever its answer arrives. A link is shown only after a yes
+  // to a question asked after its issue.
+  const [access, setAccess] = useState<{ refusals: number; yes?: Issue | undefined }>({
+    refusals: 0,
+  });
+  const [{ state, issue, ...started }, send, waiting] = useActionState(
+    async (previous: Block, form: FormData): Promise<Block> => {
+      const from = { refusals: access.refusals, list };
+      const state = await documentAction({}, form);
+      const done = !state.pdf && (state.url || state.id);
+      const kept = form.get("mode") === "revoke" ? undefined : previous.issue;
+      return { ...from, state, issue: done ? { ...from, url: state.url } : kept };
     },
-    {},
+    { refusals: 0, list, state: {}, issue: undefined },
   );
-  const action = (data: FormData) => {
-    turn.current++;
-    send({ turn: turn.current, data });
-  };
-  const shown = file?.id;
+  const open = started.refusals === access.refusals;
+  const lost = issue && issue.refusals < access.refusals;
+  const shown = open ? state : {};
+  const link = issue?.url && !lost ? issue : undefined;
+  const held = [waiting && list, shown.pdf && started.list, link?.list].filter((l) => !!l);
+  const asking = useRef(false);
+  // A plain request, one at a time: a server action would make the person's actions wait. Any
+  // answer that is not a yes is a refusal: a no, an ended session, an error or 20 seconds.
+  const check = useEffectEvent(async () => {
+    if (asking.current || !held.length || document.visibilityState !== "visible") return;
+    asking.current = true;
+    const yes = await fetch("/vendite/quotes/document", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({
+        quote,
+        person,
+        lines: held.flatMap((l) => l.lines),
+        originals: held.flatMap((l) => l.originals),
+        writes: held.some((l) => l.suppliers),
+      }),
+    })
+      .then(async (response) => response.ok && (await response.json()).open === true)
+      .catch(() => false);
+    asking.current = false;
+    setAccess(({ refusals }) => (yes ? { refusals, yes: link } : { refusals: refusals + 1 }));
+  });
   useEffect(() => {
-    if (!shown) return;
-    return watchDocument(quote, shown, () => {
-      refusal.current = ++turn.current;
-      setFile(undefined);
-      setIssued((link) => link && {});
-      setRemoved(true);
-    });
-  }, [quote, shown]);
+    const ask = () => void check();
+    const timer = setInterval(ask, 15000);
+    const stop = new AbortController();
+    for (const event of ["focus", "online", "pageshow", "visibilitychange"])
+      window.addEventListener(event, ask, { signal: stop.signal });
+    return () => {
+      clearInterval(timer);
+      stop.abort();
+    };
+  }, []);
+  // At once when an issue ends, or right after the question that was then on its way.
+  useEffect(() => {
+    if (link && access.yes !== link) check();
+  }, [link, access]);
   const hidden = <input type="hidden" name="quote" value={quote} />;
   if (!list.active && !list.originals.length) return null;
   return (
@@ -183,7 +203,7 @@ export function Documents({ quote, list, it, order, lines, accepted }: Documents
                     ? "Da verificare"
                     : "Pending"}
               </summary>
-              <form action={action}>
+              <form action={send}>
                 {hidden}
                 <input type="hidden" name="mode" value="verify" />
                 <input type="hidden" name="order" value={order} />
@@ -211,7 +231,7 @@ export function Documents({ quote, list, it, order, lines, accepted }: Documents
             </details>
           ) : null}
           {list.active ? (
-            <form action={action}>
+            <form action={send}>
               {hidden}
               <input type="hidden" name="order" value={order} />
               <input type="hidden" name="mode" value="preview" />
@@ -219,7 +239,7 @@ export function Documents({ quote, list, it, order, lines, accepted }: Documents
             </form>
           ) : null}
           {list.originals.map((id) => (
-            <form key={id} action={action}>
+            <form key={id} action={send}>
               {hidden}
               <input type="hidden" name="mode" value="original" />
               <input type="hidden" name="id" value={id} />
@@ -231,7 +251,7 @@ export function Documents({ quote, list, it, order, lines, accepted }: Documents
         <>
           {lines?.map((line, i) =>
             !list.lines.includes(line) ? null : (
-              <form key={line} className="quote-actions" action={action}>
+              <form key={line} className="quote-actions" action={send}>
                 {hidden}
                 <input type="hidden" name="line" value={line} />
                 <input type="hidden" name="mode" value="preview" />
@@ -256,7 +276,7 @@ export function Documents({ quote, list, it, order, lines, accepted }: Documents
           )}
           {/* Never depends on the links this person sees: that would say that others exist. */}
           {accepted ? (
-            <form action={action}>
+            <form action={send}>
               {hidden}
               <input type="hidden" name="mode" value="revoke" />
               <p className="field__hint">
@@ -269,58 +289,59 @@ export function Documents({ quote, list, it, order, lines, accepted }: Documents
           ) : null}
         </>
       )}
-      {issued && !issued.url ? (
+      {lost ? (
         <p role="status">
           {it
-            ? "Il documento potrebbe essere stato emesso. Chi accede di nuovo lo trova nell’elenco."
-            : "The document may have been issued. A person who signs in again finds it in the list."}
+            ? "Il documento potrebbe essere stato emesso. "
+            : "The document may have been issued. "}
           {order
-            ? null
+            ? it
+              ? "Chi ha ancora accesso lo trova nell’elenco."
+              : "A person who still has access finds it in the list."
             : it
-              ? " Il link non è mostrato qui. Dalla stessa riga si crea un nuovo link, con Anteprima e poi Conferma emissione: il nuovo link chiude quello precedente."
-              : " The link is not shown here. The same line creates a new link, with Preview and then Confirm issue: the new link closes the previous one."}
+              ? "Il link non è mostrato qui. Chi ha ancora accesso lo trova nell’elenco e da lì può creare un nuovo link, che chiude quello precedente."
+              : "The link is not shown here. A person who still has access finds it in the list and can create a new link there, which closes the previous one."}
         </p>
-      ) : state.message ? (
-        <p role="status">{state.message}</p>
       ) : null}
-      {removed ? (
+      {state.message && (open || !lost) ? <p role="status">{state.message}</p> : null}
+      {open ? null : (
         <p role="status">
           {it
             ? "Il documento non è più in questa pagina. Aprilo di nuovo."
             : "The document is no longer on this page. Open it again."}
         </p>
-      ) : null}
-      {file ? (
+      )}
+      {shown.pdf ? (
         <a
           download="document.pdf"
-          href={"data:application/pdf;base64," + file.pdf.replace(/\s/g, "")}
+          href={"data:application/pdf;base64," + shown.pdf.replace(/\s/g, "")}
         >
           document.pdf
         </a>
       ) : null}
-      {state.excluded?.length ? (
+      {shown.excluded?.length ? (
         <p>
-          {it ? "Campi esclusi" : "Excluded fields"} · {state.excluded.join(", ")}
+          {it ? "Campi esclusi" : "Excluded fields"} · {shown.excluded.join(", ")}
         </p>
       ) : null}
-      {state.supplier ? (
+      {shown.supplier ? (
         <p>
-          {it ? "Fornitore" : "Supplier"} · {state.supplier}
+          {it ? "Fornitore" : "Supplier"} · {shown.supplier}
         </p>
       ) : null}
-      {state.reference ? <p>{state.reference}</p> : null}
-      {state.pendingIssue && (order || accepted) ? (
-        <form action={action}>
+      {shown.reference ? <p>{shown.reference}</p> : null}
+      {shown.pendingIssue && (order || accepted) ? (
+        <form action={send}>
           {hidden}
           <input type="hidden" name="mode" value="confirm" />
-          <input type="hidden" name="id" value={state.id} />
+          <input type="hidden" name="id" value={shown.id} />
           {!order ? <input type="hidden" name="line" value="supplier" /> : null}
           <Submit primary label={it ? "Conferma emissione" : "Confirm issue"} />
         </form>
       ) : null}
-      {issued?.url ? (
+      {link && access.yes === link ? (
         <p className="form__notice">
-          {it ? "Copia ora il link." : "Copy the link now."} <code>{issued.url}</code>
+          {it ? "Copia ora il link." : "Copy the link now."} <code>{link.url}</code>
         </p>
       ) : null}
     </section>

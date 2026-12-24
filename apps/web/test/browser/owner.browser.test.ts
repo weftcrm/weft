@@ -8812,13 +8812,13 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         };
         expect(await ask()).toBe(200);
         await expect(documents.locator("a[download]")).toHaveCount(1);
-        // Any refusal removes the file and nothing else.
+        // Any refusal closes the block: the file goes, with all that was said about it.
         await page.route(checked, (route) => route.fulfill({ status: 403, body: "" }), {
           times: 1,
         });
         expect(await ask()).toBe(403);
         await expect(documents.locator("a[download]")).toHaveCount(0);
-        await expect(documents).toContainText("Campi esclusi");
+        await expect(documents).not.toContainText("Campi esclusi");
         await expect(documents.getByRole("status")).toHaveText(
           "Il documento non è più in questa pagina. Aprilo di nuovo.",
         );
@@ -8837,9 +8837,6 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await open();
         await expect(file).toHaveCount(1);
         await expect(gone).toHaveCount(0);
-        // The rest of the preview is still on the page: an answer that is not used leaves it.
-        const kept = documents.getByText(/^Campi esclusi · /);
-        const fields = (await kept.textContent()) ?? "";
         const refusedOpening = await holdAnswer(page);
         await open();
         await refusedOpening.answered;
@@ -8852,7 +8849,6 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await expect(documents.locator("button[aria-busy=true]")).toHaveCount(0);
         await expect(file).toHaveCount(0);
         await expect(gone).toHaveCount(1);
-        await expect(kept).toHaveText(fields);
         // The second request waits for the first one, so the page shows the first answer, if at
         // all, while the second is still held.
         const first = await holdAnswer(page);
@@ -8864,7 +8860,6 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         await second.answered;
         await expect(file).toHaveCount(0);
         await expect(gone).toHaveCount(1);
-        await expect(kept).toHaveText(fields);
         await second.release();
         await expect(file).toHaveCount(1);
         await expect(gone).toHaveCount(0);
@@ -8976,8 +8971,8 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           await expect(documents).toContainText(
             "La revoca chiude tutti i link di questo preventivo, anche quello del preventivo intero e quelli che potresti non vedere.",
           );
-          // The link of an issue is shown once. A refusal while its answer is on the way hides it:
-          // the page says how to find the document and how to replace the link.
+          // The link of an issue is shown once, after a real yes. A refusal while its answer is on
+          // the way hides it: the page says where the document is and how to replace the link.
           const link = documents.locator("code", { hasText: "/files/s?file=" });
           const listed = documents.locator("form span", { hasText: / · [0-9a-f-]{36}$/ });
           const issue = async (refused: boolean) => {
@@ -8988,9 +8983,13 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
             await confirm.click();
             await answer.answered;
             if (refused) {
-              const checked = page.waitForResponse("**/vendite/quotes/document");
+              const checked = "**/vendite/quotes/document";
+              const refusal = page.waitForResponse((r) => r.status() === 403);
+              await page.route(checked, (route) => route.fulfill({ status: 403, body: "" }), {
+                times: 1,
+              });
               await page.evaluate(() => window.dispatchEvent(new Event("online")));
-              expect((await checked).status()).toBe(403);
+              await refusal;
               await expect(documents.locator("a[download]")).toHaveCount(0);
             }
             await answer.release();
@@ -8998,7 +8997,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
           };
           await issue(true);
           await expect(documents).toContainText("Il documento potrebbe essere stato emesso.");
-          await expect(documents).toContainText("il nuovo link chiude quello precedente");
+          await expect(documents).toContainText("che chiude quello precedente");
           await expect(link).toHaveCount(0);
           await page.reload();
           await expect(link).toHaveCount(0);

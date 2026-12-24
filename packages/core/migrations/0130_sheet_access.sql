@@ -141,17 +141,6 @@ begin
     ('weft.quote_share_for(uuid)',
       'and revoked_at is null',
       'and revoked_at is null and line_id is null'),
-    -- An open page asks again whether its document may still be read.
-    ('weft.plugin_document(text,uuid,jsonb,bytea)',
-      'if p_mode=''original'' then',
-      'if p_mode in (''original'',''check'') then'),
-    ('weft.plugin_document(text,uuid,jsonb,bytea)',
-      'and id=(p_options->>''id'')::uuid and issued_at is not null;',
-      'and id=(p_options->>''id'')::uuid and (issued_at is not null or (p_mode=''check'' and actor=viewer));'),
-    ('weft.plugin_document(text,uuid,jsonb,bytea)',
-      'return jsonb_build_object(''pdf''',
-      'if p_mode=''check'' then return ''{}''; end if;
-    return jsonb_build_object(''pdf'''),
     -- A flow reads the sheet of an owner flow only when it is one itself.
     ('weft.flow_source_before_purpose(uuid,weft.plugins,uuid,jsonb,uuid)',
       'or weft.record_web_owner(viewer))',

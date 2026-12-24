@@ -34,7 +34,6 @@ const REPEAT = "answers a repeated id of a hidden sheet as an unknown one";
 const TABLE = "gives the same answer in every reader for each right that is taken away";
 const KEPT = "keeps the older rows of the owner out of an open flow";
 const COPY = "asks for the present access in the history of a restored copy";
-const PAGE = "tells an open page when a document may no longer be read";
 
 export const MUTANTS: Readonly<Record<string, RecordMutant>> = {
   file: mutant(
@@ -258,20 +257,6 @@ export const MUTANTS: Readonly<Record<string, RecordMutant>> = {
     flow,
     "request_key:=md5(request_key::text||viewer::text)::uuid;",
     "request_key:=gen_random_uuid();",
-  ),
-  page: mutant(
-    PAGE,
-    "preview of another person",
-    api,
-    "(p_mode='check' and actor=viewer)",
-    "p_mode='check'",
-  ),
-  page_access: mutant(
-    PAGE,
-    "preview after the move",
-    api,
-    "if weft.document_readable(viewer,q.contact_id,d) is not true",
-    "if false",
   ),
   locks: mutant(
     "takes the team lock before it writes the acceptance of a weaker erasure",

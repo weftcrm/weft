@@ -103,11 +103,19 @@ export async function verifyDocumentCase(
 export function originalDocument(client: Client, quote: string, id: string) {
   return request<{ pdf: string }>(client, "original", quote, { id });
 }
-/** Whether the person may still read a document that an open page shows. */
-export async function documentStillReadable(client: Client, quote: string, id: string) {
+/** Whether the person may still open all that an open page listed. */
+export async function documentsStillOpen(
+  client: Client,
+  quote: string,
+  held: { lines: string[]; originals: string[]; writes: boolean },
+) {
   try {
-    await request(client, "check", quote, { id });
-    return true;
+    const now = await documentList(client, quote);
+    return (
+      (!held.writes || !!now.suppliers) &&
+      held.lines.every((line) => now.lines.includes(line)) &&
+      held.originals.every((id) => now.originals.includes(id))
+    );
   } catch (error) {
     if (["P0002", "42501"].includes((error as { code?: string }).code ?? "")) return false;
     throw error;
