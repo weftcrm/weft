@@ -67,6 +67,33 @@ describe("notifications pages", () => {
 
 const ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 
+describe("a contact given to another person", () => {
+  it("names who gave it, and opens only what the person still reads", () => {
+    const row = (kind: "contact_received" | "contact_lost", canOpen: boolean) =>
+      renderToStaticMarkup(
+        NotificationItem({
+          entry: {
+            id: ID,
+            createdAt: "2026-07-01T10:00:00Z",
+            read: false,
+            kind,
+            canOpen,
+            actorName: "Sara",
+          },
+          t: translator("en"),
+          when: new Intl.DateTimeFormat("en", { timeZone: "UTC" }),
+          markRead: false,
+        }),
+      );
+    expect(row("contact_received", true)).toContain("Sara gave you a contact.");
+    expect(row("contact_received", true)).toContain("<form");
+    expect(row("contact_lost", false)).toContain(
+      "Sara gave one of your contacts to another person.",
+    );
+    expect(row("contact_lost", false)).not.toContain("<form");
+  });
+});
+
 describe("the way back to a notification through sign-in", () => {
   afterEach(() => {
     vi.unstubAllEnvs();

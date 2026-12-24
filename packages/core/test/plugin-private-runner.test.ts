@@ -146,6 +146,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0133_record_series.sql",
     "packages/core/migrations/0134_sheet_access.sql",
     "packages/core/migrations/0135_interactive_person.sql",
+    "packages/core/migrations/0136_contact_handover.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",

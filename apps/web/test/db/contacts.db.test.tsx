@@ -59,12 +59,14 @@ import {
   checkDuplicatesAction,
   createContactAction,
   findContactsAction,
+  handOverAction,
   mergeAction,
   setStatusAction,
   unmergeAction,
 } from "../../app/contacts/actions";
 import NewContactPage from "../../app/contacts/new/page";
 import { viewer } from "../../app/contacts/read";
+import { undoHistoryAction } from "../../app/history/actions";
 import { POST as pluginAction } from "../../app/plugins/[pluginId]/actions/route";
 import {
   addPerson,
@@ -1398,6 +1400,109 @@ describe("bulk status and saved views on the list", () => {
     expectLacks(html, "Contacts shown:");
     expectLacks(html, 'aria-label="Saved views"');
     expectLacks(html, 'aria-label="Find contacts"');
+  });
+});
+
+describe("handing a contact over on the web", () => {
+  it("lets Giulia give Bruno and his wife to a colleague, who gives him back from the history", async () => {
+    const nora = { name: "Nora", email: "nora@example.test", password: "una password per Nora" };
+    as(full.marco);
+    await expectEnds(addPerson(form({ ...nora, confirm: nora.password })), {
+      redirect: "/settings?done=person#team",
+    });
+    const id = await idOf(nora.email);
+    const giulia = await idOf(GIULIA.email);
+    as(full.marco);
+    await expectEnds(setRoles(form({ person: id, role: await readyRole("sales") })), {
+      redirect: "/settings?done=roles#team",
+    });
+    as(full.marco);
+    await expectEnds(setSites(form({ person: id, site: sites.Milano as string })), {
+      redirect: "/settings?done=sites#team",
+    });
+    const add = async (name: string) => {
+      as(full.giulia);
+      await createContactAction(form({ kind: "person", name, site: sites.Milano as string })).catch(
+        () => undefined,
+      );
+      return contactNamed(name);
+    };
+    const bruno = await add("Bruno");
+    const wife = await add("Bruna");
+    await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+    await admin.query(
+      "insert into weft.contact_relations(company_id,first_id,second_id,type,revision) values($1,least($2::uuid,$3::uuid),greatest($2::uuid,$3::uuid),'family',gen_random_uuid())",
+      [company, bruno, wife],
+    );
+    // The page of a read-only colleague and of the giver, before and after the choice.
+    expectLacks(await page(full.carla, bruno), "Give to a colleague");
+    const first = await page(full.giulia, bruno);
+    expectHolds(first, 'name="giveTo"');
+    expectHolds(first, ">Nora</option>");
+    expectLacks(first, ">Luca</option>");
+    const second = await page(full.giulia, bruno, { giveTo: id });
+    expectHolds(second, "Give to Nora");
+    expectHolds(second, "Nothing stops.");
+    expectHolds(second, `value="${wife}:${giulia}"`);
+
+    const entries = { contact: bruno, from: giulia, to: id, return: "/contacts?view=mine" };
+    as(full.giulia);
+    await expectListAnswer(
+      handOverAction(form({ ...entries, family: `${wife}:${giulia}` })),
+      "done",
+      "handed_over",
+    );
+    expectHolds(
+      await list(full.giulia, { done: "handed_over", n: randomUUID() }),
+      "The contact now belongs to the new person.",
+    );
+    expect(
+      await count(
+        "select count(*)::integer as n from weft.contacts where id = any($1) and assignee = $2",
+        [[bruno, wife], id],
+      ),
+    ).toBe(2);
+
+    // Giulia still has the old page open: the list tells her who has him now.
+    as(full.giulia);
+    await expectListAnswer(handOverAction(form(entries)), "moved", bruno);
+    expectHolds(
+      await list(full.giulia, { moved: bruno, n: randomUUID() }),
+      "Meanwhile it passed to Nora. Nothing changed.",
+    );
+    expectLacks(await list(full.luca, { moved: bruno, n: randomUUID() }), "Nora");
+
+    // The owner had the old page open too, and still reads the contact.
+    as(full.marco);
+    await expectEnds(handOverAction(form(entries)), {
+      redirect: `/contacts/${bruno}?handover=passed&from=%2Fcontacts%3Fview%3Dmine#contact-channels`,
+    });
+    expectHolds(
+      await page(full.marco, bruno, { handover: "passed" }),
+      "Meanwhile it passed to Nora. Nothing changed.",
+    );
+
+    full.nora = await signIn(nora);
+    const history = await page(full.nora, bruno);
+    expectHolds(history, "From Giulia to Nora");
+    const fact = await admin.query<{ id: string }>(
+      "select id::text from weft.audit_facts where target_id = $1 and action_id = 'core.contact.handed_over' and outcome = 'succeeded'",
+      [bruno],
+    );
+    as(full.nora);
+    await expectEnds(
+      undoHistoryAction(form({ kind: "contact", record: bruno, fact: fact.rows[0]?.id as string })),
+      { redirect: "/contacts?done=handed_over" },
+    );
+    expectHolds(await page(full.giulia, bruno), "From Nora to Giulia");
+
+    as(full.giulia);
+    await expectEnds(handOverAction(form({ contact: bruno, from: giulia, to: "nobody" })), {
+      redirect: `/contacts/${bruno}?handover=failed#contact-channels`,
+    });
+    as(undefined);
+    const refused = await handOverAction(form(entries)).catch((caught: unknown) => caught);
+    expect(refused instanceof ForbiddenError, "refused with 403").toBe(true);
   });
 });
 

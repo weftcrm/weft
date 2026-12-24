@@ -149,7 +149,7 @@ export function RecordDialog({
   shortcut,
   reference,
 }: {
-  id: "status" | "edit";
+  id: "status" | "edit" | "give";
   label: string;
   close: string;
   trigger: ReactNode;
@@ -173,11 +173,11 @@ export function RecordDialog({
       <button
         type="button"
         id={`open-${id}`}
-        className={`record-trigger record-trigger--${id}`}
+        className={`record-trigger record-trigger--${id === "give" ? "edit" : id}`}
         aria-haspopup="dialog"
         aria-label={id === "edit" ? label : undefined}
         onClick={open}
-        {...(shortcut ? command(id, label, shortcut, reference) : {})}
+        {...(shortcut && id !== "give" ? command(id, label, shortcut, reference) : {})}
       >
         {trigger}
         {id === "status" ? <span className="visually-hidden"> · {label}</span> : null}
@@ -224,12 +224,14 @@ export function RecordMenu({
   label,
   status,
   edit,
+  give,
   plugins,
   workspace,
 }: {
   label: string;
   status: string | null;
   edit: string | null;
+  give: string | null;
   plugins: string;
   workspace: { home: string; search: string; help: string; exit: ReactNode };
 }) {
@@ -299,6 +301,12 @@ export function RecordMenu({
             <Icon name="pencil" />
             {edit}
             <kbd>E</kbd>
+          </button>
+        ) : null}
+        {give ? (
+          <button type="button" onClick={() => activate("open-give")}>
+            <Icon name="users" />
+            {give}
           </button>
         ) : null}
         <button

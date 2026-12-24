@@ -210,9 +210,45 @@ For example, at Bottega Esempio, Giulia works in sales at the Milano site and Lu
 
 A salesperson's contacts follow the sites they work in. When the owner moves Giulia from Milano to Torino, or takes her off every site, Giulia no longer sees Anna or writes notes on her, although Anna is still assigned to her. The site manager of Milano and the owner still see Anna, and so does Giulia again if she goes back to Milano. A contact shared with Giulia stays visible to her wherever she works.
 
+## Give a contact to a colleague
+
+A contact has one person in charge. That person, the owner or the site manager can give it to a colleague of its site. It takes effect at once.
+
+1. Open the contact and choose **Give to a colleague** under **Details**, or from **More actions**.
+2. Choose the person under **Assigned to** and select **Continue**.
+3. Read what stops or stays closed. Tick any relatives under **Linked relatives too**. Choose **Give**.
+
+The list offers active people of the contact's site whose role reads the contact's notes and works on it. The site of the contact does not change. The owner and the site manager can also give a contact to themselves, and then read its restricted text. While a [personal data request](#personal-data-requests) is open, only an owner can receive the contact.
+
+**What moves.** Notes, files, plugin records, deals, quotes and orders follow the contact. Open tasks, future calls and meetings, and open after-sales cases of the former person move to the new one. Finished work and the work of other colleagues stay where they are. A sequence continues in the name of the new person if they use its line.
+
+**What stops or stays closed.** The dialog lists only the lines that apply to this contact:
+
+- the former person's open quote links and signing requests close, and so do open consent requests. The new person sends them again;
+- a sequence on a line that the new person does not use stops;
+- WhatsApp and website chats stay closed to a person who is not an operator of their line;
+- emails in the former person's mailbox stay closed. Nobody else reads them.
+
+**Who learns about it.** Both people get [a notification](/docs/accounts/notifications#contacts-given-to-another-person). **History** shows who gave the contact, from whom and to whom, for 365 days. The new person, the site manager or the owner can choose **Undo** on the latest entry. The contact and its open work go back, under the same rules. Links, requests and sequences that stopped do not start again.
+
+A salesperson who gives a contact away no longer sees it. A page that was already open refuses the next change.
+
+**Relatives.** The dialog offers up to 10 contacts joined to this one by a **Family** [relation](#relations), when you can give them too. They pass together: if one of them cannot, nothing changes.
+
+**Two people at once.** The first one succeeds. The other reads "Meanwhile it passed to Marco" and nothing changes.
+
+**Limits:**
+
+- You give one contact at a time, with its relatives. There is no bulk change, and a colleague cannot take a contact that is not theirs.
+- Give away the contacts of a person before you take them off a site. Weft does not move them for you.
+- An absorbed contact follows the main contact. If the merge is undone, it goes back to its own person. If open work moved in between, undo the hand-over first.
+- A task that was deleted earlier and is restored later returns to the person it had then.
+- Assistants cannot give contacts.
+- Custom roles created before `0136_contact_handover` cannot give contacts. Create a role with the **Assignee** field to allow it.
+
 ## Not there yet
 
-In this version a contact cannot be edited in other ways, reassigned, shared or deleted, and there is no import. You can change the status of one contact, or of the contacts you select on the list, when your role allows that change. A status cannot be removed. Open value is not in this version. [Deals](/docs/sales/deals) are on the contact page. Possible duplicates are found by an exact name, email address or phone number only: there is no "similar" match.
+In this version a contact cannot be edited in other ways, shared or deleted, and there is no import. You can change the status of one contact, or of the contacts you select on the list, when your role allows that change. A status cannot be removed. Open value is not in this version. [Deals](/docs/sales/deals) are on the contact page. Possible duplicates are found by an exact name, email address or phone number only: there is no "similar" match.
 
 ## Activities and tasks
 

@@ -39,6 +39,7 @@ import {
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
+import type { ReactNode } from "react";
 import { requestLocale } from "../../../i18n/request";
 import { type Translate, translator } from "../../../i18n/translate";
 import { SIGN_OUT_PATH } from "../../../lib/access";
@@ -92,6 +93,7 @@ import {
   readContactDuplicatesFor,
   readContactFilesFor,
   readContactFor,
+  readContactHandoverFor,
   readContactRelationsFor,
   readContactStatusFor,
   readNeighbours,
@@ -100,6 +102,7 @@ import {
 import { Activities } from "./activities";
 import { ConsentControls } from "./consent";
 import { FileLinkOnce } from "./files/link";
+import { Give } from "./give";
 import { ActivityFeed, NoteForm, Upcoming } from "./overview";
 import {
   DataHeading,
@@ -124,13 +127,15 @@ function Details({
   contact,
   time,
   canEditPhone,
-  answer,
+  query,
+  give,
 }: {
   t: Translate;
   contact: ContactDetail;
   time: Intl.DateTimeFormat;
   canEditPhone: boolean;
-  answer: unknown;
+  query: Query;
+  give: ReactNode;
 }) {
   const hidden = t("contacts.hidden");
   const none = t("contacts.value.none");
@@ -147,7 +152,8 @@ function Details({
     [t("contacts.field.createdBy"), contact.createdByName ?? hidden],
     [t("contacts.field.createdAt"), time.format(contact.createdAt)],
   ];
-  const result = errorKey(["saved", "denied", "phone"], answer);
+  const result = errorKey(["saved", "denied", "phone"], query.phoneAnswer);
+  const refused = errorKey(CONTACT_ERRORS, query.handover);
   const phones = contact.channels.filter((channel) => channel.kind === "phone");
   const bothHidden = contact.hidden.includes("email") && contact.hidden.includes("phone");
   return (
@@ -212,6 +218,20 @@ function Details({
           ) : null}
         </p>
       ) : null}
+      {errorKey(CONTACT_DONE, query.done) === "handed_over" ? (
+        <p className="form__notice" role="status">
+          {t("contacts.done.handed_over")}
+        </p>
+      ) : null}
+      <FormError
+        text={
+          refused &&
+          t(`contacts.error.${refused}`, {
+            ...CONTACT_LIMITS,
+            person: contact.assigneeName ?? hidden,
+          })
+        }
+      />
       {!contact.channels.length ? (
         <p className="room__text">{bothHidden ? hidden : t("contacts.channels.empty")}</p>
       ) : null}
@@ -238,6 +258,7 @@ function Details({
           </div>
         ))}
       </dl>
+      {give}
     </section>
   );
 }
@@ -747,6 +768,7 @@ export default async function ContactPage({
   const relatedSearch = contactRelationSearch(query.relatedSearch);
   const relationAfter = contactRelationCursor(query.relationAfter);
   const activityAfter = contactRelationCursor(query.activityAfter);
+  const giveTo = contactRelationCursor(query.giveTo);
   const peoplePrefix = contactRelationSearch(query.assigneePrefix);
   // Pagination belongs to its panel. Keep Overview and the tab counts on the
   // first bounded page, reusing the same read on an ordinary visit.
@@ -776,6 +798,7 @@ export default async function ContactPage({
     loadedDeals,
     loadedQuotes,
     consents,
+    handover,
   ] = await Promise.all([
     readContactStatusFor(person, contact.id),
     readContactDuplicatesFor(person, contact.id),
@@ -790,6 +813,7 @@ export default async function ContactPage({
     dealRead,
     quoteRead,
     pool && companyId ? consentOptions(pool, companyId, person, contact.id).catch(() => []) : [],
+    readContactHandoverFor(person, contact.id, giveTo),
   ]);
   const dealBundle = loadedDeals;
   const quoteBundle = loadedQuotes;
@@ -941,7 +965,12 @@ export default async function ContactPage({
                 contact={contact}
                 time={time}
                 canEditPhone={editable}
-                answer={query.phoneAnswer}
+                query={query}
+                give={
+                  handover ? (
+                    <Give t={t} contact={contact.id} back={back} view={handover} to={giveTo} />
+                  ) : null
+                }
               />
               {duplicates && duplicates.duplicates.seen.length > 0 ? (
                 <a className="duplicates-jump" href="#duplicates">
@@ -1222,6 +1251,7 @@ export default async function ContactPage({
             }}
             status={status?.view.canSet ? t("contacts.status.submit") : null}
             edit={editable ? t("history.phone.edit") : null}
+            give={handover ? t("contacts.give") : null}
           />
         </div>
       }

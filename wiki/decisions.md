@@ -314,7 +314,7 @@ The runtime pool checks every new connection. It refuses an unexpected or switch
 **Limits:**
 
 - Every contact change of a company waits for the team lock, as team changes do. That is enough for one company of a few people; a finer lock can come when the load asks for it.
-- A contact cannot be changed, reassigned, shared or deleted yet, and neither action has an inverse (S19 brings undo for the actions that declare one). A note is never edited: a later note corrects it.
+- A contact cannot be changed, shared or deleted yet, and neither action has an inverse (S19 brings undo for the actions that declare one). Giving it to a colleague came with 0136 (see [A contact passes to a colleague in one transaction](#a-contact-passes-to-a-colleague-in-one-transaction)). A note is never edited: a later note corrects it.
 - The search reads every contact of the company the person may see, with no text index, for each page. A page goes on by name and id, so a contact added or renamed between two pages can be met twice or not at all, as in any list that goes on by key.
 - Moving a person to another site does not close their sessions: the next read or change answers with the sites they have then.
 - An email address is kept in ASCII: a domain written with accents is stored and shown in its IDNA form (`xn--...`), converted by Node's `domainToASCII()` label by label. Local parts beyond ASCII (SMTPUTF8) and quoted local parts are refused; they can come when a mail path that sends to them does. The check of `weft.contact_channels` is of shape only: the database has no IDNA, so it keeps an `xn--` label that does not decode, which core, the one path that writes an address, refuses. A search that is a whole address is converted the same way before it reaches the database.
@@ -1451,3 +1451,23 @@ The route gives the document to a person whose role and branches allow one of th
 The published web app reads the files with the settings of the interactive operation, `WEFT_INTERACTIVE_PLUGIN_STORE` and `WEFT_INTERACTIVE_PLUGIN_KEYS`. The files run in the browser and never in the runner, so the gate for private code stays as it is.
 
 Heavy images are left for later, as a separate signed pack. They can arrive through the same message channel, so nothing of this design has to change.
+
+## A contact passes to a colleague in one transaction
+
+**2026-12-24.** The person in charge of a contact, the owner or the site manager gives it to a colleague of its site. `weft.contact_hand_over` ([0136](../packages/core/migrations/0136_contact_handover.sql)) is the only function that does it. It changes the assignee and moves the open tasks, the future calls and meetings, the open after-sales cases and the sequences of the former person. It ends that person's quote links and signing requests, takes the contact out of the Meta queue and writes one notification for each of the two people. The action `core.contact.handed_over@1` keeps from whom, to whom, the reason and the ids of what moved for 365 days.
+
+**Reason:** access follows the assignee, so a change of the assignee alone would leave work on an agenda that nobody reads any more. One function for every movement means that a later way to pass a contact cannot forget one. Its reason is `given`. Taking a contact will add a second reason to the same function.
+
+- The right is an update field of its own, `assignee`, as the relations are. Adding it changes no rule that asks for every field of a contact, and no visibility.
+- `weft.contact_receiver_allowed` decides who can receive: active, at the site of the contact, with a role that reads and updates its notes and activities. A contact with an open personal data request goes to an owner only, because the owner in charge closes that request.
+- An owner or a site manager may give a contact to themselves, and so read its restricted text. The former person gets the notification in any case.
+- The call names the person in charge that the page showed. If the contact passed to someone else first, the function refuses with 55006 and the page says who has it now. A person who can no longer read the contact learns that name only if they had the contact themselves in the last hour.
+- Relatives are follow-up calls of the same action, each with its own fact, in the same transaction.
+- The undo is the same action the other way. It is offered on the latest hand-over only, and it asks the same questions about the person who gets the contact back.
+
+**Limits:**
+
+- The mailbox of the former person stays closed to the new one.
+- A hand-over changes the state that the undo of an earlier merge compares. When it moved open work, undo the hand-over before the merge.
+- Contacts pass one at a time with their relatives, up to 10. There is no list for a colleague who leaves.
+- External assistants cannot call the action.

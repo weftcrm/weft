@@ -23,10 +23,12 @@ import {
   addContactNote,
   ContactInputError,
   ContactStatusInputError,
+  canReadContact,
   changeContactTask,
   checkContactDuplicates,
   createContact,
   createContactFileCapability,
+  handOverContact,
   mergeContacts,
   type PersonActor,
   readContactPage,
@@ -60,6 +62,7 @@ import {
   readContactFilters,
   readContactForm,
   readDuplicateProbe,
+  readHandoverForm,
   readMergeForm,
   readNoteContact,
   readNoteForm,
@@ -128,6 +131,7 @@ const REFUSAL_PARAMETER = {
   duplicates: "merge",
   relations: "relation",
   files: "fileError",
+  "contact-channels": "handover",
 } as const;
 
 /** Keep the list context across a quick action, never an arbitrary return URL. */
@@ -310,6 +314,36 @@ export async function checkDuplicatesAction(form: FormData): Promise<DuplicateWa
     check,
     places.map((place) => place.name),
   );
+}
+
+/**
+ * Hands the contact, and the relatives chosen, to a colleague. A person who
+ * no longer reads the contact goes back to the list: after giving it, or
+ * because it passed to someone else first (?moved=, which names who has it).
+ */
+export async function handOverAction(form: FormData): Promise<void> {
+  const who = await caller();
+  const contact = readNoteContact(form);
+  if (contact === undefined) return redirect(CONTACTS_PATH);
+  const answer = (result: { done: ContactDone } | { error: ContactError }) =>
+    backToContact(contact, result, "contact-channels", form);
+  if (who === undefined) return answer({ error: "unavailable" });
+  const input = readHandoverForm(form);
+  if (input === undefined) return answer({ error: "failed" });
+  let error: ContactError | undefined;
+  try {
+    await handOverContact(who.pool, who.companyId, who.actor, contact, input);
+  } catch (caught) {
+    error = refusal(caught);
+  }
+  // A session that ended meanwhile reads nothing: the page asks to sign in.
+  const readable = await canReadContact(who.pool, who.companyId, who.actor, contact).catch(
+    () => true,
+  );
+  if (readable) return answer(error === undefined ? { done: "handed_over" } : { error });
+  const back = contactListReturn(text(form, "return"));
+  const result = error === undefined ? "done=handed_over" : `moved=${contact}`;
+  redirect(`${back}${back.includes("?") ? "&" : "?"}${result}&n=${randomUUID()}`);
 }
 
 /**

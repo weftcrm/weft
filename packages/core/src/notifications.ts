@@ -62,6 +62,12 @@ export type NotificationEntry = BellEntry &
     | { readonly kind: "meta_review" | "meta_request" | "meta_queue" }
     | { readonly kind: "meta_expiring" | "meta_blocked"; readonly days: number }
     | { readonly kind: "wa_waiting" }
+    | {
+        readonly kind: "contact_received" | "contact_lost";
+        /** Whether the person still reads the contact: the row never names it. */
+        readonly canOpen: boolean;
+        readonly actorName: string | null;
+      }
     | { readonly kind: "mail_blocked" }
     | { readonly kind: "mail_expiring" }
     | { readonly kind: "assistant_reuse" }

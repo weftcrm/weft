@@ -22,6 +22,7 @@ import {
   readContactFilters,
   readContactForm,
   readDuplicateProbe,
+  readHandoverForm,
   readMergeForm,
   readNoteForm,
   readRelationForm,
@@ -471,6 +472,20 @@ describe("merge form", () => {
     ]) {
       expect(readMergeForm(form(entries))).toEqual({ ok: false });
     }
+  });
+
+  it("reads who gives, who receives and the relatives, or nothing", () => {
+    const entries = { from: ME, to: MILANO };
+    expect(readHandoverForm(form(entries))).toEqual({ ...entries, reason: "given", family: [] });
+    const data = form(entries);
+    data.append("family", `${CONTACT}:${ME}`);
+    expect(readHandoverForm(data)?.family).toEqual([{ id: CONTACT, from: ME }]);
+    data.append("family", CONTACT);
+    expect(readHandoverForm(data)).toBeUndefined();
+    expect(readHandoverForm(form({ from: ME }))).toBeUndefined();
+    const many = form(entries);
+    for (let count = 0; count < 11; count += 1) many.append("family", `${CONTACT}:${ME}`);
+    expect(readHandoverForm(many)).toBeUndefined();
   });
 
   it("answers with keys the page knows", () => {

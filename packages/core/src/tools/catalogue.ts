@@ -754,6 +754,7 @@ export const exclusions = [
     "contact.file_added contact.file_removed contact.file_capability_created contact.file_capability_revoked",
     "contacts/[id]/files files/c/download files/model openAttachmentAction removeFileAction createFileLinkAction revokeFileCapabilityAction",
   ),
+  exclude("Give a contact to a colleague in Weft.", "contact.handed_over", "handOverAction"),
   exclude(
     "Use Weft to change record definitions, records and record links.",
     "record.changed record.created record.deleted record.link_added record.link_removed record_type.defined record_type.versioned",

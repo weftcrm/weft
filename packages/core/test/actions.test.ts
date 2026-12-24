@@ -304,6 +304,7 @@ describe("action registry", () => {
       "core.contact.file_capability_revoked@1",
       "core.contact.file_removed@1",
       "core.contact.file_restored@1",
+      "core.contact.handed_over@1",
       "core.contact.import_conflict@1",
       "core.contact.imported@1",
       "core.contact.merged@1",
