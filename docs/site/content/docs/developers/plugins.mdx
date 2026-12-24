@@ -242,7 +242,7 @@ After a lost connection, or any `5xx`, repeat a write with the same key. Do not 
 
 The start frame has `input.operation`, `input.recordId` (the contact) and `input.values`. Call `records.list`, `records.read` and `records.write` as in any records job. Finish with `{ "type": "done", "token": "…", "result": { … } }`.
 
-- The job sees only this plugin's records whose one person is that contact. A record shared with another person is absent from lists and answers as missing, for reading and for writing.
+- The job sees only this plugin's records whose one person is that contact. A record shared with another person is absent from lists and reads as `missing`. A write to it is not saved, and the call answers `conflict`.
 - Company records answer `denied`, except the catalogues named in `reads`, which are read-only. Connectors, number series, links and reverts answer `denied`.
 - `records.write` answers `status: "staged"`. The host saves all the writes, up to 8, together with the key in one transaction after the job, or saves none. A read in the same job does not see a staged write. Do not send an `idempotencyKey`: the key of the call covers every write.
 - Records for several people (`policy.subjects` with more than one) are refused.
