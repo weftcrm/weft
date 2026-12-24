@@ -22,6 +22,11 @@ export type PrivateReviewMode = "automatic" | "manual";
 export interface PrivateTrustConfig {
   readonly reviewers: ReportKeys & { readonly revoked?: readonly KeyObject[] };
   readonly publishers: Readonly<Record<string, readonly KeyObject[]>>;
+  /**
+   * Set by the host, never by the file. Code needs an interactive operation, and a package
+   * without code is served only by `interactive_or_data`.
+   */
+  readonly serves?: "interactive" | "interactive_or_data";
 }
 
 export interface PrivatePackageApproval {

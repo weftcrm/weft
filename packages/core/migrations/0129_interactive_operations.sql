@@ -45,6 +45,18 @@ language sql immutable set search_path='' as $$
 $$;
 revoke all on function weft.interactive_action(jsonb,text) from public;
 
+-- Where one operation finds a record type: with its contact, or in the company for a
+-- catalogue that it names. Null for every other type, also when its access is limited.
+create function weft.interactive_scope(card jsonb, action jsonb, resource text) returns text
+language sql immutable set search_path='' as $$
+  select case
+    when card#>'{data,adds,companyRecordTypes}' ? resource then
+      case when action->'reads' ? resource and weft.company_only(card,resource)
+        and (card->'data'->'companySchemas'->resource ? 'access') is not true then 'company' end
+    when card#>'{data,adds,recordTypes}' ? resource then 'contact' end
+$$;
+revoke all on function weft.interactive_scope(jsonb,jsonb,text) from public;
+
 -- The contact of the interactive call that this transaction is in, or null.
 create function weft.interactive_contact() returns uuid
 language sql stable security definer set search_path='' as $$
@@ -84,9 +96,10 @@ end $$;
 revoke all on function weft.interactive_issue(bytea,text,uuid,text,text) from public;
 grant execute on function weft.interactive_issue(bytea,text,uuid,text,text) to weft_business;
 
--- Open one call. Without a resource the scope is the contact. With one, it is the
--- contact for a record type of contacts, and the company only for a catalogue that
--- the operation names, to read it. The locks keep the order team, plugin, context.
+-- Open one call. Without a resource the scope is the contact. With one, it is the scope of
+-- that type, and a catalogue is only read. A card that names more than four catalogues, or
+-- none that can be counted, serves no call: the owner never saw such a list. The locks keep
+-- the order team, plugin, context.
 create function weft.interactive_enter(
   p_token bytea, p_plugin text, p_target uuid, p_resource text default null, p_write boolean default false
 ) returns weft.plugin_contexts language plpgsql volatile set search_path='' as $$
@@ -96,7 +109,7 @@ declare
   ctx weft.plugin_contexts;
   card jsonb;
   action jsonb;
-  scope uuid:=p_target;
+  scope text:='contact';
 begin
   if p_write then perform weft.lock_team(company); end if;
   select p.manifest into card from weft.plugins p
@@ -107,14 +120,12 @@ begin
     and c.interactive is not null and c.target=p_target and c.expires_at>clock_timestamp();
   if not found then return null; end if;
   action := weft.interactive_action(card,ctx.interactive);
-  if action is null then return null; end if;
-  if p_resource is not null and (card#>'{data,adds,recordTypes}' ? p_resource) is not true
-    or card#>'{data,adds,companyRecordTypes}' ? p_resource then
-    if p_write or (action->'reads' ? p_resource) is not true or not weft.company_only(card,p_resource)
-      or card->'data'->'companySchemas'->p_resource ? 'access' then return null; end if;
-    scope := company;
-  end if;
-  update weft.plugin_contexts set call_xact=pg_current_xact_id(),call_target=scope
+  if action is null or (case jsonb_typeof(action->'reads') when 'array'
+    then jsonb_array_length(action->'reads')>4 else action ? 'reads' end) then return null; end if;
+  if p_resource is not null then scope := weft.interactive_scope(card,action,p_resource); end if;
+  if scope is null or (scope='company' and p_write) then return null; end if;
+  update weft.plugin_contexts
+    set call_xact=pg_current_xact_id(),call_target=case scope when 'company' then company else p_target end
     where id=ctx.id returning * into ctx;
   return ctx;
 end $$;
@@ -126,14 +137,41 @@ language sql volatile set search_path='' as $$
 $$;
 revoke all on function weft.interactive_leave(uuid) from public;
 
+-- The records with these keys, by id. A key can later name another record.
+create function weft.interactive_ids(ctx weft.plugin_contexts, p_plugin text, p_resource text, keys text[])
+returns uuid[] language sql stable set search_path='' as $$
+  select array_agg(d.id) from weft.plugins p cross join lateral (
+      select r.id from weft.plugin_data r where r.company_id=p.company_id and r.plugin=p.id
+        and r.contact_id=ctx.call_target and r.resource=p_resource and r.record_key=any(keys)
+      union all
+      select r.id from weft.plugin_company_records r where r.company_id=p.company_id and r.plugin=p.id
+        and ctx.call_target=p.company_id and r.company_scoped and r.resource=p_resource and r.record_key=any(keys)
+    ) d where p.company_id=ctx.company_id and p.plugin_id=p_plugin
+$$;
+revoke all on function weft.interactive_ids(weft.plugin_contexts,text,text,text[]) from public;
+
+-- A read also tells the host which records it answered with, in ids. The host never passes
+-- them to the plugin: it gives them back to weft.interactive_check before the answer leaves.
 create function weft.interactive_record_list(p_token bytea,p_plugin text,p_target uuid,p_resource text,
   p_fields text[],p_limit integer,p_after text) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
-declare ctx weft.plugin_contexts; answer jsonb;
+declare ctx weft.plugin_contexts; answer jsonb; ids uuid[];
+  keyed boolean:=p_fields is null or 'record_key'=any(p_fields);
 begin
   ctx := weft.interactive_enter(p_token,p_plugin,p_target,coalesce(p_resource,''));
   if ctx.id is null then return '{"status":"denied"}'; end if;
-  answer := weft.plugin_record_list(p_token,p_plugin,ctx.call_target,p_resource,p_fields,p_limit,p_after);
+  answer := weft.plugin_record_list(p_token,p_plugin,ctx.call_target,p_resource,
+    case when keyed then p_fields else p_fields||'record_key'::text end,p_limit,p_after);
+  if answer->>'status'='ok' then
+    ids := weft.interactive_ids(ctx,p_plugin,p_resource,
+      array(select i->>'record_key' from jsonb_array_elements(answer->'items') i));
+    if coalesce(cardinality(ids),0)<>jsonb_array_length(answer->'items') then answer := '{"status":"denied"}';
+    else
+      answer := answer||jsonb_build_object('ids',coalesce(to_jsonb(ids),'[]'),'items',case when keyed then answer->'items'
+        else (select coalesce(jsonb_agg(i-'record_key' order by n),'[]')
+          from jsonb_array_elements(answer->'items') with ordinality t(i,n)) end);
+    end if;
+  end if;
   perform weft.interactive_leave(ctx.id);
   return answer;
 end $$;
@@ -143,16 +181,46 @@ grant execute on function weft.interactive_record_list(bytea,text,uuid,text,text
 create function weft.interactive_record_read(p_token bytea,p_plugin text,p_target uuid,p_resource text,
   p_record_key text,p_fields text[]) returns jsonb
 language plpgsql volatile security definer set search_path='' as $$
-declare ctx weft.plugin_contexts; answer jsonb;
+declare ctx weft.plugin_contexts; answer jsonb; ids uuid[];
 begin
   ctx := weft.interactive_enter(p_token,p_plugin,p_target,coalesce(p_resource,''));
   if ctx.id is null then return '{"status":"denied"}'; end if;
   answer := weft.plugin_record_read(p_token,p_plugin,ctx.call_target,p_resource,p_record_key,p_fields);
+  if answer->>'status'='ok' then
+    ids := weft.interactive_ids(ctx,p_plugin,p_resource,array[p_record_key]);
+    answer := case when ids is null then '{"status":"denied"}'
+      else answer||jsonb_build_object('ids',to_jsonb(ids)) end;
+  end if;
   perform weft.interactive_leave(ctx.id);
   return answer;
 end $$;
 revoke all on function weft.interactive_record_read(bytea,text,uuid,text,text,text[]) from public;
 grant execute on function weft.interactive_record_read(bytea,text,uuid,text,text,text[]) to weft_business;
+
+-- Whether every record that a call read could be read again now. The policies of
+-- weft.plugin_data decide the contact, the other subjects and the person. A value that
+-- changed is no reason to refuse, only a right that ended.
+create function weft.interactive_readable(p_token bytea,p_plugin text,p_target uuid,p_read uuid[]) returns boolean
+language plpgsql volatile set search_path='' as $$
+declare ctx weft.plugin_contexts; readable boolean;
+begin
+  if (cardinality(p_read)<=500 and array_position(p_read,null) is null) is not true then return false; end if;
+  ctx := weft.interactive_enter(p_token,p_plugin,p_target);
+  if ctx.id is null then return false; end if;
+  select (select count(distinct r) from unnest(p_read) r)=count(*) into readable
+    from weft.plugins p cross join lateral (
+      select from weft.plugin_data d where d.company_id=p.company_id and d.plugin=p.id and d.id=any(p_read)
+        and weft.interactive_scope(p.manifest,weft.interactive_action(p.manifest,ctx.interactive),d.resource)='contact'
+        and not weft.purpose_stopped(p.id,d.resource,array[p_target])
+      union all
+      select from weft.plugin_company_records d where d.company_id=p.company_id and d.plugin=p.id and d.id=any(p_read)
+        and d.company_scoped
+        and weft.interactive_scope(p.manifest,weft.interactive_action(p.manifest,ctx.interactive),d.resource)='company'
+    ) d where p.company_id=ctx.company_id and p.plugin_id=p_plugin;
+  perform weft.interactive_leave(ctx.id);
+  return readable;
+end $$;
+revoke all on function weft.interactive_readable(bytea,text,uuid,uuid[]) from public;
 
 -- A write counts only in the transaction that weft.interactive_check opened for it.
 create function weft.interactive_record_write(p_token bytea,p_plugin text,p_target uuid,p_op text,p_resource text,
@@ -174,7 +242,8 @@ end $$;
 revoke all on function weft.interactive_record_write(bytea,text,uuid,text,text,text,jsonb,integer,uuid) from public;
 grant execute on function weft.interactive_record_write(bytea,text,uuid,text,text,text,jsonb,integer,uuid) to weft_business;
 
--- The state of the operation's own purpose, for the contact of the call and nobody else.
+-- The state of the operation's own purpose, for the contact of the call and nobody else. Only
+-- an operation that reads may ask: a saved record would keep what may only be displayed.
 create function weft.interactive_consent(p_token bytea,p_plugin text,p_target uuid,p_subject uuid,p_purpose text)
 returns text language plpgsql volatile security definer set search_path='' as $$
 declare ctx weft.plugin_contexts; answer text;
@@ -182,27 +251,41 @@ begin
   if p_subject is distinct from p_target then return null; end if;
   ctx := weft.interactive_enter(p_token,p_plugin,p_target);
   if ctx.id is null then return null; end if;
-  select weft.consent_live(p_token,p_plugin,p_target,p_subject,p_purpose) into answer from weft.plugins p
+  select weft.consent_live(p_token,p_plugin,p_target,p_subject,p_purpose) into answer from weft.plugins p,
+      lateral weft.interactive_action(p.manifest,ctx.interactive) action
     where p.company_id=weft.require_company() and p.plugin_id=p_plugin
-      and weft.interactive_action(p.manifest,ctx.interactive)->>'purpose'=p_purpose;
+      and action->>'purpose'=p_purpose and action->'writes'='false'::jsonb;
   perform weft.interactive_leave(ctx.id);
   return answer;
 end $$;
 revoke all on function weft.interactive_consent(bytea,text,uuid,uuid,text) from public;
 grant execute on function weft.interactive_consent(bytea,text,uuid,uuid,text) to weft_business;
 
-create function weft.interactive_runner_person(
+-- The plugin and the consent behind one call, for the two functions below. No role of the
+-- application may call it: it tells the consent to an operation that writes too.
+create function weft.interactive_live(
   p_token bytea,p_plugin text,p_target uuid,p_digest text,p_publisher text,p_version text
-) returns table(installation uuid,publisher text,version text,manifest jsonb)
-language plpgsql volatile security definer set search_path='' as $$
+) returns table(installation uuid,publisher text,version text,manifest jsonb,action jsonb,consent boolean)
+language plpgsql volatile set search_path='' as $$
 declare ctx weft.plugin_contexts;
 begin
   ctx := weft.interactive_enter(p_token,p_plugin,p_target);
   if ctx.id is null then return; end if;
-  return query select * from weft.plugin_runner_records_person(
-    p_token,p_plugin,p_target,p_digest,p_publisher,p_version);
+  return query select r.*,a,not a ? 'purpose'
+      or weft.consent_live(p_token,p_plugin,p_target,p_target,a->>'purpose') is not distinct from 'yes'
+    from weft.plugin_runner_records_person(p_token,p_plugin,p_target,p_digest,p_publisher,p_version) r,
+      lateral weft.interactive_action(r.manifest,ctx.interactive) a;
   perform weft.interactive_leave(ctx.id);
 end $$;
+revoke all on function weft.interactive_live(bytea,text,uuid,text,text,text) from public;
+
+-- A withdrawn consent stops a running job like a lost session or a changed plugin.
+create function weft.interactive_runner_person(
+  p_token bytea,p_plugin text,p_target uuid,p_digest text,p_publisher text,p_version text
+) returns table(installation uuid,publisher text,version text,manifest jsonb)
+language sql volatile security definer set search_path='' as $$
+  select installation,publisher,version,manifest from weft.interactive_live($1,$2,$3,$4,$5,$6) where consent
+$$;
 revoke all on function weft.interactive_runner_person(bytea,text,uuid,text,text,text) from public;
 grant execute on function weft.interactive_runner_person(bytea,text,uuid,text,text,text) to weft_business;
 
@@ -218,7 +301,8 @@ create table weft.interactive_receipts (
   salt uuid not null default gen_random_uuid(),
   digest bytea not null check (octet_length(digest)=32),
   saved_at timestamptz not null default clock_timestamp(),
-  primary key (company_id,installation,key),
+  -- The key of another person does not exist for this one.
+  primary key (company_id,installation,person,key),
   unique (company_id,id),
   foreign key (company_id,installation) references weft.plugins(company_id,id) on delete cascade,
   foreign key (company_id,contact) references weft.contacts(company_id,id) on delete cascade
@@ -252,10 +336,11 @@ create trigger forget_interactive_receipts after update of erased_at on weft.con
 -- repeated answer and, with p_save, in the transaction that saves. There the locks on
 -- the team, the session and the plugin stay until the commit, so a session, a right, a
 -- consent or a plugin that ends first is seen here, and one that ends later comes after.
--- p_input is the SHA-256 that the host made of the input, in hex.
+-- p_input is the SHA-256 that the host made of the input, in hex, and p_read the records
+-- that the job read.
 create function weft.interactive_check(
   p_token bytea,p_plugin text,p_target uuid,p_digest text,p_publisher text,p_version text,
-  p_key uuid,p_input text,p_save boolean
+  p_key uuid,p_input text,p_save boolean,p_read uuid[]
 ) returns table(status text,manifest jsonb)
 language plpgsql volatile security definer set search_path='' as $$
 declare
@@ -263,26 +348,25 @@ declare
   viewer uuid:=weft.require_web_credential();
   ctx weft.plugin_contexts;
   live record;
-  action jsonb;
   receipt weft.interactive_receipts;
   salt uuid:=gen_random_uuid();
 begin
   if p_save then perform weft.lock_team(company); end if;
   perform weft.lock_open_web_session();
-  select * into live from weft.interactive_runner_person(p_token,p_plugin,p_target,p_digest,p_publisher,p_version);
+  select * into live from weft.interactive_live(p_token,p_plugin,p_target,p_digest,p_publisher,p_version);
   if not found then return query select 'denied',null::jsonb; return; end if;
   select c.* into ctx from weft.plugin_contexts c where c.company_id=company and c.token_hash=p_token;
-  action := weft.interactive_action(live.manifest,ctx.interactive);
-  if (action->'writes'='true'::jsonb) is distinct from (p_key is not null)
+  if (live.action->'writes'='true'::jsonb) is distinct from (p_key is not null)
     or (p_key is null and p_save) or (p_key is not null and p_input !~ '^[0-9a-f]{64}$') is not false then
     return query select 'denied',null::jsonb; return; end if;
-  if action ? 'purpose' and weft.interactive_consent(p_token,p_plugin,p_target,p_target,action->>'purpose')
-    is distinct from 'yes' then return query select 'consent_missing',live.manifest; return; end if;
+  if live.consent is not true then return query select 'consent_missing',live.manifest; return; end if;
+  if weft.interactive_readable(p_token,p_plugin,p_target,p_read) is not true then
+    return query select 'denied',null::jsonb; return; end if;
   if p_key is null then return query select 'ready',live.manifest; return; end if;
   select r.* into receipt from weft.interactive_receipts r
-    where r.company_id=company and r.installation=live.installation and r.key=p_key;
+    where r.company_id=company and r.installation=live.installation and r.person=viewer and r.key=p_key;
   if found then
-    return query select case when receipt.person=viewer and receipt.action=ctx.interactive
+    return query select case when receipt.action=ctx.interactive
       and weft.conversation_contact(receipt.contact)=p_target
       and receipt.digest=weft.interactive_digest(receipt.salt,p_input) then 'already_saved' else 'key_reused' end,
       live.manifest;
@@ -295,8 +379,8 @@ begin
   end if;
   return query select 'ready',live.manifest;
 end $$;
-revoke all on function weft.interactive_check(bytea,text,uuid,text,text,text,uuid,text,boolean) from public;
-grant execute on function weft.interactive_check(bytea,text,uuid,text,text,text,uuid,text,boolean) to weft_business;
+revoke all on function weft.interactive_check(bytea,text,uuid,text,text,text,uuid,text,boolean,uuid[]) from public;
+grant execute on function weft.interactive_check(bytea,text,uuid,text,text,text,uuid,text,boolean,uuid[]) to weft_business;
 
 -- A page repeats a key only while it is open. Thirty days are far beyond that.
 create or replace function weft.sweep_plugins() returns integer

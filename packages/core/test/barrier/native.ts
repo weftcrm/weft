@@ -3,9 +3,11 @@
 import assert from "node:assert/strict";
 import { execFile, spawn } from "node:child_process";
 import { createPublicKey } from "node:crypto";
-import { chown, readFile, stat, writeFile } from "node:fs/promises";
+import { chmod, chown, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { promisify } from "node:util";
+import { artefactPath, sha256 } from "../../src/plugin-runner/artefact-store.ts";
 import {
   type BarrierReport,
   openReport,
@@ -13,7 +15,11 @@ import {
   runnerFingerprint,
 } from "../../src/plugin-runner/gate.ts";
 import { readHostFacts } from "../../src/plugin-runner/host.ts";
-import { LAUNCHER_SOCKET } from "../../src/plugin-runner/launcher-protocol.ts";
+import {
+  LAUNCHER_SOCKET,
+  MCP_ARTEFACT_STORE,
+  MCP_LAUNCHER_SOCKET,
+} from "../../src/plugin-runner/launcher-protocol.ts";
 import { DOCKER, DOCKER_HOST, ENV } from "../../src/plugin-runner/linux.ts";
 import {
   keyFingerprint,
@@ -245,6 +251,142 @@ function canaryProcess(
   return { child, done };
 }
 
+const canaryInput = "packages/core/test/barrier/canary-input.ts";
+
+/** Starts the launcher of this checkout as root and waits for its socket. */
+async function startTargetLauncher(
+  input: string,
+  brokerUid: number,
+  from: string,
+  service: string,
+  path: string,
+) {
+  const root = process.cwd();
+  const core = brokerUid + 4;
+  const previousUmask = process.umask(0o077);
+  let launcher: ReturnType<typeof canaryProcess>;
+  try {
+    launcher = canaryProcess(
+      process.execPath,
+      [
+        "--import",
+        `./${canaryInput}`,
+        "packages/core/src/plugin-runner/launcher.ts",
+        "target",
+        from,
+        root,
+        String(core),
+        String(brokerUid),
+        String(brokerUid + 5),
+        service,
+      ],
+      input,
+    );
+  } finally {
+    process.umask(previousUmask);
+  }
+  for (let attempt = 0; ; attempt++) {
+    const socket = await stat(path).catch(() => undefined);
+    if (socket?.isSocket() && socket.gid === core && (socket.mode & 0o777) === 0o660)
+      return launcher;
+    if (attempt === 49 || launcher.child.exitCode !== null) {
+      launcher.child.kill("SIGTERM");
+      await launcher.done;
+      throw new Error("target_canary_launcher_unavailable");
+    }
+    await sleep(100);
+  }
+}
+
+/** Runs one harness of this folder as the unprivileged core. */
+function coreCanary(
+  input: string,
+  uid: string,
+  script: string,
+  args: string[],
+  env: NodeJS.ProcessEnv = ENV,
+) {
+  return canaryProcess(
+    setpriv,
+    [
+      "--reuid",
+      uid,
+      "--regid",
+      uid,
+      "--clear-groups",
+      "--no-new-privs",
+      process.execPath,
+      "--import",
+      `${stage}/dependencies/${canaryInput}`,
+      `${stage}/dependencies/packages/core/test/barrier/${script}`,
+      process.cwd(),
+      ...args,
+    ],
+    input,
+    env,
+  ).done;
+}
+
+/**
+ * The service of an installation, with its own arguments, store, socket and trust file. The bundle
+ * and its signed review are good: only the mark of a test file decides. Without the mark the same
+ * service, still running, accepts the same keys.
+ */
+async function runPersistentCanary(input: string, brokerUid: number) {
+  // Imported here: the other commands also run before the workspace packages are linked.
+  const { LAUNCHER_TRUST_FILE } = await import("../../src/plugin-runner/launcher-approval.ts");
+  const { approveBundle, readTestSigners } = await import("./test-approval.ts");
+  const base = dirname(MCP_ARTEFACT_STORE);
+  const core = brokerUid + 4;
+  // Never on a machine that has an installation: this directory must be new.
+  await mkdir(base, { mode: 0o755 });
+  try {
+    for (const [path, mode] of [
+      [dirname(MCP_LAUNCHER_SOCKET), 0o750],
+      [MCP_ARTEFACT_STORE, 0o770],
+      [dirname(LAUNCHER_TRUST_FILE), 0o755],
+    ] as const) {
+      await mkdir(path);
+      await chown(path, 0, core);
+      await chmod(path, mode);
+    }
+    const bundle = await readFile(new URL("plugin.mjs", import.meta.url));
+    const digest = sha256(bundle);
+    const signers = readTestSigners(await readFile(`${stage}/test/signers.json`, "utf8"));
+    await writeFile(artefactPath(MCP_ARTEFACT_STORE, digest), bundle, { mode: 0o444 });
+    await approveBundle(MCP_ARTEFACT_STORE, digest, signers);
+    const { test, ...keys } = JSON.parse(await readFile(`${stage}/launcher-trust.json`, "utf8"));
+    assert.equal(test, true);
+    const launcher = await startTargetLauncher(
+      input,
+      brokerUid,
+      MCP_ARTEFACT_STORE,
+      "persistent",
+      MCP_LAUNCHER_SOCKET,
+    );
+    try {
+      for (const [trust, outcome] of [
+        [{ test, ...keys }, "unapproved_artefact"],
+        [keys, "complete"],
+      ] as const) {
+        await writeFile(LAUNCHER_TRUST_FILE, JSON.stringify(trust));
+        await chmod(LAUNCHER_TRUST_FILE, 0o644);
+        assert.equal(
+          await coreCanary(input, String(core), "persistent-canary.ts", [outcome]),
+          0,
+          "persistent_canary_failed",
+        );
+      }
+    } finally {
+      launcher.child.kill("SIGTERM");
+      await launcher.done;
+    }
+    process.stderr.write("weft barrier: the persistent service refuses a test trust file\n");
+  } finally {
+    await rm(base, { recursive: true, force: true });
+  }
+}
+
 async function runTargetCanary() {
   const report = await measuredReport("success");
   assert.equal(report.status, "passed");
@@ -257,67 +399,31 @@ async function runTargetCanary() {
     });
   }
   const input = JSON.stringify(evidence);
-  const uid = String(report.brokerUid + 4);
-  const preload = "packages/core/test/barrier/canary-input.ts";
-  const previousUmask = process.umask(0o077);
-  let launcher: ReturnType<typeof canaryProcess>;
+  const launcher = await startTargetLauncher(
+    input,
+    report.brokerUid,
+    store,
+    `${stage}/launcher-trust.json`,
+    LAUNCHER_SOCKET,
+  );
   try {
-    launcher = canaryProcess(
-      process.execPath,
-      [
-        "--import",
-        `./${preload}`,
-        "packages/core/src/plugin-runner/launcher.ts",
-        "target",
-        store,
-        root,
-        uid,
-        String(report.brokerUid),
-        String(report.brokerUid + 5),
-        `${stage}/launcher-trust.json`,
-      ],
+    const harness = coreCanary(
       input,
-    );
-  } finally {
-    process.umask(previousUmask);
-  }
-  try {
-    for (let attempt = 0; ; attempt++) {
-      const socket = await stat(LAUNCHER_SOCKET).catch(() => undefined);
-      if (socket?.isSocket() && socket.gid === Number(uid) && (socket.mode & 0o777) === 0o660)
-        break;
-      if (attempt === 49 || launcher.child.exitCode !== null)
-        throw new Error("target_canary_launcher_unavailable");
-      await sleep(100);
-    }
-    const harness = canaryProcess(
-      setpriv,
-      [
-        "--reuid",
-        uid,
-        "--regid",
-        uid,
-        "--clear-groups",
-        "--no-new-privs",
-        process.execPath,
-        "--import",
-        `${stage}/dependencies/${preload}`,
-        `${stage}/dependencies/packages/core/test/barrier/target-canary.ts`,
-        root,
-        store,
-        `${stage}/test/signers.json`,
-      ],
-      input,
+      String(report.brokerUid + 4),
+      "target-canary.ts",
+      [store, `${stage}/test/signers.json`],
       {
         ...ENV,
         DATABASE_URL: `postgres://postgres@localhost/postgres?host=${encodeURIComponent(`${stage}/db/socket`)}`,
       },
     );
-    assert.equal(await harness.done, 0, "target_canary_failed");
+    assert.equal(await harness, 0, "target_canary_failed");
   } finally {
     launcher.child.kill("SIGTERM");
     await launcher.done;
   }
+  // A server that measures its own barrier may already hold an installation.
+  if (report.environment === "ci") await runPersistentCanary(input, report.brokerUid);
 }
 
 const [mode, first, second] = process.argv.slice(2);

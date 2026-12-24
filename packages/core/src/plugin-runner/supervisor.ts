@@ -4,12 +4,7 @@ import { isAbsolute } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
 import { requireTargetBarrier } from "./gate.ts";
-import {
-  LAUNCHER_SOCKET,
-  type LaunchRequest,
-  MCP_ARTEFACT_STORE,
-  MCP_LAUNCHER_SOCKET,
-} from "./launcher-protocol.ts";
+import { LAUNCHER_SOCKET, type LaunchRequest } from "./launcher-protocol.ts";
 import type { QueueTicket } from "./launcher-queue.ts";
 import { launcherPackets } from "./launcher-transport.ts";
 import { DIGEST, engineering, type Limits, limitsFor } from "./linux.ts";
@@ -59,11 +54,6 @@ export async function startEngineeringSupervisor(config: EngineeringRunnerConfig
   return openSupervisor(config, connectLauncher, LAUNCHER_TIMEOUT_MS);
 }
 
-/** The published store belongs to the persistent launcher, which has its own socket. */
-export function launcherSocket(artefactStore: string): string {
-  return artefactStore === MCP_ARTEFACT_STORE ? MCP_LAUNCHER_SOCKET : LAUNCHER_SOCKET;
-}
-
 export async function startTargetSupervisor(config: {
   releaseRoot: string;
   artefactStore: string;
@@ -83,8 +73,7 @@ export async function startTargetSupervisor(config: {
       deadlines,
       ...(config.queue && { queue: config.queue }),
     },
-    (request) =>
-      connectLauncher(request, config.socketPath ?? launcherSocket(config.artefactStore)),
+    (request) => connectLauncher(request, config.socketPath),
     deadlines.launcherChannelMs,
     config.signal,
   );

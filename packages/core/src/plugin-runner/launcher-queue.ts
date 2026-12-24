@@ -25,7 +25,7 @@ export const QUEUE_LIMITS = Object.freeze({
   backgroundWaitMs: 15_000,
   /** People go first, but a waiting background job runs after this many of them. */
   peopleInARow: 3,
-  /** While others wait, a holder that runs nothing, or holds for too long, loses its turn. */
+  /** While others wait, a holder that runs nothing, or one job for too long, loses its turn. */
   idleMs: 5_000,
   holdMs: 30_000,
 });
@@ -35,7 +35,8 @@ interface Waiter extends QueueTicket {
   grant(): void;
 }
 interface Holder {
-  readonly since: number;
+  /** The start of the turn, then of its last job: a list of events is never cut in the middle. */
+  since: number;
   idleSince: number | undefined;
   readonly expire: () => void;
 }
@@ -85,6 +86,7 @@ export class LauncherQueue {
     return {
       busy: (running) => {
         holder.idleSince = running ? undefined : Date.now();
+        if (running) holder.since = Date.now();
       },
       release: () => {
         if (this.#holder !== holder) return;

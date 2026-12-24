@@ -19,9 +19,11 @@ import {
   pluginRecordJson,
   releasePluginContext,
 } from "../plugin-context.ts";
+import { interactiveSettings, interactiveTrustConfig } from "../plugin-integrity/private.ts";
 import { loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
 import { repositoryRoot } from "../repository-root.ts";
 import { type InteractiveWork, queueTicket, startTargetPluginRunner } from "./index.ts";
+import { MCP_LAUNCHER_SOCKET } from "./launcher-protocol.ts";
 import { RunnerError, UUID } from "./protocol.ts";
 
 /** What a page asks for. Everything in it is untrusted. */
@@ -131,9 +133,15 @@ async function interactive(
     actor.credential.kind !== "web"
   )
     return refused("invalid");
-  const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+  const settings = interactiveSettings();
+  const store = options.store ?? settings.store;
   if (!store) return refused("unavailable");
-  const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, options);
+  const trusted: PrivatePluginOptions = {
+    ...options,
+    store,
+    trust: options.trust !== undefined ? options.trust : await interactiveTrustConfig(),
+  };
+  const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
   if (!pkg) return refused("plugin_disabled");
   if (pkg.answer !== "verified" || !pkg.digest) return refused("plugin_invalid");
   const checked = checkStoredManifest(pkg.manifest);
@@ -181,7 +189,7 @@ async function interactive(
 
   /** Say why a call lost its right to go on, from what is true now. */
   const lost = async (): Promise<InteractiveAnswer> => {
-    const live = await loadPrivatePlugin(jobs, companyId, pluginId, null, options);
+    const live = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
     if (!live) return refused("plugin_disabled");
     if (live.answer !== "verified") return refused("plugin_invalid");
     if (live.revision !== pkg.revision) return refused("plugin_updated");
@@ -197,6 +205,7 @@ async function interactive(
 
   let produced: { value: unknown } | undefined;
   const staged: PluginRecordWrite[] = [];
+  const read = new Set<string>();
   const work: InteractiveWork = {
     operation,
     input,
@@ -210,15 +219,18 @@ async function interactive(
       produced = { value };
     },
     staged,
+    read,
   };
   const runner = await startTargetPluginRunner(
     {
       releaseRoot: options.checkoutRoot ?? repositoryRoot(),
       artefactStore: store,
       artefacts: {},
-      privateOptions: options,
+      privateOptions: trusted,
       queue: queueTicket("person", companyId, actor.id, pluginId),
       signal,
+      // The published store belongs to the persistent launcher, which has its own socket.
+      ...(options.store === undefined && settings.published && { socketPath: MCP_LAUNCHER_SOCKET }),
     },
     { business, jobs },
   );
@@ -241,10 +253,14 @@ async function interactive(
   if (!output || outputText === undefined) return refused("invalid_output");
 
   const saved = await withContext(business, target, (token) =>
-    checkInteractive(business, target, token, check, writes ? staged : undefined, {
-      signal,
-      statementTimeoutMs: COMMIT_MS,
-    }),
+    checkInteractive(
+      business,
+      target,
+      token,
+      check,
+      { read, ...(writes && { writes: staged }) },
+      { signal, statementTimeoutMs: COMMIT_MS },
+    ),
   );
   if (saved === "ready") return { status: "ok", output };
   if (saved === null || saved === "denied") return lost();

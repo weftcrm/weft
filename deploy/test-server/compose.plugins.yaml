@@ -4,14 +4,18 @@
 # The web app and MCP get the same narrow door: the supplemental group of the launcher socket,
 # its directory read-only, and the store for verified bundles. Neither gets the Docker socket,
 # the signing key or a new Linux capability.
+#
+# The web app gets the store and the keys under names that only interactive operations read, and
+# the installation of a package that has one. Under the ordinary names of MCP, a private package
+# with code could also open contact tabs, record actions, flows and events. Do not add them here.
 services:
   app:
     group_add:
       - "${WEFT_PLUGIN_CORE_GID:?set by install.sh from the measured broker UID}"
     environment:
-      WEFT_PLUGIN_ARTEFACT_STORE: /var/lib/weft-plugin-launcher/artefacts
+      WEFT_INTERACTIVE_PLUGIN_STORE: /var/lib/weft-plugin-launcher/artefacts
       # Public keys only. Without the file, signed private packages stay off.
-      WEFT_PRIVATE_PLUGIN_KEYS: /var/lib/weft-plugin-launcher/trust/private-plugin-keys.json
+      WEFT_INTERACTIVE_PLUGIN_KEYS: /var/lib/weft-plugin-launcher/trust/private-plugin-keys.json
     volumes:
       - type: bind
         source: /var/lib/weft-plugin-launcher/channel

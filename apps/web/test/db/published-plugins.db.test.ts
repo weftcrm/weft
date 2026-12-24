@@ -1,0 +1,702 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+// What a published installation opens to a private package with code: the interactive operation,
+// and nothing else. The settings come from the file that the installer applies to the web app
+// and to MCP. Every entry then runs once more with the settings of an installation that already
+// runs code everywhere: the same call has to start a job or to return a record there, so a
+// refusal in the published installation is the gate and not a mistake of this test.
+//
+// The people and the company are fictional; addresses use example.test.
+import { generateKeyPairSync, randomBytes, randomUUID } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  BUSINESS_ROLE,
+  changePlugin,
+  createContact,
+  createOwner,
+  createPerson,
+  createPrivatePluginPackage,
+  createSite,
+  encodePrivateTrustConfig,
+  inspectPrivatePluginPackage,
+  installOfficialPlugin,
+  installPrivatePlugin,
+  issueInstallCode,
+  JOBS_ROLE,
+  lineFlows,
+  type PersonActor,
+  parsePrivateTrustConfig,
+  previewPluginDocument,
+  RUNTIME_ROLE,
+  readRoles,
+  recordInstallation,
+  runHostedPlugin,
+  setPersonRoles,
+  setPersonSites,
+  venditeAction,
+  withCompany,
+} from "@weft/core";
+import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
+import saluti from "@weft/plugin-saluti/manifest.json";
+import { hashPassword } from "better-auth/crypto";
+import { NextRequest } from "next/server";
+import type pg from "pg";
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest";
+import workshop from "../../../../examples/workshop/manifest.json";
+import * as files from "../../../../packages/core/src/files.ts";
+import {
+  type ApprovedRead,
+  verifyPrivate,
+} from "../../../../packages/core/src/plugin-runner/assistant-write.ts";
+import * as gate from "../../../../packages/core/src/plugin-runner/gate.ts";
+import * as supervisor from "../../../../packages/core/src/plugin-runner/supervisor.ts";
+import { POST as authPost } from "../../app/api/auth/[...all]/route";
+import {
+  GET as readRecord,
+  POST as writeRecord,
+} from "../../app/contacts/[id]/plugin-records/route";
+import { GET as pluginTabs } from "../../app/contacts/[id]/plugin-tabs/route";
+import { createContactAction } from "../../app/contacts/actions";
+import { viewer } from "../../app/contacts/read";
+import { POST as openModel } from "../../app/files/model/route";
+import { POST as pluginAction } from "../../app/plugins/[pluginId]/actions/route";
+import { POST as pluginFlow } from "../../app/plugins/[pluginId]/flow/route";
+import { POST as interactive } from "../../app/plugins/[pluginId]/interactive/route";
+import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
+import { pluginMenuShell } from "../../lib/plugins-menu";
+import { fakeRequest, resetFakeRequest } from "../fake-request";
+
+/** Work that a server action leaves for after its answer. */
+const later = vi.hoisted(() => [] as (() => Promise<void>)[]);
+vi.mock("next/headers", () => import("../fake-request"));
+vi.mock("next/server", async (original) => ({
+  ...(await original<typeof import("next/server")>()),
+  after: (work: () => Promise<void>) => later.push(work),
+}));
+
+const BASE = "http://127.0.0.1:3100";
+const PASSWORD = "una password per Giulia";
+const PANELS = "com.example.panels";
+const SHEETS = workshop.id;
+const ROOT = "/var/lib/weft-plugin-launcher";
+const company = randomUUID();
+const publisher = generateKeyPairSync("ed25519");
+const reviewer = generateKeyPairSync("ed25519");
+const trustText = encodePrivateTrustConfig({
+  reviewerActive: reviewer.publicKey,
+  publishers: { bottega: [publisher.publicKey] },
+});
+let db: TestDatabase;
+let admin: pg.Client;
+let business: pg.Pool;
+let jobs: pg.Pool;
+let directory: string;
+let owner: PersonActor;
+let seller: PersonActor;
+let site: string;
+let contact: string;
+let cookie: string;
+let published: { app: Record<string, string>; mcp: Record<string, string> };
+/** The operation of every job that started. */
+let started: string[] = [];
+
+/** The variables that the installer gives to one service, with the paths of this test. */
+async function serviceSettings(service: "app" | "mcp"): Promise<Record<string, string>> {
+  const text = await readFile(
+    new URL("../../../../deploy/test-server/compose.plugins.yaml", import.meta.url),
+    "utf8",
+  );
+  const block = text.split(new RegExp(`^  ${service}:$`, "m"))[1]?.split(/^ {2}\w/m)[0] ?? "";
+  const names = block.split(/^ {4}environment:$/m)[1]?.split(/^ {4}\w/m)[0] ?? "";
+  return Object.fromEntries(
+    [...names.matchAll(/^ {6}(\w+): (.+)$/gm)].map(([, name, value]) => [
+      name as string,
+      (value as string)
+        .replace(`${ROOT}/artefacts`, join(directory, "store"))
+        .replace(`${ROOT}/trust`, directory),
+    ]),
+  );
+}
+
+/** Leaves the web app with these plugin settings alone. */
+function use(settings: Record<string, string>) {
+  for (const name of [
+    "WEFT_PLUGIN_ARTEFACT_STORE",
+    "WEFT_PRIVATE_PLUGIN_KEYS",
+    "WEFT_INTERACTIVE_PLUGIN_STORE",
+    "WEFT_INTERACTIVE_PLUGIN_KEYS",
+  ])
+    vi.stubEnv(name, settings[name]);
+}
+const own = () => ({
+  WEFT_PLUGIN_ARTEFACT_STORE: join(directory, "store"),
+  WEFT_PRIVATE_PLUGIN_KEYS: join(directory, "private-plugin-keys.json"),
+});
+
+const words = { note: "Note", value: "Value", save: "Save", run: "Run" };
+const text = { type: "string", maxLength: 200 };
+const answers = {
+  inputSchema: { type: "object", additionalProperties: false, properties: { note: text } },
+  outputSchema: { type: "object", additionalProperties: false, properties: { note: text } },
+};
+const record = (resource: string, op: string, id = `${resource}.${op}`) => ({
+  id,
+  version: 1,
+  risk: op === "read" ? "read" : "internal_write",
+  effects: [op === "read" ? "records.read" : "records.write"],
+  record: { resource, key: "note", op },
+});
+/** One package with every entry that a flow does not exclude. */
+const panels = {
+  ...saluti,
+  id: PANELS,
+  publisher: "bottega",
+  data: {
+    ...saluti.data,
+    search: [],
+    adds: { recordTypes: ["panels.note", "panels.card"] },
+    grants: [
+      { resource: "core.contact", op: "read", fields: ["contact_id", "name"] },
+      ...["panels.note", "panels.card"].flatMap((resource) => [
+        { resource, op: "read", fields: ["record_key", "label", "value", "version"] },
+        { resource, op: "create", fields: ["record_key", "label", "value"] },
+        { resource, op: "update", fields: ["label", "value"] },
+      ]),
+    ],
+  },
+  events: {
+    emits: [],
+    subscribes: [{ id: "core.contact.created", version: 1, fields: ["contact_id"] }],
+  },
+  actions: [
+    {
+      id: "panels.price",
+      version: 1,
+      risk: "read",
+      effects: ["records.read"],
+      interactive: answers,
+    },
+    { id: "panels.run", version: 1, risk: "read", effects: [] },
+    record("panels.note", "create"),
+    ...["read", "create", "update", "undo"].map((op) => record("panels.card", op)),
+  ],
+  ui: ["contact.detail.tab", "app.menu"].map((slot) => ({
+    slot,
+    kind: "declarative",
+    view: "./views/panels.json",
+    content: {
+      title: { en: "Panels", it: "Pannelli" },
+      messages: { en: words, it: words },
+      blocks: [
+        { component: "field", input: "text", name: "label", label: "note", required: true },
+        { component: "field", input: "text", name: "value", label: "value", required: true },
+        { component: "button", label: "save", submit: true, action: "panels.note.create@1" },
+        { component: "button", label: "run", action: "panels.run@1" },
+        ...(slot === "app.menu"
+          ? []
+          : [
+              {
+                component: "model",
+                label: "note",
+                description: "note",
+                empty: "note",
+                format: "stl",
+              },
+            ]),
+      ],
+    },
+  })),
+};
+/** One package with a flow on the contact and on a line of a quote, and with documents. */
+const sheets = {
+  ...workshop,
+  // A package without code binds its flow to its fields. This one computes with its code.
+  ui: workshop.ui.map((view) => {
+    const { binding: _, ...flow } = view.content.flow;
+    return { ...view, content: { ...view.content, flow } };
+  }),
+  actions: [
+    ...workshop.actions,
+    ...["workshop.supplier", "workshop.order"].map((id) => ({
+      id,
+      version: 1,
+      risk: "read",
+      effects: [],
+    })),
+  ],
+  documents: {
+    supplierDocument: "workshop.supplier@1",
+    orderDocument: "workshop.order@1",
+    purchaseFields: ["finish"],
+    supplierRows: ["Oak"],
+  },
+};
+
+function pack(manifest: object, code: string | null = "export {};\n") {
+  const raw = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: company,
+      files: {
+        "manifest.json": JSON.stringify(manifest),
+        ...(code !== null && { "plugin.mjs": code }),
+      },
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
+  const preview = inspectPrivatePluginPackage(
+    raw,
+    company,
+    parsePrivateTrustConfig(trustText),
+    "en",
+  );
+  if (!preview.ok) throw new Error(JSON.stringify(preview));
+  return [raw, preview.preview.consentDigest] as const;
+}
+const install = (manifest: object, code?: string | null) =>
+  installPrivatePlugin(business, company, owner, ...pack(manifest, code));
+
+/** A request of the browser of the seller. */
+function ask(path: string, body?: object) {
+  resetFakeRequest();
+  fakeRequest.headers.set("cookie", cookie);
+  return new Request(`${BASE}${path}`, {
+    ...(body && { method: "POST", body: JSON.stringify(body) }),
+    headers: { origin: BASE, "content-type": "application/json", cookie },
+  });
+}
+const params = <T extends object>(value: T) => ({ params: Promise.resolve(value) });
+const said = async (response: Response) => [response.status, (await response.json()).status];
+
+beforeAll(async () => {
+  directory = await mkdtemp(join(tmpdir(), "weft-published-"));
+  await writeFile(join(directory, "private-plugin-keys.json"), trustText);
+  await mkdir(join(directory, "store"));
+  published = { app: await serviceSettings("app"), mcp: await serviceSettings("mcp") };
+  db = await createTestDatabase();
+  admin = await db.connect("admin");
+  await closeRuntimePool();
+  await closeBusinessPool();
+  await closePluginHostPool();
+  for (const [name, value] of Object.entries({
+    WEFT_DATABASE_URL: db.urlFor(RUNTIME_ROLE),
+    WEFT_BUSINESS_DATABASE_URL: db.urlFor(BUSINESS_ROLE),
+    WEFT_JOBS_DATABASE_URL: db.urlFor(JOBS_ROLE),
+    WEFT_AUTH_SECRET: randomBytes(32).toString("hex"),
+    WEFT_BASE_URL: BASE,
+    WEFT_COMPANY_ID: company,
+  }))
+    vi.stubEnv(name, value);
+  business = db.pool(BUSINESS_ROLE);
+  jobs = db.pool(JOBS_ROLE);
+  const runtime = db.pool(RUNTIME_ROLE);
+  const hash = () => hashPassword(PASSWORD);
+  await withCompany(runtime, company, (client) =>
+    client.query("insert into weft.companies (id, name) values ($1, 'Bottega Esempio')", [company]),
+  );
+  await recordInstallation(runtime, company);
+  const actor = async (id: string): Promise<PersonActor> => ({
+    kind: "user",
+    id,
+    credential: { kind: "web", session: await openFullSession(db, id) },
+  });
+  const code = await issueInstallCode(runtime, company);
+  owner = await actor(
+    await createOwner(runtime, company, { code, name: "Marco", email: "marco@example.test" }, hash),
+  );
+  const giulia = { name: "Giulia", email: "giulia@example.test" };
+  const person = await createPerson(business, company, owner, giulia, hash);
+  const role = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+  await setPersonRoles(business, company, owner, person, [role?.id as string]);
+  site = await createSite(business, company, owner, "Bottega");
+  await setPersonSites(business, company, owner, person, [site]);
+  await setPersonSites(business, company, owner, owner.id, [site]);
+  const signedIn = await authPost(
+    new Request(`${BASE}/api/auth/sign-in/email`, {
+      method: "POST",
+      headers: { origin: BASE, "content-type": "application/json" },
+      body: JSON.stringify({ email: giulia.email, password: PASSWORD }),
+    }),
+  );
+  cookie = signedIn.headers
+    .getSetCookie()
+    .map((value) => value.split(";")[0] as string)
+    .find((value) => /^weft\.session_token=./.test(value)) as string;
+  ask("/");
+  seller = (await viewer()) as PersonActor;
+  contact = await createContact(business, company, seller, {
+    kind: "person",
+    name: "Anna",
+    siteId: site,
+    source: "walk_in",
+  });
+
+  vi.spyOn(gate, "targetBarrierStatus").mockResolvedValue("barrier_ready");
+  vi.spyOn(files, "listContactPrivateAssets").mockResolvedValue([
+    { id: contact, displayName: "part.stl", mediaType: "model/stl", byteSize: 1 },
+  ] as never);
+  vi.spyOn(files, "openPrivateModelAsset").mockResolvedValue({
+    displayName: "part.stl",
+    byteSize: 1,
+    model: {},
+  } as never);
+  // The host side of a supervisor, which only says that a job started.
+  vi.spyOn(supervisor, "startTargetSupervisor").mockImplementation(async (config) => ({
+    async run(work) {
+      const signal = work.signal ?? new AbortController().signal;
+      if (!(await work.current(signal))) return "context_denied";
+      let operation = "";
+      await work.start((input) => {
+        operation = String((input as { operation?: unknown }).operation ?? "event or contact");
+      }, signal);
+      started.push(`${operation} at ${config.socketPath ?? "its own launcher"}`);
+      work.result?.({ note: "done" });
+      return "complete";
+    },
+    async close() {},
+  }));
+  use(published.app);
+  for (const manifest of [panels, sheets])
+    expect(await install(manifest)).toEqual({ answer: "installed" });
+  use(own());
+  for (const id of ["com.weft.tax-it", "com.weft.vendite"])
+    expect(await installOfficialPlugin(business, company, owner, id)).toEqual({
+      answer: "installed",
+    });
+}, 60_000);
+afterEach(() => {
+  started = [];
+  later.length = 0;
+});
+afterAll(async () => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  await closePluginHostPool();
+  await closeRuntimePool();
+  await closeBusinessPool();
+  await db?.drop();
+  if (directory) await rm(directory, { recursive: true, force: true });
+});
+
+const generation = async (plugin: string) =>
+  (
+    await admin.query<{ g: string }>(
+      "select context_revision::text g from weft.plugins where plugin_id=$1",
+      [plugin],
+    )
+  ).rows[0]?.g as string;
+
+/** Rows that a job, a queued event or a write of a plugin would leave. */
+const traces = async () =>
+  (
+    await admin.query(
+      `select (select count(*)::int from weft.plugin_data) records,
+              (select count(*)::int from weft.plugin_sheets) sheets,
+              (select count(*)::int from weft.plugin_contexts) contexts,
+              (select count(*)::int from weft.plugin_event_contexts) events,
+              (select count(*)::int from weft.plugin_jobs) jobs`,
+    )
+  ).rows[0];
+
+/** Every entry of the application that a plugin with code had before the interactive one. */
+const entries: Record<string, () => Promise<unknown>> = {
+  "contact tab": async () => {
+    const response = await pluginTabs(
+      ask(`/contacts/${contact}/plugin-tabs`),
+      params({ id: contact }),
+    );
+    const tabs = (await response.json()) as { pluginId: string }[];
+    return [PANELS, SHEETS].filter((id) => tabs.some((tab) => tab.pluginId === id));
+  },
+  menu: async () => {
+    ask("/");
+    return (await pluginMenuShell("en")).map(({ href }) => href);
+  },
+  "record action": async () =>
+    said(
+      await pluginAction(
+        ask(`/plugins/${PANELS}/actions`, {
+          slot: "contact.detail.tab",
+          contactId: contact,
+          action: "panels.note.create@1",
+          values: { label: "Width", value: "42" },
+        }),
+        params({ pluginId: PANELS }),
+      ),
+    ),
+  "action from a contact": async () =>
+    said(
+      await pluginAction(
+        ask(`/plugins/${PANELS}/actions`, {
+          slot: "contact.detail.tab",
+          contactId: contact,
+          action: "panels.run@1",
+          values: {},
+        }),
+        params({ pluginId: PANELS }),
+      ),
+    ),
+  "action from the menu": async () =>
+    said(
+      await pluginAction(
+        ask(`/plugins/${PANELS}/actions`, { slot: "app.menu", action: "panels.run@1", values: {} }),
+        params({ pluginId: PANELS }),
+      ),
+    ),
+  "plugin record, written": async () =>
+    said(
+      await writeRecord(
+        ask(`/contacts/${contact}/plugin-records`, {
+          pluginId: PANELS,
+          resource: "panels.card",
+          recordKey: "note",
+          op: "create",
+          label: "Height",
+          value: "24",
+        }),
+        params({ id: contact }),
+      ),
+    ),
+  "plugin record, read": async () =>
+    said(
+      await readRecord(
+        ask(`/contacts/${contact}/plugin-records?plugin=${PANELS}&resource=panels.card&key=note`),
+        params({ id: contact }),
+      ),
+    ),
+  "model of a file": async () =>
+    (
+      await openModel(
+        new NextRequest(
+          ask("/files/model", {
+            assetId: contact,
+            format: "stl",
+            pluginId: PANELS,
+            contactId: contact,
+          }),
+        ),
+      )
+    ).status,
+  "flow of a contact": async () => {
+    const send = async (more: object) => {
+      const body = {
+        target: { slot: "contact.detail.tab", contact },
+        generation: await generation(SHEETS),
+        ...more,
+      };
+      const request = ask(`/plugins/${SHEETS}/flow`, body);
+      return (await pluginFlow(request, params({ pluginId: SHEETS }))).json();
+    };
+    const opened = await send({ phase: "open" });
+    if (opened.status !== "ok") return opened.status;
+    const { mode, stamp } = opened;
+    const values = { width: 42, finish: "oak", code: "A" };
+    // The answer of the double is no result of a flow: the job started, and the host refuses it.
+    return (await send({ phase: "calculate", mode, stamp, values, decisions: {} })).status;
+  },
+  "flow of a quote line": async () =>
+    (await lineFlows(business, jobs, company, seller)).map(({ pluginId }) => pluginId),
+  document: async () => {
+    const source = {
+      plugin: SHEETS,
+      generation: await generation(SHEETS),
+      sheets: [{ binding: {}, payload: {}, excluded: [] }],
+      suppliers: ["Joinery"],
+      seconds: 60,
+    };
+    // The sheet of a sold quote, which has its own tests.
+    const pool = new Proxy(business, {
+      get(target, name) {
+        if (name !== "connect") return Reflect.get(target, name, target);
+        return async () => {
+          const client = await target.connect();
+          return new Proxy(client, {
+            get(inner, key) {
+              const value = Reflect.get(inner, key, inner);
+              if (key !== "query") return typeof value === "function" ? value.bind(inner) : value;
+              return (sql: string, values?: unknown[]) =>
+                sql.includes("weft.plugin_document(")
+                  ? Promise.resolve({ rows: [{ result: source }] })
+                  : inner.query(sql, values);
+            },
+          });
+        };
+      },
+    });
+    const line = { line: randomUUID(), supplier: "Joinery" };
+    return previewPluginDocument(
+      { pool, companyId: company, actor: seller },
+      jobs,
+      randomUUID(),
+      "en",
+      line,
+    ).then(
+      () => "drawn",
+      (error: Error) => error.message,
+    );
+  },
+  "new contact, as an event": async () => {
+    ask("/contacts/new");
+    const form = new FormData();
+    for (const [name, value] of Object.entries({
+      kind: "person",
+      name: "Bruno",
+      source: "walk_in",
+      site,
+    }))
+      form.append(name, value);
+    // The redirect to the new contact is how the action ends.
+    await createContactAction(form).catch(() => undefined);
+    const queued = later.length;
+    for (const work of later) await work();
+    return queued;
+  },
+  "event of a contact": async () => {
+    const fact = await admin.query<{ id: string }>(
+      "select id::text from weft.audit_facts where company_id=$1 and action_id='core.contact.created' order by 1 desc limit 1",
+      [company],
+    );
+    return runHostedPlugin(business, jobs, {
+      companyId: company,
+      fact: fact.rows[0]?.id as string,
+    });
+  },
+  "Sales action": () => venditeAction(business, jobs, company, owner, "sales.products.list@1"),
+};
+
+/** A read of an assistant, up to the point where its code would start. */
+async function assistant() {
+  const row = await withCompany(jobs, company, async (client) => {
+    const live = await client.query("select * from weft.plugin_private_live($1,$2)", [
+      PANELS,
+      "bottega",
+    ]);
+    return { ...live.rows[0], installation: randomUUID(), action: "panels.run" } as ApprovedRead;
+  });
+  const store = process.env.WEFT_PLUGIN_ARTEFACT_STORE ?? "";
+  return verifyPrivate(row, company, store, process.cwd()).then(
+    () => "verified",
+    (error: { code?: string }) => error.code,
+  );
+}
+
+const price = () =>
+  interactive(
+    ask(`/plugins/${PANELS}/interactive`, {
+      contactId: contact,
+      operation: "panels.price@1",
+      input: { note: "Oak" },
+    }),
+    params({ pluginId: PANELS }),
+  );
+
+it("opens only the interactive operation to a package with code in a published installation", async () => {
+  use(published.app);
+  const before = await traces();
+  const answers: Record<string, unknown> = {};
+  for (const [name, enter] of Object.entries(entries)) answers[name] = await enter();
+  expect(answers).toEqual({
+    "contact tab": [],
+    menu: [],
+    "record action": [409, "plugin_disabled"],
+    "action from a contact": [409, "plugin_disabled"],
+    "action from the menu": [409, "plugin_disabled"],
+    "plugin record, written": [403, "denied"],
+    "plugin record, read": [403, "denied"],
+    "model of a file": 404,
+    "flow of a contact": "plugin_invalid",
+    "flow of a quote line": [],
+    document: "unavailable",
+    // The action does not even read the event of the new contact.
+    "new contact, as an event": 0,
+    "event of a contact": "unavailable",
+    "Sales action": "invalid",
+  });
+  expect(started).toEqual([]);
+  expect(await traces()).toEqual(before);
+
+  use(published.mcp);
+  expect(await assistant()).toBe("context_denied");
+
+  use(published.app);
+  const response = await price();
+  expect(await response.json()).toEqual({ status: "ok", output: { note: "done" } });
+  expect(started).toEqual([
+    "panels.price@1 at /var/lib/weft-plugin-launcher/channel/launcher.sock",
+  ]);
+});
+
+it("changes nothing where an installation already runs code on every entry", async () => {
+  use(own());
+  const answers: Record<string, unknown> = {};
+  const jobsOf: Record<string, string[]> = {};
+  for (const [name, enter] of Object.entries(entries)) {
+    started = [];
+    answers[name] = await enter();
+    jobsOf[name] = started;
+  }
+  expect(answers).toEqual({
+    "contact tab": [PANELS, SHEETS],
+    menu: [`/plugins/${PANELS}`, `/plugins/${SHEETS}`],
+    "record action": [200, "accepted"],
+    "action from a contact": [200, "accepted"],
+    "action from the menu": [200, "accepted"],
+    "plugin record, written": [200, "saved"],
+    "plugin record, read": [200, "ok"],
+    "model of a file": 200,
+    "flow of a contact": "invalid_output",
+    "flow of a quote line": [SHEETS],
+    document: "invalid document",
+    "new contact, as an event": 1,
+    "event of a contact": "complete",
+    // The double asks for no list, so only the started job tells this answer from a refusal.
+    "Sales action": "invalid",
+  });
+  const job = (operation: string) => [`${operation}@1 at its own launcher`];
+  expect(jobsOf).toEqual({
+    "contact tab": job("core.contact.read"),
+    menu: [],
+    "record action": [],
+    "action from a contact": job("panels.run"),
+    "action from the menu": job("panels.run"),
+    "plugin record, written": [],
+    "plugin record, read": [],
+    "model of a file": [],
+    "flow of a contact": job("workshop.measure"),
+    "flow of a quote line": [],
+    document: job("workshop.supplier"),
+    "new contact, as an event": job("core.contact.created"),
+    "event of a contact": job("core.contact.created"),
+    "Sales action": job("sales.products.list"),
+  });
+  expect(await assistant()).toBe("verified");
+  started = [];
+  expect((await price()).status).toBe(200);
+  expect(started).toEqual(["panels.price@1 at its own launcher"]);
+});
+
+it("installs in a published installation only a package with code that has an interactive operation", async () => {
+  use(published.app);
+  const plain = {
+    ...saluti,
+    id: "com.example.plain",
+    publisher: "bottega",
+  };
+  for (const code of ["export {};\n", null])
+    expect(await install(plain, code)).toEqual({ answer: "private_trust_unavailable" });
+  // What another configuration installed stays closed: it cannot be enabled again here.
+  use(own());
+  expect(await install(plain)).toEqual({ answer: "installed" });
+  await changePlugin(business, company, owner, "disable", plain.id);
+  use(published.app);
+  expect(await changePlugin(business, company, owner, "enable", plain.id)).toEqual({
+    answer: "integrity_unavailable",
+  });
+  expect(await changePlugin(business, company, owner, "disable", PANELS)).toMatchObject({
+    answer: "disabled",
+  });
+  expect(await changePlugin(business, company, owner, "enable", PANELS)).toMatchObject({
+    answer: "enabled",
+  });
+});

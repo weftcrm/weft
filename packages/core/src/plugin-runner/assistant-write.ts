@@ -8,7 +8,7 @@ import {
 } from "../plugin-integrity/private.ts";
 import { repositoryRoot } from "../repository-root.ts";
 import { mcpToolName } from "../tools/mcp-name.ts";
-import { verifyStoredArtefact, writeApproval } from "./artefact-store.ts";
+import { verifyStoredArtefact } from "./artefact-store.ts";
 import { targetBarrierStatus } from "./gate.ts";
 import { RunnerError } from "./protocol.ts";
 export type ApprovedRead = {
@@ -47,24 +47,25 @@ export async function verifyPrivate(
     )
       throw new RunnerError("context_denied");
     phase = "approval";
-    const checked = verifyStoredPrivateApproval(
-      row.approval,
-      {
-        companyId: company,
-        pluginId: manifest.id,
-        publisher: manifest.publisher,
-        version: manifest.version,
-        publisherKey: row.publisher_key,
-        packageDigest: digest,
-        codeDigest: bundleDigest,
-      },
-      trust,
-      { mode: "runtime" },
-    );
-    if (!checked.ok) throw new RunnerError("context_denied");
+    if (
+      !verifyStoredPrivateApproval(
+        row.approval,
+        {
+          companyId: company,
+          pluginId: manifest.id,
+          publisher: manifest.publisher,
+          version: manifest.version,
+          publisherKey: row.publisher_key,
+          packageDigest: digest,
+          codeDigest: bundleDigest,
+        },
+        trust,
+        { mode: "runtime" },
+      ).ok
+    )
+      throw new RunnerError("context_denied");
     phase = "artefact";
     await verifyStoredArtefact(store, bundleDigest, root);
-    await writeApproval(store, bundleDigest, checked.approval, root);
     return { digest, bundleDigest, manifest: JSON.stringify(manifest) };
   } catch {
     // Do not log the signed document, filesystem path or exception text.

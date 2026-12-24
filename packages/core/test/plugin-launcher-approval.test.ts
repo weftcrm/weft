@@ -15,6 +15,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it } from "vitest";
+import { readSignedApproval } from "../src/plugin-integrity/approval.ts";
 import {
   encodePrivateTrustConfig,
   parsePrivateTrustConfig,
@@ -127,6 +128,16 @@ it("reads the approval as hostile input", async () => {
   }
   await writeFile(approvalPath(store, digest), Buffer.concat([Buffer.from(text), Buffer.of(0xff)]));
   expect(await runs(), "not UTF-8").toBe(false);
+  // JSON keeps the last of two equal names, so only the decoder sees the byte in the first one.
+  const twice = (first: Buffer) =>
+    writeFile(
+      approvalPath(store, digest),
+      Buffer.concat([Buffer.from('{"signature":"'), first, Buffer.from(`",${text.slice(1)}`)]),
+    );
+  await twice(Buffer.from("x"));
+  expect(await runs(), "the last name counts").toBe(true);
+  await twice(Buffer.of(0xff));
+  expect(await runs(), "not UTF-8 in a name that does not count").toBe(false);
   await rm(approvalPath(store, digest));
   const elsewhere = join(root, "elsewhere.json");
   await writeFile(elsewhere, text);
@@ -157,6 +168,20 @@ it("stops when the reviewer is revoked or the publisher key is withdrawn, at the
   expect(await runs(), "the key of another publisher").toBe(false);
   await replace(trustText());
   expect(await runs()).toBe(true);
+});
+
+it("refuses a revoked reviewer also in keys that no parser checked", () => {
+  const keys = parsePrivateTrustConfig(trustText());
+  const review = signed(digest);
+  expect(readSignedApproval(review, keys, "runtime")).toEqual(review);
+  for (const mode of ["install", "runtime"] as const)
+    expect(
+      readSignedApproval(
+        review,
+        { ...keys, reviewers: { ...keys.reviewers, revoked: [createPublicKey(reviewer)] } },
+        mode,
+      ),
+    ).toBeNull();
 });
 
 it("runs only official code without a trust file that root alone can write", async () => {

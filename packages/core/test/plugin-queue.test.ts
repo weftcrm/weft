@@ -223,6 +223,18 @@ it("takes the turn from a holder that runs nothing, or holds too long, only whil
   expect(long.expired).toEqual([]);
   await vi.advanceTimersByTimeAsync(500);
   expect(long.expired[0]).toBe("holder");
+
+  // The time counts for one job. A list of events, one job after the other, is never cut.
+  const list = table({ backgroundWaitMs: QUEUE_LIMITS.holdMs * 4 });
+  list.enter("holder", person(0));
+  list.enter("job", background);
+  await settled();
+  for (let n = 0; n < 3; n++) {
+    list.turns.get("holder")?.busy(true);
+    await vi.advanceTimersByTimeAsync(QUEUE_LIMITS.holdMs - 500);
+    list.turns.get("holder")?.busy(false);
+  }
+  expect(list.expired).toEqual([]);
 });
 
 it("ends every wait before the core gives up on the launcher", async () => {

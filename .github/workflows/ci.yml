@@ -1024,9 +1024,14 @@ jobs:
               test ! -e /var/run/docker.sock
               test ! -e /var/lib/weft-plugin-launcher/channel/launcher.sock
               test ! -w /var/lib/weft-plugin-launcher/channel
-              test -w "$WEFT_PLUGIN_ARTEFACT_STORE"'
+              test -w "${WEFT_INTERACTIVE_PLUGIN_STORE:-$WEFT_PLUGIN_ARTEFACT_STORE}"'
           done
-          sudo docker exec weft-app-1 sh -ec 'test ! -w "$(dirname "$WEFT_PRIVATE_PLUGIN_KEYS")"'
+          # Only interactive operations read these names. The ordinary ones would open more.
+          sudo docker exec weft-app-1 sh -ec '
+            test -z "${WEFT_PLUGIN_ARTEFACT_STORE:-}${WEFT_PRIVATE_PLUGIN_KEYS:-}"
+            test ! -w "$(dirname "$WEFT_INTERACTIVE_PLUGIN_KEYS")"'
+          sudo docker exec weft-mcp-1 sh -ec \
+            'test -z "${WEFT_INTERACTIVE_PLUGIN_STORE:-}${WEFT_INTERACTIVE_PLUGIN_KEYS:-}"'
           for service in db edge retain work; do
             sudo docker inspect "weft-$service-1" | jq -e --arg root "$root" '
               .[0] | (.Mounts | all(.Source | startswith($root) | not)) and

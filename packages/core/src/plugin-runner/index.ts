@@ -89,9 +89,23 @@ export interface InteractiveWork {
   result(value: unknown): void;
   /** Writes the plugin asked for. Nothing here reaches the database during the job. */
   readonly staged: PluginRecordWrite[];
+  /** Ids of the records the plugin read, of its contact and of catalogues. */
+  readonly read: Set<string>;
 }
 /** These fit in the budget of one context, with room to spare. */
 export const MAX_INTERACTIVE_WRITES = 8;
+/** The database refuses a longer list too: it proves each one again before the answer leaves. */
+export const MAX_INTERACTIVE_READ = 500;
+
+/** Remembers what one call is about to answer with, or refuses it whole. */
+function remember(work: InteractiveWork | undefined, ids: readonly string[] | undefined): boolean {
+  if (!work) return true;
+  if (!ids) return false;
+  const read = new Set([...work.read, ...ids]);
+  if (read.size > MAX_INTERACTIVE_READ) return false;
+  for (const id of ids) work.read.add(id);
+  return true;
+}
 
 /** The queue counts equal labels. They tell the launcher nothing about who or what. */
 export function queueTicket(
@@ -191,56 +205,38 @@ export async function runHostedPlugin(
     | { companyId: string; fact: string }
     | PrivateAction,
   options: PrivatePluginOptions = {},
-): Promise<string> {
+) {
   const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
   if (!store) return "unavailable";
-  const start = (queue: QueueTicket) =>
-    startTargetPluginRunner(
-      {
-        releaseRoot: options.checkoutRoot ?? repositoryRoot(),
-        privateOptions: options,
-        artefactStore: store,
-        artefacts: {},
-        queue,
-      },
-      { business, jobs },
-    );
-  if ("fact" in work) {
-    // One turn for each plugin: a person who waits never waits for the whole list.
-    let complete = true;
-    let failure: { error: unknown } | undefined;
-    const entries = await projectPluginEventForDispatch(jobs, work.companyId, work.fact);
-    for (const { plugin_id } of entries) {
-      // A plugin that finds the runner busy does not cost the others their event.
-      try {
-        const runner = await start(queueTicket("background", work.companyId, undefined, plugin_id));
-        try {
-          const results = await runner.dispatchFact(work.companyId, work.fact, plugin_id);
-          complete &&= results.every((r) => r.outcome === "complete");
-        } finally {
-          await runner.close();
-        }
-      } catch (error) {
-        failure ??= { error };
-      }
-    }
-    if (failure) throw failure.error;
-    return complete ? "complete" : "failed";
-  }
-  const { companyId, actor, pluginId } = "target" in work ? work.target : work;
-  const runner = await start(queueTicket("person", companyId, actor.id, pluginId));
+  if (
+    "fact" in work &&
+    !(await projectPluginEventForDispatch(jobs, work.companyId, work.fact)).length
+  )
+    return "complete";
+  const runner = await startTargetPluginRunner(
+    {
+      releaseRoot: options.checkoutRoot ?? repositoryRoot(),
+      privateOptions: options,
+      artefactStore: store,
+      artefacts: {},
+    },
+    { business, jobs },
+  );
   try {
     if ("target" in work)
       return work.target.operation === "core.plugin.records@1"
         ? await runner.runPluginRecords(work.target, work.token)
         : await runner.runContact(work.target, work.token);
-    return await runner.runDeclaredAction(
-      work.companyId,
-      work.pluginId,
-      work.operation,
-      work.actor,
-      work,
-    );
+    if ("operation" in work)
+      return await runner.runDeclaredAction(
+        work.companyId,
+        work.pluginId,
+        work.operation,
+        work.actor,
+        work,
+      );
+    const results = await runner.dispatchFact(work.companyId, work.fact);
+    return results.every((r) => r.outcome === "complete") ? "complete" : "failed";
   } finally {
     await runner.close();
   }
@@ -254,6 +250,7 @@ export async function startTargetPluginRunner(
     readonly privateOptions?: Pick<PrivatePluginOptions, "trust" | "now">;
     readonly queue?: QueueTicket;
     readonly signal?: AbortSignal;
+    readonly socketPath?: string;
   },
   pools: Pools,
 ) {
@@ -267,6 +264,7 @@ export async function startTargetPluginRunner(
         artefactStore: config.artefactStore,
         ...(config.queue && { queue: config.queue }),
         ...(config.signal && { signal: config.signal }),
+        ...(config.socketPath && { socketPath: config.socketPath }),
       }),
     { checkoutRoot: config.releaseRoot, ...config.privateOptions },
   );
@@ -492,14 +490,7 @@ async function startPluginRunner(
           return false;
         }
         liveManifest = live.manifest;
-        if (work?.purpose === undefined) return true;
-        // Read with the session and the plugin, so a withdrawal also stops a running job.
-        return (
-          (await liveConsent(pools.business, target, token, work.purpose, {
-            signal,
-            statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS,
-          })) === "yes"
-        );
+        return true;
       };
       return runVerified(target.companyId, target.pluginId, card.publisher, {
         installation: installed.installation,
@@ -571,6 +562,8 @@ async function startPluginRunner(
             );
             signal.throwIfAborted();
             if (listed.status === "timeout") throw new RunnerError("timeout");
+            if (listed.status === "ok" && !remember(work, listed.ids))
+              return denied(call, "budget_exceeded");
             return listed.status === "ok"
               ? {
                   id: call.id,
@@ -599,6 +592,8 @@ async function startPluginRunner(
             );
             signal.throwIfAborted();
             if (found.status === "timeout") throw new RunnerError("timeout");
+            if (found.status === "ok" && !remember(work, found.ids))
+              return denied(call, "budget_exceeded");
             return found.status === "ok"
               ? { id: call.id, ok: true, result: found.record }
               : denied(call, found.status);
@@ -750,12 +745,11 @@ async function startPluginRunner(
         },
       });
     },
-    async dispatchFact(company: string, fact: string, only?: string) {
+    async dispatchFact(company: string, fact: string) {
       const outcomes: { plugin: string; outcome: string }[] = [];
       // The same lookup runs again for replay. Issuance and delivery each run
       // it under their own database transaction before any data crosses RPC.
       for (const entry of await projectPluginEventForDispatch(pools.jobs, company, fact)) {
-        if (only !== undefined && entry.plugin_id !== only) continue;
         const card = await resolveCard(company, entry.plugin_id);
         if (!card) continue;
         const token = randomBytes(32).toString("hex");

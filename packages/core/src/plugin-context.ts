@@ -393,11 +393,13 @@ export type PluginRecordListResult =
       readonly status: "ok";
       readonly items: readonly PluginRecordRow[];
       readonly nextCursor: string | null;
+      /** Only in an interactive call, and never for the plugin. */
+      readonly ids?: readonly string[];
     }
   | { readonly status: "denied" | "invalid" | "budget_exceeded" | "timeout" };
 
 export type PluginRecordReadResult =
-  | { readonly status: "ok"; readonly record: PluginRecordRow }
+  | { readonly status: "ok"; readonly record: PluginRecordRow; readonly ids?: readonly string[] }
   | { readonly status: "missing" | "denied" | "invalid" | "budget_exceeded" | "timeout" };
 
 export type PluginRecordWriteResult =
@@ -463,6 +465,12 @@ function isPositiveVersion(value: unknown): value is number {
   );
 }
 
+/** What a read answers, and in an interactive call the ids of its records, for the host alone. */
+interface RawRecordRead {
+  readonly status: string;
+  readonly ids?: readonly string[];
+}
+
 /** Paged read of plugin records scoped to the context target contact. */
 export async function listPluginRecords(
   pool: pg.Pool,
@@ -492,31 +500,26 @@ export async function listPluginRecords(
   ) {
     return { status: "invalid" };
   }
-  let raw: {
-    status: string;
-    items?: readonly PluginRecordRow[];
-    next_cursor?: string | null;
-  } | null;
+  let raw:
+    | (RawRecordRead & { items?: readonly PluginRecordRow[]; next_cursor?: string | null })
+    | null;
   try {
     raw = await asPluginViewer(
       pool,
       target,
       async (client) => {
-        const result = await client.query<{
-          answer: {
-            status: string;
-            items?: readonly PluginRecordRow[];
-            next_cursor?: string | null;
-          };
-        }>(`select ${recordFunction(target, "list")}($1, $2, $3, $4, $5, $6, $7) as answer`, [
-          hash,
-          target.pluginId,
-          target.targetId,
-          options.resource,
-          fields,
-          limit,
-          options.cursor ?? null,
-        ]);
+        const result = await client.query<{ answer: NonNullable<typeof raw> }>(
+          `select ${recordFunction(target, "list")}($1, $2, $3, $4, $5, $6, $7) as answer`,
+          [
+            hash,
+            target.pluginId,
+            target.targetId,
+            options.resource,
+            fields,
+            limit,
+            options.cursor ?? null,
+          ],
+        );
         return result.rows[0]?.answer ?? null;
       },
       bounds,
@@ -527,7 +530,12 @@ export async function listPluginRecords(
   }
   if (!raw) return { status: "denied" };
   if (raw.status === "ok" && Array.isArray(raw.items)) {
-    return { status: "ok", items: raw.items, nextCursor: raw.next_cursor ?? null };
+    return {
+      status: "ok",
+      items: raw.items,
+      nextCursor: raw.next_cursor ?? null,
+      ...(raw.ids && { ids: raw.ids }),
+    };
   }
   if (raw.status === "budget_exceeded" || raw.status === "invalid") {
     return { status: raw.status };
@@ -557,22 +565,16 @@ export async function readPluginRecord(
   ) {
     return { status: "invalid" };
   }
-  let raw: { status: string; record?: PluginRecordRow } | null;
+  let raw: (RawRecordRead & { record?: PluginRecordRow }) | null;
   try {
     raw = await asPluginViewer(
       pool,
       target,
       async (client) => {
-        const result = await client.query<{
-          answer: { status: string; record?: PluginRecordRow };
-        }>(`select ${recordFunction(target, "read")}($1, $2, $3, $4, $5, $6) as answer`, [
-          hash,
-          target.pluginId,
-          target.targetId,
-          resource,
-          recordKey,
-          parsedFields,
-        ]);
+        const result = await client.query<{ answer: NonNullable<typeof raw> }>(
+          `select ${recordFunction(target, "read")}($1, $2, $3, $4, $5, $6) as answer`,
+          [hash, target.pluginId, target.targetId, resource, recordKey, parsedFields],
+        );
         return result.rows[0]?.answer ?? null;
       },
       bounds,
@@ -582,7 +584,8 @@ export async function readPluginRecord(
     throw error;
   }
   if (!raw) return { status: "denied" };
-  if (raw.status === "ok" && raw.record) return { status: "ok", record: raw.record };
+  if (raw.status === "ok" && raw.record)
+    return { status: "ok", record: raw.record, ...(raw.ids && { ids: raw.ids }) };
   if (raw.status === "missing" || raw.status === "budget_exceeded" || raw.status === "invalid") {
     return { status: raw.status };
   }
@@ -757,6 +760,11 @@ export interface InteractiveCheck {
   /** The key of an operation that writes, with the SHA-256 of its input in hex. */
   readonly once?: { readonly key: string; readonly input: string };
 }
+/** What the job did: the ids of the records it read, and the records an operation may save. */
+export interface InteractiveJob {
+  readonly read: Iterable<string>;
+  readonly writes?: readonly PluginRecordWrite[];
+}
 export type InteractiveCheckStatus =
   | "ready"
   /** This call was saved before. */
@@ -778,6 +786,7 @@ class CommitRefusedError extends Error {
 
 /**
  * Check one interactive call and, with `writes`, save its key and all its records or nothing.
+ * Every record that the job read must still be readable, or the answer could show a lost right.
  *
  * The check holds the lock on the person's session until the transaction ends. A call that saves
  * also holds the locks on the company and the plugin, so whatever ends before it is seen here, and
@@ -788,7 +797,7 @@ export async function checkInteractive(
   target: PluginContextTarget,
   token: string,
   check: InteractiveCheck,
-  writes?: readonly PluginRecordWrite[],
+  { read, writes }: InteractiveJob = { read: [] },
   bounds?: PluginCallBounds,
 ): Promise<InteractiveCheckStatus> {
   const hash = tokenDigest(token);
@@ -800,7 +809,7 @@ export async function checkInteractive(
       target,
       async (client) => {
         const found = await client.query<{ status: InteractiveCheckStatus; manifest: unknown }>(
-          "select status, manifest from weft.interactive_check($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+          "select status, manifest from weft.interactive_check($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
           [
             hash,
             target.pluginId,
@@ -811,6 +820,7 @@ export async function checkInteractive(
             check.once?.key ?? null,
             check.once?.input ?? null,
             writes !== undefined,
+            [...read],
           ],
         );
         const live = found.rows[0];

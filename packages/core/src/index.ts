@@ -485,10 +485,10 @@ export {
 export {
   computeConsentDigest,
   computePackageDigest,
-  configuredPrivateTrustConfig,
   createPrivatePluginPackage,
   encodePrivateTrustConfig,
   inspectPrivatePluginPackage,
+  interactiveTrustConfig,
   MAX_APPROVAL_WINDOW_MS,
   MAX_PRIVATE_PACKAGE_BYTES,
   MAX_TRUST_CONFIG_BYTES,

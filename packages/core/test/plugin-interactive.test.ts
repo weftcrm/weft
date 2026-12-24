@@ -1,24 +1,62 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type pg from "pg";
 import { afterEach, expect, it, vi } from "vitest";
-import * as context from "../src/plugin-context.ts";
+import { interactiveSettings, trustServes } from "../src/plugin-integrity/private.ts";
 import { RunnerError } from "../src/plugin-runner/errors.ts";
 import {
   type InteractiveWork,
   interactiveRefusal,
   queueTicket,
-  runHostedPlugin,
 } from "../src/plugin-runner/index.ts";
-import {
-  LAUNCHER_SOCKET,
-  MCP_ARTEFACT_STORE,
-  MCP_LAUNCHER_SOCKET,
-} from "../src/plugin-runner/launcher-protocol.ts";
 import { queueWait, toolError } from "../src/plugin-runner/mcp-tools.ts";
-import * as supervisor from "../src/plugin-runner/supervisor.ts";
 
 afterEach(() => {
-  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+});
+
+it("gives the names of the published web app to interactive operations alone", () => {
+  const names = {
+    WEFT_PLUGIN_ARTEFACT_STORE: undefined,
+    WEFT_PRIVATE_PLUGIN_KEYS: undefined,
+    WEFT_INTERACTIVE_PLUGIN_STORE: "/published",
+    WEFT_INTERACTIVE_PLUGIN_KEYS: "/published-keys",
+  };
+  const given = (own: Partial<Record<keyof typeof names, string>>) => {
+    for (const [name, value] of Object.entries({ ...names, ...own })) vi.stubEnv(name, value);
+    return interactiveSettings();
+  };
+  const published = { store: "/published", published: true };
+  expect(given({})).toEqual({ ...published, keys: "/published-keys", codeOnly: true });
+  // Keys of the installation itself go on serving packages without code.
+  expect(given({ WEFT_PRIVATE_PLUGIN_KEYS: "/own-keys" })).toEqual({
+    ...published,
+    keys: "/own-keys",
+    codeOnly: false,
+  });
+  // A store of the installation itself is never mixed with the published names.
+  expect(given({ WEFT_PLUGIN_ARTEFACT_STORE: "/own" })).toEqual({
+    store: "/own",
+    keys: undefined,
+    published: false,
+    codeOnly: false,
+  });
+
+  type Args = Parameters<typeof trustServes>;
+  const card = (...actions: object[]) => ({ actions }) as unknown as Args[1];
+  const serves = (scope: string | undefined, manifest: Args[1], code: string | null) =>
+    trustServes({ serves: scope } as unknown as Args[0], manifest, code);
+  const interactive = card({}, { interactive: {} });
+  const table = [undefined, "interactive", "interactive_or_data"].map((scope) => [
+    serves(scope, interactive, "digest"),
+    serves(scope, card({}), "digest"),
+    serves(scope, card({}), null),
+    serves(scope, interactive, null),
+  ]);
+  expect(table).toEqual([
+    [true, true, true, true],
+    [true, false, false, false],
+    [true, false, true, true],
+  ]);
+  expect(trustServes(null, interactive, "digest")).toBe(false);
 });
 
 it("labels a queue ticket without a name, and apart for each company", () => {
@@ -38,32 +76,6 @@ it("labels a queue ticket without a name, and apart for each company", () => {
   const same = queueTicket("person", "company-a", "x", "x");
   expect(same.caller).not.toBe(same.plugin);
   expect(queueTicket("background", "company-a")).toEqual({ kind: "background" });
-});
-
-it("reaches the persistent launcher only from the published store", () => {
-  expect(supervisor.launcherSocket(MCP_ARTEFACT_STORE)).toBe(MCP_LAUNCHER_SOCKET);
-  expect(supervisor.launcherSocket(`${MCP_ARTEFACT_STORE}-other`)).toBe(LAUNCHER_SOCKET);
-});
-
-it("gives an event one background turn for each plugin, and a busy runner stops only that one", async () => {
-  vi.spyOn(context, "projectPluginEventForDispatch").mockResolvedValue([
-    { plugin_id: "com.example.one" },
-    { plugin_id: "com.example.two" },
-  ] as unknown as Awaited<ReturnType<typeof context.projectPluginEventForDispatch>>);
-  const queues: unknown[] = [];
-  vi.spyOn(supervisor, "startTargetSupervisor").mockImplementation(async ({ queue }) => {
-    queues.push(queue);
-    throw new RunnerError(queues.length === 1 ? "runner_busy" : "launcher_unavailable");
-  });
-  const pool = {} as pg.Pool;
-  await expect(
-    runHostedPlugin(pool, pool, { companyId: "company", fact: "fact" }, { store: "/store" }),
-  ).rejects.toMatchObject({ code: "runner_busy" });
-  expect(queues).toEqual(
-    ["com.example.one", "com.example.two"].map((plugin) =>
-      queueTicket("background", "company", undefined, plugin),
-    ),
-  );
 });
 
 it("leaves an assistant call time for its job, and never waits past its end", () => {

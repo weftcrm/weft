@@ -182,6 +182,52 @@ export async function configuredPrivateTrustConfig(): Promise<PrivateTrustConfig
   return readPrivateTrustConfig(path);
 }
 
+/**
+ * The settings of the interactive operation, and of installing a package that has one.
+ *
+ * The published web app gets its store and its keys only under these two names. Contact tabs,
+ * record actions, flows, documents, events and assistants read the ordinary names, find nothing
+ * and refuse a package with code before a job, a queued event or a read. That is the whole gate:
+ * do not give the published web app the ordinary store. An installation that sets the ordinary
+ * store itself keeps it for everything.
+ */
+export function interactiveSettings() {
+  const {
+    WEFT_PRIVATE_PLUGIN_KEYS: keys,
+    WEFT_PLUGIN_ARTEFACT_STORE: store,
+    WEFT_INTERACTIVE_PLUGIN_KEYS: interactiveKeys,
+    WEFT_INTERACTIVE_PLUGIN_STORE: interactiveStore,
+  } = process.env;
+  if (store) return { keys, store, published: false, codeOnly: false } as const;
+  return {
+    keys: keys || interactiveKeys,
+    store: interactiveStore,
+    published: true,
+    // Ordinary keys without a store still install packages without code, as they always did.
+    codeOnly: !keys,
+  } as const;
+}
+
+/** The keys for `interactiveSettings`, with what the published web app may use them for. */
+export async function interactiveTrustConfig(): Promise<PrivateTrustConfig | null> {
+  const { keys, published, codeOnly } = interactiveSettings();
+  const trust = keys ? await readPrivateTrustConfig(keys) : null;
+  if (!trust || !published) return trust;
+  return { ...trust, serves: codeOnly ? "interactive" : "interactive_or_data" };
+}
+
+/** Whether these keys may serve this package at all. */
+export function trustServes(
+  trust: PrivateTrustConfig | null,
+  manifest: PluginManifest,
+  codeDigest: string | null,
+): trust is PrivateTrustConfig {
+  if (!trust?.serves) return trust !== null;
+  return codeDigest === null
+    ? trust.serves === "interactive_or_data"
+    : manifest.actions.some((action) => action.interactive !== undefined);
+}
+
 /** Serialize a trust config to JSON for configuration and tests. */
 export function encodePrivateTrustConfig(input: {
   readonly reviewerActive: KeyObject;
@@ -454,6 +500,8 @@ export function verifyPrivatePluginPackage(
   const checked = checkManifestJson(parsed.manifest);
   if (!checked.ok) return { ok: false, answer: "manifest", refusal: checked };
   const manifest = checked.manifest;
+  if (!trustServes(trust, manifest, computedDigests[ENTRY] ?? null))
+    return { ok: false, answer: "private_trust_unavailable" };
 
   const path = manifest.migrations?.steps.replace(/^\.\//, "");
   const steps =
