@@ -39,8 +39,6 @@ h1,#who{overflow:hidden;max-width:16rem;text-overflow:ellipsis;white-space:nowra
 h1:focus,h2:focus{outline:none}
 header button{margin-left:auto}
 button,a{display:inline-flex;align-items:center;min-height:44px;padding:0 .75rem;border:1px solid transparent;border-radius:var(--corner);background:none;color:var(--text-primary);font:inherit;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
-button[aria-pressed=true]{border-color:var(--line-control);background:var(--bg-subtle);text-decoration:none}
-button[aria-pressed=true]::before{content:"✓";margin-right:.4rem}
 :focus-visible{outline:3px solid var(--focus-ring);outline-offset:-3px}
 #status{margin:0;background:var(--warning-soft);color:var(--warning-text);text-align:center}
 #status:not(:empty){padding:.5rem}
@@ -62,8 +60,6 @@ export interface ScreenPage {
   readonly locale: Locale;
   readonly pluginId: string;
   readonly contactId: string;
-  /** Shown in the bar only. Never in the title of the page or of the frame. */
-  readonly contactName: string;
   readonly live: LivePluginScreen;
 }
 
@@ -110,9 +106,10 @@ export function screenPage(page: ScreenPage): Response {
   const bar =
     `<span>${escapeHtml(t("plugins.screen.label"))}</span><h1 id="title" tabindex="-1">${escapeHtml(title)}</h1>` +
     `<span>${escapeHtml(t("plugins.screen.publisher", { publisher: live.publisher }))}</span>` +
-    `<bdi id="who" hidden>${escapeHtml(page.contactName)}</bdi>` +
+    // The name is not in this page. The script asks for it when a person presses the button.
+    `<bdi id="who" aria-live="polite">${escapeHtml(t("plugins.screen.contact"))}</bdi>` +
     `<span>${escapeHtml(t("plugins.screen.password"))}</span>` +
-    `<button id="shared" type="button" aria-pressed="true" title="${escapeHtml(t("plugins.screen.sharedHint"))}">${escapeHtml(t("plugins.screen.shared"))}</button>`;
+    `<button id="name" type="button">${escapeHtml(t("plugins.screen.showName"))}</button>`;
   const config = {
     frame: `${frame}?package=${live.packageDigest}`,
     frameTitle: t("plugins.screen.frame", { title }),
@@ -124,6 +121,10 @@ export function screenPage(page: ScreenPage): Response {
     operations: live.operations,
     lines: live.lines,
     text: {
+      contact: t("plugins.screen.contact"),
+      showName: t("plugins.screen.showName"),
+      shared: t("plugins.screen.shared"),
+      sharedHint: t("plugins.screen.sharedHint"),
       checking: t("plugins.screen.checking"),
       lost: t("plugins.screen.lost"),
       ended: Object.fromEntries(ENDINGS.map((key) => [key, t(`plugins.screen.ended.${key}`)])),

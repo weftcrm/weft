@@ -236,7 +236,7 @@ Weft remembers a key for thirty days, with the plugin, the contact, the person, 
 | `already_saved` | 200 | This key was saved before. There is no `output`. |
 | `busy` | 503 | The queue is full or the wait is over. Nothing was saved. Try again after `Retry-After`. |
 | `invalid` | 400 | The request does not match the declaration. |
-| `permission_lost` | 403 | The session, the role or the place does not allow it, or a record that the job read is no longer open to it. A restored copy answers this to every call until its review is closed. |
+| `permission_lost` | 403 | The session, the role or the place does not allow it. Without the right on the contact this is the only answer, whatever the plugin, its version or the operation. It also comes when a record that the job read is no longer open to the person. A restored copy answers this to every call until its review is closed. |
 | `consent_missing` | 409 | There is no live consent for the declared purpose, or this person may not read it. |
 | `plugin_disabled`, `plugin_updated`, `plugin_invalid` | 409 | The plugin changed or cannot be verified. |
 | `conflict` | 409 | A record changed after the plugin read it. |
@@ -261,7 +261,9 @@ The start frame has `input.operation`, `input.recordId` (the contact) and `input
 
 PostgreSQL holds the rules on records and consent too, not only the host: the context of an interactive call reaches nothing through the other plugin functions.
 
-The person's session, role and place, the plugin's version and state, and the consent are checked before the wait, when the turn comes, at every call of the job, and again in the transaction that saves. That transaction holds the lock on the session until its commit, so a session that is revoked first saves nothing. The same checks apply before `already_saved`. If the person leaves the page or one of these ends, the job does not start or stops, its writes are dropped and its result is not returned. A write can still be saved if the person leaves in the last instant, after the save began: the same key then answers `already_saved`.
+The person's session, role and place, the plugin's version and state, and the consent are checked before the wait, when the turn comes, at every call of the job, and again in the transaction that saves. That transaction holds the lock on the session until its commit, so a session that is revoked first saves nothing. The same checks apply before `already_saved`. If the person leaves the page or one of these ends before the commit of that transaction, the job does not start or stops, its writes are dropped and its result is not returned.
+
+**A commit that has begun cannot be recalled.** If the page closes in that moment, the writes are saved, although the page never gets the answer. The rights and the consent were checked in that same transaction, and the key is saved with the writes. The same key then answers `already_saved`, and one of your read operations gives the saved state the next time.
 
 The `workshop` example declares and handles `workshop.estimate@1`.
 
@@ -343,7 +345,7 @@ A classic script has no `await` outside a function. Weft's own tests take the ex
 
 `weft.call` always ends with an object that has a `status`, and never throws or rejects. Two answers can come without the server:
 
-- `invalid`, at once: the input cannot be written as JSON, or it is longer than 70,000 characters with the name of the operation.
+- `invalid`, at once: the operation is not a text, the input is not an object that can be written as JSON, or the two are longer than 70,000 characters together.
 - `lost`: no answer came in about two minutes, or the screen has ended. An operation that had already left may have finished, so read your records before you ask again. A call that had not left yet never leaves.
 
 The server gives the other answers of the [table above](#call-it-from-a-page), and the page adds two:
@@ -402,15 +404,18 @@ The frame has no origin, no cookie, no storage and no device. It cannot make req
 
 Weft closes the screen and says why when:
 
-- the session, the role or the place no longer allows it, or the plugin is disabled, removed or updated. Weft checks at each call, every 30 seconds and when the person comes back to the tab;
+- the session, the role or the place no longer allows it, or the plugin is disabled, removed or updated. Weft checks at each call, every 30 seconds and when the person comes back to the tab. After a longer absence the screen stays covered until a check that began after the return says yes;
 - Weft could not confirm any of this for two minutes. During a shorter loss of connection the screen stays open;
-- the page does not answer for 10 seconds, loads a second document, or sends more than 60 messages in 10 seconds.
+- the page does not answer for 10 seconds or loads a second document;
+- the page sends more than 60 messages in 10 seconds. Every message counts: each `weft.call`, `weft.propose` and `weft.close`, the first message when the screen opens, and the answer that `weft` gives by itself to Weft's check, once a second. Plan for about 45 of your own;
+- a message is not one that `weft` sends, for example with one more field, a missing field or a value of another type. All of them end the screen in the same way.
 
 ### What Weft does not stop
 
 Tell the owner of the installation about these limits. They are the reason why screens need a signed package from a publisher the owner trusts.
 
 - **Data can leave by a way that nobody knows yet.** The policy of the frame stops every request that Weft could measure, except one: in WebKit, the engine of Safari (measured in version 27.2), a link with `rel="preconnect"` opens a connection to any host against the policy. One host name carries a few characters, and a script can ask for many hosts, so the amount would have no limit. Weft's guard removes every known way to write such a link, and nothing stands behind the guard. Chromium 161 and Firefox 162 made no such connection. A screen knows what the person types and what its operations answer, so answer only what the screen needs.
+- **A save that has begun is not recalled.** Closing the screen stops a call that is still running, but not a commit that has begun: that step is saved, with the rights and the consent checked in the same transaction. The next opening finds it, so read the present state when the screen opens.
 - **The frame can load its own address again.** The page around the frame allows that one path, and a browser does not compare what follows the `?`. A script could write data there: it reaches only the Weft server, but the server can keep addresses in its log. This address never redirects a person with a session. Without one, Weft sends the frame to its sign-in page, as it does for every page, and never copies what was in the address. Any second load of the frame ends the screen.
 - **A long loop freezes the page**, with Weft's bar, until the person closes the tab. Weft does not open that screen again by itself. Keep each piece of work short.
 - **A screen can hold the Tab key.** Do not do it. A person can always leave by touch, or with the browser.

@@ -10,7 +10,7 @@ node scripts/screen-mutants.mjs second-policy guard-webrtc
 
 The attribute `sandbox` of the frame repeats the header, and the tests also run without the attribute: `sandbox` and `own-origin` change the header alone. Where two guards stop the same thing, the row removes both, because one alone changes nothing that a test can see: `guard-webrtc` and `guard-history` also remove the check in front of the publisher's script, `guard-links` and `guard-new-names` also remove the check at the end of the guard, `guard-checks-itself` weakens both checks of the guard, and `only-weft-page` also removes `frame-ancestors`.
 
-**Measured on 2026-12-24:** all 72 rows were caught, in the engine or on the server in the last column.
+**Measured on 2026-12-24:** all 80 rows were caught, in the engine or on the server in the last column.
 
 | Row                   | What it protects                                                      | Measured in   |
 | --------------------- | --------------------------------------------------------------------- | ------------- |
@@ -37,7 +37,8 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `cover-until-ready`   | The frame is hidden until a guarded document answers.                 | Chromium      |
 | `close-without-ready` | A frame that never answers is closed.                                 | Chromium      |
 | `one-document`        | A second document in the frame closes the view.                       | Chromium      |
-| `message-budget`      | Too many messages close the view.                                     | Chromium      |
+| `message-budget`      | More than 60 messages in 10 seconds close the view, pongs included.   | Chromium      |
+| `message-form`        | A message with one more field closes the view.                        | Chromium      |
 | `silent-frame`        | A frame that stops answering is closed.                               | Chromium      |
 | `interrupted`         | A view that ended with its tab does not open by itself.               | Chromium      |
 | `own-operations`      | The page passes on only the operations of the screen.                 | Chromium      |
@@ -53,8 +54,11 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `two-minutes`         | Two minutes without an answer close the view.                         | Chromium      |
 | `weak-network`        | One failed check does not close the view.                             | Chromium      |
 | `cover-after-sleep`   | After a sleep the view is covered until the rights are confirmed.     | Chromium      |
-| `shared-screen`       | **Shared screen** hides the name.                                     | Chromium      |
-| `shared-stays`        | The name stays hidden in the next opening.                            | Chromium      |
+| `check-after-return`  | A check from before the return does not uncover the view.             | Chromium      |
+| `ready-after-return`  | A frame that is ready after the return stays covered.                 | Chromium      |
+| `shared-screen`       | **Shared screen** takes the name out of the document.                 | Chromium      |
+| `name-at-opening`     | A screen opens without the name.                                      | Chromium      |
+| `late-name`           | **Shared screen** wins over a name that is still on its way.          | Chromium      |
 | `name-in-title`       | No title holds the name.                                              | Chromium      |
 | `password-note`       | The bar says that Weft asks for no password.                          | Chromium      |
 | `only-weft-frame`     | The document is not given to a tab.                                   | Chromium      |
@@ -72,6 +76,10 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `owner-reason`        | The owner sees that the files of a screen cannot be read.             | PostgreSQL 19 |
 | `published-tab`       | A published installation shows only the links of the tab.             | PostgreSQL 19 |
 | `served-package`      | The document and the check belong to the package that was asked for.  | PostgreSQL 19 |
+| `contact-opening`     | Without the contact, the opening and the check say one thing.         | PostgreSQL 19 |
+| `contact-call`        | Without the contact, a call says one thing.                           | PostgreSQL 19 |
+| `contact-lost`        | A contact lost during a call hides why the plugin stopped too.        | PostgreSQL 19 |
+| `saved-step`          | A save that outlives its page leaves its key for the next question.   | PostgreSQL 19 |
 | `screen-contact`      | The person may open this contact with this plugin.                    | PostgreSQL 19 |
 | `call-package`        | A call from an older package is refused.                              | PostgreSQL 19 |
 | `call-operation`      | A call names an operation of its screen.                              | PostgreSQL 19 |

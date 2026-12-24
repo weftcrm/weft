@@ -1450,7 +1450,17 @@ The route gives the document to a person whose role and branches allow one of th
 
 The page asks for the rights every 30 seconds with a POST, so an ended session is refused and not sent to the sign-in page. A refusal closes the view at once. A network failure does not: the view stays, says so, and closes after two minutes without an answer. **Reason:** the network of a shop can be weak, and a person must not lose a guided session for it.
 
-The name of the contact is in the bar, never in a title, and **Shared screen** hides it until a person selects the button again. The view does not lock the tablet: whoever holds it can go back into Weft. This is accepted and written for owners.
+The name of the contact is not in the page. The bar says **Contact open**, and the name comes from the check of the rights only when a person selects **Show name**. **Shared screen** takes it out of the document again, and also ignores a name that is still on its way. The device keeps nothing about this choice. **Reason:** a first version showed the name and kept the choice to hide it in the browser. When the browser could not store it, the name came back in front of a television. A name that is absent until asked for has no such failure. The cost is one press in each opening.
+
+The right on the contact is the first question at the opening, at each check and at each call, before anything about the package, the screen or the plugin. **Reason:** a person outside the contact could read the state of the plugin from different refusals.
+
+The page reads every message of the frame with one closed form: the known kinds, exactly their fields, and the right type for each. Anything else ends the view. More than 60 messages of any kind in 10 seconds end it too, and the answers to the pings of the page count.
+
+After a sleep or a return to the tab, the page forgets a check that had already left. Only a check that began after the return uncovers the screen.
+
+A commit that has begun cannot be recalled when the page closes. This is accepted: the rights and the consent were checked in the same transaction, the key is saved with the records, and the next opening reads the saved step. A test holds a commit to show it.
+
+The view does not lock the tablet: whoever holds it can go back into Weft. This is accepted and written for owners.
 
 The published web app reads the files with the settings of the interactive operation, `WEFT_INTERACTIVE_PLUGIN_STORE` and `WEFT_INTERACTIVE_PLUGIN_KEYS`. The files run in the browser and never in the runner, so the gate for private code stays as it is. The contact tab of such a plugin has no blocks there, only the links of its screens.
 

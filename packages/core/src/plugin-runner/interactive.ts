@@ -10,6 +10,7 @@ import {
 } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
+import { hasContact } from "../contacts.ts";
 import {
   checkInteractive,
   issuePluginContext,
@@ -153,14 +154,11 @@ async function interactive(
 ): Promise<InteractiveAnswer> {
   const { pluginId, contactId, operation, signal } = request;
   const refused = (status: InteractiveRefusal) => ({ status }) as const;
-  if (
-    !isPluginId(pluginId) ||
-    !UUID.test(contactId) ||
-    contactId === companyId ||
-    typeof operation !== "string" ||
-    actor.credential.kind !== "web"
-  )
+  if (!UUID.test(contactId) || contactId === companyId || actor.credential.kind !== "web")
     return refused("invalid");
+  // Before anything about the plugin: without this right there is one answer for every request.
+  if (!(await hasContact(business, companyId, actor, contactId))) return refused("permission_lost");
+  if (!isPluginId(pluginId) || typeof operation !== "string") return refused("invalid");
   const settings = interactiveSettings();
   const store = options.store ?? settings.store;
   if (!store) {
@@ -230,6 +228,8 @@ async function interactive(
 
   /** Say why a call lost its right to go on, from what is true now. */
   const lost = async (): Promise<InteractiveAnswer> => {
+    if (!(await hasContact(business, companyId, actor, contactId)))
+      return refused("permission_lost");
     const live = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
     if (!live) return refused("plugin_disabled");
     if (live.answer !== "verified") return refused("plugin_invalid");

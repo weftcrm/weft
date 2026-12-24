@@ -166,7 +166,7 @@ const rows = {
     [
       [
         FRAME,
-        "try { text = JSON.stringify({ ...message, id }); } catch {}",
+        "try {\n    const written = JSON.stringify({ ...message, id });\n    if (fits(JSON.parse(written))) text = written;\n  } catch {}",
         "text = JSON.stringify({ ...message, id });",
       ],
     ],
@@ -267,9 +267,14 @@ const rows = {
     inEngine("chromium", "closes a screen that is silent"),
   ],
   "message-budget": [
-    [[SCRIPT, 'if (messages.length > 72) return end("failed");', ""]],
+    [[SCRIPT, "messages.length > 60", "messages.length > 61"]],
     web,
-    inEngine("chromium", "closes a screen that is silent"),
+    inEngine("chromium", "takes sixty"),
+  ],
+  "message-form": [
+    [[SCRIPT, "if (Object.keys(message).length !== fields.length + 1) return;", ""]],
+    web,
+    inEngine("chromium", "closes for every"),
   ],
   "silent-frame": [
     [[SCRIPT, 'if (++silent > 10) return end("stuck");', ""]],
@@ -285,7 +290,7 @@ const rows = {
     [
       [
         SCRIPT,
-        'if (typeof operation !== "string" || !Object.hasOwn(config.operations, operation)) return answer({ status: "invalid" });',
+        'if (!Object.hasOwn(config.operations, operation)) return answer({ status: "invalid" });',
         "",
       ],
       [SCRIPT, "config.operations[operation].writes", "config.operations[operation]?.writes"],
@@ -377,30 +382,44 @@ const rows = {
     web,
     inEngine("chromium", "covers the screen"),
   ],
-  "shared-screen": [
-    [[SCRIPT, 'el("who").hidden = shared;', 'el("who").hidden = false;']],
+  "check-after-return": [
+    [[SCRIPT, "  if (asking) asking.abort();\n  asking = undefined;\n}", "}"]],
     web,
-    inEngine("chromium", "hides the name"),
+    inEngine("chromium", "uncovers the screen"),
   ],
-  "shared-stays": [
+  "ready-after-return": [
+    [[SCRIPT, 'if (!away) cover("");', 'cover("");']],
+    web,
+    inEngine("chromium", "uncovers the screen"),
+  ],
+  "shared-screen": [
+    [[SCRIPT, 'el("who").textContent = config.text.contact;', 'el("who").style.display = "none";']],
+    web,
+    inEngine("chromium", "shows the name"),
+  ],
+  "name-at-opening": [
+    [[SCRIPT, 'el("title").focus();', 'el("title").focus();\nel("name").click();']],
+    web,
+    inEngine("chromium", "shows the name"),
+  ],
+  "late-name": [
     [
-      [SCRIPT, 'try { shared = localStorage.getItem(SHARED) === "1"; } catch {}', ""],
-      [SCRIPT, "let shared = true;", "let shared = false;"],
+      [SCRIPT, "  if (naming) naming.abort();\n", ""],
+      [SCRIPT, "if (over || naming !== mine) return;", "if (over) return;"],
     ],
     web,
-    inEngine("chromium", "hides the name"),
+    inEngine("chromium", "shows the name"),
   ],
   "name-in-title": [
     [
-      [PAGE, "<title>${escapeHtml(parts.title)}", "<title>${escapeHtml(parts.title + bodyName)}"],
       [
-        PAGE,
-        "const nonce =",
-        'const bodyName = /id="who" hidden>([^<]*)/.exec(parts.bar)?.[1] ?? "";\n  const nonce =',
+        SCRIPT,
+        'if (name) el("who").textContent = name;',
+        'if (name) document.title = el("who").textContent = name;',
       ],
     ],
     web,
-    inEngine("chromium", "hides the name"),
+    inEngine("chromium", "shows the name"),
   ],
   "password-note": [
     [[PAGE, 't("plugins.screen.password")', '""']],
@@ -457,6 +476,44 @@ const rows = {
     ],
     db,
     "screens of the sample plugin",
+  ],
+  "contact-opening": [
+    [
+      [
+        CORE + "plugin-screen.ts",
+        "if (!(await hasContact(business, companyId, actor, contactId)))",
+        "if (false)",
+      ],
+    ],
+    db,
+    "answers one thing",
+  ],
+  "contact-call": [
+    [
+      [
+        CORE + "plugin-runner/interactive.ts",
+        'if (!(await hasContact(business, companyId, actor, contactId))) return refused("permission_lost");',
+        "",
+      ],
+    ],
+    db,
+    "answers one thing",
+  ],
+  "contact-lost": [
+    [
+      [
+        CORE + "plugin-runner/interactive.ts",
+        'if (!(await hasContact(business, companyId, actor, contactId)))\n      return refused("permission_lost");',
+        "",
+      ],
+    ],
+    db,
+    "answers one thing",
+  ],
+  "saved-step": [
+    [[CORE + "plugin-context.ts", "check.once?.key ?? null,", "null,"]],
+    db,
+    "keeps a step",
   ],
   "screen-contact": [
     [

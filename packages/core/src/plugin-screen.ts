@@ -2,7 +2,7 @@
 import { isPluginId, type LineField, type PluginManifest } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
-import { asViewer, canReadContact, ViewerMismatchError } from "./contacts.ts";
+import { asViewer, hasContact, isRefusal } from "./contacts.ts";
 import {
   issuePluginContext,
   PluginContextContendedError,
@@ -56,9 +56,6 @@ export interface PluginScreenRequest {
   /** The package the page was opened with. */
   readonly packageDigest?: string;
 }
-
-const isRefusal = (error: unknown) =>
-  error instanceof ViewerMismatchError || (error as { code?: string } | null)?.code === "42501";
 
 /**
  * The interactive operations of a plugin that the role and the branches of this person allow, also
@@ -228,8 +225,8 @@ export async function readPluginScreen(
 
 /**
  * Whether this person may have this screen open on this contact now: the rule of an
- * interactive call, without a call. The person comes first, as in `readPluginScreenAs`. A page
- * asks again while it is open.
+ * interactive call, without a call. The right on the contact comes first: without it there is one
+ * answer, whatever the package, the screen or the plugin. A page asks again while it is open.
  */
 export async function openPluginScreen(
   business: pg.Pool,
@@ -241,14 +238,11 @@ export async function openPluginScreen(
 ): Promise<ScreenAnswer> {
   const { contactId } = request;
   if (!UUID.test(contactId)) return { status: "missing" };
+  if (!(await hasContact(business, companyId, actor, contactId)))
+    return { status: "permission_lost" };
   const live = await readPluginScreenAs(business, jobs, companyId, actor, request, options);
   if (live.status === "permission_lost") {
-    // The plugin can be off. A person who may read this contact is told so, and nobody else.
-    const visible = await canReadContact(business, companyId, actor, contactId).catch((error) => {
-      if (isRefusal(error)) return false;
-      throw error;
-    });
-    if (!visible) return live;
+    // The plugin can be off. This person may read the contact, so the page says it.
     const found = await readPluginScreen(jobs, companyId, request, options);
     return found.status === "ok" ? live : found;
   }

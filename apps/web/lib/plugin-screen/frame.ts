@@ -104,12 +104,18 @@ addEventListener("message", (event) => {
   for (const text of early.values()) post(text);
   early.clear();
 }, true);
+// The form that Weft's page takes. It closes the screen for any other.
+const fits = ({ type, operation, input, lines }) =>
+  type === "call" ? typeof operation === "string" && input !== null && typeof input === "object" && !Array.isArray(input) : Array.isArray(lines);
 // Always ends: with an answer, at once for a value that cannot be sent, when the time is over, or
 // with the view.
 const ask = (message) => new Promise((resolve) => {
   const id = ++last;
   let text;
-  try { text = JSON.stringify({ ...message, id }); } catch {}
+  try {
+    const written = JSON.stringify({ ...message, id });
+    if (fits(JSON.parse(written))) text = written;
+  } catch {}
   if (text === undefined || text.length > ${MAX_MESSAGE}) return resolve({ status: "invalid" });
   if (over) return resolve({ status: "lost" });
   waiting.set(id, resolve);

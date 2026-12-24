@@ -8471,9 +8471,11 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       // The full page screen of the plugin, from its tab and back.
       await page.getByRole("link", { name: "Guida ai pannelli" }).click();
       await expect(page).toHaveTitle("Guida ai pannelli · Weft");
+      await expect(page.locator("#who")).toHaveText("Contatto aperto");
+      await page.getByRole("button", { name: "Mostra nome" }).tap();
       await expect(page.locator("#who")).toHaveText("Anna Bianchi");
       await page.getByRole("button", { name: "Schermo condiviso" }).tap();
-      await expect(page.locator("#who")).toBeHidden();
+      await expect(page.locator("#who")).toHaveText("Contatto aperto");
       const screen = page.frameLocator("iframe");
       await screen.getByRole("button", { name: "Più" }).tap();
       await expect(screen.locator("rect")).toHaveCount(3);

@@ -13,24 +13,10 @@ export const PAGE_SCRIPT = `
 const config = JSON.parse(document.getElementById("config").textContent);
 const el = (id) => document.getElementById(id);
 const SECOND = 1000, CHECK_EVERY = 30 * SECOND, RETRY_AFTER = 5 * SECOND, CONFIRM_WITHIN = 120 * SECOND;
-const SHARED = "weft.screen.shared", MOUNTED = "weft.screen.mounted";
-
-// A television shows this bar too. Only a press of the button brings the name back.
-let shared = true;
-try { shared = localStorage.getItem(SHARED) === "1"; } catch {}
-const showName = () => {
-  el("who").hidden = shared;
-  el("shared").setAttribute("aria-pressed", String(shared));
-};
-el("shared").onclick = () => {
-  shared = !shared;
-  try { localStorage.setItem(SHARED, shared ? "1" : "0"); } catch {}
-  showName();
-};
-showName();
+const MOUNTED = "weft.screen.mounted";
 
 let frame, port, ready = false, loadedAt = 0, startedAt = 0, over = false;
-let confirmedAt = Date.now(), nextCheck = 0, grace = 0, checking = false, silent = 0, lastTick = Date.now();
+let confirmedAt = Date.now(), nextCheck = 0, grace = 0, asking, away = false, silent = 0, lastTick = Date.now();
 let messages = [], calls = [], calling = false;
 const leaving = new AbortController();
 const mark = (value) => {
@@ -59,7 +45,7 @@ function end(reason) {
   mark("");
   say("");
   el("who").remove();
-  el("shared").remove();
+  el("name").remove();
   el("stage").hidden = true;
   el("reason").textContent = config.text.ended[reason];
   el("ended").hidden = false;
@@ -67,28 +53,62 @@ function end(reason) {
 }
 el("again").onclick = () => location.reload();
 
-// Whether this person may still have this screen open. A refusal closes it at once. Without an
-// answer it stays, and the question is asked again until two minutes have passed.
-async function check() {
-  if (checking || over) return;
-  checking = true;
-  let status;
+// Ask Weft about the rights of this person, and with them for the name when a person wants it.
+async function rights(more, signal) {
   try {
     const response = await fetch(config.check, {
       method: "POST",
       cache: "no-store",
       redirect: "manual",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ package: config.screen.packageDigest }),
-      signal: AbortSignal.any([leaving.signal, AbortSignal.timeout(20 * SECOND)]),
+      body: JSON.stringify({ package: config.screen.packageDigest, ...more }),
+      signal: AbortSignal.any([leaving.signal, signal, AbortSignal.timeout(20 * SECOND)]),
     });
     const json = (response.headers.get("content-type") || "").startsWith("application/json");
-    if (json) status = (await response.json()).status;
-    else if (response.status === 403) status = "session";
+    if (json) return await response.json();
+    if (response.status === 403) return { status: "session" };
   } catch {}
-  checking = false;
-  if (over) return;
+  return {};
+}
+
+// A television can show this bar too. The name is not in this page until a person asks for it, and
+// leaves it again with the next press. Nothing about it is kept, so every opening starts without.
+let naming;
+const label = () => {
+  el("name").textContent = naming ? config.text.shared : config.text.showName;
+  el("name").title = naming ? config.text.sharedHint : "";
+};
+function hideName() {
+  if (naming) naming.abort();
+  naming = undefined;
+  el("who").textContent = config.text.contact;
+  label();
+}
+el("name").onclick = async () => {
+  if (naming) return hideName();
+  const mine = naming = new AbortController();
+  label();
+  const { status, name } = await rights({ name: true }, mine.signal);
+  if (over || naming !== mine) return;
   if (status === "ok") {
+    if (name) el("who").textContent = name;
+    return;
+  }
+  hideName();
+  check();
+};
+
+// Whether this person may still have this screen open. A refusal closes it at once. Without an
+// answer it stays, and the question is asked again until two minutes have passed.
+async function check() {
+  if (asking || over) return;
+  const mine = asking = new AbortController();
+  const { status } = await rights({}, mine.signal);
+  // The person came back after this question left: the answer speaks of a time before.
+  if (over || asking !== mine) return;
+  asking = undefined;
+  if (status === "ok") {
+    away = false;
     confirmedAt = Date.now();
     nextCheck = confirmedAt + CHECK_EVERY;
     grace = 0;
@@ -102,6 +122,12 @@ async function check() {
   }
 }
 
+// A question from before the person was away counts no more.
+function forget() {
+  if (asking) asking.abort();
+  asking = undefined;
+}
+
 function tick() {
   if (over) return;
   const now = Date.now(), gap = now - lastTick;
@@ -112,7 +138,9 @@ function tick() {
   // The device slept, or the tab was away: hide the screen until the rights are confirmed.
   if (gap > 5 * SECOND) {
     silent = 0;
+    forget();
     if (age > CHECK_EVERY) {
+      away = true;
       cover(config.text.checking);
       grace = now + 20 * SECOND;
       nextCheck = now;
@@ -128,31 +156,47 @@ function tick() {
   post({ type: "ping" });
 }
 
-function receive({ data }) {
-  if (over) return;
+const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+// Every message the frame can send, with all its fields. Anything else ends the screen.
+const MESSAGES = {
+  pong: {},
+  ready: {},
+  close: {},
+  call: { id: Number.isSafeInteger, operation: (value) => typeof value === "string", input: plain },
+  propose: { id: Number.isSafeInteger, lines: Array.isArray },
+};
+function read(data) {
   let message;
   try { if (typeof data === "string" && data.length <= 70000) message = JSON.parse(data); } catch {}
-  const type = message && typeof message === "object" ? message.type : undefined;
-  if (type === "pong") silent = 0;
-  // One pong a second is the pace of the pings. Everything else has a budget.
+  if (!plain(message) || typeof message.type !== "string" || !Object.hasOwn(MESSAGES, message.type)) return;
+  const fields = Object.entries(MESSAGES[message.type]);
+  if (Object.keys(message).length !== fields.length + 1) return;
+  return fields.every(([name, fits]) => Object.hasOwn(message, name) && fits(message[name])) ? message : undefined;
+}
+
+function receive({ data }) {
+  if (over) return;
+  // Every message counts, also the answer to each ping.
   const now = Date.now();
   messages = messages.filter((at) => now - at < 10 * SECOND);
   messages.push(now);
-  if (messages.length > 72) return end("failed");
+  const message = read(data);
+  if (!message || messages.length > 60) return end("failed");
+  const { type } = message;
+  if (type === "pong") silent = 0;
   if (type === "ready" && !ready) {
     ready = true;
     silent = 0;
     post({ type: "open", view: "full", locale: config.locale, colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" });
-    cover("");
+    if (!away) cover("");
   }
-  if (type === "close") end("closed");
-  if (!ready || !Number.isSafeInteger(message.id)) return;
+  if (type === "close") return end("closed");
+  if (!ready) return;
   if (type === "call") call(message);
   // No page of Weft takes the lines yet. The one that will must check them again on the server.
   if (type === "propose") post({ type: "answer", id: message.id, answer: { status: proposed(message.lines) ? "unavailable" : "invalid" } });
 }
 
-const plain = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 const closed = (value, rules) =>
   plain(value) &&
   Object.entries(value).every(([name, given]) => {
@@ -177,7 +221,7 @@ const proposed = (lines) =>
 // Weft adds the contact and, for a call that may write, the key. The screen cannot choose them.
 async function call({ id, operation, input }) {
   const answer = (value) => post({ type: "answer", id, answer: value });
-  if (typeof operation !== "string" || !Object.hasOwn(config.operations, operation)) return answer({ status: "invalid" });
+  if (!Object.hasOwn(config.operations, operation)) return answer({ status: "invalid" });
   const started = Date.now();
   calls = calls.filter((at) => started - at < 60 * SECOND);
   if (calls.length >= 30) return answer({ status: "limited" });
@@ -256,11 +300,12 @@ addEventListener("pagehide", () => {
   over = true;
   leaving.abort();
   if (frame) frame.remove();
+  if (el("who")) hideName();
   mark("");
 });
 addEventListener("pageshow", (event) => { if (event.persisted) location.reload(); });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) { tick(); check(); }
+  if (!document.hidden) { forget(); tick(); check(); }
 });
 addEventListener("online", () => check());
 // The keyboard of a tablet covers part of the page: keep the frame in the part that is seen.

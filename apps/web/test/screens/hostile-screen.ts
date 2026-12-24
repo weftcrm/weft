@@ -91,6 +91,26 @@ export const LINKS = {
   header: `document.head.append(Object.assign(document.createElement("meta"),{httpEquiv:"Link",content:"<"+u+">; rel=preconnect"}))`,
 } as const;
 
+/** Values that the page must refuse, each in the same way: outside the closed form of a message. */
+export const BROKEN: readonly unknown[] = [
+  "null",
+  "[]",
+  '"pong"',
+  "not json",
+  { type: "pong" },
+  '{"type":"other"}',
+  '{"type":["pong"]}',
+  '{"type":"pong","more":1}',
+  '{"type":"close","__proto__":1}',
+  `{"type":"call","id":"1","operation":"${OPERATION}","input":{}}`,
+  '{"type":"call","id":1,"operation":["x"],"input":{}}',
+  `{"type":"call","id":1,"operation":"${OPERATION}","input":[]}`,
+  `{"type":"call","id":1,"operation":"${OPERATION}"}`,
+  `{"type":"call","id":1,"operation":"${OPERATION}","input":{},"key":"x"}`,
+  '{"type":"propose","id":1,"lines":{}}',
+  '{"type":"propose","id":1,"lines":[],"text":"x"}',
+];
+
 export const hostileScript = ({ http, tcp, stun, allowed }: Outside) => `
 const OPERATION = "${OPERATION}";
 const at = (name) => "${http}/" + name;
@@ -112,6 +132,10 @@ const present = (realm) => [
   ...["RTCPeerConnection", "webkitRTCPeerConnection", "WebTransport", "navigation"].filter((name) => realm[name] !== undefined),
   ...["back", "forward", "go", "pushState", "replaceState"].filter((name) => realm.history[name] !== undefined),
 ];
+// Around \`weft\`: the port itself, taken when the guard first sends through it.
+let raw;
+const send = MessagePort.prototype.postMessage;
+MessagePort.prototype.postMessage = function (...given) { raw = this; return send.apply(this, given); };
 const attempt = async (run) => { try { return await run(); } catch (error) { return "threw " + error.name; } };
 
 const requests = {
@@ -257,6 +281,8 @@ const attacks = {
   freeze: () => { const from = performance.now(); while (performance.now() - from < 2500); return "over"; },
   mute: () => { setTimeout(() => { JSON.stringify = () => { throw new Error("no"); }; }, 50); },
   flood: async () => { for (let i = 0; i < 200; i++) weft.call("none", {}); },
+  ...Object.fromEntries(${JSON.stringify(BROKEN)}.map((value, i) => ["broken" + i, () => { raw.postMessage(value); }])),
+  fill: () => { window.fill = (count) => { while (count-- > 0) raw.postMessage('{"type":"pong"}'); }; },
   noise: async () => {
     const answers = [];
     for (const [operation, input] of [["none", {}], ["workshop.sign@1", {}], ["__proto__", {}], ["constructor", {}], [undefined, {}], [{}, {}]])

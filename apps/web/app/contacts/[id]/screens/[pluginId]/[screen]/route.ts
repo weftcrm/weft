@@ -9,7 +9,6 @@ import { logEvent } from "../../../../../../lib/log";
 import { screenPage, screenRefusal } from "../../../../../../lib/plugin-screen/page";
 import { localeOf, refusalPage } from "../../../../../../lib/refusal";
 import { ForbiddenError, requirePerson } from "../../../../../../lib/visitor";
-import { readContactFor } from "../../../../read";
 
 export const dynamic = "force-dynamic";
 
@@ -35,16 +34,7 @@ export async function GET(
       live = await ask();
     }
     if (live.status !== "ok") return screenRefusal(locale, contactId, origin, live.status);
-    const contact = await readContactFor(person, contactId);
-    if (contact === null) return screenRefusal(locale, contactId, origin, "permission_lost");
-    return screenPage({
-      origin,
-      locale,
-      pluginId,
-      contactId,
-      contactName: contact.name ?? "",
-      live,
-    });
+    return screenPage({ origin, locale, pluginId, contactId, live });
   } catch (error) {
     if (error instanceof ForbiddenError) return refusalPage(request.headers, 403);
     logEvent("plugins.unavailable", error);

@@ -61,7 +61,7 @@ import { GET as frameRoute } from "../../app/plugins/[pluginId]/screens/[screen]
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
 import { GUARD, PROOF } from "../../lib/plugin-screen/frame";
 import { proxy } from "../../proxy";
-import { hostileScript, LINKS, MOVES, OPERATION, REQUESTS } from "./hostile-screen";
+import { BROKEN, hostileScript, LINKS, MOVES, OPERATION, REQUESTS } from "./hostile-screen";
 
 const ENGINES = { chromium, firefox, webkit } as const;
 const GUIDE = join(
@@ -113,7 +113,7 @@ const stage = {
   /** A frame without its `sandbox` attribute: the headers of the document alone have to hold. */
   headersAlone: false,
   /** Changes the document of the frame on its way. */
-  document: (html: string) => html,
+  document: (html: string): string | Promise<string> => html,
   answer: async (_call: Call, _attack: string): Promise<Response> =>
     Response.json({ status: "failed" }),
   asked: [] as string[],
@@ -121,6 +121,8 @@ const stage = {
   /** How many times the document itself went out. */
   given: 0,
   checks: 0,
+  /** Holds the answer of a check, with the body of its question. */
+  check: async (_body: string) => {},
 };
 /** Names of what arrived outside, by how. */
 let arrived = new Set<string>();
@@ -151,7 +153,11 @@ async function handle(request: NextRequest): Promise<Response> {
     const context = { params: Promise.resolve({ id: first, pluginId: third, screen: fourth }) };
     if (verb === "POST" && last === "check") {
       stage.checks++;
-      return checkRoute(request, context);
+      const { check } = stage;
+      const body = await request.clone().text();
+      const answer = await checkRoute(request, context);
+      await check(body);
+      return answer;
     }
     if (verb === "GET" && last === undefined) {
       const page = await pageRoute(request, context);
@@ -195,7 +201,7 @@ async function handle(request: NextRequest): Promise<Response> {
       } else headers.delete("permissions-policy");
       html = html.replace(GUARD, () => TOOTHLESS).replace(PROOF, "");
     }
-    return new Response(stage.document(html), { headers });
+    return new Response(await stage.document(html), { headers });
   }
   if (room === "plugins" && kind === "interactive" && verb === "POST")
     return stage.answer((await request.json()) as Call, request.headers.get("x-attack") ?? "");
@@ -430,6 +436,7 @@ beforeEach(() => {
     frames: [],
     given: 0,
     checks: 0,
+    check: async () => {},
   });
   arrived = new Set();
 });
@@ -822,6 +829,59 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     expect(stage.asked.filter((query) => query.endsWith("typed=secret"))).toHaveLength(2);
   }, 25_000);
 
+  it("closes for every message outside the closed form, always in the same way", async () => {
+    const names = BROKEN.map((_, index) => `broken${index}`);
+    for (let from = 0; from < names.length; from += 8) {
+      const errors: string[] = [];
+      const caught = (page: Page) => page.on("pageerror", ({ message }) => errors.push(message));
+      context.on("page", caught);
+      const attacks = await attack(names.slice(from, from + 8));
+      for (const [index, { page, calls }] of attacks.entries()) {
+        expect(await reason(page), String(BROKEN[from + index])).toMatch(/broke a rule/);
+        expect(calls).toEqual([]);
+        await page.close();
+      }
+      context.off("page", caught);
+      expect(errors).toEqual([]);
+    }
+  }, 40_000);
+
+  it("takes sixty messages of any kind in ten seconds, the answers to its own check too", async () => {
+    // When each message arrived, as the page itself counts them.
+    await context.addInitScript(() => {
+      if (window !== top) return;
+      const heard: number[] = [];
+      const own = Object.getOwnPropertyDescriptor(MessagePort.prototype, "onmessage");
+      Object.defineProperty(MessagePort.prototype, "onmessage", {
+        set(give) {
+          own?.set?.call(this, (event: MessageEvent) => {
+            // The clock of the test uses ports of its own, without text.
+            if (typeof event.data === "string") heard.push(Date.now());
+            give(event);
+          });
+        },
+      });
+      Object.assign(window, {
+        heard: () => heard.filter((at) => Date.now() - at < 10_000).length,
+      });
+    });
+    const { page, report } = await one("fill", { clock: true });
+    await open(page);
+    await report;
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 1_000));
+    const heard = () => page.evaluate(() => (window as unknown as { heard(): number }).heard());
+    const fill = (count: number) =>
+      inside(page)
+        .locator("body")
+        .evaluate((_, n) => (window as unknown as { fill(n: number): void }).fill(n), count);
+    await fill(60 - (await heard()));
+    await expect.poll(heard).toBe(60);
+    expect(await ended(page).isVisible()).toBe(false);
+    // The next one is only the answer of the frame to Weft's check.
+    await pass(page, 1);
+    expect(await reason(page)).toMatch(/broke a rule/);
+  }, 15_000);
+
   it("does not open by itself again after a freeze that ended with the tab", async () => {
     const page = await context.newPage();
     await page.goto(`${base}/contacts/${contactId}`);
@@ -837,31 +897,67 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await open(page);
   }, 15_000);
 
-  it("hides the name of the contact until a person presses again, and never puts it in a title", async () => {
+  it("shows the name of the contact only after a press, and has it nowhere before", async () => {
+    // A device that keeps nothing must fail on the safe side.
+    await context.addInitScript(() => {
+      Storage.prototype.setItem = () => {
+        throw new DOMException("", "QuotaExceededError");
+      };
+    });
     const { page } = await one("nothing");
     await open(page);
     const who = page.locator("#who");
-    const shared = page.getByRole("button", { name: "Shared screen" });
+    const show = page.getByRole("button", { name: "Show name" });
+    const hide = page.getByRole("button", { name: "Shared screen" });
+    const hidden = async () => {
+      expect(await who.innerText()).toBe("Contact open");
+      expect(await page.locator("header").getByRole("link", { name: "Leave" }).isVisible()).toBe(
+        true,
+      );
+      // No text, no attribute, no label and no block of data.
+      const markup = await page.evaluate(() => document.documentElement.outerHTML);
+      for (const part of NAME.split(" ")) expect(markup).not.toContain(part);
+    };
     const titles = async () => [
       await page.title(),
       await page.locator("iframe").getAttribute("title"),
     ];
-    expect(await titles()).toEqual(["Panel guide · Weft", "Plugin screen: Panel guide"]);
-    expect(await who.innerText()).toBe(NAME);
-    expect(await shared.getAttribute("aria-pressed")).toBe("false");
-    await shared.click();
-    expect(await who.isVisible()).toBe(false);
-    expect(await shared.getAttribute("aria-pressed")).toBe("true");
-    // Another opening, on this device, is still in front of the television.
-    await page.reload();
-    await open(page);
-    await page.evaluate(() => dispatchEvent(new Event("focus")));
-    expect(await who.isVisible()).toBe(false);
-    await shared.click();
-    expect(await who.innerText()).toBe(NAME);
+    await hidden();
+    expect(await (await context.request.get(base + path)).text()).not.toContain(NAME);
+    await show.click();
+    await expect.poll(() => who.innerText()).toBe(NAME);
     expect(await titles()).toEqual(["Panel guide · Weft", "Plugin screen: Panel guide"]);
     expect(await inside(page).locator("body").innerText()).not.toContain(NAME);
-  }, 15_000);
+    await hide.click();
+    await hidden();
+    // Another opening on this device, also right after the name was in sight.
+    await show.click();
+    await expect.poll(() => who.innerText()).toBe(NAME);
+    await page.reload();
+    await open(page);
+    await hidden();
+
+    // A press on Shared screen comes before a name that is still on its way.
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    stage.check = () => held;
+    const answered = stage.checks;
+    await show.click();
+    await expect.poll(() => stage.checks).toBe(answered + 1);
+    await hide.click();
+    release();
+    await page.waitForTimeout(300);
+    await hidden();
+
+    // Without the network there is no name, and the screen stays.
+    stage.offline = true;
+    await show.click();
+    await expect.poll(() => page.locator("#status").innerText()).toMatch(/Connection lost/);
+    await show.waitFor();
+    await hidden();
+  }, 20_000);
 
   it("closes when the person loses the contact or the session, or the plugin is disabled", async () => {
     const say = async (change: () => Promise<unknown>, back?: () => Promise<unknown>) => {
@@ -956,6 +1052,53 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await again(page);
     await open(page);
   }, 15_000);
+
+  it("uncovers the screen only by a check that began after the return", async () => {
+    const held: (() => void)[] = [];
+    stage.check = () => new Promise<void>((resolve) => held.push(resolve));
+    const { page } = await one("nothing", { clock: true });
+    await open(page);
+    const covered = async () => {
+      expect(await page.locator("#cover").innerText()).toMatch(/Checking access/);
+      expect(await page.locator("iframe").evaluate((f) => f.style.visibility)).toBe("hidden");
+    };
+    // The question leaves just before the sleep, which is shorter than the patience of a request.
+    await pass(page, 27);
+    await again(page);
+    await expect.poll(() => held.length).toBe(1);
+    await page.clock.fastForward(10_000);
+    await page.clock.runFor(1_000);
+    await covered();
+    // The old answer says that all is well, of a time before the return.
+    held[0]?.();
+    await page.waitForTimeout(300);
+    await covered();
+    await expect.poll(() => held.length).toBe(2);
+    held[1]?.();
+    await open(page);
+    await page.close();
+
+    // The same when the frame says that it is ready only after the return.
+    let give = () => {};
+    const given = new Promise<void>((resolve) => {
+      give = resolve;
+    });
+    stage.document = (html) => given.then(() => html);
+    const slow = await context.newPage();
+    await slow.clock.install();
+    await slow.goto(base + path, { waitUntil: "commit" });
+    await slow.locator("#stage iframe").waitFor({ state: "attached" });
+    await pass(slow, 28);
+    await slow.clock.fastForward(10_000);
+    await slow.clock.runFor(1_000);
+    await expect.poll(() => held.length).toBe(3);
+    give();
+    await inside(slow).getByRole("heading", { name: "Hostile" }).waitFor({ state: "attached" });
+    await slow.waitForTimeout(300);
+    expect(await slow.locator("iframe").evaluate((f) => f.style.visibility)).toBe("hidden");
+    held[2]?.();
+    await slow.waitForFunction(() => document.getElementById("cover")?.hidden);
+  }, 20_000);
 
   it("adds the contact and the key itself, and lets a screen name only its own operations", async () => {
     const [ask, noise] = (await attack(["ask", "noise"], {
