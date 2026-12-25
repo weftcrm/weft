@@ -123,6 +123,7 @@ const FINGERPRINTED = [
   "packages/core/migrations/0146_contact_take.sql",
   "packages/core/migrations/0147_rights_people.sql",
   "packages/core/migrations/0148_person_erasure.sql",
+  "packages/core/migrations/0149_person_export.sql",
   "packages/core/src/grants.ts",
   "packages/core/src/tools/mcp-name.ts",
   "packages/mcp/src/protocol.ts",

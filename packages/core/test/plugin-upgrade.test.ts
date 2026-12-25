@@ -1,5 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { checkManifestJson, type PurposeErasureRecord } from "@weft/plugin-manifest";
+import {
+  checkManifestJson,
+  type PersonExportField,
+  type PurposeErasureRecord,
+} from "@weft/plugin-manifest";
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { expect, it } from "vitest";
 import {
@@ -157,6 +161,29 @@ it("only accepts additions declared by the card and preserves stable bindings", 
     ]),
   ])
     expect(erasureUpgrade(parts, weaker)).toBe("weaker");
+  // A value that the export of a person showed cannot go, or change owner, without the owner.
+  const shows = (fields: PersonExportField[], owner = "client") => ({
+    ...parts,
+    data: {
+      ...parts.data,
+      personExport: {
+        version: 1 as const,
+        records: [{ resource: "saluti.greeting", title: words, owner, fields }],
+      },
+    },
+  });
+  const words = { en: "Word", it: "Parola" };
+  const [width, room] = ["width", "room"].map((path) => ({ path, name: words }));
+  if (!width || !room) throw Error("missing fields");
+  expect(erasureUpgrade(parts, shows([width]))).toBe("same");
+  expect(erasureUpgrade(shows([width]), shows([room, { ...width, unit: "cm" }]))).toBe("same");
+  for (const hidden of [
+    parts,
+    shows([room]),
+    shows([width], "partner"),
+    shows([{ ...width, when: { path: "side", is: "left" } }]),
+  ])
+    expect(erasureUpgrade(shows([width]), hidden)).toBe("weaker");
   expect(additiveUpgrade(card, { ...card, data: { ...card.data, grants: [] } })).toBe(false);
   expect(additiveUpgrade(card, { ...card, actions: [] })).toBe(false);
   expect(

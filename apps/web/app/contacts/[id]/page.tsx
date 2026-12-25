@@ -910,9 +910,19 @@ export default async function ContactPage({
                   <details open={query.rights !== undefined}>
                     <summary>{t("rights.title")}</summary>
                     <p>{t("rights.scope")}</p>
-                    <a className="button" download href={`/records/export?subject=${contact.id}`}>
-                      {t("rights.export")}
-                    </a>
+                    <div className="rights-files">
+                      <a className="button" download href={`/records/export?subject=${contact.id}`}>
+                        {t("rights.export")}
+                      </a>
+                      <a
+                        className="button"
+                        download
+                        href={`/records/export?subject=${contact.id}&format=txt`}
+                      >
+                        {t("rights.exportText")}
+                      </a>
+                    </div>
+                    <p>{t("rights.exportTextHint")}</p>
                     <form action={erasePersonAction} className="form">
                       <input type="hidden" name="subject" value={contact.id} />
                       {!!calendarCopies && (
