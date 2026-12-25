@@ -153,6 +153,7 @@ const SHIPPED = [
   "0143_personal_documents",
   "0144_contact_handover",
   "0145_personal_document_links",
+  "0146_contact_take",
 ];
 
 const databases: TestDatabase[] = [];

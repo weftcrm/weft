@@ -5,6 +5,7 @@ import {
   ActionDeniedError,
   changeContactPhone,
   contactRelationCursor,
+  GiverLeftError,
   HistoryInputError,
   historyKind,
   QuoteSalesOffError,
@@ -33,6 +34,7 @@ export async function undoHistoryAction(form: FormData): Promise<void> {
       answer = "undone";
     } catch (error) {
       if (error instanceof QuoteSalesOffError) answer = "sales_off";
+      else if (error instanceof GiverLeftError) answer = "left";
       else if (!(error instanceof ActionDeniedError)) throw error;
     }
   }

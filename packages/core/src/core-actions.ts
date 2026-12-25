@@ -48,7 +48,7 @@ import { APPEARANCE_ACTIONS } from "./appearance-actions.ts";
 import { createActionRegistry } from "./audit.ts";
 import { CATALOG_ACTIONS } from "./catalog-actions.ts";
 import { CONTACT_CUSTOM_ACTIONS } from "./contact-custom-actions.ts";
-import { HANDOVER_FAMILY_LIMIT, type HandoverInput } from "./contact-handover.ts";
+import { HANDOVER_FAMILY_LIMIT, type HandoverInput, type TakeInput } from "./contact-handover.ts";
 import { type ContactRelationChange, contactRelationChange } from "./contact-relations.ts";
 import type {
   BecameCustomerOutput,
@@ -1762,6 +1762,46 @@ const CONTACT_HANDED_OVER: ActionDef<HandoverInput> = {
   },
 };
 
+/**
+ * A colleague takes a contact over with the phone number or the email address
+ * of the customer. The relatives follow in the same transaction. The inverse
+ * gives the contact back.
+ */
+const CONTACT_TAKEN: ActionDef<TakeInput> = {
+  id: "core.contact.taken",
+  version: 1,
+  target: "contact",
+  allow: {
+    system: [],
+    grant: { resource: "contact", operation: "create", fields: ["name"] },
+  },
+  undo: { kind: "inverse", action: "core.contact.handed_over@1" },
+  content: { keepDays: 365 },
+  statements: { take: "select weft.contact_take($1, $2, $3, $4, $5, $6, $7, $8) as previous" },
+  async run(data, call) {
+    const { from, probe, via = null, family = [] } = call.input;
+    if (family.length > HANDOVER_FAMILY_LIMIT) throw new TypeError("too many relatives");
+    const result = await data.run<{ previous: string[] }>("take", [
+      call.callId,
+      call.target.id,
+      from,
+      probe?.name ?? null,
+      probe?.email ?? null,
+      probe?.phone ?? null,
+      family.length ? family.map((member) => `${member.id}:${member.from}`) : null,
+      via,
+    ]);
+    return {
+      content: { previous: result.rows[0]?.previous },
+      follow: family.map((member) => ({
+        action: "core.contact.taken@1",
+        target: { kind: "contact", id: member.id },
+        input: { from: member.from, via: call.callId },
+      })),
+    };
+  },
+};
+
 const CONTACT_PHONE_CHANGED: ActionDef<{ channel: string; phone: string }> = {
   id: "core.contact.phone_changed",
   version: 1,
@@ -2206,6 +2246,7 @@ const CORE = createActionRegistry([
   CONTACT_UNMERGED,
   CONTACT_RELATION_CHANGED,
   CONTACT_HANDED_OVER,
+  CONTACT_TAKEN,
   CONTACT_PHONE_CHANGED,
   AUDIT_SEARCH,
   ...RECORD_ACTIONS,
@@ -2674,6 +2715,8 @@ export const CONTACT_UNMERGED_REF = "core.contact.unmerged@1";
 export const CONTACT_RELATION_CHANGED_REF = "core.contact.relation_changed@1";
 /** A person hands a contact to a colleague (contact-handover.ts). */
 export const CONTACT_HANDED_OVER_REF = "core.contact.handed_over@1";
+/** A colleague takes a contact over (contact-handover.ts). */
+export const CONTACT_TAKEN_REF = "core.contact.taken@1";
 
 /** Enrolling the code of an authenticator app (two-factor.ts). */
 export const TWO_FACTOR_ENROLLED_REF = "core.two_factor.enrolled@1";

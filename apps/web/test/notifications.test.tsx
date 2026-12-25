@@ -102,6 +102,38 @@ describe("a contact given to another person", () => {
   });
 });
 
+describe("a contact taken over", () => {
+  it("names the contact to the people responsible only", () => {
+    const row = (kind: "contact_taken" | "contact_taken_team", contactName?: string, stays = 0) =>
+      renderToStaticMarkup(
+        NotificationItem({
+          entry: {
+            id: ID,
+            createdAt: "2026-07-01T10:00:00Z",
+            read: false,
+            kind,
+            canOpen: false,
+            actorName: "Marco",
+            stays,
+            ...(contactName && { contactName }),
+          },
+          t: translator("en"),
+          when: new Intl.DateTimeFormat("en", { timeZone: "UTC" }),
+          markRead: false,
+        }),
+      );
+    expect(row("contact_taken")).toContain("Marco took over one of your contacts.");
+    expect(row("contact_taken")).not.toContain("restricted");
+    expect(row("contact_taken", undefined, 1)).toContain(
+      "your contacts. A restricted activity that also concerns another contact stays with you.",
+    );
+    expect(row("contact_taken_team", "Anna")).toContain(
+      "Marco took over a contact of a colleague: Anna.",
+    );
+    expect(row("contact_taken_team")).toContain("Marco took over a contact of a colleague.");
+  });
+});
+
 describe("the way back to a notification through sign-in", () => {
   afterEach(() => {
     vi.unstubAllEnvs();

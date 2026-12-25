@@ -24,8 +24,8 @@ export function HistorySection({
   history: RecordHistory;
   answer: unknown;
 }) {
-  const result = errorKey(["denied", "undone", "sales_off"], answer);
-  const refused = result === "denied" || result === "sales_off";
+  const result = errorKey(["denied", "undone", "sales_off", "left"], answer);
+  const refused = result !== undefined && result !== "undone";
   const time = new Intl.DateTimeFormat(locale, {
     dateStyle: "medium",
     timeStyle: "short",
@@ -105,6 +105,7 @@ export function HistorySection({
                       })}
                     </div>
                   )}
+                  {fact.handover?.left ? <div>{t("history.left")}</div> : null}
                   {fact.custom === undefined ? null : (
                     <>
                       {" "}

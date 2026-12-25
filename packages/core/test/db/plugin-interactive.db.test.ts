@@ -53,6 +53,7 @@ import {
   pluginTheme,
   RUNTIME_ROLE,
   readAppearance,
+  readContactTake,
   readPluginScreen,
   readPluginScreenAs,
   readRoles,
@@ -65,6 +66,8 @@ import {
   setPersonSites,
   sweepPlugins,
   sweepPurposeErasures,
+  takeContact,
+  takeMarks,
   unmergeContacts,
   withCompany,
 } from "../../src/index.ts";
@@ -4292,35 +4295,61 @@ describe("a personal document", () => {
       expect(await opened(kept.token)).toBe(true);
     });
 
-    it("passes with its contact to a colleague, and only the former person loses it", async () => {
-      const hash = async () => "hash-of-the-fixture-password";
-      const nora = { name: "Nora", email: "nora@example.test" };
-      const colleague = await actor(await createPerson(business, company, owner, nora, hash));
-      const sales = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
-      await setPersonRoles(business, company, owner, colleague.id, [sales?.id as string]);
-      await setPersonSites(business, company, owner, colleague.id, [site]);
-      const { id, document, token } = await linkedTo(await agreed());
-      expect(await act(id, document, undefined, colleague)).toBeUndefined();
-      const until = (await act(id, document))?.expires;
-      await handOverContact(business, company, seller, id, {
-        from: seller.id,
-        to: colleague.id,
-        reason: "given",
-        family: [],
-      });
-      // The link is of the person of the document, who still has it at home.
-      expect(await opened(token)).toBe(true);
-      expect((await act(id, document, undefined, colleague))?.expires).toEqual(until);
-      for (const what of [undefined, "make", "renew", "close"] as const)
-        expect(await act(id, document, what), what).toBeUndefined();
-      expect(await openPersonalDocument(business, company, seller, id, document)).toBeUndefined();
-      expect(await openPersonalDocument(business, company, colleague, id, document)).toBeDefined();
-      // Whoever kept the address of the first one is shut out by a renewal.
-      const next = await act(id, document, "renew", colleague);
-      expect([await opened(token), await opened(next?.token)]).toEqual([false, true]);
-      await act(id, document, "close", colleague);
-      expect(await opened(next?.token)).toBe(false);
-    });
+    it.each(["given", "taken"])(
+      "passes with its contact %s, and only the former person loses it",
+      async (how) => {
+        const hash = async () => "hash-of-the-fixture-password";
+        const nora = { name: "Nora", email: `nora-${how}@example.test` };
+        const colleague = await actor(await createPerson(business, company, owner, nora, hash));
+        const sales = (await readRoles(business, company, owner)).find(
+          (r) => r.readyKey === "sales",
+        );
+        await setPersonRoles(business, company, owner, colleague.id, [sales?.id as string]);
+        await setPersonSites(business, company, owner, colleague.id, [site]);
+        const probe = { name: "", phone: "+39 02 0000 0146" };
+        const known = await createContact(business, company, seller, {
+          kind: "person",
+          name: "Anna Bianchi",
+          siteId: site,
+          ...(how === "taken" && { phone: probe.phone }),
+        });
+        await consent(known, "yes");
+        const { id, document, token } = await linkedTo(known);
+        expect(await act(id, document, undefined, colleague)).toBeUndefined();
+        const until = (await act(id, document))?.expires;
+        if (how === "given")
+          await handOverContact(business, company, seller, id, {
+            from: seller.id,
+            to: colleague.id,
+            reason: "given",
+            family: [],
+          });
+        else {
+          const offer = await readContactTake(business, company, colleague, probe);
+          if (offer?.state !== "ready") throw new Error(`${offer?.state}`);
+          const seen = takeMarks(offer);
+          const taken = await takeContact(business, company, colleague, probe, {
+            seen,
+            family: false,
+          });
+          expect(taken).toMatchObject({ state: "taken" });
+        }
+        // The link is of the person of the document, who still has it at home.
+        expect(await opened(token)).toBe(true);
+        expect((await act(id, document, undefined, colleague))?.expires).toEqual(until);
+        for (const what of [undefined, "make", "renew", "close"] as const)
+          expect(await act(id, document, what), what).toBeUndefined();
+        expect(await openPersonalDocument(business, company, seller, id, document)).toBeUndefined();
+        expect(
+          await openPersonalDocument(business, company, colleague, id, document),
+        ).toBeDefined();
+        // Whoever kept the address of the first one is shut out by a renewal.
+        const next = await act(id, document, "renew", colleague);
+        expect([await opened(token), await opened(next?.token)]).toEqual([false, true]);
+        await act(id, document, "close", colleague);
+        expect(await opened(next?.token)).toBe(false);
+      },
+    );
 
     it("closes with a merge of its contact, on either side, and with the undoing", async () => {
       const [survivor, absorbed, other] = [
