@@ -14,6 +14,7 @@ import type { Translate } from "../../../i18n/translate";
 import { Icon } from "../../../ui/icon";
 import { Input, Select } from "../../../ui/input";
 import { changeDetailsAction, checkDetailsAction } from "../actions";
+import { AddressInput } from "../address-input";
 import { NewContactForm } from "../new/form";
 import { RecordDialog } from "./record-controls";
 
@@ -21,11 +22,14 @@ export function EditContact({
   t,
   contact,
   open,
+  suggest,
   back,
 }: {
   t: Translate;
   contact: ContactDetail;
   open: ContactDetailsOpen;
+  /** Whether the address field suggests. */
+  suggest: boolean;
   back: string;
 }) {
   const may = (field: ContactDetailsOpen["fields"][number]) => open.fields.includes(field);
@@ -146,13 +150,11 @@ export function EditContact({
               {may("address") ? (
                 <>
                   {was("address", contact.address)}
-                  <Input
-                    name="address"
-                    label={t("contacts.field.address")}
-                    autoComplete="off"
-                    maxLength={CONTACT_LIMITS.address}
+                  <AddressInput
+                    t={t}
+                    suggest={suggest}
+                    contact={contact.id}
                     defaultValue={contact.address ?? ""}
-                    required={false}
                   />
                 </>
               ) : null}

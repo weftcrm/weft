@@ -90,6 +90,7 @@ import {
   type ContactDuplicatesPart,
   type ContactFilesPart,
   type ContactStatusPart,
+  readAddressSuggestions,
   readContactActivitiesFor,
   readContactDetailsFor,
   readContactDuplicatesFor,
@@ -755,6 +756,7 @@ export default async function ContactPage({
     consents,
     handover,
     details,
+    suggest,
     documents,
     siteRequests,
   ] = await Promise.all([
@@ -773,6 +775,7 @@ export default async function ContactPage({
     pool && companyId ? consentOptions(pool, companyId, person, contact.id).catch(() => []) : [],
     readContactHandoverFor(person, contact.id, giveTo),
     readContactDetailsFor(person, contact.id),
+    readAddressSuggestions(person),
     pool && companyId ? personalDocuments(pool, companyId, person, contact.id).catch(() => []) : [],
     pool && companyId
       ? whenAvailable("web_requests_for", () =>
@@ -958,7 +961,13 @@ export default async function ContactPage({
                 query={query}
                 edit={
                   details ? (
-                    <EditContact t={t} contact={contact} open={details} back={back} />
+                    <EditContact
+                      t={t}
+                      contact={contact}
+                      open={details}
+                      suggest={suggest}
+                      back={back}
+                    />
                   ) : null
                 }
                 give={

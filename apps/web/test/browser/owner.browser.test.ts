@@ -8186,6 +8186,139 @@ test("refuses Giulia's quote changes once the barrier report is stale, and keeps
 
 // These late scenarios share the owner's rolling duplicate-check budget.
 // Confirm only the explicit rate warning. A real match must fail the fixture.
+test("suggests addresses in both contact forms with the keyboard, once the owner gave a key and a yes (S98)", async ({
+  browser,
+}) => {
+  test.setTimeout(180_000);
+  const companyId = process.env.WEFT_COMPANY_ID;
+  if (!companyId) throw new Error("Missing test company");
+  const origin = "http://127.0.0.1:3197";
+  // Invented addresses: nothing here reaches the real provider.
+  const transport = new URL("./address-transport.mjs", import.meta.url);
+  const app = await startApp(
+    3197,
+    { WEFT_BASE_URL: origin, NODE_OPTIONS: "--import=" + transport.href },
+    { status: 200 },
+    PACKAGE,
+  );
+  const runtime = createPool(acceptanceDatabase("WEFT_DATABASE_URL", ""));
+  const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL", ""), {
+    role: BUSINESS_ROLE,
+  });
+  const owner = await browser.newContext({ baseURL: origin, locale: "it-IT" });
+  const context = await browser.newContext({ baseURL: origin, locale: "it-IT" });
+  try {
+    const settings = await owner.newPage();
+    await signInMarco(settings);
+    await settings.goto("/settings");
+    await expect(settings.locator("#address")).toHaveCount(0);
+    const install = settings.getByRole("button", { name: /^Installa Suggerimenti/ });
+    if ((await install.count()) > 0) {
+      await install.press("Enter");
+      await expectAt(settings, /pluginAnswer=installed/);
+    }
+    const session = decodeURIComponent((await sessionToken(settings)) ?? "").split(".")[0] ?? "";
+    const id = await withCompany(
+      runtime,
+      companyId,
+      async (c) =>
+        (await c.query("select id from weft_auth.users where email=$1", [EMAIL])).rows[0].id,
+    );
+    const actor: PersonActor = { kind: "user", id, credential: { kind: "web", session } };
+    await changePlugin(business, companyId, actor, "enable", "com.weft.google-address");
+
+    // On, but without a key and a yes: the field is a plain one, and asks nothing.
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    let asked = 0;
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === "/contacts/address") asked++;
+    });
+    await signInGiulia(page);
+    await page.goto("/contacts/new");
+    const field = page.getByLabel("Indirizzo", { exact: true });
+    await field.pressSequentially("Via delle");
+    await expect(page.getByRole("combobox", { name: "Indirizzo", exact: true })).toHaveCount(0);
+
+    await settings.goto("/settings#address");
+    const part = settings.locator("#address");
+    await expect(part).toContainText("va a Google");
+    await expectAccessible(settings, "the address suggestions before the owner's yes");
+    await part.locator('[name="key"]').fill("synthetic-address-key");
+    await part.locator('[name="accept"]').check();
+    await part.getByRole("button", { name: "Accendi i suggerimenti" }).press("Enter");
+    await expectAt(settings, /address=saved/);
+    await expect(part).toContainText("I suggerimenti sono accesi.");
+    expect((await settings.content()).includes("synthetic-address-key")).toBe(false);
+    expect(asked).toBe(0);
+
+    // A new contact, with the keyboard alone.
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Livia Esempi");
+    const list = page.getByRole("listbox", { name: "Indirizzi suggeriti" });
+    await field.pressSequentially("Via delle");
+    await expect(list.getByRole("option")).toHaveCount(5);
+    // The rules of the provider allow only a few colours for its name.
+    await expect(page.getByText("Google Maps", { exact: true })).toHaveCSS(
+      "color",
+      "rgb(94, 94, 94)",
+    );
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("ArrowDown");
+    await expect(list.getByRole("option", { selected: true })).toHaveText(
+      "Via delle Prove 2, Esempio, Italia",
+    );
+    await expectAccessible(page, "a new contact with the address list open");
+    await page.keyboard.press("Enter");
+    await expect(list).toBeHidden();
+    await expect(field).toHaveValue("Via delle Prove 2, 00000 Esempio EX, Italia");
+    await expect(field).toBeFocused();
+    await submitUniqueContact(page);
+    const livia = new URL(page.url()).pathname;
+    await expect(page.locator("main")).toContainText("Via delle Prove 2, 00000 Esempio EX, Italia");
+
+    // The correction, on a phone: Escape closes the list and not the window.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto(livia);
+    await page.keyboard.press("e");
+    const dialog = page.locator("dialog[open]");
+    const corrected = dialog.getByLabel("Indirizzo", { exact: true });
+    await corrected.fill("");
+    await corrected.pressSequentially("Via delle");
+    await expect(list.getByRole("option")).toHaveCount(5);
+    await expectAccessible(page, "a correction with the address list open");
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(0);
+    await page.keyboard.press("Escape");
+    await expect(list).toBeHidden();
+    await expect(dialog).toBeVisible();
+    // What the person wrote is saved as it is, with no choice from the list.
+    await corrected.fill("Cascina senza numero, Esempio");
+    await dialog.getByRole("button", { name: "Salva", exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(page.locator("main")).toContainText("Cascina senza numero, Esempio");
+
+    // Without the key the field is a plain one again.
+    await part.getByRole("button", { name: "Togli la chiave" }).press("Enter");
+    await expectAt(settings, /address=saved/);
+    await expect(part).toContainText("I suggerimenti sono spenti.");
+    await page.goto("/contacts/new");
+    await expect(page.getByRole("combobox", { name: "Indirizzo", exact: true })).toHaveCount(0);
+    await changePlugin(business, companyId, actor, "disable", "com.weft.google-address");
+    expectNoPageErrors(errors);
+  } finally {
+    await Promise.all([
+      owner.close(),
+      context.close(),
+      runtime.end(),
+      business.end(),
+      stopApp(app),
+    ]);
+  }
+});
+
 async function submitUniqueContact(page: Page) {
   const created = new RegExp(`${CONTACT_PAGE.source}\\?done=created$`);
   const warning = page.getByTestId("duplicate-warning");

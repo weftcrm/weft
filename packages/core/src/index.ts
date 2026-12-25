@@ -111,6 +111,19 @@ export {
   type Via,
 } from "./actions.ts";
 export {
+  ADDRESS_CONNECTOR,
+  ADDRESS_ID,
+  type AddressDraft,
+  type AddressSuggestion,
+  type AddressView,
+  addressSettings,
+  completeAddress,
+  isAddressId,
+  readAddressView,
+  suggestAddresses,
+  switchAddresses,
+} from "./address.ts";
+export {
   ActionDeniedError,
   ActionFailedError,
   type ActionRequest,

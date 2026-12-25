@@ -54,6 +54,7 @@ import { ContactIndexSettings, CustomFieldSettings } from "../contacts/custom/se
 import { HistorySection } from "../history/section";
 import { catalogTaxReadiness, numberingReadable } from "../vendite/access";
 import { changeOwnPasswordAction, changeThresholdsAction, unlockAction } from "./actions";
+import { Address } from "./address";
 import { AssistantPolicy, Assistants, readAssistants } from "./assistants";
 import { Calendar } from "./calendar";
 import { renderConnectors } from "./connectors";
@@ -426,6 +427,7 @@ export default async function SettingsPage({
             }))}
           {person && (await Meta(person, locale, query.meta === "error"))}
           {person && (await Sms(person, locale, query.sms))}
+          {person && (await Address(person, locale, query.address === "error"))}
           {overview && person && plugins && (await renderConnectors(person, locale))}
           {plugins === null && person && query.pluginAnswer === "read_owner_required" ? (
             <div id="settings-plugins">

@@ -2744,6 +2744,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0161_receivables.sql",
     "packages/core/migrations/0162_site_key.sql",
     "packages/core/migrations/0163_plugin_cards.sql",
+    "packages/core/migrations/0164_address_suggestions.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6796,6 +6797,10 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.knowledge_sources":
       "Owner-reviewed company material only, no contact links or customer records",
     "weft.action_attempts": "technical targets only",
+    "weft.address_calls":
+      "Who asked for address suggestions and when, for one day. No contact, text, suggestion or place",
+    "weft.address_months": "Monthly count of address requests only",
+    "weft.address_settings": "Key reference, notice and acceptance of the owner only",
     "weft.activities": "activities",
     "weft.activity_completion_events": "event identifiers only",
     "weft.after_sales": "afterSales",

@@ -1,0 +1,19 @@
+{
+  "name": "@weft/plugin-google-address",
+  "version": "0.1.0",
+  "private": true,
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "weft": {
+    "work": "organise"
+  },
+  "exports": {
+    ".": "./src/provider.ts"
+  },
+  "devDependencies": {
+    "vitest": "5.1.2"
+  },
+  "scripts": {
+    "test": "node ../../scripts/run-tests.mjs --class unit --require \"test/provider.test.ts::sends the text of the address and nothing about the contact\""
+  }
+}

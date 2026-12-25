@@ -37,6 +37,7 @@
     "@weft/plugin-email": "workspace:*",
     "@weft/plugin-whatsapp-business": "workspace:*",
     "@weft/plugin-whatsapp-web": "workspace:*",
+    "@weft/plugin-google-address": "workspace:*",
     "@weft/plugin-google-calendar": "workspace:*",
     "@weft/plugin-meta": "workspace:*",
     "@weft/plugin-sms": "workspace:*",
