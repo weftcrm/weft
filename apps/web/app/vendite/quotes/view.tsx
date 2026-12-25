@@ -278,8 +278,9 @@ export function QuoteLines({
           }))}
           taxIncluded={
             // As the price list of the quote has it, so that nobody has to think of it.
-            (lines.findLast((line) => line.money && line.priceId)?.money ?? prices[0])
-              ?.vatIncluded ?? true
+            // Before the first line, "included" unless every list is without tax.
+            lines.findLast((line) => line.money && line.priceId)?.money?.vatIncluded ??
+            (prices.length === 0 || prices.some((price) => price.vatIncluded !== false))
           }
           orderId={orderId}
           quoteId={quote.id}

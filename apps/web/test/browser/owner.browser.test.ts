@@ -7953,6 +7953,18 @@ test("Giulia drafts a quote for Anna with two chairs while Sales is on", async (
       await expect(heading).toHaveAttribute("data-quote-number", number ?? "");
       await expect(heading).toContainText("Revisione 2");
       await expect(page.getByRole("navigation", { name: "Revisioni" })).toBeVisible();
+      // A line outside the price list, at a price that Giulia writes.
+      await page.locator('select[name="kind"]').selectOption({ label: "Riga libera" }, act);
+      await expect(page.locator('select[name="price"]')).toHaveCount(0);
+      await form.getByLabel("Prezzo", { exact: true }).fill("100", act);
+      await form.getByLabel("IVA nel prezzo").selectOption("included", act);
+      await form.getByLabel("Categoria fiscale").selectOption("standard", act);
+      await form.getByLabel("Testo").fill("Montaggio", act);
+      await page.getByRole("button", { name: "Aggiungi riga" }).click(act);
+      const line = page.locator("tr[data-line]", { hasText: "Montaggio" });
+      await expect(line).toContainText("Riga libera");
+      const totals = page.locator("[data-quote-totals]");
+      await expect(totals).toContainText("Totale · 100,00 EUR");
       await quoteShot(page, "quote-revision-light", "light", false);
       await quoteShot(page, "quote-revision-dark", "dark", false);
       await quoteShot(page, "quote-revision-phone", "light", true);
