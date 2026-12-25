@@ -744,7 +744,7 @@ const SECRETS: Record<string, string> = {
     session_proofs.credential session_proofs.token_id team_effects.credential`,
   "is a fingerprint of a document, a file or a request": `
     consent_receipts.digest consent_versions.digest file_byte_drops.sha256 file_uploads.sha256 files.sha256
-    import_records.fingerprint interactive_receipts.digest personal_document_templates.digest plugin_write_receipts.input_hash
+    import_records.fingerprint interactive_receipts.digest order_shop_checks.seen personal_document_templates.digest plugin_write_receipts.input_hash
     private_assets.fingerprint quote_letters.approved_hash
     quote_letters.body_hash quote_letters.send_hash quote_prints.sha256 quote_share_texts.text_hash quote_shares.source_hash
     quote_signatures.document_digest quote_signatures.text_digest quote_signing_requests.document_digest

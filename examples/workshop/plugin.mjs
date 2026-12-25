@@ -186,9 +186,41 @@ for await (const line of lines) {
   if (input.operation === "workshop.supplier@1" || input.operation === "workshop.order@1") {
     const { sheet, order } = input.context;
     const text = sheet ? sheet.payload.choices.layout.value : order.number;
-    process.stdout.write(
-      JSON.stringify({ type: "done", token, result: { pages: [[text]] } }) + "\n",
+    // A checked line carries its data beside its text. A line of the older flow does not.
+    const shelves = order?.lines.flatMap(({ checked }) =>
+      checked
+        ? checked.parts.map(
+            ({ part, values }) => checked.values.width + " " + part + " " + values.finish,
+          )
+        : [],
     );
+    process.stdout.write(
+      JSON.stringify({ type: "done", token, result: { pages: [[text, ...(shelves ?? [])]] } }) +
+        "\n",
+    );
+    break;
+  }
+  // The rows of the production sheet: one group for the shelf and one for each side. Weft checks
+  // that no side is missing, and prints the text of the line, the side and the notes of the shop.
+  if (input.operation === "workshop.production@1") {
+    const { lang, order: _order, lines: shelves } = input.context;
+    const words =
+      lang === "it"
+        ? { width: "Larghezza", board: "Asse", finish: "Finitura", raw: "Grezza", oil: "Olio" }
+        : { width: "Width", board: "Board", finish: "Finish", raw: "Raw", oil: "Oil" };
+    const coats = lang === "it" ? "due mani" : "two coats";
+    const groups = shelves.flatMap(({ id, values: { width }, parts }) => [
+      { line: id, part: null, rows: [{ label: words.width, value: width, unit: "cm" }] },
+      ...parts.map(({ part, values: { finish } }) => ({
+        line: id,
+        part,
+        rows: [
+          { label: words.board, value: width / parts.length, unit: "cm" },
+          { label: words.finish, value: words[finish], ...(finish === "oil" && { note: coats }) },
+        ],
+      })),
+    ]);
+    process.stdout.write(JSON.stringify({ type: "done", token, result: { groups } }) + "\n");
     break;
   }
   if (!["workshop.measure@1", "workshop.sign@1"].includes(input.operation))

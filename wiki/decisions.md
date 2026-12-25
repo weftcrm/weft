@@ -1914,6 +1914,19 @@ The description of an export can be a file of the signed package ([0163](../pack
 - **By video is a field of the appointment, not a title.** A person changes it with the same action that moves and cancels, so the undo and the history came with it. The digest of an appointment in the shop is the one of before, so older changes and merges can still be undone.
 - **The title is stored as one fixed word.** The worker has no language, so the pages translate it.
 
+## The shop checks an order before its production sheet
+
+**2026-12-25.** The documents of an order read its checked lines, and the shop issues a production sheet after a check ([migration](../packages/core/migrations/0166_order_sheets.sql)).
+
+- **A check stands for what it saw.** It names the revision of the order and the digest of the checked lines. Today every change of a part makes a revision, so the digest only guards against a future function that forgets it.
+- **One check gives one sheet.** The lock of the team puts two people in order, and a unique index holds the rule. A new version needs a new check, so somebody always answers for the notes on it.
+- **The rights are those of the order.** The sheet never has the customer, so the shop does not need to be responsible for that person. The document of the customer keeps its stricter rule.
+- **The plugin gives rows and Weft makes the paper.** A missing side stops the sheet, because a sheet with one side looks complete. **Rejected:** pages of text from the plugin, as for the customer, because nobody could check them. **Rejected for now:** a drawing. The scene of a screen is data for a script of the browser, and nothing on the server draws it.
+- **The checked data and the answer stay together** beside the issued sheet, so a wrong version of a plugin can be found later.
+- **The notes are free words, so a name can be there by mistake.** The form warns. No plugin and no supplier document reads them, a check without a sheet loses them with the next check, and the export of the person has them.
+- **An order cannot be cancelled today.** If the quote of an order stops being accepted, or the order has no lines, the sheets stay readable and no new one is issued.
+- **The supplier PDF of one line still reads the older sheets only.** A checked line goes to a supplier with the link of the quote.
+
 ## The key of a website only leaves requests
 
 **2026-12-25.** The website of a site sends the requests of its contact form with a key ([migration](../packages/core/migrations/0162_site_key.sql)).

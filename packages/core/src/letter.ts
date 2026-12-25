@@ -333,14 +333,15 @@ function offFieldsOn(fields: ShareFields): boolean {
   return SHARE_FIELDS_OFF.some((key) => fields[key]);
 }
 
-export async function pdfBytes(
+/** A PDF of Weft: the same bytes for the same drawing. `texts` is all that the drawing writes. */
+export async function pdfOf(
   title: string,
-  lines: readonly string[],
-  pages?: string[][],
+  texts: readonly string[],
+  draw: (doc: PDFKit.PDFDocument) => void,
 ): Promise<Buffer> {
   const fonts = await loadPrintFonts();
   const coverage = printCoverage(fonts);
-  for (const text of [title, ...lines, ...(pages?.flat() ?? [])]) {
+  for (const text of [title, ...texts]) {
     if (coverage(text).length > 0) throw new QuoteInputError("share unprintable");
   }
   const date = new Date(0);
@@ -368,19 +369,29 @@ export async function pdfBytes(
     doc.on("end", () => resolve(Buffer.concat(chunks)));
     doc.on("error", reject);
   });
-  if (title) doc.font("bold").fontSize(14).text(title);
-  doc.moveDown();
-  doc.font("regular").fontSize(11);
-  for (const [index, page] of (pages ?? [lines]).entries()) {
-    if (index) doc.addPage();
-    for (const line of page) {
-      if (line.length === 0) continue;
-      doc.text(line);
-      doc.moveDown(0.4);
-    }
-  }
+  draw(doc);
   doc.end();
   return finished;
+}
+
+export function pdfBytes(
+  title: string,
+  lines: readonly string[],
+  pages: readonly (readonly string[])[] = [lines],
+): Promise<Buffer> {
+  return pdfOf(title, [...lines, ...pages.flat()], (doc) => {
+    if (title) doc.font("bold").fontSize(14).text(title);
+    doc.moveDown();
+    doc.font("regular").fontSize(11);
+    for (const [index, page] of pages.entries()) {
+      if (index) doc.addPage();
+      for (const line of page) {
+        if (line.length === 0) continue;
+        doc.text(line);
+        doc.moveDown(0.4);
+      }
+    }
+  });
 }
 
 function shareLines(source: Record<string, unknown>): string[] {

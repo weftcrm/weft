@@ -139,6 +139,27 @@ A completed part cannot be edited. If you remove a line that waits from the orde
 
 The note stays with its order. A contact merge does not move it, because an accepted quote stays on its contact. The export of a person's data includes it. A contact with a quote keeps its data until a person decides about the documents, and the note follows them.
 
+### Production sheet
+
+When a plugin with declared lines makes the documents, the order has a **Production sheet** for the shop: the numbers, the units and the notes of each side. Only who can change the order sees it. It never has the name of the customer.
+
+1. Wait for the signature, and [complete the parts](#complete-a-part-for-production) that are still open.
+2. Read the measures and the parts of the order. For each side, add a note if production needs one. The notes go on the printed sheet: do not write the name, the tax code or health data of the customer.
+3. Select **Checked by the shop**. The order shows who checked it and when.
+4. Open **Preview the production sheet**, check the PDF, and select **Confirm issue**.
+
+- You can select **Withdraw the check** until the sheet is issued. Weft keeps who withdrew it and when.
+- A change of the order takes the check away, also when only a part was completed. Check the order again.
+- An issued sheet never changes. After a change of the order, the page says that the sheet is no longer current. A new check gives version 2, and version 1 stays readable.
+- To issue a new version of the same order, for example with another note, open **Prepare a new version** and check it again.
+- The sheet also names the lines that it does not cover, such as a delivery, with the description and the quantity only.
+- If two people check or issue at the same moment, Weft keeps one check and one sheet.
+- An order that has no lines any more keeps its sheets, and no new one is issued.
+
+The notes never reach a supplier or a plugin. The export of a person's data includes them. A check without a sheet loses its notes when somebody checks the order again.
+
+An [imported order](#historical-revisions) keeps its old PDF. It has no checked data, so it has no production sheet.
+
 ## Who can see a quote
 
 A quote follows the contact it belongs to. A quote that names a deal uses that deal's contact and that contact's site. A salesperson whose access is limited to one site cannot see quotes for contacts at another site. A site manager sees the quotes of their sites. Read only can read those quotes and cannot add a line. Warehouse has no quotes.

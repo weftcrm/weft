@@ -283,6 +283,7 @@ export default async function QuotesPage({
                 locale={locale}
                 writable={loaded.writable}
               />
+              {selected.kind === "order" ? <p>{t("quotes.history.orderPdf")}</p> : null}
               <form action="/vendite/quotes/print" method="post">
                 <input type="hidden" name="history" value={selected.id} />
                 <button type="submit">{t("quotes.history.copy")}</button>

@@ -1160,6 +1160,7 @@ export {
   reversiblePayments,
 } from "./payments.ts";
 export {
+  checkOrder,
   confirmPluginDocument,
   type DocumentList,
   documentList,
@@ -1167,8 +1168,11 @@ export {
   documentsStillOpen,
   originalDocument,
   previewPluginDocument,
+  previewProductionSheet,
+  type ShopCheck,
   saveDocumentSettings,
   verifyDocumentCase,
+  withdrawOrderCheck,
 } from "./plugin-documents.ts";
 export {
   MAX_PRICE_FILE_BYTES,

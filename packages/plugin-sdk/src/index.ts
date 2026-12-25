@@ -150,7 +150,12 @@ export interface OrderDocumentInput {
     revision: number;
     number: string;
     buyer: string;
-    lines: { text: string; technical: DocumentBinding | "not_applicable" | "missing" }[];
+    lines: {
+      text: string;
+      technical: DocumentBinding | "not_applicable" | "missing";
+      /** Only on a checked line of a kind of this plugin. */
+      checked?: CheckedLineData;
+    }[];
     totals: string[];
   };
   tax: {
@@ -165,6 +170,31 @@ export interface OrderDocumentInput {
   };
   settings: { company: string; address: string; privacyEmail: string; bank: string };
   sheets: PurchaseSheet[];
+}
+/** What a checked line says now, with the parts filled after the signature. The keys are the ones
+ * of the card. There is no free text here. */
+export interface CheckedLineData {
+  kind: string;
+  values: Record<string, string | number>;
+  parts: { part: string; values: Record<string, string | number> }[];
+}
+/** The production sheet reads the checked lines of the plugin, and nothing about the customer. */
+export interface ProductionDocumentInput {
+  lang: "it" | "en";
+  order: { number: string; revision: number };
+  lines: ({ id: string; quantity: number; text: string } & CheckedLineData)[];
+}
+export interface ProductionRow {
+  label: string;
+  /** Weft writes a number in the language of the sheet. */
+  value: string | number;
+  unit?: string;
+  note?: string;
+}
+/** One group for each part of each line, or with a null part for a line without parts. A line with
+ * parts may have a group with a null part too. A missing side stops the sheet. */
+export interface ProductionDocumentOutput {
+  groups: { line: string; part: string | null; rows: ProductionRow[] }[];
 }
 export interface DocumentPages {
   pages: string[][];

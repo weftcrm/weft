@@ -568,6 +568,7 @@
   "quotes.history.quote": "Preventivo",
   "quotes.history.total": "Totale",
   "quotes.history.copy": "Scarica copia PDF",
+  "quotes.history.orderPdf": "Questo ordine è stato importato, quindi tiene il PDF del programma di prima. Non ha dati verificati per un nuovo documento o per un foglio di produzione.",
   "quotes.title": "Preventivi",
   "quotes.intro": "Una bozza di preventivo appartiene a un contatto e può nominare una trattativa. Una riga nomina una voce di listino per id, oppure resta testo.",
   "quotes.editor.intro": "Aggiungi prodotti o note alla bozza.",

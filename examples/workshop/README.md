@@ -191,6 +191,13 @@ Weft checks the line, opens the page of a new quote and shows the summary. The s
 choice when the answer is not `opened`. Set a price for each article of `shelf.json` before you
 try it: a combination without a price is refused.
 
+## Make the sheets of an order
+
+`withSheets` in `package.ts` adds two documents to the package with the shelf. `workshop.order@1` reads
+the checked data of each line for the PDF of the customer. `workshop.production@1` answers with the
+[rows of the production sheet](../../docs/site/content/docs/developers/plugins.mdx#checked-lines-and-the-production-sheet),
+one group for the shelf and one for each side. Weft prints them for the shop.
+
 ## Import a settings file
 
 `withImport` in `package.ts` adds one kind of settings file to the signed package: the rates of

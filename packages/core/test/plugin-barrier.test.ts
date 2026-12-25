@@ -166,6 +166,7 @@ beforeEach(async () => {
     "packages/core/migrations/0163_plugin_cards.sql",
     "packages/core/migrations/0164_address_suggestions.sql",
     "packages/core/migrations/0165_site_booking.sql",
+    "packages/core/migrations/0166_order_sheets.sql",
     "packages/core/src/grants.ts",
     "packages/core/src/tools/mcp-name.ts",
     "packages/mcp/src/protocol.ts",
@@ -260,6 +261,7 @@ it("keeps coded plugins off after a runner source change", async () => {
   await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_stale");
 });
 
+// Each entry measures every file again, so the time grows with each migration.
 it("invalidates the barrier when the assistant projection changes", async () => {
   await writeFile(path, sealReport(report));
   for (const entry of [
@@ -358,6 +360,7 @@ it("invalidates the barrier when the assistant projection changes", async () => 
     "packages/core/migrations/0163_plugin_cards.sql",
     "packages/core/migrations/0164_address_suggestions.sql",
     "packages/core/migrations/0165_site_booking.sql",
+    "packages/core/migrations/0166_order_sheets.sql",
     "packages/core/src/tools/mcp-name.ts",
     "packages/mcp/src/protocol.ts",
     "plugins/vendite/release/plugin.mjs",
@@ -366,7 +369,7 @@ it("invalidates the barrier when the assistant projection changes", async () => 
     await expect(targetBarrierStatus(root)).resolves.toBe("barrier_report_stale");
     await writeFile(join(root, entry), "fixture\n");
   }
-});
+}, 30_000);
 
 it("detects a hand-edited target report", async () => {
   await writeFile(path, sealReport(report).replace("wall_timeout", "stopped"));

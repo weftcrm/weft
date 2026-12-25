@@ -5,6 +5,7 @@ import { useActionState, useEffect, useEffectEvent, useRef, useState } from "rea
 import { Input } from "../../ui/input";
 import { Submit } from "../../ui/submit";
 import { type DocumentState, documentAction } from "./document-actions";
+import { ShopCheck } from "./shop-check";
 
 export function DocumentSettings({
   it,
@@ -214,7 +215,8 @@ function Block({ quote, person, list, it, order, lines, accepted }: DocumentsPro
       </section>
     );
   const hidden = <input type="hidden" name="quote" value={quote} />;
-  if (!list.active && !list.originals.length) return null;
+  if (!list.active && !list.originals.length && !list.production) return null;
+  const sheets = new Set(list.production?.checks.map((check) => check.sheet?.id));
   return (
     <section className="room__section" data-plugin-documents="">
       {heading}
@@ -267,14 +269,19 @@ function Block({ quote, person, list, it, order, lines, accepted }: DocumentsPro
               <Submit label={it ? "Anteprima" : "Preview"} />
             </form>
           ) : null}
-          {list.originals.map((id) => (
-            <form key={id} action={send}>
-              {hidden}
-              <input type="hidden" name="mode" value="original" />
-              <input type="hidden" name="id" value={id} />
-              <Submit label={(it ? "Originale " : "Original ") + id} />
-            </form>
-          ))}
+          {list.originals
+            .filter((id) => !sheets.has(id))
+            .map((id) => (
+              <form key={id} action={send}>
+                {hidden}
+                <input type="hidden" name="mode" value="original" />
+                <input type="hidden" name="id" value={id} />
+                <Submit label={(it ? "Originale " : "Original ") + id} />
+              </form>
+            ))}
+          {list.production ? (
+            <ShopCheck view={list.production} quote={quote} order={order} it={it} send={send} />
+          ) : null}
         </>
       ) : (
         <>

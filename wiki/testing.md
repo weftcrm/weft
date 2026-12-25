@@ -869,6 +869,15 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - The [input tests](../packages/core/test/site-booking.test.ts) cover each answer and read the examples of the guide. The [route tests](../apps/web/test/site-contact-route.test.ts) compare each method with an address that does not exist. The [component tests](../apps/web/test/site-booking.test.tsx) cover the agenda, the decision and the notifications.
 - The runner fingerprint and its fixtures include the migration of the bookings.
 
+## Production sheet of an order
+
+- The [suite](../packages/core/test/db/order-sheets.db.test.ts) sells a shelf of the [workshop example](../examples/workshop/README.md#make-the-sheets-of-an-order) and runs its real program, without the sandbox. It covers the data of the customer document before and after a part is completed, who fills the tax identifiers, the check before the signature, with an open part and from an old page, each right, the withdrawal, a changed order, a changed line under the same revision, two versions, two people at once, an order without lines, a plugin without approval, the notes, the kept evidence, the export and the erasure.
+- **The older orders give the same documents.** The [letter suite](../packages/core/test/db/letter.db.test.ts) [undoes the changes of the migration](../packages/core/test/db/before-order-sheets.ts) and compares the source with its digest, the input of the plugin for both documents, the list of the page and the PDF of the order.
+- `MUTANT_SUITE=order-sheets scripts/record-mutants.sh` runs [one mutant for each guard](../packages/core/test/db/order-sheets.mutants.ts) in the way described above.
+- The [unit tests](../packages/core/test/production-sheet.test.ts) refuse each wrong answer of a plugin and compare the words of the paper. The [component tests](../apps/web/test/shop-check.test.tsx) cover each state on the page and each action.
+- The sandbox runs on Linux only, so no test here runs the production sheet inside it.
+- The runner fingerprint and its fixtures include the migration of the order sheets.
+
 ## Orbio Incognito provider (0104_ai_provider_consent)
 
 - [Provider unit tests](../plugins/orbio/test/provider.test.ts) check unambiguous catalogue decoding, pinned destination `fetch` options (`redirect: "error"`, `cache: "no-store"`), stopping at invalid SDK evidence before releasing a prompt, refusing a catalogue that is too long or never ends, and passing only the chosen private pair and `maxOutput` limit. [Core Orbio tests](../packages/core/test/orbio.test.ts) check that confidential own-key health transfers require both health and private-transfer authorization checks.

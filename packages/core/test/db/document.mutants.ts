@@ -110,8 +110,8 @@ export const guards: Record<string, [string, string, string, string]> = {
   ],
   M9: [
     read,
-    "weft.flow_person_ok(viewer,anchor,x) is not true",
-    "false",
+    "else weft.flow_person_ok(viewer,anchor,x) end",
+    "else true end",
     "second participant inaccessible",
   ],
   M10: [freeze, "e->>'erase'='record' or", "", "record-wide purpose exclusion"],
@@ -474,9 +474,9 @@ export const guards: Record<string, [string, string, string, string]> = {
   ],
   fiscal_owner: [
     api,
-    "and weft.record_web_owner(viewer) and weft.quote_sales_on()",
+    "and (weft.record_web_owner(viewer) or weft.completion_allowed(q.id) is true) and weft.quote_sales_on()",
     "and weft.quote_sales_on()",
-    "assigned seller cannot verify",
+    "a seller without the right to update cannot verify",
   ],
   cleaned: [
     api,
@@ -596,7 +596,7 @@ export const guards: Record<string, [string, string, string, string]> = {
   ],
   events: [
     api,
-    "if p_mode in ('configure','verify','preview','issue','original')",
+    "if p_mode in ('configure','verify','preview','issue','original','check','uncheck')",
     "if false",
     "decisions recorded",
   ],
@@ -682,7 +682,7 @@ export const guards: Record<string, [string, string, string, string]> = {
   ],
   sales_fiscal: [
     api,
-    "and weft.record_web_owner(viewer) and weft.quote_sales_on()",
+    "and (weft.record_web_owner(viewer) or weft.completion_allowed(q.id) is true) and weft.quote_sales_on()",
     "and weft.record_web_owner(viewer)",
     "Sales off during fiscal review",
   ],
