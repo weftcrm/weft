@@ -210,9 +210,55 @@ For example, at Bottega Esempio, Giulia works in sales at the Milano site and Lu
 
 A salesperson's contacts follow the sites they work in. When the owner moves Giulia from Milano to Torino, or takes her off every site, Giulia no longer sees Anna or writes notes on her, although Anna is still assigned to her. The site manager of Milano and the owner still see Anna, and so does Giulia again if she goes back to Milano. A contact shared with Giulia stays visible to her wherever she works.
 
+## Give a contact to a colleague
+
+A contact has one person in charge. That person, the owner or the site manager can give it to a colleague of its site. It takes effect at once.
+
+1. Open the contact and choose **Give to a colleague** under **Details**, or from **More actions**.
+2. Choose the person under **Assigned to** and select **Continue**.
+3. Read what stops or stays closed. Tick **Linked relatives too** if the family passes as well. Choose **Give**.
+
+The list offers active people of the contact's site whose role reads the contact's notes and works on it. The site of the contact does not change. The owner and the site manager can also give a contact to themselves, and then read its restricted text. While a [personal data request](#personal-data-requests) is open, only an owner can receive the contact.
+
+**What moves.** Notes, files, plugin records, personal documents, deals, quotes and orders follow the contact. Open tasks, future calls and meetings, and open after-sales cases of the former person move to the new one. They move also while After-sales is off, and an activity that only the person in charge can read moves as well, unless it also concerns another contact. Finished work and the work of other colleagues stay where they are. A sequence continues in the name of the new person if they use its line.
+
+**What stops or stays closed.** The dialog lists only the lines that apply to this contact:
+
+- the former person's open quote links and signing requests close. The new person sends them again;
+- every open consent request of the contact closes, whoever made it, because the person in charge changes;
+- a reply of the former person that is saved and has not left yet is not sent. In [Conversations](/docs/crm/conversations#replies-stopped-by-a-hand-over) the new person sees it as not sent and can send it again. A reply already handed to its channel stays as it is;
+- a sequence on a line that the new person does not use stops;
+- WhatsApp and website chats stay closed to a person who is not an operator of their line;
+- emails in the former person's mailbox stay closed. Nobody else reads them.
+
+**What does not change.** A [document that a plugin made](/docs/team/plugins#give-the-document-to-the-person) and the link that its person has go on as before. The new person can renew or close the link, and the former one no longer can.
+
+**What stays with the former person.** An open activity marked as restricted that also names another of their contacts stays with them. It goes to that other contact, or to the first one if there are several, and it no longer names the contact that passes. So they can still finish it, and the new person reads nothing about the other contact. The dialog tells the person in charge how many such activities stay. If the other contact is a relative that passes too, the activity passes with both.
+
+**Who learns about it.** Both people get [a notification](/docs/accounts/notifications#contacts-given-to-another-person). The one to the former person also says how many restricted activities stay with them. The new person is not told about these, and a manager who gives the contact is not either. **History** shows who gave the contact, from whom and to whom, for 365 days. The new person, the site manager or the owner can choose **Undo** on the latest entry. The contact and its open work go back, under the same rules. A restricted activity that stayed on another contact stays there. Links, requests and sequences that stopped do not start again.
+
+A salesperson who gives a contact away no longer sees it, not even if someone had shared the contact or one of its quotes with them: those shares end. A page that was already open refuses the next change. Site managers, owners and people who read the whole site see it as before, by the rule of their role.
+
+**All of it or nothing.** If open work of the former person cannot pass to the new one, such as an after-sales case of another site, Weft refuses the whole hand-over and says so. Give that work to someone else first.
+
+**Relatives.** One box passes every contact joined to this one by a **Family** [relation](#relations), up to 10, or none of them. A relative who is already with the new person does not count. If you cannot give one of them, the box is not available, and the dialog does not say who or why. If a link or a person in charge changes while the dialog is open, nothing changes: open it again to see the new list.
+
+**Two people at once.** The first one succeeds. The other reads "Meanwhile it passed to Marco" and nothing changes.
+
+**Limits:**
+
+- You give one contact at a time, with its relatives. There is no bulk change, and a colleague cannot take a contact that is not theirs.
+- Give away the contacts of a person before you take them off a site. Weft does not move them for you.
+- An absorbed contact follows the main contact. If the merge is undone, also after a hand-over, it goes back to its own person with the open work it brought.
+- A task that was deleted earlier and is restored later returns to the person it had then.
+- A finished or past activity marked as restricted that names two contacts stays where it is. Nobody reads it while the two contacts have different people in charge.
+- An open one that already named a contact of somebody else was hidden before the hand-over. It stays exactly as it is.
+- Assistants cannot give contacts.
+- Custom roles created before `0144_contact_handover` cannot give contacts. Create a role with the **Assignee** field to allow it.
+
 ## Not there yet
 
-In this version a contact cannot be edited in other ways, reassigned, shared or deleted, and there is no import. You can change the status of one contact, or of the contacts you select on the list, when your role allows that change. A status cannot be removed. Open value is not in this version. [Deals](/docs/sales/deals) are on the contact page. Possible duplicates are found by an exact name, email address or phone number only: there is no "similar" match.
+In this version a contact cannot be edited in other ways, shared or deleted, and there is no import. You can change the status of one contact, or of the contacts you select on the list, when your role allows that change. A status cannot be removed. Open value is not in this version. [Deals](/docs/sales/deals) are on the contact page. Possible duplicates are found by an exact name, email address or phone number only: there is no "similar" match.
 
 ## Activities and tasks
 

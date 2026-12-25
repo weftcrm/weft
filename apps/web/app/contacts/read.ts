@@ -17,6 +17,7 @@ import {
   type ContactFileCapabilityRow,
   type ContactFileRow,
   type ContactFilters,
+  type ContactHandover,
   type ContactMerge,
   type ContactRelations,
   type ContactRow,
@@ -33,6 +34,8 @@ import {
   readContactDuplicates,
   readContactFileCapabilities,
   readContactFiles,
+  readContactHandover,
+  readContactHolder,
   readContactMerges,
   readContactPage,
   readContactRelations,
@@ -250,6 +253,35 @@ export async function readContactFor(
   id: string,
 ): Promise<ContactDetail | null> {
   return (await asPerson((pool, companyId) => readContact(pool, companyId, person, id))) ?? null;
+}
+
+/** Who can receive the contact and what stops, or null when this person cannot give it. */
+export async function readContactHandoverFor(
+  person: PersonActor,
+  id: string,
+  to: string | null,
+): Promise<ContactHandover | null> {
+  try {
+    return (
+      (await asPerson((pool, companyId) => readContactHandover(pool, companyId, person, id, to))) ??
+      null
+    );
+  } catch (error) {
+    // Before 0144 the page of a contact has no hand-over.
+    const { code, message } = error as { code?: unknown; message?: string };
+    if (code === "42883" && message?.includes("weft.contact_handover_for(")) return null;
+    throw error;
+  }
+}
+
+/** Who has a contact that this person has just lost, or null. */
+export async function readContactHolderFor(
+  person: PersonActor,
+  id: unknown,
+): Promise<string | null> {
+  return (
+    (await asPerson((pool, companyId) => readContactHolder(pool, companyId, person, id))) ?? null
+  );
 }
 
 export async function canReadContactFor(person: PersonActor, id: string): Promise<boolean> {

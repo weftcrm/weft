@@ -164,6 +164,9 @@
 .record-trigger--edit:hover {
   color: var(--accent-text);
 }
+#open-give {
+  margin-top: var(--space-3);
+}
 .record-dialog {
   width: min(480px, 100vw - 32px);
   max-height: calc(100dvh - 60px);

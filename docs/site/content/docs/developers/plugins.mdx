@@ -305,7 +305,7 @@ People go first. After three people in a row, a waiting background job takes the
 
 ### Compatibility
 
-- Documents that were made before `0144_personal_document_links` can have a link too. A plugin needs no change, and cannot ask for a link or refuse it.
+- Documents that were made before `0145_personal_document_links` can have a link too. A plugin needs no change, and cannot ask for a link or refuse it.
 - `names` is optional and new with `0143_personal_documents`. A card without it gets the same start frame as before. An older Weft refuses a card with `names` as an unknown property.
 - `linked` is optional. A card without it reaches the same records as before, and its owner approves the same text. An older Weft refuses a card with `linked` as an unknown property.
 - The start frame has three new fields, `operatorId`, `siteId` and, with a `purpose`, `proofId`. A handler that reads only the fields it knows needs no change.

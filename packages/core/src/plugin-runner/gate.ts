@@ -117,6 +117,8 @@ export async function runnerFingerprint(root: string): Promise<string> {
           "packages/core/migrations/0141_older_plugin_entries.sql",
           "packages/core/migrations/0142_merged_contacts.sql",
           "packages/core/migrations/0143_personal_documents.sql",
+          "packages/core/migrations/0144_contact_handover.sql",
+          "packages/core/migrations/0145_personal_document_links.sql",
         ]) {
           const present = await lstat(join(root, migration)).then(
             () => true,

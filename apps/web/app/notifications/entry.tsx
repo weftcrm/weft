@@ -11,6 +11,7 @@
 import type { NotificationEntry } from "@weft/core";
 import type { Translate } from "../../i18n/translate";
 import { actorLabel } from "../../lib/actor-label";
+import { staysText } from "../../lib/contacts";
 import { Avatar } from "../../ui/avatar";
 import { Icon } from "../../ui/icon";
 import { markReadAction, openAction } from "./actions";
@@ -35,6 +36,11 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
     else if (entry.kind === "wa_waiting") text = t("wa.waiting");
     else if (entry.kind === "mail_blocked") text = t("mail.blocked");
     else if (entry.kind === "mail_expiring") text = t("mail.expiring");
+    else if (entry.kind === "contact_received" || entry.kind === "contact_lost")
+      text = [
+        t(`notifications.${entry.kind}`, { actor: actorLabel(t, entry, "notifications.someone") }),
+        ...staysText(t, entry.stays),
+      ].join(" ");
     else if (entry.kind === "assistant_connected") {
       text = key
         ? t("assist.keyConnected", { actor: key })
@@ -151,7 +157,7 @@ export function NotificationItem({
             <a className="button" href="/settings#settings-assistants">
               {t("assist.heading")}
             </a>
-          ) : entry.kind === "assistant_reuse" ? null : (
+          ) : entry.kind === "assistant_reuse" || ("canOpen" in entry && !entry.canOpen) ? null : (
             <form action={openAction}>
               <input type="hidden" name="id" value={entry.id} />
               <button className="button button--primary" type="submit" data-row="">

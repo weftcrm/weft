@@ -19,6 +19,7 @@ import {
   createPrivatePluginPackage,
   createSite,
   encodePrivateTrustConfig,
+  handOverContact,
   type InteractiveRequest,
   inspectPrivatePluginPackage,
   installPlugin,
@@ -4140,6 +4141,36 @@ describe("a personal document", () => {
         await admin.query("rollback");
       }
       expect(await opened(kept.token)).toBe(true);
+    });
+
+    it("passes with its contact to a colleague, and only the former person loses it", async () => {
+      const hash = async () => "hash-of-the-fixture-password";
+      const nora = { name: "Nora", email: "nora@example.test" };
+      const colleague = await actor(await createPerson(business, company, owner, nora, hash));
+      const sales = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+      await setPersonRoles(business, company, owner, colleague.id, [sales?.id as string]);
+      await setPersonSites(business, company, owner, colleague.id, [site]);
+      const { id, document, token } = await linkedTo(await agreed());
+      expect(await act(id, document, undefined, colleague)).toBeUndefined();
+      const until = (await act(id, document))?.expires;
+      await handOverContact(business, company, seller, id, {
+        from: seller.id,
+        to: colleague.id,
+        reason: "given",
+        family: [],
+      });
+      // The link is of the person of the document, who still has it at home.
+      expect(await opened(token)).toBe(true);
+      expect((await act(id, document, undefined, colleague))?.expires).toEqual(until);
+      for (const what of [undefined, "make", "renew", "close"] as const)
+        expect(await act(id, document, what), what).toBeUndefined();
+      expect(await openPersonalDocument(business, company, seller, id, document)).toBeUndefined();
+      expect(await openPersonalDocument(business, company, colleague, id, document)).toBeDefined();
+      // Whoever kept the address of the first one is shut out by a renewal.
+      const next = await act(id, document, "renew", colleague);
+      expect([await opened(token), await opened(next?.token)]).toEqual([false, true]);
+      await act(id, document, "close", colleague);
+      expect(await opened(next?.token)).toBe(false);
     });
 
     it("closes with a merge of its contact, on either side, and with the undoing", async () => {

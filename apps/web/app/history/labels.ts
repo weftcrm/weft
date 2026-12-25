@@ -14,6 +14,7 @@ const LABELS = {
   "core.contact.became_customer": "history.action.customer",
   "core.contact.merged": "history.action.merged",
   "core.contact.unmerged": "history.action.unmerged",
+  "core.contact.handed_over": "history.action.handedOver",
   "core.contact.relation_changed": "history.action.relation",
   "core.contact.call_cancelled": "history.action.cancelCall",
   "core.contact.activity_added": "history.action.activity",
