@@ -1613,3 +1613,16 @@ Heavy images are left for later, as a separate signed pack. They can arrive thro
 - **The page of the link.** It is the page of the document with another bar and other words. The limits, the secret and the QR code are those of the consent page, and `capabilityDoor` holds the limits of both. The visits of the person leave no trace, because a history of when somebody reads about themselves is more than the company needs.
 - **The code on the tablet.** It is 34 rem wide, more than 10 cm on a tablet, for a phone at one metre. It leaves the screen after three minutes and with the page. The policy closes the clipboard to scripts, so the button copies the selected address, and says how to do it by hand when the browser refuses.
 - **The removal of the plugin.** `weft.personal_document_remove` compares the number that the person accepted with the present one in the transaction that removes the plugin, after the lock that a save takes too. `weft.plugin_change` goes through it with no document accepted, so there is one road.
+
+## A colleague takes a contact with what the customer says
+
+**2026-12-24.** The owner decided that a salesperson takes the customer of a colleague of the same site alone, at once, with a notice to the colleague and to the people responsible. `weft.contact_take` ([0146](../packages/core/migrations/0146_contact_take.sql)) proves that right and calls the move of 0144 with the reason `taken`. There is one road for the rows.
+
+- The proof is the whole phone number or email address of the customer, compared by the keys of the check on duplicates (0017), and the name when more contacts share it. The save asks for it again, so an id of a contact is never enough.
+- The right is that of adding a contact with a role that hears of possible duplicates. The person does not read the contact yet, so no right on the row can be asked before.
+- The browser never holds an id of the contact, of its relatives or of a person: it holds two digests of what the person read, and the server compares them with a new answer.
+- The check on duplicates answers "can be taken" in its own transaction, for the unit it has already spent. The offer and the confirmation spend one each, so a guess of a number costs what it cost before.
+- The limit of ten in 24 hours counts the recorded facts, after the team lock: one for each contact, relatives included. It is asked before the contact and not before its relatives, so the last take may go over ten and a large family is never impossible.
+- A contact of a person who is not active can be taken: the customer who comes back must find somebody who serves them. That person can lose a contact and never receive one, so `weft.contact_giver_left` gives the reason to who could have chosen the undo, in the history and in the answer to an older page.
+- `weft.contact_take` and the offer ask for a web session. The assistant role has neither function, and the tool catalogue excludes both.
+- The undo is `core.contact.handed_over@1`: a contact is given back, never taken back.

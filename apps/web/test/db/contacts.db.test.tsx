@@ -61,7 +61,9 @@ import {
   findContactsAction,
   handOverAction,
   mergeAction,
+  offerTakeAction,
   setStatusAction,
+  takeContactAction,
   unmergeAction,
 } from "../../app/contacts/actions";
 import NewContactPage from "../../app/contacts/new/page";
@@ -1549,6 +1551,82 @@ describe("handing a contact over on the web", () => {
     as(undefined);
     const refused = await handOverAction(form(entries)).catch((caught: unknown) => caught);
     expect(refused instanceof ForbiddenError, "refused with 403").toBe(true);
+  });
+});
+
+describe("taking a contact over on the web", () => {
+  it("offers Giulia's customer to Nora in the check on duplicates only, and gives him to her", async () => {
+    const zeno = { name: "Zeno Esempio", phone: "+39 02 0000 7777" };
+    const probe = { kind: "person", site: sites.Milano as string, name: "", phone: zeno.phone };
+    as(full.giulia);
+    await createContactAction(form({ ...probe, name: zeno.name })).catch(() => undefined);
+    const id = await contactNamed(zeno.name);
+    const giulia = await idOf(GIULIA.email);
+    // Torino hears that the contact exists, as before, and nothing more.
+    as(full.luca);
+    const away = await checkDuplicatesAction(form(probe));
+    expect(away?.notes).toHaveLength(1);
+    expect(away).not.toHaveProperty("take");
+    as(full.nora);
+    expect(await checkDuplicatesAction(form({ ...probe, phone: "", name: zeno.name }))).toEqual({
+      seen: [],
+      notes: ["Already present at Milano, assigned to Giulia, among the contacts you do not see."],
+    });
+    const warning = await checkDuplicatesAction(form(probe));
+    expect(warning).toMatchObject({ seen: [], take: true });
+    const offer = await offerTakeAction(form(probe));
+    if (!("seen" in offer)) throw new Error(offer.refused);
+    expect(offer.text).toContain("Giulia loses this contact at once.");
+    for (const secret of [id, giulia, zeno.name])
+      expect(JSON.stringify([warning, offer])).not.toContain(secret);
+    // Four letters may be in a digest by chance.
+    const { seen, ...words } = offer;
+    for (const mark of Object.values(seen)) expect(mark).toMatch(/^[\w-]{43}$/);
+    expect(JSON.stringify([warning, words])).not.toContain("Zeno");
+
+    // Without what the page showed, or without a session, nothing changes.
+    expect(await takeContactAction(form(probe))).toEqual({
+      refused: "Meanwhile it passed to Giulia. Nothing changed.",
+    });
+    const confirm = form({
+      ...probe,
+      takeContact: offer.seen.contact,
+      takeFamily: offer.seen.family,
+    });
+    as(undefined);
+    for (const send of [() => offerTakeAction(form(probe)), () => takeContactAction(confirm)]) {
+      const refused = await send().catch((caught: unknown) => caught);
+      expect(refused instanceof ForbiddenError, "refused with 403").toBe(true);
+    }
+    as(full.nora);
+    await expectEnds(takeContactAction(confirm), { redirect: `/contacts/${id}?done=taken` });
+    const mine = await page(full.nora, id, { done: "taken" });
+    expectHolds(mine, "The contact is now yours.");
+    expectHolds(mine, "From Giulia to Nora");
+    expectHolds(mine, "Taken over");
+
+    // Giulia leaves while the page is open: its Undo says why nothing goes back.
+    const fact = await admin.query<{ id: string }>(
+      "select id from weft.audit_facts where target_id=$1 and action_id='core.contact.taken'",
+      [id],
+    );
+    const undo = form({ kind: "contact", record: id, fact: fact.rows[0]?.id as string });
+    const why = "Undo is not available: the former person is no longer active";
+    expectHolds(mine, fact.rows[0]?.id as string);
+    expectLacks(mine, why);
+    const active = (value: string) =>
+      admin.query(`update weft_auth.users set deactivated_at=${value} where id=$1`, [giulia]);
+    await active("now()");
+    try {
+      await expectEnds(undoHistoryAction(undo), {
+        redirect: `/contacts/${id}?historyAnswer=left#record-history`,
+      });
+      const after = await page(full.nora, id, { historyAnswer: "left" });
+      expect(after.split(why), "in the answer and in the history").toHaveLength(3);
+      expectLacks(after, `value="${fact.rows[0]?.id}"`);
+    } finally {
+      await active("null");
+    }
   });
 });
 

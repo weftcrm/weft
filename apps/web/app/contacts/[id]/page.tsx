@@ -156,6 +156,7 @@ function Details({
   ];
   const result = errorKey(["saved", "denied", "phone"], query.phoneAnswer);
   const refused = errorKey(CONTACT_ERRORS, query.handover);
+  const moved = errorKey(CONTACT_DONE, query.done);
   const phones = contact.channels.filter((channel) => channel.kind === "phone");
   const bothHidden = contact.hidden.includes("email") && contact.hidden.includes("phone");
   return (
@@ -220,9 +221,9 @@ function Details({
           ) : null}
         </p>
       ) : null}
-      {errorKey(CONTACT_DONE, query.done) === "handed_over" ? (
+      {moved === "handed_over" || moved === "taken" ? (
         <p className="form__notice" role="status">
-          {t("contacts.done.handed_over")}
+          {t(`contacts.done.${moved}`)}
         </p>
       ) : null}
       <FormError

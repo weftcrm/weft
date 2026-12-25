@@ -47,7 +47,12 @@ export interface RecordHistory {
     readonly canUndo: boolean;
     readonly custom?: { readonly label: string; readonly value: string | null };
     /** Who gave up the contact and who received it, as the viewer may name them. */
-    readonly handover?: { readonly from: string | null; readonly to: string | null };
+    readonly handover?: {
+      readonly from: string | null;
+      readonly to: string | null;
+      /** Only who gave it up is in the way of the undo: they are not active any more. */
+      readonly left: boolean;
+    };
   })[];
   readonly next: string | null;
   readonly timeZone: string;
@@ -73,6 +78,14 @@ export class HistoryInputError extends Error {
     super(`invalid history input: ${field}`);
     this.name = "HistoryInputError";
     this.field = field;
+  }
+}
+
+/** The contact cannot go back to a person who is not active any more. */
+export class GiverLeftError extends ActionDeniedError {
+  constructor() {
+    super("undo", "database");
+    this.name = "GiverLeftError";
   }
 }
 
@@ -164,13 +177,14 @@ export async function undoHistory(
   if (kind === "quote" && !(await salesBarrierReady())) throw new QuoteSalesOffError();
   try {
     const selected = await asViewer(pool, companyId, person, async (client) => {
-      const row = await client.query<{ inverse: UndoTarget | null }>(
+      const row = await client.query<{ inverse: UndoTarget | { readonly left: true } | null }>(
         "select weft.history_undo_target($1, $2, $3) as inverse",
         [kind, id, old],
       );
       return row.rows[0]?.inverse ?? null;
     });
     if (selected === null) denied("undo");
+    if ("left" in selected) throw new GiverLeftError();
     const declared = CORE_ACTIONS.find(({ ref }) => ref === selected.source)?.undo;
     if (declared?.kind !== "inverse" || declared.action !== selected.action) denied("undo");
     await performAction(pool, {

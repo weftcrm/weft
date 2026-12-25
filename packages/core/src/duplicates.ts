@@ -144,6 +144,8 @@ export type DuplicateCheck =
       readonly state: "checked";
       readonly seen: readonly SeenDuplicate[];
       readonly elsewhere: HiddenDuplicate | null;
+      /** One of them is of a colleague and the viewer may take it over: only when asked. */
+      readonly take?: boolean;
     }
   | { readonly state: "limited" }
   | { readonly state: "denied" };
@@ -223,6 +225,7 @@ export async function checkContactDuplicates(
   companyId: string,
   viewer: PersonActor,
   probe: DuplicateProbe,
+  { take = false }: { readonly take?: boolean } = {},
 ): Promise<DuplicateCheck> {
   const values = duplicateProbeValues(probe);
   if (
@@ -233,7 +236,7 @@ export async function checkContactDuplicates(
     return { state: "checked", seen: [], elsewhere: null };
   }
   try {
-    const rows = await asViewer(pool, companyId, viewer, async (client) => {
+    const { rows, offered } = await asViewer(pool, companyId, viewer, async (client) => {
       const found = await client.query<{
         seen: boolean;
         contact_id: string | null;
@@ -246,7 +249,15 @@ export async function checkContactDuplicates(
            from weft.contact_duplicate_check($1, $2, $3)`,
         [values.name, values.email, values.phone],
       );
-      return found.rows;
+      const asks = take && found.rows.length > 0 && !found.rows.some((row) => row.limited);
+      // The same transaction, so the check that was just paid for answers this too.
+      const offer = asks
+        ? await client.query<{ offered: boolean }>(
+            "select weft.contact_take_for($1, $2, $3) is not null as offered",
+            [values.name, values.email, values.phone],
+          )
+        : undefined;
+      return { rows: found.rows, offered: offer?.rows[0]?.offered === true };
     });
     // Past the budget the database answers one row that says so, and commits.
     if (rows.some((row) => row.limited)) return { state: "limited" };
@@ -264,7 +275,7 @@ export async function checkContactDuplicates(
         elsewhere = { siteName: row.site_label, assigneeName: row.assignee_display_name };
       }
     }
-    return { state: "checked", seen, elsewhere };
+    return { state: "checked", seen, elsewhere, ...(offered && { take: true }) };
   } catch (error) {
     // A session that stopped being a full one of the viewer since the caller
     // checked it: a denial, not a failure.
