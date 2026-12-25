@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { metaTick, runMeta } from "./meta.ts";
+import { runWeb, webTick } from "./site-key.ts";
 // Database commands. Connection strings come only from the environment and are
 // never printed.
 //
@@ -238,6 +239,7 @@ async function main(command: string | undefined): Promise<void> {
           if (process.env.WEFT_CALENDAR_CLIENT_ID && !work.stopAfterClaim)
             await calendarTick(pool, companyId);
           if (process.env.WEFT_VAULT_KEY && !work.stopAfterClaim) await metaTick(pool, companyId);
+          if (!work.stopAfterClaim) while (await webTick(pool, companyId));
           report(result, delivered);
           return;
         }
@@ -249,6 +251,7 @@ async function main(command: string | undefined): Promise<void> {
         const meta = process.env.WEFT_VAULT_KEY
           ? runMeta(pool, companyId, controller.signal)
           : undefined;
+        const web = runWeb(pool, companyId, controller.signal);
         const calendar = process.env.WEFT_CALENDAR_CLIENT_ID
           ? runCalendar(pool, companyId, controller.signal)
           : undefined;
@@ -264,6 +267,7 @@ async function main(command: string | undefined): Promise<void> {
           await sending;
           await calendar;
           await meta;
+          await web;
         }
       } finally {
         await Promise.all([pool.end(), indexer.end()]);

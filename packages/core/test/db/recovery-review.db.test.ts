@@ -69,7 +69,8 @@ const RESTORED = `
     values ('${company}',gen_random_uuid(),'${contact}',gen_random_uuid(),'${olga}','email','main',1,'active',now(),'[]','Sample');
   insert into weft.plugin_jobs(company_id,plugin,job_key) values ('${company}',gen_random_uuid(),'nightly');
   insert into weft.wa_events(company_id,fingerprint,account,phone_id,external_id,payload) values ('${company}',sha256('e'),'one','two','three','{}');
-  insert into weft.meta_requests(company_id,lead_key,lead,page,form) values ('${company}',sha256('l'),'4','1','2');`;
+  insert into weft.meta_requests(company_id,lead_key,lead,page,form) values ('${company}',sha256('l'),'4','1','2');
+  insert into weft.web_requests(company_id,site_id,number,content,details) values ('${company}',gen_random_uuid(),sha256('n'),sha256('c'),'{"name":"Sample"}');`;
 
 const LEFT = `select 'job' as what,kind||' '||state as v from weft.jobs
   union all select 'outbox',kind||' '||(dispatched_at is null) from weft.outbox
@@ -81,7 +82,8 @@ const LEFT = `select 'job' as what,kind||' '||state as v from weft.jobs
   union all select 'sequence',state from weft.conversation_sequence_enrollments
   union all select 'plugin',state from weft.plugin_jobs
   union all select 'received',(payload is not null)::text from weft.wa_events
-  union all select 'lead',(lead is not null)::text from weft.meta_requests order by 1,2`;
+  union all select 'lead',(lead is not null)::text from weft.meta_requests
+  union all select 'website',(details is not null)::text from weft.web_requests order by 1,2`;
 
 const undo = new Error("undo");
 /** Runs as the migrator inside a transaction that never commits. */
@@ -200,7 +202,7 @@ const MARKS: Record<string, string> = {
   "says when or how often a listed row was tried": `
     conversation_messages.wa_retry conversation_messages.wa_attempts conversation_messages.web_attempt external_effects.lease_owner
     external_effects.lease_expires_at external_effects.claim_token jobs.available_at jobs.attempts meta_requests.due
-    meta_requests.attempts wa_events.media_retry wa_events.media_attempts`,
+    meta_requests.attempts wa_events.media_retry wa_events.media_attempts web_requests.due`,
   "is what a listed row carries":
     "external_effects.payload jobs.payload outbox.payload schedules.payload schedules.next_run_at",
   "is history, which nothing consumes":
@@ -216,6 +218,7 @@ const MARKS: Record<string, string> = {
   "is erasure": "audit_retention.next_pass file_byte_drops.retry_after",
   "is a part that a person completes for production":
     "order_completions.waiting quote_lines.waiting",
+  "is a contact that an owner or a manager gives to somebody": "web_requests.queued",
   "is a setting": "web_reminder_sites.plan_at",
 };
 it("knows every mark of waiting work, whatever consumes it", async () => {
@@ -264,6 +267,7 @@ const CONSUMERS: [from: string, by: string, words: string, taken?: string][] = [
   ["weft.conversation_sequence_enrollments", "conversation_sequences_prepare", "state='active'"],
   ["weft.wa_events", "wa_manage (web)", "payload is not null"],
   ["weft.meta_requests", "meta_job", "using(company_id,page,form)", "page is not null"],
+  ["weft.web_requests", "web_job", "contact is null and details is not null"],
 ];
 it("leaves nothing that a worker, a page or a setting would consume", async () => {
   // Nothing takes a plugin job from its table: the plugin's own life ends it.
@@ -321,8 +325,9 @@ it("shows each waiting row, the people, and what waits for a holder", async () =
       "plugin job: nightly",
       "RECEIVED message: whatsapp",
       "RECEIVED lead: meta",
+      "RECEIVED website request: website",
     ]);
-    expect(new Set(review.waiting.map((item) => item.id)).size).toBe(14);
+    expect(new Set(review.waiting.map((item) => item.id)).size).toBe(15);
     expect(review.people.map((person) => person.name)).toEqual(["Anna", "Bruno"]);
     expect(review.owners.map((person) => [person.name, person.active])).toEqual([
       ["Olga", false],
@@ -353,6 +358,7 @@ const DONE = [
   "received false",
   "sequence stopped_manual",
   "timer paused",
+  "website false",
 ];
 
 it("cancels what nobody released, and lets in only who was named", async () => {
@@ -458,7 +464,7 @@ it("writes the phase with the decision or not at all", async () => {
     expect(await inReview(client)).toBe(false);
     await client.query("rollback to savepoint decision");
     expect(await inReview(client)).toBe(true);
-    expect((await readReview(client)).waiting).toHaveLength(14);
+    expect((await readReview(client)).waiting).toHaveLength(15);
   });
   expect(await inReview(migrator as unknown as pg.ClientBase)).toBe(false);
 });

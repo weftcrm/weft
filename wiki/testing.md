@@ -839,6 +839,14 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - **Measured on 2026-12-25** on PostgreSQL 18, with 5,000 unpaid orders, half of Weft and half imported, each with a plan: `weft.receivables` took 0.7 seconds, and between 1.7 and 3 seconds while other work kept the computer busy. The first version, which asked for the rights of each order, took 1 second for 42 orders on the same computer.
 - The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include that migration.
 
+## Contact form of a website
+
+- On PostgreSQL 18 and 19, the [suite of the key](../packages/core/test/db/site-key.db.test.ts) sends requests through the function of the route and runs the turns of the worker. It covers a key that is wrong, replaced, late or off, also one replaced while a request waits, and looks for the key and its hash in the stored rows. It repeats a request in another order, changes it, and sends six together. It compares every answer for a person that Weft knows and for one that it does not, up to the limit. It covers no match, one and two, the notices, the hand-over, each limit, a STOP, the erasure with a late repeat, the export after a merge and a stopped worker.
+- `MUTANT_SUITE=site-key scripts/record-mutants.sh` runs [one mutant for each guard](../packages/core/test/db/site-key.mutants.ts) in the way described above.
+- The [input tests](../packages/core/test/site-key.test.ts) try each wrong field, the limits, the first page and a body without end, and read the example of the guide. The [route tests](../apps/web/test/site-contact-route.test.ts) compare each method with an address that does not exist. The [component tests](../apps/web/test/site-key-form.test.tsx) cover the key in Settings and the request on the contact.
+- The [recovery suites](../packages/core/test/db/recovery-state.db.test.ts) delete the keys and hold the waiting requests of a restored copy.
+- The runner fingerprint and its fixtures include the migration of the key.
+
 ## Orbio Incognito provider (0104_ai_provider_consent)
 
 - [Provider unit tests](../plugins/orbio/test/provider.test.ts) check unambiguous catalogue decoding, pinned destination `fetch` options (`redirect: "error"`, `cache: "no-store"`), stopping at invalid SDK evidence before releasing a prompt, refusing a catalogue that is too long or never ends, and passing only the chosen private pair and `maxOutput` limit. [Core Orbio tests](../packages/core/test/orbio.test.ts) check that confidential own-key health transfers require both health and private-transfer authorization checks.

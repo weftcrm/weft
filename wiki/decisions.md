@@ -1873,3 +1873,18 @@ Heavy images are left for later, as a separate signed pack. They can arrive thro
 - **The date moves with the money.** The money received after the last plan covers the oldest instalment first. Nothing is stored, so a reversal opens the instalment again on its own. When the order grows after its plan is paid, no date is left.
 - **The total says what it does not count.** It covers the orders of the person only. The notice depends on the role, on the shops and on the reviews that are open, and names no order and no shop.
 - **An order of Weft cannot be cancelled today**, so the list has no rule for it. A cancelled quote has no order.
+
+## The key of a website only leaves requests
+
+**2026-12-25.** The website of a site sends the requests of its contact form with a key ([migration](../packages/core/migrations/0162_site_key.sql)).
+
+- **The key is not a person.** It has no role and no session. It opens one function, which stores a request and answers from what this website sent before. **Rejected:** a technical person with a role, because a role can be widened by mistake.
+- **The contact is found later, by the worker.** The answer and its time cannot tell that somebody is a customer, because nothing has looked yet. **Rejected:** the same answer after a search. The time of the search would tell.
+- **Only a hash of the key is stored**, without a salt: the key is 32 random bytes, so nobody can guess it. A replaced key stops at once, and a restore deletes every key, because a backup can hold a replaced one.
+- **Without a key the address does not exist.** The route calls the function of the proxy, so the answer is the one of an unknown address and cannot part from it. The body is read only after the key opens.
+- **The number of a request makes it single.** Its hash includes the site. The hash of the content includes the number, so two equal texts do not look equal. After an erasure these hashes stay, and a repeat finds them.
+- **One match adds the request and changes nothing.** A stranger can write any phone number in a form. A new phone or name on an existing contact would let them change it. Two matches make a new contact for review, because choosing one would show the text to the wrong person.
+- **The limits are fixed.** They count for the site and not for the key, so a new key does not start again. The repeats are free, because a website that tries again is doing the right thing.
+- **The notices have their own room.** The bell keeps 50 of them for each person, so a flood removes no other notice.
+- **A consent of the website opens no channel.** It is evidence of what the website said. The contact says so in words, because the word "consent" alone would be read as a permission.
+- **`landing` keeps only the known names.** An address can carry an email address or a name.

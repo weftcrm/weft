@@ -1266,3 +1266,39 @@
 .record-assistant button {
   justify-self: start;
 }
+/* What a visitor sent from the website: its lines stay as they were written. */
+.site-request {
+  display: grid;
+  flex-basis: 100%;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-top: var(--space-1);
+  color: var(--text-secondary);
+  font-size: var(--type-small-size);
+  line-height: var(--type-small-line);
+  overflow-wrap: anywhere;
+}
+.site-request p,
+.site-request dd {
+  margin: 0;
+  white-space: pre-line;
+  unicode-bidi: plaintext;
+}
+.site-request > p {
+  color: var(--text-primary);
+}
+.site-request__list {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0;
+}
+.site-request__list > div {
+  display: grid;
+  grid-template-columns: minmax(6rem, 11rem) minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.site-request summary {
+  min-height: 44px;
+  align-content: center;
+  cursor: pointer;
+}

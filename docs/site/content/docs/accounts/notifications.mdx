@@ -48,6 +48,17 @@ When a colleague [takes a contact over](/docs/crm/contacts#take-a-contact-over):
 
 You get one notification for the whole hand-over, not one for each task that moves. The person who gives or takes the contact gets none. The latest notification about a contact replaces the one before. Task preferences do not affect these notifications, and Weft sends no email for them.
 
+## Requests from a website
+
+When the [contact form of a website](/docs/crm/website) sends a request:
+
+- "New request from the website" goes to the person who follows the contact.
+- "New request from the website: nobody follows it. Give the contact to a person." goes to the owners and the managers of the site. It leaves the bell when somebody gets the contact.
+- "A request from the website looks like more than one contact. Check the duplicates." goes to the owners of the site.
+- "The website sent too many requests and Weft refused some of them" goes to the owners and the managers of the site, once a day.
+
+**Open** goes to the contact. The notification names nobody. The bell keeps your last 50 of these, so a flood from a website does not push the others out. Weft sends no email for them.
+
 ## Meta Lead Ads alerts
 
 Each [Meta Lead Ads](/docs/crm/meta-leads) bell alert opens **Meta Lead Ads** in Settings (`/settings#meta`).

@@ -5,6 +5,7 @@ import {
   CONTACT_NOTE_ADDED_REF,
   type ContactActivities,
   type ContactDetail,
+  type SiteRequest,
 } from "@weft/core";
 import type { ReactNode } from "react";
 import type { Locale } from "../../../i18n/locale";
@@ -19,6 +20,7 @@ import { addNoteAction, changeTaskAction } from "../actions";
 import type { ContactFilesPart, ContactStatusPart } from "../read";
 import { TaskFields } from "./activities";
 import { Composer, Timeline, type TimelineItem } from "./feed";
+import { SiteRequestBody } from "./site-request";
 
 /** Compare civil days in the entry's zone, including across daylight-saving changes. */
 function recordDates(locale: Locale, now: Date, timeZone: string) {
@@ -186,6 +188,7 @@ export function ActivityFeed({
   activities,
   status,
   files,
+  requests,
   now,
 }: {
   locale: Locale;
@@ -193,6 +196,8 @@ export function ActivityFeed({
   activities: ContactActivities | null;
   status: ContactStatusPart | null;
   files: ContactFilesPart | null;
+  /** What this person sent from the website. */
+  requests: readonly SiteRequest[];
   now: Date;
 }) {
   const t = translator(locale);
@@ -207,7 +212,7 @@ export function ActivityFeed({
     icon: IconName,
     title: ReactNode,
     author: string | null,
-    body?: string,
+    body?: ReactNode,
     when = format(date),
   ) {
     entries.push({
@@ -225,7 +230,7 @@ export function ActivityFeed({
               {author ? <>{author} · </> : null}
               {when.time}
             </span>
-            {body ? <p>{body}</p> : null}
+            {typeof body === "string" ? body && <p>{body}</p> : body}
           </div>
         </>
       ),
@@ -241,6 +246,26 @@ export function ActivityFeed({
       t(`contacts.quick.${kind}`),
       note.authorName ?? t("contacts.hidden"),
       text,
+    );
+  }
+  const said = new Intl.DateTimeFormat(locale, {
+    timeZone: zone,
+    dateStyle: "long",
+    timeStyle: "short",
+  });
+  for (const request of requests) {
+    entry(
+      request.id,
+      "other",
+      new Date(request.at),
+      "message",
+      t("contacts.website.request"),
+      t("contacts.website.author"),
+      <SiteRequestBody
+        t={t}
+        details={request.details}
+        when={(time) => said.format(new Date(time))}
+      />,
     );
   }
   for (const row of activities?.rows ?? []) {

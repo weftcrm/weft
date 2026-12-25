@@ -139,6 +139,14 @@ export const WAITING: Source[] = [
     when: "lead is not null and details is null",
     cancel: "lead=null,page=null,form=null,queued=false,authorized=null,lease=null",
   },
+  {
+    what: "RECEIVED website request",
+    from: "weft.web_requests",
+    kind: "'website'",
+    at: "arrived",
+    when: "contact is null and details is not null",
+    cancel: "details=null",
+  },
 ];
 
 type Person = { id: string; name: string; email: string; roles: string[] };
