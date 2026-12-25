@@ -1425,6 +1425,7 @@ export {
 } from "./sms.ts";
 export { MONEY_CAP, RATE_CAP, rateBpsAt, taxLine } from "./tax.ts";
 export { officialTaxProviders } from "./tax-content.ts";
+export { requireSeenTrimmed, type UnseenField, UnseenTextError } from "./unseen.ts";
 export {
   controlWebLine,
   planWebReminders,

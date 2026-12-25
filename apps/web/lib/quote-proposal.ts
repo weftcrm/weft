@@ -17,8 +17,10 @@ import {
   QuoteNumberTakenError,
   QuoteSalesOffError,
   QuoteTaxError,
+  requireSeenTrimmed,
   type SeenTotal,
   seenTotal,
+  UnseenTextError,
 } from "@weft/core";
 import type pg from "pg";
 import type { Locale } from "../i18n/locale";
@@ -87,7 +89,8 @@ export function usedProposal(t: Translate, { quote }: ProposalPlace): UsedPropos
 
 /** Hundredths of a percent. An empty field is no discount. */
 function percentage(raw: unknown): number {
-  const bps = typeof raw === "string" ? parseEuros(raw.trim() || "0") : null;
+  const bps =
+    typeof raw === "string" ? parseEuros(requireSeenTrimmed(raw, "discount") || "0") : null;
   if (bps === null || bps > 10_000n) throw new RangeError("discount");
   return Number(bps);
 }
@@ -101,7 +104,7 @@ export function boxInput(request: BoxRequest, language: Locale) {
       discountBps: request.quoteId ? 0 : percentage(request.discount),
     },
     lines: request.lines.map((line): CheckedLineInput => {
-      if (!/^[1-9]\d{0,3}$/.test(line.quantity.trim())) throw new RangeError("quantity");
+      if (!/^[ \t]*[1-9]\d{0,3}[ \t]*$/.test(line.quantity)) throw new RangeError("quantity");
       return {
         kind: line.kind,
         data: line.data,
@@ -127,6 +130,8 @@ export function proposalProblem(t: Translate, error: unknown): string {
   // The discount of the draft does not take these lines.
   if (error instanceof QuoteLineRefusedError && error.problem.startsWith("discount_"))
     return lineSentence(t, error.problem, 0);
+  if (error instanceof UnseenTextError)
+    return t(`quotes.notice.invisible_${error.field === "discount" ? "discount" : "title"}`);
   logEvent("quote.failed", error);
   return t("quotes.proposal.unavailable");
 }

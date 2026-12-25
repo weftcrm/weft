@@ -8,6 +8,7 @@
 // written into the page.
 import Link from "next/link";
 import { useActionState, useEffect, useState } from "react";
+import { clearFragment } from "../../lib/clear-fragment";
 import { FormError, Input } from "../../ui/input";
 import { type ResetPasswordState, resetPassword } from "./actions";
 
@@ -35,9 +36,7 @@ export function ResetPasswordForm({
   useEffect(() => {
     const match = FRAGMENT.exec(window.location.hash);
     setToken(match?.[1] ?? "");
-    if (window.location.hash !== "") {
-      window.history.replaceState(window.history.state, "", window.location.pathname);
-    }
+    clearFragment();
   }, []);
   const [state, send, pending] = useActionState((previous: ResetPasswordState, form: FormData) => {
     form.set("token", token ?? "");

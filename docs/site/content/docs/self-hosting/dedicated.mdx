@@ -452,6 +452,7 @@ Never restore again to repair an opening or a review. A new restore loses what t
 | `missing or stale recovery approval` | Run `seal`, then the opening of its step. |
 | `the containers may reach other machines` | Run `isolate.sh on` with the image. After a restart, run it again. |
 | `the containers of this copy are not cut off`, `the isolation ended during the restore` | Run `isolate.sh on` with the image and read its error. Then follow the line `Next:`. |
+| `failed during the isolation of the new networks: ...` | The words after it are those of `isolate.sh`. Repair what they name, then follow the line `Next:`. |
 | `the containers are cut off from every network` | Run `isolate.sh off`. |
 | `failed during the check of the Compose files` | Install a Compose version that this guide names. `install` and `restore` created nothing. After `update`, Weft is closed and the database is unchanged: run `update` again. |
 | `operator attention required` | Read the lines with `WARNING` above it. A receipt that cannot be read counts too. |

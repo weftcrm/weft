@@ -597,8 +597,11 @@
   border-color: var(--accent-default);
 }
 .contacts__indexed,
-.room--directory #contacts-notice {
+.room--directory .contacts__notice {
   margin: var(--space-2) var(--gutter);
+}
+.contacts__notice--phone {
+  display: none;
 }
 .directory-loading {
   padding: var(--space-6) var(--gutter);
@@ -733,9 +736,13 @@
     font-size: var(--type-small-size);
     padding: 0;
   }
-  .room--directory #contacts-notice {
-    order: 5;
-    width: 100%;
+  /* The notice before the search: the box that selects all takes the end of the last row of it. */
+  .contacts__notice--phone {
+    display: block;
+    width: calc(100% - 2 * var(--gutter));
+  }
+  .contacts__notice--wide {
+    display: none;
   }
   .contacts-table {
     order: 6;

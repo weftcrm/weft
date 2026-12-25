@@ -5,7 +5,7 @@ description: Draft quotes, numbers and revisions, line and document discounts, s
 
 # Quotes
 
-A draft quote belongs to one contact and may name one deal of that contact. Give the draft a title of 1 to 80 characters. Open a contact and choose **Quotes**, or open **Sales** and then **Quotes**. The list has two tabs, **All** and **Contact**. **All** does not create a quote. **Contact** does, when a contact is chosen and you can add one. Each view has one primary action.
+A draft quote belongs to one contact and may name one deal of that contact. Give the draft a title of 1 to 80 characters. Weft refuses a title, a line text, a typed price, discount or rounding, or the name of who confirmed an order with a character that nobody can see. It says which of them to type again, and for a quote the reason is also under that field: type it by hand, without pasting it. A special space copied from a web page becomes an ordinary space, and an emoji stays as it is. A text that is already saved stays as it is. Open a contact and choose **Quotes**, or open **Sales** and then **Quotes**. The list has two tabs, **All** and **Contact**. **All** does not create a quote. **Contact** does, when a contact is chosen and you can add one. Each view has one primary action.
 
 ## Lines
 
@@ -60,7 +60,7 @@ Choose **Product**, a price-list item and a tax category. Check the category for
 
 ### A free line
 
-Choose **Free line** for a delivery, a removal or a special piece that is not in the price list. Enter the description, the quantity, the price and the tax category, and say whether the price includes VAT. The form starts with the VAT mode of the last product in the quote or, without one, of the first price list that it offers. A document discount counts on a free line too. There is no line discount on it, and Weft refuses one: enter the price that you want. The description is plain text of 1 to 500 characters. A text with invisible characters is refused, because the customer reads it as it is written.
+Choose **Free line** for a delivery, a removal or a special piece that is not in the price list. Enter the description, the quantity, the price and the tax category, and say whether the price includes VAT. The form starts with the VAT mode of the last product in the quote or, without one, of the first price list that it offers. A document discount counts on a free line too. There is no line discount on it, and Weft refuses one: enter the price that you want. The description is plain text of 1 to 500 characters. A text with a character that nobody can see is refused, because the customer reads it as it is written. On a free line use only simple emoji, such as 😀: Weft refuses one made of more than one character, such as the red heart or a family.
 
 A free line has no product. It counts in the total, the balance and [To collect](#orders-still-to-be-paid), and it prints with its price. It stays in revisions and in the order, and the export for the person has it. Production has nothing to complete on it.
 
@@ -194,7 +194,7 @@ The note stays with its order. A contact merge does not move it, because an acce
 When a plugin with declared lines makes the documents, the order has a **Production sheet** for the shop: the numbers, the units and the notes of each side. Only who can change the order sees it. It never has the name of the customer.
 
 1. Wait for the signature, and [complete the parts](#complete-a-part-for-production) that are still open.
-2. Read the measures and the parts of the order. For each side, add a note if production needs one. The notes go on the printed sheet: do not write the name, the tax code or health data of the customer.
+2. Read the measures and the parts of the order. For each side, add a note if production needs one. The notes go on the printed sheet: do not write the name, the tax code or health data of the customer. If a note has a character that nobody can see, Weft does not save the check and says which note to type again.
 3. Select **Checked by the shop**. The order shows who checked it and when.
 4. Open **Preview the production sheet**, check the PDF, and select **Confirm issue**.
 

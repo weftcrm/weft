@@ -273,6 +273,58 @@ function Views({
   );
 }
 
+/** What the last change left to say about the list. */
+function noticeOf(query: Query) {
+  const done = ["status", "handed_over"].find((key) => key === oneQuery(query.done));
+  if (done !== undefined) return { kind: "done", done } as const;
+  const error = LIST_ERRORS.find((key) => key === oneQuery(query.error));
+  if (error) return { kind: "error", error } as const;
+  const bulk = oneQuery(query.bulk);
+  if (bulk === "partial" || bulk === "denied") return { kind: "bulk", bulk } as const;
+  return query.moved ? ({ kind: "moved" } as const) : undefined;
+}
+
+/**
+ * The page has it twice and shows one: before the search on a phone, and between the search and the
+ * table where there is room. So the keyboard and a screen reader follow what the eye sees.
+ */
+function ListNotice({
+  t,
+  query,
+  holder,
+  place,
+}: {
+  t: Translate;
+  query: Query;
+  /** Who has the contact this person was about to hand over, or null when nobody may say. */
+  holder: string | null;
+  place: "phone" | "wide";
+}) {
+  const notice = noticeOf(query);
+  if (!notice) return null;
+  const good = notice.kind === "done";
+  const text = () => {
+    if (notice.kind === "done")
+      return t(
+        notice.done === "handed_over" ? "contacts.done.handed_over" : "contacts.done.status",
+      );
+    if (notice.kind === "error") return t(`contacts.error.${notice.error}`);
+    if (notice.kind === "bulk" && notice.bulk === "partial") return t("contacts.bulk.incomplete");
+    return notice.kind === "moved" && holder
+      ? t("contacts.error.passed", { person: holder })
+      : t("contacts.error.denied");
+  };
+  return (
+    <p
+      tabIndex={-1}
+      className={`contacts__notice contacts__notice--${place} ${good ? "form__notice" : "form__error"}`}
+      role={good ? "status" : "alert"}
+    >
+      {text()}
+    </p>
+  );
+}
+
 function ContactsList({
   t,
   list,
@@ -280,7 +332,6 @@ function ContactsList({
   after,
   format,
   query,
-  holder,
 }: {
   t: Translate;
   list: ContactList;
@@ -288,28 +339,13 @@ function ContactsList({
   after: string | undefined;
   format: Intl.NumberFormat;
   query: Query;
-  /** Who has the contact this person was about to hand over, or null when nobody may say. */
-  holder: string | null;
 }) {
   const { rows, next, directory } = list;
   const skipped = directory?.skipped ?? 0;
   const previous = directory?.previous;
   const shown = list.values ?? values;
-  const error = oneQuery(query.error);
-  const listError = LIST_ERRORS.find((key) => key === error);
-  const bulk = oneQuery(query.bulk);
   const offer = bulkActionsFor({ status: list.canUpdateStatus, assign: !!list.group });
-  const done = ["status", "handed_over"].find((key) => key === oneQuery(query.done));
-  const notice =
-    done !== undefined
-      ? "done"
-      : listError
-        ? "error"
-        : bulk === "partial" || bulk === "denied"
-          ? "bulk"
-          : query.moved
-            ? "moved"
-            : "";
+  const notice = noticeOf(query)?.kind ?? "";
   const denied = !list.canRead && rows.length === 0;
   const settled = notice === "" ? "" : `${notice}:${oneQuery(query.n)}`;
   return (
@@ -319,32 +355,6 @@ function ContactsList({
           {t("contacts.count", { count: rows.length })}
         </span>
       )}
-      {notice !== "" ? <NoticeFocus token={oneQuery(query.n)} /> : null}
-      {notice === "done" ? (
-        <p id="contacts-notice" tabIndex={-1} className="form__notice" role="status">
-          {t(done === "handed_over" ? "contacts.done.handed_over" : "contacts.done.status")}
-        </p>
-      ) : null}
-      {notice === "moved" ? (
-        <p id="contacts-notice" tabIndex={-1} className="form__error" role="alert">
-          {holder ? t("contacts.error.passed", { person: holder }) : t("contacts.error.denied")}
-        </p>
-      ) : null}
-      {notice === "error" && listError ? (
-        <p id="contacts-notice" tabIndex={-1} className="form__error" role="alert">
-          {t(`contacts.error.${listError}`)}
-        </p>
-      ) : null}
-      {notice === "bulk" && bulk === "partial" ? (
-        <p id="contacts-notice" tabIndex={-1} className="form__error" role="alert">
-          {t("contacts.bulk.incomplete")}
-        </p>
-      ) : null}
-      {notice === "bulk" && bulk === "denied" ? (
-        <p id="contacts-notice" tabIndex={-1} className="form__error" role="alert">
-          {t("contacts.error.denied")}
-        </p>
-      ) : null}
       {denied ? (
         <div className="empty">
           <span className="empty__mark">
@@ -562,6 +572,8 @@ export default async function ContactsPage({
           {quiet || !list.directory ? null : (
             <Views t={t} values={shown} directory={list.directory} format={format} />
           )}
+          {noticeOf(query) ? <NoticeFocus token={oneQuery(query.n)} /> : null}
+          <ListNotice t={t} query={query} holder={holder} place="phone" />
           {quiet ? null : (
             <Filters
               t={t}
@@ -572,6 +584,7 @@ export default async function ContactsPage({
               sortable={!!list.directory}
             />
           )}
+          <ListNotice t={t} query={query} holder={holder} place="wide" />
           <ContactsList
             t={t}
             list={list}
@@ -579,7 +592,6 @@ export default async function ContactsPage({
             after={filters.after}
             format={format}
             query={query}
-            holder={holder}
           />
           {custom === null || indexedFields.length === 0 ? null : (
             <details className="contacts__indexed">

@@ -189,6 +189,7 @@ export async function runOperation(
       e instanceof core.DealInputError ||
       e instanceof core.QuoteInputError ||
       e instanceof core.QuoteLineRefusedError ||
+      e instanceof core.UnseenTextError ||
       e instanceof core.ActivityInputError ||
       e instanceof core.ContactInputError ||
       e instanceof core.ContactStatusInputError ||

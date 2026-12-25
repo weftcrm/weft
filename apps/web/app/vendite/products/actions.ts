@@ -7,6 +7,7 @@ import {
   createProduct,
   createVariant,
   QuoteSalesOffError,
+  UnseenTextError,
 } from "@weft/core";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -34,6 +35,7 @@ export async function createProductAction(form: FormData): Promise<void> {
       await createProduct(pool, companyId, person, text(form, "name"));
     } catch (error) {
       if (error instanceof QuoteSalesOffError) code = "catalog_off";
+      else if (error instanceof UnseenTextError) code = `invisible_${error.field}`;
       else if (error instanceof CatalogInputError) code = "invalid";
       else if (error instanceof CatalogDeniedError) code = "denied";
       else {
@@ -59,6 +61,7 @@ export async function createVariantAction(form: FormData): Promise<void> {
       await createVariant(pool, companyId, person, text(form, "product"), text(form, "name"));
     } catch (error) {
       if (error instanceof QuoteSalesOffError) code = "catalog_off";
+      else if (error instanceof UnseenTextError) code = `invisible_${error.field}`;
       else if (error instanceof CatalogInputError) code = "invalid";
       else if (error instanceof CatalogDeniedError) code = "denied";
       else {

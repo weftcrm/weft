@@ -5,6 +5,7 @@
 // Each download starts from the beginning of the file and consumes one open.
 import { type FormEvent, useEffect, useState } from "react";
 import type { Locale } from "../../../i18n/locale";
+import { clearFragment } from "../../../lib/clear-fragment";
 
 const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -54,10 +55,7 @@ export function ShareForm({
   useEffect(() => {
     const hash = window.location.hash.slice(1);
     if (TOKEN.test(hash)) setToken(hash);
-    if (window.location.hash !== "") {
-      const next = `${window.location.pathname}${window.location.search}`;
-      window.history.replaceState(window.history.state, "", next);
-    }
+    clearFragment();
     const clearRestoredToken = (event: PageTransitionEvent) => {
       if (event.persisted) {
         setToken("");

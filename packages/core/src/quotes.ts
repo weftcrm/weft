@@ -26,13 +26,14 @@ import {
 } from "./quote-actions.ts";
 import { QuoteSalesOffError, requireSalesBarrier, salesBarrierReady } from "./quote-gate.ts";
 import { divRoundHalfUp } from "./tax.ts";
+import { requireSeenTrimmed } from "./unseen.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: line text must not contain controls.
 const TEXT = /^[^\u0000-\u001F\u007F]{1,500}$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: titles must not contain controls.
 const TITLE = /^[^\u0000-\u001F\u007F]{1,80}$/;
-// What a reader would not see: a free line says to the customer exactly what the staff reads.
-const UNSEEN = /[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
+// The database keeps no free line with these. After requireSeen only the marks of an emoji are left.
+const EMOJI_MARKS = /[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
 const MAX_MINOR = 999_999_999_999n;
 const KIND = /^(?!core\.)[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -108,13 +109,13 @@ export function lineRefusal(error: unknown): QuoteLineRefusedError | null {
   return code === "P3941" ? new QuoteLineRefusedError(detail) : null;
 }
 
-/** A price of zero that nobody confirmed, or a free line with characters that nobody sees. */
+/** A price of zero that nobody confirmed, or a free line with an emoji made of more than one character. */
 export class QuotePriceError extends QuoteInputError {
   readonly problem: "zero" | "text";
 
   constructor(problem: "zero" | "text") {
     super(
-      problem === "zero" ? "a price of zero is confirmed" : "a free line has only visible text",
+      problem === "zero" ? "a price of zero is confirmed" : "a free line has only simple emoji",
     );
     this.name = "QuotePriceError";
     this.problem = problem;
@@ -240,18 +241,18 @@ function ownMinor({ minor, zeroConfirmed }: OwnPrice): string {
 }
 
 export function titleOf(value: unknown): string {
-  if (typeof value !== "string" || !TITLE.test(value) || value.trim() === "") {
+  const typed = typeof value === "string" && TITLE.test(value);
+  const title = typed ? requireSeenTrimmed(value, "title") : "";
+  if (title === "") {
     throw new QuoteInputError("a quote title is 1 to 80 characters without controls");
   }
-  return value.trim();
+  return title;
 }
 
 function bodyOf(value: unknown): string {
-  if (typeof value !== "string") {
-    throw new QuoteInputError("a line is 1 to 500 characters without controls");
-  }
-  const text = value.trim();
-  if (!TEXT.test(value) || text === "" || text.length > 500) {
+  const typed = typeof value === "string" && TEXT.test(value);
+  const text = typed ? requireSeenTrimmed(value, "line") : "";
+  if (text === "") {
     throw new QuoteInputError("a line is 1 to 500 characters without controls");
   }
   return text;
@@ -404,7 +405,7 @@ function lineInput(line: QuoteLineInput) {
   const free = line.own !== undefined && priceId === null;
   if (free && typeof line.vatIncluded !== "boolean")
     throw new QuoteInputError("a free line says if its price includes tax");
-  if (free && UNSEEN.test(body)) throw new QuotePriceError("text");
+  if (free && EMOJI_MARKS.test(body)) throw new QuotePriceError("text");
   const { discountBps, discountMinor } = discountInput({
     bps: line.discountBps,
     minor: line.discountMinor,

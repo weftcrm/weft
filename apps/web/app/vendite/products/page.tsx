@@ -14,7 +14,15 @@ import { createProductAction, createVariantAction } from "./actions";
 
 export const dynamic = "force-dynamic";
 
-const CODES = ["catalog_off", "created", "invalid", "denied", "unavailable"] as const;
+const CODES = [
+  "catalog_off",
+  "created",
+  "invalid",
+  "invisible_product",
+  "invisible_variant",
+  "denied",
+  "unavailable",
+] as const;
 
 function notice(value: string | undefined): (typeof CODES)[number] | undefined {
   return CODES.find((code) => code === value);
@@ -103,6 +111,7 @@ export default async function ProductsPage({
                 <Input
                   name="name"
                   label={t("catalog.products.name")}
+                  error={code === "invisible_product" ? t("field.unseen") : undefined}
                   autoComplete="off"
                   maxLength={80}
                 />
@@ -131,6 +140,7 @@ export default async function ProductsPage({
                   <Input
                     name="name"
                     label={t("catalog.variant.name")}
+                    error={code === "invisible_variant" ? t("field.unseen") : undefined}
                     autoComplete="off"
                     maxLength={80}
                   />

@@ -18,7 +18,10 @@ const { core, language } = vi.hoisted(() => ({
   },
   language: { now: "it" },
 }));
-vi.mock("@weft/core", () => core);
+vi.mock("@weft/core", async (original) => {
+  const { requireSeenTrimmed, UnseenTextError } = await original<typeof import("@weft/core")>();
+  return { ...core, requireSeenTrimmed, UnseenTextError };
+});
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ headers: async () => new Headers() }));
 vi.mock("../i18n/request", () => ({ requestLocale: async () => language.now }));
@@ -186,6 +189,28 @@ it("sends the check with the notes that have words, on one line each", async () 
     after: null,
     notes: [{ line: "shelf", part: "right", text: "Spigolo tondo" }],
   });
+});
+
+it("names the note with a character that nobody sees, and saves no check", async () => {
+  core.documentList.mockResolvedValue({ production: view() });
+  const fields = { mode: "check", order: "r2", after: "", approve: "on", note0: "Bordo" };
+  const hidden = { ...fields, note1: "Spi\u200bgolo" };
+  expect((await send(hidden)).message).toMatch(/^La nota per la riga 1 · Destra ha un carattere/);
+  language.now = "en";
+  expect((await send(hidden)).message).toMatch(/^The note for line 1 · Right has a character/);
+  // The marks that a trim or a pattern for spaces would take away in silence.
+  for (const code of [0xfeff, 0x2028, 0x2029])
+    for (const note of ["BordoXdestro", "XBordo", "BordoX", "X"]) {
+      const note1 = note.replace("X", String.fromCodePoint(code));
+      const { message } = await send({ ...fields, note1 });
+      expect(message, `${note}, U+${code.toString(16)}`).toMatch(/^The note for line 1 · Right/);
+    }
+  core.documentList.mockResolvedValue({
+    production: view({ parts: [{ ...side("", "", ""), part: null, name: null }] }),
+  });
+  const whole = await send({ ...fields, note0: "Bor\u202edo" });
+  expect(whole.message, "a line without parts").toMatch(/^The note for line 1 has a character/);
+  expect(core.checkOrder).not.toHaveBeenCalled();
 });
 
 it("previews the sheet, waits for the confirmation, and explains each refusal", async () => {

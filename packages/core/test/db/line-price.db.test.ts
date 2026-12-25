@@ -742,7 +742,13 @@ it("refuses a negative price, a zero that nobody confirmed and text that nobody 
     "\u{E0041}Consegna",
     "x\uFEFFx",
   ])
-    expect(await outcome(add(quote, freeLine(1n, { body }))), "unseen").toBe("QuotePriceError");
+    expect(await outcome(add(quote, freeLine(1n, { body }))), "unseen").toBe("UnseenTextError");
+  // The marks inside an emoji can be typed on a line of the list. The database keeps no free line
+  // with them.
+  const heart = "Consegna \u2764\uFE0F";
+  expect(await outcome(add(quote, freeLine(1n, { body: heart }))), "emoji").toBe("QuotePriceError");
+  await add(quote, freeLine(1n, { body: "Consegna\u00A0😀" }));
+  expect((await stored(quote)).at(-1), "simple emoji").toMatchObject({ body: "Consegna 😀" });
   // The database keeps the same rules for whoever calls it.
   const unseen = await sql<{ x: boolean }>(
     "select weft.line_unseen(x) as x from unnest($1::text[]) x",

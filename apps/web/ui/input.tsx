@@ -9,6 +9,7 @@ export function Input({
   name,
   label,
   hint,
+  error,
   type = "text",
   autoComplete,
   inputMode,
@@ -25,6 +26,8 @@ export function Input({
   name: string;
   label: string;
   hint?: string | undefined;
+  /** Why the last text of this field was refused. */
+  error?: string | undefined;
   placeholder?: string;
   focusCommand?: ReturnType<typeof command>;
   type?:
@@ -51,6 +54,8 @@ export function Input({
 }) {
   const id = useId();
   const hintId = `${id}hint`;
+  const errorId = `${id}error`;
+  const about = [error && errorId, hint !== undefined && hintId].filter(Boolean).join(" ");
   return (
     <div className="field">
       <label className="field__label" htmlFor={id}>
@@ -72,8 +77,14 @@ export function Input({
         required={required}
         readOnly={readOnly}
         pattern={pattern}
-        aria-describedby={hint === undefined ? undefined : hintId}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={about || undefined}
       />
+      {error ? (
+        <p className="form__error" id={errorId}>
+          {error}
+        </p>
+      ) : null}
       {hint === undefined ? null : (
         <p className="field__hint" id={hintId}>
           {hint}

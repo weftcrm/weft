@@ -7,7 +7,7 @@ description: Euro price lists, VAT included or excluded, how to find, change, wi
 
 Products, variants, price lists and prices stay readable when Sales is off. Changes require a ready isolation report and an enabled provider selected for `sales.products` in [Plugins](/docs/team/plugins).
 
-Open **Sales**, then **Price lists**. Each list has a name and a currency. The currency is euro (`EUR`). Another currency is refused. The list says whether the amount includes VAT. **VAT included** is the default. Clear that box for a list that stores the net amount.
+Open **Sales**, then **Price lists**. Each list has a name and a currency. Weft refuses a new name with a character that nobody can see: type it by hand, without pasting it. A special space copied from a web page becomes an ordinary space. A name that is already saved stays as it is. The currency is euro (`EUR`). Another currency is refused. The list says whether the amount includes VAT. **VAT included** is the default. Clear that box for a list that stores the net amount.
 
 A price is an amount in euro on one variant. Weft stores it as integer cents. `120` is 120.00 euro. `98,36` and `98.36` are 98.36 euro. An amount that does not fit that form, or that is above 9,999,999,999.99 euro, is refused.
 
@@ -74,7 +74,7 @@ Weft finds a list, a product and a variant by its exact name, also with capital 
 
 Weft never rounds a number. If it cannot keep one exactly, it refuses the file and names the line.
 
-A name with a character that a person cannot see, such as a zero-width space, a change of direction or a non-breaking space, is refused too, because it looks the same as another name. Accents and combined letters are fine. Copies from a web page or a spreadsheet often have such a character: type the name again.
+A name with a character that a person cannot see, such as a zero-width space or a change of direction, is refused too, because it looks the same as another name. Accents, combined letters and emoji are fine. A non-breaking space, or another special space, is read as an ordinary space. Copies from a web page or a spreadsheet often have a hidden character: in the file, type the name again by hand, without pasting it.
 
 If you import the same file again, Weft says that the prices were already imported and writes nothing. If the answer to a confirmation does not arrive, confirm again. If the file or the prices changed after the exam, Weft asks for a new one.
 

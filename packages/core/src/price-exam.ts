@@ -7,6 +7,7 @@ import { parseBoundedJson } from "@weft/plugin-manifest";
 import type { LineItem, PricedKind } from "./catalog.ts";
 import { inexactLine } from "./exact-number.ts";
 import { MONEY_CAP } from "./tax.ts";
+import { seenText } from "./unseen.ts";
 
 export const MAX_PRICE_FILE_BYTES = 64 * 1024;
 /** A save holds the lock of the company, and the others wait for it ten seconds at most. */
@@ -78,7 +79,7 @@ export type PriceImportField =
 export type PriceImportCode =
   /** Not a value of this field, or a field that the file cannot have. */
   | "invalid"
-  /** A name has a character that a person cannot see, or takes for a space. */
+  /** A name has a character that a person cannot see. */
   | "invisible"
   /** The file names the same thing twice. */
   | "repeated"
@@ -108,10 +109,7 @@ export interface PriceImportFindings {
 // The length of a name in the database, and no half of a character, which it would save as another one.
 const NAME = /^[^\p{Cs}]{1,80}$/u;
 const isName = (value: unknown): value is string =>
-  typeof value === "string" && NAME.test(value) && value.trim() !== "";
-// With one of these, two names look the same and are not. Accents and combined letters are not here.
-const UNSEEN =
-  /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Co}\p{Cn}\p{Default_Ignorable_Code_Point}\u2800]|[^ \P{Zs}]/u;
+  typeof value === "string" && NAME.test(value) && seenText(value)?.trim() !== "";
 function closed(value: unknown, keys: readonly string[]): value is Record<string, unknown> {
   return (
     typeof value === "object" &&
@@ -139,7 +137,7 @@ export function readPriceFile(
       return "file_invalid";
     if (!Array.isArray(file.rows) || file.rows.length === 0) return "file_invalid";
     if (file.rows.length > MAX_PRICE_FILE_ROWS) return "too_many_rows";
-    return { list: { name, vatIncluded }, rows: file.rows };
+    return { list: { name: seenText(name) ?? name, vatIncluded }, rows: file.rows };
   } catch {
     return "file_invalid";
   }
@@ -206,7 +204,7 @@ export function examinePrices(
     found[where].set(key, finding);
   };
 
-  if (UNSEEN.test(list.name)) say("refused", null, "list", "invisible");
+  if (seenText(list.name) === undefined) say("refused", null, "list", "invisible");
   const lists = sales.lists.filter(({ name }) => name === list.name);
   const [known] = lists;
   if (lists.length > 1) say("refused", null, "list", "ambiguous");
@@ -221,11 +219,13 @@ export function examinePrices(
   /** Looks at one row, and gives what refuses it. */
   const look = (raw: unknown, row: number): [PriceImportField, PriceImportCode] | undefined => {
     if (!closed(raw, ["product", "variant", "cents", "article"])) return ["row", "invalid"];
-    const { product, variant, cents, article = null } = raw;
-    if (!isName(product)) return ["product", "invalid"];
-    if (!isName(variant)) return ["variant", "invalid"];
-    if (UNSEEN.test(product)) return ["product", "invisible"];
-    if (UNSEEN.test(variant)) return ["variant", "invisible"];
+    const { cents, article = null } = raw;
+    if (!isName(raw.product)) return ["product", "invalid"];
+    if (!isName(raw.variant)) return ["variant", "invalid"];
+    const product = seenText(raw.product);
+    const variant = seenText(raw.variant);
+    if (product === undefined) return ["product", "invisible"];
+    if (variant === undefined) return ["variant", "invisible"];
     if (!Number.isSafeInteger(cents) || (cents as number) < 0 || (cents as number) > MONEY_CAP)
       return ["price", "invalid"];
     if (

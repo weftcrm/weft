@@ -1212,6 +1212,36 @@ class Streams(unittest.TestCase):
             server.run("sh", "-c", "exit 10")
         server.run("sh", "-c", "exit 10", accept=(0, 10))
 
+    def test_reason_of_the_isolation(self):
+        """Only isolate.sh says why it stopped, and only in its own words."""
+        server.phase = "sample"
+        secret, line = "PASSWORD=" + "f" * 64, "isolate: no such image here: weft-app:1"
+
+        def said(*lines, **options):
+            with self.assertRaises(Closed) as refused:
+                server.run("sh", "-c", 'printf "%s\\n" "$@" >&2; exit 1', "sh", *lines, **options)
+            return str(refused.exception)
+
+        heard = dict(stderr=subprocess.PIPE)
+        self.assertEqual(said(line), "failed during sample")
+        self.assertEqual(said(secret, line, secret, **heard), "failed during sample: no such image here: weft-app:1")
+        self.assertEqual(said("isolate: first", "isolate: last", **heard), "failed during sample: last")
+        self.assertEqual(said(secret, "error: isolate: " + secret, **heard), "failed during sample")
+        self.assertEqual(said("isolate: red \x1b[31m", **heard), "failed during sample: red ")
+        self.assertEqual(said("isolate: " + "x" * 5000, **heard), "failed during sample: " + "x" * 300)
+        with patch.object(server, "HERE", Path(tempfile.mkdtemp(dir=self.folder()))):
+            script = server.HERE / "isolate.sh"
+            script.write_text(f"#!/bin/sh\necho {secret} >&2\necho 'isolate: run as root' >&2\nexit 1\n")
+            script.chmod(0o755)
+            for call in (server.isolation, lambda: server.isolate("on", "weft-app:1")):
+                with self.assertRaisesRegex(Closed, "^failed during sample: run as root$"):
+                    call()
+
+    def folder(self):
+        made = tempfile.TemporaryDirectory()
+        self.addCleanup(made.cleanup)
+        return made.name
+
     def test_every_setting_is_known(self):
         """A new variable is emptied by a restore until somebody decides here."""
         again = {"WEFT_OPENWA_ORIGIN", "WEFT_AI_EXECUTOR_URL", "WEFT_AI_EXECUTOR_KEY", "WEFT_AI_EXECUTOR_TLS",

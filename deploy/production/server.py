@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: AGPL-3.0-only
-"""One root-owned Compose project. A failed step never prints what a child said."""
+"""One root-owned Compose project. A failed step prints no words of a child, except those of isolate.sh."""
 import base64
 import calendar
 import fcntl
@@ -59,12 +59,20 @@ RESUME = "Weft is CLOSED"
 ATTENTION = "operator attention required"
 
 
+def own_words(said):
+    """The last line that isolate.sh wrote itself: fixed words, an image or a line number.
+    What docker or nft wrote beside it does not begin like this, and stays out."""
+    own = re.findall(rb"^isolate: ([ -~]{1,300})", said or b"", re.M)
+    return ": " + own[-1].decode() if own else ""
+
+
 def run(*args, env=None, sink=None, accept=(0,), **options):
     # A child never reads what a person types for this command.
     if "input" not in options:
         options.setdefault("stdin", subprocess.DEVNULL)
     options = {"env": {**CLEAN, **(env or {})}, "stderr": subprocess.DEVNULL,
                "stdout": subprocess.PIPE, **options}
+    why = ""
     if sink:
         with subprocess.Popen(args, **options) as process:
             try:
@@ -76,7 +84,8 @@ def run(*args, env=None, sink=None, accept=(0,), **options):
     else:
         result = subprocess.run(args, **options)
         code, output = result.returncode, result.stdout
-    require(code in accept, "failed during " + phase)
+        why = own_words(result.stderr)
+    require(code in accept, "failed during " + phase + why)
     return output
 
 
@@ -253,9 +262,13 @@ def reviewing():
     return found == "review"
 
 
+def isolate(*args):
+    return run(HERE / "isolate.sh", *args, stderr=subprocess.PIPE)
+
+
 def isolation():
     """off, unproved or on."""
-    return run(HERE / "isolate.sh", "check").decode().strip()
+    return isolate("check").decode().strip()
 
 
 def offline():
@@ -910,7 +923,7 @@ def fresh(copy=False):
         # Compose makes the networks here, and the rules need their names.
         phase = "the isolation of the new networks"
         dc("up", "--no-start", "db")
-        run(HERE / "isolate.sh", "on", "weft-app:" + release)
+        isolate("on", "weft-app:" + release)
         require(isolation() == "on", "the containers of this copy are not cut off")
     phase = "database start"
     dc("up", "-d", "--wait", "db")

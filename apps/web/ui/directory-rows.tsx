@@ -10,8 +10,9 @@ import { command } from "./page-commands";
 export function NoticeFocus({ token }: { token: string }) {
   useEffect(() => {
     if (token === "") return;
-    const banner = document.getElementById("contacts-notice");
-    if (banner instanceof HTMLElement) banner.focus();
+    // The page has one for a phone and one for a wide screen, and shows one of them.
+    for (const banner of document.querySelectorAll<HTMLElement>(".contacts__notice"))
+      if (getComputedStyle(banner).display !== "none") banner.focus();
   }, [token]);
   return null;
 }

@@ -21,6 +21,7 @@ import { performAction } from "./core-actions.ts";
 import { QuoteSalesOffError, salesBarrierReady } from "./quote-gate.ts";
 import { type LineLabel, lineRefusal } from "./quotes.ts";
 import { MONEY_CAP } from "./tax.ts";
+import { requireSeen, type UnseenField } from "./unseen.ts";
 
 // biome-ignore lint/suspicious/noControlCharactersInRegex: names must not contain controls.
 const NAME = /^[^\u0000-\u001F\u007F]{1,80}$/;
@@ -43,11 +44,12 @@ export class CatalogDeniedError extends Error {
   }
 }
 
-function nameOf(value: unknown): string {
-  if (typeof value !== "string" || !NAME.test(value) || value.trim() === "") {
+function nameOf(value: unknown, field: UnseenField): string {
+  const name = typeof value === "string" && NAME.test(value) ? requireSeen(value, field) : "";
+  if (name.trim() === "") {
     throw new CatalogInputError("a catalog name is 1 to 80 characters without controls");
   }
-  return value;
+  return name;
 }
 
 function amountOf(value: unknown): string {
@@ -134,7 +136,10 @@ export async function createProduct(
   name: unknown,
 ): Promise<string> {
   const id = randomUUID();
-  await change(pool, companyId, actor, PRODUCT_CREATED_REF, id, { id, name: nameOf(name) });
+  await change(pool, companyId, actor, PRODUCT_CREATED_REF, id, {
+    id,
+    name: nameOf(name, "product"),
+  });
   return id;
 }
 
@@ -152,7 +157,7 @@ export async function createVariant(
   await change(pool, companyId, actor, VARIANT_CREATED_REF, id, {
     id,
     productId,
-    name: nameOf(name),
+    name: nameOf(name, "variant"),
   });
   return id;
 }
@@ -172,7 +177,7 @@ export async function createPriceList(
   const id = randomUUID();
   await change(pool, companyId, actor, PRICE_LIST_CREATED_REF, id, {
     id,
-    name: nameOf(name),
+    name: nameOf(name, "list"),
     currency,
     vatIncluded,
   });

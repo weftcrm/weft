@@ -11,6 +11,7 @@ import {
   QuoteSalesOffError,
   type SeenPrice,
   setPrice,
+  UnseenTextError,
   withdrawPrice,
 } from "@weft/core";
 import { revalidatePath } from "next/cache";
@@ -35,6 +36,7 @@ function failure(error: unknown) {
     return error.problem === "price_taken" || error.problem === "price_changed"
       ? error.problem
       : "plugin_off";
+  if (error instanceof UnseenTextError) return "invisible_list";
   if (error instanceof CatalogInputError) return "invalid";
   if (error instanceof CatalogDeniedError) return "denied";
   logEvent("catalog.failed", error);

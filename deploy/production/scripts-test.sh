@@ -270,6 +270,13 @@ paths other 18001 open
 state off
 refused "no such image" "$here/isolate.sh" on weft-app:none
 state off
+# A command without words of its own says at least where it stopped.
+mkdir "$work/fake"
+printf '#!/bin/sh\ntest "$1" != -f || exit 1\nexec /usr/sbin/nft "$@"\n' >"$work/fake/nft"
+chmod +x "$work/fake/nft"
+PATH=$work/fake:$PATH refused "isolate: the command on line" "$here/isolate.sh" on "$image"
+rm -r "$work/fake"
+state off
 "$here/isolate.sh" on "$image" | tee "$work/out"
 if grep -q "no IPv6 route" "$work/out"; then exit 1; fi
 state on

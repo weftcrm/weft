@@ -44,6 +44,7 @@ import {
 import { mailText, type SmtpStub, startSmtpStub } from "@weft/core/testing";
 import { hashPassword } from "better-auth/crypto";
 import type pg from "pg";
+import { fragmentAfterRefresh } from "./router-refresh";
 
 const EMAIL = "giulia@example.test";
 // Made for this run, kept only in memory.
@@ -252,6 +253,7 @@ test.describe("password reset in a real browser", () => {
     const shown = await page.evaluate(() => `${window.location.href} ${document.title}`);
     check("the address bar holds the token", shown.includes(token), false);
     check("the page holds the token", (await page.content()).includes(token), false);
+    check("a refresh brings the token back", await fragmentAfterRefresh(page), false);
 
     await typeQuietly(page.getByLabel("Nuova password", { exact: true }), NEW_PASSWORD);
     await typeQuietly(page.getByLabel("Ripeti la nuova password"), NEW_PASSWORD);

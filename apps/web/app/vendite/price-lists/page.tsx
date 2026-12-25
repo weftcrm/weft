@@ -35,6 +35,7 @@ const CODES = [
   "catalog_off",
   "created",
   "invalid",
+  "invisible_list",
   "denied",
   "price_taken",
   "price_exists",
@@ -226,12 +227,13 @@ export default async function PriceListsPage({
               </details>
             ) : null}
             {writable && controls.addList ? (
-              <details open={lists.length === 0}>
+              <details open={lists.length === 0 || code === "invisible_list"}>
                 <summary className="button">{t("catalog.priceLists.create")}</summary>
                 <form className="form" action={createPriceListAction}>
                   <Input
                     name="name"
                     label={t("catalog.priceLists.name")}
+                    error={code === "invisible_list" ? t("field.unseen") : undefined}
                     autoComplete="off"
                     maxLength={80}
                   />
