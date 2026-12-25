@@ -8431,8 +8431,12 @@ async function holdAnswer(page: Page) {
   };
 }
 
-/** Imports a settings file of the sample with the keyboard, and has a wrong one refused. */
+/**
+ * Imports a settings file of the sample with the keyboard, and has a wrong one
+ * refused. The import is in the details of the plugin, which start closed.
+ */
 async function importRates(page: Page): Promise<void> {
+  await pluginDetails(page.locator(".plugin-item").filter({ hasText: "Importa un file" }));
   const part = page.getByRole("region", { name: "Importa un file" });
   const explanation = part.getByRole("heading", { name: "2. Spiegazione" });
   const exam = async (rates: object) => {
