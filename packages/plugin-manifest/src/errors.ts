@@ -95,6 +95,14 @@ const messages = {
     en: "The manifest is nested too deeply.",
     it: "Il manifesto contiene troppi livelli di annidamento.",
   },
+  export_file: {
+    en: "The description of the export is not JSON in UTF-8, exceeds 256 KiB, repeats a key, or takes more than 1 MiB with its shared words in place.",
+    it: "La descrizione della copia dei dati non è JSON in UTF-8, supera 256 KiB, ripete una chiave o supera 1 MiB con le parole condivise al loro posto.",
+  },
+  export_word: {
+    en: "Use a key of the shared words.",
+    it: "Usa una chiave delle parole condivise.",
+  },
   json: {
     en: "The manifest is not JSON encoded as UTF-8.",
     it: "Il manifesto non è JSON in UTF-8.",

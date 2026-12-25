@@ -394,7 +394,7 @@ Before applying `0097_subject_sites`, review **Settings** under **Team**. Assign
 
 For each upgrade from S35 through S47, stop the app, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0162_site_key`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
+from `0044_quote_money` through `0163_plugin_cards`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those
@@ -461,6 +461,10 @@ no longer goes to a number or an email address that the contact does not have an
 `0162_site_key` adds two empty tables, for the [key of a website](/docs/crm/website) and for its requests, and grants four functions to
 `weft_business` and one to `weft_jobs`, with the same rule for an old process. No site has a key after the upgrade, so
 the address of the form answers like one that does not exist. The `work` process gives each request its contact.
+`0163_plugin_cards` adds one column to the private packages and grants two functions to `weft_business`, with
+the same rule for an old process. A new process on a database without it refuses a private package
+that brings the file of its description, and does not offer the Sales tools to an assistant until you apply it, if
+Sales was installed before the update.
 
 The links use one new public address, `/document`, without an account. The edge must let it through like
 `/consent`, with its body and without a cache. The secret of a link is after the `#`, so it is in no

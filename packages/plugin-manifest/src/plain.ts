@@ -5,7 +5,7 @@ import { VIEW_COMPONENT_SCHEMA, VIEW_SLOT_SCHEMA } from "@weft/plugin-ui";
 import type { ManifestIssue } from "./errors.ts";
 import type { InteractiveObject } from "./interactive.ts";
 import type { McpCard } from "./mcp-schema.ts";
-import { MANIFEST_SCHEMA } from "./schema.ts";
+import { MANIFEST_SCHEMA, PERSON_EXPORT_FILE_SCHEMA } from "./schema.ts";
 
 type Scalar = string | number | boolean | null;
 type Json = Scalar | Json[] | { [key: string]: Json };
@@ -216,6 +216,11 @@ function readObject(
 
 export function readManifestShape(input: unknown): { value: Json } | ManifestIssue {
   return read(input, MANIFEST_SCHEMA, "manifest");
+}
+
+/** The description of an export in its own file. */
+export function readPersonExportShape(input: unknown): { value: Json } | ManifestIssue {
+  return read(input, PERSON_EXPORT_FILE_SCHEMA, "personExport");
 }
 
 export function readViewShape(input: unknown, path: string): { value: Json } | ManifestIssue {

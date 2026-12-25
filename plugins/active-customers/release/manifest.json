@@ -11,7 +11,12 @@
   "data": {
     "grants": [],
     "export": false,
-    "search": []
+    "search": [],
+    "touches": {
+      "reads": ["contacts", "statuses", "activities", "own"],
+      "writes": ["own"],
+      "outside": []
+    }
   },
   "actions": [],
   "ui": [

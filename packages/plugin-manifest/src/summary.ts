@@ -7,6 +7,7 @@
  */
 import type { ManifestOp, Risk } from "./names.ts";
 import { sceneFields } from "./screens.ts";
+import { type ManifestTouches, TOUCHED_LABELS, type TouchedData } from "./touches.ts";
 import type { PluginManifest } from "./validate.ts";
 
 /** The parts of a checked manifest the summary reads. */
@@ -400,6 +401,35 @@ export function renderCheckedSummary(manifest: PluginManifest): Record<SummaryLa
 }
 
 /** One paragraph. Each fact is its own sentence. */
+/** What the publisher states. The rights are in the other sentences. */
+function touchesSentence({ reads, writes, outside }: ManifestTouches, lang: SummaryLang): string {
+  const said = (items: readonly TouchedData[]) =>
+    joinList(
+      items.map((item) => TOUCHED_LABELS[item][lang]),
+      lang,
+    );
+  const chosen = lang === "it" ? "un indirizzo scelto dall'azienda" : "an address the company sets";
+  const places = joinList(
+    outside.map((place) => (place === "chosen" ? chosen : declared(place))),
+    lang,
+  );
+  const parts =
+    lang === "it"
+      ? [
+          `legge ${said(reads) || "nessun dato"}`,
+          `scrive ${said(writes) || "nessun dato"}`,
+          `scambia dati con ${places || "nessun indirizzo esterno"}`,
+        ]
+      : [
+          `reads ${said(reads) || "no data"}`,
+          `writes ${said(writes) || "no data"}`,
+          `exchanges data with ${places || "no outside address"}`,
+        ];
+  return lang === "it"
+    ? `Chi lo pubblica dichiara che ${parts.join("; ")}. Questa dichiarazione non dà permessi.`
+    : `Its publisher states that it ${parts.join("; ")}. This statement gives no permission.`;
+}
+
 export function summarize(
   source: SummarySource,
   lang: SummaryLang,
@@ -522,6 +552,13 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
           : `The export of ${title} leaves out as technical codes, staff data or data of other people ${joinList(hidden, lang)}.`,
       );
   }
+  if (manifest.data.personExportFile)
+    sentences.push(
+      lang === "it"
+        ? "Come si legge nella copia dei dati di una persona è scritto in un file firmato del pacchetto."
+        : "A signed file of the package says how it reads in the export of a person's data.",
+    );
+  if (manifest.data.touches) sentences.push(touchesSentence(manifest.data.touches, lang));
   if (manifest.data.export) {
     sentences.push(lang === "it" ? "Esporta dati." : "Exports data.");
   }

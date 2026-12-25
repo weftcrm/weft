@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { checkManifestJson, PLUGIN_WORKS } from "@weft/plugin-manifest";
 import { readPackage, validSegment } from "../src/plugin-integrity/package.ts";
+import { releaseCard } from "../src/plugin-integrity/same-release.ts";
 import { readArtefactFile, sha256 } from "../src/plugin-runner/artefact-store.ts";
 
 /** The list of files of a release. It has its own limit, apart from the manifest. */
@@ -16,7 +17,6 @@ async function placement(path: string) {
   return {
     work: weft.work,
     ...(weft.offered === false && { offered: false }),
-    ...(weft.partial === true && { partial: true }),
   };
 }
 
@@ -95,6 +95,8 @@ export async function generateRelease(root: string) {
       folder,
       ...placed,
       ...(needs.length > 0 && { needs }),
+      ...(checked.manifest.data.touches && { touches: checked.manifest.data.touches }),
+      card: releaseCard(checked.manifest),
       digest: sha256(JSON.stringify(files)),
       files,
     });

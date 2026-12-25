@@ -8,9 +8,22 @@ export const OFFICIAL_RELEASE = [
     "version": "0.1.0",
     "folder": "active-customers",
     "work": "organise",
-    "digest": "a7978e9828f8499517a209e0e96513aee3f92a4f4b6b2c14d2fee7a3462deec4",
+    "touches": {
+      "reads": [
+        "contacts",
+        "statuses",
+        "activities",
+        "own"
+      ],
+      "writes": [
+        "own"
+      ],
+      "outside": []
+    },
+    "card": "742a921e063158345e926bc8200e52d9e44a9470b59a7811fed80e56da9ab053",
+    "digest": "a862e49009eb5f95fa3764081c713b90231f5579053118548b1243765193c59a",
     "files": {
-      "manifest.json": "01808ed22cfb624aa4dcb9edd082cdb1bde3ba5ce3fb77764c27eb0335a0ff16"
+      "manifest.json": "18693660e01fb044b66280deb3289fabbf01580a79d8431f96e6e86fe9241369"
     }
   },
   {
@@ -19,9 +32,22 @@ export const OFFICIAL_RELEASE = [
     "version": "0.1.0",
     "folder": "after-sales",
     "work": "after_sales",
-    "digest": "52949024258c7a5172f0b9ba7189ff13469e5a2f4b5d366f9d8170ad049173ec",
+    "touches": {
+      "reads": [
+        "contacts",
+        "after_sales",
+        "quotes",
+        "orders"
+      ],
+      "writes": [
+        "after_sales"
+      ],
+      "outside": []
+    },
+    "card": "b56654d316e6346825261cec57eb3e762dbb6f0f921cfb0521f41a0c87f816cb",
+    "digest": "e0f80ed9f34f336632e40201ba4f2d87f45fde4a0517825a726c1165184da37c",
     "files": {
-      "manifest.json": "4478e2a0cb6ab7f7d067ca0e0412ce30609804ae206e9403a94c849ca21edc59"
+      "manifest.json": "a2121be30fd764a7f77465a1240b4674ac8e0fc072dae39477889ca9fed1216c"
     }
   },
   {
@@ -30,9 +56,30 @@ export const OFFICIAL_RELEASE = [
     "version": "0.1.0",
     "folder": "conversations",
     "work": "reply",
-    "digest": "67444f625c4fbfb0eb0a1526d4dbc99fc76cdf9c7dd21317de66034d024bc5f9",
+    "touches": {
+      "reads": [
+        "contacts",
+        "messages",
+        "activities",
+        "after_sales",
+        "sequences",
+        "attachments",
+        "refusals",
+        "notifications",
+        "own"
+      ],
+      "writes": [
+        "messages",
+        "sequences",
+        "notifications",
+        "own"
+      ],
+      "outside": []
+    },
+    "card": "f56715cfeb39ae1239cac5a605530b10208df73ef5e9781660407d5c8284b56f",
+    "digest": "b67b02fabf2c77febce7c7187e75f0ecede5aed98c4e8fb27e9df2772a6d8fe8",
     "files": {
-      "manifest.json": "6c56ce90adf2fde7c14cd0ffa485b40b71f2a08f96110c3dc787211c81814068"
+      "manifest.json": "3ecb83cc88be31193da9fc6a4c90a189e7e64e338d3e4a272c735362164640dc"
     }
   },
   {
@@ -44,9 +91,32 @@ export const OFFICIAL_RELEASE = [
     "needs": [
       "conversations.channel"
     ],
-    "digest": "f2ba0dfbaefa6c20e58f1d2accfe6bea719af01b17cff02976fe0d6a56184844",
+    "touches": {
+      "reads": [
+        "contacts",
+        "messages",
+        "attachments",
+        "refusals",
+        "consents",
+        "notifications",
+        "own"
+      ],
+      "writes": [
+        "messages",
+        "attachments",
+        "refusals",
+        "sequences",
+        "notifications",
+        "own"
+      ],
+      "outside": [
+        "chosen"
+      ]
+    },
+    "card": "73dac43fea41077a5dae811a6ca7dc26ee439b8918000471e89915fb4041307e",
+    "digest": "b2e598771c082b2899814b333978a0b31d70825855ed1ac3435ec7e00ad468d3",
     "files": {
-      "manifest.json": "6932a6414f14c87e71ecc6625b737cd82e8a91a91f0353498f1d9f18ac31f78b"
+      "manifest.json": "8c81820b73803d0f890bf23da434ca5a04605edae41ca77a88ee6ce15972625e"
     }
   },
   {
@@ -55,9 +125,29 @@ export const OFFICIAL_RELEASE = [
     "version": "0.1.0",
     "folder": "google-calendar",
     "work": "organise",
-    "digest": "4a6233c0ff9bfd1b8d1263b4d431e1f9f82a9727532fd74c4ba5648ade3faaf3",
+    "touches": {
+      "reads": [
+        "contacts",
+        "activities",
+        "after_sales",
+        "own"
+      ],
+      "writes": [
+        "activities",
+        "after_sales",
+        "own"
+      ],
+      "outside": [
+        "https://accounts.google.com",
+        "https://oauth2.googleapis.com",
+        "https://openidconnect.googleapis.com",
+        "https://www.googleapis.com"
+      ]
+    },
+    "card": "d189fb4e638441d5a6d2935adceefb9cd3c3935573b6f521f5da42f5442280fd",
+    "digest": "ff19e2dd90ac7df210815c9f0d668a80a41b5b0caed695f42611b7c476d87fd1",
     "files": {
-      "manifest.json": "ad2d5cafd07691043b821bb46cc13bf6eed683fb97a9dd2c6aabca0b5e6b53bf"
+      "manifest.json": "62c4e7cd4eabfdeff3760cfdcca5b0c12589aac02c41b14b1d225e2adc4b74fb"
     }
   },
   {
@@ -66,9 +156,25 @@ export const OFFICIAL_RELEASE = [
     "version": "0.1.0",
     "folder": "meta",
     "work": "sell",
-    "digest": "41484c24313fe5f0fb0bbecabb7cf2c92f1a7e7ec6ff4d53b027921ef96727f8",
+    "touches": {
+      "reads": [
+        "contacts",
+        "notifications",
+        "own"
+      ],
+      "writes": [
+        "contacts",
+        "notifications",
+        "own"
+      ],
+      "outside": [
+        "https://graph.facebook.com"
+      ]
+    },
+    "card": "1c63503b4b8559e0a135aa2a50a9bb199499ad5e48b845e898d6ad9468985991",
+    "digest": "6be536cd810cd860c4c49bb96fa514f49a51ef25e55f8d213a6bf5d7a2b75338",
     "files": {
-      "manifest.json": "a7891cbc67a3757a21788eb1e88cd77644a705b8f0d9c229688c40f73a3b0db0"
+      "manifest.json": "581ddea686a6473608b668c3fb3e5a5cb76e8349bbbca7a248e78d49d877a120"
     }
   },
   {
@@ -77,9 +183,19 @@ export const OFFICIAL_RELEASE = [
     "version": "0.1.0",
     "folder": "orbio",
     "work": "assistant",
-    "digest": "b58705e82bb0604c4008bdf22f300a7c2bb6785c1c72fb9311c150a6c7b5b256",
+    "touches": {
+      "reads": [
+        "assistant"
+      ],
+      "writes": [],
+      "outside": [
+        "https://api.orbio.so"
+      ]
+    },
+    "card": "73364274e698ce19a7e2153310d414579a0958552851abe9ec64b410117ff128",
+    "digest": "25716d0b6273cab8d3e07d0330358d1354c8523ce318c105295c504d7677b293",
     "files": {
-      "manifest.json": "69f861025361dd9f560fa9509aac73c47b058f4bafa5c6949c41d58ac07ae597"
+      "manifest.json": "d5296bb6e1592e8a72d98983611e0808a50a5193c13b82e47f5f0bc032160045"
     }
   },
   {
@@ -88,6 +204,7 @@ export const OFFICIAL_RELEASE = [
     "version": "1.3.0",
     "folder": "saluti",
     "work": "other",
+    "card": "d2fadd6fa2dcf70ab04c0df4dee4a54d1978fefd2fe5ffb4587158e75167e9fa",
     "digest": "523a42ab35662b5398a147384c0abef83a36990bd8967b78a36439210a0c3249",
     "files": {
       "manifest.json": "7685eeeda9521ee8f8c27b42616d9245b26e8c7ca060abaad0db4e53b7d73917"
@@ -99,9 +216,26 @@ export const OFFICIAL_RELEASE = [
     "version": "0.1.0",
     "folder": "sms",
     "work": "reply",
-    "digest": "65102dd6d9a4f98243f056bb51946d1969a5b01847963672ed78fba5a54ed81a",
+    "touches": {
+      "reads": [
+        "contacts",
+        "refusals",
+        "messages",
+        "own"
+      ],
+      "writes": [
+        "messages",
+        "refusals",
+        "own"
+      ],
+      "outside": [
+        "https://gateway.seven.io"
+      ]
+    },
+    "card": "a248b1c05f048f47e4a572200089d9e73399539165a2c75bfb5c93e7bdce6310",
+    "digest": "861e2b9a366763c07af2316b98df5516d5c1edb7a5ff75d1d464483f30e798f6",
     "files": {
-      "manifest.json": "55855b979be68e12a5cce02f219a6f76b080d2859ceb6c38dcc75a6dea71bc05"
+      "manifest.json": "c4a3b547ceb5330234ac7421f7906d29588425678dc386b58a4f86d659436f3d"
     }
   },
   {
@@ -110,9 +244,19 @@ export const OFFICIAL_RELEASE = [
     "version": "0.1.0",
     "folder": "surplus",
     "work": "assistant",
-    "digest": "62e4bd5d30da5dcaca05504680215a23a648aee53608d6ff55a392146a468be2",
+    "touches": {
+      "reads": [
+        "assistant"
+      ],
+      "writes": [],
+      "outside": [
+        "https://api.surplusintelligence.ai"
+      ]
+    },
+    "card": "d50d012e3d3008a629e9055fa66946f238cbfa95eac353f3db3821f0830d9f04",
+    "digest": "21ff617b692b4d70dd54653140d43d1387f00dd7f2f1e03abd0a231e1d59340f",
     "files": {
-      "manifest.json": "4d602bdbb5a16f6344a54a9f8aec56ddfcc8331d9eebb98735488d6963037a8c"
+      "manifest.json": "be1bff9b1a2fc5351668dae4f7ab6e65dd5530f8dcef3994e8fa9a5379d85aba"
     }
   },
   {
@@ -122,9 +266,15 @@ export const OFFICIAL_RELEASE = [
     "folder": "tax-it",
     "work": "sell",
     "offered": false,
-    "digest": "1904f919d2bac076b44b85c59042fbb63749d040d60a1666bcf4a36ac27c06c8",
+    "touches": {
+      "reads": [],
+      "writes": [],
+      "outside": []
+    },
+    "card": "8e9e7897efae1658d909ea8365332fa277a8e06673723f087fd6b87c628084e3",
+    "digest": "383356c30a7d2d3c26cb67f9498b2a174383c257a79c51cd475cb5e6d203ef22",
     "files": {
-      "manifest.json": "695847ad64d386453146b6f492dcd1c72f240f26140a96a1a7ca42c37cb9fe61"
+      "manifest.json": "0d23b437da085ec174174381191d516233621b18792e414221ed68cd099e8de4"
     }
   },
   {
@@ -134,9 +284,15 @@ export const OFFICIAL_RELEASE = [
     "folder": "tax-sm",
     "work": "sell",
     "offered": false,
-    "digest": "1061c201d894f580f966b814811f2f4cac124859fed5f1ca459a4ee68c74c17f",
+    "touches": {
+      "reads": [],
+      "writes": [],
+      "outside": []
+    },
+    "card": "3053bc09f1855ed372c39e73da73f441929afb35e09216a33caf61244490b1c7",
+    "digest": "b0d0c9ba5d5762c96c4dad0c55ac50f551829c7f7580e9ceacde2d76da33f562",
     "files": {
-      "manifest.json": "2c474d9f8c98938941e8a84fdb77c71c1442306e200a054c50355e20daba96cf"
+      "manifest.json": "3419a72a76bdd02c9a2bfa4a9491b7911114e581bb1cd613f96abff6c722d402"
     }
   },
   {
@@ -146,13 +302,43 @@ export const OFFICIAL_RELEASE = [
     "folder": "vendite",
     "work": "sell",
     "offered": false,
-    "partial": true,
     "needs": [
       "tax.regime"
     ],
-    "digest": "055dd7924ce507afa3cefb1ec0932587fad9ef56183919b93b90e36663d49b6b",
+    "touches": {
+      "reads": [
+        "contacts",
+        "statuses",
+        "consents",
+        "products",
+        "prices",
+        "deals",
+        "quotes",
+        "orders",
+        "payments",
+        "messages",
+        "attachments",
+        "documents",
+        "own"
+      ],
+      "writes": [
+        "products",
+        "prices",
+        "deals",
+        "quotes",
+        "orders",
+        "payments",
+        "messages",
+        "attachments",
+        "documents",
+        "own"
+      ],
+      "outside": []
+    },
+    "card": "1da045110f926c0e18ed26349d7fcd4984e093b4d6d090e4058e1c3f41b7c84a",
+    "digest": "c9fcea16620e275512e4c80ae7a89a96fe856c478cd8ab6120d569af74b0f009",
     "files": {
-      "manifest.json": "e0edb3aa80c63eeb431b04382d551e3c22f13f4c4519fd99f6d4f91c34362197",
+      "manifest.json": "e4f8c4a962196c478671b01dc157a053072d8fccc66035be6cd9130951ce8c5a",
       "plugin.mjs": "e0cedcbeb21cde5af36c8544b43db5e57ae74482c4ac253fa29bc0330adf0630"
     }
   },
@@ -165,9 +351,34 @@ export const OFFICIAL_RELEASE = [
     "needs": [
       "conversations.channel"
     ],
-    "digest": "883f25de3cd6c62efa28b909fefe94921492e4133e28355016f6b553a1f45fba",
+    "touches": {
+      "reads": [
+        "contacts",
+        "messages",
+        "attachments",
+        "refusals",
+        "consents",
+        "sequences",
+        "notifications",
+        "own"
+      ],
+      "writes": [
+        "messages",
+        "attachments",
+        "refusals",
+        "sequences",
+        "notifications",
+        "own"
+      ],
+      "outside": [
+        "https://graph.facebook.com",
+        "https://lookaside.fbsbx.com"
+      ]
+    },
+    "card": "8d8d56e1f017c381c08887c4db653c22ad83466b92a41ab033d1eb4acedec84a",
+    "digest": "c145cf7f2c7793e5f365120f5c68d6950b52729e8d21291d471becef283836fb",
     "files": {
-      "manifest.json": "1664877f037bd7d1e15ad715beecc3915691a2ba25dca9315b673dab6089ebba"
+      "manifest.json": "8d3e25670478bc6874fd9e5941c8fc928c1e8b0bd55bce34825dfdb8c5afb344"
     }
   },
   {
@@ -179,9 +390,35 @@ export const OFFICIAL_RELEASE = [
     "needs": [
       "conversations.channel"
     ],
-    "digest": "b0fd77c36d4d3fe3453250833851d8a949ae9579792f24cfa1055ae3b0872ed5",
+    "touches": {
+      "reads": [
+        "contacts",
+        "activities",
+        "after_sales",
+        "messages",
+        "attachments",
+        "refusals",
+        "consents",
+        "sequences",
+        "notifications",
+        "own"
+      ],
+      "writes": [
+        "messages",
+        "attachments",
+        "refusals",
+        "sequences",
+        "notifications",
+        "own"
+      ],
+      "outside": [
+        "chosen"
+      ]
+    },
+    "card": "eee1a9bb5062f7a7e7b92bd6a40823272296f048a20e2ca6f3e1d377d82e8da9",
+    "digest": "bc6359a459f481e90517ae586e24b0a7654d55ae00e4490f1117fa6ace0ee5c1",
     "files": {
-      "manifest.json": "5bf07d61d57c5e9ba0890b104739d92f561959d270bacca4d53e0a2978edda4d"
+      "manifest.json": "0ca7d4af73b1051a7c79dc1d753b4e185cf33b0ab4b0fab5c438c6598e831e0e"
     }
   }
 ] as const;

@@ -13,7 +13,21 @@
   "data": {
     "grants": [],
     "export": false,
-    "search": []
+    "search": [],
+    "touches": {
+      "reads": [
+        "contacts",
+        "messages",
+        "attachments",
+        "refusals",
+        "consents",
+        "sequences",
+        "notifications",
+        "own"
+      ],
+      "writes": ["messages", "attachments", "refusals", "sequences", "notifications", "own"],
+      "outside": ["https://graph.facebook.com", "https://lookaside.fbsbx.com"]
+    }
   },
   "actions": [],
   "ui": [],

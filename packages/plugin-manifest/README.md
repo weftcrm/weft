@@ -18,6 +18,11 @@ Optional `data.personExport` (`version: 1`) says how the export of one
 person shows each record type: a `title`, an `owner`, the `fields` with their
 names and the values that are `withheld`. A shown value that no purpose
 erases for the same owner needs `kept`, the reason that it stays.
+A signed package can put it in `person-export.json` instead, with shared
+`words`: the card names the file and its digest in `data.personExportFile`,
+and `checkPersonExportFile(manifest, bytes)` reads it.
+Optional `data.touches` states what the plugin `reads`, `writes` and which
+`outside` addresses it talks to. It only describes and gives no right.
 Optional `data.purposeErasure` (`version: 1`) lists, for each record type
 and purpose, `erase`: `record` (the whole record), `parts` (only the listed
 `parts`) or `none` (the type is not part of the purpose). A part has a
