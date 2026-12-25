@@ -5,8 +5,19 @@ description: Install, disable, remove and restore a declarative Weft plugin.
 
 # Manage plugins
 
-Go to **Settings → Plugins** as the owner. Choose a manifest JSON file and select
-**Install plugin**. Weft checks the file. A plugin that does not ship code is enabled if the check passes. An official plugin that ships code can install and stay **Disabled** while this server has no approved isolation report. Settings lists Saluti by name and every other plugin by its plugin ID, so Sales appears as `com.weft.vendite`.
+**Settings → Plugins** says in one sentence what each plugin does. The plugins are grouped by the work of the shop: **Answer customers**, **Sell**, **After the sale**, **Organise the day**, **Assistant** and **Other work**. A group without plugins does not appear.
+
+- **To fix** comes before every group. It holds the plugins that stopped or do not work as they should, with what no longer works and the button that solves it.
+- Below each sentence, Weft says what the package of the plugin declares that it reads and writes. The packages of most official plugins do not list it yet, and the page says so. The tax packs hold only tax rates and texts. The code of an official plugin is part of Weft.
+- Weft writes the name and the sentence of an official plugin. For any other plugin they come from its package, and the page says beside the name who wrote it. When the package has none, the page shows its technical name and says so.
+- The details of a plugin hold its technical name (its plugin ID), its version, where it comes from, everything that its package declares, its settings and **Remove**.
+
+## Add a plugin
+
+Go to **Settings → Plugins** as the owner and select **Add a plugin**. The official plugins that you can install now have a button each. A plugin that needs another one, such as WhatsApp Web, appears when that one is on.
+
+For a plugin that does not come with Weft, choose a manifest JSON file and select
+**Install plugin**. Weft checks the file. A plugin that does not ship code is enabled if the check passes. An official plugin that ships code can install and stay **Disabled** while this server has no approved isolation report.
 A rejected manifest leaves the installation unchanged.
 
 In **Settings → Plugins**, choose **Install Meta Lead Ads** (`com.weft.meta`). Follow the [Meta Lead Ads setup guide](/docs/crm/meta-leads) to connect a Page, map form fields and recover missed requests.
@@ -32,7 +43,7 @@ included with Weft.
 2. Select **Disable**. The tab disappears the next time you open or return to
    the contact. Weft cancels queued jobs.
    The plugin's data stays saved. Select **Enable** to turn it on again.
-3. Select **Remove**. Weft shows the date and time through which you can restore
+3. Open the details of the plugin and select **Remove**. Weft shows the date and time through which you can restore
    the data.
 4. Select **Restore Saluti** by that deadline. For other plugins, upload a
    manifest with the same plugin ID and publisher. Restoring opens the
@@ -50,9 +61,9 @@ Weft checks the files of built-in plugins such as Saluti against its own
 release when you enable them and each time it loads them. It can do this
 offline. If a file changed, went missing, or was added, Weft refuses the
 package. The plugin stays disabled, queued jobs are cancelled, and its data
-stays saved. Settings shows the refusal in your language and Weft records it
-in the audit. Restore the official files from the same Weft release and
-select **Enable**.
+stays saved. Settings puts the plugin under **To fix** and Weft records the
+refusal in the audit. Restore the official files from the same Weft release and
+select **Check and turn on again**.
 
 If Settings says verification is unavailable, the installation keeps its
 current state. Try again or ask your administrator to check the installation.
@@ -123,9 +134,9 @@ Leave the entry open until you have checked. Once more than five seconds have pa
 
 ## Change a Sales provider
 
-Open **Settings**, then **Plugins**. Before disabling or removing a provider, check the warning on its row. It lists every enabled plugin that will stop with it. Weft cancels their queued jobs. After a manual shutdown, any plugin manager can enable those plugins again once all their requirements are available. If an isolation report stops Sales automatically, automatic recovery also enables the plugins that outage suspended, provided they still meet their requirements. Previously disabled plugins stay off. Manually disabling a suspended plugin cancels its pending recovery. Manually enabling Sales or restoring it after removal clears pending recovery for its dependants. Enable each one you still need. Recovery appears in the audit and leaves cancelled jobs cancelled.
+Open **Settings**, then **Plugins**. Before disabling or removing a provider, read the warning below its sentence. It names every enabled plugin that will stop with it. Weft cancels their queued jobs. After a manual shutdown, any plugin manager can enable those plugins again once all their requirements are available. If an isolation report stops Sales automatically, automatic recovery also enables the plugins that outage suspended, provided they still meet their requirements. Previously disabled plugins stay off. Manually disabling a suspended plugin cancels its pending recovery. Manually enabling Sales or restoring it after removal clears pending recovery for its dependants. Enable each one you still need. Recovery appears in the audit and leaves cancelled jobs cancelled.
 
-To replace Sales, install and enable a provider that declares version 1 of the capabilities you need. As owner, choose **Use this plugin for** each capability on its row. Installing a second provider leaves the current selection in place. Weft checks the provider’s declared record types and read fields against the selected capability, then reads the saved records. For quotes and orders it reads saved lines and revisions and checks the signed files against their recorded sizes and hashes. If the check fails, the current assignment stays in place. Check the provider manifest, saved lines and file storage before trying again. A switch also needs a ready isolation report.
+To replace Sales, install and enable a provider that declares version 1 of the capabilities you need. As owner, open its details and choose **Use this plugin for** each capability. Installing a second provider leaves the current selection in place. Weft checks the provider’s declared record types and read fields against the selected capability, then reads the saved records. For quotes and orders it reads saved lines and revisions and checks the signed files against their recorded sizes and hashes. If the check fails, the current assignment stays in place. Check the provider manifest, saved lines and file storage before trying again. A switch also needs a ready isolation report.
 
 Each capability has one selection per company. Re-enabling a previous provider leaves any replacement selected. Choose the previous provider again to switch back. Changes appear in the audit. Sales records, their numbers and their history stay in the core.
 
@@ -179,7 +190,7 @@ Know these limits before you hand over a tablet:
 - **The page can freeze**, together with the bar. Close the browser tab. Weft does not open that screen again until you ask for it.
 - **With a keyboard, the page can hold the Tab key.** Leave by touch or mouse, or with the browser.
 
-A person who cannot open such a page sees no reason. When Weft cannot read or check its files, **Settings → Plugins** says so beside the plugin.
+A person who cannot open such a page sees no reason. When Weft cannot read or check its files, **Settings → Plugins** puts the plugin under **To fix** and says so.
 
 ## Personal documents from a plugin
 
@@ -297,7 +308,7 @@ In **Settings**, open **Plugins** and choose **Install Conversations**.
 Select **Conversations** in the menu to open the inbox at `/plugins/com.weft.conversations`.
 See [Conversations](/docs/crm/conversations) for channel filters, shared replies and message visibility.
 
-Once Conversations is enabled, go to **Settings → Plugins** and choose **Install conversation email** to add **Conversation email** (`com.weft.email`). See [Conversation email](/docs/crm/conversations#conversation-email) to configure a mailbox and delegate replies.
+Once Conversations is enabled, go to **Settings → Plugins** and choose **Install Shop email** to add **Conversation email** (`com.weft.email`). See [Conversation email](/docs/crm/conversations#conversation-email) to configure a mailbox and delegate replies.
 
 Once Conversations is enabled, go to **Settings → Plugins** and choose **Install WhatsApp Business** to add **WhatsApp Business** (`com.weft.whatsapp-business`). See [WhatsApp Business](/docs/crm/conversations#whatsapp-business) to configure the account, phone lines and replies.
 

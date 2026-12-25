@@ -4,6 +4,9 @@
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
+  "weft": {
+    "work": "sell"
+  },
   "exports": {
     "./leads": "./src/leads.ts",
     "./backfill": "./src/backfill.ts"

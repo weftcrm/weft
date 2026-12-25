@@ -4,6 +4,10 @@
   "private": true,
   "license": "AGPL-3.0-only",
   "type": "module",
+  "weft": {
+    "work": "sell",
+    "offered": false
+  },
   "exports": {
     "./manifest.json": "./release/manifest.json"
   },

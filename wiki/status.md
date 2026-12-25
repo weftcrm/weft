@@ -1,5 +1,9 @@
 # Status
 
+## Plugins in words
+
+[Settings, Plugins](../apps/web/app/settings/plugins.tsx) groups the plugins by the work of the shop and says in one sentence what each does. A stopped plugin is first, with the action that solves it. A card can have an optional `about` with the words of its author. There is no migration. Most official manifests still declare no reads or writes, and the page says so: see [the decision](decisions.md#settings-says-what-each-plugin-does). A notice of a new version is not built.
+
 ## WhatsApp Web
 
 [0118](../packages/core/migrations/0118_web_lines.sql) extends shared conversation queues with independent Web sessions. Refresh the Linux barrier report. [Setup and cleanup](../docs/site/content/docs/crm/conversations.mdx#whatsapp-web) cover the isolated gateway and manual phone checks. The browser fixture simulates the transport. No MCP actions are added.
