@@ -120,3 +120,46 @@
 [data-plugin-documents] select {
   max-width: 100%;
 }
+.production__part,
+.production__filled li {
+  padding: var(--space-3);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-md);
+}
+.production__part {
+  margin-block: var(--space-3);
+}
+.production__part h3 {
+  margin: 0;
+}
+.production__fields {
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+  gap: var(--space-3);
+}
+.production__note {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.production__note legend {
+  padding: 0;
+  font-weight: var(--type-body-strong-weight);
+}
+.production__note .field__hint {
+  margin-block: var(--space-1) var(--space-3);
+}
+.production__filled {
+  display: grid;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.production__filled span {
+  display: block;
+  color: var(--text-secondary);
+  font-size: var(--type-small-size);
+}

@@ -134,6 +134,13 @@ export async function documentAction(_: DocumentState, data: FormData): Promise<
           ? "Verifica il caso fiscale prima di emettere il documento."
           : "Verify the tax case before issue.",
       };
+    // The page of the order names the parts. This message says only why nothing was made.
+    if ((error as { code?: string } | null)?.code === "P3941")
+      return {
+        message: it
+          ? "Il documento per il fornitore aspetta: una parte della riga è ancora da completare sull’ordine."
+          : "The supplier document waits: a part of the line is still to complete on the order.",
+      };
     if (reason === "stale document")
       return { message: it ? "Apri la revisione più recente." : "Open the latest revision." };
     if (

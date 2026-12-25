@@ -10,6 +10,7 @@ import type { PersonActor } from "./actions.ts";
 import { ActionFailedError } from "./audit.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
+import type { PartChoice } from "./order-production.ts";
 import {
   type ProposalStart,
   QUOTE_CREATED_REF,
@@ -86,6 +87,8 @@ export interface OfferedLine {
   readonly list?: string;
   /** Something is still to choose: the line can be saved in a draft and not accepted. */
   readonly open?: boolean;
+  /** The parts open for production: the line can be signed, and they are filled on the order. */
+  readonly waiting?: readonly { readonly part: string; readonly name: LineLabel }[];
   readonly refusal?: { problem: string; part?: LineLabel; field?: LineLabel };
 }
 
@@ -224,6 +227,14 @@ export type KeyedProposal =
   | {
       readonly status: "same" | "different";
       readonly quote: NonNullable<ProposalPlace["quote"]>;
+    }
+  /** The same lines, with a choice for parts that wait. A person confirms it: nothing is saved. */
+  | {
+      readonly status: "fill";
+      readonly quote: NonNullable<ProposalPlace["quote"]>;
+      /** The latest revision of the order, or null for a draft. */
+      readonly order: string | null;
+      readonly fill: readonly PartChoice[];
     };
 
 type SavedKey =
@@ -246,7 +257,7 @@ export async function proposalOfKey(
   const contact = uuidOf(contactId, "a contact");
   const name = `weft.proposal-key:${companyId}:${pluginId}:${uuidOf(key, "a key").toLowerCase()}`;
   const proposed = JSON.stringify(lines);
-  return asViewer(pool, companyId, actor, async (client) => {
+  const answer = asViewer<KeyedProposal>(pool, companyId, actor, async (client) => {
     for (let number = 0; ; number++) {
       const id = uuidFrom(`${name}:${number}`);
       const sql = "select weft.quote_proposal_key($1, $2, $3, $4::jsonb) as found";
@@ -262,6 +273,7 @@ export async function proposalOfKey(
       if (found.status !== "closed") return found;
     }
   });
+  return answer.catch(refusal);
 }
 
 /** Whether this database can answer about a key. One that is not updated yet cannot. */

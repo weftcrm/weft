@@ -687,6 +687,12 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
           ? `Weft controlla ogni riga ${key} con le regole di questo pacchetto. Ogni riga conserva solo questi dati: ${names}.`
           : `Weft checks every line ${key} with the rules of this package. Each line keeps only this data: ${names}.`,
       );
+      if (kind.check.rows.some((row) => row.is === "production"))
+        sentences.push(
+          lang === "it"
+            ? `Un cliente può firmare una riga ${key} con una parte ancora da completare. Il testo firmato dice "da completare" per quella parte. Il documento per il fornitore aspetta finché una persona la completa sull'ordine, con una nota su chi l'ha confermata. Prodotto, misura e prezzo restano quelli firmati.`
+            : `A customer can sign a line ${key} with a part that is still to complete. The signed text says "to complete" for that part. The supplier document waits until a person completes it on the order, with a note of who confirmed it. Product, size and price stay as signed.`,
+        );
     }
   }
   for (const connector of manifest.connectors) {

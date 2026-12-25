@@ -18,6 +18,8 @@ import {
   cancelQuote,
   changePlugin,
   changeQuoteRule,
+  completeOrderPart,
+  completeQuoteLinePart,
   confirmSignature,
   createContact,
   createCustomRole,
@@ -51,6 +53,7 @@ import {
   openSignature,
   parsePrivateTrustConfig,
   parseProposal,
+  personRights,
   previewCheckedQuoteLine,
   previewQuoteProposal,
   previewQuoteShareDocument,
@@ -59,6 +62,7 @@ import {
   QuoteLineRefusedError,
   RUNTIME_ROLE,
   readOrder,
+  readOrderProduction,
   readQuoteDocument,
   readRoles,
   removeQuoteLine,
@@ -420,12 +424,12 @@ const SHEET = Buffer.concat([
   Buffer.from("%PDF-1.4\n%%EOF"),
   Buffer.from("\r\n--sheet--\r\n"),
 ]);
-const accept = (quote: string) =>
+const accept = (quote: string, by = seller) =>
   acceptQuote(
     runtime,
     business,
     company,
-    seller,
+    by,
     quote,
     (async function* () {
       yield SHEET;
@@ -562,9 +566,10 @@ it("keeps an open line in a draft that nobody can accept, sign or send", async (
 });
 
 /** A quote for the supplier with one checked line, and what its page needs to send it. */
-async function supplierQuote(data: unknown) {
+async function supplierQuote(data: unknown, signed = false) {
   const quote = await createQuote(business, company, owner, contact, "Fornitore");
   await add(quote, data, {}, owner);
+  if (signed) await accept(quote, owner);
   for (const item of (await listShareFreeTexts(business, company, owner, quote))?.texts ?? [])
     await decideShareText(business, company, owner, quote, { hash: item.hash, choice: "include" });
   const { revision, hash: shown } = await previewQuoteShareDocument(
@@ -1596,6 +1601,7 @@ it("knows every function that writes a line, a price or a line kind", async () =
     "price_withdraw",
     "quote_line_add_base",
     "quote_line_add_checked",
+    "quote_line_complete",
     "quote_line_insert",
     "quote_line_kinds_seed",
     "quote_line_remove",
@@ -2400,4 +2406,659 @@ it("names the articles of a price in the words of the card, to who may read pric
     name: null,
     item: null,
   });
+});
+
+// ---- A part open for production, completed on the order (0153) ----
+
+/** The card says that "to choose" is open for production only. */
+const TO_DO = changed((r) => {
+  const row = r.rows[3];
+  if (row) row.is = "production";
+});
+const LATER = shelf("oak", 100, halves("oil", "later"));
+const production = (quote: string, by = seller) =>
+  readOrderProduction(business, company, by, quote);
+type Made = { quote: string; order: string; line: string };
+/** An order whose signed line still has open parts. */
+async function sold(data: unknown = LATER, by = seller): Promise<Made> {
+  await rules(TO_DO);
+  const quote = await createQuote(business, company, by, contact, "Produzione");
+  await add(quote, data, {}, by);
+  await accept(quote, by);
+  const order = await createOrder(business, company, by, quote);
+  return { quote, order, line: (await stored(quote))[0]?.id as string };
+}
+const today = async (quote: string) => (await production(quote))?.window?.to as string;
+const complete = async (made: Made, change: object = {}, by = seller) =>
+  completeOrderPart(business, company, by, {
+    ...made,
+    part: "right",
+    values: { finish: "raw" },
+    confirmedBy: "Zelda Conferma",
+    via: "phone",
+    on: await today(made.quote),
+    ...change,
+  });
+const orderText = async (quote: string, by = seller) =>
+  (await readOrder(business, company, by, quote))?.document?.lines.map((one) => one.body);
+const waits = async (quote: string) =>
+  (await admin.query("select weft.production_waits($1) as waits", [quote])).rows[0]?.waits;
+/** The step that every supplier document starts with. */
+const source = (quote: string, by = seller) =>
+  asViewer(business, company, by, (client) =>
+    client.query("select weft.quote_share_source($1)", [quote]),
+  ).then(
+    () => "given",
+    (error: pg.DatabaseError) =>
+      error.code === "P3941" ? JSON.parse(error.detail ?? "{}").problem : error.code,
+  );
+
+/** Marks the line of a signed quote by hand, as no function does. */
+async function mark(quote: string) {
+  await admin.query("begin");
+  await admin.query("set local session_replication_role=replica");
+  await admin.query("update weft.quote_lines set waiting=$2 where quote_id=$1 and position=1", [
+    quote,
+    JSON.stringify([{ part: "whole", name: both("Intera", "Whole"), text: both("Olio") }]),
+  ]);
+  await admin.query("commit");
+}
+
+it("lets a customer sign with a part open for production, and says it in the text", async () => {
+  await rules(TO_DO);
+  const quote = await draft("Da completare");
+  expect(await outcome(add(quote, LATER)), "add").toBe("saved");
+  await add(quote, LATER, { language: "en" });
+  expect(await text(quote), "text").toEqual([
+    "Mensola Rovere 100 cm; Sinistra: Olio; Destra: Da scegliere · da completare",
+    "Shelf Oak 100 cm; Left: Oil; Right: To choose · to complete",
+  ]);
+  expect((await signatureOptions(business, company, seller, quote))?.problem, "sign").not.toBe(
+    "lines",
+  );
+  expect((await production(quote))?.waiting.map((one) => one.name.en)).toEqual(["Right", "Right"]);
+  const next = await revise(quote, "revision");
+  expect(await waits(next), "a copy waits too").toBe(true);
+  expect(await outcome(accept(next)), "accept").toBe("saved");
+  const shown = await box([line(LATER)]);
+  expect(shown.lines[0]).toMatchObject({ open: false, waiting: [{ part: "right" }] });
+});
+
+it("puts a withdrawn row and an open row before one that is open for production", async () => {
+  const state = async (name: string, is: string | undefined, saved: string, accepted: string) => {
+    const extra = { when: { finish: { in: ["later"] } }, ...(is && { is }) };
+    // The same row in both places: the order of the rows decides nothing.
+    for (const rows of [
+      [extra, ...TO_DO.rows],
+      [...TO_DO.rows, extra],
+    ]) {
+      await rules({ ...TO_DO, rows });
+      const quote = await draft(name);
+      expect(await outcome(add(quote, shelf("oak", 80, whole("later")))), name).toBe(saved);
+      if (saved === "saved") expect(await outcome(accept(quote)), name).toBe(accepted);
+      if (saved === "saved") expect(await waits(quote), `${name} waits`).toBe(accepted === "saved");
+    }
+  };
+  await state("withdrawn", "withdrawn", "withdrawn Whole", "");
+  await state("open", "open", "saved", "open 1 Whole");
+  await state("allowed", undefined, "saved", "saved");
+  // A field that the row does not name makes another row, as for the other states.
+  await rules(TO_DO);
+  const more = add(
+    await draft("Campo in più"),
+    shelf("oak", 80, whole("later", { colour: "white" })),
+  );
+  expect(await outcome(more), "one field more").toMatch(/^combination/);
+});
+
+it("refuses a text that says another thing than the card of today", async () => {
+  await rules(TO_DO);
+  const quote = await draft("Carta cambiata");
+  await add(quote, shelf("oak", 80, whole("later")));
+  const allowed = changed((r) => {
+    r.rows[3] = { when: { finish: { in: ["later"] } } } as (typeof r.rows)[number];
+  });
+  await rules(allowed);
+  expect(await outcome(accept(quote)), "now allowed").toBe("altered 1");
+  expect((await signatureOptions(business, company, seller, quote))?.problem).toBe("lines");
+  const other = await draft("Carta cambiata 2");
+  await add(other, shelf("oak", 80, whole("later")));
+  await rules(TO_DO);
+  expect(await outcome(accept(other)), "now waiting").toBe("altered 1");
+  // The copy of a line takes the mark of today with the text of before.
+  const copy = reviseQuote(business, company, seller, other).then((id) => accept(id));
+  expect(await outcome(copy), "a copy").toBe("altered 1");
+  // The mark is right, and the text was made with other words.
+  const words = await draft("Parole");
+  await add(words, shelf("oak", 80, whole("later")));
+  await rules({
+    ...TO_DO,
+    parts: { ...TO_DO.parts, names: { ...TO_DO.parts.names, whole: both("Unica", "Single") } },
+  });
+  expect(await outcome(accept(words)), "other words").toBe("altered 1");
+  await rules(TO_DO);
+  expect(await outcome(accept(words)), "the first words").toBe("saved");
+});
+
+it("keeps the supplier document closed until the last part is completed", async () => {
+  await rules(TO_DO);
+  const early = await createQuote(business, company, owner, contact, "Fornitore");
+  await add(early, LATER, {}, owner);
+  expect(await source(early, owner), "draft").toBe("production");
+  // A link that is already out stops when its line starts to wait.
+  const sent = await supplierQuote(shelf("oak", 80, whole("oil")), true);
+  const { url } = await sent.issue();
+  expect(await sent.opens(url), "open").toBe(true);
+  await mark(sent.quote);
+  expect(await sent.opens(url), "waiting").toBe(false);
+
+  const made = await sold(shelf("oak", 100, halves("later", "later")));
+  expect(await source(made.quote), "signed").toBe("production");
+  const order = await complete(made);
+  expect(await waits(made.quote), "one left").toBe(true);
+  expect((await production(made.quote))?.waiting.map((one) => one.part)).toEqual(["left"]);
+  expect(await source(made.quote), "one is not enough").toBe("production");
+  await complete({ ...made, order }, { part: "left", values: { finish: "oil" } });
+  expect(await waits(made.quote), "none left").toBe(false);
+  expect(await source(made.quote), "ready").not.toBe("production");
+  expect(await orderText(made.quote), "both").toEqual([
+    "Mensola Rovere 100 cm; Sinistra: Olio; Destra: Grezza",
+  ]);
+});
+
+it("issues no supplier link when a part starts to wait while the file is made", async () => {
+  const { quote, issue } = await supplierQuote(shelf("oak", 80, whole("oil")), true);
+  let asked = 0;
+  barrier.mockImplementation(async () => {
+    asked++;
+    if (asked === 2) await mark(quote);
+    return "barrier_ready";
+  });
+  const answer = await outcome(issue());
+  barrier.mockResolvedValue("barrier_ready");
+  expect(answer, "issued").toBe("production 1");
+});
+
+it("sends the supplier the words of the completed part", async () => {
+  const made = await sold(LATER, owner);
+  await complete(made);
+  const texts = await listShareFreeTexts(business, company, owner, made.quote);
+  expect(texts?.texts.map((one) => one.original)).toContain(
+    "Mensola Rovere 100 cm; Sinistra: Olio; Destra: Grezza",
+  );
+  for (const one of texts?.texts ?? [])
+    await decideShareText(business, company, owner, made.quote, {
+      hash: one.hash,
+      choice: "include",
+    });
+  const shown = await previewQuoteShareDocument(business, company, owner, made.quote);
+  expect(JSON.stringify(shown), "document").toContain("Destra: Grezza");
+  expect(JSON.stringify(shown), "no old words").not.toContain("da completare");
+});
+
+it("adds a completion with its own date and changes nothing that was signed", async () => {
+  const made = await sold();
+  const signed = async () => [
+    (await admin.query("select to_jsonb(q) q from weft.quotes q where id=$1", [made.quote])).rows,
+    (
+      await admin.query("select to_jsonb(l) l from weft.quote_lines l where quote_id=$1", [
+        made.quote,
+      ])
+    ).rows,
+    (
+      await admin.query("select to_jsonb(r) r from weft.order_revisions r where id=$1", [
+        made.order,
+      ])
+    ).rows,
+  ];
+  const before = await signed();
+  const next = await complete(made);
+  expect(await signed(), "signed").toEqual(before);
+  const after = await readOrder(business, company, seller, made.quote);
+  expect(after).toMatchObject({ id: next, revision: 2 });
+  const body = "Mensola Rovere 100 cm; Sinistra: Olio; Destra: Grezza";
+  // One line has other words. Its price, its discount, its tax and the totals are the signed ones.
+  const words = "Destra: Da scegliere · da completare";
+  const [first, second] = (
+    await admin.query(
+      "select document::text from weft.order_revisions where quote_id=$1 order by revision",
+      [made.quote],
+    )
+  ).rows.map((row) => row.document as string);
+  expect(first, "the words that were signed").toContain(words);
+  expect(second, "only the words").toBe(first?.replaceAll(words, "Destra: Grezza"));
+  expect((await orderText(made.quote))?.[0]).toBe(body);
+  const now = await production(made.quote);
+  expect(now?.waiting).toEqual([]);
+  expect(now?.filled).toEqual([
+    {
+      revision: 2,
+      position: 1,
+      name: both("Destra", "Right"),
+      text: both("; Destra: Grezza", "; Right: Raw"),
+      by: "Zelda Conferma",
+      via: "phone",
+      on: now?.window?.to,
+      at: expect.any(String),
+      writer: "Giulia",
+    },
+  ]);
+  // The history says that a part was completed, and never by whose word.
+  const { rows } = await admin.query(
+    "select f.*,b.* from weft.audit_facts f join weft.audit_content b on b.fact_id=f.id where f.action_id='core.order.completed'",
+  );
+  expect(rows.length).toBeGreaterThan(0);
+  expect(JSON.stringify(rows), "no name").not.toContain("Zelda");
+  // A later change of the order keeps the completed words.
+  await reviseOrder(business, company, seller, made.quote, next, {
+    kind: "vendite.product",
+    priceId: common,
+    category: "standard",
+    body: "Consegna",
+    quantity: 1,
+  });
+  expect((await orderText(made.quote))?.[0], "kept").toBe(body);
+  // Nobody can rewrite the note, not even with direct SQL.
+  for (const sql of [
+    "update weft.order_completions set confirmed_by='X'",
+    "delete from weft.order_completions",
+  ])
+    expect(await direct(sql, []), sql).toBe("42501");
+});
+
+it("takes one completion for each part, and says that the order changed to the second person", async () => {
+  const made = await sold(shelf("oak", 100, halves("later", "later")));
+  const both = await Promise.all([
+    outcome(complete(made)),
+    outcome(complete(made, { values: { finish: "oil" } })),
+  ]);
+  expect(both.sort(), "together").toEqual(["order_changed", "saved"]);
+  expect(await outcome(complete(made, { part: "left" })), "old page").toBe("order_changed");
+  const order = (await production(made.quote))?.order as string;
+  expect(await outcome(complete({ ...made, order })), "again").toBe("QuoteInputError");
+  expect(await outcome(complete({ ...made, order }, { part: "left" })), "the other").toBe("saved");
+});
+
+it("refuses a completion that the card or the note does not allow", async () => {
+  const made = await sold();
+  const tries = async (change: object) => outcome(complete(made, change));
+  expect(await tries({ values: { finish: "later" } }), "still open").toBe("incomplete 1 Right");
+  expect(await tries({ values: {} }), "nothing").toBe("incomplete 1 Right Finish");
+  expect(await tries({ values: { finish: "paint" } }), "no colour").toBe(
+    "incomplete 1 Right Colour",
+  );
+  expect(await tries({ values: { finish: "raw", part: "left" } }), "another part").toBe(
+    "QuoteInputError",
+  );
+  expect(await tries({ part: "left" }), "a signed part").toBe("QuoteInputError");
+  expect(await tries({ part: "none" }), "no part").toBe("QuoteInputError");
+  for (const on of ["2020-01-01", "2199-01-01"])
+    expect(await tries({ on }), on).toBe("confirmation_date");
+  for (const change of [
+    { confirmedBy: " " },
+    { confirmedBy: "x".repeat(121) },
+    { confirmedBy: "a\nb" },
+    { via: "guess" },
+    { on: "2026-02-30" },
+  ])
+    expect(await tries(change), JSON.stringify(change)).toBe("QuoteInputError");
+  const withdrawn = changed((r) => {
+    Object.assign(r.rows[3] as object, { is: "production" });
+    r.rows.push({ when: { finish: { in: ["raw"] } }, is: "withdrawn" });
+  });
+  await rules(withdrawn);
+  expect(await tries({}), "withdrawn since").toBe("withdrawn 1 Right");
+  const offered = (await production(made.quote))?.waiting[0]?.fields?.[0];
+  expect(offered, "choices").toMatchObject({ key: "finish", required: true });
+  expect(
+    Object.keys((offered as unknown as { values: object }).values),
+    "only allowed choices",
+  ).toEqual(["oil", "paint"]);
+  await admin.query("update weft.plugins set state='disabled' where plugin_id=$1", [PLUGIN]);
+  expect(await tries({}), "plugin off").toMatch(/^plugin_off/);
+  expect((await production(made.quote))?.waiting[0], "page").toMatchObject({
+    problem: "plugin_off",
+  });
+  expect(await source(made.quote), "still closed").not.toBe("given");
+  expect(await waits(made.quote), "still waits").toBe(true);
+  await admin.query("update weft.plugins set state='enabled' where plugin_id=$1", [PLUGIN]);
+  await rules(TO_DO);
+  expect(await tries({}), "allowed").toBe("saved");
+});
+
+it("lets only who may work on the order complete it", async () => {
+  const made = await sold();
+  const site = await homeSite();
+  const clerk = await actor(
+    await createPerson(business, company, owner, { name: "Lia", email: "lia@example.test" }, hash),
+  );
+  await setPersonSites(business, company, owner, clerk.id, [site]);
+  const role = async (name: string, fields: string[], operation = "read") => {
+    const id = await createCustomRole(business, company, owner, {
+      name,
+      required: false,
+      bundles: [
+        { resource: "contact", operation: "read", fields: ["name"], scope: "site" },
+        { resource: "quote", operation: "read", fields, scope: "site" },
+        ...(operation === "read"
+          ? []
+          : [{ resource: "quote", operation, fields: ["lines"], scope: "site" }]),
+      ],
+    } as never);
+    await setPersonRoles(business, company, owner, clerk.id, [id]);
+  };
+  await role("Titoli", ["title"]);
+  expect(await production(made.quote, clerk), "titles").toBeNull();
+  await role("Letture", ["title", "lines"]);
+  const read = await production(made.quote, clerk);
+  expect(read, "reader").toMatchObject({ canComplete: false, waiting: [{ fields: null }] });
+  expect(await outcome(complete(made, {}, clerk)), "reader saves").toBe("QuoteDeniedError");
+  expect(await waits(made.quote)).toBe(true);
+});
+
+it("waits for no line that the order lost, and gives the notes in the export of a person", async () => {
+  const site = await homeSite();
+  const buyer = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Nives Rosa",
+    siteId: site,
+  });
+  await rules(TO_DO);
+  const quote = await createQuote(business, company, owner, buyer, "Esportazione");
+  await add(quote, LATER, {}, owner);
+  await add(quote, LATER, {}, owner);
+  await accept(quote, owner);
+  const order = await createOrder(business, company, owner, quote);
+  const [first, second] = await stored(quote);
+  const on = (await production(quote, owner))?.window?.to as string;
+  const next = await complete({ quote, order, line: first?.id }, { on }, owner);
+  expect(await orderText(quote, owner), "one line").toEqual([
+    "Mensola Rovere 100 cm; Sinistra: Olio; Destra: Grezza",
+    "Mensola Rovere 100 cm; Sinistra: Olio; Destra: Da scegliere · da completare",
+  ]);
+  expect(await waits(quote), "the second line").toBe(true);
+  await reviseOrder(business, company, owner, quote, next, { remove: second?.id });
+  expect(await waits(quote), "removed").toBe(false);
+  // The note of another person is not in this export.
+  await complete(await sold(), { confirmedBy: "Un Altro" });
+  const confirmations = async (person: string) => {
+    const exported = await personRights(business, company, owner, person, "export");
+    return (exported as { data: Record<string, unknown> }).data.orderConfirmations;
+  };
+  const note = {
+    order: expect.any(String),
+    revision: 2,
+    line: "Mensola Rovere 100 cm; Sinistra: Olio; Destra: Grezza",
+    confirmedBy: "Zelda Conferma",
+    way: "phone",
+    date: on,
+    written: expect.any(String),
+  };
+  expect(await confirmations(buyer), "export").toEqual([note]);
+
+  // A contact with an order is never absorbed, so it is the one that stays. The order stops the
+  // erasure of the whole person, with the other contact, before anything goes.
+  const absorbed = await createContact(business, company, owner, {
+    kind: "person",
+    name: "Nives R.",
+    siteId: site,
+  });
+  await mergeContacts(business, company, owner, buyer, absorbed);
+  expect(await confirmations(buyer), "merged").toEqual([note]);
+  expect(await personRights(business, company, owner, buyer, "erase", 2), "erasure").toMatchObject({
+    review: true,
+  });
+  const { rows } = await admin.query(
+    `select (select count(*)::int from weft.contacts where id in ($1,$2) and erased_at is null) people,
+       (select array_agg(confirmed_by) from weft.order_completions where quote_id=$3) notes`,
+    [buyer, absorbed, quote],
+  );
+  expect(rows, "nothing went").toEqual([{ people: 2, notes: ["Zelda Conferma"] }]);
+});
+
+/** A proposal of one plank with these two parts, for this key. */
+const plank = (key: string, left: string, right: string, more: Parameters<typeof ask>[2] = {}) =>
+  ask(key, [line(shelf("oak", 100, halves(left, right)))], more);
+const fill = (quote: string, choice: object, by = seller) =>
+  completeQuoteLinePart(business, company, by, { quote, ...choice } as never);
+
+it("opens the completion of a draft for a key that fills only its open parts", async () => {
+  await rules(TO_DO);
+  const key = randomUUID();
+  const quote = await free(key, "new");
+  await keep(quote, [line(shelf("oak", 100, halves("later", "later")), { quantity: 2 })]);
+  const [saved] = await stored(quote);
+  const written = [await count("quote_lines"), await count("action_attempts")];
+  const one = { line: saved.id, part: "right", values: { finish: "raw" } };
+  const opened = await plank(key, "later", "raw");
+  expect(opened, "one part").toEqual({
+    status: "fill",
+    quote: expect.objectContaining({ id: quote }),
+    order: null,
+    fill: [one],
+  });
+  expect(await plank(key, "later", "raw"), "a second press").toEqual(opened);
+  expect(await plank(key, "oil", "raw"), "two parts").toMatchObject({
+    fill: [{ ...one, part: "left", values: { finish: "oil" } }, one],
+  });
+  expect((await plank(key, "later", "later")).status, "nothing new").toBe("same");
+  expect(
+    [await count("quote_lines"), await count("action_attempts")],
+    "nothing is written",
+  ).toEqual(written);
+  // A choice that the card refuses opens nothing.
+  expect(await outcome(plank(key, "later", "paint")), "refused").toBe("incomplete 1 Right Colour");
+  expect((await production(quote))?.canComplete, "draft").toBe(true);
+
+  // Nothing changes in a draft that the customer has, for example in a letter.
+  await admin.query(
+    `insert into weft.quote_letters(company_id,quote_id,revision,body,body_hash,send_state)
+       values ($1,$2,1,'Buongiorno',sha256('a'),'sent')`,
+    [company, quote],
+  );
+  expect(await outcome(plank(key, "later", "raw")), "held").toBe("QuoteHeldError");
+  expect(await outcome(fill(quote, one)), "held save").toBe("QuoteHeldError");
+  expect((await stored(quote))[0], "held line").toEqual(saved);
+  await admin.query("update weft.quote_letters set send_state='approved' where quote_id=$1", [
+    quote,
+  ]);
+
+  // The price of the list is another one now. The line keeps the one that it was saved with.
+  const amount = async () =>
+    (
+      await admin.query(
+        "select unit_minor,quantity,net_minor,vat_minor,gross_minor from weft.quote_lines where quote_id=$1",
+        [quote],
+      )
+    ).rows;
+  const before = await amount();
+  const listed = price("oak 100");
+  await admin.query("update weft.prices set amount_minor=amount_minor+100 where id=$1", [
+    listed.id,
+  ]);
+  try {
+    expect(await outcome(fill(quote, one)), "price kept").toBe("saved");
+  } finally {
+    await admin.query("update weft.prices set amount_minor=amount_minor-100 where id=$1", [
+      listed.id,
+    ]);
+  }
+  expect(await amount(), "the amounts").toEqual(before);
+  const [now] = await stored(quote);
+  expect(now, "the line").toMatchObject({ id: saved.id, price_id: saved.price_id });
+  expect(now.data.parts).toEqual(halves("later", "raw"));
+  expect(now.body).toBe(
+    "Mensola Rovere 100 cm; Sinistra: Da scegliere · da completare; Destra: Grezza",
+  );
+  // The part is closed now: the second tablet and another value change nothing.
+  expect(await outcome(fill(quote, one)), "twice").toBe("quote_changed");
+  expect((await plank(key, "later", "oil")).status, "a closed part").toBe("different");
+  expect((await plank(key, "later", "raw")).status, "the same").toBe("same");
+  expect((await plank(key, "oil", "raw")).status, "the other part").toBe("fill");
+  // The next revision of the quote is still the one of the key.
+  const revised = await reviseQuote(business, company, seller, quote);
+  expect(await plank(key, "oil", "raw"), "revised").toMatchObject({
+    status: "fill",
+    quote: { id: revised },
+  });
+  const [copy] = await stored(revised);
+  const left = { line: copy.id, part: "left", values: { finish: "oil" } };
+  expect(await outcome(fill(quote, { ...left, line: now.id })), "old").toBe("quote_changed");
+  expect(await outcome(fill(revised, { ...left, values: { finish: "later" } })), "still open").toBe(
+    "incomplete 1 Left",
+  );
+  await fill(revised, left);
+  expect((await production(revised))?.waiting, "complete").toEqual([]);
+  expect((await plank(key, "oil", "raw")).status, "still the key").toBe("same");
+  await accept(revised);
+  expect(await outcome(fill(revised, left)), "signed").toBe("quote_changed");
+});
+
+it("opens the completion of an order for a key, and only for who may complete it", async () => {
+  await rules(TO_DO);
+  const key = randomUUID();
+  const quote = await free(key, "new");
+  await keep(quote, [line(shelf("oak", 100, halves("later", "later")))]);
+  await accept(quote);
+  expect((await plank(key, "later", "raw")).status, "no order yet").toBe("same");
+  const order = await createOrder(business, company, seller, quote);
+  const id = (await stored(quote))[0]?.id;
+  const one = { line: id, part: "right", values: { finish: "raw" } };
+  expect(await plank(key, "later", "raw"), "order").toMatchObject({
+    status: "fill",
+    order,
+    fill: [one],
+  });
+  const clerk = await actor(
+    await createPerson(
+      business,
+      company,
+      owner,
+      { name: "Rita", email: "rita@example.test" },
+      hash,
+    ),
+  );
+  await setPersonSites(business, company, owner, clerk.id, [await homeSite()]);
+  const reads = await createCustomRole(business, company, owner, {
+    name: "Solo lettura",
+    required: false,
+    bundles: [
+      { resource: "contact", operation: "read", fields: ["name"], scope: "site" },
+      { resource: "quote", operation: "read", fields: ["title", "lines"], scope: "site" },
+    ],
+  } as never);
+  await setPersonRoles(business, company, owner, clerk.id, [reads]);
+  expect(await plank(key, "later", "raw", { by: clerk }), "a reader").toEqual({ status: "exists" });
+  expect((await plank(key, "later", "later", { by: clerk })).status, "reads").toBe("same");
+  expect(await outcome(fill(quote, one, clerk)), "a reader fills").not.toBe("saved");
+  // The other tablet fills one part. The next press has the order of now, and only the other part.
+  const next = await complete({ quote, order, line: id });
+  expect(await plank(key, "oil", "raw"), "one left").toMatchObject({
+    status: "fill",
+    order: next,
+    fill: [{ line: id, part: "left", values: { finish: "oil" } }],
+  });
+  expect((await plank(key, "later", "oil")).status, "a completed part").toBe("same");
+});
+
+it("gives each saved line the proposed line that changes it least", async () => {
+  await rules(TO_DO);
+  const key = randomUUID();
+  const quote = await free(key, "new");
+  await keep(quote, [line(LATER), line(LATER)]);
+  await accept(quote);
+  const order = await createOrder(business, company, seller, quote);
+  const [first, second] = await stored(quote);
+  await complete({ quote, order, line: first.id });
+  const both = (...rights: string[]) =>
+    ask(
+      key,
+      rights.map((right) => line(shelf("oak", 100, halves("oil", right)))),
+    );
+  const other = [{ line: second.id, part: "right", values: { finish: "oil" } }];
+  expect(await both("raw", "oil"), "in order").toMatchObject({ status: "fill", fill: other });
+  expect(await both("oil", "raw"), "turned").toMatchObject({ status: "fill", fill: other });
+  expect((await both("later", "raw")).status, "nothing for the open one").toBe("same");
+  // Another value that the card leaves for production is no choice.
+  await rules(
+    changed((r) => {
+      const row = r.rows[3];
+      if (row) row.is = "production";
+      r.rows.push({ when: { finish: { in: ["oil"] } }, is: "production" });
+    }),
+  );
+  expect((await both("raw", "oil")).status, "another open value").toBe("same");
+});
+
+it("lets only who may write the quote fill a part of a draft", async () => {
+  await rules(TO_DO);
+  const quote = await draft("Bozza");
+  await add(quote, LATER);
+  const [saved] = await stored(quote);
+  const choice = { line: saved.id, part: "right", values: { finish: "raw" } };
+  const clerk = await actor(
+    await createPerson(
+      business,
+      company,
+      owner,
+      { name: "Ada", email: "drafts.elsewhere@example.test" },
+      hash,
+    ),
+  );
+  await setPersonSites(business, company, owner, clerk.id, [
+    await createSite(business, company, owner, "Altrove"),
+  ]);
+  const sales = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+  await setPersonRoles(business, company, owner, clerk.id, [sales?.id as string]);
+  expect(await outcome(fill(quote, choice, clerk)), "another site").toBe("QuoteDeniedError");
+  const extra = { ...choice, values: { finish: "raw", part: "left" } };
+  expect(await outcome(fill(quote, extra)), "another part").not.toBe("saved");
+  expect(await outcome(fill(quote, { ...choice, part: "left" })), "a closed part").toBe(
+    "quote_changed",
+  );
+  expect((await stored(quote))[0], "unchanged").toEqual(saved);
+  await fill(quote, choice);
+  expect((await stored(quote))[0].data.parts).toEqual(halves("oil", "raw"));
+});
+
+it("finds the quote of a key whatever completed its open part", async () => {
+  await rules(TO_DO);
+  const key = randomUUID();
+  const open = [line(LATER), line(shelf("pine", 80, whole("raw")))];
+  const id = await free(key, "new");
+  await keep(id, open);
+  await accept(id);
+  const order = await createOrder(business, company, seller, id);
+  await complete({ quote: id, order, line: (await stored(id))[0]?.id });
+  const asks = async (left: string, right: string) =>
+    (await ask(key, [line(shelf("oak", 100, halves(left, right))), open[1] as CheckedLineInput]))
+      .status;
+  for (const right of ["later", "raw", "oil"]) expect(await asks("oil", right), right).toBe("same");
+  expect(await asks("raw", "raw"), "a signed part").toBe("different");
+  // Two lines that differ only in the open part of one: each finds its own.
+  const twin = randomUUID();
+  const lines = [line(LATER), line(shelf("oak", 100, halves("oil", "raw")))];
+  await keep(await free(twin, "twins"), lines);
+  const pair = (one: string, two: string) =>
+    ask(
+      twin,
+      [one, two].map((right) => line(shelf("oak", 100, halves("oil", right)))),
+    );
+  expect((await pair("oil", "raw")).status, "in order").toBe("fill");
+  expect((await pair("raw", "oil")).status, "turned").toBe("fill");
+  expect((await pair("oil", "oil")).status, "none for the closed line").toBe("different");
+  const double = randomUUID();
+  await keep(await free(double, "double"), [line(LATER), line(LATER)]);
+  const twice = [halves("oil", "raw"), halves("raw", "raw")].map((x) => line(shelf("oak", 100, x)));
+  expect((await ask(double, twice)).status, "one line for two").toBe("different");
+});
+
+it("shows no open parts on a database without the function", async () => {
+  const name = "weft.order_production(uuid)";
+  await admin.query(`alter function ${name} rename to order_production_away`);
+  try {
+    expect(await production(randomUUID())).toBeNull();
+  } finally {
+    await admin.query("alter function weft.order_production_away(uuid) rename to order_production");
+  }
 });

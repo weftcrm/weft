@@ -20,6 +20,7 @@ export function QuoteLetterShare({
   letter,
   share,
   bound,
+  waiting = false,
   texts,
   mail,
   writable,
@@ -29,6 +30,8 @@ export function QuoteLetterShare({
   quoteId: string;
   letter: QuoteLetter | null;
   bound?: boolean;
+  /** A part is open for production, so there is no document to make yet. */
+  waiting?: boolean;
   share: QuoteShareView | null;
   texts: readonly ShareFreeText[];
   mail: readonly LetterMailTarget[];
@@ -99,7 +102,8 @@ export function QuoteLetterShare({
         <section className="room__section" id="share" data-quote-share="">
           <h2 className="room__heading">{t("quotes.share.heading")}</h2>
           <p className="field__hint">{t("quotes.share.hint")}</p>
-          {texts.map((item) => (
+          {/* The completion changes these texts, so the decisions wait for the last part. */}
+          {(waiting ? [] : texts).map((item) => (
             <form
               key={item.hash}
               action={decideShareTextAction}
@@ -155,7 +159,12 @@ export function QuoteLetterShare({
           ) : (
             <p className="room__text">{t("quotes.share.empty")}</p>
           )}
-          {writable ? (
+          {waiting ? (
+            <p className="form__notice" data-quote-share-waits="">
+              {t("quotes.share.waits")}
+            </p>
+          ) : null}
+          {writable && !waiting ? (
             <ShareIssueForm
               quoteId={quoteId}
               live={share?.live === true}
@@ -169,6 +178,7 @@ export function QuoteLetterShare({
               problems={{
                 share_field: t("quotes.notice.share_field"),
                 share_line: t("quotes.notice.share_line"),
+                share_production: t("quotes.share.waits"),
                 share_undecided: t("quotes.notice.share_undecided"),
                 share_changed: t("quotes.notice.share_changed"),
                 share_unprintable: t("quotes.notice.share_unprintable"),

@@ -486,8 +486,8 @@ async function propose({ id, lines, options }) {
   // That page shows the name. After "Shared screen" or a return, only a new press may open it.
   if (period !== mine) reply = undefined, code = 0;
   const { status, text, href } = reply || { status: code === 403 ? "session" : "unavailable", text: config.text.lost };
-  if (status === "ok") {
-    answer("opened");
+  if (status === "ok" || status === "completion") {
+    answer(status === "ok" ? "opened" : status);
     return location.assign(href);
   }
   if (text) note(text);

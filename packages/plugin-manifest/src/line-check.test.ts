@@ -162,3 +162,51 @@ it("refuses free text, prices and a printed text that a quote line cannot hold",
     }),
   ).toBe(".text.it");
 });
+
+it("accepts a part that is open for production, and tells the owner what it means", () => {
+  const later = (rules: any) => {
+    rules.parts.fields[0].values.later = both("Later");
+    rules.rows.push({ when: { finish: { in: ["later"] } }, is: "production" });
+  };
+  expect(validate(card(later))).toBe(true);
+  const told = (change: Parameters<typeof card>[0], lang: "en" | "it") => {
+    const checked = checkManifestJson(JSON.stringify(card(change)));
+    if (!checked.ok) throw Error(JSON.stringify(checked.issues));
+    return JSON.stringify(summarize(checked.manifest, lang));
+  };
+  expect(told(later, "en")).toContain("with a part that is still to complete");
+  expect(told(later, "it")).toContain("con una parte ancora da completare");
+  // A card without the statement says nothing new.
+  expect(told(() => undefined, "en")).not.toContain("still to complete");
+  // Product, size and price are signed, so a line without parts has nothing to leave open.
+  expect(
+    issue((r) => {
+      delete r.parts;
+      r.rows = [{ when: {} }, { when: { model: { in: ["oak"] } }, is: "production" }];
+    }),
+  ).toBe(".rows");
+});
+
+it("counts the words of an open part in the longest text", () => {
+  /** Two parts with the longest names and values, and `length` characters of text. */
+  const sized = (length: number, is?: string) =>
+    issue((r) => {
+      const name = both("N".repeat(40));
+      r.fields[0].values = { oak: name };
+      r.text = both(`${"T".repeat(length)}${"{model}".repeat(4)}`);
+      r.parts.names = { left: name, right: name };
+      r.parts.fields = ["finish", "colour"].map((key) => ({
+        key,
+        name: both(key),
+        values: { raw: name },
+      }));
+      r.rows.push({ when: { finish: { in: ["raw"] } }, ...(is && { is }) });
+    });
+  const fits = (is?: string) => {
+    let length = 1;
+    while (sized(length, is) === "accepted") length++;
+    return length;
+  };
+  // " · da completare" for each of the two parts.
+  expect(fits() - fits("production")).toBe(2 * " · da completare".length);
+});

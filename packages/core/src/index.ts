@@ -1082,6 +1082,19 @@ export {
   templateProblem,
 } from "./numbering.ts";
 export {
+  CONFIRMATION_WAYS,
+  type ConfirmationWay,
+  completeOrderPart,
+  completeQuoteLinePart,
+  type FilledPart,
+  type OrderProduction,
+  type PartChoice,
+  type PartCompletion,
+  type PartField,
+  readOrderProduction,
+  type WaitingPart,
+} from "./order-production.ts";
+export {
   instalments,
   type PaymentInput,
   type PaymentView,

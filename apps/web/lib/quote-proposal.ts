@@ -53,6 +53,8 @@ export interface BoxView {
     readonly name: string;
     readonly choices: readonly { name: string; value: string }[];
     readonly open: boolean;
+    /** The parts that a customer can sign without. They are completed on the order. */
+    readonly waiting: readonly string[];
     /** Why this line cannot be saved. */
     readonly problem?: string;
     readonly price?: string;
@@ -145,22 +147,25 @@ export async function showProposal(
           value: id,
           label: `${label[locale]} · ${formatMinor(BigInt(rate_bps), locale).replace(/[.,]00$/, "")}%`,
         })),
-        lines: found.lines.map(({ name, choices, summary, list, open, refusal }, index) => ({
-          name: name?.[locale] ?? t("quotes.proposal.line"),
-          choices: choices.map((choice) => ({
-            name: choice.part
-              ? `${choice.part[locale]} · ${choice.name[locale]}`
-              : choice.name[locale],
-            value: choice.value[locale],
-          })),
-          open: open === true,
-          ...(refusal && { problem: lineSentence(t, refusal.problem, index + 1) }),
-          ...(summary && {
-            price: amount(summary.grossMinor),
-            unit: `${list} · ${amount(summary.amountMinor)}`,
-            seen: summary,
+        lines: found.lines.map(
+          ({ name, choices, summary, list, open, waiting, refusal }, index) => ({
+            name: name?.[locale] ?? t("quotes.proposal.line"),
+            choices: choices.map((choice) => ({
+              name: choice.part
+                ? `${choice.part[locale]} · ${choice.name[locale]}`
+                : choice.name[locale],
+              value: choice.value[locale],
+            })),
+            open: open === true,
+            waiting: (waiting ?? []).map((part) => part.name[locale]),
+            ...(refusal && { problem: lineSentence(t, refusal.problem, index + 1) }),
+            ...(summary && {
+              price: amount(summary.grossMinor),
+              unit: `${list} · ${amount(summary.amountMinor)}`,
+              seen: summary,
+            }),
           }),
-        })),
+        ),
         total: amount(payableMinor),
         seenTotal: seenTotal(found.totals),
         drafts: found.drafts,

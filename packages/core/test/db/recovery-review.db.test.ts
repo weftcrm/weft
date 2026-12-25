@@ -214,6 +214,8 @@ const MARKS: Record<string, string> = {
     sms_codes.max_attempts`,
   "is a finished or lost call": "direct_calls.lease_until",
   "is erasure": "audit_retention.next_pass file_byte_drops.retry_after",
+  "is a part that a person completes for production":
+    "order_completions.waiting quote_lines.waiting",
   "is a setting": "web_reminder_sites.plan_at",
 };
 it("knows every mark of waiting work, whatever consumes it", async () => {

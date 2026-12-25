@@ -221,6 +221,12 @@ export function ProposalBox({
                     <span>{shown.problem ?? t("quotes.proposal.open")}</span>
                   </p>
                 ) : null}
+                {shown.waiting.length > 0 && !shown.open ? (
+                  <p className="proposal__warning">
+                    <Icon name="alert" size={15} />
+                    <span>{t("quotes.proposal.waiting", { parts: shown.waiting.join(", ") })}</span>
+                  </p>
+                ) : null}
                 <div className="proposal__fields">
                   {select(
                     `${at}category`,
@@ -251,8 +257,16 @@ export function ProposalBox({
                 {shown.price ? <strong>{shown.price}</strong> : null}
                 {shown.unit ? <span>{shown.unit}</span> : null}
                 {shown.seen ? (
-                  <span className={`badge ${shown.open ? "badge--amber" : "badge--green"}`}>
-                    {t(shown.open ? "quotes.proposal.toComplete" : "quotes.proposal.complete")}
+                  <span
+                    className={`badge ${shown.open || shown.waiting.length ? "badge--amber" : "badge--green"}`}
+                  >
+                    {t(
+                      shown.open
+                        ? "quotes.proposal.toComplete"
+                        : shown.waiting.length
+                          ? "quotes.proposal.afterSignature"
+                          : "quotes.proposal.complete",
+                    )}
                   </span>
                 ) : null}
                 <button
