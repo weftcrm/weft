@@ -20,6 +20,7 @@ import {
   CONVERSATION_QUEUE_GRANTS,
   CREDENTIAL_GRANTS,
   DEAL_GRANTS,
+  DETAILS_GRANTS,
   DIRECTORY_GRANT,
   HANDOVER_GRANTS,
   IMPORT_CREDENTIAL_RUNTIME_GRANTS,
@@ -256,6 +257,7 @@ describe("rollout", () => {
               !IMPORT_GRANTS.includes(grant) &&
               !HANDOVER_GRANTS.includes(grant) &&
               !CONVERSATION_QUEUE_GRANTS.includes(grant) &&
+              !DETAILS_GRANTS.includes(grant) &&
               grant !== BULK_STATUS_GRANT &&
               grant !== DIRECTORY_GRANT &&
               !ROOM_GRANTS.includes(grant) &&

@@ -271,7 +271,8 @@ export function Thread({
   const web = selected.channelKind === "whatsapp_web";
   const closed = web && selected.state === "archived";
   const mayAnswer = state?.mayAnswer ?? true;
-  const canReply = (!queue || (queue.mine && !closed)) && !state?.opposed && mayAnswer;
+  const reads = !mayAnswer || !!state?.left;
+  const canReply = (!queue || (queue.mine && !closed)) && !state?.opposed && !reads;
   const windowOver = !!queue && !queue.withinWindow;
   const canWrite = canReply && !(windowOver && web);
   const acts = queue && !(queue.cover && selected.state === "archived");
@@ -301,7 +302,7 @@ export function Thread({
         ? t("conversations.reply.nobody")
         : queue && !queue.mine
           ? t("conversations.reply.other")
-          : !mayAnswer
+          : reads
             ? t("conversations.reply.reads")
             : windowOver && web
               ? t("webLine.closed")

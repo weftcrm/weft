@@ -278,7 +278,7 @@ export const ordinary = [
   write(
     "contact.phone_change",
     "core.contact.phone_changed@1",
-    "changePhoneAction",
+    "changeDetailsAction",
     "changeContactPhone",
     "contact_change_phone",
     "contact, channel, number",
@@ -778,6 +778,11 @@ export const exclusions = [
     "Take a contact over from a colleague in Weft.",
     "contact.taken",
     "offerTakeAction takeContactAction",
+  ),
+  exclude(
+    "Correct the name, kind, source, address and email addresses of a contact in Weft. An assistant changes a phone number with contact.phone_change.",
+    "contact.details_changed",
+    "checkDetailsAction",
   ),
   exclude(
     "Use Weft to change record definitions, records and record links.",

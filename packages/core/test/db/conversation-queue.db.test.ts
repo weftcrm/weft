@@ -498,6 +498,7 @@ describe("what a person may do in an open conversation", { timeout: STEPS }, () 
     expect(await state(anna, thread)).toEqual({
       waits: true,
       mayAnswer: true,
+      left: false,
       opposed: false,
       cleared: null,
       contacts: [],

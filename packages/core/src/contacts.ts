@@ -285,7 +285,10 @@ export type ContactProblem =
   | "relation"
   | "passed"
   | "family"
-  | "stays";
+  | "stays"
+  | "changed"
+  | "held"
+  | "kind_closed";
 
 /** A value the database would refuse, found before the call. */
 export class ContactInputError extends TypeError {
@@ -395,6 +398,15 @@ export function normalizeContactName(value: unknown): string | null {
   return name;
 }
 
+/** The address of a contact on one line, null when empty, or a ContactInputError. */
+export function contactAddress(value: unknown): string | null {
+  const address = line(value);
+  if (address.length > CONTACT_LIMITS.address || CONTROL.test(address)) {
+    throw new ContactInputError("address");
+  }
+  return address || null;
+}
+
 /** The input of core.contact.created@1 for `contact`, or a ContactInputError. */
 export function contactInput(contact: NewContact): ContactInput {
   if (!isContactKind(contact.kind)) throw new ContactInputError("kind");
@@ -406,10 +418,7 @@ export function contactInput(contact: NewContact): ContactInput {
     if (!isContactSource(contact.source)) throw new ContactInputError("source");
     source = contact.source;
   }
-  const address = line(contact.address);
-  if (address.length > CONTACT_LIMITS.address || CONTROL.test(address)) {
-    throw new ContactInputError("address");
-  }
+  const address = contactAddress(contact.address);
   let email: string | null = null;
   if (line(contact.email) !== "") {
     email = normalizeContactEmail(contact.email);
@@ -420,7 +429,7 @@ export function contactInput(contact: NewContact): ContactInput {
     phone = normalizeContactPhone(contact.phone);
     if (phone === null) throw new ContactInputError("phone");
   }
-  return { kind: contact.kind, name, source, address: address || null, siteId, email, phone };
+  return { kind: contact.kind, name, source, address, siteId, email, phone };
 }
 
 /**

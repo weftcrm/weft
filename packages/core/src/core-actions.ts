@@ -1873,6 +1873,25 @@ const CONTACT_TAKEN: ActionDef<TakeInput> = {
   },
 };
 
+/** One save of the data of a contact (contact-details.ts): the inverse is another save. */
+const CONTACT_DETAILS_CHANGED: ActionDef<{ changes: readonly unknown[] }> = {
+  id: "core.contact.details_changed",
+  version: 1,
+  target: "contact",
+  allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["name"] } },
+  undo: { kind: "inverse", action: "core.contact.details_changed@1" },
+  content: { keepDays: 365 },
+  statements: { change_details: "select weft.contact_change_details($1, $2, $3) as previous" },
+  async run(data, call) {
+    const result = await data.run<{ previous: string[] }>("change_details", [
+      call.callId,
+      call.target.id,
+      JSON.stringify(call.input.changes),
+    ]);
+    return { content: { previous: result.rows[0]?.previous } };
+  },
+};
+
 const CONTACT_PHONE_CHANGED: ActionDef<{ channel: string; phone: string }> = {
   id: "core.contact.phone_changed",
   version: 1,
@@ -2326,6 +2345,7 @@ const CORE = createActionRegistry([
   CONTACT_RELATION_CHANGED,
   CONTACT_HANDED_OVER,
   CONTACT_TAKEN,
+  CONTACT_DETAILS_CHANGED,
   CONTACT_PHONE_CHANGED,
   AUDIT_SEARCH,
   ...RECORD_ACTIONS,
@@ -2799,6 +2819,8 @@ export const CONTACT_RELATION_CHANGED_REF = "core.contact.relation_changed@1";
 export const CONTACT_HANDED_OVER_REF = "core.contact.handed_over@1";
 /** A colleague takes a contact over (contact-handover.ts). */
 export const CONTACT_TAKEN_REF = "core.contact.taken@1";
+/** A person corrects the data of a contact (contact-details.ts). */
+export const CONTACT_DETAILS_CHANGED_REF = "core.contact.details_changed@1";
 
 /** Enrolling the code of an authenticator app (two-factor.ts). */
 export const TWO_FACTOR_ENROLLED_REF = "core.two_factor.enrolled@1";

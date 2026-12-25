@@ -34,9 +34,13 @@ export interface NewContactFormTexts {
   readonly title: string;
   readonly seen: string;
   readonly reference: string;
-  readonly take: string;
-  readonly takeConfirm: string;
-  readonly takeFailed: string;
+}
+
+/** Only the form of a new contact has it: a correction takes no contact over. */
+export interface TakeOver {
+  readonly offer: (form: FormData) => Promise<TakeAnswer>;
+  readonly take: (form: FormData) => Promise<TakeAnswer>;
+  readonly texts: { readonly take: string; readonly confirm: string; readonly failed: string };
 }
 
 /**
@@ -50,13 +54,10 @@ function Take({
   take,
   onStep,
   texts,
-}: {
+}: TakeOver & {
   values: () => FormData;
-  offer: (form: FormData) => Promise<TakeAnswer>;
-  take: (form: FormData) => Promise<TakeAnswer>;
   /** Tells the form whether the confirmation is open. */
   onStep: (confirming: boolean) => void;
-  texts: NewContactFormTexts;
 }) {
   const [answer, setAnswer] = useState<TakeAnswer | null>(null);
   const [family, setFamily] = useState(false);
@@ -84,7 +85,7 @@ function Take({
       } catch (error) {
         // The page of the contact, once it is taken.
         unstable_rethrow(error);
-        setAnswer({ refused: texts.takeFailed });
+        setAnswer({ refused: texts.failed });
       }
     });
 
@@ -143,7 +144,7 @@ function Take({
             ])
           }
         >
-          {texts.takeConfirm}
+          {texts.confirm}
         </button>
       </div>
     </>
@@ -153,15 +154,13 @@ function Take({
 export function NewContactForm({
   action,
   check,
-  offer,
-  take,
+  takeOver,
   texts,
   children,
 }: {
   action: (form: FormData) => Promise<void>;
   check: (form: FormData) => Promise<DuplicateWarning | null>;
-  offer: (form: FormData) => Promise<TakeAnswer>;
-  take: (form: FormData) => Promise<TakeAnswer>;
+  takeOver?: TakeOver;
   texts: NewContactFormTexts;
   children: ReactNode;
 }) {
@@ -247,13 +246,11 @@ export function NewContactForm({
               {note}
             </p>
           ))}
-          {warning.take ? (
+          {warning.take && takeOver ? (
             <Take
               values={() => new FormData(form.current ?? undefined)}
-              offer={offer}
-              take={take}
               onStep={setConfirming}
-              texts={texts}
+              {...takeOver}
             />
           ) : null}
         </div>

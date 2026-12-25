@@ -404,6 +404,8 @@ export interface ConversationState {
   /** The customer waits, or a message did not leave. */
   readonly waits: boolean;
   readonly mayAnswer: boolean;
+  /** The contact does not have the number or the address of this conversation any more. */
+  readonly left?: boolean;
   /** Weft may not write to this person any more. */
   readonly opposed: boolean;
   /** "No reply needed", while it can go back. */

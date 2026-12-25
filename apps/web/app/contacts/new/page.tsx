@@ -74,17 +74,21 @@ export default async function NewContactPage({
           <NewContactForm
             action={createContactAction}
             check={checkDuplicatesAction}
-            offer={offerTakeAction}
-            take={takeContactAction}
+            takeOver={{
+              offer: offerTakeAction,
+              take: takeContactAction,
+              texts: {
+                take: t("contacts.take"),
+                confirm: t("contacts.take.confirm"),
+                failed: t("contacts.take.denied"),
+              },
+            }}
             texts={{
               submit: t("contacts.new.submit"),
               reference: CONTACT_CREATED_REF,
               confirm: t("contacts.duplicates.confirm"),
               title: t("contacts.duplicates.title"),
               seen: t("contacts.duplicates.seen"),
-              take: t("contacts.take"),
-              takeConfirm: t("contacts.take.confirm"),
-              takeFailed: t("contacts.take.denied"),
             }}
           >
             <FormError text={errorText} />

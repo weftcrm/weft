@@ -62,7 +62,9 @@ import {
   addNoteAction,
   bulkStatusAction,
   changeAppointmentAction,
+  changeDetailsAction,
   changeTaskAction,
+  checkDetailsAction,
   checkDuplicatesAction,
   createContactAction,
   findContactsAction,
@@ -1309,6 +1311,196 @@ describe("duplicates on the web", () => {
       "Too many duplicate checks in a short time: contacts you do not see are not compared on this page for now.",
     );
     expectLacks(limited, "Already present at another site");
+  });
+});
+
+describe("the correction of a contact on the web", () => {
+  /** A contact of Giulia, at Milano. */
+  async function added(entries: Record<string, string>): Promise<string> {
+    as(full.giulia);
+    await createContactAction(form({ ...ANNA, site: sites.Milano as string, ...entries })).catch(
+      () => undefined,
+    );
+    return await contactNamed(entries.name as string);
+  }
+
+  /** What the window of `cookie` sends without a change, with `entries` written over it. */
+  async function written(
+    cookie: string | undefined,
+    contact: string,
+    entries: Record<string, string> = {},
+  ): Promise<FormData> {
+    const html = await page(cookie, contact);
+    const sent = form({ contact });
+    const plain = (value: string) => value.replaceAll("&amp;", "&").replaceAll("&#x27;", "'");
+    for (const [, name, value] of html.matchAll(/name="was:([^"]+)" value="([^"]*)"/g)) {
+      sent.set(`was:${name}`, plain(value as string));
+      sent.set(name as string, plain(value as string));
+    }
+    for (const [name, value] of Object.entries(entries)) {
+      const only = [...sent.keys()].find((key) => key.startsWith(`${name}:`));
+      sent.set(only ?? name, value);
+    }
+    return sent;
+  }
+
+  const at = (contact: string, answer: string) => ({
+    redirect: `/contacts/${contact}?${answer}#contact-channels`,
+  });
+
+  it("Giulia corrects name, source, address, email and phone in one save, and takes it all back", async () => {
+    const id = await added({
+      name: "Bianca",
+      email: "bianca@example.test",
+      phone: "+39 02 555 01",
+    });
+    expectHolds(await page(full.giulia, id), "Edit contact data");
+    const sent = await written(full.giulia, id, {
+      name: "Bianca Esempio",
+      source: "",
+      address: "Via Esempio 1",
+      email: "bianca.esempio@example.test",
+      phone: "+39 02 555 02",
+    });
+    as(full.giulia);
+    await expectEnds(changeDetailsAction(sent), at(id, "done=corrected"));
+    const after = await page(full.giulia, id, { done: "corrected" });
+    expectHolds(after, "The data of the contact was saved.");
+    for (const value of ["Bianca Esempio", "Via Esempio 1", "bianca.esempio@example.test"])
+      expectHolds(after, value);
+    expectHolds(after, "Phone: from “+39 02 555 01” to “+39 02 555 02”");
+
+    const fact = await admin.query<{ id: string }>(
+      "select id::text from weft.audit_facts where target_id=$1 and action_id='core.contact.details_changed'",
+      [id],
+    );
+    const undo = form({ kind: "contact", record: id, fact: fact.rows[0]?.id as string });
+    as(full.giulia);
+    await expectEnds(undoHistoryAction(undo), {
+      redirect: `/contacts/${id}?historyAnswer=undone#record-history`,
+    });
+    const back = await page(full.giulia, id);
+    expectHolds(back, '<h1 class="room__title">Bianca</h1>');
+    expectHolds(back, '<a href="mailto:bianca@example.test">bianca@example.test</a>');
+  });
+
+  it("the second of two people reads that the data changed, and nothing of theirs is written", async () => {
+    const id = await added({ name: "Dora", email: "dora@example.test", phone: "+39 02 555 03" });
+    const first = await written(full.giulia, id, { name: "Dora Esempio" });
+    const second = await written(full.marco, id, { name: "Dora Prova", address: "Via Prova 2" });
+    as(full.giulia);
+    await expectEnds(changeDetailsAction(first), at(id, "done=corrected"));
+    as(full.marco);
+    const error = await changeDetailsAction(second).catch((caught: unknown) => caught);
+    const answer = /\?([^=]+)=changed#/.exec((error as { digest: string }).digest)?.[1] as string;
+    const seen = await page(full.marco, id, { [answer]: "changed" });
+    expectHolds(seen, "The data of this contact changed in the meantime. Nothing was saved.");
+    expectHolds(seen, '<h1 class="room__title">Dora Esempio</h1>');
+    expectLacks(seen, "Via Prova 2");
+    // A different field, from the page of before the save, is not of the same people's quarrel.
+    const other = form({ contact: id, "was:address": "", address: "Via Prova 2" });
+    as(full.marco);
+    await expectEnds(changeDetailsAction(other), at(id, "done=corrected"));
+    expectHolds(await page(full.marco, id), '<h1 class="room__title">Dora Esempio</h1>');
+  });
+
+  it("a person without the right finds no window and saves nothing; a contact taken meanwhile stays as it is", async () => {
+    const id = await added({ name: "Elsa", email: "elsa@example.test", phone: "+39 02 555 04" });
+    const sent = await written(full.giulia, id, { name: "Elsa Esempio" });
+    expectLacks(await page(full.carla, id), "Edit contact data");
+    as(full.carla);
+    const refused = await changeDetailsAction(sent).catch((caught: unknown) => caught);
+    expect((refused as { digest: string }).digest.includes("done="), "Carla").toBe(false);
+    await admin.query("update weft.contacts set assignee=$2, site_id=$3 where id=$1", [
+      id,
+      await idOf(LUCA.email),
+      sites.Torino,
+    ]);
+    as(full.giulia);
+    await expectListAnswer(changeDetailsAction(sent), "moved", id);
+    expect(
+      await count("select count(*)::integer n from weft.contacts where name='Elsa Esempio'"),
+    ).toBe(0);
+    for (const cookie of [undefined, await signIn(MARCO)]) {
+      as(cookie);
+      const error = await changeDetailsAction(sent).catch((caught: unknown) => caught);
+      expect(error instanceof ForbiddenError, "refused with 403").toBe(true);
+    }
+  });
+
+  it("warns as at the creation for a value of another contact, and says nothing of one they may not see", async () => {
+    await admin.query("delete from weft.duplicate_checks");
+    const id = await added({
+      name: "Fulvia",
+      email: "fulvia@example.test",
+      phone: "+39 02 555 05",
+    });
+    const near = await added({ name: "Gaia", email: "gaia@example.test", phone: "+39 02 555 06" });
+    as(full.luca);
+    await createContactAction(
+      form({
+        ...ANNA,
+        name: "Irma Segreta",
+        email: "irma@example.test",
+        phone: "+39 02 555 07",
+        site: sites.Torino as string,
+      }),
+    ).catch(() => undefined);
+    const hidden = await contactNamed("Irma Segreta");
+
+    const both = async (entries: Record<string, string>) => {
+      const correction = await written(full.giulia, id, entries);
+      as(full.giulia);
+      const correcting = await checkDetailsAction(correction);
+      as(full.giulia);
+      const creating = await checkDuplicatesAction(form({ name: "", email: "", ...entries }));
+      return { correcting, creating };
+    };
+    for (const entries of [{ phone: "+39 02 555 06" }, { email: "gaia@example.test" }]) {
+      const { correcting, creating } = await both(entries);
+      expect(correcting, "the same warning").toEqual(creating);
+      expect(correcting?.seen.map(({ href }) => href)).toEqual([`/contacts/${near}`]);
+    }
+    for (const entries of [{ phone: "+39 02 555 07" }, { email: "irma@example.test" }]) {
+      const { correcting, creating } = await both(entries);
+      expect(correcting, "the same warning").toEqual(creating);
+      expect(correcting?.seen).toEqual([]);
+      expect(correcting?.notes).toHaveLength(1);
+      for (const secret of [hidden, "Irma", "irma@", "555"])
+        expectLacks(JSON.stringify(correcting), secret);
+    }
+    // The contact is no duplicate of itself, and what did not change asks nothing.
+    expect((await both({ name: "Fulvia" })).correcting).toBeNull();
+    expect((await both({ phone: "+390255505" })).correcting).toBeNull();
+
+    // The warning never stops the save.
+    const sent = await written(full.giulia, id, { phone: "+39 02 555 07" });
+    as(full.giulia);
+    await expectEnds(changeDetailsAction(sent), at(id, "done=corrected"));
+  });
+
+  it("says why an undo is refused, in the words of a new correction", async () => {
+    const id = await added({ name: "Lia", email: "lia@example.test", kind: "company" });
+    const son = await added({ name: "Mina", email: "mina@example.test" });
+    const sent = await written(full.giulia, id, { kind: "person" });
+    as(full.giulia);
+    await expectEnds(changeDetailsAction(sent), at(id, "done=corrected"));
+    await admin.query(
+      "insert into weft.contact_relations(company_id,first_id,second_id,type,revision) values($1,least($2::uuid,$3::uuid),greatest($2::uuid,$3::uuid),'family',gen_random_uuid())",
+      [company, id, son],
+    );
+    const fact = await admin.query<{ id: string }>(
+      "select id::text from weft.audit_facts where target_id=$1 and action_id='core.contact.details_changed'",
+      [id],
+    );
+    as(full.giulia);
+    await expectEnds(
+      undoHistoryAction(form({ kind: "contact", record: id, fact: fact.rows[0]?.id as string })),
+      { redirect: `/contacts/${id}?historyAnswer=kind_closed#record-history` },
+    );
+    const seen = await page(full.giulia, id, { historyAnswer: "kind_closed" });
+    expectHolds(seen, "This contact must stay a person: a relative, a consent");
+    expectHolds(seen, "This contact stays a person: a relative, a consent");
   });
 });
 
