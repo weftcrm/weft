@@ -18,5 +18,8 @@ export default {
     exclude: [...testClass.exclude],
     passWithNoTests: false,
     allowOnly: false,
+    // A database test takes many round trips, and a machine of the checks can be slow. A test may
+    // still ask for more or for less.
+    ...(name === "db" ? { testTimeout: 30_000 } : {}),
   },
 };

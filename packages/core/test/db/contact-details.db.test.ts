@@ -730,7 +730,7 @@ describe("at one moment", () => {
           async () =>
             (
               await sql<{ n: number }>(
-                "select count(*)::int n from pg_locks where locktype='advisory' and not granted",
+                "select count(*)::int n from pg_locks where locktype='advisory' and not granted and database=(select oid from pg_database where datname=current_database())",
               )
             )[0]?.n,
           { timeout: 20_000 },

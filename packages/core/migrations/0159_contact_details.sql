@@ -5,7 +5,7 @@
 -- person, and nothing more goes to the old number.
 
 -- The person rights of a save depend on what it changes, so the registry names the field that a
--- contact always has and weft.audit_admitted asks for any of the five. weft.contact_change_details
+-- contact always has and weft.audit_admitted_person asks for any of the five. weft.contact_change_details
 -- then asks for each changed field.
 insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,keep_days,
   grant_resource,grant_operation,grant_fields,changes_team)
@@ -20,8 +20,9 @@ language sql stable set search_path='' as $$
       and weft.grant_covers(p_person,'contact','update',array[f],c.id,array[c.site_id],c.assignee))
 $$;
 
-alter function weft.audit_admitted(text,text,text,integer,text,uuid) rename to audit_admitted_before_details;
-create function weft.audit_admitted(p_actor_kind text,p_actor_name text,p_action_id text,p_action_version integer,
+-- Inside weft.audit_admitted, which first refuses an assistant (0053).
+alter function weft.audit_admitted_person(text,text,text,integer,text,uuid) rename to audit_admitted_before_details;
+create function weft.audit_admitted_person(p_actor_kind text,p_actor_name text,p_action_id text,p_action_version integer,
   p_target_kind text,p_target_id uuid) returns weft_meta.actions language plpgsql stable set search_path='' as $$
 declare registered weft_meta.actions; c weft.contacts;
 begin
@@ -321,7 +322,7 @@ end $$;
 create constraint trigger contact_channel_left after update of value or delete on weft.contact_channels
   deferrable initially deferred for each row execute function weft.contact_channel_left();
 
-revoke all on function weft.contact_details_open(uuid,weft.contacts),weft.audit_admitted(text,text,text,integer,text,uuid),
+revoke all on function weft.contact_details_open(uuid,weft.contacts),weft.audit_admitted_person(text,text,text,integer,text,uuid),
   weft.contact_kind_open(weft.contacts),weft.contact_details_for(uuid),weft.contact_detail_now(weft.contacts,text,uuid),
   weft.contact_change_details(uuid,uuid,jsonb),weft.history_inverse(uuid,weft.audit_facts),
   weft.record_history_for(text,uuid,uuid),weft.phone_digits(text),weft.contact_phone_left(uuid,text),weft.wa_opposed_before(uuid,text),
