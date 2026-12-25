@@ -130,6 +130,8 @@ export interface PluginInstallation {
   readonly state: PluginState;
   readonly retain_until: Date | null;
   readonly manifestIssue?: ManifestIssue;
+  /** The card that this company installed. Only with `checkManifests`, and only a valid one. */
+  readonly card?: PluginManifest;
   readonly privatePackage?: PrivatePluginInstallationInfo;
 }
 
@@ -1023,7 +1025,9 @@ export async function listPlugins(
       return result.rows.map(({ manifest, too_large, ...plugin }) => {
         const checked = checkReloadedCard({ plugin_id: plugin.plugin_id, manifest, too_large });
         const withPrivate = attachPrivate(plugin);
-        return checked.ok ? withPrivate : { ...withPrivate, manifestIssue: checked.issue };
+        return checked.ok
+          ? { ...withPrivate, card: checked.manifest }
+          : { ...withPrivate, manifestIssue: checked.issue };
       });
     });
   } catch (error) {

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import { VIEW_CONTENT_SCHEMA, VIEW_SLOT_SCHEMA } from "@weft/plugin-ui";
+import { ABOUT_SCHEMA } from "./about.ts";
 import { importsSchema } from "./imports.ts";
 import { interactiveDefs, interactiveSchema } from "./interactive.ts";
 import { LINE_CHECK_SCHEMA } from "./line-check.ts";
@@ -150,6 +151,7 @@ export const MANIFEST_SCHEMA = freezeTree({
     id: text(PLUGIN_ID.source, MAX_NAME_LENGTH),
     version: text(SEMVER_PATTERN, 29),
     publisher: text("^[a-z][a-z0-9-]*$", 63),
+    about: ABOUT_SCHEMA,
     engines: {
       type: "object",
       additionalProperties: false,

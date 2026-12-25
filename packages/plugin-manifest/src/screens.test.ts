@@ -2,7 +2,13 @@
 import type { AnySchema } from "ajv";
 import Ajv2020 from "ajv/dist/2020";
 import { describe, expect, it } from "vitest";
-import { checkManifest, MANIFEST_SCHEMA, screenFileProblem } from "./index.ts";
+import {
+  checkManifest,
+  checkManifestJson,
+  MANIFEST_SCHEMA,
+  MAX_MANIFEST_DEPTH,
+  screenFileProblem,
+} from "./index.ts";
 
 const validate = new Ajv2020({ strict: true }).compile(MANIFEST_SCHEMA as AnySchema);
 type Any = Record<string, unknown>;
@@ -165,6 +171,62 @@ describe("screens", () => {
       expect(issue(input), JSON.stringify(wrong)).not.toBe("ok");
       expect(validate(input), JSON.stringify(wrong)).toBe(false);
     }
+  });
+
+  it("reads a scene from the text of the card as deep as its grammar, and nothing beside it", () => {
+    const object = (properties: Any) => ({ ...closed, properties });
+    const model = { type: "string", maxLength: 10, enum: ["oak", "pine"] };
+    const nested = (levels: number, wrap: (rule: Any) => Any) => {
+      let rule: Any = model;
+      for (let level = 1; level < levels; level++) rule = wrap(rule);
+      return card([{ ...screen, scene: object({ next: rule }) }]);
+    };
+    const text = (input: unknown) => {
+      const checked = checkManifestJson(JSON.stringify(input));
+      return checked.ok ? "ok" : `${checked.issues[0]?.code} ${checked.issues[0]?.path}`;
+    };
+    const list = (items: Any) => ({ type: "array", maxItems: 6, items });
+    // A list of objects, as in a scene with some panels.
+    expect(text(card([{ ...screen, scene: object({ panels: list(object({ model })) }) }]))).toBe(
+      "ok",
+    );
+    for (const wrap of [(rule: Any) => object({ next: rule }), list]) {
+      expect(issue(nested(5, wrap))).toBe("ok");
+      expect(text(nested(5, wrap))).toBe("ok");
+      expect(issue(nested(6, wrap))).not.toBe("ok");
+      expect(text(nested(6, wrap))).not.toBe("ok");
+    }
+    // The list of words of the deepest value is the last container that the text may hold.
+    const last = JSON.stringify(nested(5, (rule) => object({ next: rule })));
+    expect(checkManifestJson(last.replace('["oak","pine"]', '[["oak"]]'))).toMatchObject({
+      issues: [{ code: "depth", path: "manifest" }],
+    });
+
+    // Three containers are around a value of the screen: the card, the list and the screen.
+    const deep = (containers: number) => {
+      let value: unknown = 0;
+      for (let left = containers; left > 0; left--) value = [value];
+      return value;
+    };
+    const room = MAX_MANIFEST_DEPTH - 3;
+    const { scene } = (nested(5, (rule) => object({ next: rule })).screens as Any[])[0] as Any;
+    for (const place of ["title", "operations", "scenes", "other"])
+      for (const around of [
+        { ...screen, scene, [place]: deep(room + 1) },
+        { [place]: deep(room + 1), scene },
+      ])
+        expect(text(card([around])), place).toBe("depth manifest");
+    expect(text(card([{ ...screen, scene, other: deep(room) }]))).not.toBe("depth manifest");
+    // The words `screens` and `scene` in another place give no room.
+    for (const patch of [
+      { scene },
+      { screens: { list: { scene } } },
+      { ui: [{ ...tab, scene }] },
+      { data: { screens: [{ scene }] } },
+    ])
+      expect(text(card([screen], patch)), JSON.stringify(Object.keys(patch))).toBe(
+        "depth manifest",
+      );
   });
 
   it("finds text that could end or change the element around a file", () => {

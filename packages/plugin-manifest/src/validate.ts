@@ -10,6 +10,7 @@ import {
   type ViewContent,
   type ViewSlot,
 } from "@weft/plugin-ui";
+import type { ManifestAbout } from "./about.ts";
 import { formatManifestIssue, type ManifestIssue } from "./errors.ts";
 import type { ManifestImport } from "./imports.ts";
 import { type InteractiveCard, validInteractiveValue } from "./interactive.ts";
@@ -191,6 +192,7 @@ export interface PurposeErasure {
 }
 
 export interface PluginManifest {
+  readonly about?: ManifestAbout;
   readonly fiscalIdentifiers?: readonly string[];
   readonly documents?: {
     readonly orderDocument?: string;

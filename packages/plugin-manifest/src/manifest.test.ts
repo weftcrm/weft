@@ -105,6 +105,48 @@ function card(patch: Record<string, unknown> = {}): Record<string, unknown> {
   };
 }
 
+it("takes a name and a sentence of the author in both languages, and quotes them", () => {
+  const about = {
+    name: { en: "Workshop board", it: "Lavagna" },
+    description: { en: "Shows the bench.", it: "Mostra il banco" },
+  };
+  const good = checkManifest(card({ about }));
+  if (!good.ok) throw new Error("Expected a valid card");
+  expect(good.summary.en).toContain(
+    'Its author calls it "Workshop board" and describes it so: "Shows the bench".',
+  );
+  expect(good.summary.it).toContain(
+    `L'autore lo chiama "Lavagna" e lo descrive così: "Mostra il banco".`,
+  );
+  expect(checkManifest(card({ about: { ...about, work: "after_sales" } })).ok).toBe(true);
+  for (const wrong of [
+    { name: about.name },
+    { description: about.description },
+    { ...about, name: { en: "Board" } },
+    { ...about, work: "kitchen" },
+    { ...about, official: true },
+    { ...about, name: { ...about.name, en: "" } },
+    { ...about, name: { ...about.name, en: "x".repeat(61) } },
+    ...[
+      "\u0000",
+      "\u0007",
+      "\u200e",
+      "\u200f",
+      "\u202a",
+      "\u202e",
+      "\u2066",
+      "\u2069",
+      "\u061c",
+    ].flatMap((hidden) => [
+      { ...about, name: { ...about.name, en: `abc${hidden}def` } },
+      { ...about, description: { ...about.description, it: `abc${hidden}def` } },
+    ]),
+    { ...about, name: { ...about.name, en: "two\nlines" } },
+    { ...about, description: { ...about.description, it: "x".repeat(201) } },
+  ])
+    expect(checkManifest(card({ about: wrong })).ok, JSON.stringify(wrong)).toBe(false);
+});
+
 it("applies the same closed format-2 contract to JSON admission and stored cards", () => {
   const action = { id: "sample.preview", version: 1, risk: "read", effects: [] };
   const view = { kind: "declarative", view: "./ui/preview.json" };

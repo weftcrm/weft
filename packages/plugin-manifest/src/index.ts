@@ -33,6 +33,7 @@ export {
   VIEW_SLOTS,
   visibleBlocks,
 } from "@weft/plugin-ui";
+export { type ManifestAbout, PLUGIN_WORKS, type PluginWork } from "./about.ts";
 export { type ActionRef, actionRef, parseActionRef } from "./action-ref.ts";
 export {
   checkDocumentStyle,

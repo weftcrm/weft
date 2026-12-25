@@ -20,7 +20,11 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { generateRelease } from "../build-tools/official-plugins.ts";
-import { copyOfficialPlugin, officialPlugin } from "../src/plugin-integrity/index.ts";
+import {
+  copyOfficialPlugin,
+  listedOfficialPlugins,
+  officialPlugin,
+} from "../src/plugin-integrity/index.ts";
 import { readPackage } from "../src/plugin-integrity/package.ts";
 import { sweepOfficialPluginStages } from "../src/plugin-integrity/stages.ts";
 import { artefactPath, readArtefactFile, sha256 } from "../src/plugin-runner/artefact-store.ts";
@@ -67,6 +71,21 @@ it("rebuilds the official manifest exactly and hashes all listed bytes in path o
   expect(first.indexOf('"content/.sample"')).toBeLessThan(first.indexOf('"manifest.json"'));
   await writeFile(inventory, '["content/.sample","manifest.json"]');
   expect(await generateRelease(fixture)).toBe(first);
+});
+
+it("wants the work of an official plugin, and gives the page what it needs to know", async () => {
+  const card = join(fixture, "saluti", "package.json");
+  for (const wrong of ["{}", '{"weft":{}}', '{"weft":{"work":"kitchen"}}']) {
+    await writeFile(card, wrong);
+    await expect(generateRelease(fixture)).rejects.toThrow("Official plugin work required");
+  }
+  await writeFile(card, '{"weft":{"work":"sell","offered":false,"partial":true}}');
+  const made = await generateRelease(fixture);
+  for (const line of ['"work": "sell"', '"offered": false', '"partial": true'])
+    expect(made).toContain(line);
+  const needs = new Map(listedOfficialPlugins().map((entry) => [entry.folder, entry.needs]));
+  expect(needs.get("email")).toEqual(["conversations.channel"]);
+  expect(needs.get("saluti")).toBeUndefined();
 });
 
 it("refuses missing, extra, linked and noncanonical release entries", async () => {

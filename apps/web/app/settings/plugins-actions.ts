@@ -2,17 +2,11 @@
 "use server";
 
 import {
-  ACTIVE_CUSTOMERS,
-  AFTER_SALES,
   bindSalesProvider,
-  CONVERSATIONS_ID,
   changePlugin,
   installOfficialPlugin,
   installPlugin,
-  ORBIO,
   restorePlugin,
-  SMS_ID,
-  SURPLUS,
   setPluginRead,
   setPluginWrite,
   VENDITE_ID,
@@ -24,7 +18,6 @@ import { redirect } from "next/navigation";
 import { instanceCompanyId } from "../../lib/company";
 import { businessPool } from "../../lib/database";
 import { logEvent } from "../../lib/log";
-import { SALUTI } from "../../lib/saluti";
 import { refuseRestricted, requirePerson } from "../../lib/visitor";
 
 async function readManifest(file: FormDataEntryValue | null) {
@@ -96,43 +89,11 @@ export async function submitPluginAction(form: FormData): Promise<void> {
           String(form.get("plugin")),
           String(form.get("capability")),
         );
-      } else if (action === "after-sales") {
-        answer = (await installOfficialPlugin(business, companyId, person, AFTER_SALES)).answer;
-      } else if (action === "orbio") {
-        answer = (await installOfficialPlugin(business, companyId, person, ORBIO)).answer;
-      } else if (action === "surplus") {
-        answer = (await installOfficialPlugin(business, companyId, person, SURPLUS)).answer;
-      } else if (action === "active-customers") {
-        answer = (await installOfficialPlugin(business, companyId, person, ACTIVE_CUSTOMERS))
-          .answer;
-      } else if (action === "conversations") {
-        answer = (await installOfficialPlugin(business, companyId, person, CONVERSATIONS_ID))
-          .answer;
-      } else if (action === "google-calendar") {
+      } else if (action === "official") {
+        // Installs a plugin of this release, or restores it with its data after a removal.
         answer = (
-          await installOfficialPlugin(business, companyId, person, "com.weft.google-calendar")
+          await installOfficialPlugin(business, companyId, person, String(form.get("plugin")))
         ).answer;
-      } else if (action === "meta") {
-        answer = (await installOfficialPlugin(business, companyId, person, "com.weft.meta")).answer;
-      } else if (action === "whatsapp-business" || action === "whatsapp-web") {
-        answer = (
-          await installOfficialPlugin(
-            business,
-            companyId,
-            person,
-            action === "whatsapp-web" ? "com.weft.whatsapp-web" : "com.weft.whatsapp-business",
-          )
-        ).answer;
-      } else if (action === "sms") {
-        answer = (await installOfficialPlugin(business, companyId, person, SMS_ID)).answer;
-      } else if (action === "email") {
-        answer = (await installOfficialPlugin(business, companyId, person, "com.weft.email"))
-          .answer;
-      } else if (action === "saluti") {
-        answer = (await installOfficialPlugin(business, companyId, person, SALUTI.id)).answer;
-      } else if (action === "vendite") {
-        // Restores Sales from this release, with its settings and data, after a removal.
-        answer = (await installOfficialPlugin(business, companyId, person, VENDITE_ID)).answer;
       } else if (action === "install") {
         const input = await readManifest(form.get("manifest"));
         if (input.text === undefined) {
@@ -163,5 +124,12 @@ export async function submitPluginAction(form: FormData): Promise<void> {
   }
   const query = new URLSearchParams({ pluginAnswer: answer });
   if (issue !== undefined) query.set("pluginIssue", issue);
+  // These buttons are in the details of a plugin, which stay open for the next one.
+  const opened = form.get("plugin");
+  if (
+    typeof opened === "string" &&
+    (/^(?:read|write)-|^bind$/.test(String(action)) || answer === "documents")
+  )
+    query.set("pluginOpen", opened);
   redirect(`/settings?${query}#settings-plugins`);
 }

@@ -424,6 +424,15 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
   if (!checked.has(source)) throw new TypeError("Use checkManifest before summarizing a manifest.");
   const manifest = source as PluginManifest;
   const sentences: string[] = [];
+  if (manifest.about) {
+    const name = declared(manifest.about.name[lang]);
+    const description = declared(manifest.about.description[lang].replace(/\.$/, ""));
+    sentences.push(
+      lang === "it"
+        ? `L'autore lo chiama ${name} e lo descrive così: ${description}.`
+        : `Its author calls it ${name} and describes it so: ${description}.`,
+    );
+  }
   const adds: string[] = [];
   for (const recordType of [
     ...manifest.data.adds.recordTypes,
