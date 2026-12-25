@@ -1,0 +1,305 @@
+-- SPDX-License-Identifier: AGPL-3.0-only
+-- Reads for Home, Agenda and the contact list. Nothing here writes, and every function applies
+-- the rights that the reader has now, with the same checks as the reads it stands beside.
+
+-- The open tasks of the reader whose day is over, oldest first. The checks are those of
+-- agenda_for, so a task leaves this list as soon as its contact is no longer visible.
+create function weft.agenda_overdue() returns jsonb
+  language plpgsql stable security definer set search_path = ''
+  set plan_cache_mode = force_custom_plan
+  as $$
+  declare
+    company pg_catalog.uuid := weft.require_company();
+    person pg_catalog.uuid := weft.require_full_person();
+    scopes pg_catalog.text[] := weft.activity_read_scopes(person);
+    sites pg_catalog.uuid[] := weft.person_sites(person);
+    within_sites pg_catalog.bool := (select r.own_within_sites
+      from weft_meta.resources r where r.resource = 'contact');
+    today pg_catalog.date := weft.agenda_today(company, person, statement_timestamp());
+  begin
+    return (
+      with page as materialized (
+        select a, c as contact
+          from weft.activities a
+          join lateral (
+            select c.* from weft.contacts c
+             where c.company_id = a.company_id and c.id = a.contact_id and c.merged_into is null
+               and weft.activity_scope_allows(person, scopes, sites, within_sites, c)
+             offset 0
+          ) c on true
+         where weft.activity_live(a) and a.company_id = company and a.assignee = person
+           and a.kind = 'task' and not a.completed and a.scheduled_local::date < today
+           and not exists (select from weft.record_subjects rs where rs.company_id = company
+             and rs.kind = 'activity' and rs.record_id = a.id and rs.restricted)
+           and 'activities' = any (weft.visible_fields(person, 'contact', c.id, array[c.site_id], c.assignee))
+           and weft.activity_origin_visible(person, a)
+         order by a.scheduled_at, a.id limit 51
+      ), shown as (
+        select p.* from page p order by (p.a).scheduled_at, (p.a).id limit 50
+      )
+      select jsonb_build_object(
+        'rows', coalesce((select jsonb_agg(weft.activity_projection(s.a, person,
+            case when 'name' = any (weft.visible_fields(person, 'contact', (s.contact).id,
+              array[(s.contact).site_id], (s.contact).assignee)) then (s.contact).name end)
+          || jsonb_build_object('editable',
+            weft.grant_covers(person, 'contact', 'update', '{activities}', (s.contact).id,
+              array[(s.contact).site_id], (s.contact).assignee)
+            and weft.task_origin_writable(person, company, (s.contact).id, (s.a).origin_id))
+          order by (s.a).scheduled_at, (s.a).id) from shown s), '[]'),
+        'more', (select count(*) from page) > 50)
+    );
+  end
+  $$;
+revoke all on function weft.agenda_overdue() from public;
+grant execute on function weft.agenda_overdue() to weft_business;
+
+-- The days of one calendar that hold something for the reader. The answer has the days only.
+-- p_visits adds the after-sales visits, for a reader whose Agenda shows them.
+create function weft.agenda_days(p_from date, p_to date, p_visits boolean) returns date[]
+  language plpgsql stable security definer set search_path = ''
+  set plan_cache_mode = force_custom_plan
+  as $$
+  declare
+    company pg_catalog.uuid := weft.require_company();
+    person pg_catalog.uuid := weft.require_full_person();
+    scopes pg_catalog.text[] := weft.activity_read_scopes(person);
+    sites pg_catalog.uuid[] := weft.person_sites(person);
+    within_sites pg_catalog.bool := (select r.own_within_sites
+      from weft_meta.resources r where r.resource = 'contact');
+  begin
+    if p_from is null or p_to is null or p_visits is null or p_to < p_from or p_to - p_from > 41
+       or p_from < date '1899-12-01' or p_to > date '9999-01-31' then
+      raise exception 'invalid agenda days' using errcode = '22007';
+    end if;
+    return coalesce((select array_agg(d.day order by d.day) from (
+      select a.scheduled_local::date as day
+        from weft.activities a
+        join lateral (
+          select c.* from weft.contacts c
+           where c.company_id = a.company_id and c.id = a.contact_id and c.merged_into is null
+             and weft.activity_scope_allows(person, scopes, sites, within_sites, c)
+           offset 0
+        ) c on true
+       where weft.activity_live(a) and a.company_id = company and a.assignee = person
+         and a.scheduled_local::date between p_from and p_to
+         and not exists (select from weft.record_subjects rs where rs.company_id = company
+           and rs.kind = 'activity' and rs.record_id = a.id and rs.restricted)
+         and 'activities' = any (weft.visible_fields(person, 'contact', c.id, array[c.site_id], c.assignee))
+         and weft.activity_origin_visible(person, a)
+      union
+      select (v.appointment at time zone coalesce(s.time_zone, t.time_zone))::date
+        from weft.after_sales v
+        join weft.contacts c on c.company_id = company and c.id = weft.after_contact(v.contact_id)
+        join weft.sites s on s.company_id = company and s.id = v.site_id
+        join weft.companies t on t.id = company
+       where p_visits and v.company_id = company and v.assignee = person and v.state = 'scheduled'
+         and (v.appointment at time zone coalesce(s.time_zone, t.time_zone))::date between p_from and p_to
+         and weft.after_access(person, c, v.order_id, false, v.site_id)
+    ) d), '{}');
+  end
+  $$;
+revoke all on function weft.agenda_days(date, date, boolean) from public;
+grant execute on function weft.agenda_days(date, date, boolean) to weft_business;
+
+-- The directory of 0064, which can also count the contacts to call back (p_due false) or show
+-- only those (p_due true). With null it does not look at the activities at all.
+create function weft.contact_directory_due(
+  p_search text, p_email text, p_kind text, p_source text, p_site uuid, p_assignee uuid,
+  p_status uuid, p_after uuid, p_limit integer, p_desc boolean, p_contact uuid,
+  p_due boolean
+) returns jsonb
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    company uuid := weft.require_company();
+    viewer uuid := weft.require_full_person();
+    wanted text := nullif(lower(btrim(p_search)), '');
+    address text := nullif(lower(btrim(p_email)), '');
+    today date := case when p_due is not null
+      then weft.agenda_today(company, viewer, statement_timestamp()) end;
+    digits text := regexp_replace(coalesce(wanted, ''), '[^0-9]', '', 'g');
+  begin
+    if p_limit is null or p_limit < 1 or p_limit > 500
+       or length(p_search) > 200 or length(p_email) > 254 then
+      raise exception 'invalid directory limits' using errcode = '22023';
+    end if;
+    return (
+      with read_grants as materialized (
+        select b.scope, array_agg(distinct f.field) as fields
+          from weft.person_bundles(viewer) b
+          cross join lateral unnest(b.fields) as f(field)
+         where b.resource = 'contact' and b.operation = 'read'
+         group by b.scope
+      ), scoped as materialized (
+        select c.id, c.kind, c.name, c.source, c.site_id, c.assignee, c.status_id, c.created_at,
+               coalesce((select array_agg(distinct f.field order by f.field)
+                 from read_grants g cross join lateral unnest(g.fields) as f(field)
+                where weft.scope_matches(viewer, g.scope, 'contact', c.id, array[c.site_id], c.assignee)
+               ), '{}') as fields
+          from weft.contacts c
+         where c.company_id = company and c.merged_into is null
+      ), shown as materialized (
+        select c.id, c.kind, c.site_id, c.assignee, c.created_at, c.fields,
+               case when 'name' = any(c.fields) then c.name end as name,
+               case when 'source' = any(c.fields) then c.source end as source,
+               st.id as status_id, st.parent_id, coalesce(st.ready_key, parent.ready_key) as ready_key
+          from scoped c
+          left join weft.contact_statuses st on st.company_id = company
+            and st.id = c.status_id and 'status' = any(c.fields)
+          left join weft.contact_statuses parent on parent.company_id = company and parent.id = st.parent_id
+         where cardinality(c.fields) > 0
+      ), due as materialized (
+        -- An open task whose day has come, or a call planned for today that has no outcome yet.
+        -- A call of a past day stays out: nothing says whether somebody made it.
+        select distinct s.id
+          from weft.activities a join shown s on s.id = a.contact_id
+         where p_due is not null and a.company_id = company and weft.activity_live(a)
+           and ((a.kind = 'task' and not a.completed and a.scheduled_local::date <= today)
+             or (a.kind = 'call' and a.outcome_code is null and a.scheduled_local::date = today))
+           and 'activities' = any(s.fields)
+           and not exists (select from weft.record_subjects rs where rs.company_id = company
+             and rs.kind = 'activity' and rs.record_id = a.id and rs.restricted)
+           and weft.activity_origin_visible(viewer, a)
+      ), ranked as materialized (
+        select s.*, row_number() over (order by
+          case when p_desc then lower(s.name) end desc nulls last,
+          case when not p_desc then lower(s.name) end nulls last, s.id) as pos
+          from shown s
+         where (p_kind is null or s.kind = p_kind)
+           and (p_due is not true or s.id in (select d.id from due d))
+           and (p_source is null or s.source = p_source)
+           and (p_site is null or s.site_id = p_site)
+           and (p_assignee is null or s.assignee = p_assignee)
+           and (p_status is null or s.status_id = p_status or s.parent_id = p_status)
+           and (wanted is null or strpos(lower(s.name), wanted) > 0 or exists (
+             select from weft.contact_channels ch
+              where ch.company_id = company and ch.contact_id = s.id and ch.kind = any(s.fields)
+                and (strpos(ch.value, wanted) > 0
+                  or (ch.kind = 'email' and strpos(ch.value, address) > 0)
+                  or (ch.kind = 'phone' and digits <> ''
+                      and strpos(regexp_replace(ch.value, '[^0-9]', '', 'g'), digits) > 0))
+           ))
+      ), bounds as (
+        select count(*) as total, coalesce(max(pos) filter (where id = p_after), 0) as skipped,
+               max(pos) filter (where id = p_contact) as current_pos from ranked
+      ), page as (
+        select r.* from ranked r cross join bounds b
+         where p_contact is null and r.pos > b.skipped and r.pos <= b.skipped + p_limit
+      ), site_names as materialized (
+        select site_id, weft.site_name_for(viewer, site_id) as name
+          from (select distinct site_id from page) sites
+      ), assignee_names as materialized (
+        select assignee, weft.person_name_for(viewer, assignee) as name
+          from (select distinct assignee from page) assignees
+      )
+      select jsonb_build_object(
+        'counts', (select jsonb_build_object(
+          'all', count(*), 'mine', count(*) filter (where assignee = viewer),
+          'callback', count(*) filter (where ready_key = 'in_contact'),
+          'customers', count(*) filter (where ready_key = 'customer'))
+          || case when p_due is null then '{}'::jsonb
+                  else jsonb_build_object('due', (select count(*) from due)) end from shown),
+        'total', b.total, 'skipped', b.skipped,
+        'previous', (select id from ranked where pos = b.skipped - p_limit),
+        'next', case when b.total > b.skipped + p_limit then
+          (select id from ranked where pos = b.skipped + p_limit) end,
+        'position', b.current_pos,
+        'before', (select id from ranked where pos = b.current_pos - 1),
+        'after', (select id from ranked where pos = b.current_pos + 1),
+        'rows', coalesce((select jsonb_agg(jsonb_build_object(
+          'id', p.id, 'kind', p.kind, 'name', p.name, 'source', p.source,
+          'siteId', p.site_id, 'siteName', s.name,
+          'assigneeId', p.assignee, 'assigneeName', a.name,
+          'email', (select ch.value from weft.contact_channels ch
+             where ch.company_id = company and ch.contact_id = p.id and ch.kind = 'email'
+               and 'email' = any(p.fields) order by ch.created_at, ch.id limit 1),
+          'phone', (select ch.value from weft.contact_channels ch
+             where ch.company_id = company and ch.contact_id = p.id and ch.kind = 'phone'
+               and 'phone' = any(p.fields) order by ch.created_at, ch.id limit 1),
+          'statusId', p.status_id, 'createdAt', p.created_at, 'hidden', weft.contact_hidden(p.fields)
+        ) order by p.pos)
+          from page p join site_names s on s.site_id = p.site_id
+                      join assignee_names a on a.assignee = p.assignee), '[]'::jsonb)
+      ) from bounds b
+    );
+  end
+  $$;
+revoke all on function weft.contact_directory_due(text, text, text, text, uuid, uuid, uuid, uuid, integer, boolean, uuid, boolean) from public;
+grant execute on function weft.contact_directory_due(text, text, text, text, uuid, uuid, uuid, uuid, integer, boolean, uuid, boolean) to weft_business;
+
+-- The earlier entry keeps its answer for the assistant and for a web process of the last release.
+create or replace function weft.contact_directory_for(
+  p_search text, p_email text, p_kind text, p_source text, p_site uuid, p_assignee uuid,
+  p_status uuid, p_after uuid, p_limit integer, p_desc boolean, p_contact uuid
+) returns jsonb
+  language sql stable security definer set search_path = ''
+  as $$
+    select weft.contact_directory_due(p_search, p_email, p_kind, p_source, p_site, p_assignee,
+      p_status, p_after, p_limit, p_desc, p_contact, null)
+  $$;
+
+-- The contacts that the reader worked on last. The facts only give the order: the reader's own,
+-- successful, and followed through merges. Which contacts appear, and which of their fields, comes
+-- from the rights of today, so a contact that passed to a colleague does not come back here.
+-- Contacts without a fact follow: first those of the reader, then the newest.
+create function weft.contacts_recent(p_limit integer) returns jsonb
+  language plpgsql stable security definer set search_path = ''
+  as $$
+  declare
+    company uuid := weft.require_company();
+    viewer uuid := weft.require_full_person();
+  begin
+    if p_limit is null or p_limit < 1 or p_limit > 50 then
+      raise exception 'invalid directory limits' using errcode = '22023';
+    end if;
+    return (
+      with read_grants as materialized (
+        select b.scope, array_agg(distinct f.field) as fields
+          from weft.person_bundles(viewer) b
+          cross join lateral unnest(b.fields) as f(field)
+         where b.resource = 'contact' and b.operation = 'read'
+         group by b.scope
+      ), facts as materialized (
+        select f.target_id, f.occurred_at from weft.audit_facts f
+         where f.company_id = company and f.actor_kind = 'user' and f.actor_name = viewer::text
+           and f.target_kind = 'contact' and f.outcome = 'succeeded'
+         order by f.occurred_at desc, f.id desc limit 500
+      ), acted as materialized (
+        select weft.after_contact(f.target_id) as id, max(f.last_at) as last_at
+          from (select target_id, max(occurred_at) as last_at from facts group by target_id) f
+         group by 1
+      ), scoped as materialized (
+        select c.*, coalesce((select array_agg(distinct f.field order by f.field)
+                 from read_grants g cross join lateral unnest(g.fields) as f(field)
+                where weft.scope_matches(viewer, g.scope, 'contact', c.id, array[c.site_id], c.assignee)
+               ), '{}') as fields
+          from weft.contacts c
+         where c.company_id = company and c.merged_into is null
+      ), page as materialized (
+        select s.*, row_number() over (order by a.last_at desc nulls last,
+                 (s.assignee = viewer) desc, s.created_at desc, s.id) as pos
+          from scoped s left join acted a on a.id = s.id
+         where cardinality(s.fields) > 0
+         order by pos limit p_limit
+      )
+      select coalesce(jsonb_agg(jsonb_build_object(
+          'id', p.id, 'kind', p.kind,
+          'name', case when 'name' = any(p.fields) then p.name end,
+          'source', case when 'source' = any(p.fields) then p.source end,
+          'siteId', p.site_id, 'siteName', weft.site_name_for(viewer, p.site_id),
+          'assigneeId', p.assignee, 'assigneeName', weft.person_name_for(viewer, p.assignee),
+          'email', (select ch.value from weft.contact_channels ch
+             where ch.company_id = company and ch.contact_id = p.id and ch.kind = 'email'
+               and 'email' = any(p.fields) order by ch.created_at, ch.id limit 1),
+          'phone', (select ch.value from weft.contact_channels ch
+             where ch.company_id = company and ch.contact_id = p.id and ch.kind = 'phone'
+               and 'phone' = any(p.fields) order by ch.created_at, ch.id limit 1),
+          'statusId', case when 'status' = any(p.fields) then p.status_id end,
+          'createdAt', p.created_at, 'hidden', weft.contact_hidden(p.fields)
+        ) order by p.pos), '[]'::jsonb)
+        from page p
+    );
+  end
+  $$;
+revoke all on function weft.contacts_recent(integer) from public;
+grant execute on function weft.contacts_recent(integer) to weft_business;

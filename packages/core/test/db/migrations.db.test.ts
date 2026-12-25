@@ -151,6 +151,7 @@ const SHIPPED = [
   "0141_older_plugin_entries",
   "0142_merged_contacts",
   "0143_personal_documents",
+  "0144_rooms_reads",
 ];
 
 const databases: TestDatabase[] = [];

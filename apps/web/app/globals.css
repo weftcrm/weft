@@ -512,8 +512,7 @@ html:not([data-shortcuts="off"]) .shortcuts__off {
   .shell__menu .keys,
   .shell__label.eyebrow,
   .shell__compact,
-  .shell__threads,
-  .shell__menu:has(> li:nth-child(6)) [data-path="/"] {
+  .shell__threads {
     display: none;
   }
   .shell__nav {
@@ -524,16 +523,25 @@ html:not([data-shortcuts="off"]) .shortcuts__off {
     border-top: 1px solid var(--nav-edge);
     background: var(--nav-ink);
   }
+  /* Every section keeps its whole name. A long bar scrolls, and the notifications stay in sight. */
   .shell__menu {
     flex-direction: row;
     gap: var(--space-0_5);
     max-width: 660px;
     margin-inline: auto;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
   .shell__menu [data-path] {
-    min-width: 0;
-    flex: 1 1 auto;
+    flex: 1 0 auto;
     margin-top: 0;
+  }
+  .shell__menu [data-path="/notifications"] {
+    position: sticky;
+    /* One pixel past the edge: at 0 a slice of the entry below shows on some widths. */
+    right: -1px;
+    border-left: 1px solid var(--nav-edge);
+    background: var(--nav-ink);
   }
   .shell__menu .shell__link,
   .shell__menu .shell__link:has(.shell__badge) {
@@ -590,6 +598,12 @@ html:not([data-shortcuts="off"]) .shortcuts__off {
   }
 }
 
+/* A touch screen has no keyboard to learn. The ? key still opens the list. */
+@media (max-width: 520px), (hover: none) and (pointer: coarse) {
+  .shell__help {
+    display: none;
+  }
+}
 @media (max-width: 520px) {
   .shell__header {
     gap: var(--space-1);

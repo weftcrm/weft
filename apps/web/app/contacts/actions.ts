@@ -67,6 +67,7 @@ import {
   readRelationForm,
 } from "../../lib/contacts";
 import { businessPool, pluginHostPool } from "../../lib/database";
+import { deskReturn, LATE_TASKS } from "../../lib/desk";
 import { contactFileError, fileId } from "../../lib/files";
 import { logEvent } from "../../lib/log";
 import { refuseRestricted, requirePerson } from "../../lib/visitor";
@@ -408,8 +409,13 @@ export async function changeTaskAction(form: FormData): Promise<void> {
   const who = await caller();
   const contact = readNoteContact(form);
   if (contact === undefined) return redirect(CONTACTS_PATH);
+  const desk = deskReturn(form.get("desk"));
   const back = (answer: string): never =>
-    redirect(`${contactPath(contact)}?${answer}${listContext(form)}#activities`);
+    redirect(
+      desk
+        ? `${desk}${desk.includes("?") ? "&" : "?"}${answer}&task=${contact}#${LATE_TASKS}`
+        : `${contactPath(contact)}?${answer}${listContext(form)}#activities`,
+    );
   if (who === undefined) return back("activity=unavailable");
   let revision: string;
   try {

@@ -27,6 +27,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import {
+  addContactActivity,
   BUSINESS_ROLE,
   createOwner,
   createPool,
@@ -49,6 +50,7 @@ import { NextRequest } from "next/server";
 import pg from "pg";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import AgendaPage from "../../app/agenda/page";
 import { POST as authPost } from "../../app/api/auth/[...all]/route";
 import ContactsPage from "../../app/contacts/(list)/page";
 import ContactPage from "../../app/contacts/[id]/page";
@@ -56,6 +58,7 @@ import { GET as pluginTabs } from "../../app/contacts/[id]/plugin-tabs/route";
 import {
   addNoteAction,
   bulkStatusAction,
+  changeTaskAction,
   checkDuplicatesAction,
   createContactAction,
   findContactsAction,
@@ -65,6 +68,7 @@ import {
 } from "../../app/contacts/actions";
 import NewContactPage from "../../app/contacts/new/page";
 import { viewer } from "../../app/contacts/read";
+import HomePage from "../../app/page";
 import { POST as pluginAction } from "../../app/plugins/[pluginId]/actions/route";
 import {
   addPerson,
@@ -278,6 +282,20 @@ async function settings(
 ): Promise<string> {
   as(cookie);
   return renderToStaticMarkup(await SettingsPage({ searchParams: Promise.resolve(query) }));
+}
+
+/** An open task of Giulia on Anna whose day is long over. */
+async function lateTask(title: string): Promise<void> {
+  as(full.giulia);
+  const giulia = await viewer();
+  const pool = businessPool();
+  if (!giulia || !pool) throw new Error("Giulia is not signed in");
+  await addContactActivity(pool, company, giulia, anna, {
+    kind: "task",
+    title,
+    localTime: "2026-01-12T10:00",
+    assignee: giulia.id,
+  });
 }
 
 /** Counts rows as the migration owner, past row-level security. */
@@ -872,7 +890,10 @@ describe("contact status on the web", () => {
   });
 
   it("use the saved view for a contact's position and neighbours unless a status overrides it", async () => {
-    // Only Anna is In contact. Other visible contacts are New, and none are Customers.
+    // Anna is In contact, but only work that is due puts her among those to call back.
+    const idle = await page(full.marco, anna, { from: "/contacts?view=callback" });
+    expectLacks(idle, 'class="contact-pager"');
+    await lateTask("Send Anna the samples");
     const callback = await page(full.marco, anna, { from: "/contacts?view=callback" });
     expectHolds(callback, 'class="contact-pager"><span>1 of 1</span>');
     expectLacks(callback, 'data-command="previous"');
@@ -1323,7 +1344,7 @@ describe("bulk status and saved views on the list", () => {
     );
   });
 
-  it("keep Mine, To call back and Customers to the people and statuses they name", async () => {
+  it("keep Mine, To call back and Customers to the people, the due work and the status they name", async () => {
     const mine = await list(full.marco, { view: "mine" });
     expectHolds(mine, ">Mobili Esempio</a>");
     expectLacks(mine, ">Anna</a>");
@@ -1333,6 +1354,7 @@ describe("bulk status and saved views on the list", () => {
     expectHolds(giulia, ">Anna</a>");
     expectLacks(giulia, "Mobili Esempio");
     expectLacks(giulia, 'name="view"');
+    // Giulia still has to send Anna the samples.
     const callback = await list(full.marco, { view: "callback" });
     expectHolds(callback, ">Anna</a>");
     expectLacks(callback, ">Mobili Esempio</a>");
@@ -1342,6 +1364,86 @@ describe("bulk status and saved views on the list", () => {
     expectHolds(customers, "Contacts shown: 0");
     expectLacks(customers, ">Anna</a>");
     expectLacks(customers, ">Mobili Esempio</a>");
+  });
+
+  it("show Giulia her late task first on Home and in Agenda, where she completes it and takes it back", async () => {
+    const title = "Send Anna the samples";
+    const desk = async (cookie: string | undefined, query: Record<string, string> = {}) => {
+      as(cookie);
+      return renderToStaticMarkup(await HomePage({ searchParams: Promise.resolve(query) }));
+    };
+    const agenda = async (cookie: string | undefined) => {
+      as(cookie);
+      return renderToStaticMarkup(await AgendaPage({ searchParams: Promise.resolve({}) }));
+    };
+    for (const page of [await desk(full.giulia), await agenda(full.giulia)]) {
+      expectHolds(page, 'id="late-tasks"');
+      expectHolds(page, title);
+      expect(page.indexOf(title) < page.indexOf('class="week"'), "late tasks come first").toBe(
+        true,
+      );
+    }
+    expectLacks(await desk(full.marco), title);
+    expectLacks(await agenda(full.luca), title);
+
+    const found = await admin.query<{ id: string; revision: string }>(
+      "select id::text, coalesce(revision, id)::text as revision from weft.activities where title = $1",
+      [title],
+    );
+    const task = found.rows[0];
+    if (!task) throw new Error("the late task is missing");
+    const complete = { contact: anna, task: task.id, revision: task.revision, desk: "/" };
+    as(full.luca);
+    await expectEnds(changeTaskAction(form({ ...complete, operation: "complete" })), {
+      redirect: `/?activity=denied&task=${anna}#late-tasks`,
+    });
+    as(full.giulia);
+    const answer = await changeTaskAction(form({ ...complete, operation: "complete" })).then(
+      () => "",
+      (error: { digest?: string }) => error.digest ?? "",
+    );
+    const undo = /taskUndo=([0-9a-f-]+)&task=/.exec(answer)?.[1];
+    expect(undo !== undefined, "the answer names the change to undo").toBe(true);
+    const done = await desk(full.giulia, { done: "task", task: anna, taskUndo: undo ?? "" });
+    expectHolds(done, "Task updated.");
+    expectHolds(done, "Undo task change");
+    expectLacks(done, title);
+    as(full.giulia);
+    await changeTaskAction(
+      form({ contact: anna, revision: undo ?? "", operation: "undo", desk: "/" }),
+    ).catch(() => undefined);
+    expectHolds(await desk(full.giulia), title);
+  });
+
+  it("show Home, Agenda and the list as before on a database without the reads of 0144", async () => {
+    const names = [
+      "agenda_overdue()",
+      "agenda_days(date,date,boolean)",
+      "contacts_recent(integer)",
+    ];
+    const rename = async (away: boolean) => {
+      for (const name of names) {
+        const [plain, args] = [name.slice(0, name.indexOf("(")), name.slice(name.indexOf("("))];
+        await admin.query(
+          away
+            ? `alter function weft.${name} rename to ${plain}_away`
+            : `alter function weft.${plain}_away${args} rename to ${plain}`,
+        );
+      }
+    };
+    await rename(true);
+    try {
+      as(full.giulia);
+      const home = renderToStaticMarkup(await HomePage());
+      expectHolds(home, ">Anna</a>");
+      expectLacks(home, 'id="late-tasks"');
+      as(full.giulia);
+      const agenda = renderToStaticMarkup(await AgendaPage({ searchParams: Promise.resolve({}) }));
+      expectHolds(agenda, "month");
+      expectLacks(agenda, "data-busy");
+    } finally {
+      await rename(false);
+    }
   });
 
   it("change the contacts in reach and skip one at another site", async () => {

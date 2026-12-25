@@ -40,7 +40,7 @@ const EDITOR_PREFIXES = [
 const EDITOR_KEYS = (Object.keys(en) as MessageKey[]).filter(
   (key) =>
     EDITOR_PREFIXES.some((prefix) => key.startsWith(prefix)) ||
-    key === "contacts.add" ||
+    key === "contacts.create" ||
     key === "agenda.title" ||
     key === "agenda.today" ||
     key === "agenda.list",

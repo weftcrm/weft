@@ -1281,7 +1281,8 @@ test.describe("contacts in a real browser", () => {
     }
   });
 
-  test.use({ locale: "it-IT" });
+  // A device away from the shop: the pages say which clock their times are on.
+  test.use({ locale: "it-IT", timezoneId: "America/New_York" });
 
   test("lets Giulia add Anna and note her on her page, find her with the filters, and hides her from Luca", async ({
     page,
@@ -1299,7 +1300,7 @@ test.describe("contacts in a real browser", () => {
     await expect(page.locator(".contacts__count")).toHaveText("0");
     await page.locator(".room__header").getByRole("link", { name: "Nuovo contatto" }).click();
     await expectAt(page, /\/contacts\/new$/);
-    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Aggiungi un contatto");
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText("Nuovo contatto");
     await page.getByLabel("Tipo").selectOption({ label: "Persona" });
     await page.getByLabel("Nome", { exact: true }).fill("Anna");
     await expect(page.getByLabel("Sede")).toHaveText("Milano");
@@ -1558,8 +1559,13 @@ test.describe("contacts in a real browser", () => {
       "page",
     );
     await page.goto("/contacts");
+    // Anna is in contact, but nobody has to call her back: no work on her is due.
     await page.getByRole("link", { name: "Da richiamare", exact: true }).click();
-    await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Da richiamare", exact: true })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toHaveCount(0);
     await page.getByRole("link", { name: "Clienti", exact: true }).click();
     await expect(page.getByRole("link", { name: "Anna", exact: true })).toHaveCount(0);
     await page.getByRole("link", { name: "Tutti", exact: true }).click();
@@ -1671,7 +1677,11 @@ test.describe("contacts in a real browser", () => {
     });
     await expect(card).not.toHaveCSS("display", "flex");
     await expect(card.getByRole("link", { name: "anna@example.test" })).toHaveCount(0);
-    await expect(card.locator(".contacts-table__summary")).toHaveText("Milano · anna@example.test");
+    // The place and the address, then who is in charge.
+    await expect(card.locator(".contacts-table__summary")).toHaveText([
+      "Milano · anna@example.test",
+      "In carico a Giulia",
+    ]);
     await card.getByRole("button", { name: "Anteprima · Anna" }).click();
     const peek = page.getByRole("dialog", { name: "Anna" });
     for (const label of ["Email", "Sede", "Assegnato a"]) {
@@ -1987,7 +1997,7 @@ test.describe("contacts in a real browser", () => {
       "datetime",
       "2030-05-08T08:00:00Z",
     );
-    await expect(contactActivities).toContainText("Europe/Rome");
+    await expect(contactActivities).toContainText("Ora dell’Europa centrale");
     await expect(contactActivities).toContainText("Risposto");
 
     await page.locator("summary").filter({ hasText: "Assegna compito" }).click();
@@ -2010,6 +2020,9 @@ test.describe("contacts in a real browser", () => {
     const month = page.getByRole("grid", { name: /maggio 2030/i });
     const selected = month.locator('[aria-current="date"]');
     await expect(selected).toHaveText("8");
+    // The day says that it has something, and the next one does not.
+    await expect(selected).toHaveAccessibleName(/con attività$/);
+    await expect(month.locator('[href$="2030-05-09"]')).not.toHaveAccessibleName(/con attività/);
     await selected.press("ArrowDown");
     await expect(month.locator('[href$="2030-05-15"]')).toBeFocused();
     await page.keyboard.press("Home");
@@ -2032,8 +2045,8 @@ test.describe("contacts in a real browser", () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     const entries = page.getByTestId("agenda-entries");
     await expect(entries.locator("li")).toHaveCount(1);
-    await expect(entries).toHaveAccessibleDescription("Europe/Rome");
-    await expect(entries.locator("li")).not.toContainText("Europe/Rome");
+    await expect(entries).toHaveAccessibleDescription("Ora dell’Europa centrale");
+    await expect(entries.locator("li")).not.toContainText("Ora dell’Europa centrale");
     await expect(entries).toContainText("Richiamare Anna");
     await expect(entries.getByRole("link", { name: "Anna", exact: true })).toHaveAttribute(
       "href",
@@ -2041,6 +2054,22 @@ test.describe("contacts in a real browser", () => {
     );
     await entries.getByRole("link", { name: "Anna", exact: true }).click();
     await expect(page.getByRole("heading", { name: "Anna", level: 1 })).toBeVisible();
+
+    // A device on the clock of the shop does not need the name of the time zone.
+    const atHome = await browser.newContext({
+      baseURL: baseURL ?? ORIGIN,
+      locale: "it-IT",
+      timezoneId: "Europe/Rome",
+      storageState: await page.context().storageState(),
+    });
+    try {
+      const homePage = await atHome.newPage();
+      await homePage.goto("/agenda?day=2030-05-08");
+      await expect(homePage.getByTestId("agenda-entries")).toContainText("Richiamare Anna");
+      await expect(homePage.locator(".day-zone").first()).toBeHidden();
+    } finally {
+      await atHome.close();
+    }
 
     const luca = await browser.newContext({
       baseURL: baseURL ?? ORIGIN,
@@ -2138,6 +2167,63 @@ test.describe("contacts in a real browser", () => {
     );
     await assistant.locator("summary").first().click();
     await expect(assistant.locator("details").first()).toHaveJSProperty("open", false);
+  });
+
+  test("Giulia completes a late task from Home, takes it back and finds it in her agenda", async ({
+    page,
+  }) => {
+    if (!giuliaState) throw new Error("Missing salesperson session fixture");
+    await page.context().addCookies(giuliaState.cookies);
+    await page.goto("/contacts");
+    await page.getByRole("link", { name: "Anna", exact: true }).click();
+    await page.getByRole("tab", { name: /^Attività/ }).click();
+    await page.locator("summary").filter({ hasText: "Assegna compito" }).click();
+    const form = page.getByRole("form", { name: "Assegna compito" });
+    await form.getByLabel("Titolo").fill("Mandare i campioni");
+    await form.getByLabel("Assegnatario").selectOption({ label: "Giulia" });
+    await form.getByLabel("Scadenza").fill("2026-01-12T10:00");
+    await form.getByRole("button", { name: "Assegna compito" }).click();
+    await expectAt(page, /\?done=activity#activities$/);
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/");
+    const late = page.getByRole("region", { name: "In ritardo" });
+    const complete = late.getByRole("button", {
+      name: "Completa compito · Mandare i campioni",
+      exact: true,
+    });
+    await expect(late.locator("time")).toHaveAttribute("datetime", "2026-01-12T09:00:00Z");
+    await expect(complete).toBeInViewport({ ratio: 1 });
+    await expectAccessible(page, "late tasks on a phone");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+    await complete.press("Enter");
+    await expect(late.getByRole("status")).toHaveText("Compito aggiornato.");
+    await expect(complete).toHaveCount(0);
+    await late.getByRole("button", { name: "Annulla modifica al compito" }).press("Enter");
+    await expect(complete).toBeVisible();
+
+    // The phone goes back to Home from its own bar, and the call to Anna is due.
+    await page.goto("/contacts?view=callback");
+    await expect(page.getByRole("link", { name: "Anna", exact: true })).toBeVisible();
+    const menu = page.getByRole("navigation", { name: "Menu principale" });
+    await menu.getByRole("link", { name: "Home", exact: true }).click();
+    await expect(complete).toBeVisible();
+
+    // The title of every room starts at the same place.
+    await page.setViewportSize({ width: 1440, height: 900 });
+    const place = async (path: string) => {
+      await page.goto(path);
+      const box = await page.getByRole("heading", { level: 1 }).boundingBox();
+      return { x: Math.round(box?.x ?? -1), y: Math.round(box?.y ?? -1) };
+    };
+    const agenda = await place("/agenda");
+    await expect(complete).toBeVisible();
+    expect(await place("/contacts")).toEqual(agenda);
+    await page.goto("/agenda");
+    await complete.click();
+    await expectAt(page, /\/agenda\?day=.*done=task.*#late-tasks$/);
+    await expect(complete).toHaveCount(0);
+    giuliaState = await page.context().storageState();
   });
 
   test("adds no contact on an answer for values changed while the check ran: the next press checks the new ones", async ({
@@ -3646,6 +3732,8 @@ test.describe("appearance in a real browser", () => {
       await page.setViewportSize({ width: 390, height: 844 });
       await expect(compact).toBeHidden();
       await expect(menu).toBeInViewport();
+      await expect(menu.getByRole("link", { name: "Home", exact: true })).toBeVisible();
+      await expect(page.locator(".shell__help")).toBeHidden();
       const create = page.locator('.room__header a[href="/contacts/new"]');
       await expect(create).toBeInViewport();
       await expect(create).not.toHaveCSS("position", "fixed");
@@ -4598,7 +4686,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     const tab = page.getByRole("tab", { name: "Saluti", exact: true });
     const panel = page.getByRole("tabpanel", { name: "Saluti", exact: true });
     await expect(tab).toHaveAttribute("aria-selected", "true");
-    await expect(tab).toHaveAccessibleDescription("Plugin: com.example.saluti");
+    await expect(tab).toHaveAccessibleDescription("Plugin: Saluti");
     await expect(panel.getByText("Ciao da Saluti!", { exact: true })).toBeVisible();
     await expect(
       panel.getByText("Nome del contatto: Contatto Saluti", { exact: true }),

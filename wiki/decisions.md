@@ -1582,3 +1582,14 @@ Heavy images are left for later, as a separate signed pack. They can arrive thro
 - **The print.** The button asks the server first: the same statement that weighs the right writes the fact. The print opens only with an answer that came within 5 seconds and in the present period. So the fact says that a print was asked, not that it was made. A print from the menu of the browser cannot wait, so the page reports it while it happens. The guide says so. The fact is on the contact that shows the document at that moment, because after a merge nobody may act on the other one, and it names the document, so the export finds it.
 - **The export.** One HTML file for each document, with its style and fonts, written from the same nodes as the page. An export is already for an owner in charge of the contact alone. If that owner may not read the notes there is no file, and a review. The state of the consent is proved again when the file is ready, as the last question before the answer. A withdrawal that ends in the same instant in which the copy leaves cannot be told from one that arrives a moment later, so nothing promises to stop it. While a withdrawal waits for a decision the export holds the word that a document is being checked, and not its content. A removed plugin is another case: the removal is not a decision of the person, who keeps the right to a copy until the deletion.
 - **The removal of the plugin.** `weft.personal_document_remove` compares the number that the person accepted with the present one in the transaction that removes the plugin, after the lock that a save takes too. `weft.plugin_change` goes through it with no document accepted, so there is one road.
+
+## What is late comes first
+
+**2026-12-25.** Home and Agenda start with the open tasks of the reader that had to be done before today. [0144](../packages/core/migrations/0144_rooms_reads.sql) has four functions that only read: the late tasks, the days that have something, the directory with the contacts to call back, and the contacts that the reader worked on last. It has no table and changes no right.
+
+**Reason:** the agenda reads one day, so a task that nobody closed on its day was on no page any more.
+
+- **Rights of today.** Each function asks what the reader may see now, not what they could see when they worked on a contact. A contact that passed to a colleague leaves Home, and its tasks leave the late ones.
+- **To call back** means work that is due: an open task of today or earlier, or a call planned for today without an outcome. **Rejected:** a call of a past day without an outcome. Nobody has to enter an outcome, so those calls would stay in the list for ever.
+- **A mark that is not only a colour.** A day with something has a dot, and its name for a screen reader says so.
+- **Without the migration** the pages stay as they were, because a new process can meet a database that does not have it yet.

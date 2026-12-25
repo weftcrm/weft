@@ -40,6 +40,42 @@
   flex-wrap: wrap;
   gap: var(--space-2);
 }
+.late {
+  margin-bottom: var(--space-6);
+  padding: var(--space-4);
+  border: 1px solid var(--line-strong);
+  border-left: 3px solid var(--danger-text);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface);
+}
+.late > .room__heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: var(--space-4);
+}
+.late > .room__heading > .icon {
+  color: var(--danger-text);
+}
+.late > .form--inline {
+  margin-bottom: var(--space-4);
+}
+.late .timeline__body {
+  display: grid;
+  align-items: center;
+  gap: 0 var(--space-4);
+}
+.late .timeline > li:last-child {
+  padding-bottom: 0;
+}
+@media (min-width: 741px) {
+  .late .timeline__body {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .late .timeline__body > form {
+    grid-area: 1 / 2 / span 2;
+  }
+}
 .desk__heading {
   justify-content: space-between;
   margin-bottom: var(--space-4);
@@ -326,6 +362,18 @@
   min-height: max(34px, 2.5em);
   font-weight: var(--type-body-strong-weight);
 }
+/* A day with something has a dot under its number. The name of the link says it too. */
+:is(.month, .week) a[data-busy] {
+  position: relative;
+}
+:is(.month, .week) a[data-busy]::after {
+  position: absolute;
+  bottom: 4px;
+  left: calc(50% - 3px);
+  content: "";
+  border: 3px solid currentColor;
+  border-radius: 50%;
+}
 .month tr:has([aria-current]) {
   background: var(--bg-surface);
 }
@@ -381,6 +429,14 @@
   color: var(--text-secondary);
   font-size: var(--type-small-size);
 }
+.timeline__zone {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1_5);
+}
+:is(.day-zone, .timeline__zone)[hidden] {
+  display: none;
+}
 .day-scale {
   display: grid;
   grid-template-columns: repeat(24, minmax(0, 1fr));
@@ -421,6 +477,9 @@
 }
 .day-scale [data-kind="meeting"] {
   background: var(--hue-violet-text);
+}
+.day-scale [data-kind="visit"] {
+  background: var(--hue-amber-text);
 }
 .day-scale [data-kind="task"] {
   background: var(--hue-teal-text);
@@ -465,6 +524,10 @@
 .timeline [data-kind="meeting"] .timeline__mark {
   color: var(--hue-violet-text);
   --symbol: var(--hue-violet-bg);
+}
+.timeline [data-kind="visit"] .timeline__mark {
+  color: var(--hue-amber-text);
+  --symbol: var(--hue-amber-bg);
 }
 .timeline [data-kind="task"] .timeline__mark {
   color: var(--hue-teal-text);

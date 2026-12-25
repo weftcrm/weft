@@ -7,13 +7,14 @@ import {
 } from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
 import { errorKey } from "../../../lib/forms";
+import { zoneName } from "../../../lib/zone";
 import { ActivityList } from "../../../ui/activity-list";
 import { FormError, Input, Select } from "../../../ui/input";
 import { command } from "../../../ui/page-commands";
 import { Submit } from "../../../ui/submit";
 import { addActivityAction, changeTaskAction } from "../actions";
 
-const ERRORS = [
+export const ACTIVITY_ERRORS = [
   "choice",
   "title",
   "time",
@@ -47,7 +48,7 @@ export function Activities({
   callback?: boolean;
   undo: string | null;
 }) {
-  const reason = errorKey(ERRORS, error);
+  const reason = errorKey(ACTIVITY_ERRORS, error);
   const base = `/contacts/${contact}`;
   return (
     <section
@@ -93,6 +94,7 @@ export function Activities({
                 entry={entry}
                 revision={entry.revision}
                 t={t}
+                locale={locale}
                 assignees={view.assignees}
               />
             ) : null}
@@ -141,7 +143,7 @@ export function Activities({
                   ]}
                 />
               ) : null}
-              <ActivityFields t={t} zone={view.timeZone} />
+              <ActivityFields t={t} locale={locale} zone={view.timeZone} />
               <Submit label={t("activities.schedule")} />
             </form>
           </details>
@@ -197,7 +199,7 @@ export function Activities({
                   ]}
                 />
               ) : null}
-              <ActivityFields t={t} zone={view.timeZone} task />
+              <ActivityFields t={t} locale={locale} zone={view.timeZone} task />
               <Submit label={t("activities.task")} />
             </form>
           </details>
@@ -209,11 +211,13 @@ export function Activities({
 
 function ActivityFields({
   t,
+  locale,
   zone,
   task = false,
   entry,
 }: {
   t: Translate;
+  locale: string;
   zone: string | null;
   task?: boolean;
   entry?: Activity;
@@ -230,7 +234,7 @@ function ActivityFields({
       <Input
         name="localTime"
         label={t(task ? "activities.due" : "activities.when")}
-        hint={zone ?? undefined}
+        hint={zone ? zoneName(zone, locale) : undefined}
         placeholder={t("contacts.record.time")}
         autoComplete="off"
         {...(entry === undefined ? {} : { defaultValue: entry.localTime.replace("T", " ") })}
@@ -323,11 +327,13 @@ function TaskEditor({
   entry,
   revision,
   t,
+  locale,
   assignees,
 }: {
   entry: Activity;
   revision: string;
   t: Translate;
+  locale: string;
   assignees: ContactActivities["assignees"];
 }) {
   const fields = { contact: entry.contactId, task: entry.id, revision };
@@ -348,7 +354,7 @@ function TaskEditor({
         aria-label={t("activities.editTask")}
       >
         <TaskFields {...fields} operation="edit" />
-        <ActivityFields t={t} zone={entry.timeZone} task entry={entry} />
+        <ActivityFields t={t} locale={locale} zone={entry.timeZone} task entry={entry} />
         <button type="submit" className="button">
           {t("activities.editTask")}
         </button>
