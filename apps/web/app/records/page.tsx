@@ -5,6 +5,7 @@ import {
   listContractRecords,
   openPurposeErasures,
   openRights,
+  type PurposeDecided,
   type RecordTypesView,
   readContractRecord,
   readRecordTypes,
@@ -160,6 +161,35 @@ function WithdrawerChoice({
       </label>
       <Submit>{t("rights.purposeErase")}</Submit>
     </form>
+  );
+}
+
+// The reason written by who kept something, with their name and the time.
+function Kept({
+  note,
+  decided,
+  time,
+  t,
+}: {
+  note: string;
+  decided: PurposeDecided | null | undefined;
+  time: Intl.DateTimeFormat;
+  t: Translate;
+}) {
+  return (
+    <>
+      <p>{t("rights.purposeKept", { note })}</p>
+      {decided?.by ? (
+        <p>
+          {decided.at
+            ? t("rights.purposeDecided", {
+                name: decided.by,
+                date: time.format(new Date(decided.at)),
+              })
+            : t("rights.purposeDecidedBy", { name: decided.by })}
+        </p>
+      ) : null}
+    </>
   );
 }
 
@@ -351,6 +381,16 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
     recordId === null && typeId === null ? await openRights(pool, companyId, person) : [];
   const erasures =
     recordId === null && typeId === null ? await openPurposeErasures(pool, companyId, person) : [];
+  const undated = query.privacy === "undated";
+  // With the time zone of the server beside it, as elsewhere in the app.
+  const time = new Intl.DateTimeFormat(locale, {
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    timeZoneName: "short",
+  });
   const erasureStatus: Record<string, string> = {
     done: t("rights.purposeDone"),
     progress: t("rights.purposeProgress"),
@@ -398,9 +438,14 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
       title={item !== null ? t("records.record") : (chosen?.name ?? t("records.title"))}
       intro={item === null ? t("records.intro") : t("records.pinned", { number: item.version })}
     >
-      {(requests.length > 0 || erasures.length > 0) && (
+      {(requests.length > 0 || erasures.length > 0 || undated) && (
         <section id="privacy">
           <h2>{t("rights.pending")}</h2>
+          {undated ? (
+            <p className="form__error" role="alert">
+              {t("rights.purposeUndated")}
+            </p>
+          ) : null}
           {erasures.map((erasure) => (
             <article key={erasure.id}>
               <p>
@@ -421,7 +466,9 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
               {erasure.reason ? (
                 <p>{t(`rights.purposeReason.${erasure.reason}` as MessageKey)}</p>
               ) : null}
-              {erasure.note ? <p>{t("rights.purposeKept", { note: erasure.note })}</p> : null}
+              {erasure.note ? (
+                <Kept note={erasure.note} decided={erasure.decided} time={time} t={t} />
+              ) : null}
               {erasure.files_reminder ? <p>{t("rights.purposeFiles")}</p> : null}
               {erasure.other_plugins.length > 0 ? (
                 <p>{t("rights.purposeOthers", { plugins: erasure.other_plugins.join(", ") })}</p>
@@ -454,7 +501,9 @@ export default async function RecordsRoom({ searchParams }: { searchParams: Prom
                       ? ` · ${t(`rights.purposeItemReason.${item.reason}` as MessageKey)}`
                       : ""}
                   </p>
-                  {item.note ? <p>{t("rights.purposeKept", { note: item.note })}</p> : null}
+                  {item.note ? (
+                    <Kept note={item.note} decided={item.decided} time={time} t={t} />
+                  ) : null}
                   {item.remind ? <p>{t("rights.purposeRemindOn", { date: item.remind })}</p> : null}
                   {item.outcome === "review" || (erasure.purpose === "*" && item.note) ? (
                     <PurposeDecision

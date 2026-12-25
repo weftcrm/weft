@@ -8,6 +8,8 @@
 alter table weft.purpose_runs add column people uuid[];
 -- Only a reminder for the owner: nothing is erased on that day by itself.
 alter table weft.purpose_erasure_items add column remind_on date;
+-- When the owner kept a whole erasure with a written reason. Null for the decisions of before.
+alter table weft.purpose_erasures add column decided_at timestamptz;
 
 create function weft.erasing_people(who uuid) returns uuid[]
 language sql stable set search_path='' as $$
@@ -535,7 +537,11 @@ begin
     perform weft.hold_subject(t) from unnest(tree) t;
     return jsonb_build_object('review',true,'calendarCopies',copies)
       ||case when state='running' then '{"progress":true}'::jsonb else '{}'::jsonb end;$x$),
-    ('open_purpose_erasures()',1,$x$'reason',i.reason,$x$,$x$'reason',i.reason,'resource',i.resource,'remind',i.remind_on,$x$),
+    ('open_purpose_erasures()',1,$x$'reason',i.reason,$x$,$x$'reason',i.reason,'resource',i.resource,'remind',i.remind_on,
+        'decided',case when i.note is not null then jsonb_build_object('at',i.decided_at,
+          'by',(select u.name from weft_auth.users u where u.id=i.decided_by)) end,$x$),
+    ('decide_purpose_erasure(uuid,text,text)',1,'note=btrim(p_note), decided_by=viewer,',
+      'note=btrim(p_note), decided_by=viewer, decided_at=clock_timestamp(),'),
     ('decide_purpose_item(uuid,text,text)',1,$x$and i.outcome='review' for update$x$,$x$and (i.outcome='review'
       or (p_decision='erase' and i.outcome='kept' and i.note is not null and exists(select from weft.purpose_erasures x
         where x.company_id=tenant and x.id=i.erasure_id and x.purpose='*' and x.status in ('done','review')))) for update$x$),
@@ -565,6 +571,26 @@ begin
     execute replace(body,f.needle,f.replacement);
   end loop;
 end $patch$;
+
+-- Who kept a whole erasure with a written reason, and when. The name stays when that person is
+-- no longer active. The result has one more column, so the function is made again.
+do $decided$
+declare body text:=pg_get_functiondef('weft.open_purpose_erasures()'::regprocedure); needle text; replacement text;
+begin
+  foreach needle in array array['withdrawal uuid)','then e.journal_id end'] loop
+    replacement := case needle when 'withdrawal uuid)' then 'withdrawal uuid, decided jsonb)'
+      else $x$then e.journal_id end,
+    case when e.note is not null then jsonb_build_object('at',e.decided_at,
+      'by',(select u.name from weft_auth.users u where u.id=e.decided_by)) end$x$ end;
+    if (length(body)-length(replace(body,needle,'')))/length(needle)<>1 then
+      raise exception 'Unexpected text in open_purpose_erasures(): %',needle; end if;
+    body := replace(body,needle,replacement);
+  end loop;
+  drop function weft.open_purpose_erasures();
+  execute body;
+end $decided$;
+revoke all on function weft.open_purpose_erasures() from public;
+grant execute on function weft.open_purpose_erasures() to weft_business;
 
 -- The day on which the owner wants to look again at what they kept.
 create function weft.remind_purpose_item(p_item uuid, p_on date) returns boolean

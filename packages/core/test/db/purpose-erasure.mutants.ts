@@ -373,6 +373,16 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "where e.company_id=tenant and weft.purpose_owner_scope(viewer, e.subject_id)",
     "where e.company_id=tenant",
   ),
+  decided_item: m(
+    "weft.open_purpose_erasures()",
+    "where u.id=i.decided_by)",
+    "where u.id=i.decided_by and u.deactivated_at is null)",
+  ),
+  decided_erasure: m(
+    "weft.decide_purpose_erasure(uuid,text,text)",
+    ", decided_at=clock_timestamp()",
+    "",
+  ),
   other_plugins: m("weft.open_purpose_erasures()", "and p.id<>e.plugin", "and false"),
   item_owner: m(
     "weft.decide_purpose_item(uuid,text,text)",

@@ -741,6 +741,16 @@ it("lets a review hold only its own items", { timeout: 60000 }, async () => {
     await decidePurposeErasure(business, company, owner, outcome.id, "keep", "Notes are kept"),
   ).toBe(true);
   expect(await erasure(first, plugin)).toMatchObject({ status: "done" });
+  // The reason says who wrote it and when. A decision of an older release has no time.
+  const decided = async () =>
+    (await openPurposeErasures(business, company, owner)).find((row) => row.id === outcome.id)
+      ?.decided;
+  expect(outcome.decided).toBeNull();
+  const written = await decided();
+  expect(written?.by).toBe("Marco");
+  expect(Math.abs(Date.now() - Date.parse(written?.at ?? ""))).toBeLessThan(60_000);
+  await admin.query("update weft.purpose_erasures set decided_at=null where id=$1", [outcome.id]);
+  expect(await decided()).toEqual({ by: "Marco", at: null });
 });
 
 it("refuses an erasure promise without a complete declaration and holds undeclared types", {
@@ -2244,6 +2254,38 @@ it("stops reads and lists of the person's declared records only while the erasur
   await drain();
   expect(await read(proof)).toMatchObject({ status: "ok", record: { value: { model: "R" } } });
   expect(await list(proof)).toMatchObject({ status: "ok" });
+});
+
+it("clears the receipt also when the card erases only parts of the proof", {
+  timeout: 60000,
+}, async () => {
+  const { plugin } = await install(
+    archiveCard("com.example.partproof", {
+      records: COMPLETE.map((record) =>
+        record.resource === PROOF
+          ? { ...record, erase: "parts", parts: [{ path: "subject" }, { path: "sha256" }] }
+          : record,
+      ),
+    }),
+  );
+  const subject = await person("Part proof sample");
+  expect(await ask(plugin, subject, "yes")).toBeTruthy();
+  const receipts = async () =>
+    (await admin.query("select proof,state from weft.consent_receipts where subject=$1", [subject]))
+      .rows;
+  const [receipt] = await receipts();
+  expect(receipt).toBeDefined();
+  await queue(subject, plugin);
+  await drain();
+  // The proof and the state are still there, so no cascade takes the receipt with them.
+  expect(
+    (
+      await admin.query("select from weft.plugin_company_records where id=any($1)", [
+        [receipt.proof, receipt.state],
+      ])
+    ).rowCount,
+  ).toBe(2);
+  expect(await receipts()).toEqual([]);
 });
 
 it("clears receipts, the declared yes and assistant turns of that purpose", {
@@ -5754,9 +5796,50 @@ describe("the erasure of a whole person", () => {
     expect(await reviews(subject)).toEqual([
       expect.objectContaining({ outcome: "kept", note: "Law", remind: "2030-01-31" }),
     ]);
+    // Who decided, and when. The name stays when that person is no longer active.
+    expect(item!.decided).toBeNull();
+    const [mine] = await reviews(subject);
+    expect(mine?.decided?.by).toBe("Marco");
+    expect(Math.abs(Date.now() - Date.parse(mine?.decided?.at ?? ""))).toBeLessThan(60_000);
+    const left = await salesUser();
+    await admin.query("update weft_auth.users set deactivated_at=now() where id=$1", [left]);
+    await admin.query("update weft.purpose_erasure_items set decided_by=$2 where id=$1", [
+      item!.id,
+      left,
+    ]);
+    expect((await reviews(subject))[0]?.decided).toEqual({
+      by: "Sales sample",
+      at: mine?.decided?.at,
+    });
     expect(await decidePurposeItem(business, company, owner, item!.id, "erase", null)).toBe(true);
     expect(await reviews(subject)).toEqual([]);
     expect(await traces("KEPT-NOTE")).toEqual([]);
+  });
+
+  it("saves the decision without the day on a database that has no function for it", {
+    timeout: 60000,
+  }, async () => {
+    const { plugin } = await install(archiveCard("com.example.wholeundated"));
+    const subject = await person("Whole undated");
+    await data(plugin, subject, "undated", "UNDATED-NOTE", { resource: NOTES });
+    expect(await erase(subject)).toMatchObject({ review: true });
+    const [item] = await reviews(subject);
+    const decide = (note: string | null) =>
+      decidePurposeItem(business, company, owner, item!.id, "keep", note, "2030-01-31");
+    await admin.query("alter function weft.remind_purpose_item(uuid,date) rename to remind_later");
+    try {
+      // A refused decision stays refused: only a saved one can lack its day.
+      expect(await decide(null)).toBe(false);
+      expect(await decide("Law")).toBe("undated");
+    } finally {
+      await admin.query(
+        "alter function weft.remind_later(uuid,date) rename to remind_purpose_item",
+      );
+    }
+    expect(await gone(subject)).toBe(true);
+    expect(await reviews(subject)).toEqual([
+      expect.objectContaining({ outcome: "kept", note: "Law", remind: null }),
+    ]);
   });
 
   it("keeps the data of a removed plugin past its retention while one record waits", {

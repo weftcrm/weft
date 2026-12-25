@@ -419,6 +419,13 @@ screen says that Weft did not answer, and nothing is saved.
 it, a new process imports no settings file of a plugin, and everything else works.
 `0143_personal_documents` adds the tables of the personal documents and grants seven functions to `weft_business`.
 An old process refuses them on its next connection.
+`0144_rights_people` grants no function. It writes in the journal of rights the contacts of each erasure, which
+an older release does not know: its restore refuses such a journal. After the upgrade, let the worker run once and
+replicate the journal again before you count on it for a restore.
+`0145_person_erasure` grants one function to `weft_business`, for the day on which to look again at a kept record.
+An old process refuses it on its next connection. On a database without it, a new process saves the
+decision to keep a record without that day, and the page says so. It shows neither who decided nor when, and the erasure
+of a person still stops when a plugin holds their data.
 Migration `0053_credentials` rewrites the audit, attempt and team effect tables
 under exclusive locks. Allow downtime and free disk. See
 [Assistant credentials](/docs/self-hosting/security). Migration `0059_assistant_reads` is the per-person and per-connection quota for MCP reads. Migration `0060_assistant_writes` adds the per-person write windows and the request-key table. A hand-run install also starts `node src/main.ts` from `packages/mcp` with `WEFT_ASSISTANT_DATABASE_URL` (the `weft_assistant` login), `WEFT_COMPANY_ID`, `WEFT_BASE_URL` and `WEFT_EDGE_SECRET`. Assistants stay disabled until an owner turns them on.

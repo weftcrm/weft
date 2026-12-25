@@ -163,6 +163,13 @@ export const purposeItemReasons = [
 export type PurposeErasureReason = (typeof purposeErasureReasons)[number];
 export type PurposeItemReason = (typeof purposeItemReasons)[number];
 
+// Who kept something with a written reason, and when. The name stays when the
+// person is no longer active. A decision of an older release can lack the time.
+export interface PurposeDecided {
+  by: string | null;
+  at: string | null;
+}
+
 export interface PurposeErasureItem {
   id: string;
   kind: "record" | "company" | "sheet" | "original" | "message" | "event" | "automation";
@@ -172,6 +179,7 @@ export interface PurposeErasureItem {
   resource: string | null;
   // The day that the owner chose to look at a kept item again. Nothing is erased by itself.
   remind: string | null;
+  decided: PurposeDecided | null;
 }
 
 export interface PurposeErasureOutcome {
@@ -191,6 +199,7 @@ export interface PurposeErasureOutcome {
   // The withdrawal of a state of several people whose withdrawer nobody knows:
   // the same value on each person's erasure, so the owner chooses among them.
   withdrawal: string | null;
+  decided: PurposeDecided | null;
 }
 
 // The owner's outcome of each erasure of one purpose. Items list only what is
@@ -230,8 +239,16 @@ async function decide(
   decision: PurposeDecision,
   note: string | null,
   remind: string | null = null,
-) {
+): Promise<boolean | "undated"> {
   return asViewer(pool, company, person, async (client) => {
+    // Asked before the decision: an error of a missing function would undo it.
+    const reminds =
+      remind !== null &&
+      (
+        await client.query<{ ready: boolean }>(
+          "select to_regprocedure('weft.remind_purpose_item(uuid,date)') is not null as ready",
+        )
+      ).rows[0]?.ready === true;
     const row = (
       await client.query<{ done: boolean }>(`select weft.${fn}($1, $2, $3) as done`, [
         id,
@@ -239,9 +256,14 @@ async function decide(
         note,
       ])
     ).rows[0];
-    if (row?.done === true && remind !== null)
-      await client.query("select weft.remind_purpose_item($1, $2::date)", [id, remind]);
-    return row?.done === true;
+    if (row?.done !== true) return false;
+    if (remind === null) return true;
+    if (!reminds) return "undated";
+    const { rows } = await client.query<{ done: boolean }>(
+      "select weft.remind_purpose_item($1, $2::date) as done",
+      [id, remind],
+    );
+    return rows[0]?.done === true ? true : "undated";
   }).catch((error: unknown) => {
     if (
       error instanceof Error &&
@@ -259,7 +281,8 @@ async function decide(
 
 // The owner closes one item in review: erase it now, or keep it with a
 // written reason and, if they want, a day to look at it again. What an erasure
-// of a whole person kept can still be erased later.
+// of a whole person kept can still be erased later. "undated" says that the
+// decision is saved without the day: the database is one version older.
 export function decidePurposeItem(
   pool: pg.Pool,
   company: string,

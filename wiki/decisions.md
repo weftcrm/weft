@@ -25,7 +25,8 @@ The receipt ID binds the proof to the recorded session. The format and SHA-256 d
 - **What waits is closed** until the owner decides. A removed plugin whose data waits stays past its retention, and the job goes on with the other plugins.
 - **A consent that somebody else gave** for the person, such as a parent for a child, waits with its proof and its receipt. The consent that the person gave alone goes at once.
 - **Personal documents** (0143) go at the request, for every merged contact and every purpose.
-- **What the owner keeps** with a written reason stays after the person, with its link, and can be erased later. The day to look at it again is only a reminder. A reason written after a withdrawal is carried over.
+- **What the owner keeps** with a written reason stays after the person, with its link, and can be erased later. The page shows the reason with the name of who decided and the time, also when that person is no longer active. The day to look at it again is only a reminder. A reason written after a withdrawal is carried over.
+- **A database one migration older** has no function for that day. The app asks before the decision, because an error would undo it. It saves the decision, and the page says that the day is not saved.
 - **Records of other people** that name the person lose the parts that the card gives to the person, and the ID in them becomes the nil one. A sheet of the person alone goes whole. A shared one goes on under a person who remains.
 - **Records of the company** are not searched. They belong to nobody, and the card says so.
 - **In a restored copy** a kept item waits for the owner again: the journal does not hold the decision, and the person is erased all the same.

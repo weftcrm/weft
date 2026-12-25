@@ -82,8 +82,9 @@ export async function decidePurposeItemAction(form: FormData) {
   const item = contactRelationCursor(form.get("item"));
   const remind = form.get("remind");
   const chosen = purposeDecision(form);
+  let saved: Awaited<ReturnType<typeof decidePurposeItem>> = false;
   if (context && item && chosen)
-    await decidePurposeItem(
+    saved = await decidePurposeItem(
       context.pool,
       context.companyId,
       person,
@@ -94,7 +95,7 @@ export async function decidePurposeItemAction(form: FormData) {
         ? remind
         : null,
     );
-  redirect("/records#privacy");
+  redirect(saved === "undated" ? "/records?privacy=undated#privacy" : "/records#privacy");
 }
 
 export async function decidePurposeErasureAction(form: FormData) {
