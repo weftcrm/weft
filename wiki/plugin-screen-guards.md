@@ -170,5 +170,22 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `card-tab`            | The plugin has the tab that opens the screen.                         | manifest      |
 | `card-twice`          | A screen id appears once.                                             | manifest      |
 | `closing-tag`         | A file cannot end the element around it.                              | manifest      |
+| `theme-mode`          | The person chooses the mode, and not the device.                      | Chromium      |
+| `theme-device`        | A person who follows the device sees it change.                       | WebKit        |
+| `theme-frozen`        | A listener cannot change the theme of the next one.                   | Firefox       |
+| `theme-follows`       | An open screen follows a new theme.                                   | Chromium      |
+| `theme-kept`          | An answer without a theme leaves the present one.                     | Chromium      |
+| `theme-size`          | The sample screen grows with the text size of the company.            | Chromium      |
+| `theme-bar-row`       | Larger words take a second row of a wide bar, and none is cut.        | Chromium      |
+| `theme-font-list`     | The address of the font gives the four fonts and no other file.       | PostgreSQL 19 |
+| `theme-font-person`   | Only a person who signed in gets a font.                              | PostgreSQL 19 |
+| `theme-names`         | A style reads only the names that Weft gives.                         | manifest      |
+| `theme-set`           | A style cannot set a name of Weft.                                    | manifest      |
+| `theme-copy`          | A document keeps the look that it was made with.                      | PostgreSQL 19 |
+| `theme-paper`         | A document has the light colours, whoever makes it.                   | PostgreSQL 19 |
+| `theme-white`         | The document stays light under a dark bar.                            | Chromium      |
+| `theme-bar-font`      | The bar keeps its font when the document is built.                    | WebKit        |
 
 The rows that begin with `price-` belong to the page of the price lists and use the same script. All eight were caught on 2026-12-24.
+
+The rows that begin with `theme-` are about the look of the company in the screens and in the [personal documents](decisions.md#a-personal-document-is-a-checked-tree-that-never-changes). All fifteen were caught on 2026-12-25.

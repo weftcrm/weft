@@ -1,7 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
-import { isPluginId, type PluginManifest, pluginRecordPurposes } from "@weft/plugin-manifest";
+import {
+  isPluginId,
+  type PluginManifest,
+  type PluginTheme,
+  pluginRecordPurposes,
+} from "@weft/plugin-manifest";
 import {
   checkedResponse,
   isDisplayRead,
@@ -109,6 +114,8 @@ export interface InteractiveWork {
   readonly signal: AbortSignal;
   /** The operation hands over a personal document. */
   readonly document?: boolean;
+  /** The look of the company that the document keeps. */
+  readonly theme?: PluginTheme;
   /** Set when the document needs a name that the person may not read. Nothing was started. */
   hidden?: boolean;
   /** The plugin may run from now on, so the call is no longer one that never started. */
@@ -572,6 +579,7 @@ async function startPluginRunner(
             mergedFrom: start.mergedFrom,
             ...(start.proof && { proofId: start.proof.key }),
             ...(names && { names }),
+            ...(work.theme && { theme: work.theme }),
             values: work.input,
           });
         },

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { ASK } from "./ask";
+import { DRESS } from "./dress";
 
 /**
  * Plain browser JavaScript of Weft's page around a plugin screen. Static: everything about the
@@ -106,7 +107,17 @@ function end(reason) {
 }
 el("again").onclick = () => location.reload();
 
-// Every request of this page is made here, for the check and for the gate below and for nothing else.
+// The bar and the screen have the same look. The frame gets it with its opening and at each change,
+// and the font as bytes, because it has no way to load one.
+${DRESS}
+function changed(part) {
+  if (over || !ready) return;
+  if (part === "font") port.postMessage(bytes);
+  else post({ type: "theme", theme: look });
+}
+dress(config.themes);
+
+// Every other request of this page is made here, for the check and for the gate below.
 ${ASK}
 // The one gate. Every request but the check waits here for a good period, as long as its own time
 // lasts. Nothing comes between the last look and the request. The body is made there too: the second
@@ -272,6 +283,8 @@ async function check() {
     nextCheck = confirmedAt + CHECK_EVERY;
     grace = 0;
     say("");
+    // Without a theme in the answer the page keeps the one it has.
+    if (answer.reply.themes) dress(answer.reply.themes);
     if (ready) cover("");
     if (sent && right !== "ok") return loseSecond();
     // The person asked for the name, or chose the second contact, while this question was on its way.
@@ -341,7 +354,8 @@ function receive({ data }) {
   if (type === "ready" && !ready) {
     ready = true;
     silent = 0;
-    post({ type: "open", view: "full", locale: config.locale, colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" });
+    post({ type: "open", view: "full", locale: config.locale, theme: look });
+    if (bytes) port.postMessage(bytes);
     if (good) cover("");
     if (el("add")) el("add").hidden = false;
   }

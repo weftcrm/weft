@@ -555,6 +555,7 @@ describe("auth acceptance gate on the web", () => {
       "/api/connectors/sms",
       "/api/connectors/whatsapp",
       "/appearance",
+      "/appearance/font",
       "/consent",
       "/consent/file",
       "/consent/issue",

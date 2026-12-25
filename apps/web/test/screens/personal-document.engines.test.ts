@@ -40,6 +40,7 @@ import {
   type PersonActor,
   parsePrivateTrustConfig,
   personalDocumentCounts,
+  pluginTheme,
   RUNTIME_ROLE,
   readRoles,
   runInteractiveOperation,
@@ -50,16 +51,21 @@ import {
 } from "@weft/core";
 import * as gate from "@weft/core/plugin-barrier";
 import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
+import { type CompanyTheme, DEFAULT_THEME, PRESETS } from "@weft/theme";
 import { NextRequest } from "next/server";
 import type pg from "pg";
 import qrcode from "qrcode-generator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { withDocument, workshopFiles } from "../../../../examples/workshop/package";
 import * as supervisor from "../../../../packages/core/src/plugin-runner/supervisor.ts";
+import { GET as fontRoute } from "../../app/appearance/font/route";
 import { GET, POST } from "../../app/contacts/[id]/documents/[document]/route";
 import { GET as linkGET, POST as linkPOST } from "../../app/document/route";
+import { companyFont } from "../../lib/company-font";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
 import { config, proxy } from "../../proxy";
+import * as look from "./look";
+import { follow, rgb, worn } from "./look";
 
 const ENGINES = { chromium, firefox, webkit } as const;
 const WORKSHOP = join(import.meta.dirname, "../../../../examples/workshop");
@@ -132,9 +138,11 @@ const stage = {
   /** Runs when the route has answered and the browser does not know yet. */
   after: async (_op: string) => {},
   asked: [] as string[],
+  /** The fonts of the company that the page asked for. */
+  fonts: [] as (string | null)[],
 };
 
-const options = () => ({ store: folder, trust });
+const options = () => ({ store: folder, trust, font: companyFont });
 const actor = async (id: string): Promise<PersonActor> => ({
   kind: "user",
   id,
@@ -153,7 +161,12 @@ async function handle(request: NextRequest): Promise<Response> {
   }
   const refused = await proxy(request);
   if (refused) return refused;
-  const [, room, id = "", kind, document = ""] = request.nextUrl.pathname.split("/");
+  const { pathname, searchParams } = request.nextUrl;
+  if (pathname === "/appearance/font") {
+    stage.fonts.push(searchParams.get("key"));
+    return fontRoute(request);
+  }
+  const [, room, id = "", kind, document = ""] = pathname.split("/");
   if (room === "contacts" && kind === undefined)
     return new Response(`<!doctype html><title>Contact</title><p id="contact">${NAME}`, {
       headers: { "content-type": "text/html" },
@@ -244,6 +257,10 @@ async function consent(subject: string, choice: "yes" | "no") {
   if (!(await answerConsent(business, company, issued.token, { choice })))
     throw new Error("No consent answer");
 }
+
+/** The look that the owner chose, and the mode that Giulia chose. */
+const paint = async (theme: CompanyTheme, mode: "light" | "dark" | "system" = "system") =>
+  look.paint(business, company, owner, await actor(seller.id), theme, mode);
 
 /** What the program of the sample plugin answers, on the wire that the runner gives it. */
 function sample(lang: "en" | "it") {
@@ -362,6 +379,7 @@ beforeEach(() => {
     before: async () => undefined,
     after: async () => {},
     asked: [],
+    fonts: [],
   });
 });
 
@@ -437,19 +455,19 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
   const printed = (page: Page) => page.evaluate(() => (window as unknown as Marked).printed);
   const status = (page: Page) => page.locator("#status");
   const print = (page: Page) => page.locator("#print");
-  /** The document is not on the page any more, and neither are its fonts. */
+  /** The document is not on the page any more, and neither are its fonts: the bar has its own. */
   const empty = (page: Page) =>
     page.evaluate(
       () =>
         (window as unknown as Marked).root?.childNodes.length === 0 &&
-        [...document.fonts].length === 0,
+        [...document.fonts].every(({ family }) => family === "weft\u00b7bar"),
     );
   const GONE = /^Questo documento non è disponibile/;
   const FAILED = /^Weft non è riuscito ad aprire il documento/;
   const NOT_PRINTED = /non è stato stampato. Premi di nuovo Stampa/;
   const sheet = (page: Page) => page.locator("#document");
   /** The person leaves the page or comes back. Gives whether the document is in sight right then. */
-  const look = (page: Page, away: boolean) =>
+  const turn = (page: Page, away: boolean) =>
     page.evaluate((hidden) => {
       Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
       const state = hidden ? "hidden" : "visible";
@@ -476,6 +494,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
       expect(await page.content()).not.toContain(NAME);
       expect(seen.requests.filter((each) => !each.endsWith("/favicon.ico"))).toEqual([
         `GET ${base}${plain.path}`,
+        `GET ${base}/appearance/font?key=inter`,
         `POST ${base}${plain.path}`,
       ]);
       expect(seen.errors).toEqual([]);
@@ -548,7 +567,9 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
         return {
           // Only a font with letters of one width gives the same measure twice.
           same: Math.abs(wide - letters.getBoundingClientRect().width) < 0.5,
-          fonts: [...document.fonts].map(({ status }) => status),
+          fonts: [...document.fonts]
+            .filter(({ family }) => family !== "weft\u00b7bar")
+            .map(({ status }) => status),
           share: at(".share").offsetWidth / (at("article") as HTMLElement).offsetWidth,
           half: half.width > 0,
           hits: [hit(0.25), hit(0.75)],
@@ -719,7 +740,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
       const mine = await make(RUDE_TREE);
       await visit(mine.path, async (page) => {
         await page.locator(".mono").waitFor();
-        expect(await look(page, true)).toBe(false);
+        expect(await turn(page, true)).toBe(false);
         const { length } = stage.asked;
         if (what === "offline") stage.offline = true;
         else if (what === "a withdrawal") await consent(mine.contact, "no");
@@ -727,7 +748,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
         // Nothing is asked while nobody looks.
         await page.waitForTimeout(1500);
         expect(stage.asked).toHaveLength(length);
-        expect(await look(page, false)).toBe(false);
+        expect(await turn(page, false)).toBe(false);
         await until(() => status(page).textContent()).toMatch(
           what === "a withdrawal" ? GONE : FAILED,
         );
@@ -763,8 +784,8 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
       };
       // Weft said yes, the person left and came back, and only then the answer arrives.
       let release = await press();
-      await look(page, true);
-      await look(page, false);
+      await turn(page, true);
+      await turn(page, false);
       await until(() => sheet(page).isVisible()).toBe(true);
       release();
       await until(() => status(page).textContent()).toMatch(NOT_PRINTED);
@@ -792,7 +813,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
           return document.getElementById("document")?.getClientRects().length !== 0;
         }, event);
       expect(await paper("beforeprint")).toBe(true);
-      expect(await look(page, true)).toBe(true);
+      expect(await turn(page, true)).toBe(true);
       expect(await paper("afterprint")).toBe(false);
       expect(await paper("beforeprint")).toBe(false);
     });
@@ -1009,14 +1030,14 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
         await until(() => state(page).textContent()).toBe("Non c'è un link attivo.");
         await button(page, "Crea il link").click();
         await page.locator("#code").waitFor();
-        expect(await look(page, true)).toBe(false);
+        expect(await turn(page, true)).toBe(false);
         expect(await page.locator("#code").isVisible()).toBe(false);
-        await look(page, false);
+        await turn(page, false);
         await page.locator("#code").waitFor();
         const link = await address(page);
         await consent(contact, "no");
-        await look(page, true);
-        await look(page, false);
+        await turn(page, true);
+        await turn(page, false);
         await until(() => status(page).textContent()).toMatch(GONE);
         expect(await page.locator("#share").isVisible()).toBe(false);
         expect(await address(page)).toBe("");
@@ -1137,6 +1158,108 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
         { viewport },
       );
     });
+  });
+
+  it("keeps the look that the document was made with, in a bar with the look of today", async () => {
+    await install(false);
+    await paint(PRESETS.warm, "dark");
+    const made = await make(sample("en"));
+    const heading = (page: Page) => page.getByRole("heading", { name: "Panel plan" });
+    const drawn = (page: Page) =>
+      page.evaluate(() => {
+        const root = (window as unknown as Marked).root as ShadowRoot;
+        const article = root.querySelector("article") as HTMLElement;
+        // The width of one line, in the font of the document and in the one that follows it.
+        const line = document.createElement("span");
+        line.style.cssText = "position:absolute;white-space:nowrap;font-size:40px";
+        line.textContent = "Quanto è largo? 1234567890";
+        article.append(line);
+        const own = line.offsetWidth;
+        line.style.fontFamily = "system-ui, sans-serif";
+        const other = line.offsetWidth;
+        line.remove();
+        const { color, fontSize, fontFamily } = getComputedStyle(article);
+        return {
+          color,
+          size: Number.parseFloat(fontSize).toFixed(1),
+          family: fontFamily.replaceAll('"', ""),
+          title: getComputedStyle(root.querySelector("h1") as HTMLElement).color,
+          paper: getComputedStyle(document.documentElement).backgroundColor,
+          scheme: getComputedStyle(article).colorScheme,
+          own,
+          differs: Math.abs(own - other) > 4,
+        };
+      });
+    const faces = async (page: Page) => (await worn(page.locator("header"))).faces.sort();
+    const both = ["weft·bar loaded", "weft·document loaded"];
+    const warm = pluginTheme(PRESETS.warm, "light").colors;
+    let first: Awaited<ReturnType<typeof drawn>> | undefined;
+    try {
+      await visit(made.path, async (page, seen) => {
+        await heading(page).waitFor();
+        await until(() => faces(page)).toEqual(both);
+        // A person who works in the dark has a dark bar, and the paper stays white.
+        first = await drawn(page);
+        expect(first).toMatchObject({
+          color: rgb(warm["text-primary"]),
+          title: rgb(warm["accent-text"]),
+          size: "17.9",
+          family: "weft·document, system-ui, sans-serif",
+          paper: "rgb(255, 255, 255)",
+          scheme: "light",
+          differs: true,
+        });
+        const dark = await worn(page.locator("header"));
+        expect(dark.background).toBe(rgb(pluginTheme(PRESETS.warm, "dark").colors["bg-chrome"]));
+        expect(dark.scheme).toBe("dark");
+        expect(Number.parseFloat(dark.size)).toBeCloseTo(17.92, 1);
+
+        // The owner changes the look and the person the mode: the bar follows, and nothing else.
+        await paint(PRESETS.sober, "light");
+        await follow(page);
+        const light = pluginTheme(PRESETS.sober, "light");
+        await until(async () => (await worn(page.locator("header"))).background).toBe(
+          rgb(light.colors["bg-chrome"]),
+        );
+        await until(() => stage.fonts).toEqual(["nunito", light.font]);
+        await until(() => faces(page)).toEqual(both);
+        expect(await drawn(page)).toEqual(first);
+        expect(seen.errors).toEqual([]);
+      });
+      await visit(made.path, async (page) => {
+        await heading(page).waitFor();
+        expect(await drawn(page)).toEqual(first);
+      });
+      // The person of the document sees the same one. Nobody signed in there, so the bar has the
+      // look of Weft, and the page asks for no font of the company.
+      let address = "";
+      await visit(made.path, async (page) => {
+        await page.getByRole("button", { name: "Link", exact: true }).click();
+        await page.getByRole("button", { name: "Crea il link", exact: true }).click();
+        await page.locator("#code").waitFor();
+        address = await page.locator("#address").inputValue();
+      });
+      stage.fonts = [];
+      await visit(
+        address.slice(base.length),
+        async (page, seen) => {
+          await heading(page).waitFor();
+          expect(await drawn(page)).toEqual(first);
+          const weft = pluginTheme(DEFAULT_THEME, "light");
+          const bar = await worn(page.locator("header"));
+          expect(bar.background).toBe(rgb(weft.colors["bg-chrome"]));
+          expect(bar.faces).toEqual(["weft·document loaded"]);
+          expect(stage.fonts).toEqual([]);
+          expect(seen.errors).toEqual([]);
+        },
+        { locale: "it-IT" },
+        false,
+        true,
+      );
+    } finally {
+      await paint(DEFAULT_THEME);
+      await install(true);
+    }
   });
 
   it("goes on paper without the bar", async () => {
