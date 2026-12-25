@@ -308,6 +308,25 @@ export default async function ReviewPage({ params }: { params: Promise<{ id: str
           ))}
         </ol>
       )}
+      {view.handover && (
+        <>
+          <p>
+            {t("confirm.before")} · <bdi>{view.handover.from}</bdi>
+            <br />
+            {t("confirm.after")} ·{" "}
+            <strong>
+              <bdi>{view.handover.to}</bdi>
+            </strong>
+          </p>
+          <ul>
+            {view.handover.stops.map((stop) => (
+              <li key={stop}>
+                {t(`contacts.give.stops.${stop}`, { person: view.handover?.to ?? "" })}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       {moved.length > 0 && (
         <p>
           <strong>

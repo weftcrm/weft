@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Mutants of handing a contact to a colleague (0144) and of taking one over (0146): one for each guard.
+// Mutants of handing a contact to a colleague (0144), of taking one over (0146) and of giving
+// those of a colleague who leaves (0147): one for each guard.
 // MUTANT_SUITE=contact-handover scripts/record-mutants.sh runs them.
 import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
 
@@ -22,6 +23,12 @@ const running = "weft.contact_handover_running(uuid)";
 const waiting = "weft.reply_waiting(weft.conversation_messages)";
 const returns = "weft.contact_unmerge_work(uuid,uuid,uuid)";
 const shared = "weft.contact_shared_work(uuid[],uuid[])";
+const allowed = "weft.contact_group_allowed(uuid,uuid)";
+const groupDoor = "weft.contact_hand_over_group(uuid,uuid,uuid,uuid,text[],uuid)";
+const groupPage = "weft.contact_group_for(uuid,uuid,uuid[])";
+const visible = "weft.notification_visible(uuid,weft.notifications)";
+const view = "weft.notification_view(uuid,weft.notifications)";
+const plan = "weft.review_plan(text,uuid,jsonb,uuid)";
 const inverse = "weft.history_inverse(uuid,weft.audit_facts)";
 
 const GIVE = "lets the owner and the person responsible give, also to themselves, and nobody else";
@@ -73,6 +80,12 @@ const TRACE = "shows from whom and to whom, and lets the new person or the manag
 const SINCE = "does not give back a contact that another part of Weft assigned since";
 const GONE = "does not give back to a person who cannot receive any more";
 const MERGED = "follows the main contact, and returns to its own person when the merge is undone";
+const RESPONSIBLE = "lets only the owner and the person responsible give them";
+const GROUP = "tells each person once for the whole group, and opens none of the contacts";
+const STAY = "leaves those that cannot pass, says why, and passes the others";
+const READABLE = "names a contact only to a person who reads its name";
+const HUNDRED = "takes a hundred contacts at most";
+const PROPOSAL = "gives one contact alone, to a colleague, and only what its person reads";
 
 export const HANDOVER_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   same: mutant(REFUSE, "same", receiver, "p_receiver<>c.assignee", "true"),
@@ -528,6 +541,106 @@ export const HANDOVER_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "passed on",
     left,
     "and c.assignee=(a.body->'previous'->>1)::uuid",
+    "",
+  ),
+  // The contacts of a colleague who leaves (0147).
+  groupDoor: mutant(
+    RESPONSIBLE,
+    "responsible",
+    groupDoor,
+    "if not weft.contact_group_allowed(person,(select site_id from weft.contacts where company_id=company and id=p_contact)) then",
+    "if false then",
+  ),
+  groupPage: mutant(
+    RESPONSIBLE,
+    "offer",
+    groupPage,
+    "and weft.contact_group_allowed(viewer,c.site_id)",
+    "",
+  ),
+  groupBranch: mutant(
+    RESPONSIBLE,
+    "branch",
+    allowed,
+    "array[p_site]",
+    "weft.person_sites(p_person)",
+  ),
+  groupMerged: mutant(STAY, "offer", groupPage, "and c.merged_into is null", ""),
+  groupPassed: mutant(
+    STAY,
+    "offer",
+    groupPage,
+    "when (c).assignee<>p_from then",
+    "when false then",
+  ),
+  groupReceiver: mutant(
+    STAY,
+    "offer",
+    groupPage,
+    "when not weft.contact_receiver_allowed(p_to,c) then",
+    "when false then",
+  ),
+  groupRequest: mutant(
+    STAY,
+    "request",
+    groupPage,
+    "weft.rights_pending((c).id),",
+    "not weft.rights_pending((c).id),",
+  ),
+  groupName: mutant(
+    READABLE,
+    "name",
+    groupPage,
+    "'name'=any(weft.visible_fields(viewer,'contact',(c).id,array[(c).site_id],(c).assignee))",
+    "true",
+  ),
+  groupPeople: mutant(
+    READABLE,
+    "people",
+    groupPage,
+    "weft.activity_assignee_allowed(viewer,u.id)\n        and ",
+    "",
+  ),
+  groupMany: mutant(
+    HUNDRED,
+    "limit",
+    groupPage,
+    "if cardinality(p_contacts)>100 then",
+    "if false then",
+  ),
+  groupNotice: mutant(
+    GROUP,
+    "one notice",
+    groupDoor,
+    "and handover is null and kind",
+    "and false and kind",
+  ),
+  groupCount: mutant(GROUP, "count", groupDoor, "contacts=contacts+1", "contacts=contacts"),
+  groupStays: mutant(GROUP, "lost", groupDoor, "stays=stays+n.stays", "stays=stays"),
+  groupOpens: mutant(GROUP, "opens", view, "coalesce(p_notification.contacts,1)=1 and ", ""),
+  groupKept: mutant(GROUP, "kept", notice, " and handover is null", ""),
+  groupVisible: mutant(GROUP, "visible", visible, "p_notification.contacts>1", "false"),
+  // The proposal of an assistant (0147).
+  planOwn: mutant(PROPOSAL, "own person", plan, "receiver=person or ", ""),
+  planExact: mutant(
+    PROPOSAL,
+    "exact",
+    plan,
+    "p_input is distinct from jsonb_build_object('from',c.assignee,'to',receiver,'reason','given')",
+    "false",
+  ),
+  planReceiver: mutant(
+    PROPOSAL,
+    "receiver",
+    plan,
+    "or not weft.contact_receiver_allowed(receiver,c)",
+    "",
+  ),
+  planReader: mutant(
+    PROPOSAL,
+    "reader",
+    plan,
+    "or not weft.grant_covers(person,'contact','read','{name,status}',c.id,array[c.site_id],c.assignee)",
     "",
   ),
 };

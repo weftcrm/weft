@@ -5,11 +5,15 @@ description: How an assistant asks for a change that only a person can approve i
 
 # Confirmations
 
-Some tools do not run when the assistant calls them. The call returns a confirmation ID and a review URL. The person has 15 minutes to open that page in Weft, from the bell, from email, from a push notification or from the link, and to choose Confirm or Decline. Accepting a prompt in the assistant does not approve the change. A confirmation tool in the catalogue is one of `contact_merge`, `contact_unmerge`, `contact_status_bulk`, `person_roles_set`, `person_sites_set`, higher-risk [private record writes](/docs/agents/tools#plugin-writes), and the eight Sales confirmation tools listed in [the catalogue](/docs/agents/tools#changes-that-require-confirmation).
+Some tools do not run when the assistant calls them. The call returns a confirmation ID and a review URL. The person has 15 minutes to open that page in Weft, from the bell, from email, from a push notification or from the link, and to choose Confirm or Decline. Accepting a prompt in the assistant does not approve the change. A confirmation tool in the catalogue is one of `contact_merge`, `contact_unmerge`, `contact_hand_over`, `contact_status_bulk`, `person_roles_set`, `person_sites_set`, higher-risk [private record writes](/docs/agents/tools#plugin-writes), and the eight Sales confirmation tools listed in [the catalogue](/docs/agents/tools#changes-that-require-confirmation).
 
 ## What the client receives
 
 On protocol `2026-07-28`, a client that declares `elicitation.url` gets `input_required`. Other clients on that version get a complete result with `status: "confirmation_required"`, the confirmation ID and the review URL. Version `2025-06-18` returns the same link in the tool result. Version `2025-11-25` returns error `-32042` with the URL.
+
+## Giving a contact
+
+`contact_hand_over` proposes to give one contact to a colleague of its site. The review page names the person in charge now, the colleague and what stops or stays closed. An assistant cannot propose the person it works for as the colleague, and it cannot propose the relatives together with the contact.
 
 ## `request_key`
 

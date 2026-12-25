@@ -5,6 +5,7 @@
 // refused form again with the reason only, never with the values typed.
 import {
   type Bundle,
+  bundlesOffer,
   CONTACT_FIELDS,
   CONTACT_LIMITS,
   type ContactChannel,
@@ -20,7 +21,11 @@ import {
   contactRelationChange,
   type DuplicateCheck,
   type DuplicateProbe,
+  type GroupResult,
   HANDOVER_FAMILY_LIMIT,
+  HANDOVER_GROUP_LIMIT,
+  HANDOVER_STOPS,
+  type HandoverGroup,
   type HandoverInput,
   type HiddenDuplicate,
   isContactKind,
@@ -241,6 +246,8 @@ export interface FilterValues {
   /** A status of the company: its sub-statuses match too. */
   readonly status: string;
   readonly mine: boolean;
+  /** Whose contacts, from the Team page. "Mine" wins over it. */
+  readonly person?: string | undefined;
   readonly view: ContactView;
   readonly descending?: true | undefined;
 }
@@ -278,6 +285,7 @@ export function readContactFilters(
   const source = one(query, "source");
   const site = one(query, "site");
   const status = one(query, "status");
+  const person = one(query, "person");
   const viewName = one(query, "view");
   const view: ContactView = (CONTACT_VIEWS as readonly string[]).includes(viewName)
     ? (viewName as ContactView)
@@ -291,6 +299,7 @@ export function readContactFilters(
     site: UUID.test(site) ? site.toLowerCase() : "",
     status: UUID.test(status) ? status.toLowerCase() : "",
     mine,
+    ...(!mine && UUID.test(person) ? { person: person.toLowerCase() } : {}),
     view,
     ...(one(query, "sort") === "desc" ? { descending: true } : {}),
   };
@@ -312,6 +321,7 @@ export function contactFiltersFrom(
     ...(values.source === "" ? {} : { source: values.source }),
     ...(values.site === "" ? {} : { siteId: values.site }),
     ...(values.status === "" ? {} : { statusId: values.status }),
+    ...(values.person ? { assigneeId: values.person } : {}),
     ...(values.mine ? { assigneeId: me.toLowerCase() } : {}),
     ...(after !== undefined && UUID.test(after) ? { after: after.toLowerCase() } : {}),
   };
@@ -346,6 +356,7 @@ export function listPath(values: FilterValues, after?: string): string {
   if (values.site !== "") query.set("site", values.site);
   if (values.status !== "") query.set("status", values.status);
   if (values.mine) query.set("mine", "1");
+  else if (values.person) query.set("person", values.person);
   if (values.view !== "all") query.set("view", values.view);
   if (values.descending) query.set("sort", "desc");
   if (after !== undefined) query.set("after", after);
@@ -365,6 +376,7 @@ const LIST_QUERY = new Set([
   "site",
   "status",
   "mine",
+  "person",
   "after",
   "view",
   "sort",
@@ -418,17 +430,96 @@ export function readBulkStatusForm(
 }
 
 /**
- * Bulk actions the list may offer. Assigning an owner and deleting a contact
- * have no operation the database carries out, so they stay off even when a
- * grant mentions them. `status` is only a hint: the database decides again.
+ * Bulk actions the list may offer. Deleting a contact has no operation the
+ * database carries out, so it stays off even when a grant mentions it. The
+ * others are only hints: the database decides again.
  */
-export function bulkActionsFor(offer: { readonly status: boolean }): {
+export function bulkActionsFor(offer: { readonly status: boolean; readonly assign: boolean }): {
   readonly status: boolean;
-  readonly assign: false;
+  readonly assign: boolean;
   readonly delete: false;
 } {
-  return { status: offer.status, assign: false, delete: false };
+  return { ...offer, delete: false };
 }
+
+/** Whether a bundle gives the contacts of other people: that of the owner or of a site's manager. */
+export function givesContacts(bundles: readonly Bundle[]): boolean {
+  return bundlesOffer(
+    bundles.filter((bundle) => bundle.scope !== "own"),
+    "contact",
+    "update",
+    ["assignee"],
+  );
+}
+
+/** The contacts of one colleague that the form gives to another; undefined for a broken form. */
+export function readGroupForm(
+  form: FormData,
+): { from: string; to: string; contacts: readonly string[] } | undefined {
+  const [from, to] = [text(form, "from"), text(form, "to")];
+  const contacts = form.getAll("contact").map(String);
+  if (contacts.length === 0 || contacts.length > HANDOVER_GROUP_LIMIT) return undefined;
+  if (![from, to, ...contacts].every((id) => UUID.test(id))) return undefined;
+  return { from, to, contacts };
+}
+
+/** What the dialog of a group says: what stops, before (`to`), then what passed. */
+export interface GroupAnswer {
+  readonly heading: string;
+  readonly lines: readonly string[];
+  /** Each contact that stays, by name, and why. */
+  readonly stayed: readonly string[];
+  /** Who receives them, while there is something to confirm. */
+  readonly to?: string;
+}
+
+const stayedLines = (
+  t: Translate,
+  person: string,
+  stayed: GroupResult["stayed"],
+): readonly string[] =>
+  stayed.map(({ name, why, holder }) => {
+    const reason =
+      why === "passed"
+        ? t("contacts.group.why.passed", { person: holder ?? t("contacts.group.someone") })
+        : t(`contacts.group.why.${why}`, { person });
+    return `${name ?? t("contacts.hidden")}: ${reason}`;
+  });
+
+export function groupOffer(
+  t: Translate,
+  view: HandoverGroup,
+  to: string,
+  asked: number,
+): GroupAnswer {
+  const person = view.receiver ?? t("contacts.hidden");
+  const ready = view.contacts.flatMap((contact) => (contact.why ? [] : contact));
+  const stops = HANDOVER_STOPS.filter((stop) => ready.some((item) => item.stops.includes(stop)));
+  const text = stops.map((stop) => t(`contacts.give.stops.${stop}`, { person }));
+  if (ready.length > 0 && text.length === 0) text.push(t("contacts.give.nothing"));
+  return {
+    heading: t("contacts.give.to", { person }),
+    lines: [...text, ...goneLine(t, asked - view.contacts.length)],
+    stayed: stayedLines(
+      t,
+      person,
+      view.contacts.flatMap((contact) => (contact.why ? contact : [])),
+    ),
+    ...(ready.length === 0 ? {} : { to }),
+  };
+}
+
+export function groupResult(t: Translate, result: GroupResult): GroupAnswer {
+  const person = result.receiver ?? t("contacts.hidden");
+  return {
+    heading: t("contacts.group.passed", { person, count: result.passed }),
+    lines: goneLine(t, result.gone),
+    stayed: stayedLines(t, person, result.stayed),
+  };
+}
+
+const goneLine = (t: Translate, count: number) =>
+  count === 0 ? [] : [t("contacts.group.gone", { count })];
 
 /**
  * Where a channel leads: a message to that one email address, or a number to
@@ -453,6 +544,7 @@ export function filtered(values: FilterValues): boolean {
     values.site !== "" ||
     values.status !== "" ||
     values.mine ||
+    values.person !== undefined ||
     values.view !== "all"
   );
 }

@@ -370,6 +370,36 @@ it("executes named team changes and merge reversals only through the deciding se
   }
 });
 
+it("proposes to give a contact, and nothing passes before the person confirms in Weft", async () => {
+  const names = (await call(null, {})).result?.tools?.map((tool) => tool.name) ?? [];
+  expect(names).toContain("contact_hand_over");
+  expect(names.filter((name) => /contact_.*(take|taken|group)/.test(name))).toEqual([]);
+  const to = await createPerson(
+    ...web(),
+    { name: "Marco", email: "marco@example.test" },
+    async () => "fixture",
+  );
+  const sales = (await readRoles(...web())).find((r) => r.readyKey === "sales")?.id ?? "";
+  await setPersonRoles(...web(), to, [sales]);
+  await setPersonSites(...web(), to, [f.siteId]);
+  const holder = async () =>
+    (await f.admin.query("select assignee from weft.contacts where id=$1", [f.contact])).rows[0]
+      .assignee;
+  const from = await holder();
+  const ask = (input: object) =>
+    call("contact_hand_over", { contact: f.contact, from, to, ...input }, fallback);
+  // Never to the person it works for, and no reason of its own.
+  expect((await ask({ to: f.web.id })).data?.confirmation).toBeUndefined();
+  expect((await ask({ reason: "taken" })).data?.confirmation).toBeUndefined();
+  const { confirmation } = (await ask({})).data;
+  expect(await reviewConfirmation(...web(), confirmation)).toMatchObject({
+    view: { handover: { to: "Marco" } },
+  });
+  expect(await holder()).toBe(from);
+  await approve(confirmation);
+  expect(await holder()).toBe(to);
+});
+
 it("attributes every ordinary contact edit and only undoes eligible changes", async () => {
   const { contact, admin, siteId, connection } = f;
   const { contact: related } = await plain("contact_create", {

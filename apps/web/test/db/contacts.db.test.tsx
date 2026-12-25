@@ -59,6 +59,7 @@ import {
   checkDuplicatesAction,
   createContactAction,
   findContactsAction,
+  giveGroupAction,
   handOverAction,
   mergeAction,
   offerTakeAction,
@@ -1627,6 +1628,91 @@ describe("taking a contact over on the web", () => {
     } finally {
       await active("null");
     }
+  });
+});
+
+describe("giving the contacts of a colleague on the web", () => {
+  it("opens from Team for the person responsible, says what stays and gives the others", async () => {
+    const [giulia, nora] = [await idOf(GIULIA.email), await idOf("nora@example.test")];
+    const link = `/contacts?person=${giulia}`;
+    const team = await settings(full.marco);
+    expectHolds(team, `href="${link}"`);
+    expectHolds(team, "Give their contacts to a colleague");
+    expectLacks(team, `/contacts?person=${await idOf(MARCO.email)}"`);
+    expectLacks(await settings(full.giulia), "/contacts?person=");
+
+    const add = async (name: string) => {
+      as(full.giulia);
+      await createContactAction(form({ kind: "person", name, site: sites.Milano as string })).catch(
+        () => undefined,
+      );
+      return contactNamed(name);
+    };
+    const chosen: string[] = [];
+    for (let i = 0; i < 16; i += 1)
+      chosen.push(await add(`Partenza ${String(i).padStart(2, "0")}`));
+    const [moved, closed] = chosen as [string, string];
+    // Up to a hundred on one page, all of Giulia's, for the bar of the owner only.
+    const shown = await list(full.marco, { person: giulia, q: "Partenza" });
+    for (const id of chosen) expectHolds(shown, `value="${id}"`);
+    expectHolds(shown, "Assigned to: Giulia");
+    expectHolds(shown, `name="person" value="${giulia}"`);
+    expectLacks(await list(full.giulia, { person: giulia }), "Contacts that stay where they are");
+
+    const group = (more: Record<string, string> = {}) => {
+      const data = form({ from: giulia, to: nora, ...more });
+      for (const id of chosen) data.append("contact", id);
+      return data;
+    };
+    // While the page is open one passes to the owner, and one gets a request about personal data.
+    as(full.giulia);
+    await handOverAction(form({ contact: moved, from: giulia, to: await idOf(MARCO.email) })).catch(
+      () => undefined,
+    );
+    await admin.query(
+      "insert into weft.person_rights(company_id,ordinal,operation,subject_id) select $1,coalesce(max(ordinal),0)+1,1,$2 from weft.person_rights where company_id=$1",
+      [company, closed],
+    );
+    const stayed = [
+      "Partenza 00: meanwhile it passed to Marco",
+      "Partenza 01: Nora cannot receive it",
+    ];
+    as(full.marco);
+    expect(await giveGroupAction(group())).toEqual({
+      heading: "Give to Nora",
+      lines: ["Nothing stops."],
+      stayed,
+      to: nora,
+    });
+    expect(
+      await count(
+        "select count(*)::integer as n from weft.contacts where assignee=$1 and id=any($2)",
+        [nora, chosen],
+      ),
+    ).toBe(0);
+    as(full.marco);
+    expect(await giveGroupAction(group({ confirm: "1" }))).toEqual({
+      heading: "Contacts given to Nora: 14",
+      lines: [],
+      stayed,
+    });
+    // A colleague who may not give them learns only how many, and changes nothing.
+    as(full.luca);
+    expect(await giveGroupAction(group({ confirm: "1" }))).toMatchObject({
+      lines: ["Contacts that you can no longer give: 16"],
+      stayed: [],
+    });
+    expect(
+      await count(
+        "select count(*)::integer as n from weft.notifications where recipient=$1 and contacts=14",
+        [nora],
+      ),
+    ).toBe(1);
+    as(full.marco);
+    expect(await giveGroupAction(form({ from: giulia, to: nora }))).toMatchObject({ stayed: [] });
+    as(undefined);
+    const refused = await giveGroupAction(group()).catch((caught: unknown) => caught);
+    expect(refused instanceof ForbiddenError, "refused with 403").toBe(true);
   });
 });
 

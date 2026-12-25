@@ -206,6 +206,27 @@ it("labels the contacts and the role changes without displaying identifiers", as
   expect(visible).not.toContain(id);
 });
 
+it("names who has the contact, who receives it and what stops", async () => {
+  vi.mocked(reviewConfirmation).mockResolvedValue({
+    ...review,
+    view: {
+      ...review.view,
+      action: "core.contact.handed_over",
+      destination: null,
+      contacts: [review.view.contacts[0]],
+      handover: { from: "Giulia", to: "Marco", stops: ["quotes", "mail"] },
+    },
+  });
+  const visible = (await page()).replace(/<[^>]*>/g, "");
+  expect(visible).toContain("Passa questo contatto a un collega");
+  expect(visible).toContain("Adesso · Giulia");
+  expect(visible).toContain("Dopo la conferma · Marco");
+  expect(visible).toContain(
+    "Le email in un'altra casella restano chiuse per Marco.".replace("'", "&#x27;"),
+  );
+  expect(visible).not.toContain(id);
+});
+
 it("shows the approval clock in company time only with visible assistant attribution", async () => {
   const { HistorySection } = await import("../app/history/section");
   const entry = {

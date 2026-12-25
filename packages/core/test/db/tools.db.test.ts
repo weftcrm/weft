@@ -120,9 +120,24 @@ it("enters the typed effect first in every active reviewed writer and follow", a
       expect(bodies, tool.name).toHaveLength(1);
       body = bodies[0]?.prosrc ?? "";
     }
+    // Taking a contact (0146) runs the same move with another reason. The door of
+    // giving refuses that reason, then calls the move at once with its own values.
+    if (tool.writer === "contact_hand_over") {
+      expect(body.replace(/\s+/g, " ").trim(), tool.name).toBe(
+        "begin if p_reason is distinct from 'given' then raise exception 'unknown reason' using errcode='22023'; end if; " +
+          `return weft.contact_handover_move(${definitions[0]?.args?.join(",")}); end`,
+      );
+      const moves = rows.rows.filter((row) => row.proname === "contact_handover_move");
+      expect(moves, tool.name).toHaveLength(1);
+      expect(moves[0]?.args).toEqual(definitions[0]?.args);
+      body = (moves[0]?.prosrc ?? "").replace(
+        "case p_reason when 'taken' then 'core.contact.taken' else 'core.contact.handed_over' end",
+        "'core.contact.handed_over'",
+      );
+    }
     const first = body.split(";")[0]?.replace(/\s+/g, " ") ?? "";
     expect(first, tool.name).toMatch(
-      /^ declare company (pg_catalog\.)?uuid := weft\.team_effect\(\s*p_call,/,
+      /^ declare company (pg_catalog\.)?uuid ?:= ?weft\.team_effect\(\s*p_call,/,
     );
     expect(first).toContain(`'${tool.action.split("@")[0]}'`);
     // The step asked before the hold names the action and target of the effect.

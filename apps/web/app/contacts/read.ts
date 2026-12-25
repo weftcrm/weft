@@ -25,6 +25,8 @@ import {
   type ContactStatusView,
   canReadContact,
   contactFilesAvailable,
+  HANDOVER_GROUP_LIMIT,
+  type HandoverGroup,
   type PersonActor,
   readAgenda,
   readBundles,
@@ -42,6 +44,7 @@ import {
   readContactSites,
   readContactStatus,
   readContactStatuses,
+  readHandoverGroup,
   readSites,
   type Site,
 } from "@weft/core";
@@ -53,6 +56,7 @@ import {
   contactListReturn,
   creatableFields,
   type FilterValues,
+  givesContacts,
   readContactFilters,
   savedViewStatus,
 } from "../../lib/contacts";
@@ -90,17 +94,17 @@ async function asPerson<T>(
 // During an in-place upgrade this web process can serve the previous schema.
 // Fall back only when this specific new function is absent. Permission failures
 // and errors inside the function still follow the normal read handling.
+const absent = (error: unknown, name: string) =>
+  error instanceof Error &&
+  "code" in error &&
+  error.code === "42883" &&
+  error.message.includes(`weft.${name}(`);
+
 async function directoryWhenAvailable(...args: Parameters<typeof readContactDirectory>) {
   try {
     return await readContactDirectory(...args);
   } catch (error) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      error.code === "42883" &&
-      error.message.includes("weft.contact_directory_for(")
-    )
-      return undefined;
+    if (absent(error, "contact_directory_for")) return undefined;
     throw error;
   }
 }
@@ -125,6 +129,8 @@ export interface ContactList {
   /** The saved view, with its ready status filled in when the company has one. */
   readonly values?: FilterValues;
   readonly directory?: ContactDirectory;
+  /** Who can receive the contacts of the colleague of the filter, for the person responsible. */
+  readonly group?: HandoverGroup;
 }
 
 /** Resolve the same status, cursor and page size for the list and its record links. */
@@ -136,7 +142,8 @@ function directoryQuery(
 ) {
   if (!values) return { applied: undefined, query: filters };
   const applied = applySavedView(values, statuses);
-  const query = { ...contactFiltersFrom(applied, person.id, filters.after), limit: 15 };
+  const limit = applied.person ? HANDOVER_GROUP_LIMIT : 15;
+  const query = { ...contactFiltersFrom(applied, person.id, filters.after), limit };
   return { applied, query };
 }
 
@@ -157,7 +164,17 @@ export function readListFor(
       ? await directoryWhenAvailable(pool, companyId, person, query, !!values.descending)
       : undefined;
     const page = directory ?? (await readContactPage(pool, companyId, person, query));
+    const from = applied?.person;
+    const asked = { from: from ?? "", to: null, contacts: page.rows.map((row) => row.id) };
+    const group =
+      from && givesContacts(bundles)
+        ? await readHandoverGroup(pool, companyId, person, asked).catch((error: unknown) => {
+            if (absent(error, "contact_group_for")) return undefined;
+            throw error;
+          })
+        : undefined;
     return {
+      ...(group ? { group } : {}),
       ...(directory ? { directory } : {}),
       rows: page.rows,
       next: page.next,
@@ -268,8 +285,7 @@ export async function readContactHandoverFor(
     );
   } catch (error) {
     // Before 0144 the page of a contact has no hand-over.
-    const { code, message } = error as { code?: unknown; message?: string };
-    if (code === "42883" && message?.includes("weft.contact_handover_for(")) return null;
+    if (absent(error, "contact_handover_for")) return null;
     throw error;
   }
 }

@@ -171,7 +171,7 @@ export async function checkMcp(
         };
       };
       check(
-        body.result.tools.length === 38 &&
+        body.result.tools.length === 39 &&
           !body.result.tools.some((t) => /^(catalog|deal|quote|order)[._]/.test(t.name)) &&
           body.result.tools.filter((t) => t.annotations.readOnlyHint).length === 21 &&
           body.result.tools.some((t) => t.name === "confirmation_result") &&
@@ -185,6 +185,7 @@ export async function checkMcp(
               "contact_create",
               "contact_custom_set",
               "contact_file_restore",
+              "contact_hand_over",
               "contact_mark_customer",
               "contact_merge",
               "contact_note_add",

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Handing a contact to a colleague, and taking one over, against a real database (0144, 0146):
+// Handing a contact to a colleague, taking one over, and giving those of a colleague who leaves,
+// against a real database (0144 to 0147):
 // who may give and who may receive, every row that moves or stops with it, the
 // two notices, the trace and its undo, the relatives that pass together, and
 // two people who hand over the same contact at one moment.
@@ -32,7 +33,9 @@ import {
   createSite,
   deactivatePerson,
   GiverLeftError,
+  type GroupResult,
   handOverContact,
+  handOverGroup,
   issueInstallCode,
   issuePluginContext,
   mergeContacts,
@@ -50,6 +53,7 @@ import {
   readContacts,
   readContactTake,
   readConversationThread,
+  readHandoverGroup,
   readNotifications,
   readRecordHistory,
   readRoles,
@@ -2271,5 +2275,293 @@ describe("taking a contact over", () => {
     await unmergeContacts(business, COMPANY, who.sara, main.id, absorbed.id);
     expect(await holderOf("activities", task), "returns").toBe(who.giulia.id);
     expect(await assignee(absorbed.id)).toBe(who.giulia.id);
+  });
+});
+
+/** A person whose role gives the contacts of the site and reads only their address. */
+async function blindGiver(name: string) {
+  const [role] = await sql<{ id: string }>(
+    "insert into weft.roles(company_id,name) values($1,$2) returning id",
+    [COMPANY, `Role of ${name}`],
+  );
+  await sql(
+    "insert into weft.role_grants(company_id,role_id,resource,operation,fields,scope) values($1,$2,'contact','update','{assignee}','site'),($1,$2,'contact','read','{address}','site')",
+    [COMPANY, role?.id],
+  );
+  const person = await newPerson(name, "read_only", site.milano);
+  await setPersonRoles(business, COMPANY, who.paolo, person.id, [role?.id as string]);
+  return person;
+}
+
+describe("the contacts of a colleague who leaves", () => {
+  const group = (actor: WebActor, from: WebActor, to: WebActor | null, contacts: string[]) =>
+    readHandoverGroup(business, COMPANY, actor, { from: from.id, to: to?.id ?? null, contacts });
+  const giveAll = (actor: WebActor, from: WebActor, to: WebActor, contacts: string[]) =>
+    handOverGroup(business, COMPANY, actor, { from: from.id, to: to.id, contacts }, (error) => {
+      throw error;
+    });
+  /** Every notice of `person` about more than one contact, also when they cannot sign in. */
+  const groupNotices = (person: WebActor) =>
+    sql<{ kind: string; contacts: number; stays: number }>(
+      "select kind,contacts,stays from weft.notifications where recipient=$1 and contacts>1 order by created_at",
+      [person.id],
+    );
+  const [passed, none] = [
+    { stayed: [], gone: 0 },
+    { passed: 0, stayed: [] },
+  ];
+
+  it("passes every contact with its open work, also after the person has left", async () => {
+    const leaver = await newPerson("Ines", "sales", site.milano);
+    const contacts = [];
+    const tasks = [];
+    for (const name of ["Anna", "Bruno", "Carlo"]) {
+      const contact = await newContact(leaver, name);
+      contacts.push(contact);
+      tasks.push(await activity(contact, "task", leaver, "1 day"));
+    }
+    await deactivatePerson(business, COMPANY, who.paolo, leaver.id);
+    const offered = await group(who.sara, leaver, null, contacts);
+    expect(offered).toMatchObject({ person: "Ines", receiver: null, contacts: [] });
+    expect(
+      offered.people.map(({ name }) => name),
+      "people",
+    ).toEqual(expect.arrayContaining(["Luca", "Marco", "Paolo", "Sara"]));
+    expect(offered.people.map(({ id }) => id)).not.toContain(leaver.id);
+    const answer = await giveAll(who.sara, leaver, who.marco, contacts);
+    expect(answer).toEqual({ receiver: "Marco", passed: 3, ...passed });
+    for (const contact of contacts) {
+      expect(await assignee(contact)).toBe(who.marco.id);
+      expect(await facts(contact)).toMatchObject([{ outcome: "succeeded", actor: who.sara.id }]);
+    }
+    for (const task of tasks) expect(await holderOf("activities", task)).toBe(who.marco.id);
+  });
+
+  it("tells each person once for the whole group, and opens none of the contacts", async () => {
+    const receiver = await newPerson("Piero", "sales", site.milano);
+    const giver = await newPerson("Quinto", "sales", site.milano);
+    const contacts: string[] = [];
+    for (const name of ["Anna", "Bruno", "Carlo"]) contacts.push(await newContact(giver, name));
+    const third = await newContact(giver, "Third");
+    const secret = await activity(contacts[1] as string, "task", giver, "1 day");
+    for (const id of [contacts[1] as string, third]) await restrict(secret, id);
+    await giveAll(who.sara, giver, receiver, contacts);
+    const [received, ...others] = await bell(receiver);
+    expect(others, "one notice").toEqual([]);
+    expect(received, "count").toMatchObject({
+      kind: "contact_received",
+      contacts: 3,
+      actorName: "Sara",
+    });
+    expect(received, "opens").toMatchObject({ canOpen: false });
+    expect(await openNotification(business, COMPANY, receiver, received?.id)).toBeNull();
+    expect(await groupNotices(giver), "lost").toEqual([
+      { kind: "contact_lost", contacts: 3, stays: 1 },
+    ]);
+    // A second group, and a word on one of the contacts, leave the notice as it is.
+    await giveAll(who.sara, receiver, giver, contacts.slice(0, 2));
+    for (const contact of contacts.slice(0, 2)) await give(giver, contact, giver, receiver);
+    expect(await groupNotices(receiver), "kept").toEqual([
+      { kind: "contact_received", contacts: 3, stays: 0 },
+      { kind: "contact_lost", contacts: 2, stays: 0 },
+    ]);
+    await sql("set session_replication_role=replica");
+    await sql("update weft.contacts set erased_at=now() where id=any($1)", [contacts]);
+    await sql("reset session_replication_role");
+    expect(
+      (await bell(receiver)).map((row) => "contacts" in row && row.contacts),
+      "visible",
+    ).toEqual([2, 3]);
+  });
+
+  it("lets only the owner and the person responsible give them", async () => {
+    const [anna, rosa] = [
+      await newContact(who.giulia),
+      await newContact(who.nadia, "Rosa", site.torino),
+    ];
+    for (const person of [who.giulia, who.marco, who.carla]) {
+      const { contacts, people } = await group(person, who.giulia, who.marco, [anna]);
+      expect([contacts, people], "offer").toEqual([[], []]);
+      expect(await giveAll(person, who.giulia, who.marco, [anna])).toMatchObject({
+        ...none,
+        gone: 1,
+      });
+    }
+    // The person in charge gives one contact, but never as a group.
+    const alone = handOverContact(business, COMPANY, who.giulia, anna, {
+      from: who.giulia.id,
+      to: who.marco.id,
+      reason: "given",
+      batch: randomUUID(),
+    });
+    expect(await refused(alone), "responsible").toBe("denied");
+    expect(await assignee(anna)).toBe(who.giulia.id);
+    // The manager of one branch says nothing of another.
+    const other = await giveAll(who.sara, who.nadia, who.paolo, [rosa]);
+    expect(other, "branch").toMatchObject({ ...none, gone: 1 });
+    expect(await giveAll(who.paolo, who.nadia, who.paolo, [rosa])).toMatchObject({ passed: 1 });
+  });
+
+  it("leaves those that cannot pass, says why, and passes the others", async () => {
+    const names = ["Moved", "Case", "Passes", "Request", "Merged"];
+    const [moved, held, passes, request, merged] = (await Promise.all(
+      names.map((name) => newContact(who.giulia, name)),
+    )) as [string, string, string, string, string];
+    const all = [moved, held, passes, request, merged];
+    await afterSales(held, "assigned", who.giulia, site.torino);
+    await rightsRequest(request);
+    const [quote, stops] = [await quoteLinks(passes, who.giulia), ["quotes"]];
+    const people = await group(who.sara, who.giulia, null, [request, passes]);
+    expect(
+      people.people.map(({ id }) => id),
+      "request",
+    ).toContain(who.marco.id);
+    // Both changed while the page was open.
+    await give(who.giulia, moved, who.giulia, who.luca);
+    await mergeContacts(business, COMPANY, who.paolo, held, merged);
+    const seen = await group(who.sara, who.giulia, who.marco, all);
+    expect(seen.contacts, "offer").toEqual([
+      { id: held, name: "Case", stops: [], family: null },
+      { id: moved, name: "Moved", why: "passed", holder: "Luca" },
+      { id: passes, name: "Passes", stops, family: null },
+      { id: request, name: "Request", why: "receiver" },
+    ]);
+    expect(await giveAll(who.sara, who.giulia, who.marco, all), "result").toMatchObject({
+      passed: 1,
+      stayed: [
+        { name: "Case", why: "stays" },
+        { name: "Moved", why: "passed", holder: "Luca" },
+        { name: "Request", why: "receiver" },
+      ],
+      gone: 1,
+    });
+    expect(await quote()).toMatchObject({ link: false });
+    expect(await assignee(passes)).toBe(who.marco.id);
+    expect(await assignee(moved)).toBe(who.luca.id);
+    for (const id of [held, request]) expect(await assignee(id)).toBe(who.giulia.id);
+  });
+
+  it("names a contact only to a person who reads its name", async () => {
+    const anna = await newContact(who.giulia, "Unmistakable Name");
+    const person = await blindGiver("Remo");
+    const seen = await group(person, who.giulia, who.nadia, [anna]);
+    expect(seen.contacts, "name").toEqual([{ id: anna, name: null, why: "receiver" }]);
+    expect((await group(person, who.giulia, null, [anna])).people, "people").toEqual([]);
+  });
+
+  it("refuses a colleague who is not active or works in another branch", async () => {
+    const anna = await newContact(who.giulia);
+    const away = await newPerson("Tullio", "sales", site.milano);
+    await deactivatePerson(business, COMPANY, who.paolo, away.id);
+    for (const person of [away, who.nadia, who.carla]) {
+      const answer = await giveAll(who.paolo, who.giulia, person, [anna]);
+      expect(answer).toMatchObject({ passed: 0, stayed: [{ name: "Anna", why: "receiver" }] });
+    }
+    expect(await assignee(anna)).toBe(who.giulia.id);
+  });
+
+  it("passes two relatives of the group together, and leaves out one of somebody else", async () => {
+    const relatives = async () => {
+      const [anna, bruno] = [
+        await newContact(who.giulia, "Anna"),
+        await newContact(who.giulia, "Bruno"),
+      ];
+      await relate(who.paolo, anna, bruno, "family");
+      const both = await activity(anna, "task", who.giulia, "1 day");
+      for (const id of [anna, bruno]) await restrict(both, id);
+      return [anna, bruno, both] as const;
+    };
+    const [anna, bruno, both] = await relatives();
+    const answer = await giveAll(who.sara, who.giulia, who.marco, [anna, bruno]);
+    expect(answer).toMatchObject({ passed: 2, ...passed });
+    expect((await placeOf(both))?.names, "together").toHaveLength(2);
+    expect(await holderOf("activities", both)).toBe(who.marco.id);
+    // Not chosen, or no longer of the colleague: it stays, and does not stop the other.
+    const [carla, dino] = await relatives();
+    expect(await giveAll(who.sara, who.giulia, who.marco, [carla])).toMatchObject({ passed: 1 });
+    expect(await assignee(dino)).toBe(who.giulia.id);
+    const [elsa, fino] = await relatives();
+    await give(who.giulia, fino, who.giulia, who.luca);
+    expect(await giveAll(who.sara, who.giulia, who.marco, [elsa, fino])).toMatchObject({
+      passed: 1,
+      stayed: [{ why: "passed", holder: "Luca" }],
+    });
+    expect(await assignee(fino)).toBe(who.luca.id);
+  });
+
+  it("lets one of two people win each contact, and tells the other who has it", async () => {
+    const contacts = [await newContact(who.giulia), await newContact(who.giulia)];
+    const answers: GroupResult[] = [];
+    const run = (actor: WebActor, to: WebActor) => async () => {
+      answers.push(await giveAll(actor, who.giulia, to, contacts));
+    };
+    await queued([run(who.sara, who.marco), run(who.paolo, who.luca)]);
+    expect(answers.reduce((sum, { passed }) => sum + passed, 0)).toBe(2);
+    for (const { receiver, stayed } of answers)
+      for (const contact of stayed)
+        expect(contact).toMatchObject({
+          why: "passed",
+          holder: receiver === "Marco" ? "Luca" : "Marco",
+        });
+    for (const contact of contacts)
+      expect((await facts(contact)).filter(({ outcome }) => outcome === "succeeded")).toHaveLength(
+        1,
+      );
+  });
+
+  it("changes nothing more when the session ends while the call waits", async () => {
+    const contacts = [await newContact(who.giulia), await newContact(who.giulia)];
+    let answer: GroupResult | undefined;
+    const run = async () => {
+      answer = await giveAll(who.sara, who.giulia, who.marco, contacts);
+    };
+    await queued([run], (client) =>
+      client.query("delete from weft_auth.sessions where user_id=$1", [who.sara.id]),
+    );
+    who.sara = await signedIn(who.sara.id);
+    expect(answer).toMatchObject({ ...none, gone: 2 });
+    for (const contact of contacts) expect(await assignee(contact)).toBe(who.giulia.id);
+  });
+
+  it("takes a hundred contacts at most", async () => {
+    const ids = (length: number) => Array.from({ length }, () => randomUUID());
+    expect((await group(who.sara, who.giulia, who.marco, ids(100))).contacts).toEqual([]);
+    const many = group(who.sara, who.giulia, who.marco, ids(101)).then(
+      () => "done",
+      (error: { code?: string }) => error.code,
+    );
+    expect(await many, "limit").toBe("22023");
+  });
+});
+
+describe("the proposal of an assistant", () => {
+  it("gives one contact alone, to a colleague, and only what its person reads", async () => {
+    await sql(`create function weft.sample_plan(uuid,jsonb) returns jsonb language sql security definer
+      set search_path='' as $$select weft.review_plan('core.contact.handed_over',$1,$2,null)$$;
+      grant execute on function weft.sample_plan(uuid,jsonb) to ${BUSINESS_ROLE}`);
+    const anna = await newContact(who.giulia);
+    const plan = (person: WebActor, input: object) =>
+      asViewer(business, COMPANY, person, async (client) => {
+        const all = { from: who.giulia.id, to: who.marco.id, reason: "given", ...input };
+        const { rows } = await client.query("select weft.sample_plan($1,$2) as plan", [anna, all]);
+        return rows[0].plan.snapshot.view.handover;
+      });
+    const answer = (person: WebActor, input: object) =>
+      plan(person, input).catch((error: { code?: string }) => error.code);
+    await quoteLinks(anna, who.giulia);
+    expect(await answer(who.giulia, {})).toEqual({
+      from: "Giulia",
+      to: "Marco",
+      stops: ["quotes"],
+    });
+    expect(await answer(who.sara, { to: who.sara.id }), "own person").toBe("42501");
+    expect(await answer(who.giulia, { from: who.luca.id }), "exact").toBe("42501");
+    expect(await answer(who.giulia, { reason: "taken" }), "exact").toBe("42501");
+    expect(await answer(who.giulia, { family: [] }), "exact").toBe("42501");
+    expect(await answer(who.giulia, { batch: randomUUID() }), "exact").toBe("42501");
+    expect(await answer(who.giulia, { to: who.nadia.id }), "receiver").toBe("42501");
+    expect(await answer(who.marco, { to: who.luca.id })).toBe("42501");
+    // May give the contact, but not read what the review would show.
+    expect(await answer(await blindGiver("Tina"), {}), "reader").toBe("42501");
   });
 });

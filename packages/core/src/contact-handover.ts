@@ -2,11 +2,12 @@
 // Handing a contact to a colleague (migration 0144), or taking one over from a
 // colleague of the same site (0146). The database says who can
 // receive it and what stops, and moves everything in one transaction. A
-// linked relative passes in the same transaction: all of them, or none.
-import { createHash } from "node:crypto";
+// linked relative passes in the same transaction: all of them, or none. The
+// contacts of a colleague who leaves pass one call each (0147).
+import { createHash, randomUUID } from "node:crypto";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
-import { ActionDeniedError } from "./audit.ts";
+import { ActionDeniedError, ActionFailedError } from "./audit.ts";
 import { contactRelationCursor } from "./contact-relations.ts";
 import { asViewer, ContactInputError } from "./contacts.ts";
 import { CONTACT_HANDED_OVER_REF, CONTACT_TAKEN_REF, performAction } from "./core-actions.ts";
@@ -89,6 +90,8 @@ export interface HandoverInput {
   readonly reason: "given";
   /** Every relative the page showed, with who had it: the save finds them again. */
   readonly family?: readonly { readonly id: string; readonly from: string }[];
+  /** The group it belongs to, only for the person responsible: one notice for all of it. */
+  readonly batch?: string;
 }
 
 /**
@@ -131,6 +134,126 @@ function refusalOf(error: unknown): "passed" | "family" | "stays" | "spent" | "d
     if (code === "42501" || cause instanceof ActionDeniedError) return "denied";
   }
   return undefined;
+}
+
+/** Contacts of a colleague that one hand-over may name (weft.contact_group_for). */
+export const HANDOVER_GROUP_LIMIT = 100;
+
+/** A contact that stays: its name, when the viewer reads it, why, and who has it if it passed. */
+interface StayingContact<Why> {
+  readonly name: string | null;
+  readonly why: Why;
+  readonly holder?: string | null;
+}
+
+/** One contact of a group: it can pass, or `why` it stays. */
+type GroupContact = { readonly id: string } & (
+  | StayingContact<"passed" | "receiver">
+  | {
+      readonly name: string | null;
+      readonly why?: undefined;
+      readonly stops: readonly HandoverStop[];
+      /** Its relatives, or null when there are none or one of them cannot pass. */
+      readonly family: Relatives | null;
+    }
+);
+
+export interface HandoverGroup {
+  /** Who has the contacts, as the viewer may name them. */
+  readonly person: string | null;
+  /** The same for `to`. */
+  readonly receiver: string | null;
+  /** Who can receive them. Only without `to`. */
+  readonly people: readonly { readonly id: string; readonly name: string }[];
+  /** How each contact stands for `to`. Only those the viewer may give. */
+  readonly contacts: readonly GroupContact[];
+}
+
+/** What the person responsible for the site may do with these contacts of `from`. */
+export async function readHandoverGroup(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  { from, to, contacts }: { from: string; to: string | null; contacts: readonly string[] },
+): Promise<HandoverGroup> {
+  return asViewer(pool, companyId, viewer, async (client) => {
+    const result = await client.query<{ view: HandoverGroup }>(
+      "select weft.contact_group_for($1, $2, $3) as view",
+      [from, to, contacts],
+    );
+    return (result.rows[0] as { view: HandoverGroup }).view;
+  });
+}
+
+export interface GroupResult {
+  readonly receiver: string | null;
+  readonly passed: number;
+  /** Those that stayed. "family" and "stays" as in ContactInputError. */
+  readonly stayed: readonly StayingContact<
+    "passed" | "receiver" | "family" | "stays" | "denied" | "failed"
+  >[];
+  /** Those the viewer may not give any more, without a name. */
+  readonly gone: number;
+}
+
+/**
+ * Hands the contacts of a colleague over, each in a call of its own: one that
+ * cannot pass stays and the others pass. Relatives that are both in the group
+ * pass together, so that what concerns both of them stays whole. `report`
+ * gets each failure that is not a refusal.
+ */
+export async function handOverGroup(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  input: { readonly from: string; readonly to: string; readonly contacts: readonly string[] },
+  report: (error: unknown) => void,
+): Promise<GroupResult> {
+  const { from, to } = input;
+  const ids = [...new Set(input.contacts)];
+  const read = () => readHandoverGroup(pool, companyId, actor, { from, to, contacts: ids });
+  const { contacts, receiver } = await read();
+  const batch = randomUUID();
+  const passed = new Set<string>();
+  const refused = new Map<string, GroupResult["stayed"][number]["why"]>();
+  for (const contact of contacts) {
+    if (contact.why || passed.has(contact.id)) continue;
+    const left = (contact.family ?? []).filter((member) => !passed.has(member.id));
+    const together = left.every(({ id, from: holder }) => holder === from && ids.includes(id));
+    const family = together ? left : [];
+    try {
+      const call = { from, to, reason: "given", family, batch } as const;
+      await handOverContact(pool, companyId, actor, contact.id, call);
+      for (const id of [contact.id, ...family.map((member) => member.id)]) {
+        passed.add(id);
+        refused.delete(id);
+      }
+    } catch (error) {
+      if (error instanceof ContactInputError) {
+        refused.set(contact.id, error.problem as "passed" | "family" | "stays");
+      } else if (error instanceof ActionDeniedError) refused.set(contact.id, "denied");
+      else if (error instanceof ActionFailedError) {
+        report(error);
+        refused.set(contact.id, "failed");
+      } else throw error;
+    }
+  }
+  if (passed.size === ids.length) return { receiver, passed: passed.size, stayed: [], gone: 0 };
+  // Asked again: a contact may have passed to someone else during the calls.
+  // A session that ended meanwhile learns only how many passed.
+  const last = await read().catch((error: unknown) => {
+    if (refusalOf(error) === "denied") return { contacts: [] };
+    throw error;
+  });
+  const now = last.contacts.filter(({ id }) => !passed.has(id));
+  return {
+    receiver,
+    passed: passed.size,
+    stayed: now.map((contact) =>
+      contact.why ? contact : { name: contact.name, why: refused.get(contact.id) ?? "failed" },
+    ),
+    gone: ids.length - passed.size - now.length,
+  };
 }
 
 /** Contacts a person takes over in 24 hours, at most (weft.contact_takes_spent). */

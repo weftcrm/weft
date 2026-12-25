@@ -18,16 +18,21 @@ import {
   addQuoteLine,
   createContact,
   createDeal,
+  createPerson,
   createPriceList,
   createProduct,
   createQuote,
   createVariant,
+  handOverContact,
   installOfficialPlugin,
   JOBS_ROLE,
   listPrices,
   readContactStatuses,
   readNotifications,
+  readRoles,
   selectRegime,
+  setPersonRoles,
+  setPersonSites,
   setPrice,
   VENDITE_ID,
   withCompany,
@@ -168,6 +173,49 @@ it("binds the absorbed contact and refuses a different secondary argument", asyn
   const next = await approved({ action, target, input: { absorbedId } });
   await execute(next);
   await committed(next, [null]);
+});
+it("proposes to give a contact to a colleague, and never to the person the assistant works for", async () => {
+  const action = "core.contact.handed_over";
+  const ctx = [f.business, f.company, f.web] as const;
+  const to = await createPerson(
+    ...ctx,
+    { name: "Marco", email: "marco@example.test" },
+    async () => "hash",
+  );
+  const sales = (await readRoles(...ctx)).find((role) => role.readyKey === "sales")?.id ?? "";
+  await setPersonRoles(...ctx, to, [sales]);
+  await setPersonSites(...ctx, to, [f.siteId]);
+  const target = await contact("Given");
+  const from = f.web.id;
+  const give = (receiver: string, holder = from): ReviewRequest => ({
+    action,
+    target,
+    input: { from: holder, to: receiver, reason: "given" },
+  });
+  const holder = async () =>
+    (await f.admin.query("select assignee from weft.contacts where id=$1", [target])).rows[0]
+      .assignee;
+  await expect(request(give(to, to))).rejects.toMatchObject(denied);
+  const stale = await pending(give(to));
+  expect(await view(stale.id)).toMatchObject({
+    view: { action, handover: { to: "Marco", stops: [] } },
+  });
+  expect(await holder()).toBe(from);
+  const id = await approved(give(to));
+  await execute(id);
+  await committed(id, [null]);
+  expect(await holder()).toBe(to);
+  expect((await stale.approve()).state).toBe("changed");
+  // The person may take it back in Weft, not through the assistant.
+  await expect(request(give(from, to))).rejects.toMatchObject(denied);
+  await handOverContact(...ctx, target, { from: to, to: from, reason: "given", family: [] });
+  expect(await holder()).toBe(from);
+  // The tests of this file share the person, and a person has thirty reviews in a day.
+  await f.admin.query(
+    `update weft.assistant_confirmations set created_at=created_at-interval '1 day',
+       expires_at=expires_at-interval '1 day' where id=any($1)`,
+    [[stale.id, id]],
+  );
 });
 it("creates an order, wins its deal and makes the buyer a customer in depth-first order", async () => {
   const ctx = [f.business, f.company, f.web] as const;

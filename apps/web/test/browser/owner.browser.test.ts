@@ -11195,6 +11195,35 @@ test("Giulia gives a contact and the whole family to Marco with the keyboard alo
     await expect(page.getByText("Ora il contatto è in carico a te.")).toBeVisible();
     await page.goto("/contacts?q=Passaggio");
     await expect(page.getByRole("link", { name: /Passaggio/ })).toHaveCount(2);
+
+    // Giulia leaves: from Team, Marco gives both contacts together and keeps them.
+    await team.setViewportSize({ width: 1440, height: 900 });
+    await team.goto("/settings");
+    await person.getByRole("link", { name: "Assegna i suoi contatti" }).focus();
+    await team.keyboard.press("Enter");
+    await expectAt(team, /\/contacts\?person=[0-9a-f-]+$/);
+    for (const name of ["Rosa Passaggio", "Ugo Passaggio"]) {
+      await team.getByRole("checkbox", { name: `Seleziona ${name}` }).focus();
+      await team.keyboard.press("Space");
+    }
+    const several = team.getByRole("button", { name: "Passa a un collega" });
+    await several.focus();
+    await team.keyboard.press("Enter");
+    const group = team.locator("dialog[open]");
+    const to = group.getByLabel("Assegnato a");
+    await to.focus();
+    await team.keyboard.type("Marco");
+    await team.keyboard.press("Tab");
+    await expect(group.getByRole("button", { name: "Continua" })).toBeFocused();
+    await team.keyboard.press("Enter");
+    await expect(group.getByRole("heading", { name: "Passa a Marco" })).toBeFocused();
+    await expectAccessible(team, "the confirmation of several contacts");
+    await group.getByRole("button", { name: "Passa", exact: true }).focus();
+    await team.keyboard.press("Enter");
+    await expect(group.getByRole("heading", { name: "Contatti passati a Marco: 2" })).toBeFocused();
+    await team.keyboard.press("Escape");
+    await expectAt(team, /\/contacts\?person=[0-9a-f-]+$/);
+    await expect(team.getByRole("link", { name: /Passaggio/ })).toHaveCount(0);
     expectNoPageErrors(errors);
   } finally {
     await Promise.all([owner.close(), context.close()]);

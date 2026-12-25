@@ -7,6 +7,7 @@ import { asViewer } from "../../src/contacts.ts";
 const tools = {
   "core.plugin.record.reviewed": "plugin.review",
   "core.contact.status_changed_many": "contact.status_bulk",
+  "core.contact.handed_over": "contact.hand_over",
   "core.contact.merged": "contact.merge",
   "core.contact.unmerged": "contact.unmerge",
   "core.person.roles_set": "person.roles_set",

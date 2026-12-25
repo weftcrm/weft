@@ -18,12 +18,16 @@ import {
   creatableFields,
   duplicateWarning,
   filtered,
+  givesContacts,
+  groupOffer,
+  groupResult,
   hiddenDuplicateLine,
   listPath,
   readBulkStatusForm,
   readContactFilters,
   readContactForm,
   readDuplicateProbe,
+  readGroupForm,
   readHandoverForm,
   readMergeForm,
   readNoteForm,
@@ -294,7 +298,36 @@ describe("contact list filters", () => {
     );
   });
 
-  it("reads a confirmed bulk change of status, and offers no assign or delete", () => {
+  it("narrows to the contacts of one colleague, unless Mine is on", () => {
+    const { filters, values } = readContactFilters({ person: CONTACT.toUpperCase() }, ME);
+    expect(filters).toEqual({ assigneeId: CONTACT });
+    expect(filtered(values)).toBe(true);
+    expect(listPath(values)).toBe(`/contacts?person=${CONTACT}`);
+    expect(contactListReturn(listPath(values))).toBe(listPath(values));
+    expect(viewPath(values, "customers")).toBe(`/contacts?person=${CONTACT}&view=customers`);
+    expect(viewPath(values, "mine")).toBe("/contacts?mine=1&view=mine");
+    const mine = readContactFilters({ person: CONTACT, mine: "1" }, ME);
+    expect(mine.filters).toEqual({ assigneeId: ME });
+    expect(listPath(mine.values)).toBe("/contacts?mine=1");
+    expect(readContactFilters({ person: "giulia" }, ME).filters).toEqual({});
+  });
+
+  it("offers the contacts of others to who may give them, and reads up to a hundred", () => {
+    const bundle = { resource: "contact", operation: "update", fields: ["assignee"] } as const;
+    expect(givesContacts([{ ...bundle, scope: "own" }])).toBe(false);
+    expect(givesContacts([{ ...bundle, fields: ["status"], scope: "all" }])).toBe(false);
+    expect(givesContacts([{ ...bundle, scope: "site" }])).toBe(true);
+    const data = form({ from: ME, to: MILANO });
+    expect(readGroupForm(data)).toBeUndefined();
+    for (let i = 0; i < 100; i += 1)
+      data.append("contact", `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
+    expect(readGroupForm(data)?.contacts).toHaveLength(100);
+    data.append("contact", CONTACT);
+    expect(readGroupForm(data)).toBeUndefined();
+    expect(readGroupForm(form({ from: ME, to: "luca", contact: CONTACT }))).toBeUndefined();
+  });
+
+  it("reads a confirmed bulk change of status, and offers no delete", () => {
     const data = new FormData();
     data.append("contact", CONTACT.toUpperCase());
     data.append("contact", CONTACT);
@@ -313,12 +346,12 @@ describe("contact list filters", () => {
       ok: false,
       error: "failed",
     });
-    expect(bulkActionsFor({ status: true })).toEqual({
+    expect(bulkActionsFor({ status: true, assign: false })).toEqual({
       status: true,
       assign: false,
       delete: false,
     });
-    expect(bulkActionsFor({ status: false }).status).toBe(false);
+    expect(bulkActionsFor({ status: false, assign: true }).status).toBe(false);
     const many = new FormData();
     for (let i = 0; i < 200; i += 1) {
       many.append("contact", `00000000-0000-4000-8000-${String(i).padStart(12, "0")}`);
@@ -505,6 +538,61 @@ describe("taking a contact over", () => {
     expect(refused({ state: "stays" })).toBe(en("contacts.take.stays"));
     for (const answer of [null, { state: "denied" } as const])
       expect(refused(answer)).toBe("You cannot take this contact over. Nothing changed.");
+  });
+});
+
+describe("the contacts of a colleague", () => {
+  const en = translator("en");
+  const people = { person: "Giulia", receiver: "Marco", people: [] };
+
+  it("says what stops and which contacts stay, and asks to confirm the others", () => {
+    const answer = groupOffer(
+      en,
+      {
+        ...people,
+        contacts: [
+          { id: CONTACT, name: "Anna", stops: ["sequences", "quotes"], family: null },
+          { id: MILANO, name: "Bruno", why: "passed", holder: null },
+          { id: ME, name: null, why: "receiver" },
+        ],
+      },
+      IN_CONTACT,
+      5,
+    );
+    expect(answer).toEqual({
+      heading: "Give to Marco",
+      lines: [
+        "Open quote links and signing requests close.",
+        "The sequences on a line Marco does not use stop.",
+        "Contacts that you can no longer give: 2",
+      ],
+      stayed: [
+        "Bruno: meanwhile it passed to another person",
+        "Not visible to you: Marco cannot receive it",
+      ],
+      to: IN_CONTACT,
+    });
+    const nothing = { ...people, contacts: [{ id: ME, name: "Anna", stops: [], family: null }] };
+    expect(groupOffer(en, nothing, ME, 1).lines).toEqual(["Nothing stops."]);
+    expect(groupOffer(en, { ...people, contacts: [] }, ME, 1)).toEqual({
+      heading: "Give to Marco",
+      lines: ["Contacts that you can no longer give: 1"],
+      stayed: [],
+    });
+  });
+
+  it("says what passed, and why the others stayed", () => {
+    const why = ["passed", "receiver", "family", "stays", "denied", "failed"] as const;
+    const answer = groupResult(en, {
+      receiver: "Marco",
+      passed: 3,
+      stayed: why.map((reason) => ({ name: "Anna", why: reason, holder: "Luca" })),
+      gone: 0,
+    });
+    expect(answer).toMatchObject({ heading: "Contacts given to Marco: 3", lines: [] });
+    expect(answer.to).toBeUndefined();
+    expect(answer.stayed[0]).toBe("Anna: meanwhile it passed to Luca");
+    expect(new Set(answer.stayed).size).toBe(why.length);
   });
 });
 

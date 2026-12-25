@@ -204,7 +204,9 @@ describe("runtime connection check", () => {
     expect(absent.match(/function weft\.\w+/g)?.sort()).toEqual(
       [
         "catalog_line_kinds",
+        "contact_group_for",
         "contact_hand_over",
+        "contact_hand_over_group",
         "contact_handover_for",
         "contact_holder_for",
         "contact_take",
@@ -244,7 +246,7 @@ describe("runtime connection check", () => {
         "quote_proposal_start",
       ].map((name) => `function weft.${name}`),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+29$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+31$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);
