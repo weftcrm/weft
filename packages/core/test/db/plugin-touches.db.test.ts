@@ -83,12 +83,12 @@ const bodies = new Map<string, string>();
 beforeAll(async () => {
   db = await createTestDatabase();
   const admin = await db.connect("admin");
-  // The form of a website is part of Weft. Its functions share a prefix with WhatsApp Web, and one
-  // of them the whole name.
+  // The form and the bookings of a website are part of Weft. Their functions share a prefix with
+  // WhatsApp Web, and one of them the whole name.
   const { rows } = await admin.query<{ name: string; body: string }>(
     `select proname as name, string_agg(regexp_replace(prosrc,'--[^\\n]*','','g'),E'\\n') as body
          from pg_proc where pronamespace='weft'::regnamespace
-         and not (proname ~ '^web_' and (prosrc ~ 'weft\\.web_(keys|requests)\\M'
+         and not (proname ~ '^web_' and (prosrc ~ 'weft\\.web_(keys|requests|bookings)\\M'
            or proname in ('web_notice','web_managers','web_today'))) group by proname`,
   );
   for (const { name, body } of rows) bodies.set(name, body);

@@ -38,6 +38,9 @@ export function SiteKeyPart({
                 ? t("settings.key.used", { time: time.format(new Date(key.usedAt)) })
                 : t("settings.key.unused"),
               t("settings.key.today", { count: view.today }),
+              ...(view.bookings
+                ? [t("settings.key.bookings", { count: view.bookings.today })]
+                : []),
             ].join(" · ");
         return (
           <details key={view.id} className="hours" data-site-key={view.id}>
@@ -52,6 +55,16 @@ export function SiteKeyPart({
             ) : null}
             {key?.refused ? (
               <p className="form__notice">{t("settings.key.refused", { count: key.refused })}</p>
+            ) : null}
+            {view.bookings?.refused ? (
+              <p className="form__notice">
+                {t("settings.key.bookings.refused", { count: view.bookings.refused })}
+              </p>
+            ) : null}
+            {view.bookings?.stuck ? (
+              <p className="form__notice">
+                {t("settings.key.bookings.stuck", { count: view.bookings.stuck })}
+              </p>
             ) : null}
             {key?.oldUntil ? (
               <p className="form__notice">

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { Activity } from "@weft/core";
+import { type Activity, SITE_BOOKING_TITLE } from "@weft/core";
 import type { ReactNode } from "react";
 import type { Translate } from "../i18n/translate";
 import { ACTIVITY_ICON, Icon } from "./icon";
@@ -17,6 +17,14 @@ export interface Visit {
   readonly colleague?: string | null;
   readonly href: string;
 }
+
+/** A booking of the website has a fixed title, so that each reader has it in their language. */
+export const activityTitle = (entry: Activity, t: Translate): string =>
+  entry.website && entry.title === SITE_BOOKING_TITLE ? t("activities.website") : entry.title;
+
+/** The kind of an activity; an appointment says when it is by video. */
+export const activityKind = (entry: Activity, t: Translate): string =>
+  t(entry.video ? "activities.kind.meeting.video" : `activities.kind.${entry.kind}`);
 
 /** How a call or an appointment ended: cancelled, or its outcome. */
 export function activityEnd(entry: Activity, t: Translate, locale: string): string | null {
@@ -94,7 +102,7 @@ export function ActivityList({
               <Icon name={ACTIVITY_ICON[entry.kind]} size={16} />
             </span>
             <div className="timeline__body">
-              <strong>{entry.title}</strong>
+              <strong>{activityTitle(entry, t)}</strong>
               {activityEnd(entry, t, locale) ? (
                 <span> · {activityEnd(entry, t, locale)}</span>
               ) : null}
@@ -122,7 +130,7 @@ export function ActivityList({
                     {entry.assigneeName ?? t("contacts.hidden")}
                   </span>
                 ) : null}
-                <span className="timeline__kind">{t(`activities.kind.${entry.kind}`)}</span>
+                <span className="timeline__kind">{activityKind(entry, t)}</span>
                 {sharedZoneId ? null : (
                   <ZoneNote zone={entry.timeZone} locale={locale} className="timeline__zone" />
                 )}

@@ -96,7 +96,14 @@ export interface Activity {
   readonly timeZone: string;
   readonly revision?: string;
   readonly completed?: boolean;
+  /** Of an appointment: by video, or in the shop. Absent on a database that does not say it. */
+  readonly video?: boolean;
+  /** An appointment that a visitor booked from the website. Its title is `SITE_BOOKING_TITLE`. */
+  readonly website?: boolean;
 }
+
+/** The title that the worker gives to a booking of a website. The pages show it translated. */
+export const SITE_BOOKING_TITLE = "Website";
 
 /** A call or an appointment that the reader may change, and what Weft cannot take back. */
 export interface AppointmentState {
@@ -374,7 +381,12 @@ export async function changeContactTask(
 
 export type AppointmentChange =
   | { readonly operation: "undo"; readonly revision: string }
-  | { readonly operation: "cancel"; readonly appointment: string; readonly revision: string }
+  | {
+      /** `video` and `shop` say where an appointment takes place. */
+      readonly operation: "cancel" | "video" | "shop";
+      readonly appointment: string;
+      readonly revision: string;
+    }
   | {
       readonly operation: "move";
       readonly appointment: string;
@@ -411,6 +423,8 @@ export function appointmentChangeInput(values: {
   if (appointment === null) throw new ActivityInputError("choice");
   switch (operation) {
     case "cancel":
+    case "video":
+    case "shop":
       return { operation, appointment, revision };
     case "move": {
       const assignee = contactRelationCursor(values.assignee);

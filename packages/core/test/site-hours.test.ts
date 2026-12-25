@@ -36,6 +36,7 @@ it("puts the hours of each day in order and names each person once", () => {
   ).toEqual({
     ...base,
     receivers: [id.toLowerCase()],
+    video: false,
     hours: [row(1, null, "09:00", "15:00"), row(1, null, "15:00", "19:00")],
   });
 });

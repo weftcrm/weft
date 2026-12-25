@@ -78,7 +78,7 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 | `contact_note_add` | contact, text | update contact (notes) | Add a note. |
 | `contact_activity_add` | contact, kind, title, time, assignee | update contact (activities) | Add an activity or task. A call or a meeting without an assignee is yours. |
 | `contact_task_change` | contact, task, revision, change | update contact (activities) | Edit, complete or reassign a task. |
-| `contact_appointment_change` | contact, appointment, revision, change, assignee | update contact (activities) | Move a call or a meeting, also to another assignee, cancel it, or close it with an outcome. |
+| `contact_appointment_change` | contact, appointment, revision, change, assignee | update contact (activities) | Move a call or a meeting, also to another assignee, cancel it, close it with an outcome, or change a meeting to one by video or in the shop. |
 | `contact_phone_change` | contact, channel, number | update contact (phone) | Replace an existing phone number. |
 | `contact_status_set` | contact, status | update contact (status) | Change one status. |
 | `contact_mark_customer` | contact | update contact (status) | Move one contact to customer status. |
@@ -126,6 +126,7 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 - Take a contact over from a colleague in Weft.
 - Correct the name, kind, source, address and email addresses of a contact in Weft. An assistant changes a phone number with contact.phone_change.
 - Choose a suggested address in the contact forms in Weft.
+- Decide in Weft on a visit booked from the website that has no appointment: give it to a person or free its hour.
 - Use Weft to change record definitions, records and record links.
 - Create products, variants and price lists, import prices from a file, withdraw prices, verify tax regimes and configure stages in Weft.
 - Enter discounts in Weft, including on new order lines. Use Weft for the lines that a plugin screen proposes, quote revisions, signed acceptance, printing, PDF downloads, print settings, supplier-link settings, cover letters, supplier links, bank accounts, payments and line kind registration.

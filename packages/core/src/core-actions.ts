@@ -1501,6 +1501,37 @@ const CONTACT_APPOINTMENT_CHANGED: ActionDef<AppointmentChange, string> = {
   },
 };
 
+export interface BookingSettledInput {
+  readonly booking: string;
+  /** Who receives the visit; null gives the hour back to the website. */
+  readonly assignee: string | null;
+}
+
+/** A person decides about a booking of the website that could not have its appointment (site-booking.ts). */
+const CONTACT_BOOKING_SETTLED: ActionDef<BookingSettledInput> = {
+  id: "core.contact.booking_settled",
+  version: 1,
+  target: "contact",
+  allow: {
+    system: [],
+    grant: { resource: "contact", operation: "update", fields: ["activities"] },
+  },
+  undo: { kind: "none", reason: "An hour that was given back can be booked by somebody else." },
+  content: { keepDays: 365 },
+  statements: {
+    settle_booking: "select weft.contact_settle_booking($1, $2, $3, $4) as previous",
+  },
+  async run(data, call) {
+    const set = await data.run<{ previous: string[] }>("settle_booking", [
+      call.callId,
+      call.target.id,
+      call.input.booking,
+      call.input.assignee,
+    ]);
+    return { content: { previous: set.rows[0]?.previous ?? [] } };
+  },
+};
+
 // The status of a contact (S15, contact-statuses.ts), written in the database
 // inside the admitted call and under the lock of the team (migration 0016),
 // with the history of every change. The admission of a change of status is the
@@ -2362,6 +2393,7 @@ const CORE = createActionRegistry([
   CONTACT_CALL_CANCELLED,
   CONTACT_TASK_CHANGED,
   CONTACT_APPOINTMENT_CHANGED,
+  CONTACT_BOOKING_SETTLED,
   CONTACT_STATUS_CHANGED,
   CONTACT_STATUS_CHANGED_MANY,
   CONTACT_BECAME_CUSTOMER,
@@ -2822,6 +2854,8 @@ export const CONTACT_CREATED_REF = "core.contact.created@1";
 export const CONTACT_NOTE_ADDED_REF = "core.contact.note_added@1";
 export const CONTACT_TASK_CHANGED_REF = "core.contact.task_changed@1";
 export const CONTACT_APPOINTMENT_CHANGED_REF = "core.contact.appointment_changed@1";
+/** A person decides about a booking without an appointment (site-booking.ts). */
+export const CONTACT_BOOKING_SETTLED_REF = "core.contact.booking_settled@1";
 export const CONTACT_ACTIVITY_ADDED_REF = "core.contact.activity_added@1";
 /** A person sets the status of a contact (contact-statuses.ts). */
 export const CONTACT_STATUS_CHANGED_REF = "core.contact.status_changed@1";

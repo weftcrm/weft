@@ -782,6 +782,7 @@ export {
   readAppointments,
   readContactActivities,
   readOverdueTasks,
+  SITE_BOOKING_TITLE,
   type TaskChange,
   taskChangeInput,
 } from "./activities.ts";
@@ -1349,6 +1350,13 @@ export {
 } from "./rights.ts";
 export { bindSalesProvider, resolveSalesProvider, salesOptions } from "./sales-bindings.ts";
 export {
+  bookSiteVisit,
+  readSiteSlots,
+  SITE_SLOT_DAYS,
+  SiteBookingError,
+  settleSiteBooking,
+} from "./site-booking.ts";
+export {
   readSiteHours,
   SITE_HOURS_BOUNDS,
   type SiteHours,
@@ -1366,6 +1374,7 @@ export {
   readSiteRequests,
   receiveSiteContact,
   SITE_KEY_GRACE,
+  type SiteBooking,
   type SiteKeyChange,
   SiteKeyStaleError,
   type SiteKeyView,

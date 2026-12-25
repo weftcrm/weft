@@ -39,6 +39,7 @@ import {
   QUOTE_JOBS_GRANTS,
   QUOTE_UPLOAD_GRANTS,
   ROOM_GRANTS,
+  SITE_BOOKING_GRANTS,
   SITE_HOURS_GRANTS,
   SITE_KEY_GRANTS,
 } from "../../src/grants.ts";
@@ -366,6 +367,7 @@ describe("rollout", () => {
         ...APPOINTMENT_GRANTS,
         ...SITE_HOURS_GRANTS,
         ...SITE_KEY_GRANTS,
+        ...SITE_BOOKING_GRANTS,
         ...CATALOG_GRANTS,
         ...DEAL_GRANTS,
         ...QUOTE_GRANTS,

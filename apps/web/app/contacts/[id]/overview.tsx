@@ -12,7 +12,7 @@ import type { Locale } from "../../../i18n/locale";
 import { translator } from "../../../i18n/translate";
 import { loggedNote } from "../../../lib/contact-log";
 import { badgeClass, statusName } from "../../../lib/contact-statuses";
-import { activityEnd } from "../../../ui/activity-list";
+import { activityEnd, activityKind, activityTitle } from "../../../ui/activity-list";
 import { ACTIVITY_ICON, Icon, type IconName } from "../../../ui/icon";
 import { ModifierKey } from "../../../ui/modifier-key";
 import { Submit } from "../../../ui/submit";
@@ -110,7 +110,8 @@ export function Upcoming({
                   <Icon name={ACTIVITY_ICON[entry.kind]} size={16} />
                 )}
                 <div className="upcoming__title">
-                  <strong>{entry.title}</strong>
+                  <strong>{activityTitle(entry, t)}</strong>
+                  {entry.video ? <span>{activityKind(entry, t)}</span> : null}
                   <span
                     className={`upcoming__due${days < 0 ? " is-overdue" : days < 2 ? " is-soon" : ""}`}
                   >
@@ -264,6 +265,8 @@ export function ActivityFeed({
       <SiteRequestBody
         t={t}
         details={request.details}
+        booking={request.booking}
+        locale={locale}
         when={(time) => said.format(new Date(time))}
       />,
     );
@@ -275,7 +278,8 @@ export function ActivityFeed({
     zones.set(row.timeZone, inZone);
     const title = [
       row.kind === "task" ? t("contacts.timeline.task") : null,
-      row.title,
+      activityTitle(row, t),
+      row.video ? activityKind(row, t) : null,
       activityEnd(row, t, locale),
     ]
       .filter(Boolean)

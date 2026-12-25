@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The opening hours of each site and who receives its bookings. The free hours
-// themselves are read in the database only, by weft.site_free_hours: no function here gives them.
+// themselves are read in the database only, by weft.site_free_visits (site-booking.ts).
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { ActionFailedError } from "./audit.ts";
@@ -27,6 +27,8 @@ export interface SiteHours {
   readonly daysAhead: number;
   /** The people who receive the bookings: an hour is free when one of them is. */
   readonly receivers: readonly string[];
+  /** Whether the website also offers a visit by video. Absent is no. */
+  readonly video?: boolean;
   readonly hours: readonly SiteInterval[];
 }
 
@@ -123,6 +125,7 @@ export function siteHours(input: SiteHours): SiteHours {
     notice: input.notice,
     daysAhead: input.daysAhead,
     receivers: [...new Set(input.receivers.map((id) => requireUuid(id, "a person")))].sort(),
+    video: input.video === true,
     hours: [...days.values()].flat(),
   };
 }

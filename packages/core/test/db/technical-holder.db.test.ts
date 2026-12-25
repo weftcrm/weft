@@ -242,6 +242,7 @@ it("gives the technical holder no new work", async () => {
     "conversation_sequences_prepare", // the author, who must be active
     "conversation_start", // the person of the session
     "record_contract_write_base", // the person of the session
+    "web_appoint", // site_people, who are active
     "web_restart", // the same holder, in the thread that replaces the old one
   ]);
 });

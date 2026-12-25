@@ -21,6 +21,7 @@ const LABELS = {
   "core.contact.call_cancelled": "history.action.cancelCall",
   "core.contact.activity_added": "history.action.activity",
   "core.contact.appointment_changed": "history.action.appointment",
+  "core.contact.booking_settled": "history.action.booking",
   "core.contact.task_changed": "history.action.task",
   "core.contact.file_added": "history.action.fileAdded",
   "core.contact.file_removed": "history.action.fileRemoved",

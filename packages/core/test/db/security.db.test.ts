@@ -409,6 +409,7 @@ describe("row-level security", () => {
       "wa_lines",
       "wa_numbers",
       "wa_oppositions",
+      "web_bookings",
       "web_keys",
       "web_reminder_numbers",
       "web_reminder_sites",

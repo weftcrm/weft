@@ -2745,6 +2745,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0162_site_key.sql",
     "packages/core/migrations/0163_plugin_cards.sql",
     "packages/core/migrations/0164_address_suggestions.sql",
+    "packages/core/migrations/0165_site_booking.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6819,6 +6820,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
       "Unlinked malformed envelopes have no verified contact identity. Sealed for recovery and expire like unlinked mail",
     "weft.conversation_queues": "Company sites and staff delegation only",
     "weft.wa_lines": "Company provider account and line configuration only",
+    "weft.web_bookings":
+      "webRequests exports the booking with its request. Erasure takes away the person and the appointment: only the hour, the length and the place stay",
     "weft.web_keys": "Hashes of company keys, site and staff delegation only",
     "weft.web_requests":
       "webRequests exports the requests of the contact and erases their contents, also of one that still waits with a phone number or an address of the person. Only digests stay",

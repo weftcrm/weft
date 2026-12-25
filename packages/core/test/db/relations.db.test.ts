@@ -20,6 +20,7 @@ import {
   PLUGIN_CARD_GRANTS,
   QUOTE_GRANTS,
   ROOM_GRANTS,
+  SITE_BOOKING_GRANTS,
   SITE_HOURS_GRANTS,
   SITE_KEY_GRANTS,
 } from "../../src/grants.ts";
@@ -589,6 +590,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       ...APPOINTMENT_GRANTS,
       ...SITE_HOURS_GRANTS,
       ...SITE_KEY_GRANTS,
+      ...SITE_BOOKING_GRANTS,
       ...CATALOG_GRANTS,
       ...CONFIRMATION_GRANTS,
       ...DEAL_GRANTS,

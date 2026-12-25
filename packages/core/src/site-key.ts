@@ -36,6 +36,8 @@ export interface SiteKeyView {
   } | null;
   /** The requests that arrived today. */
   readonly today: number;
+  /** The bookings made today, the ones that the limit refused today, and the ones that a person must decide. */
+  readonly bookings?: { readonly today: number; readonly refused: number; readonly stuck: number };
   /** Since when a request waits for the worker. */
   readonly waiting: string | null;
   readonly people: readonly { readonly id: string; readonly name: string | null }[];
@@ -70,7 +72,7 @@ export async function readSiteKeys(
   });
 }
 
-const sha256 = (text: string) => createHash("sha256").update(text).digest();
+export const sha256 = (text: string) => createHash("sha256").update(text).digest();
 
 /** Changes the key of `site`, starting from the one that `seen` names. A new key is returned: nobody can read it again. */
 export async function changeSiteKey(
@@ -137,6 +139,18 @@ export interface SiteRequest {
   /** When Weft received it. */
   readonly at: string;
   readonly details: SiteRequestDetails;
+  /** The hour that the request booked. */
+  readonly booking?: SiteBooking | null;
+}
+export interface SiteBooking {
+  readonly id: string;
+  /** `stuck` holds its hour without an appointment, until a person decides. */
+  readonly state: "held" | "booked" | "stuck" | "freed";
+  readonly reason: "past" | "closed" | "person" | "access" | "failed" | null;
+  readonly at: string;
+  readonly zone: string;
+  readonly minutes: number;
+  readonly video: boolean;
 }
 
 /** The requests of a contact, newest first; empty for who may not read all of the contact. */
@@ -155,8 +169,8 @@ export async function readSiteRequests(
   });
 }
 
-type Fields = Record<string, (value: unknown) => unknown>;
-const isObject = (value: unknown): value is Record<string, unknown> =>
+export type Fields = Record<string, (value: unknown) => unknown>;
+export const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 /**
@@ -175,7 +189,7 @@ const text =
       .trim();
     return /[^\s\u200c\u200d]/.test(plain) ? plain : undefined;
   };
-const matching = (pattern: RegExp) => (value: unknown) =>
+export const matching = (pattern: RegExp) => (value: unknown) =>
   typeof value === "string" && pattern.test(value) ? value : undefined;
 const time = (value: unknown) =>
   typeof value === "string" &&
@@ -233,10 +247,18 @@ const canonical = (value: unknown): string =>
       : part,
   );
 
-/** One request of a website, or the names of its wrong fields. */
+/** One request of a website, or the names of its wrong fields. `more` are fields that it must also have. */
 export function siteRequest(
   body: unknown,
-): { wrong: string[] } | { number: string; content: Buffer; details: SiteRequestDetails } {
+  more: Fields = {},
+):
+  | { wrong: string[] }
+  | {
+      number: string;
+      content: Buffer;
+      details: SiteRequestDetails;
+      more: Record<string, unknown>;
+    } {
   const wrong = new Set<string>();
   const nested =
     (fields: Fields, name: string, all = false) =>
@@ -258,9 +280,16 @@ export function siteRequest(
         : undefined,
     marketing: nested(MARKETING, "marketing", true),
     click: nested(CLICK, "click"),
+    ...more,
   };
   if (!isObject(body)) return { wrong: ["body"] };
   const { id, ...details } = read(body, known, "", wrong);
+  const extra: Record<string, unknown> = {};
+  for (const name of Object.keys(more)) {
+    if (details[name] === undefined) wrong.add(name);
+    extra[name] = details[name];
+    delete details[name];
+  }
   if (!id) wrong.add("id");
   if (!details.name) wrong.add("name");
   if (!details.phone && !details.email) wrong.add("phone").add("email");
@@ -271,13 +300,14 @@ export function siteRequest(
     // The number is unknown to who reads the database, so the hash of a short text cannot be guessed.
     content: sha256(`${number}\n${canonical({ ...body, id: number })}`),
     details: details as unknown as SiteRequestDetails,
+    more: extra,
   };
 }
 
 export const SITE_REQUEST_BYTES = 16_384;
 
 /** The body as JSON; null when it is too big, undefined when it is not JSON. */
-async function bodyOf(request: Request): Promise<unknown> {
+export async function bodyOf(request: Request): Promise<unknown> {
   if (Number(request.headers.get("content-length")) > SITE_REQUEST_BYTES) return null;
   const parts: Uint8Array[] = [];
   let length = 0;
@@ -296,8 +326,16 @@ async function bodyOf(request: Request): Promise<unknown> {
   }
 }
 
-const say = (status: number, body: object, headers: Record<string, string> = {}) =>
+export const say = (status: number, body: object, headers: Record<string, string> = {}) =>
   Response.json(body, { status, headers: { "cache-control": "no-store", ...headers } });
+
+/** The hash of the key of a request; null when it has none. */
+export const keyOf = (request: Request): Buffer | null => {
+  const key = /^Bearer (weft_site_[\w-]{43})$/.exec(
+    request.headers.get("authorization") ?? "",
+  )?.[1];
+  return key && !request.headers.has("next-action") ? sha256(key) : null;
+};
 
 /**
  * The answer to a website that sends a contact. Null when its key does not open: the route then
@@ -308,15 +346,13 @@ export async function receiveSiteContact(
   companyId: string,
   request: Request,
 ): Promise<Response | null> {
-  const key = /^Bearer (weft_site_[\w-]{43})$/.exec(
-    request.headers.get("authorization") ?? "",
-  )?.[1];
-  if (!key || request.headers.has("next-action")) return null;
+  const key = keyOf(request);
+  if (!key) return null;
   const receive = (number: string | null, content: Buffer | null, details: object | null) =>
     withCompany(pool, companyId, async (client) => {
       const { rows } = await client.query<{ answer: string | null }>(
         "select weft.web_receive($1, $2, $3, $4) as answer",
-        [sha256(key), number, content, details],
+        [key, number, content, details],
       );
       return rows[0]?.answer ?? null;
     });
