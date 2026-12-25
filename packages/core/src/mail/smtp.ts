@@ -220,9 +220,16 @@ class Conversation {
   /**
    * Moves the conversation onto TLS over the same connection. The handshake has
    * the reply deadline, and a failure of the conversation (an abort) ends it.
+   *
+   * Nothing read in clear counts after it (RFC 3207, 4.2): a server that already
+   * went on, even with a part of a line, is refused before the handshake, and
+   * the caller asks again what the server offers.
    */
   async upgrade(options: tls.ConnectionOptions): Promise<void> {
     if (this.failure !== undefined) throw this.failure;
+    if (this.buffer !== "" || this.lines.length > 0) {
+      throw new Error("the server went on in clear before the TLS handshake");
+    }
     const plain = this.socket;
     this.detach(plain);
     // The TLS socket reports the errors of the connection from now on.
