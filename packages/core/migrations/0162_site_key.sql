@@ -208,6 +208,8 @@ language plpgsql set search_path = '' as $$
 declare
   k weft.web_keys; holder uuid; matches uuid[]; target uuid; agent uuid; person uuid;
 begin
+  -- web_job has this lock already. It is here too, so that no caller can lock a contact before the team.
+  perform weft.lock_team(r.company_id);
   select * into k from weft.web_keys x where x.company_id = r.company_id and x.site_id = r.site_id;
   select u.id into holder from weft_auth.users u where u.deactivated_at is null and weft.sales_owner(u.id)
     and r.site_id = any(weft.person_sites(u.id)) order by (u.id = k.author) desc, u.id limit 1;
