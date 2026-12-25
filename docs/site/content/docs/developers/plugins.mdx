@@ -389,7 +389,8 @@ leave.addEventListener("click", () => weft.close());
 document.body.append(result, leave);
 
 weft.opened.then(async ({ locale, colorScheme, view }) => {
-  // locale is "en" or "it", colorScheme is "light" or "dark", view is "full".
+  // locale is "en" or "it", colorScheme is "light" or "dark", view is "full". There is also
+  // proposalKeys, for the key of a proposal.
   document.body.className = colorScheme;
   leave.textContent = locale === "it" ? "Chiudi" : "Close";
   const answer = await weft.call("workshop.estimate@1", { width: 60, pieces: 2 });
@@ -456,20 +457,48 @@ This goes on from the example above. Like `weft.call`, `weft.propose` always end
 - Weft checks the lines on the server with the rules of the signed card, the price list and the rights of the person. If they pass, it opens the page of a new quote with the lines in a box of their own. A person reads the summary there, may change the quantity, the VAT category and the discounts, and saves. **The proposal saves nothing**, and `opened` does not mean that a quote exists.
 - If they do not pass, no page opens. Weft writes the reason in its own bar, for the person. The screen learns only the status, never the reason or the price.
 - The page of the quote is a form that is already filled in. Its address is not signed, and Weft does not tell the person that your plugin or your screen vouches for the lines. The rights, the card and the prices are checked again at the save.
-- A proposal is saved once in the whole company. Each new `weft.propose` makes a new one, so after a save the person proposes again from the screen.
+- A proposal is saved once in the whole company. Each `weft.propose` without a [key](#one-quote-for-one-choice) makes a new one, so after a save the person proposes again from the screen.
 - A proposal can have 4,000 characters, measured on the JSON text of its lines. It uses the same limits as `weft.call`: one at a time, and 30 a minute for both together.
 
 | Status | Meaning | What to do |
 | --- | --- | --- |
 | `opened` | Weft is opening the page with the lines. Your screen closes. | Nothing. |
+| `different` | Only with a key: a quote holds other lines of this key. Nothing opens. | Ask the person, then propose again with `open: true` to open that quote. |
+| `exists` | Only with a key: a quote was made with it, and this person may not read that quote from this contact. | Say that a quote exists. Weft tells you nothing more. |
 | `refused` | The combination is not allowed or withdrawn, it has no price, or the person cannot write quotes. | Keep the choice on the screen. Weft has told the person why. |
-| `invalid` | A field, a value or the size is not allowed by the card. | Correct the script. |
+| `invalid` | A field, a value or the size is not allowed by the card, or the key is not in the right form. | Correct the script. |
 | `busy` | Another call or proposal is running. | Wait for its answer. |
 | `limited` | More than 30 calls and proposals in a minute. | Wait. |
 | `unavailable` | Weft could not check the lines, or the person left the tab and returned, or selected **Shared screen**, before the answer. | Keep the choice and let the person try again. |
 | `permission_lost`, `plugin_disabled`, `plugin_invalid`, `plugin_updated` | The person or the package can no longer use the screen. | Nothing. Weft closes the screen. |
 
 Treat any other status as `unavailable`. The page of the quote shows the name of the contact, as every quote does. Tell the person before you propose if your screen is made to be shared on a television.
+
+#### One quote for one choice
+
+A person can open the same choice again on another day, or on two tablets, and propose it twice. Give the proposal a key to get one quote:
+
+```js
+// Make the key once, with crypto.randomUUID(), and save it with the choice.
+const proposeOnce = async (key, lines) => {
+  const { proposalKeys } = await weft.opened;
+  return weft.propose(lines, proposalKeys ? { key } : undefined);
+};
+```
+
+The key is a UUID that your plugin chooses. It is valid for your plugin in one company, so the key of another plugin never meets yours. A screen has no storage. Save the key in a record of your plugin, with an operation, before you propose.
+
+- **Nothing is saved with the key.** Weft opens the page of a new quote, as without a key. It is the same proposal on every device: when two people save it, the second one reads where the lines already are.
+- **A quote holds the same lines.** Weft opens that quote, and the answer is `opened`. The order of the lines and of the parts does not matter. The quantity, the VAT category, the discounts and the lines that a person added by hand are not compared.
+- **A quote holds other lines of the key.** Nothing opens, and the answer is `different`. This is also the answer when a person deleted one of the lines. `{ key, open: true }` opens the quote as it is, and changes nothing in it.
+- **The quote was cancelled.** The key is free, and the next proposal makes a new quote. A quote that was accepted or has become an order is not free.
+- **The person may not read the quote**, or it belongs to another contact. The answer is `exists`, without a link and without a reason.
+
+Weft always looks at the last revision of the quote. A merge of contacts and a new person in charge change nothing: the key finds the quote where it is now.
+
+The second argument has `key`, and `open` when you need it, and nothing else. Any other form gives `invalid`. To make a second quote on purpose, use a new key.
+
+**Limit:** when somebody puts the lines into a quote that was already started, deletes all of them and leaves that quote open, Weft forgets the key after a year, with the history of the lines.
 
 ### A second contact
 
@@ -537,6 +566,7 @@ Tell the owner of the installation about these limits. They are the reason why s
 - `weft` is the name of the object that Weft gives the script. Do not declare your own `weft`.
 - Browsers must send the `Sec-Fetch-Dest` and `Sec-Fetch-Site` headers, as Chrome and Edge 80, Firefox 90 and Safari 16.4 and later do. The address of the server must use `https`.
 - `weft.propose` opens the page of a quote from `0138_quote_proposal`. An older Weft with screens answers `unavailable` to a proposal in the right form, so keep the choice on the screen for that answer. The form of the lines did not change. A screen that treats an unknown status as `unavailable` needs no change.
+- `weft.opened` carries `proposalKeys: true` when Weft knows the [key of a proposal](#one-quote-for-one-choice), from `0145_proposal_key`. An older Weft has no such field, ignores the second argument of `weft.propose` and makes a new proposal each time. A screen that sends no key works as before.
 - Test on the tablet that people will use. Weft tests the frame in Chromium, Firefox and WebKit on a computer, not on a real iPad and not with VoiceOver.
 
 ## Import a settings file
