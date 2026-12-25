@@ -253,6 +253,52 @@ it("counts and filters the contacts to call back by their open work, not by thei
   expect((await due(luca, false)).counts.due).toBe(0);
 });
 
+it("hides in all three reads the work that comes from, or is about, a contact out of reach", async () => {
+  await admin.query("delete from weft.activities");
+  const hidden = await contact(owner, "Fuori portata", torino);
+  const names = ["Libero", "Origine", "Soggetto", "Riservato", "Finito", "Misto"];
+  const ids = new Map<string, string>();
+  for (const name of names) ids.set(name, await contact(giulia, name));
+  // One task for each contact, each on its own day. "Misto" has a hidden task and a free one.
+  const add = async (name: string, offset: number, origin = ids.get(name)) => {
+    const row = await admin.query<{ id: string }>(
+      `insert into weft.activities(company_id,id,contact_id,origin_id,kind,title,assignee,created_by,scheduled_local,scheduled_at,time_zone)
+       select $1,gen_random_uuid(),$2,$3,'task',$4,$5,$5,t,t at time zone 'Europe/Rome','Europe/Rome'
+         from (select $6::date + time '09:00' as t) x returning id`,
+      [company, ids.get(name), origin, name, giulia.id, day(offset)],
+    );
+    return row.rows[0]?.id;
+  };
+  const about = (activity: string | undefined, restricted: boolean, ended: boolean) =>
+    admin.query(
+      `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted,ended_at)
+       values($1,'activity',$2,$3,'user','Persona',$4,case when $5 then now() end)`,
+      [company, activity, hidden, restricted, ended],
+    );
+  await add("Libero", -9);
+  await add("Origine", -8, hidden);
+  await about(await add("Soggetto", -7), false, false);
+  await about(await add("Riservato", -6), true, false);
+  await about(await add("Finito", -5), false, true);
+  await add("Misto", -4, hidden);
+  await add("Misto", -4);
+
+  const seen = ["Libero", "Finito", "Misto"];
+  expect((await late(giulia)).rows.map(({ title }) => title)).toEqual(seen);
+  expect(await readAgendaDays(business, company, giulia, day(-20), day(20), true)).toEqual([
+    day(-9),
+    day(-5),
+    day(-4),
+  ]);
+  expect((await due(giulia, true)).rows.map(({ name }) => name)).toEqual([...seen].sort());
+  expect((await due(giulia, false)).counts.due).toBe(3);
+  // The owner has both sites, so only the restricted entry stays out of the count.
+  await setPersonSites(business, company, owner, owner.id, [milano, torino]);
+  expect((await due(owner, true)).rows.map(({ name }) => name)).toEqual(
+    names.filter((name) => name !== "Riservato").sort(),
+  );
+});
+
 it("orders the contacts by the last work of the reader and gives back none that passed to a colleague", async () => {
   const worked = await contact(giulia, "Lavorato");
   const passed = await contact(giulia, "Passato");

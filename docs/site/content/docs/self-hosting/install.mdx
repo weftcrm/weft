@@ -421,7 +421,8 @@ it, a new process imports no settings file of a plugin, and everything else work
 An old process refuses them on its next connection.
 `0144_contact_handover` grants three functions to `weft_business`. An old process refuses them on its next
 connection. A new process on a database without them shows contacts without **Give to a colleague**.
-`0145_rooms_reads` grants four functions to `weft_business` in the same way. They only read. On a database
+`0145_rooms_reads` grants four functions to `weft_business` in the same way. They only read, and the
+migration adds no table and no index, so it locks no data. On a database
 without it, a new process shows Home, Agenda and Contacts as before: no late tasks, no marks in the
 month, contacts by name, and **To call back** by status.
 Migration `0053_credentials` rewrites the audit, attempt and team effect tables

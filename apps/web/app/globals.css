@@ -519,11 +519,13 @@ html:not([data-shortcuts="off"]) .shortcuts__off {
     position: fixed;
     z-index: 5;
     inset: auto 0 0;
-    padding: var(--space-1) var(--space-2) calc(var(--space-1_5) + env(safe-area-inset-bottom));
+    padding: var(--space-1) var(--space-2) calc(var(--space-1_5) + env(safe-area-inset-bottom)) 0;
     border-top: 1px solid var(--nav-edge);
     background: var(--nav-ink);
   }
-  /* Every section keeps its whole name. A long bar scrolls, and the notifications stay in sight. */
+  /* Every section keeps its whole name. A long bar scrolls, and the notifications stay in sight.
+     A name that goes on past an edge fades out there. Each fade lies on a gap of its own width, so
+     at the start and at the end of the bar it covers nothing. */
   .shell__menu {
     flex-direction: row;
     gap: var(--space-0_5);
@@ -531,6 +533,21 @@ html:not([data-shortcuts="off"]) .shortcuts__off {
     margin-inline: auto;
     overflow-x: auto;
     scrollbar-width: none;
+    /* An entry that scrolls into view stops clear of the fades and of the notifications. */
+    scroll-padding-inline: var(--space-5) 112px;
+  }
+  .shell__menu::before,
+  .shell__menu [data-path="/notifications"]::before {
+    content: "";
+    z-index: 1;
+    pointer-events: none;
+  }
+  .shell__menu::before {
+    position: sticky;
+    left: 0;
+    flex: none;
+    width: var(--space-5);
+    background: linear-gradient(to right, var(--nav-ink), transparent);
   }
   .shell__menu [data-path] {
     flex: 1 0 auto;
@@ -540,8 +557,22 @@ html:not([data-shortcuts="off"]) .shortcuts__off {
     position: sticky;
     /* One pixel past the edge: at 0 a slice of the entry below shows on some widths. */
     right: -1px;
+    margin-left: var(--space-8);
     border-left: 1px solid var(--nav-edge);
     background: var(--nav-ink);
+  }
+  .shell__menu [data-path="/notifications"]::before {
+    position: absolute;
+    inset-block: 0;
+    right: calc(100% + 1px);
+    width: var(--space-8);
+    background: linear-gradient(to left, var(--nav-ink) 20%, transparent);
+  }
+  @media (forced-colors: active) {
+    .shell__menu::before,
+    .shell__menu [data-path="/notifications"]::before {
+      background: none;
+    }
   }
   .shell__menu .shell__link,
   .shell__menu .shell__link:has(.shell__badge) {

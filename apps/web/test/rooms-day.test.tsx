@@ -213,6 +213,10 @@ it("says who is in charge in the short list only when it is not the reader", () 
 it("keeps Home in the bar of the phone and the open price box below its buttons", () => {
   const css = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
   expect(css("../app/globals.css")).not.toContain("li:nth-child(6)");
+  // A name cut by the edge of the bar fades out, so the bar looks like one that scrolls.
+  expect(css("../app/globals.css")).toContain(
+    "linear-gradient(to left, var(--nav-ink) 20%, transparent)",
+  );
   expect(css("../app/vendite/price-lists/price-lists.css")).toContain(
     ".price-forms details[open]::details-content",
   );

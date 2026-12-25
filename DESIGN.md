@@ -182,7 +182,7 @@ The component board, `design/identity/screens/40-components-*`, shows every part
 - **Keys** (`kbd`): 12 px mono on a `line/strong` outline, `radius/xs`.
 - **Avatar.** Initials on a hue tint, 20 to 56 px. The initials use a text style at weight 600, so they follow the company text size and the 11 px floor: `label` for 20 to 28 px, `small` for 32, `body-strong` for 36, `title` for 48 and `title-lg` for 56.
 - **Segmented control.**
-- **Navigation item.** Icon, label and the key sequence, for example `G C`. The active item uses `bg/active`, an ink label and a 3 px mark. The compact rail exposes names on keyboard focus. In the full rail, five fibres from each ribbon cross above Shortcuts. The artwork follows the navigation mark and the orange stitch. It fades into the rail and disappears below 144 px of free height, in compact mode, in forced colours and on the bottom bar.
+- **Navigation item.** Icon, label and the key sequence, for example `G C`. The active item uses `bg/active`, an ink label and a 3 px mark. The compact rail exposes names on keyboard focus. In the full rail, five fibres from each ribbon cross above Shortcuts. The artwork follows the navigation mark and the orange stitch. It fades into the rail and disappears below 144 px of free height, in compact mode, in forced colours and on the bottom bar. On a phone the bottom bar scrolls sideways and the notifications stay at its end. An entry that goes on past an edge fades out there, 20 px on the left and 32 px beside the notifications. The fades never move and cover nothing at the two ends of the bar. Forced colours have no fade.
 - **Table row.** 40 px high with a hairline bottom border:
   - selected: `bg/select`;
   - keyboard cursor: inner focus ring.

@@ -4,6 +4,8 @@
 
 -- The open tasks of the reader whose day is over, oldest first. The checks are those of
 -- agenda_for, so a task leaves this list as soon as its contact is no longer visible.
+-- The tasks are put in order before the rights are read: the checks then stop at the 51st task
+-- that the reader may see, and a person with thousands of late tasks does not wait for all of them.
 create function weft.agenda_overdue() returns jsonb
   language plpgsql stable security definer set search_path = ''
   set plan_cache_mode = force_custom_plan
@@ -19,28 +21,45 @@ create function weft.agenda_overdue() returns jsonb
   begin
     return (
       with page as materialized (
-        select a, c as contact
-          from weft.activities a
+        select t.a, c as contact, f.fields
+          from (
+            select a, a.scheduled_at, a.id, a.contact_id, a.origin_id
+              from weft.activities a
+             where weft.activity_live(a) and a.company_id = company and a.assignee = person
+               and a.kind = 'task' and not a.completed and a.scheduled_local::date < today
+               and not exists (select from weft.record_subjects rs where rs.company_id = company
+                 and rs.kind = 'activity' and rs.record_id = a.id and rs.restricted)
+             order by a.scheduled_at, a.id offset 0
+          ) t
           join lateral (
             select c.* from weft.contacts c
-             where c.company_id = a.company_id and c.id = a.contact_id and c.merged_into is null
+             where c.company_id = company and c.id = t.contact_id and c.merged_into is null
                and weft.activity_scope_allows(person, scopes, sites, within_sites, c)
              offset 0
           ) c on true
-         where weft.activity_live(a) and a.company_id = company and a.assignee = person
-           and a.kind = 'task' and not a.completed and a.scheduled_local::date < today
-           and not exists (select from weft.record_subjects rs where rs.company_id = company
-             and rs.kind = 'activity' and rs.record_id = a.id and rs.restricted)
-           and 'activities' = any (weft.visible_fields(person, 'contact', c.id, array[c.site_id], c.assignee))
-           and weft.activity_origin_visible(person, a)
-         order by a.scheduled_at, a.id limit 51
+          left join lateral (
+            select o.* from weft.contacts o
+             where t.origin_id <> t.contact_id and o.company_id = company and o.id = t.origin_id
+               and weft.activity_scope_allows(person, scopes, sites, within_sites, o)
+             offset 0
+          ) origin on true
+          join lateral (
+            select weft.visible_fields(person, 'contact', c.id, array[c.site_id], c.assignee) as fields
+             where t.origin_id = t.contact_id or origin.id is not null
+             offset 0
+          ) f on 'activities' = any (f.fields)
+         -- An entry written on this contact and about nobody else has nothing more to check.
+         where case when t.origin_id = t.contact_id and not exists (
+                      select from weft.record_subjects rs where rs.company_id = company
+                        and rs.kind = 'activity' and rs.record_id = t.id and rs.ended_at is null)
+                    then true else weft.activity_origin_visible(person, t.a) end
+         order by t.scheduled_at, t.id limit 51
       ), shown as (
         select p.* from page p order by (p.a).scheduled_at, (p.a).id limit 50
       )
       select jsonb_build_object(
         'rows', coalesce((select jsonb_agg(weft.activity_projection(s.a, person,
-            case when 'name' = any (weft.visible_fields(person, 'contact', (s.contact).id,
-              array[(s.contact).site_id], (s.contact).assignee)) then (s.contact).name end)
+            case when 'name' = any (s.fields) then (s.contact).name end)
           || jsonb_build_object('editable',
             weft.grant_covers(person, 'contact', 'update', '{activities}', (s.contact).id,
               array[(s.contact).site_id], (s.contact).assignee)
@@ -54,7 +73,8 @@ revoke all on function weft.agenda_overdue() from public;
 grant execute on function weft.agenda_overdue() to weft_business;
 
 -- The days of one calendar that hold something for the reader. The answer has the days only.
--- p_visits adds the after-sales visits, for a reader whose Agenda shows them.
+-- p_visits adds the after-sales visits, for a reader whose Agenda shows them. One entry that the
+-- reader may see settles a day, so the checks run about once for each day and not for each entry.
 create function weft.agenda_days(p_from date, p_to date, p_visits boolean) returns date[]
   language plpgsql stable security definer set search_path = ''
   set plan_cache_mode = force_custom_plan
@@ -71,31 +91,59 @@ create function weft.agenda_days(p_from date, p_to date, p_visits boolean) retur
        or p_from < date '1899-12-01' or p_to > date '9999-01-31' then
       raise exception 'invalid agenda days' using errcode = '22007';
     end if;
-    return coalesce((select array_agg(d.day order by d.day) from (
-      select a.scheduled_local::date as day
-        from weft.activities a
-        join lateral (
-          select c.* from weft.contacts c
-           where c.company_id = a.company_id and c.id = a.contact_id and c.merged_into is null
-             and weft.activity_scope_allows(person, scopes, sites, within_sites, c)
-           offset 0
-        ) c on true
-       where weft.activity_live(a) and a.company_id = company and a.assignee = person
-         and a.scheduled_local::date between p_from and p_to
-         and not exists (select from weft.record_subjects rs where rs.company_id = company
-           and rs.kind = 'activity' and rs.record_id = a.id and rs.restricted)
-         and 'activities' = any (weft.visible_fields(person, 'contact', c.id, array[c.site_id], c.assignee))
-         and weft.activity_origin_visible(person, a)
-      union
-      select (v.appointment at time zone coalesce(s.time_zone, t.time_zone))::date
-        from weft.after_sales v
-        join weft.contacts c on c.company_id = company and c.id = weft.after_contact(v.contact_id)
-        join weft.sites s on s.company_id = company and s.id = v.site_id
-        join weft.companies t on t.id = company
-       where p_visits and v.company_id = company and v.assignee = person and v.state = 'scheduled'
-         and (v.appointment at time zone coalesce(s.time_zone, t.time_zone))::date between p_from and p_to
-         and weft.after_access(person, c, v.order_id, false, v.site_id)
-    ) d), '{}');
+    return coalesce((
+      with entries as materialized (
+        -- "plain": written on this contact and about nobody else, so the contact alone decides.
+        select a, a.scheduled_local::date as day, a.contact_id, a.origin_id,
+               a.origin_id = a.contact_id and not exists (
+                 select from weft.record_subjects rs where rs.company_id = company
+                   and rs.kind = 'activity' and rs.record_id = a.id and rs.ended_at is null) as plain
+          from weft.activities a
+         where weft.activity_live(a) and a.company_id = company and a.assignee = person
+           and a.scheduled_local::date between p_from and p_to
+           and not exists (select from weft.record_subjects rs where rs.company_id = company
+             and rs.kind = 'activity' and rs.record_id = a.id and rs.restricted)
+      ), visits as materialized (
+        select v.contact_id, v.order_id, v.site_id,
+               (v.appointment at time zone coalesce(s.time_zone, t.time_zone))::date as day
+          from weft.after_sales v
+          join weft.sites s on s.company_id = company and s.id = v.site_id
+          join weft.companies t on t.id = company
+         where p_visits and v.company_id = company and v.assignee = person and v.state = 'scheduled'
+      )
+      select array_agg(d.day order by d.day)
+        from (select p_from + n as day from generate_series(0, p_to - p_from) n) d
+        -- "limit 1" keeps this a search by day. As an "exists" it can become one join that reads
+        -- the rights of every entry in the range.
+        left join lateral (
+          select true as found
+            from entries e
+            join lateral (
+              select c.* from weft.contacts c
+               where c.company_id = company and c.id = e.contact_id and c.merged_into is null
+                 and weft.activity_scope_allows(person, scopes, sites, within_sites, c)
+               offset 0
+            ) c on true
+            left join lateral (
+              select o.* from weft.contacts o
+               where e.origin_id <> e.contact_id and o.company_id = company and o.id = e.origin_id
+                 and weft.activity_scope_allows(person, scopes, sites, within_sites, o)
+               offset 0
+            ) origin on true
+           where e.day = d.day
+             and case when e.origin_id = e.contact_id or origin.id is not null
+                      then 'activities' = any (weft.visible_fields(person, 'contact', c.id,
+                             array[c.site_id], c.assignee))
+                           and (e.plain or weft.activity_origin_visible(person, e.a))
+                      else false end
+           limit 1
+        ) entry on true
+       where entry.found or exists (
+         select from visits v
+           join weft.contacts c on c.company_id = company and c.id = weft.after_contact(v.contact_id)
+          where v.day = d.day and weft.after_access(person, c, v.order_id, false, v.site_id)
+       )
+    ), '{}');
   end
   $$;
 revoke all on function weft.agenda_days(date, date, boolean) from public;
@@ -148,18 +196,27 @@ create function weft.contact_directory_due(
             and st.id = c.status_id and 'status' = any(c.fields)
           left join weft.contact_statuses parent on parent.company_id = company and parent.id = st.parent_id
          where cardinality(c.fields) > 0
-      ), due as materialized (
+      ), open as materialized (
         -- An open task whose day has come, or a call planned for today that has no outcome yet.
         -- A call of a past day stays out: nothing says whether somebody made it.
-        select distinct s.id
+        -- "plain": written on this contact and about nobody else, so the fields above decide alone.
+        select s.id, 'activities' = any(s.fields) as readable, a,
+               a.origin_id = a.contact_id and not exists (
+                 select from weft.record_subjects rs where rs.company_id = company
+                   and rs.kind = 'activity' and rs.record_id = a.id and rs.ended_at is null) as plain
           from weft.activities a join shown s on s.id = a.contact_id
          where p_due is not null and a.company_id = company and weft.activity_live(a)
            and ((a.kind = 'task' and not a.completed and a.scheduled_local::date <= today)
              or (a.kind = 'call' and a.outcome_code is null and a.scheduled_local::date = today))
-           and 'activities' = any(s.fields)
            and not exists (select from weft.record_subjects rs where rs.company_id = company
              and rs.kind = 'activity' and rs.record_id = a.id and rs.restricted)
-           and weft.activity_origin_visible(viewer, a)
+      ), due as materialized (
+        -- One plain entry settles its contact. Only the other contacts need the check of each entry.
+        select o.id from open o where o.readable and o.plain
+        union
+        select o.id from open o
+         where case when not o.readable or o.plain or o.id in (select p.id from open p where p.plain) then false
+                    else weft.activity_origin_visible(viewer, o.a) end
       ), ranked as materialized (
         select s.*, row_number() over (order by
           case when p_desc then lower(s.name) end desc nulls last,
