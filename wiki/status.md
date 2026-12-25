@@ -428,6 +428,9 @@ Unlinked inbound messages surface only the minimal cross-site duplicate notice (
 enforce `client_key` idempotency. Historical imports emit zero alerts or outbound effects. No assistant MCP tools
 are added.
 
+The set-up of the channels, templates, sequences, wait rule and simulator is in [Settings > Channels](../apps/web/app/settings/channels/page.tsx),
+not under the inbox. The page shows each person the parts they may use. The database functions keep deciding.
+
 Run the `plugins/conversations` unit tests, `packages/core/test/db/conversations.db.test.ts` on PostgreSQL 18 and 19,
 and the owner browser suite to verify simulated email and two messaging lines, text-free alerts, templates, and disabling.
 

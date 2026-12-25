@@ -19,13 +19,24 @@ export function Input({
   placeholder,
   focusCommand,
   required = true,
+  readOnly = false,
+  pattern,
 }: {
   name: string;
   label: string;
   hint?: string | undefined;
   placeholder?: string;
   focusCommand?: ReturnType<typeof command>;
-  type?: "text" | "email" | "password" | "number" | "tel" | "search" | "date" | "datetime-local";
+  type?:
+    | "text"
+    | "email"
+    | "password"
+    | "number"
+    | "tel"
+    | "search"
+    | "date"
+    | "time"
+    | "datetime-local";
   autoComplete: string;
   inputMode?: "numeric" | "decimal" | "email";
   min?: number | string;
@@ -35,6 +46,8 @@ export function Input({
   defaultValue?: string;
   /** Whether the form needs a value; the server checks again either way. */
   required?: boolean;
+  readOnly?: boolean;
+  pattern?: string;
 }) {
   const id = useId();
   const hintId = `${id}hint`;
@@ -57,6 +70,8 @@ export function Input({
         maxLength={maxLength}
         defaultValue={defaultValue}
         required={required}
+        readOnly={readOnly}
+        pattern={pattern}
         aria-describedby={hint === undefined ? undefined : hintId}
       />
       {hint === undefined ? null : (

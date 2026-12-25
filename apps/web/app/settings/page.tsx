@@ -11,6 +11,7 @@
 // fixed reason, never with a value typed.
 import {
   aiSettings,
+  CONVERSATIONS_ID,
   contactRelationCursor,
   LOCKOUT_BOUNDS,
   type LockedAccount,
@@ -29,6 +30,7 @@ import { PREFERENCES_ANCHOR } from "../../lib/appearance";
 import { isOwner, lockoutOverview } from "../../lib/auth";
 import { instanceCompanyId } from "../../lib/company";
 import { STATUSES_ANCHOR } from "../../lib/contact-statuses";
+import { CHANNELS_PATH } from "../../lib/conversations";
 import { businessPool } from "../../lib/database";
 import {
   CHANGE_PASSWORD_ERRORS,
@@ -40,6 +42,7 @@ import {
 import { historyFor, maySearchAuditFor } from "../../lib/history";
 import { logEvent } from "../../lib/log";
 import { PASSWORD_LENGTH } from "../../lib/password";
+import { readPluginMenuView } from "../../lib/plugins-menu";
 import { salesAcceptanceEnabled } from "../../lib/sales-acceptance";
 import { personOf, readSession } from "../../lib/visitor";
 import { Blocks } from "../../ui/blocks";
@@ -320,6 +323,8 @@ export default async function SettingsPage({
       label: t("assist.heading"),
       icon: "sliders",
     });
+  if (person && (await readPluginMenuView(person, CONVERSATIONS_ID))?.publisher === "weft")
+    company.push({ href: CHANNELS_PATH, label: t("channels.title"), icon: "message" });
   if (plugins)
     company.push({
       href: "#settings-plugins",

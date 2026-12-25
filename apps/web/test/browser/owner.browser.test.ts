@@ -5867,11 +5867,24 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await expectAt(page, /done=created/);
     const contact = new URL(page.url()).pathname;
     const path = "/plugins/com.weft.conversations";
+    // The set-up of the channels has its own page. The inbox holds conversations only.
+    const setup = "/settings/channels";
+    // A form of the set-up sits in a disclosure: open it unless it is open already.
+    const open = async (form: Locator, summary: string | RegExp) => {
+      if (await form.isVisible()) return;
+      await page.locator("summary").filter({ hasText: summary }).first().click();
+      await expect(form).toBeVisible();
+    };
     await page.goto(path);
     await expect(page.getByTestId("conversations-inbox")).toBeVisible();
+    await expect(page.getByTestId("conversations-inbox").locator("details")).toHaveCount(0);
+    await expect(page.getByText("Plugin: ", { exact: false })).toHaveCount(0);
+    await page.getByRole("link", { name: "Canali", exact: true }).click();
+    await expect(page.getByRole("heading", { level: 1, name: "Canali" })).toBeVisible();
 
     const simForm = page.getByTestId("conversations-simulate-form");
     // 1) Simulated Email message
+    await open(simForm, "Simula messaggio in arrivo");
     await simForm.getByLabel("ID contatto").fill(contact.slice("/contacts/".length));
     await simForm.getByLabel("Canale e linea").selectOption("email:default");
     await simForm.getByLabel("Nome mittente").fill("Elena Verdi");
@@ -5883,6 +5896,7 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await simForm.getByRole("button", { name: "Ricevi messaggio simulato" }).click();
     await expectAt(page, /notice=received/);
 
+    await page.goto(path);
     const alerts = page.getByTestId("conversations-alerts");
     await expect(alerts).not.toContainText("Segreto cliente email");
     await alerts.getByRole("link").click();
@@ -5896,21 +5910,25 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await expect(page.getByTestId("conversations-messages")).toContainText("Segreto cliente email");
 
     // 2) Simulated Sales line message
+    await page.goto(setup);
+    await open(simForm, "Simula messaggio in arrivo");
     await simForm.getByLabel("Canale e linea").selectOption("simulated:sales");
     await simForm.getByLabel("Nome mittente").fill("Paolo Rossi");
     await simForm.getByLabel("Messaggio").fill("Richiesta su linea Vendite.");
     await simForm.getByRole("button", { name: "Ricevi messaggio simulato" }).click();
     await expectAt(page, /notice=received/);
 
+    await page.goto(path);
     await expect(alerts.getByRole("link")).toHaveCount(1);
     // 3) Simulated Support line message
+    await page.goto(setup);
+    await open(simForm, "Simula messaggio in arrivo");
     await simForm.getByLabel("Canale e linea").selectOption("simulated:support");
     await simForm.getByLabel("Nome mittente").fill("Sara Neri");
     await simForm.getByLabel("Messaggio").fill("Richiesta su linea Assistenza.");
     await simForm.getByRole("button", { name: "Ricevi messaggio simulato" }).click();
     await expectAt(page, /notice=received/);
 
-    await expect(alerts.getByRole("link")).toHaveCount(2);
     // Verify service alerts contain only count and link, never customer text.
     await page.goto(path);
     await expect(alerts.getByRole("link")).toHaveCount(2);
@@ -5938,7 +5956,9 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     );
 
     // Save a shared quick reply template.
+    await page.goto(setup);
     const tplForm = page.getByTestId("conversations-template-form");
+    await open(tplForm, "Aggiungi o cambia un testo");
     await tplForm.getByLabel("Identificativo").fill("conferma_base");
     await tplForm.getByLabel("Titolo").fill("Conferma rapida");
     await tplForm.getByLabel("Testo").fill("Ciao {{contact_name}}, confermato.");
@@ -5949,6 +5969,7 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     // Commit the first POST, drop its response, then replay the identical request.
     const contactId = contact.slice("/contacts/".length);
     const seqForm = page.getByTestId("conversations-sequence-form");
+    await open(seqForm, "Aggiungi o cambia una sequenza");
     await seqForm.getByLabel("Identificativo sequenza").fill("promemoria_browser");
     await seqForm.getByLabel("Nome sequenza").fill("Promemoria visita");
     await seqForm.getByLabel("Canale e linea").selectOption("simulated:sales");
@@ -5960,7 +5981,7 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     const enrollForm = page.getByTestId("conversations-enroll-form");
     await enrollForm.getByLabel("ID contatto").fill(contactId);
     let replayed = false;
-    await page.route("**/plugins/com.weft.conversations**", async (route) => {
+    await page.route("**/settings/channels**", async (route) => {
       if (route.request().method() !== "POST" || replayed) return route.continue();
       const committed = await route.fetch({ maxRedirects: 0 });
       expect(committed.status()).toBeLessThan(400);
@@ -5989,13 +6010,14 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await language.getByRole("button", { name: "Salva", exact: true }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(path);
+    await page.goto(setup);
     await expect(enrollmentsList).toContainText("Step 2 of 2");
     await enrollmentsList.getByRole("button", { name: "Resume" }).tap();
     await expectAt(page, /notice=sequence_resumed/);
     await run.press("Enter");
     await expectAt(page, /notice=sequence_sent/);
     await expect(enrollmentsList).toContainText("Completed");
+    await page.goto(path);
     await page
       .getByTestId("conversations-thread-list")
       .getByRole("link")
@@ -6011,9 +6033,10 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await english.getByLabel("Interface language").selectOption("it");
     await english.getByRole("button", { name: "Save", exact: true }).click();
     await expect(page.locator("html")).toHaveAttribute("lang", "it");
-    await page.goto(path);
+    await page.goto(setup);
 
     // Running due steps with missing channel sends nothing and reports channel unavailable.
+    await open(seqForm, "Aggiungi o cambia una sequenza");
     await seqForm.getByLabel("Identificativo sequenza").fill("absent_browser");
     await seqForm.getByLabel("Nome sequenza").fill("Linea assente");
     await seqForm.getByLabel("Canale e linea").selectOption("whatsapp_web:sales");
@@ -6030,8 +6053,14 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
 
     // Phone width check in Italian.
     await page.setViewportSize({ width: 390, height: 844 });
-    await expect(page.getByTestId("conversations-inbox")).toBeVisible();
     await expect(page.getByTestId("conversations-sequences")).toBeVisible();
+    const sideways = () =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+    expect(await sideways()).toBe(0);
+    await page.goto(path);
+    await expect(page.getByTestId("conversations-inbox")).toBeVisible();
 
     const company = process.env.WEFT_COMPANY_ID;
     const runtimeUrl = process.env.WEFT_DATABASE_URL;
@@ -6105,7 +6134,7 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await page.goto("/settings");
     await page.getByRole("button", { name: "Installa posta conversazioni" }).tap();
     await expectAt(page, /pluginAnswer=installed/);
-    await page.goto(path);
+    await page.goto(setup);
     await page.getByText("Configura casella", { exact: true }).tap();
     const config = page.getByTestId("mail-config");
     await config.locator('[name="address"]').fill("inbox@example.test");
@@ -6127,8 +6156,8 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
       await simulate.locator('[name="body"]').fill(`Request ${id}`);
       await simulate.getByRole("button").tap();
       await expectAt(page, /notice=received/);
-      await page.goto(path);
     }
+    await page.goto(path);
     const mailThreads = page
       .getByTestId("conversations-thread-list")
       .getByRole("link")
@@ -6148,28 +6177,24 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await mailThreads.first().tap();
     await expect(messages).toHaveCount(1);
     await expect(messages.first()).toContainText("Request two");
+    await page.goto(setup);
     const existing = page.getByTestId("mail-existing");
-    if (!(await existing.isVisible()))
-      await page.getByText("Configura casella", { exact: true }).tap();
+    await open(existing, "inbox@example.test");
     await expect(existing.locator('[name="address"]')).toHaveValue("inbox@example.test");
     await expect(existing.locator('[name="purpose"]')).toHaveValue("archive");
     await expect(existing.getByRole("checkbox")).toBeChecked();
     await page.getByRole("button", { name: /Revoca delega per inbox/ }).tap();
     await expectAt(page, /notice=mail_saved/);
     await page.reload();
-    if (!(await existing.isVisible()))
-      await page.getByText("Configura casella", { exact: true }).tap();
+    await open(existing, "inbox@example.test");
     await expect(existing.getByRole("checkbox")).not.toBeChecked();
 
     await page.goto("/settings");
     await page.getByRole("button", { name: "Installa WhatsApp Business" }).tap();
     await expectAt(page, /pluginAnswer=installed/);
-    await page.goto(path);
-    await page.locator("summary").filter({ hasText: "WhatsApp Business" }).tap();
-    const wa = page
-      .locator("form")
-      .filter({ has: page.locator('input[name="app"]') })
-      .first();
+    await page.goto(setup);
+    const wa = page.getByTestId("wa-new").locator("form");
+    await page.getByTestId("wa-new").locator("summary").tap();
     const secret = randomUUID();
     await wa.locator('[name="account"]').fill("101");
     await wa.locator('[name="line"]').fill("202");
@@ -6276,11 +6301,10 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await page.goto("/settings");
     await page.getByRole("button", { name: "Installa WhatsApp Web" }).tap();
     await expectAt(page, /pluginAnswer=installed/);
-    await page.goto(path);
+    await page.goto(setup);
     const lines = page.getByTestId("web-lines");
-    await lines.locator("summary").first().tap();
     await lines.getByText("Aggiungi linea").tap();
-    const form = lines.locator("form").last();
+    const form = lines.locator("details").filter({ hasText: "Aggiungi linea" }).locator("form");
     const hook = randomUUID();
     await form.locator('[name="session"]').fill("sales");
     await form.locator('[name="label"]').fill("Web sales");
@@ -6295,10 +6319,9 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await form.getByRole("button").press("Enter");
     await expect(lines.locator('[name="session"][readonly]')).toHaveCount(1);
     await page.reload();
-    await lines.locator("summary").first().tap();
     await lines.getByText("Web sales", { exact: true }).tap();
     await lines.getByRole("button", { name: "Collega o riconnetti" }).tap();
-    await expect(lines.locator("output")).toHaveText("ready");
+    await expect(lines.locator("output")).toHaveText("Collegata");
     const envelope = JSON.stringify({
       event: "message.received",
       sessionId: "sales",
@@ -6353,6 +6376,7 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await expectAt(page, /pluginAnswer=disabled/);
     await page.goto(path);
     await expect(page.getByTestId("conversations-inbox")).toHaveCount(0);
+    expect((await page.goto(setup))?.status()).toBe(404);
   } finally {
     await context.close();
   }
