@@ -4,13 +4,31 @@ import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
+import type { PaymentCall } from "./quote-actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
 
+export const PAYMENT_MEANS = ["cash", "card", "transfer", "cheque", "financing"] as const;
+export type PaymentMeans = (typeof PAYMENT_MEANS)[number];
+export const REVERSAL_REASONS = ["mistake", "refund", "uncleared"] as const;
+export type ReversalReason = (typeof REVERSAL_REASONS)[number];
+
+/** How the money moved, and on which day (YYYY-MM-DD, from 2020-01-01 to today in the shop). */
+interface Moved {
+  amount: string;
+  revision: string;
+  means: PaymentMeans;
+  paidOn: string;
+}
 export type PaymentInput =
   | { kind: "account"; details: string }
   | { kind: "archive"; account: string }
-  | { kind: "receipt" | "reversal"; amount: string; revision: string; account: string | null }
-  | { kind: "plan"; count: number; revision: string };
+  | ({ kind: "receipt" | "reversal"; account: string | null } & Moved)
+  /** The day of the first instalment (YYYY-MM-DD), or null while nobody agreed on one. */
+  | { kind: "plan"; count: number; revision: string; firstDue: string | null };
+/** A reversal on an imported order undoes one payment, and says why. */
+export type HistoricPaymentInput =
+  | ({ kind: "receipt" } & Moved)
+  | ({ kind: "reversal"; movement: string; reason: ReversalReason } & Moved);
 
 export interface PaymentView {
   lineage: string;
@@ -22,6 +40,12 @@ export interface PaymentView {
   editable: boolean;
   owner: boolean;
   historical: boolean;
+  /** Today in the shop. */
+  today: string | null;
+  /** The contact whose history names a payment on an imported order. */
+  contact: string | null;
+  /** The numbers of the imported orders that share this one balance, when more than one does. */
+  shared: string[] | null;
   source: unknown;
   accounts: { id: string; details: string; active: boolean }[];
   events: {
@@ -33,9 +57,28 @@ export interface PaymentView {
     revision: string;
     amount: string;
     count: number | null;
+    /** Of a plan. Null when there is none: Weft never works one out. */
+    firstDue: string | null;
     account: string | null;
     date: string;
+    means: PaymentMeans | null;
+    paidOn: string | null;
+    movement: string | null;
+    reason: ReversalReason | null;
   }[];
+}
+
+/** The payments of an imported order that a reversal can still undo, with what is left of each. */
+export function reversiblePayments(view: Pick<PaymentView, "events" | "net">) {
+  const net = BigInt(view.net);
+  return view.events.flatMap((event) => {
+    if (event.kind !== "receipt") return [];
+    let left = BigInt(event.amount);
+    for (const other of view.events)
+      if (other.kind === "reversal" && other.movement === event.id) left -= BigInt(other.amount);
+    if (left > net) left = net;
+    return left > 0n ? [{ ...event, left }] : [];
+  });
 }
 
 export function paymentBalance(total: bigint, net: bigint) {
@@ -64,6 +107,61 @@ export async function readPayments(
   });
 }
 
+/** An order that is still to be paid. */
+export interface Receivable {
+  /** The row of the ledger that holds its movements: one balance, one row. */
+  root: string;
+  item: string;
+  latest: string;
+  number: string;
+  imported: boolean;
+  /** The numbers of the imported orders that share this balance, when more than one does. */
+  shared: string[] | null;
+  contact: string | null;
+  name: string | null;
+  total: string;
+  net: string;
+  currency: string | null;
+  day: string;
+  /** The first instalment that is not covered yet. Null without an agreed date. */
+  due: string | null;
+  late: boolean;
+  /** The number of instalments. */
+  plan: number | null;
+}
+export type ReceivableCursor = Pick<Receivable, "due" | "day" | "root">;
+export interface Receivables {
+  rows: Receivable[];
+  next: ReceivableCursor | null;
+  /** Of every order that the person can open, not of this page alone. */
+  totals: { currency: string | null; due: string; orders: number }[];
+  shops: { id: string; name: string }[];
+  /** There may be orders that the person cannot open. */
+  partial: boolean;
+}
+
+/** The orders that are still to be paid, 50 at a time: the oldest agreed date first. */
+export async function readReceivables(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  { shop = null, after = null }: { shop?: string | null; after?: ReceivableCursor | null } = {},
+): Promise<Receivables> {
+  return asViewer(pool, company, actor, async (client) => {
+    const result = await client.query<{ value: Omit<Receivables, "next"> }>(
+      "select weft.receivables($1,$2) as value",
+      [shop, after && JSON.stringify(after)],
+    );
+    const found = result.rows[0]?.value;
+    if (!found) throw new Error("Missing receivables");
+    const rows = found.rows.slice(0, 50);
+    const last = rows.at(-1);
+    const next =
+      found.rows.length > 50 && last ? { due: last.due, day: last.day, root: last.root } : null;
+    return { ...found, rows, next };
+  });
+}
+
 export async function postPayment(
   pool: pg.Pool,
   company: string,
@@ -86,15 +184,48 @@ export async function postPayment(
     action === "core.payment.recorded@1"
       ? { kind: "quote", id: view.lineage }
       : { kind: "company", id: company };
+  return postEntry(pool, company, actor, action, target, { item, request, data: entry });
+}
+
+/** A payment, or the reversal of one, on an imported order. */
+export async function postHistoricPayment(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  item: string,
+  request: string,
+  data: HistoricPaymentInput & { confirmed: boolean },
+) {
+  await requireSalesBarrier();
+  const entry = structuredClone(data);
+  const view = await readPayments(pool, company, actor, item);
+  // The same answer for an order that is not there and for one of another shop.
+  if (!view?.contact) throw new Error("Payment denied");
+  const target = { kind: "contact", id: view.contact };
+  return postEntry(pool, company, actor, "core.payment.historic_recorded@1", target, {
+    item,
+    request,
+    data: entry,
+  });
+}
+
+async function postEntry(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  action: string,
+  target: { kind: string; id: string },
+  input: PaymentCall,
+) {
   for (let retry = 0; ; retry++) {
     try {
       return await performAction<string>(pool, {
-        companyId: company,
+        companyId,
         actor,
         via: "web",
         action,
         target,
-        input: { item, request, data: entry },
+        input,
       });
     } catch (error) {
       if (!(error instanceof Error && "code" in error && error.code === "P7901") || retry >= 20)

@@ -372,7 +372,6 @@ export default async function QuoteEditorPage({
           t={t}
           locale={locale}
           writable={writable}
-          saved={one(query?.payment) === "saved"}
         />
         <PrintView label={t("sales.printView")} />
         {order.revisions.length > 1 ? (
@@ -486,14 +485,7 @@ export default async function QuoteEditorPage({
         kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
         prices={prices}
       />
-      <Payments
-        view={payments}
-        item={id}
-        t={t}
-        locale={locale}
-        writable={writable}
-        saved={one(query?.payment) === "saved"}
-      />
+      <Payments view={payments} item={id} t={t} locale={locale} writable={writable} />
       {sheet ? (
         <section className="room__section" data-signed-sheet={sheet.sha256}>
           <h2 className="room__heading">{t("quotes.sheet")}</h2>

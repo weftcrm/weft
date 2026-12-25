@@ -1,0 +1,58 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+.receivables td {
+  overflow-wrap: anywhere;
+}
+.receivables small {
+  display: block;
+}
+.receivables__late {
+  color: var(--danger-text);
+}
+.receivables__filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-2);
+  margin-bottom: var(--space-4);
+}
+.receivables__pages {
+  display: flex;
+  gap: var(--space-4);
+  margin-top: var(--space-4);
+}
+/* On a phone each order is a block, with the name of the column before each value. */
+@media (max-width: 740px) {
+  .receivables,
+  .receivables tbody {
+    display: block;
+  }
+  .receivables thead {
+    position: absolute;
+    clip-path: inset(50%);
+  }
+  .receivables.contacts-table__grid .list__item {
+    display: block;
+    height: auto;
+    padding: var(--space-3) 0;
+    border-bottom: 1px solid var(--line-default);
+  }
+  .receivables.contacts-table__grid td {
+    display: flex;
+    gap: var(--space-3);
+    padding: 3px 0;
+    border: 0;
+  }
+  .receivables td::before {
+    content: attr(data-label);
+    flex: 0 0 6.5rem;
+    color: var(--text-secondary);
+  }
+  .receivables td:has(small) {
+    flex-wrap: wrap;
+  }
+  /* One tap opens the payments: the link is as high as a finger. */
+  .receivables .list__title {
+    padding-block: 10px;
+    margin-block: -7px;
+  }
+}

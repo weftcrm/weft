@@ -224,6 +224,8 @@ Apply [0094_sequence_temporal_triggers](../packages/core/migrations/0094_sequenc
 
 Apply [0088_payments](../packages/core/migrations/0088_payments.sql), restart the web app and refresh the barrier report.
 [Payments](../docs/site/content/docs/sales/quotes.mdx#payments-and-bank-accounts) share a ledger across revisions and order conversion. The web app checks confirmation, edit access and outstanding amounts. Cancellation converts net receipts into customer credit until explicitly reversed. Payment actions target the original quote. Owner changes to bank accounts target the company and keep bank details out of audit facts. A payment copy leaves the original intact.
+Apply the migration `collect_imported` and refresh the barrier report. [Imported orders](../docs/site/content/docs/sales/quotes.mdx#payments-on-an-imported-order) take payments and linked reversals on one balance for all their revisions, and every new movement has a date and a means. New instalment plans and bank accounts on imported orders are not there yet. The reasons are in [Decisions](./decisions.md#an-imported-order-takes-payments-on-the-row-of-its-imported-ones).
+Apply the migration `receivables` and refresh the barrier report. [To collect](../docs/site/content/docs/sales/quotes.mdx#orders-still-to-be-paid) lists the orders that are not paid in full, and a plan has the date of its first instalment. The reasons are in [Decisions](./decisions.md#the-list-of-what-is-still-to-be-paid).
 The quote, print and plugin database tests cover credits, retries and [historical imports](../docs/site/content/docs/self-hosting/historical-import.mdx#payments). The browser quote scenario covers a deposit, a separate PDF and settlement. No new MCP tool.
 
 ## After-sales

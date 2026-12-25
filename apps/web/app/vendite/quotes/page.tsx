@@ -276,7 +276,13 @@ export default async function QuotesPage({
                   </strong>
                 </p>
               ) : null}
-              <Payments view={payments} item={selected.id} t={t} locale={locale} writable={false} />
+              <Payments
+                view={payments}
+                item={selected.id}
+                t={t}
+                locale={locale}
+                writable={loaded.writable}
+              />
               <form action="/vendite/quotes/print" method="post">
                 <input type="hidden" name="history" value={selected.id} />
                 <button type="submit">{t("quotes.history.copy")}</button>

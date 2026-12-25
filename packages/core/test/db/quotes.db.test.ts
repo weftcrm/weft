@@ -1051,6 +1051,8 @@ it("credits the entire net on an annulled quote and permits only explicit revers
   const item = {
     kind: "receipt",
     amount: "2500",
+    means: "transfer",
+    paidOn: "2024-02-29",
     account: null,
     revision: quote,
     confirmed: true,
@@ -1088,6 +1090,8 @@ it("retains the deposit as credit on a cheaper revision until an explicit revers
   const receipt = {
     kind: "receipt",
     amount: "1001",
+    means: "cash",
+    paidOn: "2024-02-29",
     confirmed: true,
     account: null,
     revision: first,

@@ -167,6 +167,8 @@ const SHIPPED = [
   "0157_conversation_queue",
   "0158_conversation_start",
   "0159_contact_details",
+  "0160_collect_imported",
+  "0161_receivables",
 ];
 
 const databases: TestDatabase[] = [];

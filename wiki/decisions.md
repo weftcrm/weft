@@ -1831,3 +1831,31 @@ Heavy images are left for later, as a separate signed pack. They can arrive thro
 - The words of Weft go only to a plugin with the ID and the publisher of this release and without a private package ([`plugin-words.ts`](../apps/web/app/settings/plugin-words.ts)). Another plugin shows the words of its card as plain text, with its publisher on the first line, also when it takes the name of an official one. Without them the page shows the ID and says that there are none.
 - What a plugin reads and writes comes only from its installed card. Of the 15 official manifests, 13 declare an empty list although their code in the core works on data, and Sales declares only the reads of its assistant tools. An empty list of an official plugin therefore reads "does not list what it reads and writes", never "asks for no data". The two tax packs are the exception: the core refuses one with code, so they are only their rates and texts. Filling the lists is work of its own, because it makes a new release of each plugin.
 - One form operation, `official`, installs a plugin of the release or puts it back. The rights are those of `installOfficialPlugin`, as before.
+
+## An imported order takes payments on the row of its imported ones
+
+**2026-12-25.** The migration `collect_imported` lets a person record a payment, or the reversal of one, on an imported order. `core.payment.historic_recorded@1` has its own claim and post functions. Every new movement, also on a quote of Weft, says how the money moved and on which day.
+
+**Reason:** a shop that changes to Weft has orders that are still to be paid. A second ledger, or a copy of the order as a quote of Weft, would hold the same money twice.
+
+- **One balance.** `weft.payment_history_root` already said where an imported movement goes: on the first revision of the linked imported quote or, without a quote, of the order. A new payment goes there too. An import cannot give a quote to an order that came without one (`invalid previous revision`), so the row of an order never moves. The tests read the ledger by that row, from each revision.
+- **Two orders of one quote.** They share the movements, but the total is that of one order. Choosing one would put money on the wrong order without saying it, so both are closed to new payments, and the page says why. **Rejected:** a row for each order from now on, which would leave the imported movements on neither.
+- **Closed values.** `weft.payment_events` never changes and an erasure does not touch it, so a movement holds only values from closed lists. The database refuses an unknown key and a reason that is not in the list. **Rejected:** a free note.
+- **A reversal names its payment.** Its limit is what is left of that payment, and also what is left of all of them, because an imported reversal names none.
+- **The rights.** `weft.payment_collector` asks `weft.after_access_rights` with writing, as an after-sales case on an imported order does, and the update of the quote lines, for every contact of the order. It loosens nothing: an imported order is restricted to the person in charge until a review. An order of another shop gives the same answer as an id that does not exist.
+- **The history** is on a contact, because an imported order has no history of its own. The document names its customer only as printed text, so the contact with that name has the entry, and the first one by id when no name matches. When somebody corrects the name of that contact, its link to the order keeps a mark (`buyer`), so the contact stays the buyer. A contact that has the printed name now comes first. **Rejected:** keeping the old name, which is personal data. The fact keeps the kind and the revision, not the amount.
+- **The day** goes from 2020-01-01 to today in the time zone of the shop, from the site and then from the company. Rows written before have no means and are not filled in.
+- **Agents** do not get the action, as they do not get the payment of a quote.
+
+## The list of what is still to be paid
+
+**2026-12-25.** The migration `receivables` adds `weft.receivables`, which the page **To collect** reads, and the date of the first instalment of a plan.
+
+**Reason:** a shop has to know who still owes money, for its new orders and for those that came with the import, without opening them one by one.
+
+- **One row for each balance.** The row is the lineage of the payments, as on the page of the order, so a revision or a linked quote never counts the same money twice. Two imported orders of one quote are one row without a payment. The tests compare each row with `weft.payment_view`.
+- **The rights are those of the page of the order.** `weft.grant_covers` and `weft.sales_history` decide, not a copy of their rules. They take milliseconds for each order, so the function asks once for all the documents that look the same to them: the shop of each contact, whether the contact is of the person, a merge, a share, and the review, the end and the purpose of an imported link. A rule that looks at something else needs it there too. A test holds a pair of orders for each of these, one open and one closed. **Rejected:** a call for each order, which took about 25 ms each.
+- **A date only when somebody agreed on it.** A plan has the day of its first instalment or says that there is none yet. The next ones follow on the same day of each month, counted from the first, so a short February does not move March. **Rejected:** a day worked out from the order or from its delivery, which would call late a customer who agreed on nothing.
+- **The date moves with the money.** The money received after the last plan covers the oldest instalment first. Nothing is stored, so a reversal opens the instalment again on its own. When the order grows after its plan is paid, no date is left.
+- **The total says what it does not count.** It covers the orders of the person only. The notice depends on the role, on the shops and on the reviews that are open, and names no order and no shop.
+- **An order of Weft cannot be cancelled today**, so the list has no rule for it. A cancelled quote has no order.

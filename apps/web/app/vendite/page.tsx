@@ -178,6 +178,15 @@ export default async function VenditePage({
                 </a>
               </li>
             ) : null}
+            {bundlesOffer(bundles, "quote", "read", []) ? (
+              <li>
+                <a href="/vendite/receivables">
+                  <Icon name="quote" />
+                  {t("receivables.title")}
+                  <Icon name="arrow-right" />
+                </a>
+              </li>
+            ) : null}
           </ul>
           {access === "ready" ? (
             <form className="form" action={tryVendite}>

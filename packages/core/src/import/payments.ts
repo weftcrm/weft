@@ -13,7 +13,7 @@ type PaymentHistory = {
 } & (
   | { kind: "account"; details: string; archived?: boolean }
   | { kind: "receipt" | "reversal" | "void"; revision: string; amount: string; account?: string }
-  | { kind: "plan"; revision: string; amount: string; count: number }
+  | { kind: "plan"; revision: string; amount: string; count: number; firstDue?: string | null }
 );
 type Receipt =
   { outcome: "applied" | "skipped"; targetId: string; receiptId: string } | { outcome: "conflict" };

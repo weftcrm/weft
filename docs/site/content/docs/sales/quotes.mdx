@@ -161,17 +161,43 @@ A merge or undo that would move an accepted quote is refused. Otherwise, merging
 
 In **Sales**, open **Quotes** and choose a number and revision under **Historical revisions**. Filter by the exact document number or follow **Next revisions** after 50 results. The preview shows the saved quantities, amounts and details for each side. **Download PDF copy** uses the original prices, tax and rounding even if the provider is off. It leaves the signed original untouched.
 
-Historical orders can exist without a quote. They are read-only and link to a quote only with recorded evidence. After a merge, find the revision under the surviving contact. Access checks cover each original contact and its survivor, including site and quote permissions. Restricted entries require assignment to every subject until reviewed. Consent-dependent documents stay unavailable pending proof.
+Historical orders can exist without a quote. Their documents are read-only and link to a quote only with recorded evidence. You can [record payments on them](#payments-on-an-imported-order). After a merge, find the revision under the surviving contact. Access checks cover each original contact and its survivor, including site and quote permissions. Restricted entries require assignment to every subject until reviewed. Consent-dependent documents stay unavailable pending proof.
 
 ## Payments and bank accounts
 
-Open the latest draft or its order. In **Payments on the current revision**, enter an amount, choose a bank account if needed, confirm and record the payment. Enter the remaining balance to settle it. A payment cannot exceed the balance. A reversal can return part or all of the net amount received.
+Open the latest draft or its order. In **Payments on the current revision**, enter an amount, the date of the payment and the means (cash, card, bank transfer, cheque or financing). Choose a bank account if needed, confirm and record the payment. The date goes from 1 January 2020 to today in the shop. Entries recorded before Weft asked for the means say **means not recorded**. Enter the remaining balance to settle it. A payment cannot exceed the balance. A reversal can return part or all of the net amount received.
 
 To divide the current balance, enter the number of instalments and confirm. The last instalment includes any leftover cents. The plan records the balance at that point. Recording a plan does not move money.
+
+A plan also says when the first instalment is due, or **Date not agreed yet**. The other instalments are due every month on the same day, or on the last day of a shorter month: after 31 January come 28 February and 31 March. Weft never works out a date from the order. Money received after the plan pays the oldest instalment first, and a reversal opens it again. To change the date, record a new plan for what is still due.
 
 Each entry shows its original revision and the name of the person who recorded it, when available. The current total follows the latest revision and then the order. A lower total can leave a customer credit. Cancelling a quote sets the total to zero. Any net amount received becomes customer credit. Open the cancelled quote and confirm a reversal to return part or all of that credit.
 
 Only an owner can add or archive bank details. Open **Manage bank accounts** in the payments section. To replace details, archive the old account and add another. Readers can choose an active account and download a separate A4 payment copy of the current revision. Earlier PDFs and signed originals stay intact. Changes require Sales to be enabled and a person with edit access. These controls are available only in the web app.
+
+### Payments on an imported order
+
+In **Quotes**, open an order under **Historical revisions**. **Payments on the current revision** shows the total, what was received and what is still due. The payments that arrived with the import count, and stay as they are. To collect, enter the amount, the date and the means, confirm and choose **Record payment**. A payment cannot exceed the balance.
+
+A payment is never edited or deleted. To undo one, open **Reverse a payment**, choose the payment and give the amount, the date, the means and one of three reasons: entered by mistake, money returned to the customer, or payment not cleared. A reversal can be partial. It never exceeds what is left of that payment, or what was received on the order. There is no free note, because these entries never change and a note could name a person.
+
+All the revisions of an order, and the imported quote it is linked to, share one balance. Weft keeps every entry on the first revision, so the money counts once whichever revision you open.
+
+- **Who can record:** a person who can change both the activities of the contact and its quotes, for every contact of the order, at their sites, while Sales is on. An imported order is a [restricted entry](/docs/crm/contacts#restricted-text): until it is reviewed, only the person responsible for its contacts sees it. A seller of another shop does not see the order.
+- **Two orders from one quote:** when two imported orders with different numbers are linked to the same imported quote, they share one total, so Weft cannot tell which order a payment is for. The page says so, names the orders and takes no new payment for them. The entries already imported stay.
+- **History:** the history of the contact says that a payment was recorded and by whom, without the amount. If the document names one of its contacts as the customer, that contact has the entry. Otherwise it is the first one.
+
+Instalment plans and bank accounts cannot be added to an imported order. Plans that came with the import stay visible, with the date of their first instalment if the import had one.
+
+## Orders still to be paid
+
+In **Sales**, open **To collect**. The page lists every order that is not paid in full, of Weft and imported, once for each balance: due date, person, order, total, received, balance due and plan. Choose an order to open its payment form.
+
+- **Order of the list:** the oldest due date first, so the late ones are at the top. The due date is the one of the oldest instalment that is not covered yet. An order is late after that day, in the time zone of its shop. The orders without an agreed date follow, from the oldest order, with the words **No agreed date**, and are never shown as late.
+- **What you see:** only the orders that you can open. An imported order that nobody has reviewed yet appears only to the person responsible for its contacts. The total at the top counts only these orders, in each currency, and the page says when some may be missing.
+- **Shop:** choose a shop to see its orders and their total. The page shows 50 orders at a time.
+- **Paid orders:** an order leaves the list when it is paid in full, and comes back after a reversal.
+- **Two imported orders from one quote** are one row, because they share one balance. The row names both and says why it takes no payment.
 
 ## Cover letter
 

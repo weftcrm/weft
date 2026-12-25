@@ -378,6 +378,7 @@ describe("action registry", () => {
       "core.password_reset.completed@1",
       "core.password_reset.requested@1",
       "core.password_reset.requested@2",
+      "core.payment.historic_recorded@1",
       "core.payment.recorded@1",
       "core.person.created@1",
       "core.person.deactivated@1",

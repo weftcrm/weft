@@ -543,6 +543,7 @@ describe("auth acceptance gate on the web", () => {
       "/vendite/quotes",
       "/vendite/quotes/[id]",
       "/vendite/quotes/new",
+      "/vendite/receivables",
       "/vendite/share",
       "/vendite/tax",
     ]);

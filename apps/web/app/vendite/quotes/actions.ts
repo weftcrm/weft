@@ -9,10 +9,13 @@ import {
   completeQuoteLinePart,
   createOrder,
   createQuote,
+  type HistoricPaymentInput,
   listQuoteLineKinds,
+  PAYMENT_MEANS,
   type PartChoice,
   type PaymentInput,
   PrintGlyphError,
+  postHistoricPayment,
   postPayment,
   printQuote,
   QuoteDeniedError,
@@ -22,11 +25,13 @@ import {
   QuoteNumberTakenError,
   QuoteSalesOffError,
   QuoteTaxError,
+  REVERSAL_REASONS,
   readOrderProduction,
   removeQuoteLine,
   reviseOrder,
   reviseQuote,
 } from "@weft/core";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { requestLocale } from "../../../i18n/request";
@@ -371,7 +376,76 @@ export async function completeDraftPartAction(form: FormData): Promise<void> {
   redirect(productionHref(quote, null, fill, code));
 }
 
-export async function paymentAction(form: FormData) {
+/** Amount, means and day of a movement of money. The database checks them again. */
+function moved(form: FormData, revision: string) {
+  const means = PAYMENT_MEANS.find((value) => value === text(form, "means"));
+  const amount = parseEuros(text(form, "amount"));
+  if (!means || amount === null) return undefined;
+  return { revision, means, amount: amount.toString(), paidOn: text(form, "paidOn") };
+}
+
+/** The outcome of the last save of a payment form. What was typed never goes into the address. */
+export interface PaymentState {
+  readonly saved?: boolean;
+  /** The form that was refused, with its fields and the request it carried. */
+  readonly refused?: string;
+  readonly values?: Readonly<Record<string, string>>;
+  readonly request?: string | undefined;
+  /** Counts the answers, so the form shows each draft afresh. */
+  readonly attempt: number;
+}
+
+const KEPT =
+  "operation amount paidOn means account movement reason count firstDue undated details".split(" ");
+
+function answered(previous: PaymentState, form: FormData, error?: unknown): PaymentState {
+  // The page reads the balance again: a colleague may have changed it.
+  revalidatePath("/vendite/quotes");
+  revalidatePath("/vendite/quotes/[id]", "page");
+  const attempt = previous.attempt + 1;
+  if (error === undefined) return { saved: true, attempt };
+  // The same request again cannot count twice, if the answer to it was lost on the way. One that
+  // is already recorded with other values gets a new number.
+  const taken = error instanceof Error && error.message === "payment conflict";
+  return {
+    refused: text(form, "form"),
+    values: Object.fromEntries(KEPT.map((name) => [name, text(form, name)])),
+    request: taken ? undefined : uuid(text(form, "request")),
+    attempt,
+  };
+}
+
+/** A payment on an imported order, or the reversal of one. */
+export async function historicPaymentAction(
+  previous: PaymentState,
+  form: FormData,
+): Promise<PaymentState> {
+  const h = await headers();
+  await refuseRestricted(h);
+  const actor = await requirePerson(h);
+  const pool = businessPool(),
+    company = instanceCompanyId();
+  const item = uuid(text(form, "quote"));
+  const request = uuid(text(form, "request"));
+  const entry = moved(form, text(form, "revision"));
+  const movement = uuid(text(form, "movement"));
+  const reason = REVERSAL_REASONS.find((value) => value === text(form, "reason"));
+  let input: HistoricPaymentInput | undefined;
+  if (entry && text(form, "operation") === "receipt") input = { kind: "receipt", ...entry };
+  else if (entry && movement && reason) input = { kind: "reversal", movement, reason, ...entry };
+  if (!pool || !company || !item || !request || !input) return answered(previous, form, "invalid");
+  try {
+    await postHistoricPayment(pool, company, actor, item, request, {
+      ...input,
+      confirmed: text(form, "confirmed") === "on",
+    });
+  } catch (error) {
+    return answered(previous, form, error);
+  }
+  return answered(previous, form);
+}
+
+export async function paymentAction(previous: PaymentState, form: FormData): Promise<PaymentState> {
   const h = await headers();
   await refuseRestricted(h);
   const actor = await requirePerson(h);
@@ -382,23 +456,25 @@ export async function paymentAction(form: FormData) {
     request = uuid(text(form, "request"));
   const kind = text(form, "operation"),
     account = text(form, "account") || null;
-  if (!pool || !company || !quote || !revision || !request) redirect(failPath(form, "invalid"));
-  let input: PaymentInput;
+  let input: PaymentInput | undefined;
   if (kind === "account") input = { kind, details: text(form, "details").trim() };
   else if (kind === "archive" && account) input = { kind, account };
-  else if (kind === "plan") input = { kind, revision, count: Number(text(form, "count")) };
-  else if (kind === "receipt" || kind === "reversal")
-    input = { kind, revision, account, amount: parseEuros(text(form, "amount"))?.toString() ?? "" };
-  else redirect(failPath(form, "invalid"));
-  const order = uuid(text(form, "order"));
-  const path = `/vendite/quotes/${quote}?${order ? `order=${order}&` : ""}`;
+  else if (kind === "plan" && revision) {
+    const firstDue = text(form, "undated") === "on" ? null : text(form, "firstDue");
+    // Without a date the person says that nobody agreed on one. An empty field is no answer.
+    if (firstDue !== "") input = { kind, revision, count: Number(text(form, "count")), firstDue };
+  } else if (kind === "receipt" || kind === "reversal") {
+    const entry = revision ? moved(form, revision) : undefined;
+    if (entry) input = { kind, account, ...entry };
+  }
+  if (!pool || !company || !quote || !request || !input) return answered(previous, form, "invalid");
   try {
     await postPayment(pool, company, actor, quote, request, {
       ...input,
       confirmed: text(form, "confirmed") === "on",
     });
-  } catch {
-    redirect(path + "code=invalid#payments");
+  } catch (error) {
+    return answered(previous, form, error);
   }
-  redirect(path + "payment=saved#payments");
+  return answered(previous, form);
 }
