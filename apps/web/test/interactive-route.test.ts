@@ -158,6 +158,8 @@ it("gives every refusal a status, and says when to try again", async () => {
     plugin_invalid: 409,
     plugin_updated: 409,
     conflict: 409,
+    document_limit: 409,
+    names_hidden: 403,
     key_reused: 409,
     cancelled: 499,
     failed: 502,

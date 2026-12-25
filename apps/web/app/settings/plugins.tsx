@@ -12,6 +12,7 @@ import {
   PLUGIN_ANSWERS,
   type PluginImport,
   type PluginInstallation,
+  personalDocumentCounts,
   pluginNeedsReleaseRestore,
   pluginsWithUnreadableScreens,
   pluginToolSettings,
@@ -77,11 +78,12 @@ export async function readPluginsFor(person: PersonActor) {
   try {
     const plugins = await listPlugins(pool, companyId, person, { checkManifests: true });
     if (plugins === null) return null;
-    const [sales, failures, barrier, screenless, imports] = await Promise.all([
+    const [sales, failures, barrier, screenless, documents, imports] = await Promise.all([
       salesOptions(pool, companyId, person),
       listPluginIntegrityFailures(pool, companyId, person),
       targetBarrierStatus(resolve(process.cwd(), "../..")),
       unreadableScreens(companyId, plugins),
+      personalDocumentCounts(pool, companyId, person),
       readImports(companyId, person, plugins),
     ]);
     return {
@@ -89,6 +91,7 @@ export async function readPluginsFor(person: PersonActor) {
       failures,
       barrier,
       screenless,
+      documents,
       imports,
       sales,
       reads: plugins.some((p) => p.privatePackage)
@@ -126,6 +129,7 @@ export function PluginsSection({
   reads = [],
   failures,
   screenless,
+  documents,
   imports,
   barrier,
   answer,
@@ -139,6 +143,8 @@ export function PluginsSection({
   failures: readonly string[];
   /** Plugins with a screen that does not open. */
   screenless: readonly string[];
+  /** How many documents of people each plugin holds. */
+  documents: ReadonlyMap<string, number>;
   /** The past imports of each plugin that this person can import a file into. */
   imports?: ReadonlyMap<string, readonly PluginImport[]>;
   barrier: BarrierCode;
@@ -151,6 +157,7 @@ export function PluginsSection({
       "read_owner_required",
       "barrier",
       "bound",
+      "documents",
       "incompatible",
       "manifest",
       "unavailable",
@@ -310,6 +317,7 @@ export function PluginsSection({
         <ul className="room__list">
           {plugins.map((plugin) => {
             const option = sales.find((row) => row.plugin === plugin.plugin_id);
+            const held = documents.get(plugin.plugin_id) ?? 0;
             const demo = plugin.plugin_id === SALUTI.id && plugin.publisher === SALUTI.publisher;
             return (
               <li key={plugin.plugin_id}>
@@ -470,11 +478,30 @@ export function PluginsSection({
                         {t("settings.plugins.disable")}
                       </button>
                     )}
+                    {held > 0 ? null : (
+                      <button className="button" type="submit" name="operation" value="uninstall">
+                        {t("settings.plugins.remove")}
+                      </button>
+                    )}
+                  </form>
+                )}
+                {held > 0 && plugin.state !== "uninstalled_retained" ? (
+                  <form className="form" action={submitPluginAction}>
+                    <input type="hidden" name="plugin" value={plugin.plugin_id} />
+                    <p>
+                      {t(`settings.plugins.documents.${held === 1 ? "one" : "many"}`, {
+                        count: held,
+                      })}
+                    </p>
+                    <label>
+                      <input type="checkbox" name="documents" value={held} required />{" "}
+                      {t("settings.plugins.documents.confirm")}
+                    </label>
                     <button className="button" type="submit" name="operation" value="uninstall">
                       {t("settings.plugins.remove")}
                     </button>
                   </form>
-                )}
+                ) : null}
                 {demo && plugin.state === "uninstalled_retained" ? (
                   <SalutiButton t={t} label="restore" />
                 ) : null}

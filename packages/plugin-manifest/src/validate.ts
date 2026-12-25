@@ -24,6 +24,7 @@ import {
   RISKS,
   type Risk,
 } from "./names.ts";
+import type { ManifestPersonalDocument } from "./personal-documents.ts";
 import { readManifestShape, readViewShape } from "./plain.ts";
 import { freezeTree, MANIFEST_FORMAT_VERSION } from "./schema.ts";
 import type { ManifestScreen } from "./screens.ts";
@@ -275,6 +276,7 @@ export interface PluginManifest {
   readonly ui: readonly ManifestView[];
   /** Full page views. Only a signed private package can carry them. */
   readonly screens?: readonly ManifestScreen[];
+  readonly personalDocuments?: readonly ManifestPersonalDocument[];
   /** Settings files that the owner imports. Only a signed private package can carry them. */
   readonly imports?: readonly ManifestImport[];
   readonly connectors: readonly ManifestConnector[];
@@ -801,11 +803,25 @@ function checkInteractive(
     action.mcp ||
     action.calls.length ||
     action.effects.some((effect) => effect !== "records.read" && effect !== "records.write") ||
-    action.risk !== (writes ? "internal_write" : "read")
+    action.risk !== (writes || card.document !== undefined ? "internal_write" : "read")
   )
     return { code: "risk", path };
-  for (const side of ["inputSchema", "outputSchema"] as const)
-    if (!validInteractiveValue(card[side])) return { code: "value", path: `${path}.${side}` };
+  // Names go into a document, which nobody but Weft shows. A record or an answer would let them out.
+  if (card.names && (card.document === undefined || writes))
+    return { code: "risk", path: `${path}.names` };
+  if (card.document === undefined && !card.outputSchema)
+    return { code: "required", path: `${path}.outputSchema` };
+  if (card.document !== undefined) {
+    if (card.outputSchema) return { code: "unknown_property", path: `${path}.outputSchema` };
+    // A document is about a person, so it lives as long as the consent for its purpose.
+    if (card.purpose === undefined) return { code: "required", path: `${path}.purpose` };
+    if (!manifest.personalDocuments?.some(({ id }) => id === card.document))
+      return { code: "reference", path: `${path}.document` };
+  }
+  for (const side of ["inputSchema", "outputSchema"] as const) {
+    const schema = card[side];
+    if (schema && !validInteractiveValue(schema)) return { code: "value", path: `${path}.${side}` };
+  }
   const { data } = manifest;
   // The host opens a contact only for a plugin that may read its own records there. A linked type
   // is such a record, and below it needs its own grant.
@@ -858,6 +874,21 @@ function checkScreens(manifest: PluginManifest): ManifestIssue | undefined {
     // The contact page opens a screen from the plugin's own tab.
     if (!manifest.ui.some((view) => view.slot === "contact.detail.tab" && view.content))
       return { code: "reference", path };
+  }
+}
+
+function checkPersonalDocuments(manifest: PluginManifest): ManifestIssue | undefined {
+  for (const [index, { id, fonts }] of (manifest.personalDocuments ?? []).entries()) {
+    const path = `manifest.personalDocuments[${index}]`;
+    // A document that nothing makes would promise the owner a page that never comes.
+    if (!manifest.actions.some((action) => action.interactive?.document === id))
+      return { code: "reference", path };
+    const twice = repeated(
+      fonts ?? [],
+      ({ family, weight, style }) => `${family.toLowerCase()} ${weight} ${style}`,
+      `${path}.fonts`,
+    );
+    if (twice) return twice;
   }
 }
 
@@ -1264,7 +1295,12 @@ function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
       return { code: "version_range", path: `manifest.requiresCapabilities.${name}` };
     }
   }
-  return checkScreens(manifest) ?? checkImports(manifest) ?? checkLinks(manifest);
+  return (
+    checkScreens(manifest) ??
+    checkPersonalDocuments(manifest) ??
+    checkImports(manifest) ??
+    checkLinks(manifest)
+  );
 }
 
 /** Recheck a parsed card (for example from JSONB) without generating a summary. */
@@ -1337,6 +1373,11 @@ export function checkStoredManifest(
     repeated(manifest.events.subscribes, versioned, "manifest.events.subscribes") ??
     repeated(manifest.ui, (view) => `${view.slot}/${view.lineKind ?? ""}`, "manifest.ui") ??
     repeated(manifest.screens ?? [], (screen) => screen.id, "manifest.screens") ??
+    repeated(
+      manifest.personalDocuments ?? [],
+      (document) => document.id,
+      "manifest.personalDocuments",
+    ) ??
     repeated(manifest.imports ?? [], (kind) => kind.id, "manifest.imports") ??
     repeated(
       manifest.imports ?? [],

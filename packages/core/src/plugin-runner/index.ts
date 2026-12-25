@@ -105,8 +105,12 @@ export interface InteractiveWork {
   /** Types with subjects: it reads and creates only records of the contact alone. */
   readonly linked: readonly string[];
   /** Set when the job starts. */
-  start?: InteractiveStart;
+  start?: Omit<InteractiveStart, "names">;
   readonly signal: AbortSignal;
+  /** The operation hands over a personal document. */
+  readonly document?: boolean;
+  /** Set when the document needs a name that the person may not read. Nothing was started. */
+  hidden?: boolean;
   /** The plugin may run from now on, so the call is no longer one that never started. */
   started(): void;
   result(value: unknown): void;
@@ -540,7 +544,7 @@ async function startPluginRunner(
         digest: card.digest,
         token,
         current,
-        ...(work && { signal: work.signal, result: work.result }),
+        ...(work && { signal: work.signal, result: work.result, document: work.document }),
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
           const recordId = target.targetId;
@@ -553,7 +557,12 @@ async function startPluginRunner(
           const start = await interactiveStart(pools.business, target, token, bounds);
           if (!start || (work.purpose !== undefined && !start.proof))
             throw new RunnerError("context_denied");
-          work.start = start;
+          const { names, ...held } = start;
+          if (names === null) {
+            work.hidden = true;
+            throw new RunnerError("context_denied");
+          }
+          work.start = held;
           work.started();
           emit({
             operation: work.operation,
@@ -562,6 +571,7 @@ async function startPluginRunner(
             siteId: start.site,
             mergedFrom: start.mergedFrom,
             ...(start.proof && { proofId: start.proof.key }),
+            ...(names && { names }),
             values: work.input,
           });
         },

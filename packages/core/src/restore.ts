@@ -6,7 +6,7 @@ import { coreStores } from "./rights.ts";
 type Entry = {
   id: string;
   ordinal: number;
-  operation: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8;
+  operation: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
   subject: string;
 };
 /**
@@ -25,7 +25,7 @@ export function validateJournal(entries: readonly Entry[], head: number) {
         !uuid.test(entry.id) ||
         !uuid.test(entry.subject) ||
         entry.ordinal !== i + 1 ||
-        ![1, 2, 3, 4, 5, 6, 7, 8].includes(entry.operation),
+        ![1, 2, 3, 4, 5, 6, 7, 8, 9].includes(entry.operation),
     ) ||
     new Set(entries.map((entry) => entry.id)).size !== entries.length
   )

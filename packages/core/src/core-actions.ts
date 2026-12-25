@@ -2464,6 +2464,28 @@ const CORE = createActionRegistry([
     },
   },
   {
+    id: "core.plugin.document.created",
+    version: 1,
+    target: "contact",
+    allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["notes"] } },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "A frozen document never changes. A correction is a new one." },
+    async run() {
+      throw new Error("use the interactive operation entry point");
+    },
+  },
+  {
+    id: "core.plugin.document.printed",
+    version: 1,
+    target: "contact",
+    allow: { system: [], grant: { resource: "contact", operation: "read", fields: ["notes"] } },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "Paper cannot be taken back." },
+    async run() {
+      throw new Error("use the page of the document");
+    },
+  },
+  {
     id: "core.plugin.record.updated",
     version: 1,
     target: "contact",

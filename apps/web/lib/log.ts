@@ -34,6 +34,7 @@ export const LOG_EVENTS = [
   "numbering.failed",
   "password-reset.request-unavailable",
   "password-reset.unavailable",
+  "personal_document.unavailable",
   "plugin_event.failed",
   "plugin_records.context-release-failed",
   "plugin_records.unavailable",

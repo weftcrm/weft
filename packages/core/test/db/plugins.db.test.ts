@@ -2724,6 +2724,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0139_settings_import.sql",
     "packages/core/migrations/0141_older_plugin_entries.sql",
     "packages/core/migrations/0142_merged_contacts.sql",
+    "packages/core/migrations/0143_personal_documents.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6905,6 +6906,10 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.payment_events": "Quote export and contract review",
     "weft.person_appearance": "Staff accounts and authorization only",
     "weft.person_rights": "recovery references only",
+    "weft.personal_document_templates":
+      "Style, fonts and fixed drawings of a signed package, no person data",
+    "weft.personal_documents":
+      "Frozen pages deleted with the consent, on hold and on erasure. An export asks for a review.",
     "weft.pings": "Job scheduling and operational references",
     "weft.plugin_company_records": "Record erasure or plugin review",
     "weft.plugin_contexts": "Plugin transport and installation state, no core subject mapping",
@@ -8485,6 +8490,9 @@ it("records one consent answer and rejects stale links and declarations as evide
     "interactive_consent",
     // 0131: the same contact, inside the final check. No role of the application may call it.
     "interactive_live",
+    // The start of an interactive call: a consent that is not live, or that a decision
+    // holds back, only takes the proof away. The state itself is not in the answer.
+    "interactive_start",
     "internal_asset",
     "sheet_open_payload_before_purpose",
     "trace_original",

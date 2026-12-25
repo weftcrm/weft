@@ -7,6 +7,7 @@ import { LAUNCHER_SOCKET, MCP_LAUNCHER_SOCKET } from "./launcher-protocol.ts";
 import { groupLimits, noCapabilities } from "./linux.ts";
 import {
   CALL_TIMEOUT_MS,
+  DOCUMENT_FRAME_BYTES,
   encode,
   frames,
   HOST_FRAME_BYTES,
@@ -89,6 +90,8 @@ async function broker(): Promise<void> {
   }
   let outcome = "plugin_exited";
   let completion: { result: unknown } | undefined;
+  // Only the host asks for a document. A call of the plugin keeps its own limit in `request`.
+  let answerBytes: number | undefined;
   try {
     disconnected.signal.addEventListener(
       "abort",
@@ -104,9 +107,10 @@ async function broker(): Promise<void> {
       throw new RunnerError("context_denied");
     }
     const token = start.token;
+    if (start.result === true && start.document === true) answerBytes = DOCUMENT_FRAME_BYTES;
     toPlugin.write(`1${encode(start, HOST_FRAME_BYTES)}`);
     let remaining = MAX_REQUESTS;
-    for await (const value of frames(fromPlugin)) {
+    for await (const value of frames(fromPlugin, answerBytes)) {
       const message = object(value);
       if (
         message.token === token &&
@@ -147,7 +151,7 @@ async function broker(): Promise<void> {
     fromPlugin.destroy();
     toPlugin.destroy();
   }
-  process.stdout.write(encode({ type: "end", outcome, ...completion }));
+  process.stdout.write(encode({ type: "end", outcome, ...completion }, answerBytes));
 }
 
 await broker().catch((error: unknown) => {

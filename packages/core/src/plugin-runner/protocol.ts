@@ -48,6 +48,8 @@ export class JsonFrames {
 
 // Only trusted host input carries two 2 MiB record sets plus bounded metadata.
 export const HOST_FRAME_BYTES = 5 * 1024 * 1024;
+/** The answer that carries a personal document, with room for the envelope around it. */
+export const DOCUMENT_FRAME_BYTES = 256 * 1024 + 1024;
 export async function* frames(
   source: AsyncIterable<Buffer>,
   limit: number = MAX_RPC_BYTES,

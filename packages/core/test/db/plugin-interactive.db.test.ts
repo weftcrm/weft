@@ -30,9 +30,13 @@ import {
   listPluginRecords,
   MIGRATOR_ROLE,
   mergeContacts,
+  openPersonalDocument,
   openPluginScreen,
   type PluginContextTarget,
   parsePrivateTrustConfig,
+  personalDocumentCounts,
+  personalDocumentLive,
+  personalDocuments,
   pluginsWithUnreadableScreens,
   RUNTIME_ROLE,
   readPluginScreen,
@@ -51,6 +55,7 @@ import {
 import {
   checkInteractive,
   type InteractiveCheck,
+  interactiveStart,
   liveConsent,
   type PluginRecordWrite,
   readPluginRecord,
@@ -62,7 +67,7 @@ import * as gate from "../../src/plugin-runner/gate.ts";
 import { MAX_INTERACTIVE_READ, MAX_INTERACTIVE_WRITES } from "../../src/plugin-runner/index.ts";
 import * as supervisor from "../../src/plugin-runner/supervisor.ts";
 import { type RightsReplica, replayRights, replicateRights } from "../../src/restore.ts";
-import { coreStores } from "../../src/rights.ts";
+import { coreStores, personRights } from "../../src/rights.ts";
 import {
   createTestDatabase,
   openFullSession,
@@ -70,6 +75,7 @@ import {
   type TestDatabase,
   type WebActor,
 } from "../../src/testing.ts";
+import { archive } from "./archive.ts";
 
 // These limits only end a test that hangs. A slow machine must not decide a result.
 vi.setConfig({ testTimeout: 60_000 });
@@ -158,6 +164,7 @@ const closed = (properties: object, required: string[] = []) => ({
   properties,
   required,
 });
+const REPORT = { en: "Panel report", it: "Rapporto dei pannelli" };
 function manifest(version: string) {
   const card = sampleConsentCard();
   const contactTypes = ["panels.estimate", "panels.health"];
@@ -181,11 +188,40 @@ function manifest(version: string) {
     id: PLUGIN,
     version,
     publisher: "bottega",
+    personalDocuments: [
+      { id: "report", title: REPORT, style: "./documents/report.css" },
+      {
+        id: "board",
+        title: REPORT,
+        style: "./documents/report.css",
+        drawings: "./documents/board.json",
+      },
+    ],
     actions: [
       action("panels.price", false, { reads: ["panels.stock"] }),
       action("panels.save", true, { reads: ["panels.stock"] }),
       action("panels.fit", true, { purpose: "suggestions" }),
       action("panels.look", false, { purpose: "suggestions" }),
+      action("panels.report", true, {
+        purpose: "suggestions",
+        document: "report",
+        outputSchema: undefined,
+      }),
+      {
+        ...action("panels.signed", true, {
+          purpose: "suggestions",
+          document: "report",
+          names: true,
+          linked: ["panels.shared"],
+          outputSchema: undefined,
+        }),
+        effects: ["records.read"],
+      },
+      action("panels.board", true, {
+        purpose: "suggestions",
+        document: "board",
+        outputSchema: undefined,
+      }),
       // Another action may undo records. An interactive operation still may not.
       {
         id: "panels.revert",
@@ -242,13 +278,19 @@ function manifest(version: string) {
   };
 }
 
-async function install(version: string, expected: RegExp = /^(installed|upgraded)$/) {
+async function install(
+  version: string,
+  expected: RegExp = /^(installed|upgraded)$/,
+  style = "h1 { color: #123456 }\n",
+) {
   const raw = JSON.stringify(
     createPrivatePluginPackage({
       companyId: company,
       files: {
         "manifest.json": JSON.stringify(manifest(version)),
         "plugin.mjs": `export {}; // ${version}\n`,
+        "documents/report.css": style,
+        "documents/board.json": '{"shapes":{"board":[["rect",{"width":4,"height":2}]]}}',
       },
       publisherPrivateKey: publisher.privateKey,
       reviewerPrivateKey: reviewer.privateKey,
@@ -370,14 +412,20 @@ const saving = async ({ values }: { values: Record<string, unknown> }, rpc: Rpc)
   return reply.ok ? { total: Number(values.width) * 2 } : { text: reply.error.code };
 };
 /** Only the person in charge of the contact may ask, as for every protected answer. */
-async function consent(subject: string, choice: "yes" | "no", review = choice === "no") {
+async function consent(
+  subject: string,
+  choice: "yes" | "no",
+  review = choice === "no",
+  pluginId = PLUGIN,
+  purpose = "suggestions",
+) {
   const installation = (
-    await admin.query("select id from weft.plugins where plugin_id=$1", [PLUGIN])
+    await admin.query("select id from weft.plugins where plugin_id=$1", [pluginId])
   ).rows[0].id;
   const issued = await issueConsent(business, company, seller, {
     subject,
     plugin: installation,
-    purpose: "suggestions",
+    purpose,
     channel: "link",
     role: "self",
     review,
@@ -387,6 +435,36 @@ async function consent(subject: string, choice: "yes" | "no", review = choice ==
   if (!answered) throw new Error("No consent answer");
 }
 
+/** Opens a document as a person does, with the one function that gives its content. */
+const openDocument = (id: string, as: WebActor = seller) =>
+  asViewer(
+    business,
+    company,
+    as,
+    async (client) =>
+      (
+        await client.query<{ contact: string; lang: string; content: string; template: string }>(
+          "select * from weft.personal_document_read($1)",
+          [id],
+        )
+      ).rows,
+  );
+const opening = (answer: Awaited<ReturnType<typeof call>>, as?: WebActor) => {
+  if (answer.status !== "ok") throw new Error(answer.status);
+  return openDocument(String(answer.output.document), as);
+};
+const consentAs = async (by: WebActor, subject: string) => {
+  const issued = await issueConsent(business, company, by, {
+    subject,
+    plugin: await installation(),
+    purpose: "suggestions",
+    channel: "link",
+    role: "self",
+    review: false,
+  });
+  if (!issued || !("token" in issued)) throw new Error("No consent link");
+  await answerConsent(business, company, issued.token, { choice: "yes" });
+};
 const installation = async (): Promise<string> =>
   (await admin.query("select id from weft.plugins where plugin_id=$1", [PLUGIN])).rows[0].id;
 const receipts = async (contactId: string) =>
@@ -2708,12 +2786,12 @@ it("stops a call when a new version of the plugin arrives", async () => {
 });
 
 it("runs the operation of the sample plugin", async () => {
-  const { workshopFiles } = await import("../../../../examples/workshop/package.ts");
+  const { withDocument, workshopFiles } = await import("../../../../examples/workshop/package.ts");
   const directory = join(import.meta.dirname, "../../../../examples/workshop");
   const raw = JSON.stringify(
     createPrivatePluginPackage({
       companyId: company,
-      files: workshopFiles(directory),
+      files: withDocument(workshopFiles(directory), directory),
       publisherPrivateKey: publisher.privateKey,
       reviewerPrivateKey: reviewer.privateKey,
     }),
@@ -2799,6 +2877,1102 @@ it("runs the operation of the sample plugin", async () => {
     });
   expect(await latest(id)).toEqual({ status: "ok", output: { millimetres: 1400 } });
   expect(await latest(await contact())).toEqual({ status: "ok", output: {} });
+
+  const plan = () =>
+    call(id, {
+      pluginId: "com.example.workshop",
+      operation: "workshop.plan@1",
+      input: { lang: "it", width: 60, pieces: 3 },
+    });
+  expect(await plan()).toEqual({ status: "consent_missing" });
+  await consent(id, "yes", false, "com.example.workshop", "archive");
+  const made = await plan();
+  expect(made).toEqual({ status: "ok", output: { document: expect.any(String) } });
+  const [frozen] = await opening(made);
+  expect(frozen?.lang).toBe("it");
+  expect(frozen?.content).toContain('"Schema dei pannelli"');
+  expect(JSON.parse(frozen?.template ?? "")).toMatchObject({
+    style: expect.stringContaining("article{--ink:#1f2933;"),
+    drawings: { shapes: { board: expect.any(Array) } },
+    fonts: [],
+  });
+});
+
+describe("a personal document", () => {
+  const report = { operation: "panels.report@1" } as const;
+  const tree = (text = "Fit") => ({
+    lang: "en",
+    body: [
+      ["h1", "Report"],
+      ["p", text],
+    ],
+  });
+  const health = (rpc: Rpc, value = "health-value") =>
+    rpc("records.write", {
+      resource: "panels.health",
+      op: "create",
+      fields: { record_key: "latest", label: "Fit", value },
+    });
+  const listed = (contactId: string, as: WebActor = seller) =>
+    asViewer(
+      business,
+      company,
+      as,
+      async (client) =>
+        (await client.query("select * from weft.personal_documents_of($1)", [contactId])).rows as {
+          id: string;
+          title: object;
+          document: string;
+        }[],
+    );
+  /** What is really stored, whoever may read it. */
+  const stored = async (...contacts: string[]) =>
+    (
+      await admin.query<{ id: string; content: string; template: string; version: string }>(
+        "select id, content, template, version from weft.personal_documents where contact=any($1) order by created_at",
+        [contacts],
+      )
+    ).rows;
+  const agreed = async (name?: string) => {
+    const id = await contact(name);
+    await consent(id, "yes");
+    return id;
+  };
+  const make = async (contactId: string, text?: string) => {
+    stage.plugin = async () => tree(text);
+    const answer = await call(contactId, report);
+    if (answer.status !== "ok") throw new Error(answer.status);
+    return String(answer.output.document);
+  };
+
+  it("is frozen with its writes and its key, once", async () => {
+    const id = await agreed();
+    stage.plugin = async (_input, rpc) => {
+      expect((await health(rpc)).ok).toBe(true);
+      return tree();
+    };
+    const key = randomUUID();
+    const answer = await call(id, { ...report, key });
+    expect(answer).toEqual({ status: "ok", output: { document: expect.any(String) } });
+    expect(await call(id, { ...report, key })).toEqual({ status: "already_saved" });
+    expect((await rows(id)).map((row) => row.resource)).toEqual(["panels.health"]);
+    const [frozen, ...others] = await stored(id);
+    expect(others).toEqual([]);
+    expect(await opening(answer)).toEqual([
+      {
+        contact: id,
+        lang: "en",
+        content: JSON.stringify(tree()),
+        template: '{"style":"h1{color:#123456}","fonts":[]}',
+      },
+    ]);
+    expect(await listed(id)).toMatchObject([{ id: frozen?.id, title: REPORT, document: "report" }]);
+
+    // The second one shares the style, and nobody can change either of them.
+    await make(id, "Second");
+    expect(new Set((await stored(id)).map((row) => row.template)).size).toBe(1);
+    for (const table of ["personal_documents", "personal_document_templates"])
+      await expect(admin.query(`update weft.${table} set id=id`)).rejects.toMatchObject({
+        code: "42501",
+      });
+    const facts = await admin.query(
+      `select actor_name, c.body from weft.audit_facts f join weft.audit_content c on c.fact_id=f.id
+       where action_id='core.plugin.document.created' and target_id=$1`,
+      [id],
+    );
+    expect(facts.rows).toHaveLength(2);
+    expect(JSON.stringify(facts.rows)).not.toContain("Report");
+  });
+
+  it("holds three names when the card asks for them, and gives them to nothing else", async () => {
+    const id = await agreed("Dario Segreto");
+    const {
+      rows: [known],
+    } = await admin.query(
+      `select s.name as site, u.name as operator from weft.sites s, weft_auth.users u
+       where s.id=$1 and u.id=$2`,
+      [site, seller.id],
+    );
+    const names = { contact: "Dario Segreto", ...known };
+    const signed = { operation: "panels.signed@1" } as const;
+    const lines: unknown[] = [];
+    const logs = (["log", "info", "warn", "error"] as const).map((level) =>
+      vi.spyOn(console, level).mockImplementation((...line) => void lines.push(...line)),
+    );
+    let frame: Record<string, unknown> = {};
+    stage.plugin = async (input, rpc) => {
+      frame = input;
+      // It cannot keep them in a record, where the page of the plugin could read them.
+      expect((await health(rpc, names.contact)).ok).toBe(false);
+      // A name that changes now is no reason to refuse: the document keeps the one it got.
+      await admin.query("update weft.contacts set name='Dario Nuovo' where id=$1", [id]);
+      const given = frame.names as typeof names;
+      return tree(`${given.contact}, ${given.site}, ${given.operator}`);
+    };
+    const key = randomUUID();
+    const answer = await call(id, { ...signed, key }).finally(() => {
+      for (const log of logs) log.mockRestore();
+    });
+    expect(frame.names).toEqual(names);
+    expect(answer).toEqual({ status: "ok", output: { document: expect.any(String) } });
+    expect((await opening(answer))[0]?.content).toContain(
+      `Dario Segreto, ${known.site}, ${known.operator}`,
+    );
+    const left = await admin.query(
+      `select c.body from weft.audit_facts f join weft.audit_content c on c.fact_id=f.id
+        where f.target_id=$1 and f.action_id like 'core.plugin.%'`,
+      [id],
+    );
+    const saved = await receipts(id);
+    expect([left.rows.length > 0, saved.length]).toEqual([true, 1]);
+    expect(JSON.stringify([left.rows, saved, lines])).not.toContain("Dario");
+    expect(await rows(id)).toEqual([]);
+
+    // Neither another document nor any other operation gets them.
+    for (const operation of ["panels.report@1", "panels.look@1", "panels.price@1"]) {
+      stage.plugin = async (input) => {
+        frame = input as typeof frame;
+        return operation === "panels.report@1" ? tree() : {};
+      };
+      const key = operation === "panels.report@1" ? randomUUID() : undefined;
+      expect(await call(id, { operation, key }), operation).toMatchObject({ status: "ok" });
+      expect(frame.operation).toBe(operation);
+      expect(frame, operation).not.toHaveProperty("names");
+    }
+
+    await consent(id, "no");
+    expect(await stored(id)).toEqual([]);
+    ran = 0;
+    expect(await call(id, signed)).toEqual({ status: "consent_missing" });
+    expect(ran).toBe(0);
+  });
+
+  /** Runs with the name of a contact, of a branch or of a person hidden from everybody's role. */
+  const hiding = async (resource: string) => {
+    const { rows: grants } = await admin.query<{ id: string; fields: string[] }>(
+      "select * from weft.role_grants where resource=$1 and operation='read' and 'name'=any(fields)",
+      [resource],
+    );
+    expect(grants.length).toBeGreaterThan(0);
+    // A grant without a field cannot exist, so the one that had only the name goes.
+    const set = async (keep: (field: string) => boolean) => {
+      for (const grant of grants) {
+        const fields = grant.fields.filter(keep);
+        await admin.query("delete from weft.role_grants where id=$1", [grant.id]);
+        if (fields.length > 0)
+          await admin.query(
+            "insert into weft.role_grants select * from jsonb_populate_record(null::weft.role_grants,$1)",
+            [JSON.stringify({ ...grant, fields })],
+          );
+      }
+    };
+    return { hide: () => set((field) => field !== "name"), show: () => set(() => true) };
+  };
+
+  it.each(["contact", "site", "user"])(
+    "starts nothing for a document whose name of the %s is hidden from the person",
+    async (resource) => {
+      const id = await agreed("Dario Segreto");
+      const signed = { operation: "panels.signed@1" } as const;
+      const { hide, show } = await hiding(resource);
+      let waited = false;
+      try {
+        await hide();
+        stage.plugin = async () => tree();
+        stage.waiting = async () => {
+          waited = true;
+        };
+        ran = 0;
+        expect(await call(id, signed)).toEqual({ status: "names_hidden" });
+        // Not even a place in the queue. Another document needs no name.
+        expect([ran, waited]).toEqual([0, false]);
+        expect((await call(id, report)).status).toBe("ok");
+        await show();
+        // The right goes while the call waits, and then while the plugin works.
+        ran = 0;
+        until("waiting", hide);
+        expect(await call(id, signed)).toEqual({ status: "names_hidden" });
+        expect(ran).toBe(0);
+        await show();
+        until("finished", hide);
+        stage.plugin = async () => tree();
+        expect(await call(id, signed)).toEqual({ status: "permission_lost" });
+        expect(ran).toBe(1);
+        expect(await stored(id)).toHaveLength(1);
+      } finally {
+        await show();
+      }
+    },
+  );
+
+  it("gives no proof and no names while a decision about the consent waits", async () => {
+    const id = await agreed("Dario Segreto");
+    const start = () =>
+      within(id, "panels.signed@1", (target, token) => interactiveStart(business, target, token));
+    const { rows: people } = await admin.query("select name from weft_auth.users where id=$1", [
+      seller.id,
+    ]);
+    expect(await start()).toMatchObject({
+      proof: { key: expect.any(String) },
+      names: { contact: "Dario Segreto", operator: people[0].name },
+    });
+    await admin.query(
+      `insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status,reason)
+       values($1,$2,$3,'x','suggestions','withdrawal','review','withdrawer_unknown')`,
+      [company, id, await installation()],
+    );
+    try {
+      expect(await start()).toEqual({ site, mergedFrom: [], proof: null });
+      ran = 0;
+      expect(await call(id, { operation: "panels.signed@1" })).toEqual({
+        status: "consent_missing",
+      });
+      expect(ran).toBe(0);
+    } finally {
+      await admin.query("delete from weft.purpose_erasures where subject_id=$1", [id]);
+    }
+    expect(await start()).toMatchObject({ names: { contact: "Dario Segreto" } });
+  });
+
+  it("gives the names and the merged contacts in the same start, and compares the second ones", async () => {
+    const [id, absorbed] = [await agreed("Dario Segreto"), await contact("Dario Vecchio")];
+    await outside(absorbed, "panels.shared", "before-the-merge", "linked", [absorbed]);
+    await mergeContacts(business, company, owner, id, absorbed);
+    let frame: unknown;
+    stage.plugin = async (input) => {
+      frame = input;
+      return tree();
+    };
+    const signed = { operation: "panels.signed@1" } as const;
+    expect(await call(id, signed)).toMatchObject({ status: "ok" });
+    expect(frame).toMatchObject({
+      mergedFrom: [absorbed],
+      names: { contact: "Dario Segreto" },
+    });
+    expect(await stored(id)).toHaveLength(1);
+
+    // A separation while the plugin works: this document would speak of somebody else too.
+    stage.after = async () => {
+      stage.after = async () => {};
+      await unmergeContacts(business, company, owner, id, absorbed);
+    };
+    expect(await call(id, signed)).toEqual({ status: "failed" });
+    expect(await stored(id)).toHaveLength(1);
+    expect(await call(id, signed)).toMatchObject({ status: "ok" });
+    expect(frame).toMatchObject({ mergedFrom: [], names: { contact: "Dario Segreto" } });
+  });
+
+  it("reads the three names only with the right, the consent and a card that may have them", async () => {
+    const id = await agreed("Dario Segreto");
+    const named = async (operation: string, by: WebActor = seller) =>
+      (
+        await within(
+          id,
+          operation,
+          (target, token) => interactiveStart(business, target, token),
+          by,
+        )
+      )?.names;
+    expect(await named("panels.signed@1")).toMatchObject({ contact: "Dario Segreto" });
+    // The database looks at the card itself, also at one that no check of ours would accept.
+    const { rows: cards } = await admin.query(
+      "select id, manifest from weft.plugins where plugin_id=$1",
+      [PLUGIN],
+    );
+    const { id: plugin, manifest: card } = cards[0];
+    const look = card.actions.findIndex((entry: { id: string }) => entry.id === "panels.look");
+    try {
+      await admin.query(
+        "update weft.plugins set manifest=jsonb_set(manifest,$2,'true') where id=$1",
+        [plugin, ["actions", String(look), "interactive", "names"]],
+      );
+      expect(await named("panels.look@1")).toBeUndefined();
+    } finally {
+      await admin.query("update weft.plugins set manifest=$2 where id=$1", [plugin, card]);
+    }
+    await consent(id, "no");
+    expect(await named("panels.signed@1").catch(() => undefined)).toBeUndefined();
+  });
+
+  it("uses the drawings of the package", async () => {
+    const id = await agreed();
+    const draw = (name: string) => ({
+      lang: "it",
+      body: [
+        ["h1", "Schema"],
+        ["svg", { viewBox: [0, 0, 4, 2], "aria-label": "Pannello" }, ["shape", { name }]],
+      ],
+    });
+    stage.plugin = async () => draw("board");
+    const board = { operation: "panels.board@1" };
+    const [frozen] = await opening(await call(id, board));
+    expect(JSON.parse(frozen?.template ?? "").drawings).toEqual({
+      shapes: { board: [["rect", { width: 4, height: 2 }]] },
+    });
+    stage.plugin = async () => draw("other");
+    expect(await call(id, board)).toMatchObject({
+      status: "invalid_output",
+      problem: { code: "reference" },
+    });
+    // The other document of the card has no drawings.
+    stage.plugin = async () => draw("board");
+    expect(await call(id, report)).toMatchObject({ problem: { code: "reference" } });
+  });
+
+  it("refuses a wrong one whole, and tells the author only where and why", async () => {
+    const id = await agreed();
+    const refuse = async (result: unknown) => {
+      stage.plugin = async (_input, rpc) => {
+        await health(rpc);
+        if (result instanceof Error) throw result;
+        return result;
+      };
+      const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+      try {
+        const answer = await call(id, report);
+        expect(JSON.stringify([answer, logged.mock.calls])).not.toMatch(/secret/);
+        return answer;
+      } finally {
+        logged.mockRestore();
+      }
+    };
+    expect(
+      await refuse({
+        lang: "en",
+        body: [
+          ["h1", "secret"],
+          ["script", "secret()"],
+        ],
+      }),
+    ).toEqual({ status: "invalid_output", problem: { code: "tag", path: "body[1]" } });
+    expect(await refuse({ total: 1 })).toMatchObject({ problem: { code: "shape" } });
+    expect(await refuse(undefined)).toMatchObject({ problem: { code: "shape" } });
+    // The runner stops a frame that is too large before the host sees it.
+    expect(await refuse(new RunnerError("size"))).toEqual({
+      status: "invalid_output",
+      problem: { code: "too_large", path: "document" },
+    });
+    expect([await stored(id), await rows(id), await receipts(id)]).toEqual([[], [], []]);
+    // An ordinary operation that is too large says only that it failed.
+    stage.plugin = async () => {
+      throw new RunnerError("size");
+    };
+    expect(await call(id)).toEqual({ status: "failed" });
+  });
+
+  it("holds more than any other answer", async () => {
+    const id = await agreed();
+    stage.plugin = async () => ({
+      lang: "en",
+      body: [["h1", "Report"], ...Array.from({ length: 65 }, () => ["p", "x".repeat(4000)])],
+    });
+    const [frozen] = await opening(await call(id, report));
+    expect(frozen?.content.length).toBeGreaterThan(256_000);
+  });
+
+  it("stops at twenty for one contact, also after a merge", async () => {
+    const [id, other] = [await agreed("Elena Blu"), await agreed("Elena Blu")];
+    await make(id);
+    await admin.query("begin");
+    await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+    await admin.query(
+      `insert into weft.personal_documents(company_id,installation,contact,template,document,title,version,purpose,lang,content,person)
+       select company_id,installation,$2,template,document,title,version,purpose,lang,content,person
+       from weft.personal_documents, generate_series(1,18) where contact=$1`,
+      [id, other],
+    );
+    await admin.query("commit");
+    await mergeContacts(business, company, owner, id, other);
+    await make(id);
+    stage.plugin = async (_input, rpc) => {
+      await health(rpc);
+      return tree();
+    };
+    expect(await call(id, report)).toEqual({ status: "document_limit" });
+    expect(await stored(id, other)).toHaveLength(20);
+    expect(await rows(id)).toEqual([]);
+  });
+
+  it.each(moments)("is not made when the consent ends while the call is %s", async (moment) => {
+    const id = await agreed();
+    until(moment, () => consent(id, "no"));
+    const wait = stage.plugin;
+    stage.plugin = async (input, rpc, signal) => {
+      if (moment === "running") await wait(input, rpc, signal);
+      return tree();
+    };
+    expect(await call(id, report)).toEqual({ status: "consent_missing" });
+    expect(await stored(id)).toEqual([]);
+  });
+
+  it("is not saved when the consent ended and came back while the call was open", async () => {
+    const id = await agreed();
+    const again = async () => {
+      await consent(id, "no");
+      while ((await sweepPurposeErasures(jobs, company)) > 0);
+      await consent(id, "yes", true);
+    };
+    until("finished", again);
+    stage.plugin = async (_input, rpc) => {
+      expect((await health(rpc)).ok).toBe(true);
+      return tree();
+    };
+    const key = randomUUID();
+    expect(await call(id, { ...report, key })).toEqual({ status: "failed" });
+    expect([await stored(id), await rows(id), await receipts(id)]).toEqual([[], [], []]);
+    // Nothing was saved, so the same key starts again with the consent that holds now.
+    stage.after = async () => {};
+    expect((await call(id, { ...report, key })).status).toBe("ok");
+    expect(await stored(id)).toHaveLength(1);
+  });
+
+  it("goes with the withdrawal, in the same transaction, and does not come back", async () => {
+    const [id, other] = [await agreed(), await agreed("Bruno Verdi")];
+    const [document, kept] = [await make(id), await make(other)];
+    expect(await openDocument(document)).toHaveLength(1);
+    await consent(id, "no");
+    // Before any background work.
+    expect(await stored(id)).toEqual([]);
+    expect(await openDocument(document)).toEqual([]);
+    expect(await openDocument(kept)).toHaveLength(1);
+    while ((await sweepPurposeErasures(jobs, company)) > 0);
+    await consent(id, "yes", true);
+    expect(await listed(id)).toEqual([]);
+    expect(await stored(other)).toHaveLength(1);
+  });
+
+  it("shows nothing to a person who opens it after the withdrawal, also inside one transaction", async () => {
+    const id = await agreed();
+    const document = await make(id);
+    const read = (client: pg.PoolClient) =>
+      client
+        .query("select * from weft.personal_document_read($1)", [document])
+        .then(({ rowCount }) => rowCount);
+    await asViewer(business, company, seller, async (client) => {
+      expect(await read(client)).toBe(1);
+      await consent(id, "no");
+      expect(await read(client)).toBe(0);
+    });
+  });
+
+  it("belongs to the remaining contact after a merge, and goes back when it is undone", async () => {
+    const [absorbed, survivor] = [await agreed("Elena Blu"), await contact("Elena Blu")];
+    const document = await make(absorbed);
+    await mergeContacts(business, company, owner, survivor, absorbed);
+    expect(await openDocument(document)).toMatchObject([{ contact: survivor }]);
+    expect(await listed(survivor)).toHaveLength(1);
+    expect(await listed(absorbed)).toEqual([]);
+    await unmergeContacts(business, company, owner, survivor, absorbed);
+    expect(await listed(survivor)).toEqual([]);
+    expect(await listed(absorbed)).toHaveLength(1);
+    // The person who remains says no: it was about them too.
+    await mergeContacts(business, company, owner, survivor, absorbed);
+    await consent(survivor, "no", false);
+    expect(await stored(absorbed, survivor)).toEqual([]);
+  });
+
+  it("keeps the branch of an absorbed contact after a merge", async () => {
+    const far = await createSite(business, company, owner, `Far ${randomUUID()}`);
+    await setPersonSites(business, company, owner, owner.id, [site, far]);
+    const absorbed = await contact("Elena Blu", far, owner);
+    await consentAs(owner, absorbed);
+    stage.plugin = async () => tree();
+    const made = await call(absorbed, report, owner);
+    const survivor = await contact("Elena Blu");
+    await mergeContacts(business, company, owner, survivor, absorbed);
+    expect(await opening(made, seller)).toEqual([]);
+    expect(await listed(survivor)).toEqual([]);
+    await setPersonSites(business, company, owner, seller.id, [site, far]);
+    try {
+      expect(await opening(made, seller)).toMatchObject([{ contact: survivor }]);
+    } finally {
+      await setPersonSites(business, company, owner, seller.id, [site]);
+      await setPersonSites(business, company, owner, owner.id, [site]);
+    }
+  });
+
+  it("goes with an erasure of its purpose and with a refusal, each alone", async () => {
+    const id = await agreed();
+    await make(id);
+    const plugin = await installation();
+    for (const [statement, values] of [
+      [
+        `insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status)
+         values($1,$2,$3,'x',$4,'owner','queued')`,
+        [company, id, plugin, "suggestions"],
+      ],
+      [
+        `insert into weft.consent_refusals(company_id,subject,plugin,purpose,version,decided_at)
+         values($1,$2,$3,$4,'1',now())`,
+        [company, id, plugin, "suggestions"],
+      ],
+      ["select weft.hold_subject($1)", [id]],
+    ] as const) {
+      await admin.query("begin");
+      try {
+        await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+        await admin.query(statement, [...values]);
+        const left = await admin.query("select from weft.personal_documents where contact=$1", [
+          id,
+        ]);
+        expect(left.rowCount, statement).toBe(0);
+      } finally {
+        await admin.query("rollback");
+      }
+      expect(await stored(id)).toHaveLength(1);
+    }
+  });
+
+  it("goes when somebody asks to erase the person, at once or after a review", async () => {
+    const mine = async () => {
+      const id = await contact("Carla Neri", site, owner);
+      await consentAs(owner, id);
+      stage.plugin = async () => tree();
+      expect((await call(id, report, owner)).status).toBe("ok");
+      return id;
+    };
+    const erase = (id: string) => personRights(business, company, owner, id, "erase");
+    const direct = await mine();
+    expect(await erase(direct)).toMatchObject({ review: false });
+    expect(await stored(direct)).toEqual([]);
+    // A record of the plugin holds the rest of the erasure for a decision of the owner.
+    const held = await mine();
+    stage.plugin = saving;
+    expect((await call(held, {}, owner)).status).toBe("ok");
+    expect(await erase(held)).toMatchObject({ review: true });
+    expect(await stored(held)).toEqual([]);
+    stage.plugin = async () => tree();
+    expect((await call(held, report, owner)).status).not.toBe("ok");
+  });
+
+  it("goes again when an older copy reads the journal of rights", async () => {
+    const [gone, withdrawn, kept] = [await agreed(), await agreed(), await agreed()];
+    for (const id of [gone, withdrawn, kept]) await make(id);
+    const migrator = db.pool(MIGRATOR_ROLE);
+    let entries: Parameters<RightsReplica["replicate"]>[1] = [];
+    const replica: RightsReplica = {
+      async replicate(_, all) {
+        entries = all;
+      },
+      async verifiedSnapshot() {
+        return { entries, head: entries.length };
+      },
+    };
+    await replicateRights(migrator, company, replica);
+    const states = await admin.query<{ id: string }>(
+      `select s.id from weft.plugin_company_records s join weft.record_subjects l on l.record_id=s.id
+       where s.resource='courses.state' and l.subject_id=$1`,
+      [withdrawn],
+    );
+    expect(states.rows).toHaveLength(1);
+    // This database is the archive: the erasure and the withdrawal came after it.
+    const after = [
+      { operation: 1, subject: gone },
+      { operation: 4, subject: states.rows[0]?.id as string },
+    ] as const;
+    entries = [
+      ...entries,
+      ...after.map((entry, n) => ({ ...entry, id: randomUUID(), ordinal: entries.length + 1 + n })),
+    ];
+    await replayRights(migrator, company, replica, coreStores, new Map());
+    expect(await stored(gone, withdrawn)).toEqual([]);
+    expect(await stored(kept)).toHaveLength(1);
+  });
+
+  it("stays erased after a restore, also when the copy is older than a merge", async () => {
+    const [survivor, absorbed] = [await agreed("Elena Blu"), await agreed("Elena Blu")];
+    const other = await agreed();
+    for (const id of [survivor, absorbed, other]) await make(id);
+    const restore = await archive(admin);
+    await mergeContacts(business, company, owner, survivor, absorbed);
+    await consent(survivor, "no");
+    expect(await stored(survivor, absorbed)).toEqual([]);
+    while ((await sweepPurposeErasures(jobs, company)) > 0);
+    const migrator = db.pool(MIGRATOR_ROLE);
+    let kept: Awaited<ReturnType<RightsReplica["verifiedSnapshot"]>> = null;
+    const replica: RightsReplica = {
+      async replicate(_, entries, declarations) {
+        kept = { entries, declarations, head: entries.length };
+      },
+      async verifiedSnapshot() {
+        return kept;
+      },
+    };
+    await replicateRights(migrator, company, replica);
+    await restore();
+    expect(await stored(survivor, absorbed)).toHaveLength(2);
+    await replayRights(migrator, company, replica, coreStores, new Map());
+    expect(await stored(survivor, absorbed)).toEqual([]);
+    expect(await stored(other)).toHaveLength(1);
+    // The copy has the same journal now, so it can be replicated and restored again.
+    const before = kept;
+    await replicateRights(migrator, company, replica);
+    expect(kept).toEqual(before);
+  });
+
+  it("keeps after a restore the document of a person who had left the merge before the withdrawal", async () => {
+    const [survivor, separated] = [await agreed("Elena Blu"), await agreed("Elena Blu")];
+    const [gone, kept] = [await make(survivor), await make(separated)];
+    await mergeContacts(business, company, owner, survivor, separated);
+    const restore = await archive(admin);
+    await unmergeContacts(business, company, owner, survivor, separated);
+    // Made after the copy: the journal names it, and the copy does not have it.
+    const later = await make(survivor);
+    await consent(survivor, "no");
+    const ids = async () => (await stored(survivor, separated)).map((row) => row.id);
+    expect(await ids()).toEqual([kept]);
+    const migrator = db.pool(MIGRATOR_ROLE);
+    let snapshot: Awaited<ReturnType<RightsReplica["verifiedSnapshot"]>> = null;
+    const replica: RightsReplica = {
+      async replicate(_, entries, declarations) {
+        snapshot = { entries, declarations, head: entries.length };
+      },
+      async verifiedSnapshot() {
+        return snapshot;
+      },
+    };
+    await replicateRights(migrator, company, replica);
+    const named = await admin.query(
+      "select subject_id from weft.person_rights where operation=9 and subject_id=any($1)",
+      [[gone, later, kept]],
+    );
+    expect(named.rows.map((row) => row.subject_id).sort()).toEqual([gone, later].sort());
+    await restore();
+    expect(await ids()).toEqual([gone, kept]);
+    await replayRights(migrator, company, replica, coreStores, new Map());
+    expect(await ids()).toEqual([kept]);
+    // Nor does the job that goes on with erasures when Weft opens again.
+    while ((await sweepPurposeErasures(jobs, company)) > 0);
+    expect(await ids()).toEqual([kept]);
+    await unmergeContacts(business, company, owner, survivor, separated);
+    // The erasure of the other stores still follows the merge of the copy, and took the proof of
+    // this person's consent too. So the document is closed until the person agrees again.
+    expect(await openDocument(kept)).toEqual([]);
+    await consent(separated, "yes");
+    expect(await openDocument(kept)).toMatchObject([{ contact: separated }]);
+  });
+
+  it("opens with the rights of the operation, also for a person who only reads", async () => {
+    const id = await agreed();
+    const document = await make(id);
+    const opens = async (as: WebActor) => (await openDocument(document, as)).length;
+    expect(await opens(seller)).toBe(1);
+    // Another person, even the owner, is not in charge of this contact.
+    expect(await opens(owner)).toBe(0);
+    expect(await listed(id, owner)).toEqual([]);
+    await setPersonSites(business, company, owner, seller.id, []);
+    expect(await opens(seller)).toBe(0);
+    await setPersonSites(business, company, owner, seller.id, [site]);
+    const roles = await admin.query(
+      "delete from weft.role_grants where resource='contact' and operation='update' returning *",
+    );
+    expect(roles.rowCount).toBeGreaterThan(0);
+    try {
+      expect(await opens(seller)).toBe(1);
+      stage.plugin = async () => tree();
+      expect((await call(id, report)).status).toBe("permission_lost");
+    } finally {
+      for (const row of roles.rows)
+        await admin.query(
+          "insert into weft.role_grants select * from jsonb_populate_record(null::weft.role_grants,$1)",
+          [JSON.stringify(row)],
+        );
+    }
+    for (const role of [BUSINESS_ROLE, JOBS_ROLE, RUNTIME_ROLE] as const)
+      for (const table of ["personal_documents", "personal_document_templates"])
+        await expect(db.pool(role).query(`select from weft.${table}`)).rejects.toMatchObject({
+          code: "42501",
+        });
+  });
+
+  it("does not change when the plugin is updated or off, and goes with the data of the plugin", async () => {
+    const id = await agreed();
+    const document = await make(id);
+    const before = await openDocument(document);
+    const { version } = (await stored(id))[0] ?? {};
+    await install("7.0.0", undefined, "h1 { color: #654321 }\n");
+    expect(await openDocument(document)).toEqual(before);
+    const next = await openDocument(await make(id));
+    expect(next[0]?.template).toContain("#654321");
+    expect((await stored(id)).map((row) => row.version)).toEqual([version, "7.0.0"]);
+    await changePlugin(business, company, owner, "disable", PLUGIN, options());
+    expect(await openDocument(document)).toEqual(before);
+    // What ends the consent still counts while the plugin is off.
+    const state = `update weft.plugin_company_records set value=value||'{"withdrawn":true}'
+      where resource='courses.state' and id in (select record_id from weft.record_subjects where subject_id=$1)`;
+    for (const [change, values] of [
+      [state, [id]],
+      [
+        "update weft.record_subjects set ended_at=now() where kind='plugin' and subject_id=$1",
+        [id],
+      ],
+      ["update weft.consent_receipts set majority='2020-01-01' where subject=$1", [id]],
+    ] as const) {
+      await admin.query("begin");
+      try {
+        await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+        await admin.query("set local session_replication_role='replica'");
+        expect((await admin.query(change, [...values])).rowCount, change).toBeGreaterThan(0);
+        const live = await admin.query(
+          "select weft.personal_document_consent($1,p,'suggestions') as live from weft.plugins p where plugin_id=$2",
+          [id, PLUGIN],
+        );
+        expect(live.rows, change).toEqual([{ live: false }]);
+      } finally {
+        await admin.query("rollback");
+      }
+    }
+    while ((await sweepPurposeErasures(jobs, company)) > 0);
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      await admin.query("delete from weft.plugins where plugin_id=$1", [PLUGIN]);
+      const left = await admin.query("select from weft.personal_documents where contact=$1", [id]);
+      expect(left.rowCount).toBe(0);
+    } finally {
+      await admin.query("rollback");
+      await changePlugin(business, company, owner, "enable", PLUGIN, options());
+    }
+  });
+
+  const live = (contactId: string, id: string, print = false, as: WebActor = seller) =>
+    personalDocumentLive(business, company, as, contactId, id, print);
+  const prints = async (...contacts: string[]) =>
+    (
+      await admin.query<{ target_id: string; actor_name: string; body: object }>(
+        `select f.target_id, f.actor_name, c.body from weft.audit_facts f
+           join weft.audit_content c on c.fact_id=f.id
+         where action_id='core.plugin.document.printed' and target_id=any($1) order by f.occurred_at`,
+        [contacts],
+      )
+    ).rows;
+  /** The documents in the export of one person, with the files as text. */
+  const exported = async (contactId: string, as: WebActor = owner) => {
+    const given = await personRights(business, company, as, contactId, "export");
+    if (!given || !("data" in given)) throw new Error("No export");
+    const documents = (given.data as Record<string, unknown>).personalDocuments as {
+      name: string;
+      bytes: string;
+      title: string;
+      history: { event: string; at: string }[];
+    }[];
+    return {
+      review: given.review,
+      documents: documents.map(({ bytes, ...rest }) => ({
+        ...rest,
+        html: Buffer.from(bytes, "base64").toString(),
+      })),
+    };
+  };
+
+  it("opens on the page of its own contact only, and each print leaves a fact without content", async () => {
+    const [id, other] = [await agreed(), await agreed("Bruno Verdi")];
+    const document = await make(id);
+    const open = (contactId: string, name = document) =>
+      openPersonalDocument(business, company, seller, contactId, name);
+    expect(await open(id)).toEqual({
+      lang: "en",
+      body: [
+        ["h1", {}, {}, ["Report"]],
+        ["p", {}, {}, ["Fit"]],
+      ],
+      style: expect.stringMatching(/^h1\{color:#\d{6}\}$/),
+      fonts: [],
+    });
+    expect(await personalDocuments(business, company, seller, id)).toMatchObject([
+      { id: document, plugin_id: PLUGIN, title: REPORT, lang: "en", created_at: expect.any(Date) },
+    ]);
+    for (const [contactId, name] of [
+      [other, document],
+      [randomUUID(), document],
+      ["x", document],
+      [id, randomUUID()],
+      [id, "x"],
+    ] as const) {
+      expect(await open(contactId, name)).toBeUndefined();
+      expect(await live(contactId, name)).toBe(false);
+      expect(await live(contactId, name, true)).toBe(false);
+    }
+    expect(await live(id, document)).toBe(true);
+    expect(await live(id, document, true, owner)).toBe(false);
+    expect(await prints(id, other)).toEqual([]);
+    expect([await live(id, document, true), await live(id, document, true)]).toEqual([true, true]);
+    const fact = { target_id: id, actor_name: seller.id, body: { plugin_id: PLUGIN, document } };
+    expect(await prints(id, other)).toEqual([fact, fact]);
+  });
+
+  it("goes to print with the right to read, and no more after a withdrawal", async () => {
+    const id = await agreed();
+    const document = await make(id);
+    const roles = await admin.query(
+      "delete from weft.role_grants where resource='contact' and operation='update' returning *",
+    );
+    expect(roles.rowCount).toBeGreaterThan(0);
+    try {
+      expect(await live(id, document, true)).toBe(true);
+    } finally {
+      for (const row of roles.rows)
+        await admin.query(
+          "insert into weft.role_grants select * from jsonb_populate_record(null::weft.role_grants,$1)",
+          [JSON.stringify(row)],
+        );
+    }
+    await setPersonSites(business, company, owner, seller.id, []);
+    try {
+      expect(await live(id, document, true)).toBe(false);
+    } finally {
+      await setPersonSites(business, company, owner, seller.id, [site]);
+    }
+    expect(await live(id, document)).toBe(true);
+    await consent(id, "no");
+    expect([await live(id, document), await live(id, document, true)]).toEqual([false, false]);
+    expect(await openPersonalDocument(business, company, seller, id, document)).toBeUndefined();
+    expect(await prints(id)).toHaveLength(1);
+  });
+
+  it("keeps its prints through a merge and its undoing", async () => {
+    const [absorbed, survivor] = [await agreed("Elena Blu"), await contact("Elena Blu")];
+    const document = await make(absorbed);
+    await mergeContacts(business, company, owner, survivor, absorbed);
+    expect(await live(absorbed, document, true)).toBe(false);
+    expect(await live(survivor, document, true)).toBe(true);
+    await unmergeContacts(business, company, owner, survivor, absorbed);
+    expect(await live(survivor, document)).toBe(false);
+    expect(await live(absorbed, document, true)).toBe(true);
+    // Each fact is on the contact that showed the document, and the export has both.
+    expect((await prints(absorbed, survivor)).map((row) => row.target_id)).toEqual([
+      survivor,
+      absorbed,
+    ]);
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      const { rows: given } = await admin.query(
+        "select jsonb_array_length(weft.personal_document_export(array[$1]::uuid[])#>'{0,printed}') as n",
+        [absorbed],
+      );
+      expect(given).toEqual([{ n: 2 }]);
+    } finally {
+      await admin.query("rollback");
+    }
+  });
+
+  it("is in the export of the person as a file to read, with what happened to it", async () => {
+    const mine = await contact("Carla Neri", site, owner);
+    await consentAs(owner, mine);
+    expect(await exported(mine)).toMatchObject({ documents: [] });
+    // As for the page: an owner who is not in charge of the contact gets nothing.
+    const other = await agreed();
+    await make(other);
+    expect(await personRights(business, company, owner, other, "export")).toBeNull();
+    stage.plugin = async () => tree("<b>Fit</b> & well");
+    const answer = await call(mine, report, owner);
+    if (answer.status !== "ok") throw new Error(answer.status);
+    await live(mine, String(answer.output.document), true, owner);
+    const { documents } = await exported(mine);
+    expect(documents).toEqual([
+      {
+        name: "document-1.html",
+        mediaType: "text/html",
+        title: "Panel report",
+        created: expect.any(String),
+        history: [
+          { event: "created", at: expect.any(String) },
+          { event: "print_asked", at: expect.any(String) },
+        ],
+        html: expect.stringContaining("<h1>Report</h1><p>&lt;b&gt;Fit&lt;/b&gt; &amp; well</p>"),
+      },
+    ]);
+    expect(documents[0]?.html).toContain("<title>Your document</title>");
+    expect(documents[0]?.html).toMatch(/h1\{color:#\d{6}\}<\/style>/);
+    // An export says nothing of the people of the company or of their numbers.
+    expect(JSON.stringify(documents)).not.toMatch(/Marco|Giulia|installation/);
+  });
+
+  /** A contact of the owner, who can export it, with one document. */
+  const mine = async () => {
+    const id = await contact("Carla Neri", site, owner);
+    await consentAs(owner, id);
+    stage.plugin = async () => tree();
+    const answer = await call(id, report, owner);
+    if (answer.status !== "ok") throw new Error(answer.status);
+    return { id, document: String(answer.output.document) };
+  };
+  const CHECKING = { status: "being_checked" };
+
+  it("is not in the export while a withdrawal waits for a review", async () => {
+    const { id, document } = await mine();
+    // Two people share the proof, as in old data, and the withdrawal does not say whose it is.
+    const second = await contact("Bruno Verdi", site, owner);
+    await admin.query("begin");
+    try {
+      await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      await admin.query("set local session_replication_role=replica");
+      await admin.query(
+        `insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted)
+         select company_id,kind,record_id,$2,origin,label,restricted from weft.record_subjects
+         where kind='plugin' and subject_id=$1`,
+        [id, second],
+      );
+      await admin.query("set local session_replication_role=origin");
+      const { rowCount } = await admin.query(
+        `update weft.plugin_company_records set version=version+1,value=value||'{"withdrawn":true}'
+         where resource='courses.state' and id in (select record_id from weft.record_subjects where subject_id=$1)`,
+        [id],
+      );
+      expect(rowCount).toBe(1);
+      await admin.query("commit");
+    } catch (error) {
+      await admin.query("rollback");
+      throw error;
+    }
+    expect(await stored(id)).toHaveLength(1);
+    expect(await live(id, document, false, owner)).toBe(false);
+    const given = await personRights(business, company, owner, id, "export");
+    expect(given).toMatchObject({ review: true, data: { personalDocuments: [CHECKING] } });
+    expect(JSON.stringify(given)).not.toMatch(/Report|Panel/);
+  });
+
+  it("is in the export while its plugin is removed and can come back", async () => {
+    const { id, document } = await mine();
+    const held = (await personalDocumentCounts(business, company, owner)).get(PLUGIN);
+    expect(
+      await changePlugin(business, company, owner, "uninstall", PLUGIN, {
+        ...options(),
+        documents: held,
+      }),
+    ).toEqual({ answer: "uninstalled" });
+    try {
+      expect(await live(id, document, false, owner)).toBe(false);
+      expect(await exported(id)).toMatchObject({
+        documents: [{ title: "Panel report", html: expect.stringContaining("<h1>Report</h1>") }],
+      });
+    } finally {
+      await install("7.1.0", /^restored$/);
+    }
+    expect(await live(id, document, false, owner)).toBe(true);
+  });
+
+  it("is proved once more when the export is ready to leave", async () => {
+    const { id } = await mine();
+    /** Does something after the export was read and before it leaves. */
+    const meanwhile = (change: () => Promise<unknown>) => {
+      let asked = 0;
+      return new Proxy(business, {
+        get(pool, name) {
+          if (name === "connect")
+            return async () => {
+              if (++asked === 2) await change();
+              return pool.connect();
+            };
+          const value = Reflect.get(pool, name);
+          return typeof value === "function" ? value.bind(pool) : value;
+        },
+      });
+    };
+    const given = async (change: () => Promise<unknown>) =>
+      personRights(meanwhile(change), company, owner, id, "export");
+    expect(await given(async () => {})).toMatchObject({
+      data: { personalDocuments: [{ title: "Panel report" }] },
+    });
+    const plugin = await installation();
+    const wait = (status: string) =>
+      admin.query(
+        `insert into weft.purpose_erasures(company_id,subject_id,plugin,plugin_name,purpose,source,status,reason)
+         values($1,$2,$3,'x','suggestions','withdrawal',$4,'withdrawer_unknown')`,
+        [company, id, plugin, status],
+      );
+    expect(await given(() => wait("review"))).toMatchObject({
+      review: true,
+      data: { personalDocuments: [CHECKING] },
+    });
+    await admin.query("delete from weft.purpose_erasures where subject_id=$1", [id]);
+    expect(
+      await given(() => admin.query("delete from weft.personal_documents where contact=$1", [id])),
+    ).toMatchObject({ data: { personalDocuments: [] } });
+    // The person who exports lost the contact meanwhile: nothing leaves.
+    stage.plugin = async () => tree();
+    expect((await call(id, report, owner)).status).toBe("ok");
+    const elsewhere = await createSite(business, company, owner, "Out of reach");
+    expect(
+      await given(() =>
+        admin.query("update weft.contacts set site_id=$2,assignee=$3 where id=$1", [
+          id,
+          elsewhere,
+          seller.id,
+        ]),
+      ),
+    ).toBeNull();
+  });
+
+  it("asks for a review when the person who exports may not read it", async () => {
+    const id = await contact("Carla Neri", site, owner);
+    await consentAs(owner, id);
+    const before = (await exported(id)).review;
+    stage.plugin = async () => tree();
+    expect((await call(id, report, owner)).status).toBe("ok");
+    expect(await exported(id)).toMatchObject({
+      review: before,
+      documents: [{ title: "Panel report" }],
+    });
+    const grants = await admin.query(
+      `update weft.role_grants set fields=array_remove(fields,'notes')
+       where resource='contact' and 'notes'=any(fields) returning ctid`,
+    );
+    expect(grants.rowCount).toBeGreaterThan(0);
+    try {
+      expect(await exported(id)).toMatchObject({ review: true, documents: [] });
+    } finally {
+      await admin.query(
+        `update weft.role_grants set fields=array_append(fields,'notes') where ctid=any($1::tid[])`,
+        [grants.rows.map((row) => row.ctid)],
+      );
+    }
+  });
+
+  it("is counted for each plugin, only for a person who manages plugins", async () => {
+    const id = await agreed();
+    const count = async (as: WebActor = owner) =>
+      (await personalDocumentCounts(business, company, as)).get(PLUGIN);
+    const before = (await count()) ?? 0;
+    await make(id);
+    expect(await count()).toBe(before + 1);
+    expect(await personalDocumentCounts(business, company, seller)).toEqual(new Map());
+    await consent(id, "no");
+    expect((await count()) ?? 0).toBe(before);
+  });
+
+  it("asks again when a document comes after the person read how many go with the plugin", async () => {
+    const id = await agreed();
+    const accepted = (await personalDocumentCounts(business, company, owner)).get(PLUGIN) ?? 0;
+    await make(id);
+    const remove = (documents?: number, as: WebActor = owner) =>
+      changePlugin(business, company, as, "uninstall", PLUGIN, {
+        ...options(),
+        ...(documents !== undefined && { documents }),
+      });
+    for (const number of [undefined, accepted, accepted + 2])
+      expect(await remove(number)).toEqual({ answer: "documents" });
+    // The older function takes no number, so it is not a second road.
+    const older = await asViewer(business, company, owner, (client) =>
+      client.query("select weft.plugin_change('uninstall',$1) as answer", [PLUGIN]),
+    );
+    expect(older.rows).toEqual([{ answer: "documents" }]);
+    // Nobody else learns that there are documents.
+    expect(await remove(undefined, seller)).toEqual({ answer: "denied" });
+    expect(await live(id, await stored(id).then((rows) => rows[0]!.id))).toBe(true);
+  });
+
+  it("refuses a package whose style, drawings or fonts break a rule", async () => {
+    for (const style of [
+      "h1 { background: url(https://example.test/a) }",
+      "@import 'a';",
+      "body{}",
+    ])
+      await expect(install("8.0.0", undefined, style), style).rejects.toThrow(
+        "private_package_invalid",
+      );
+  });
 });
 
 /** The body of 0128, before the part about the person was taken out of it. */
@@ -2899,7 +4073,11 @@ describe("screens of the sample plugin", () => {
     });
     expect(await read("other")).toEqual({ status: "missing" });
     // The runner opens only `.mjs` files, so no file of a screen can ever be its program.
-    expect((await readdir(store)).filter((file) => file.endsWith(".screen"))).toHaveLength(2);
+    const kept = await readdir(store);
+    for (const name of ["screens/guide.js", "screens/guide.css"] as const)
+      expect(kept.filter((file) => file.startsWith(sha256(all[name])))).toEqual([
+        `${sha256(all[name])}.screen`,
+      ]);
 
     const elsewhere = await createSite(business, company, owner, "Elsewhere");
     await setPersonSites(business, company, owner, owner.id, [site, elsewhere]);

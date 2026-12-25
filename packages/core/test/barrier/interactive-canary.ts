@@ -4,9 +4,10 @@ import { createHash, createPublicKey, randomBytes, randomUUID } from "node:crypt
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { workshopFiles } from "../../../../examples/workshop/package.ts";
+import { withDocument, workshopFiles } from "../../../../examples/workshop/package.ts";
 import type { assistantFixture } from "../../src/assistant-demo.ts";
 import {
+  answerConsent,
   createContact,
   createPerson,
   createPrivatePluginPackage,
@@ -14,6 +15,7 @@ import {
   type InteractiveAnswer,
   inspectPrivatePluginPackage,
   installPrivatePlugin,
+  issueConsent,
   JOBS_ROLE,
   parsePrivateTrustConfig,
   readRoles,
@@ -55,10 +57,15 @@ export async function interactiveCanary(
     }),
   );
   const options = { store, trust, checkoutRoot: releaseRoot };
+  const sample = join(import.meta.dirname, "../../../../examples/workshop");
+  const files = withDocument(workshopFiles(sample), sample);
+  // A plan of about 180 KB, which no other answer of a plugin may reach.
+  const pages = '...Array.from({ length: 60 }, () => ["p", "x".repeat(3000)]),';
+  files["plugin.mjs"] = files["plugin.mjs"].replace('["p", intro],', `["p", intro], ${pages}`);
   const raw = JSON.stringify(
     createPrivatePluginPackage({
       companyId: f.company,
-      files: workshopFiles(join(import.meta.dirname, "../../../../examples/workshop")),
+      files,
       publisherPrivateKey: publisher,
       reviewerPrivateKey: reviewer,
     }),
@@ -156,6 +163,44 @@ export async function interactiveCanary(
   const again = await call(0, undefined, key);
   assert.deepEqual(again.answer, { status: "already_saved" });
   assert.equal(await writes(callers[0]?.contact ?? ""), 1);
+
+  // A personal document crosses the same path, larger than the limit of every other message.
+  const reader = callers[0];
+  assert.ok(reader);
+  const installation = await f.admin.query("select id from weft.plugins where plugin_id=$1", [
+    PLUGIN,
+  ]);
+  const issued = await issueConsent(f.business, f.company, reader.actor, {
+    subject: reader.contact,
+    plugin: installation.rows[0].id,
+    purpose: "archive",
+    channel: "link",
+    role: "self",
+    review: false,
+  });
+  assert.ok(issued && "token" in issued);
+  assert.ok(await answerConsent(f.business, f.company, issued.token, { choice: "yes" }));
+  const plan = await runInteractiveOperation(
+    f.business,
+    jobs,
+    f.company,
+    reader.actor,
+    {
+      pluginId: PLUGIN,
+      contactId: reader.contact,
+      operation: "workshop.plan@1",
+      input: { lang: "en", width: 60, pieces: 2 },
+      key: randomUUID(),
+      signal: new AbortController().signal,
+    },
+    options,
+  );
+  assert.equal(plan.status, "ok");
+  const frozen = await f.admin.query<{ size: number }>(
+    "select octet_length(content) as size from weft.personal_documents where contact=$1",
+    [reader.contact],
+  );
+  assert.ok((frozen.rows[0]?.size ?? 0) > 180_000);
 
   for (const [together, rounds] of [
     [1, 20],
