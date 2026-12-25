@@ -57,6 +57,7 @@ import { POST as authPost } from "../../app/api/auth/[...all]/route";
 import ContactsPage from "../../app/contacts/(list)/page";
 import ContactPage from "../../app/contacts/[id]/page";
 import { GET as pluginTabs } from "../../app/contacts/[id]/plugin-tabs/route";
+import { POST as openedWhatsapp } from "../../app/contacts/[id]/whatsapp/route";
 import {
   addActivityAction,
   addNoteAction,
@@ -1311,6 +1312,51 @@ describe("duplicates on the web", () => {
       "Too many duplicate checks in a short time: contacts you do not see are not compared on this page for now.",
     );
     expectLacks(limited, "Already present at another site");
+  });
+});
+
+describe("WhatsApp on the card of a contact", () => {
+  const button = 'href="https://wa.me/390200000000" target="_blank" rel="noopener noreferrer"';
+  const hint = "Add the international prefix to the number, for example +39, to use WhatsApp";
+  const added = async (name: string, phone: string) => {
+    as(full.giulia);
+    await createContactAction(
+      form({ ...ANNA, site: sites.Milano as string, email: "", name, phone }),
+    ).catch(() => undefined);
+    return contactNamed(name);
+  };
+
+  it("opens the app for who follows the contact, and the history says so without the number", async () => {
+    const id = await added("Whitney", "+39 02 0000 0000");
+    expectHolds(await page(full.giulia, id), button);
+    // Carla reads the number and changes nothing.
+    const read = await page(full.carla, id);
+    expectHolds(read, "+39 02 0000 0000");
+    expectLacks(read, "wa.me");
+    const opened = async (cookie: string) =>
+      (
+        await openedWhatsapp(
+          new Request(`${BASE}/contacts/${id}/whatsapp`, {
+            method: "POST",
+            headers: { cookie, origin: BASE },
+          }),
+          { params: Promise.resolve({ id }) },
+        )
+      ).status;
+    expect(await opened(full.carla as string)).toBe(403);
+    expect(await opened(full.giulia as string)).toBe(204);
+    expect(await opened(full.giulia as string)).toBe(204);
+    const seen = await page(full.giulia, id);
+    expect(seen.split("WhatsApp opened from the card; sending not verified").length - 1).toBe(1);
+  });
+
+  it("without a prefix shows no button, and says why only to who would see it", async () => {
+    const id = await added("Wilma", "02 0000 0000");
+    const seen = await page(full.giulia, id);
+    expectLacks(seen, "wa.me");
+    expectHolds(seen, hint);
+    expectLacks(await page(full.carla, id), hint);
+    expectLacks(await page(full.giulia, await added("Wanda", "")), hint);
   });
 });
 

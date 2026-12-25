@@ -23,6 +23,7 @@ import {
   SITE_BOOKING_GRANTS,
   SITE_HOURS_GRANTS,
   SITE_KEY_GRANTS,
+  WHATSAPP_GRANTS,
 } from "../../src/grants.ts";
 import {
   ActionDeniedError,
@@ -600,6 +601,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       ...DETAILS_GRANTS,
       ...PLUGIN_CARD_GRANTS,
       ...ADDRESS_GRANTS,
+      ...WHATSAPP_GRANTS,
       ...QUOTE_GRANTS,
       "function weft.prove_confirmed_call(p_confirmation uuid, p_session text): EXECUTE",
       "function weft.prove_signing(p_token text): EXECUTE",

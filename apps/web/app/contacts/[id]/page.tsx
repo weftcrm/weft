@@ -26,6 +26,7 @@ import {
   CONTACT_NOTE_ADDED_REF,
   CONTACT_SLOTS,
   CONTACT_STATUS_CHANGED_REF,
+  CONTACT_WHATSAPP_OPENED_REF,
   type ContactDetail,
   type ContactRelations,
   type ContactStatus,
@@ -100,6 +101,7 @@ import {
   readContactRelationsFor,
   readContactStatusFor,
   readNeighbours,
+  readWhatsappFor,
   viewer,
   whenAvailable,
 } from "../read";
@@ -116,6 +118,7 @@ import {
   RecordMenu,
   type RecordPanel,
   RecordTabs,
+  WhatsappLink,
 } from "./record-controls";
 import { Relations, typeLabel } from "./relations";
 import { StuckBookings } from "./site-request";
@@ -760,6 +763,7 @@ export default async function ContactPage({
     suggest,
     documents,
     siteRequests,
+    whatsapp,
   ] = await Promise.all([
     readContactStatusFor(person, contact.id),
     readContactDuplicatesFor(person, contact.id),
@@ -783,6 +787,7 @@ export default async function ContactPage({
           readSiteRequests(pool, companyId, person, contact.id),
         )
       : undefined,
+    readWhatsappFor(person, contact),
   ]);
   const dealBundle = loadedDeals;
   const quoteBundle = loadedQuotes;
@@ -811,6 +816,15 @@ export default async function ContactPage({
     status === null ? undefined : status.statuses.find((item) => item.id === status.view.statusId);
   const email = contact.channels.find((channel) => channel.kind === "email");
   const phone = contact.channels.find((channel) => channel.kind === "phone");
+  const whatsappContent = (
+    <>
+      <Icon name="message" size={16} />
+      WhatsApp
+      <span className="keys" aria-hidden="true">
+        <kbd>W</kbd>
+      </span>
+    </>
+  );
   const done = errorKey(CONTACT_DONE, query.done);
   const back = neighbours?.back ?? CONTACTS_PATH;
   const now = new Date();
@@ -1218,6 +1232,20 @@ export default async function ContactPage({
               </span>
             </a>
           ) : null}
+          {whatsapp.inbox ? (
+            <a className="button" href={whatsapp.inbox} {...command("whatsapp", "WhatsApp", "W")}>
+              {whatsappContent}
+            </a>
+          ) : whatsapp.app ? (
+            <WhatsappLink
+              contactId={contact.id}
+              className="button"
+              href={whatsapp.app}
+              {...command("whatsapp", "WhatsApp", "W", CONTACT_WHATSAPP_OPENED_REF)}
+            >
+              {whatsappContent}
+            </WhatsappLink>
+          ) : null}
           {email ? (
             <a
               className="button"
@@ -1266,6 +1294,20 @@ export default async function ContactPage({
             }}
             status={status?.view.canSet ? t("contacts.status.submit") : null}
             edit={details ? t("contacts.edit.title") : null}
+            prefix={
+              whatsapp.prefix && details?.fields.includes("phone")
+                ? t("contacts.whatsapp.prefix")
+                : null
+            }
+            whatsapp={
+              whatsapp.inbox && whatsapp.app
+                ? {
+                    contactId: contact.id,
+                    href: whatsapp.app,
+                    label: t("contacts.whatsapp.app"),
+                  }
+                : null
+            }
             give={handover ? t("contacts.give") : null}
           />
         </div>

@@ -37,6 +37,7 @@ import {
   SITE_BOOKING_GRANTS,
   SITE_HOURS_GRANTS,
   SITE_KEY_GRANTS,
+  WHATSAPP_GRANTS,
 } from "../../src/grants.ts";
 import {
   AppearanceInputError,
@@ -264,6 +265,7 @@ describe("rollout", () => {
               !DETAILS_GRANTS.includes(grant) &&
               !PLUGIN_CARD_GRANTS.includes(grant) &&
               !ADDRESS_GRANTS.includes(grant) &&
+              !WHATSAPP_GRANTS.includes(grant) &&
               grant !== BULK_STATUS_GRANT &&
               grant !== DIRECTORY_GRANT &&
               !ROOM_GRANTS.includes(grant) &&

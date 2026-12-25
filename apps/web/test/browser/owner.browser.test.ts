@@ -2779,7 +2779,8 @@ test.describe("contacts in a real browser", () => {
         lucaPage.getByRole("link", { name: "Notifiche, nessuna da leggere", exact: true }),
       ).toBeVisible();
       await lucaPage.goto("/notifications");
-      const choices = lucaPage.getByRole("region", { name: "Le tue preferenze" });
+      const preferences = lucaPage.getByRole("region", { name: "Le tue preferenze" });
+      const choices = preferences.locator("form").filter({ hasText: "Mi viene affidato" });
       await expect(choices.getByLabel("Mostra nella campanella")).toBeChecked();
       await expect(choices.getByLabel("Inviami un'email")).not.toBeChecked();
 
@@ -2792,7 +2793,7 @@ test.describe("contacts in a real browser", () => {
       await expect(list).toContainText("La campanella è disattivata");
       await list.getByRole("link", { name: "Modifica preferenze" }).click();
       await expect(
-        choices.getByRole("heading", { name: "Le tue preferenze", exact: true }),
+        preferences.getByRole("heading", { name: "Le tue preferenze", exact: true }),
       ).toBeFocused();
       await choices.getByLabel("Mostra nella campanella").check();
       await choices.getByRole("button", { name: "Salva le preferenze" }).click();
@@ -8342,6 +8343,70 @@ async function submitUniqueContact(page: Page) {
   }
   await expectAt(page, created, { timeout: 20_000 });
 }
+
+test("opens WhatsApp from the card also when the trace fails, and says in the history that it was opened", async ({
+  browser,
+  baseURL,
+}) => {
+  test.setTimeout(180_000);
+  const context = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
+  try {
+    // Nothing here reaches WhatsApp, and the numbers are invented.
+    const asked: string[] = [];
+    await context.route("https://wa.me/**", (route) => {
+      asked.push(`${route.request().url()} ${route.request().headers().referer ?? "no referrer"}`);
+      return route.fulfill({ contentType: "text/html", body: "WhatsApp" });
+    });
+    const page = await context.newPage();
+    const errors = pageErrors(page);
+    await signInGiulia(page);
+    const add = async (name: string, phone: string) => {
+      await page.goto("/contacts/new");
+      await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+      await page.getByLabel("Nome", { exact: true }).fill(name);
+      await page.getByLabel("Telefono", { exact: true }).fill(phone);
+      await submitUniqueContact(page);
+    };
+    await add("Olga Prova", "+39 02 0000 0177");
+    const link = page.getByRole("link", { name: "WhatsApp", exact: true });
+    const open = async () => {
+      const [chat] = await Promise.all([context.waitForEvent("page"), link.click()]);
+      await chat.waitForLoadState();
+      expect(chat.url()).toBe("https://wa.me/390200000177");
+      expect(await chat.evaluate(() => window.opener)).toBeNull();
+      await chat.close();
+    };
+    // The trace never arrives, and WhatsApp opens.
+    await page.route("**/contacts/*/whatsapp", (route) => route.abort());
+    await open();
+    await page.unroute("**/contacts/*/whatsapp");
+    // Two clicks, one trace.
+    for (let click = 0; click < 2; click++) {
+      const saved = page.waitForResponse((answer) => answer.url().endsWith("/whatsapp"));
+      await open();
+      expect((await saved).status()).toBe(204);
+    }
+    expect(asked).toEqual(Array(3).fill("https://wa.me/390200000177 no referrer"));
+    await expectAccessible(page, "a contact with the WhatsApp button");
+    await page.reload();
+    await page.getByRole("tab", { name: "Storico" }).click();
+    await expect(page.getByText("WhatsApp aperto dalla scheda; invio non verificato")).toHaveCount(
+      1,
+    );
+
+    // Without the international prefix there is no button, and the menu says why.
+    await add("Nina Prova", "02 0000 0178");
+    await expect(link).toHaveCount(0);
+    await page.locator(".record-menu > summary").click();
+    await page.getByRole("button", { name: /^Aggiungi il prefisso internazionale/ }).click();
+    await expect(page.locator("dialog[open]").getByLabel("Telefono", { exact: true })).toHaveValue(
+      "02 0000 0178",
+    );
+    expectNoPageErrors(errors);
+  } finally {
+    await context.close();
+  }
+});
 
 test("keeps the last contact on a full page reachable during multiple selection", async ({
   browser,

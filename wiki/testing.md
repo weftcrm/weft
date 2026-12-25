@@ -767,6 +767,17 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - The [web suite](../apps/web/test/db/contacts.db.test.tsx) saves from the window, answers the second of two people, returns to the list a person who no longer reads the contact, compares the warning of duplicates with the one of a new contact, also for a contact that the person does not see, and says why an undo is refused. The [browser suite](../apps/web/test/browser/owner.browser.test.ts) opens the window with **E**, sends two wrong numbers, saves and undoes. [Form tests](../apps/web/test/contacts.test.ts) cover the rest.
 - The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0159_contact_details.sql`.
 
+## Email for a new contact (0170_whatsapp_and_contact_mail)
+
+- The [database suite](../packages/core/test/db/contact-mail.db.test.ts) starts from the webhook of Meta and the key of a site, with a local double of Meta, and ends at the mail driver. It covers the choice, the people who receive the email, the one email of a booking, also when the worker stops or runs twice, what the email holds, the last check, the hourly limit, the notice of the queue and the signal of the mail service. `MUTANT_SUITE=contact-mail scripts/record-mutants.sh` runs [one mutant for each guard](../packages/core/test/db/contact-mail.mutants.ts).
+- The [page tests](../apps/web/test/notification-choices.test.tsx) cover the choices with and without a mail service.
+
+## WhatsApp from the card (0170_whatsapp_and_contact_mail)
+
+- The [database suite](../packages/core/test/db/whatsapp-opened.db.test.ts) covers two clicks, also at one moment, who may leave the trace, what it holds, and the export and erasure of a person. `MUTANT_SUITE=whatsapp-opened scripts/record-mutants.sh` runs [one mutant for each guard](../packages/core/test/db/whatsapp-opened.mutants.ts).
+- The [card tests](../apps/web/test/whatsapp.test.tsx) cover the numbers, the line of the company, and a link that opens when the trace never answers or fails. The [route tests](../apps/web/test/whatsapp-route.test.ts) cover who may call the address. The [page tests](../apps/web/test/db/contacts.db.test.tsx) cover who sees the button and the reason in the menu.
+- The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include `0170_whatsapp_and_contact_mail.sql`.
+
 ## Address suggestions (0164_address_suggestions)
 
 - No test reaches Google. The [provider tests](../plugins/google-address/test/provider.test.ts) read the exact request and each kind of answer. A server on the same computer gives them an answer that never ends, one that is small only while compressed, and one that comes a byte at a time. The [address suite](../packages/core/test/db/address.db.test.ts) covers the yes of the owner, a new key, who may ask, every limit, two requests at the last place of the month, what leaves and what stays, a key that never appears in an error or in the log of actions, and a server without `WEFT_VAULT_KEY`.

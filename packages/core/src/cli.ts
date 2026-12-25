@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { metaTick, runMeta } from "./meta.ts";
+import { reportMailService } from "./notifications.ts";
 import { runWeb, webTick } from "./site-key.ts";
 // Database commands. Connection strings come only from the environment and are
 // never printed.
@@ -252,6 +253,9 @@ async function main(command: string | undefined): Promise<void> {
           ? runMeta(pool, companyId, controller.signal)
           : undefined;
         const web = runWeb(pool, companyId, controller.signal);
+        const sayMail = () => reportMailService(pool, companyId, mail !== undefined);
+        await sayMail();
+        const saying = setInterval(sayMail, 5 * 60_000);
         const calendar = process.env.WEFT_CALENDAR_CLIENT_ID
           ? runCalendar(pool, companyId, controller.signal)
           : undefined;
@@ -264,6 +268,7 @@ async function main(command: string | undefined): Promise<void> {
           });
         } finally {
           controller.abort();
+          clearInterval(saying);
           await sending;
           await calendar;
           await meta;

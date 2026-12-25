@@ -1950,6 +1950,26 @@ const CONTACT_DETAILS_CHANGED: ActionDef<{ changes: readonly unknown[] }> = {
   },
 };
 
+/**
+ * A person opened WhatsApp from the card of the contact (contacts.ts). Weft does not know whether
+ * they sent anything. A second click within two minutes finds the first trace and leaves none.
+ */
+const CONTACT_WHATSAPP_OPENED: ActionDef = {
+  id: "core.contact.whatsapp_opened",
+  version: 1,
+  target: "contact",
+  allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["phone"] } },
+  undo: { kind: "none", reason: "WhatsApp is already open: there is nothing to take back" },
+  statements: { whatsapp_opened: "select weft.contact_whatsapp_opened($1, $2) as made" },
+  async run(data, call) {
+    const { rows } = await data.run<{ made: boolean }>("whatsapp_opened", [
+      call.callId,
+      call.target.id,
+    ]);
+    return rows[0]?.made === true ? {} : { unchanged: true };
+  },
+};
+
 const CONTACT_PHONE_CHANGED: ActionDef<{ channel: string; phone: string }> = {
   id: "core.contact.phone_changed",
   version: 1,
@@ -2406,6 +2426,7 @@ const CORE = createActionRegistry([
   CONTACT_HANDED_OVER,
   CONTACT_TAKEN,
   CONTACT_DETAILS_CHANGED,
+  CONTACT_WHATSAPP_OPENED,
   CONTACT_PHONE_CHANGED,
   AUDIT_SEARCH,
   ...RECORD_ACTIONS,
@@ -2885,6 +2906,8 @@ export const CONTACT_HANDED_OVER_REF = "core.contact.handed_over@1";
 export const CONTACT_TAKEN_REF = "core.contact.taken@1";
 /** A person corrects the data of a contact (contact-details.ts). */
 export const CONTACT_DETAILS_CHANGED_REF = "core.contact.details_changed@1";
+/** A person opens WhatsApp from the card of a contact (contacts.ts). */
+export const CONTACT_WHATSAPP_OPENED_REF = "core.contact.whatsapp_opened@1";
 
 /** Enrolling the code of an authenticator app (two-factor.ts). */
 export const TWO_FACTOR_ENROLLED_REF = "core.two_factor.enrolled@1";

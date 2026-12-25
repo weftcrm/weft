@@ -1684,6 +1684,31 @@ The frame has no network, so the page fetches the font from Weft and passes the 
 
 Heavy images are left for later, as a separate signed pack. They can arrive through the same message channel, so nothing of this design has to change.
 
+## The email of a new contact copies the one of a task
+
+**2026-12-25.** [Migration 0170](../packages/core/migrations/0170_whatsapp_and_contact_mail.sql) adds the choice `new_contact`: an email for `meta_request`, `meta_queue`, `web_request`, `web_queue` and `web_booking`.
+
+- **One choice for Meta and the website.** The person has one question: do I want to know at once that somebody wrote? The bell shows these notices anyway, so only the email is a choice.
+- **The same road as a task.** `weft.notice_mail` uses the table, the hourly count and the last check of [S24](#s24-notifies-an-assignment-and-stores-only-ids). The count is one for every email of a person. **Rejected:** a count for each kind, which would double what a flood can send.
+- **The queue of Meta keeps its row.** A new contact used to delete the notice and make another, which would close the link of an email that already left. The row now becomes unread again, with its time. One email that has not left is enough.
+- **The process that sends says whether it can.** The app does not hold the mail settings, so `work` writes `weft.mail_service` at its start and every five minutes. After fifteen minutes of silence the page offers the email again: a stopped worker is not a missing service. A restored copy forgets the row.
+- **One booking, one email.** The notice of an appointment takes the place of `web_request` ([migration 0165](../packages/core/migrations/0165_site_booking.sql)), and that would cancel an email already queued with its place of the hour. So a request with a booking queues nothing, and `weft.web_appoint` decides later in the same transaction. With an appointment, who receives the visit has the email when either choice is on. Without one, `web_booking` goes to the people responsible. The notices in the bell do not change. **Rejected:** an email for each notice, which gave two emails to a person or none.
+
+## WhatsApp opens before the trace
+
+**2026-12-25.** The card of a contact opens WhatsApp, and [migration 0170](../packages/core/migrations/0170_whatsapp_and_contact_mail.sql) adds the action `core.contact.whatsapp_opened@1`.
+
+**Reason:** people already write to customers from their own phone, and nobody else knew. Weft can say that WhatsApp was opened. It cannot say more.
+
+- **The button is a plain link.** The browser opens it on the click, and the trace leaves beside it. **Rejected:** opening a window after the answer of the server, which Safari and phones block, and which would make WhatsApp depend on the trace.
+- **One trace for a person and a contact every two minutes.** The function looks for the last one under the lock of the team, so two clicks at one moment leave one too. The second call removes its attempt and ends without a fact, like a price that is already right.
+- **The trace holds no number.** It is a fact without a body and without an undo.
+- **Following the contact is enough.** The person reads the phone and may change any field, not the phone itself. The registry names the phone, so the history shows the entry only to who reads the number.
+- **No country is guessed.** A site and a company have a time zone and no country. A wrong prefix would open the chat of a stranger, so the button is not there and the menu says why.
+- **A line of the company comes first.** The conversation stays in Weft there, so the main button opens it. The app stays in the menu.
+- **Agents** do not get the action: they cannot open WhatsApp for a person.
+- **The erasure of a person** leaves the fact until its year ends, like every other one. It has no text, and its contact is empty by then.
+
 ## Address suggestions are help for a free field
 
 **2026-12-25.** The official plugin `com.weft.google-address` suggests addresses from Places API (New) in the two contact forms. [Migration 0164](../packages/core/migrations/0164_address_suggestions.sql) keeps the yes of the owner, the requests of the last day and the count of the month.

@@ -80,45 +80,48 @@ export function accountLockedMail(to: string, minutes: number): OutgoingMail {
   return Object.freeze({ to, subject: "Accesso bloccato / Sign-in blocked · Weft", text });
 }
 
-const NOTIFICATION_TEXTS: Record<
-  NotificationLocale,
-  { subject: string; body: (link: string) => string }
-> = {
+/** The events of the letters below. web_booking is a booking from the website (0165). */
+const NEW_CONTACT = {
+  meta_request: "meta",
+  meta_queue: "meta",
+  web_request: "web",
+  web_queue: "web",
+  web_booking: "booking",
+} as const;
+export const NOTIFICATION_EVENTS = Object.freeze([
+  "task_assigned",
+  ...(Object.keys(NEW_CONTACT) as (keyof typeof NEW_CONTACT)[]),
+] as const);
+export type NotificationEvent = (typeof NOTIFICATION_EVENTS)[number];
+
+const NOTIFICATION_TEXTS = {
   en: {
-    subject: "A task or an appointment was given to you · Weft",
-    body: (link) =>
-      [
-        "A task or an appointment in Weft was given to you.",
-        "",
-        "Open it in Weft. You may be asked to sign in first:",
-        "",
-        link,
-        "",
-        "This email carries no details: Weft shows them only to people who may see them.",
-        "",
-        "You receive it because you turned on email for the tasks and appointments given to you. You can turn it off in Weft, under Notifications.",
-        "",
-        "Weft",
-      ].join("\n"),
+    task: "A task or an appointment was given to you",
+    taskHere: "A task or an appointment in Weft was given to you",
+    meta: "There is a new contact from Meta",
+    web: "There is a new request from the website",
+    booking: "There is a new booking from the website",
+    open: "Open it in Weft. You may be asked to sign in first:",
+    openNew: "Open it in Weft. You may be asked to sign in first:",
+    bare: "This email carries no details: Weft shows them only to people who may see them.",
+    why: "You receive it because you turned on email for the tasks and appointments given to you. You can turn it off in Weft, under Notifications.",
+    whyNew:
+      "You receive it because you turned on email for the new contacts from Meta and from the website. You can turn it off in Weft, under Notifications.",
   },
   it: {
-    subject: "Ti è stato affidato un compito o un appuntamento · Weft",
-    body: (link) =>
-      [
-        "In Weft ti è stato affidato un compito o un appuntamento.",
-        "",
-        "Aprilo in Weft. Potrebbe esserti chiesto di entrare prima:",
-        "",
-        link,
-        "",
-        "Questa email non contiene dettagli: Weft li mostra solo a chi può vederli.",
-        "",
-        "La ricevi perché hai attivato le email per i compiti e gli appuntamenti che ti vengono affidati. Puoi disattivarle in Weft, in Notifiche.",
-        "",
-        "Weft",
-      ].join("\n"),
+    task: "Ti è stato affidato un compito o un appuntamento",
+    taskHere: "In Weft ti è stato affidato un compito o un appuntamento",
+    meta: "C'è un nuovo contatto da Meta",
+    web: "C'è una nuova richiesta dal sito",
+    booking: "C'è una nuova prenotazione dal sito",
+    open: "Aprilo in Weft. Potrebbe esserti chiesto di entrare prima:",
+    openNew: "Apri l'avviso in Weft. Potrebbe esserti chiesto di entrare prima:",
+    bare: "Questa email non contiene dettagli: Weft li mostra solo a chi può vederli.",
+    why: "La ricevi perché hai attivato le email per i compiti e gli appuntamenti che ti vengono affidati. Puoi disattivarle in Weft, in Notifiche.",
+    whyNew:
+      "La ricevi perché hai attivato le email per i nuovi contatti da Meta e dal sito. Puoi disattivarle in Weft, in Notifiche.",
   },
-};
+} satisfies Record<NotificationLocale, object>;
 
 /**
  * The email of a notification (S24), in the recipient's language. It names
@@ -129,9 +132,16 @@ export function notificationMail(
   to: string,
   locale: NotificationLocale,
   link: string,
+  event: NotificationEvent = "task_assigned",
 ): OutgoingMail {
   const texts = NOTIFICATION_TEXTS[locale];
-  return Object.freeze({ to, subject: texts.subject, text: texts.body(link) });
+  const what = texts[event === "task_assigned" ? "task" : NEW_CONTACT[event]];
+  const [first, open, why] =
+    event === "task_assigned"
+      ? [texts.taskHere, texts.open, texts.why]
+      : [what, texts.openNew, texts.whyNew];
+  const lines = [`${first}.`, open, link, texts.bare, why, "Weft"];
+  return Object.freeze({ to, subject: `${what} · Weft`, text: lines.join("\n\n") });
 }
 
 /** `text` in base64, in lines of 76 characters. */

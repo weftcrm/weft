@@ -37,8 +37,8 @@ export const NOTIFICATION_LIMITS = Object.freeze({
   sweepBatch: 100,
 });
 
-/** The event kinds a person can be notified of. */
-export const NOTIFICATION_KINDS = Object.freeze(["task_assigned"] as const);
+/** What a person chooses about: a task given to them, and a new contact from Meta or the website. */
+export const NOTIFICATION_KINDS = Object.freeze(["task_assigned", "new_contact"] as const);
 export type NotificationKind = (typeof NOTIFICATION_KINDS)[number];
 
 /** The languages of the notification email. */
@@ -88,7 +88,7 @@ export type NotificationEntry = BellEntry &
     | { readonly kind: "assistant_connected"; readonly app: string; readonly origin: string | null }
     | { readonly kind: "assistant_confirmation"; readonly confirmation: string }
     | {
-        readonly kind: NotificationKind;
+        readonly kind: "task_assigned";
         /** Who made the change, or null when the person does not read that name. */
         readonly actorName: string | null;
         /** What passed to the person. Absent on a database without 0155: a task. */
@@ -128,6 +128,18 @@ export interface NotificationPreferences {
   readonly kinds: readonly NotificationChoice[];
   /** The language of the emails, or null before the person saved a choice. */
   readonly locale: NotificationLocale | null;
+  /** Whether Weft can send email now. Null when the process that sends has not said it lately. */
+  readonly mail?: boolean | null;
+}
+
+/**
+ * The process that sends says whether it has a mail service, so that the page of the choices does
+ * not offer an email that never leaves. A failure changes nothing: the page then offers it.
+ */
+export async function reportMailService(pool: pg.Pool, companyId: string, works: boolean) {
+  await withCompany(pool, companyId, (client) =>
+    client.query("select weft.report_mail_service($1)", [works]),
+  ).catch(() => {});
 }
 
 export interface NotificationPreferenceInput extends NotificationChoice {
@@ -199,7 +211,7 @@ export async function notificationsAvailable(pool: pg.Pool, companyId: string): 
 }
 
 interface LegacyTaskEntry extends BellEntry {
-  readonly kind: NotificationKind;
+  readonly kind: "task_assigned";
   readonly actorName: string | null;
   readonly activity?: ActivityKind | null;
   readonly website?: boolean;

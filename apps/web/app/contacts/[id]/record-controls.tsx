@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use client";
-import { type ReactNode, useCallback, useEffect, useRef, useState } from "react";
+import {
+  type ComponentProps,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { Icon } from "../../../ui/icon";
 import { command } from "../../../ui/page-commands";
 import { setRecordTab } from "../../../ui/record-tab";
@@ -224,11 +231,43 @@ export function RecordDialog({
   );
 }
 
+/**
+ * Opens WhatsApp as a plain link, which no browser blocks, and leaves the trace without waiting for
+ * the answer. WhatsApp opens also when the trace fails.
+ */
+export function WhatsappLink({
+  contactId,
+  href,
+  onOpen,
+  ...link
+}: { contactId: string; onOpen?: () => void } & Omit<ComponentProps<"a">, "onClick">) {
+  function opened() {
+    void fetch(`/contacts/${contactId}/whatsapp`, { method: "POST", keepalive: true }).catch(
+      () => {},
+    );
+    onOpen?.();
+  }
+  return (
+    <a
+      {...link}
+      href={href}
+      target="_blank"
+      rel="noopener noreferrer"
+      onClick={opened}
+      onAuxClick={(event) => {
+        if (event.button === 1) opened();
+      }}
+    />
+  );
+}
+
 /** Extra actions stay reachable even when their overview panel is hidden. */
 export function RecordMenu({
   label,
   status,
   edit,
+  prefix,
+  whatsapp,
   give,
   plugins,
   workspace,
@@ -236,6 +275,10 @@ export function RecordMenu({
   label: string;
   status: string | null;
   edit: string | null;
+  /** Why the card has no WhatsApp button: the number needs its international prefix. */
+  prefix: string | null;
+  /** The app of WhatsApp, when the button of the card opens the conversation in Weft. */
+  whatsapp: { contactId: string; href: string; label: string } | null;
   give: string | null;
   plugins: string;
   workspace: { home: string; search: string; help: string; exit: ReactNode };
@@ -307,6 +350,24 @@ export function RecordMenu({
             {edit}
             <kbd>E</kbd>
           </button>
+        ) : null}
+        {prefix ? (
+          <button type="button" onClick={() => activate("open-edit")}>
+            <Icon name="message" />
+            {prefix}
+          </button>
+        ) : null}
+        {whatsapp ? (
+          <WhatsappLink
+            contactId={whatsapp.contactId}
+            href={whatsapp.href}
+            onOpen={() => {
+              if (menu.current) menu.current.open = false;
+            }}
+          >
+            <Icon name="message" />
+            {whatsapp.label}
+          </WhatsappLink>
         ) : null}
         {give ? (
           <button type="button" onClick={() => activate("open-give")}>

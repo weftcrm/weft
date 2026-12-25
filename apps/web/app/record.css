@@ -10,7 +10,7 @@
 .record-heading,
 .record-trigger,
 .record-menu button,
-.record-menu__workspace a,
+.record-menu a,
 .record-missing,
 .related-contacts li,
 .related-contacts :where(h2) a,
@@ -142,17 +142,17 @@
 .record-menu__workspace {
   display: none;
 }
-.record-menu__workspace a {
+.record-menu a {
   color: inherit;
   text-decoration: none;
 }
-.record-menu__workspace a,
+.record-menu a,
 .record-menu button {
   width: 100%;
   padding: 8px;
   text-align: left;
 }
-.record-menu__workspace a:hover,
+.record-menu a:hover,
 :where(.record-menu) button:hover,
 .record-dialog__close:where(:hover) {
   background: var(--bg-subtle);
@@ -1021,7 +1021,7 @@
     padding-top: 4px;
     margin-top: 4px;
   }
-  .record-menu__workspace a,
+  .record-menu a,
   .record-menu button {
     min-height: 40px;
   }

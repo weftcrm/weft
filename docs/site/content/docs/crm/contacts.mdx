@@ -64,7 +64,7 @@ For a [Meta Lead Ads](/docs/crm/meta-leads) contact in the queue, select **Await
 
 **Overview** opens first. The breadcrumb takes you back to your list. The position and arrows beside it follow its search, filters and order. **K** opens the previous contact and **J** the next one.
 
-The header shows the available actions. **Call** (**C**) opens your phone app. **Email** (**M**) starts a message in your mail app. **Activities** (**T**) opens scheduling. **Note** (**N**) focuses the composer. Open the status badge to see changes. Press **S** to change the status if your role allows it.
+The header shows the available actions. **Call** (**C**) opens your phone app. **Email** (**M**) starts a message in your mail app. **WhatsApp** (**W**) [opens WhatsApp](#whatsapp-from-the-card). **Activities** (**T**) opens scheduling. **Note** (**N**) focuses the composer. Open the status badge to see changes. Press **S** to change the status if your role allows it.
 
 On a wide screen, **Upcoming** lists open work beside **Details** and **Relations**. Choose **Complete** on a task you can change. On a phone, upcoming work and the contact channels come first. Choose **Edit** beside **Details** or press **E** to [correct the data of the contact](#correct-the-data-of-a-contact) when you have permission.
 
@@ -86,6 +86,18 @@ Your roles determine which details and actions you can see.
 - **From plugins**: tabs declared by enabled plugins. For example, Saluti adds the **Greetings** tab in English and **Saluti** in Italian.
 
 A field your roles do not cover shows **Not visible to you**. A contact you cannot see has no page for you: its address answers as for a contact that does not exist.
+
+### WhatsApp from the card
+
+**WhatsApp** opens the WhatsApp app, or its website, with the first number of the contact that starts with the international prefix, for example `+39` or `0039`. Weft writes no message there and gives WhatsApp nothing except the number.
+
+The history of the contact then says **WhatsApp opened from the card; sending not verified**. Weft cannot know whether you wrote. The entry holds no number and has no undo. If you open WhatsApp again on the same contact within two minutes, there is still one entry. WhatsApp opens also when Weft cannot save the entry.
+
+You see the button when you can read the phone number and change the contact in any way. Assistants cannot open WhatsApp or leave the entry.
+
+If no number has an international prefix, the button is not there: Weft does not guess the country. **More actions** then says to add the prefix, and opens the correction of the contact.
+
+When your company has a [WhatsApp line](/docs/crm/conversations) that you can use for this contact, the button opens the conversation in Weft, where the messages stay. The app is then in **More actions**, as **Open in the WhatsApp app**. Only the app leaves the entry in the history.
 
 ## Restricted text
 
@@ -542,6 +554,8 @@ The `metaRequests` section includes linked Meta Lead Ads requests allowed by you
 The `webRequests` section includes the requests that the person sent from [your website](/docs/crm/website), for the sites you may read, when you may read the name, the channels, the source, the address and the notes. Each entry contains `at`, `site` and `request`, and `booking` when the request booked a visit: its number, start, length, whether it is by video, and its state. Erasure clears the request and its notifications. Two fingerprints stay, so that a late repeat does not bring the person back.
 
 Calendar exports include visible appointments, cancellation status, linked times and change history. Staff credentials, provider IDs and unrelated private events stay private. Erasure removes local links and appointment history even on disconnected accounts. A per-account digest prevents the next sync from importing the same event again. If any Google Calendar copies remained at the last sync, the erasure confirmation, result and **Open privacy reviews** show the count. It excludes linked private events and known deletions. Remove the copies manually from staff calendars.
+
+The `whatsapp` section says when somebody opened [WhatsApp from the card](#whatsapp-from-the-card), with the name of the colleague if you may read it. Weft keeps this for one year. After an erasure the entry stays for the rest of that year, without a name, a number or a text, on a contact that is empty.
 
 ### The records of the plugins
 
