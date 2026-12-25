@@ -1,5 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { isPluginId, type LineField, type PluginManifest } from "@weft/plugin-manifest";
+import {
+  type InteractiveObject,
+  isPluginId,
+  type LineField,
+  type PluginManifest,
+} from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer, hasContact, isRefusal } from "./contacts.ts";
@@ -20,6 +25,8 @@ export interface LivePluginScreen {
   readonly lines: Readonly<Record<string, ScreenLine>>;
   /** How many contacts the signed card lets the screen work on. */
   readonly people: 1 | 2;
+  /** The closed form of what the screen may show in a second window. Absent when it has none. */
+  readonly scene?: InteractiveObject;
 }
 /** Every field a line can have, with its closed list of values or the ends of its range. */
 type LineRules = Readonly<
@@ -183,6 +190,7 @@ export async function readPluginScreen(
     operations: operationsOf(pkg.manifest, declared.operations),
     lines: linesOf(pkg.manifest),
     people: declared.people ?? 1,
+    ...(declared.scene && { scene: declared.scene }),
   };
 }
 

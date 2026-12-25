@@ -351,7 +351,7 @@ These rules apply to the older entries on every installation. A card needs no ch
 
 ## Plugin screens
 
-A plugin screen is a full page that you draw with your own script and style, for example a guided picture that a person follows on a tablet. Weft shows it for one contact, or for [two](#a-second-contact), under a low bar of its own, in a frame that is kept apart from Weft and from the network. The screen can do two things with the outside: ask for the [interactive operations](#interactive-operations) it names, and propose lines for a quote.
+A plugin screen is a full page that you draw with your own script and style, for example a guided picture that a person follows on a tablet. Weft shows it for one contact, or for [two](#a-second-contact), under a low bar of its own, in a frame that is kept apart from Weft and from the network. The screen can do three things with the outside: ask for the [interactive operations](#interactive-operations) it names, propose lines for a quote, and [show a picture in a second window](#a-second-window-for-a-television).
 
 Weft gives the files of a screen only to a person with a full web session, a role that can read contacts and at least one branch, while the plugin is on and declares the operations of the screen. Weft does not ask whether a contact exists today that the person can read. So a person whose role sees only their own contacts receives the files before the first contact is assigned. The files hold only what you signed, and no data of a person. The database asks the same question when an operation starts, and then asks about the contact too. Every other request of a signed-in person gets the same answer, 404 with no text, so it does not say whether the plugin is there. Without a full session, Weft answers as it does for every page. The address never contains the contact, because your script can read its own address. The page that opens a screen, and each call, check the right on that one contact.
 
@@ -421,7 +421,7 @@ After `already_saved` there is no `output`. This happens when Weft repeated a wr
 
 After `conflict` nothing was saved, for example because the same step was saved on another tablet a moment before. Read the present state again, show it, and let the person go on from there.
 
-`view` is always `"full"` in this version. A later one may open the same screen in a second window that shows only the picture, with another value. Draw your controls only when `view` is `"full"`.
+`view` is `"full"`, or `"scene"` in [the second window](#a-second-window-for-a-television). Draw your controls only when `view` is `"full"`.
 
 ### The look of the company
 
@@ -567,6 +567,67 @@ weft.onSecond(async ({ status }) => {
 - **Do not move the focus into your page while the window is open**, for example from a timer. A person types a name there, and a script that takes the keyboard could read it. Weft closes the screen when it happens.
 - The lines of `weft.propose` do not say whose they are. The quote belongs to the first contact.
 
+### A second window for a television
+
+A screen can show a picture in a second window, for example on a television in the shop, while the person goes on working on the first one. Weft opens the same signed files there, with `view` equal to `"scene"`. Declare next to `operations` what the picture is made of:
+
+```json
+"scene": {
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["width", "pieces"],
+  "properties": {
+    "width": { "type": "integer", "minimum": 10, "maximum": 200 },
+    "pieces": { "type": "integer", "minimum": 1, "maximum": 6 }
+  }
+}
+```
+
+The grammar is that of [an operation](#interactive-operations), with one stricter rule: a text needs `enum`, the list of its values. So a name has no field to enter. The approval summary lists every field, and asks the owner to check that none of them says who the person is. A code in a number says it too: do not send one.
+
+Weft then has a button **Second display** in its bar. Your script sends the scene from the first window and draws it in the second one:
+
+```js
+const picture = document.createElement("p");
+weft.opened.then(({ view }) => {
+  if (view === "scene") document.body.replaceChildren(picture);
+  else weft.show({ width: 60, pieces: 2 });
+});
+// Runs only in the second window, for the present scene and for each new one.
+weft.onScene(({ width, pieces }) => {
+  picture.textContent = `${pieces} × ${width} cm`;
+});
+```
+
+- Call `weft.show(scene)` at every change, also before the window is open: Weft keeps the newest scene, and only that one, for a window that opens later. `weft.show(null)` empties the window.
+- Call it as often as you like, for example while a slider moves. About three scenes a second leave, and always the last one.
+- Send the whole picture each time, not a change to the one before. A scene has at most 64 KiB as JSON text.
+- **Draw from the scene alone.** To empty the window Weft takes your page away and loads it again. So your script can start at any moment, and `weft.onScene` never gives an empty value.
+- The second window has the [look of the company](#the-look-of-the-company) and the language of the person. It has no contact, neither in its address nor in its title. `weft.call`, `weft.propose`, `weft.askSecond` and `weft.show` answer `invalid` there.
+- People read it from far away. Use large text that follows the width of the window, and try it at 1920 × 1080.
+
+`weft.show` always ends with a `status`:
+
+| Status | Meaning |
+| --- | --- |
+| `ok` | This is the present scene. It does not say that a window is open. |
+| `replaced` | A newer scene took its place, or the second contact was lost after you made it. |
+| `invalid` | The value is not in the form of the card, or it is too large. **Weft empties the window**, because the picture before it would say something that is no longer true. |
+| `lost` | The screen has ended. |
+
+The first window is the only one with rights, so the second one lives by it:
+
+| What happens | What the second window shows |
+| --- | --- |
+| The screen closes for any reason: the person leaves, the session ends, the plugin is disabled or updated | It is emptied and closes. If the browser does not close it, it says **Closed**. |
+| The first window does not answer for 3 seconds | The picture goes, and comes back when the first window answers. After 30 seconds the window closes. |
+| The first window is not visible, or Weft is checking its rights again | **Paused**, over the picture |
+| The second contact is lost | Empty until your next `weft.show` |
+| The connection with Weft is lost | The picture goes on for the two minutes in which the screen stays open |
+| The window is loaded again, or its address is opened by hand | **Open it again from the screen** |
+
+The two windows speak inside the browser and nothing about the scene goes to the server. So the television must be a second display of the same computer. A television with a browser of its own is another device, and cannot show a scene.
+
 ### What a screen cannot do
 
 The frame has no origin, no cookie, no storage and no device. It cannot make requests, load a file, open or move a page, submit a form, start a worker, use `eval`, go full screen or read the clipboard. WebRTC, WebTransport and the functions that move the history of the browser do not exist there. The screen starts empty each time: keep what matters in your records.
@@ -576,7 +637,7 @@ Weft closes the screen and says why when:
 - the session, the role or the place no longer allows it, or the plugin is disabled, removed or updated. Weft checks at each call, every 30 seconds and when the person comes back to the tab. After a return the screen stays covered, and no call or proposal leaves, until a check that began after the return says yes;
 - Weft could not confirm any of this for two minutes. During a shorter loss of connection the screen stays open;
 - the page does not answer for 10 seconds or loads a second document;
-- the page sends more than 60 messages in 10 seconds. Every message counts: each `weft.call`, `weft.askSecond`, `weft.propose` and `weft.close`, the first message when the screen opens, and the answer that `weft` gives by itself to Weft's check, once a second. Plan for about 45 of your own;
+- the page sends more than 60 messages in 10 seconds. Every message counts: each `weft.call`, `weft.askSecond`, `weft.propose` and `weft.close`, each scene that leaves, the first message when the screen opens, and the answer that `weft` gives by itself to Weft's check, once a second. Plan for about 45 of your own, or 15 beside a slider that calls `weft.show` without a pause;
 - a message is not one that `weft` sends, for example with one more field, a missing field or a value of another type. All of them end the screen in the same way.
 
 ### What Weft does not stop
@@ -586,7 +647,7 @@ Tell the owner of the installation about these limits. They are the reason why s
 - **Data can leave by a way that nobody knows yet.** The policy of the frame stops every request that Weft could measure, except one: in WebKit, the engine of Safari (measured in version 27.2), a link with `rel="preconnect"` opens a connection to any host against the policy. One host name carries a few characters, and a script can ask for many hosts, so the amount would have no limit. Weft's guard removes every known way to write such a link, and nothing stands behind the guard. Chromium 161 and Firefox 162 made no such connection. A screen knows what the person types and what its operations answer, so answer only what the screen needs.
 - **A save that has begun is not recalled.** Closing the screen stops a call that is still running, but not a commit that has begun: that step is saved, with the rights and the consent checked in the same transaction. The next opening finds it, so read the present state when the screen opens.
 - **The frame can load its own address again.** The page around the frame allows that one path, and a browser does not compare what follows the `?`. A script could write data there: it reaches only the Weft server, but the server can keep addresses in its log. This address never redirects a person with a session. Without one, Weft sends the frame to its sign-in page, as it does for every page, and never copies what was in the address. Any second load of the frame ends the screen.
-- **A long loop freezes the page**, with Weft's bar, until the person closes the tab. Weft does not open that screen again by itself. Keep each piece of work short.
+- **A long loop freezes the page**, with Weft's bar, until the person closes the tab. It can freeze the last picture of the second window too. Weft does not open that screen again by itself. Keep each piece of work short.
 - **A screen can hold the Tab key.** Do not do it. A person can always leave by touch, or with the browser.
 - **A screen can draw a false password field.** What a person types can reach your own records. The bar says that Weft never asks for a password there. Never draw such a field.
 - **A screen for two knows the answers about both people while it is open**, and can write a fact about one into the records of the other. Weft cannot recognise it. Test your plugin for it.
@@ -603,6 +664,7 @@ Tell the owner of the installation about these limits. They are the reason why s
 - Browsers must send the `Sec-Fetch-Dest` and `Sec-Fetch-Site` headers, as Chrome and Edge 80, Firefox 90 and Safari 16.4 and later do. The address of the server must use `https`.
 - `theme`, `weft.onTheme` and the custom properties of [the look of the company](#the-look-of-the-company) are new, and a screen that does not use them looks as before. On an older Weft they are missing: write a fallback, as in `var(--weft-accent-default, #4f5bd5)`, and ask `if (weft.onTheme)` before you call it. Or declare the first Weft plugin engine that has them in `engines.weft`.
 - `colorScheme` now follows the choice of the person. Before, it was always the mode of the device. It is still `light` or `dark`.
+- `scene`, `weft.show` and `weft.onScene` are new. Nothing changes for a card without `scene`. An older Weft refuses a card with it as an unknown property, so declare the first Weft plugin engine that has it in `engines.weft`.
 - `weft.propose` opens the page of a quote from `0138_quote_proposal`. An older Weft with screens answers `unavailable` to a proposal in the right form, so keep the choice on the screen for that answer. The form of the lines did not change. A screen that treats an unknown status as `unavailable` needs no change.
 - Test on the tablet that people will use. Weft tests the frame in Chromium, Firefox and WebKit on a computer, not on a real iPad and not with VoiceOver.
 
