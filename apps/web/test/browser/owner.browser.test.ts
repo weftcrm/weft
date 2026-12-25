@@ -5970,6 +5970,26 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await expectAt(page, /notice=template_saved/);
     await expect(page.getByTestId("conversations-templates-list")).toContainText("Conferma rapida");
 
+    // Every line is simulated: nobody sees the sequences, and the other parts stay.
+    await expect(page.getByTestId("conversations-channels-list")).toBeVisible();
+    await expect(page.getByTestId("conversations-wait-rule-form")).toBeVisible();
+    await expect(page.getByTestId("conversations-sequences")).toHaveCount(0);
+
+    // The first real line brings them back.
+    await page.goto("/settings");
+    await page.getByRole("button", { name: "Installa Email del negozio" }).tap();
+    await expectAt(page, /pluginAnswer=installed/);
+    await page.goto(setup);
+    await page.getByText("Configura casella", { exact: true }).tap();
+    const config = page.getByTestId("mail-config");
+    await config.locator('[name="address"]').fill("inbox@example.test");
+    await config.locator('[name="operator"]').selectOption({ label: "Marco" });
+    await config.locator('[name="site"]').selectOption({ label: "Milano" });
+    await config.locator('[name="purpose"]').fill("archive");
+    await config.getByRole("checkbox").check();
+    await config.getByRole("button").tap();
+    await expectAt(page, /notice=mail_saved/);
+
     // Commit the first POST, drop its response, then replay the identical request.
     const contactId = contact.slice("/contacts/".length);
     const seqForm = page.getByTestId("conversations-sequence-form");
@@ -6135,19 +6155,6 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     }
 
     // Same sender and subject, independent roots. Respond to the older one.
-    await page.goto("/settings");
-    await page.getByRole("button", { name: "Installa Email del negozio" }).tap();
-    await expectAt(page, /pluginAnswer=installed/);
-    await page.goto(setup);
-    await page.getByText("Configura casella", { exact: true }).tap();
-    const config = page.getByTestId("mail-config");
-    await config.locator('[name="address"]').fill("inbox@example.test");
-    await config.locator('[name="operator"]').selectOption({ label: "Marco" });
-    await config.locator('[name="site"]').selectOption({ label: "Milano" });
-    await config.locator('[name="purpose"]').fill("archive");
-    await config.getByRole("checkbox").check();
-    await config.getByRole("button").tap();
-    await expectAt(page, /notice=mail_saved/);
     for (const id of ["one", "two"]) {
       // A fresh page: the notice of the first message must not answer for the second.
       await page.goto(setup);

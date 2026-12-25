@@ -13,7 +13,7 @@ The page of Conversations holds conversations only. Everything that prepares the
 | --- | --- |
 | Channels on and off, mailboxes, WhatsApp Business, WhatsApp Web and its appointment reminders, the alert for messages without an answer | Owner |
 | Adding or changing templates and quick replies, the simulator | Owner and site managers |
-| Reading templates and sequences, enrolling a contact, pausing and resuming an enrollment | Whoever can open Conversations and update that contact |
+| Reading templates and sequences, enrolling a contact, pausing and resuming an enrollment (sequences: [after the first real line](#sequences-and-wait-rules)) | Whoever can open Conversations and update that contact |
 | Defining a sequence and running the steps that are due | Owner |
 
 The page only chooses what to show. The database checks every change again. A disabled channel sends nothing, and its conversations stay where they are.
@@ -47,6 +47,7 @@ Reusable templates and quick replies are shared across channels and support sing
 
 Migrations `0092_conversation_sequences` and `0094_sequence_temporal_triggers` add multi-step sequences (manual, before-appointment, and after-activity), team time-zone scheduling, pause/resume enrollments, channel availability guards, and unanswered-message wait alerts:
 
+- **While every line is simulated**, **Settings → Channels** does not show the section **Sequences**: no list, no form to create a sequence or to enroll a contact, and no **Run** button. No message would reach anybody. The lines, the wait rule and the appointment reminders stay visible, and the saved sequences and enrollments do not change. The section comes back with the first line that is connected and active: a mailbox, a WhatsApp Business number or a WhatsApp Web number. A line that came with an [imported archive](#historical-archive-import) does not count.
 - Owners maintain shared definitions and explicitly enable or disable lines. Use non-personal names for shared definitions. The picker returns metadata and step counts only. Each enrollment freezes its steps, trigger kind, and line. Disabling a definition suspends dispatch until reactivation.
 - Reuse the same `intentId` when retrying manual enrollment. Manual and after-activity sequences allow one active enrollment per contact and sequence. A merge keeps the most advanced enrollment and stops duplicates (`stopped_duplicate`, reason `contact_merged`). The upgrade also stops existing active duplicates (`duplicate_enrollment`). The owner's Run button uses database time and handles the owner's deliveries. The worker processes all authorized assignees.
 - **Temporal triggers and team time zone**:

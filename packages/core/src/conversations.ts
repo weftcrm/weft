@@ -178,6 +178,14 @@ export async function ensureDefaultConversationChannels(
   return listConversationChannels(pool, company, actor);
 }
 
+/**
+ * An active line that reaches real people. Weft writes such a key when a person connects a mailbox
+ * or a number. A simulated line has a plain name, and so has one that came with old messages.
+ */
+export function isConnectedLine(line: ConversationChannelRow): boolean {
+  return line.active && /^(?:mail|wa|web)_[0-9a-f]{32}$/.test(line.lineKey);
+}
+
 export async function listConversationChannels(
   pool: pg.Pool,
   company: string,

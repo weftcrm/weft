@@ -6,6 +6,7 @@
 import {
   bundlesOffer,
   CONVERSATIONS_ID,
+  isConnectedLine,
   listConversationChannels,
   listConversationEnrollments,
   listConversationSequences,
@@ -125,7 +126,10 @@ export default async function ChannelsPage({
         </>
       ) : null}
       <Templates t={t} templates={templates} editable={manager} />
-      <Sequences t={t} sequences={sequences} enrollments={enrollments} owner={owner} />
+      {/* A step on a simulated line reaches nobody, so this waits for the first real line. */}
+      {channels.some(isConnectedLine) ? (
+        <Sequences t={t} sequences={sequences} enrollments={enrollments} owner={owner} />
+      ) : null}
       {manager ? (
         <Simulator t={t} mail={channels.some((channel) => channel.lineKey.startsWith("mail_"))} />
       ) : null}

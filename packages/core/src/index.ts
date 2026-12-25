@@ -31,6 +31,7 @@ export {
   enrollConversationSequence,
   ensureDefaultConversationChannels,
   extractTemplateVariables,
+  isConnectedLine,
   listConversationAlerts,
   listConversationChannels,
   listConversationEnrollments,
