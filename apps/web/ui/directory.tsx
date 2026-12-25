@@ -7,17 +7,9 @@ import { type ContactBulk, DirectoryRows } from "./directory-rows";
 import { Icon } from "./icon";
 import { command } from "./page-commands";
 
-export function AddContact({
-  t,
-  shortcut = true,
-  directory = false,
-}: {
-  t: Translate;
-  shortcut?: boolean;
-  directory?: boolean;
-}) {
-  const name = t(directory ? "contacts.create" : "contacts.add");
-  const key = directory ? "N" : "C";
+export function AddContact({ t, shortcut = true }: { t: Translate; shortcut?: boolean }) {
+  const name = t("contacts.create");
+  const key = "N";
   return (
     <a
       className="button button--primary"
@@ -47,6 +39,7 @@ export function Directory({
   from = CONTACTS_PATH,
   descending = false,
   sort,
+  reader,
 }: {
   t: Translate;
   rows: readonly ContactRow[];
@@ -59,6 +52,8 @@ export function Directory({
   from?: string;
   descending?: boolean;
   sort?: string;
+  /** The short list says who is in charge only when it is not this person. */
+  reader?: string;
 }) {
   const byId = new Map(statuses.map((status) => [status.id, status]));
   const showStatus = rows.some((row) => row.statusId && byId.has(row.statusId));
@@ -111,6 +106,10 @@ export function Directory({
             kind: t(`contacts.kind.${row.kind}`),
             site: row.siteName,
             assignee: row.assigneeName,
+            charge:
+              row.assigneeName && row.assigneeId !== reader
+                ? t("contacts.inCharge", { name: row.assigneeName })
+                : null,
             email: row.email
               ? { value: row.email, href: channelHref({ kind: "email", value: row.email }) }
               : null,

@@ -1694,3 +1694,15 @@ Heavy images are left for later, as a separate signed pack. They can arrive thro
 - A contact of a person who is not active can be taken: the customer who comes back must find somebody who serves them. That person can lose a contact and never receive one, so `weft.contact_giver_left` gives the reason to who could have chosen the undo, in the history and in the answer to an older page.
 - `weft.contact_take` and the offer ask for a web session. The assistant role has neither function, and the tool catalogue excludes both.
 - The undo is `core.contact.handed_over@1`: a contact is given back, never taken back.
+
+## What is late comes first
+
+**2026-12-25.** Home and Agenda start with the open tasks of the reader that had to be done before today. [0150](../packages/core/migrations/0150_rooms_reads.sql) has four functions that only read: the late tasks, the days that have something, the directory with the contacts to call back, and the contacts that the reader worked on last. It has no table and changes no right.
+
+**Reason:** the agenda reads one day, so a task that nobody closed on its day was on no page any more.
+
+- **Rights of today.** Each function asks what the reader may see now, not what they could see when they worked on a contact. A contact that passed to a colleague leaves Home, and its tasks leave the late ones.
+- **To call back** means work that is due: an open task of today or earlier, or a call planned for today without an outcome. **Rejected:** a call of a past day without an outcome. Nobody has to enter an outcome, so those calls would stay in the list for ever.
+- **A mark that is not only a colour.** A day with something has a dot, and its name for a screen reader says so.
+- **Without the migration** the pages stay as they were, because a new process can meet a database that does not have it yet.
+- **The rights are read late, not often.** With 20,000 activities the search takes 3 ms and the rights functions take the rest, because they ran for each entry. The late tasks are now put in order first and checked until the 51st, one visible entry settles a day of the calendar, and an entry that is only about its own contact needs no second check. **Rejected:** two partial indexes on the activities. The planner used them, but they saved less than 10 ms, and every write would pay for them.

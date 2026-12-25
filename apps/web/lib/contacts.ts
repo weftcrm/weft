@@ -222,9 +222,10 @@ type Query = Readonly<Record<string, string | string[] | undefined>>;
 
 /**
  * Saved views of the list. "all" is the whole page the person may see.
- * "mine" is the contacts assigned to them. "callback" is the ready status
- * In contact. "customers" is the ready status Customer. A view never invents
- * a column: it only narrows filters the list already has.
+ * "mine" is the contacts assigned to them. "callback" is the contacts with an
+ * open task whose day has come, or with a call planned for today. "customers"
+ * is the ready status Customer. A view never invents a column: it only
+ * narrows what the list already has.
  */
 export const CONTACT_VIEWS = ["all", "mine", "callback", "customers"] as const;
 export type ContactView = (typeof CONTACT_VIEWS)[number];
@@ -245,6 +246,7 @@ export interface FilterValues {
   readonly descending?: true | undefined;
 }
 
+// "callback" is a status only on a database without weft.contact_directory_due.
 const VIEW_STATUS: Partial<Record<ContactView, ReadyContactStatus>> = {
   callback: "in_contact",
   customers: "customer",

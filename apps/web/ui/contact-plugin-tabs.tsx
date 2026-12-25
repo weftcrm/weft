@@ -314,7 +314,7 @@ function ContactTabs({
           >
             <bdi id={`${id}-label-${index}`}>{content.title[locale]}</bdi>
             <small id={`${id}-source-${index}`}>
-              {t("contacts.slot.attribution", { plugin: pluginId })}
+              {t("contacts.slot.attribution", { plugin: content.title[locale] })}
             </small>
           </button>
         ))}
@@ -334,7 +334,9 @@ function ContactTabs({
             // biome-ignore lint/a11y/noNoninteractiveTabindex: A passive tab panel needs a keyboard focus stop.
             tabIndex={0}
           >
-            <p className="slot__empty">{t("contacts.slot.attribution", { plugin: pluginId })}</p>
+            <p className="slot__empty">
+              {t("contacts.slot.attribution", { plugin: content.title[locale] })}
+            </p>
             {selected === index && busy ? (
               <p role="status">{t("contacts.slot.pluginBusy")}</p>
             ) : selected === index ? (

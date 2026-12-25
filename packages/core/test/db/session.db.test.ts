@@ -203,12 +203,16 @@ describe("runtime connection check", () => {
     // The database sorts these names by its own collation, so the test sorts them again.
     expect(absent.match(/function weft\.\w+/g)?.sort()).toEqual(
       [
+        "agenda_days",
+        "agenda_overdue",
         "catalog_line_kinds",
+        "contact_directory_due",
         "contact_hand_over",
         "contact_handover_for",
         "contact_holder_for",
         "contact_take",
         "contact_take_for",
+        "contacts_recent",
         "interactive_check",
         "interactive_consent",
         "interactive_issue",
@@ -245,7 +249,7 @@ describe("runtime connection check", () => {
         "remind_purpose_item",
       ].map((name) => `function weft.${name}`),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+30$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+34$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);

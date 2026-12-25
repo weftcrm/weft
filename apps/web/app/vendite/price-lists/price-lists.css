@@ -6,7 +6,7 @@
   gap: var(--space-2);
   margin-bottom: var(--space-5);
 }
-.price-forms > details:not(:first-child) {
+.price-forms > details {
   margin-top: 0;
 }
 .price-forms summary {
@@ -16,15 +16,32 @@
 .price-forms summary::-webkit-details-marker {
   display: none;
 }
-.price-forms details[open] {
-  flex: 1 1 100%;
-  max-width: 34rem;
+/* The buttons stay in one row and each open box takes a row of its own below them. The margin
+   fills the row, so nothing else fits beside the box. */
+.price-forms details {
+  display: contents;
+}
+.price-forms details::details-content {
+  display: none;
+}
+.price-forms details[open]::details-content {
+  display: block;
+  order: 1;
+  flex: 0 1 min(100%, 34rem);
+  box-sizing: border-box;
+  margin-inline-end: max(0px, 100% - 34rem);
   padding: var(--space-4);
   border: 1px solid var(--line-strong);
   border-radius: var(--radius-sm);
 }
-.price-forms .form {
-  margin-top: var(--space-4);
+@supports not selector(::details-content) {
+  .price-forms details {
+    display: block;
+  }
+  .price-forms details[open] {
+    order: 1;
+    flex: 1 1 100%;
+  }
 }
 .price-table__tools {
   display: flex;

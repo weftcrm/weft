@@ -6,17 +6,23 @@ import { logEvent } from "../lib/log";
 import { DayPlan, dayTitle, Week } from "../ui/day";
 import { AddContact, Directory } from "../ui/directory";
 import { Icon } from "../ui/icon";
+import { LateTasks } from "../ui/late-tasks";
 import { Loom, Stitch } from "../ui/loom";
 import { Room } from "../ui/room";
+import { readDayFor } from "./agenda/read";
 import { readRequestAppearance } from "./appearance/read";
-import { readAgendaFor, readListFor, viewer } from "./contacts/read";
+import { readListFor, viewer } from "./contacts/read";
 
 function unavailable(error: unknown) {
   logEvent("contacts.unavailable", error);
   return undefined;
 }
 
-export default async function HomePage() {
+export default async function HomePage({
+  searchParams,
+}: {
+  searchParams?: Promise<Record<string, string | string[] | undefined>>;
+} = {}) {
   const locale = await requestLocale();
   const t = translator(locale);
   const person = await viewer();
@@ -43,8 +49,9 @@ export default async function HomePage() {
   }
 
   // Keep the other half usable when one of the reads is unavailable.
-  const [agenda, list, appearance] = await Promise.all([
-    readAgendaFor(person, null, null).catch(unavailable),
+  const [query, agenda, list, appearance] = await Promise.all([
+    searchParams,
+    readDayFor(person, locale, null).catch(unavailable),
     readListFor(person, { limit: 6 }).catch(unavailable),
     readRequestAppearance(),
   ]);
@@ -76,6 +83,9 @@ export default async function HomePage() {
           <Loom variant="small" />
         </section>
       ) : null}
+      {agenda ? (
+        <LateTasks late={agenda.late} query={query} desk="/" t={t} locale={locale} limit={5} />
+      ) : null}
       <div className="desk">
         <section aria-labelledby="desk-today">
           <div className="desk__heading">
@@ -92,7 +102,7 @@ export default async function HomePage() {
             <p>{t("home.unavailable")}</p>
           ) : (
             <>
-              <Week day={agenda.day} locale={locale} t={t} />
+              <Week day={agenda.day} locale={locale} t={t} busy={agenda.busy} />
               {agenda.rows.length ? (
                 <>
                   <DayPlan rows={agenda.rows} t={t} locale={locale} limit={6} />
@@ -127,7 +137,7 @@ export default async function HomePage() {
           {!list ? (
             <p>{t("home.unavailable")}</p>
           ) : list.rows.length ? (
-            <Directory rows={list.rows} statuses={list.statuses} t={t} compact />
+            <Directory rows={list.rows} statuses={list.statuses} t={t} compact reader={person.id} />
           ) : (
             <div className="empty">
               <Icon name="users" size={25} />

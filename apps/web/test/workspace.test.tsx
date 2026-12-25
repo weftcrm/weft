@@ -87,17 +87,19 @@ it("keeps local time, instant and zone distinct on the time scale and both timel
     renderToStaticMarkup(<DayPlan rows={items} t={t} locale="en" />);
   expect(plan(rows)).toContain('class="day-zone"');
   const shared = plan([entry, { ...entry, id: "second" }]);
-  expect(shared.match(/Europe\/Rome/g)).toHaveLength(1);
+  expect(shared.match(/Central European Time/g)).toHaveLength(1);
   const zoneId = /class="day-zone" id="([^"]+)"/.exec(shared)?.[1];
   expect(zoneId).toBeDefined();
   expect(shared).toContain(`aria-describedby="${zoneId}"`);
-  expect(shared.slice(shared.indexOf("<ul"))).not.toContain("Europe/Rome");
+  expect(shared.slice(shared.indexOf("<ul"))).not.toContain("Central European Time");
+  expect(shared).not.toContain("Europe/");
   const other = { ...entry, id: "another", timeZone: "Europe/London" };
   const mixed = plan([...rows, other]);
   expect(mixed).not.toContain('class="day-zone"');
   expect(mixed).not.toContain("aria-describedby");
-  expect(mixed).toContain("Europe/Rome");
-  expect(mixed).toContain("Europe/London");
+  expect(mixed).toContain("Central European Time");
+  expect(mixed).toContain("United Kingdom Time");
+  expect(mixed).not.toContain("Europe/");
   expect(renderToStaticMarkup(<DayScale rows={rows} />)).toContain("left:50%");
   for (const agenda of [true, false]) {
     const html = renderToStaticMarkup(
@@ -105,7 +107,7 @@ it("keeps local time, instant and zone distinct on the time scale and both timel
     );
     expect(html).toContain('dateTime="2030-07-07T10:00:00Z"');
     expect(html).toContain(">12:00<");
-    expect(html).toContain("Europe/Rome");
+    expect(html).toContain("Central European Time");
     expect(html).toContain(t("contacts.hidden"));
     expect(html).toContain(t("activities.completed"));
     expect(html).toContain(
@@ -162,7 +164,9 @@ it("derives directory labels and actions only from the fields and controls on sc
   );
   expect(email).toContain('href="mailto:anna@example.test"');
   expect(email).not.toContain("tel:");
-  expect(renderToStaticMarkup(<AddContact t={t} />)).toContain('data-key="C"');
+  const add = renderToStaticMarkup(<AddContact t={t} />);
+  expect(add).toContain('data-key="N"');
+  expect(add).toContain(">New contact<");
   expect(renderToStaticMarkup(<AddContact t={t} shortcut={false} />)).not.toContain("data-command");
 });
 

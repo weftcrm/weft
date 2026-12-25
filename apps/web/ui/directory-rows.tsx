@@ -25,6 +25,8 @@ interface Entry {
   kind: string;
   site: string | null;
   assignee: string | null;
+  /** Who is in charge, in words, for the places without a column. */
+  charge: string | null;
   email: Channel;
   phone: Channel;
   emailHidden: boolean;
@@ -218,6 +220,7 @@ export function DirectoryRows({
           <div className="list__detail">
             {entry.kind}
             {entry.site ? ` · ${entry.site}` : null}
+            {entry.charge ? ` · ${entry.charge}` : null}
           </div>
         ) : null}
       </div>
@@ -337,6 +340,9 @@ export function DirectoryRows({
               <span className="contacts-table__summary">
                 {[entry.site, reach(entry)].filter(Boolean).join(" · ")}
               </span>
+              {entry.charge ? (
+                <span className="contacts-table__summary">{entry.charge}</span>
+              ) : null}
             </td>
             {showStatus ? (
               <td className="contacts-table__status">

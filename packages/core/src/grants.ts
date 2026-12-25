@@ -214,6 +214,14 @@ export const DEAL_GRANTS: readonly string[] = [
 export const DIRECTORY_GRANT =
   "function weft.contact_directory_for(p_search text, p_email text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_status uuid, p_after uuid, p_limit integer, p_desc boolean, p_contact uuid): EXECUTE";
 
+/** 0150: the late tasks, the busy days, the contacts to call back and the ones worked on last. */
+export const ROOM_GRANTS = [
+  "function weft.agenda_overdue(): EXECUTE",
+  "function weft.agenda_days(p_from date, p_to date, p_visits boolean): EXECUTE",
+  "function weft.contact_directory_due(p_search text, p_email text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_status uuid, p_after uuid, p_limit integer, p_desc boolean, p_contact uuid, p_due boolean): EXECUTE",
+  "function weft.contacts_recent(p_limit integer): EXECUTE",
+];
+
 const READ_MIGRATIONS = [
   "table weft_meta.schema_migrations: SELECT",
   "function weft.current_company_id(): EXECUTE",
@@ -658,7 +666,14 @@ const WEB_CORE = [
   "function weft.company_theme_set(p_call uuid, p_expected_revision uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
 ];
 
-const WEB_ONLY = new Set([...WEB_CORE, ...WEB_CATALOG, ...WEB_DEAL, ...WEB_QUOTE, ...WEB_PLUGINS]);
+const WEB_ONLY = new Set([
+  ...WEB_CORE,
+  ...WEB_CATALOG,
+  ...WEB_DEAL,
+  ...WEB_QUOTE,
+  ...WEB_PLUGINS,
+  ...ROOM_GRANTS,
+]);
 
 // These grants never accept a person proof.
 export const OAUTH_BACKCHANNEL: readonly string[] = [
@@ -909,6 +924,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     ...DEAL_GRANTS,
     ...QUOTE_GRANTS,
     DIRECTORY_GRANT,
+    ...ROOM_GRANTS,
     ...(PLUGIN_GRANTS[BUSINESS_ROLE] ?? []),
   ]),
 });

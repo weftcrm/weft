@@ -216,6 +216,7 @@ export {
   readContactPage,
   readContactSites,
   readContacts,
+  readRecentContacts,
 } from "./contacts.ts";
 export { COMPANY_SETTING, withCompany } from "./context.ts";
 export {
@@ -723,8 +724,12 @@ export {
   agendaDay,
   type ContactActivities,
   changeContactTask,
+  type OverdueTask,
+  type OverdueTasks,
   readAgenda,
+  readAgendaDays,
   readContactActivities,
+  readOverdueTasks,
   type TaskChange,
   taskChangeInput,
 } from "./activities.ts";

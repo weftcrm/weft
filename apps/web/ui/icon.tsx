@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Shared with design/identity/source/lib.py (Lucide and Feather, see NOTICE).
-// Keyboard, exit, bell, command, meeting, eye and person are drawn here for Weft.
+// Keyboard, exit, bell, command, meeting, tool, eye and person are drawn here for Weft.
 const paths = {
   alert: "M10 4q2-3 4 0l8 14q1 3-2 3H4q-3 0-2-3Z M12 9v4 M12 17h.1",
   more: "M6 12a.8.8 0 1 1-1.6 0 .8.8 0 1 1 1.6 0 M13 12a.8.8 0 1 1-1.6 0 .8.8 0 1 1 1.6 0 M20 12a.8.8 0 1 1-1.6 0 .8.8 0 1 1 1.6 0",
@@ -74,7 +74,10 @@ const paths = {
   redo: "M16 4l5 5-5 5m5-5H9a6 6 0 0 0 0 12h4",
   download: "M12 2v13m-5-5 5 5 5-5M4 15v5h16v-5",
   command: "M5 5l7 7-7 7 M13 19h6",
-  meeting: "M4 6h11v12H4Z M15 10l6-3v10l-6-3Z",
+  // A shop front: the person comes to us.
+  meeting:
+    "M4 4h16l2 5a3 3 0 0 1-5 1 3 3 0 0 1-5 0 3 3 0 0 1-5 0 3 3 0 0 1-5-1Z M4 11v9h16v-9 M10 20v-5h4v5",
+  tool: "M14.5 6.5a4.5 4.5 0 0 1 6-1l-3 3 .5 2 2 .5 3-3a4.5 4.5 0 0 1-6 5.5L8 22l-4-4 8.5-9a4.5 4.5 0 0 1 2-2.5Z",
   person: "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21q0-6 8-6t8 6",
 } as const;
 
@@ -101,6 +104,14 @@ export function Icon({ name, size = 17 }: { name: IconName; size?: number }) {
   );
 }
 
+/** One icon for each kind of activity, on every page. */
+export const ACTIVITY_ICON = {
+  call: "phone",
+  meeting: "meeting",
+  task: "tickbox",
+  visit: "tool",
+} as const satisfies Record<string, IconName>;
+
 export function routeIcon(href: string): IconName {
   switch (href) {
     case "/":
@@ -119,6 +130,12 @@ export function routeIcon(href: string): IconName {
       return "grid";
     case "/contacts/new":
       return "user-plus";
+    case "/vendite":
+      return "deal";
+    case "/plugins/com.weft.after-sales":
+      return "tool";
+    case "/plugins/com.weft.conversations":
+      return "message";
     default:
       return href.startsWith("/settings#") ? "sliders" : "package";
   }

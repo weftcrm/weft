@@ -33,6 +33,7 @@ import {
   QUOTE_GRANTS,
   QUOTE_JOBS_GRANTS,
   QUOTE_UPLOAD_GRANTS,
+  ROOM_GRANTS,
 } from "../../src/grants.ts";
 import {
   addContactActivity,
@@ -354,6 +355,7 @@ describe("rollout", () => {
         ...LATER_GRANTS,
         BULK_STATUS_GRANT,
         DIRECTORY_GRANT,
+        ...ROOM_GRANTS,
         ...CATALOG_GRANTS,
         ...DEAL_GRANTS,
         ...QUOTE_GRANTS,

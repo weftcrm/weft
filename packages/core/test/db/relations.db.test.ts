@@ -14,6 +14,7 @@ import {
   HANDOVER_GRANTS,
   IMPORT_GRANTS,
   QUOTE_GRANTS,
+  ROOM_GRANTS,
 } from "../../src/grants.ts";
 import {
   ActionDeniedError,
@@ -577,6 +578,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       "function weft.review_record(p_kind text, p_id uuid, p_reason text): EXECUTE",
       BULK_STATUS_GRANT,
       DIRECTORY_GRANT,
+      ...ROOM_GRANTS,
       ...CATALOG_GRANTS,
       ...CONFIRMATION_GRANTS,
       ...DEAL_GRANTS,

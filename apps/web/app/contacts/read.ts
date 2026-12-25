@@ -42,6 +42,7 @@ import {
   readContactSites,
   readContactStatus,
   readContactStatuses,
+  readRecentContacts,
   readSites,
   type Site,
 } from "@weft/core";
@@ -73,7 +74,7 @@ export async function viewer(): Promise<PersonActor | undefined> {
 const refused = (error: unknown) => (error as { code?: unknown } | null)?.code === "42501";
 
 /** Runs `read` on the business pool, or answers undefined (no database, or a refused session). */
-async function asPerson<T>(
+export async function asPerson<T>(
   read: (pool: NonNullable<ReturnType<typeof businessPool>>, companyId: string) => Promise<T>,
 ): Promise<T | undefined> {
   const pool = businessPool();
@@ -90,15 +91,18 @@ async function asPerson<T>(
 // During an in-place upgrade this web process can serve the previous schema.
 // Fall back only when this specific new function is absent. Permission failures
 // and errors inside the function still follow the normal read handling.
-async function directoryWhenAvailable(...args: Parameters<typeof readContactDirectory>) {
+export async function whenAvailable<T>(
+  name: string,
+  read: () => Promise<T>,
+): Promise<T | undefined> {
   try {
-    return await readContactDirectory(...args);
+    return await read();
   } catch (error) {
     if (
       error instanceof Error &&
       "code" in error &&
       error.code === "42883" &&
-      error.message.includes("weft.contact_directory_for(")
+      error.message.includes(`weft.${name}(`)
     )
       return undefined;
     throw error;
@@ -131,13 +135,39 @@ export interface ContactList {
 function directoryQuery(
   person: PersonActor,
   filters: ContactFilters,
-  values: FilterValues | undefined,
+  values: FilterValues,
   statuses: readonly ContactStatus[],
 ) {
-  if (!values) return { applied: undefined, query: filters };
   const applied = applySavedView(values, statuses);
   const query = { ...contactFiltersFrom(applied, person.id, filters.after), limit: 15 };
   return { applied, query };
+}
+
+/** The directory of a saved view. "To call back" looks at the open work, not at a status. */
+async function directoryFor(
+  pool: Parameters<typeof readContactDirectory>[0],
+  companyId: string,
+  person: PersonActor,
+  filters: ContactFilters,
+  values: FilterValues,
+  statuses: readonly ContactStatus[],
+  contact?: string,
+) {
+  const read = (query: ContactFilters, due?: boolean) =>
+    readContactDirectory(pool, companyId, person, query, !!values.descending, contact, due);
+  const withDue = (query: ContactFilters, due: boolean) =>
+    whenAvailable("contact_directory_due", () => read(query, due));
+  if (values.view === "callback") {
+    const query = { ...contactFiltersFrom(values, person.id, filters.after), limit: 15 };
+    const directory = await withDue(query, true);
+    if (directory) return { applied: values, query, directory };
+  }
+  const { applied, query } = directoryQuery(person, filters, values, statuses);
+  // The list counts the contacts to call back in every view. The page of a contact does not.
+  const directory =
+    (contact === undefined ? await withDue(query, false) : undefined) ??
+    (await whenAvailable("contact_directory_for", () => read(query)));
+  return { applied, query, directory };
 }
 
 export function readListFor(
@@ -152,11 +182,20 @@ export function readListFor(
       readContactStatuses(pool, companyId, person),
       values ? readBundles(pool, companyId, person) : Promise.resolve([] as Bundle[]),
     ]);
-    const { applied, query } = directoryQuery(person, filters, values, statuses);
-    const directory = values
-      ? await directoryWhenAvailable(pool, companyId, person, query, !!values.descending)
-      : undefined;
-    const page = directory ?? (await readContactPage(pool, companyId, person, query));
+    const { applied, query, directory } = values
+      ? await directoryFor(pool, companyId, person, filters, values, statuses)
+      : { applied: undefined, query: filters, directory: undefined };
+    // Home asks without a view: the contacts that the person worked on last.
+    const recent = values
+      ? undefined
+      : await whenAvailable("contacts_recent", () =>
+          readRecentContacts(pool, companyId, person, filters.limit ?? 6),
+        );
+    const page =
+      directory ??
+      (recent
+        ? { rows: recent, next: null }
+        : await readContactPage(pool, companyId, person, query));
     return {
       ...(directory ? { directory } : {}),
       rows: page.rows,
@@ -180,13 +219,13 @@ export function readNeighbours(person: PersonActor, contact: string, from: unkno
     const statuses = savedViewStatus(values)
       ? await readContactStatuses(pool, companyId, person)
       : [];
-    const { query } = directoryQuery(person, filters, values, statuses);
-    const directory = await directoryWhenAvailable(
+    const { directory } = await directoryFor(
       pool,
       companyId,
       person,
-      query,
-      !!values.descending,
+      filters,
+      values,
+      statuses,
       contact,
     );
     return directory ? { back, ...directory } : undefined;
