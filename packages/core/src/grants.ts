@@ -46,6 +46,14 @@ export const QUOTE_UPLOAD_GRANTS = [
   "function weft.quote_sheet_store(p_upload uuid, p_quote uuid, p_person uuid, p_sha256 bytea, p_size bigint, p_type text): EXECUTE",
 ];
 
+/** 0144_contact_handover for weft_business: who can receive a contact, who has it now, and the
+ * admitted call of core.contact.handed_over@1. Earlier rollout tests exclude them. */
+export const HANDOVER_GRANTS: readonly string[] = [
+  "function weft.contact_hand_over(p_call uuid, p_contact uuid, p_from uuid, p_to uuid, p_reason text, p_family text[]): EXECUTE",
+  "function weft.contact_handover_for(p_contact uuid, p_to uuid): EXECUTE",
+  "function weft.contact_holder_for(p_contact uuid): EXECUTE",
+];
+
 /** Controlled historical import grants (0068, 0071) for weft_business. Earlier rollout tests exclude them. */
 export const IMPORT_GRANTS: readonly string[] = [
   "function weft.team_create_role(p_call uuid, p_id uuid, p_row jsonb): EXECUTE",
@@ -202,7 +210,7 @@ export const DEAL_GRANTS: readonly string[] = [
 export const DIRECTORY_GRANT =
   "function weft.contact_directory_for(p_search text, p_email text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_status uuid, p_after uuid, p_limit integer, p_desc boolean, p_contact uuid): EXECUTE";
 
-/** 0144: the late tasks, the busy days, the contacts to call back and the ones worked on last. */
+/** 0145: the late tasks, the busy days, the contacts to call back and the ones worked on last. */
 export const ROOM_GRANTS = [
   "function weft.agenda_overdue(): EXECUTE",
   "function weft.agenda_days(p_from date, p_to date, p_visits boolean): EXECUTE",
@@ -621,6 +629,7 @@ const WEB_CORE = [
   "function weft.contact_duplicate_check(p_name text, p_email text, p_phone text): EXECUTE",
   "function weft.contact_merge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
   "function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
+  ...HANDOVER_GRANTS,
   "function weft.contact_custom_publish(p_call uuid, p_target uuid, p_input jsonb): EXECUTE",
   "function weft.contact_custom_settings(): EXECUTE",
   // 0024_files: a person reads and changes files only through these
@@ -955,6 +964,7 @@ export const READ_DEPENDENCIES = {
     "weft.audit_facts",
     "weft.company_themes",
     "weft.consent_receipts",
+    "weft.consent_requests",
     "weft.contact_channels",
     "weft.contact_custom_fields",
     "weft.contact_custom_values",
@@ -966,6 +976,8 @@ export const READ_DEPENDENCIES = {
     "weft.contact_statuses",
     "weft.conversation_channels",
     "weft.conversation_messages",
+    "weft.conversation_sequence_enrollments",
+    "weft.conversation_sequences",
     "weft.conversation_threads",
     "weft.deal_moves",
     "weft.deal_stages",
@@ -1010,6 +1022,7 @@ export const READ_DEPENDENCIES = {
     "weft.quote_share_texts",
     "weft.quote_shares",
     "weft.quote_signatures",
+    "weft.quote_signing_requests",
     "weft.record_ai_events",
     "weft.record_links",
     "weft.record_type_versions",

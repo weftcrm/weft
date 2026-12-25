@@ -940,6 +940,11 @@
     border-bottom: 2px solid Highlight;
   }
 }
+/* What stays with the person who gives depends on the box of the relatives. */
+.form:has([name="family"]:checked) [data-stays="alone"],
+.form:not(:has([name="family"]:checked)) [data-stays="together"] {
+  display: none;
+}
 .empty:has([role="alert"]) .empty__mark {
   background: var(--danger-soft);
   color: var(--danger-text);

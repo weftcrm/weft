@@ -20,6 +20,8 @@ import {
   contactRelationChange,
   type DuplicateCheck,
   type DuplicateProbe,
+  HANDOVER_FAMILY_LIMIT,
+  type HandoverInput,
   type HiddenDuplicate,
   isContactKind,
   isContactSource,
@@ -60,6 +62,7 @@ export const CONTACT_DONE = [
   "linked",
   "removed",
   "revoked",
+  "handed_over",
 ] as const;
 export type ContactDone = (typeof CONTACT_DONE)[number];
 
@@ -81,6 +84,9 @@ export const CONTACT_ERRORS = [
   "merge_quote",
   "merge_accepted",
   "relation",
+  "passed",
+  "family",
+  "stays",
   "failed",
   "disk_full",
   "disk_stale",
@@ -176,6 +182,19 @@ export function readContactForm(form: FormData): Read<NewContact> {
 export function readNoteContact(form: FormData): string | undefined {
   const contact = text(form, "contact");
   return UUID.test(contact) ? contact.toLowerCase() : undefined;
+}
+
+/** Who gives the contact, who receives it and the relatives, all in one value; undefined for a broken form. */
+export function readHandoverForm(form: FormData): HandoverInput | undefined {
+  const [from, to] = [text(form, "from"), text(form, "to")];
+  const members = text(form, "family");
+  const family = (members ? members.split(",") : []).map((member) => {
+    const [id = "", holder = ""] = member.split(":");
+    return { id, from: holder };
+  });
+  const ids = [from, to, ...family.flatMap((member) => [member.id, member.from])];
+  if (family.length > HANDOVER_FAMILY_LIMIT || !ids.every((id) => UUID.test(id))) return undefined;
+  return { from, to, reason: "given", family };
 }
 
 /** A note for a contact from its form; or the problem. */
@@ -452,6 +471,12 @@ export function creatableFields(bundles: readonly Bundle[]): ReadonlySet<Contact
 /** What the form of a new contact sends to the duplicate check: the values as typed. */
 export function readDuplicateProbe(form: FormData): DuplicateProbe {
   return { name: text(form, "name"), email: text(form, "email"), phone: text(form, "phone") };
+}
+
+/** The line on the restricted activities that stay with who had the contact; none when there are none. */
+export function staysText(t: Translate, count: number): string[] {
+  if (count === 0) return [];
+  return [t(count === 1 ? "contacts.give.stays.one" : "contacts.give.stays.many", { count })];
 }
 
 /** What the form of a new contact shows before it adds one that may exist already. */

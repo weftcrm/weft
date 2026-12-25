@@ -15,6 +15,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { historyContext } from "../../lib/history";
 import { requirePerson } from "../../lib/visitor";
+import { canReadContactFor } from "../contacts/read";
 import { historyPath } from "./path";
 
 export async function undoHistoryAction(form: FormData): Promise<void> {
@@ -37,6 +38,10 @@ export async function undoHistoryAction(form: FormData): Promise<void> {
   }
   // The company theme is drawn by every page: undoing it renders the layout again.
   if (kind === "company_theme" && answer === "undone") revalidatePath("/", "layout");
+  // Who gives a contact back may not read it any more.
+  if (kind === "contact" && answer === "undone" && !(await canReadContactFor(person, id))) {
+    return redirect("/contacts?done=handed_over");
+  }
   redirect(`${base}historyAnswer=${answer}#record-history`);
 }
 

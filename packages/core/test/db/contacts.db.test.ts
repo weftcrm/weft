@@ -387,6 +387,7 @@ describe("contacts tables", () => {
       [
         ...CONTACT_FIELDS,
         "activities",
+        "assignee",
         "custom_fields",
         "files",
         "private_custom_fields",
@@ -401,7 +402,7 @@ describe("contacts tables", () => {
     // and update the notes.
     const all = ["address", "email", "name", "notes", "phone", "source", "status"];
     const reads = [...all, "activities", "custom_fields", "files"].sort();
-    const updates = [...reads, "relations"].sort();
+    const updates = [...reads, "assignee", "relations"].sort();
     expect(ready.rows).toEqual([
       {
         key: "owner",

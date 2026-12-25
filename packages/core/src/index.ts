@@ -23,6 +23,7 @@ export {
   type ConversationThreadDetail,
   type ConversationWaitRule,
   type CrossSiteDuplicateNotice,
+  canSendAgain,
   changeConversationEnrollment,
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
@@ -49,6 +50,7 @@ export {
   saveConversationTemplate,
   saveConversationWaitRule,
   sendConversationReply,
+  sendConversationReplyAgain,
   sequenceStepClientKey,
   setConversationChannelActive,
 } from "./conversations.ts";
@@ -106,6 +108,16 @@ export {
 } from "./audit.ts";
 export type { AuthorizationContext, Decision, DenialReason } from "./authorize.ts";
 export { readAppOrigin } from "./base-url.ts";
+export {
+  type ContactHandover,
+  HANDOVER_FAMILY_LIMIT,
+  HANDOVER_STOPS,
+  type HandoverInput,
+  type HandoverStop,
+  handOverContact,
+  readContactHandover,
+  readContactHolder,
+} from "./contact-handover.ts";
 export {
   type ContactRelationChange,
   type ContactRelations,
@@ -205,6 +217,7 @@ export {
   authorize,
   CONTACT_BECAME_CUSTOMER_REF,
   CONTACT_CREATED_REF,
+  CONTACT_HANDED_OVER_REF,
   CONTACT_IMPORT_CONFLICT_REF,
   CONTACT_IMPORTED_REF,
   CONTACT_MERGED_REF,

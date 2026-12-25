@@ -37,7 +37,7 @@ import { bulkStatusAction } from "../actions";
 import { contactCustomSettingsFor } from "../custom/read";
 import { ContactIndexSearchForm } from "../custom/search-form";
 import { FilterToggle } from "../filter-toggle";
-import { type ContactList, readListFor, viewer } from "../read";
+import { type ContactList, readContactHolderFor, readListFor, viewer } from "../read";
 
 export const dynamic = "force-dynamic";
 
@@ -271,6 +271,7 @@ function ContactsList({
   after,
   format,
   query,
+  holder,
 }: {
   t: Translate;
   list: ContactList;
@@ -278,6 +279,8 @@ function ContactsList({
   after: string | undefined;
   format: Intl.NumberFormat;
   query: Query;
+  /** Who has the contact this person was about to hand over, or null when nobody may say. */
+  holder: string | null;
 }) {
   const { rows, next, directory } = list;
   const skipped = directory?.skipped ?? 0;
@@ -287,14 +290,17 @@ function ContactsList({
   const listError = LIST_ERRORS.find((key) => key === error);
   const bulk = oneQuery(query.bulk);
   const offer = bulkActionsFor({ status: list.canUpdateStatus });
+  const done = ["status", "handed_over"].find((key) => key === oneQuery(query.done));
   const notice =
-    oneQuery(query.done) === "status"
+    done !== undefined
       ? "done"
       : listError
         ? "error"
         : bulk === "partial" || bulk === "denied"
           ? "bulk"
-          : "";
+          : query.moved
+            ? "moved"
+            : "";
   const denied = !list.canRead && rows.length === 0;
   const settled = notice === "" ? "" : `${notice}:${oneQuery(query.n)}`;
   return (
@@ -307,7 +313,12 @@ function ContactsList({
       {notice !== "" ? <NoticeFocus token={oneQuery(query.n)} /> : null}
       {notice === "done" ? (
         <p id="contacts-notice" tabIndex={-1} className="form__notice" role="status">
-          {t("contacts.done.status")}
+          {t(done === "handed_over" ? "contacts.done.handed_over" : "contacts.done.status")}
+        </p>
+      ) : null}
+      {notice === "moved" ? (
+        <p id="contacts-notice" tabIndex={-1} className="form__error" role="alert">
+          {holder ? t("contacts.error.passed", { person: holder }) : t("contacts.error.denied")}
         </p>
       ) : null}
       {notice === "error" && listError ? (
@@ -490,9 +501,10 @@ export default async function ContactsPage({
   const query = (await searchParams) ?? {};
   const person = await viewer();
   const { filters, values } = readContactFilters(query, person?.id ?? "");
-  const [list, custom] = await Promise.all([
+  const [list, custom, holder] = await Promise.all([
     person === undefined ? undefined : readListFor(person, filters, values),
     person === undefined ? null : contactCustomSettingsFor(person),
+    person === undefined || !query.moved ? null : readContactHolderFor(person, query.moved),
   ]);
   const shown = list?.values ?? values;
   const denied = list !== undefined && !list.canRead && list.rows.length === 0;
@@ -539,6 +551,7 @@ export default async function ContactsPage({
             after={filters.after}
             format={format}
             query={query}
+            holder={holder}
           />
           {custom === null || indexedFields.length === 0 ? null : (
             <details className="contacts__indexed">

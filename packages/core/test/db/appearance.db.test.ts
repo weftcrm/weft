@@ -19,6 +19,7 @@ import {
   CREDENTIAL_GRANTS,
   DEAL_GRANTS,
   DIRECTORY_GRANT,
+  HANDOVER_GRANTS,
   IMPORT_CREDENTIAL_RUNTIME_GRANTS,
   IMPORT_GRANTS,
   OAUTH_BACKCHANNEL,
@@ -250,6 +251,7 @@ describe("rollout", () => {
               !QUOTE_UPLOAD_GRANTS.includes(grant) &&
               !IMPORT_CREDENTIAL_RUNTIME_GRANTS.includes(grant) &&
               !IMPORT_GRANTS.includes(grant) &&
+              !HANDOVER_GRANTS.includes(grant) &&
               grant !== BULK_STATUS_GRANT &&
               grant !== DIRECTORY_GRANT &&
               !ROOM_GRANTS.includes(grant),

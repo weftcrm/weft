@@ -24,6 +24,7 @@ import {
   CREDENTIAL_GRANTS,
   DEAL_GRANTS,
   DIRECTORY_GRANT,
+  HANDOVER_GRANTS,
   IMPORT_CREDENTIAL_RUNTIME_GRANTS,
   IMPORT_GRANTS,
   OAUTH_BACKCHANNEL,
@@ -366,6 +367,7 @@ describe("rollout", () => {
         ...QUOTE_UPLOAD_GRANTS,
         ...IMPORT_CREDENTIAL_RUNTIME_GRANTS,
         ...IMPORT_GRANTS,
+        ...HANDOVER_GRANTS,
       ];
       expect(held, role).toEqual(
         [...(INTENDED_GRANTS[role] ?? [])]
