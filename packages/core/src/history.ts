@@ -33,6 +33,14 @@ interface HistoryFact {
   readonly outcome: "succeeded" | "failed";
 }
 
+/** Amounts are minor units. Only a document has a rounding and a total. */
+interface DiscountValue {
+  readonly bps: number;
+  readonly minor: string | null;
+  readonly rounding?: string | null;
+  readonly total?: string;
+}
+
 export interface RecordHistory {
   readonly canEditPhone: boolean;
   readonly rows: readonly (HistoryFact & {
@@ -60,6 +68,13 @@ export interface RecordHistory {
       readonly fromList: boolean;
       readonly to: string | null;
       readonly toList: boolean;
+    };
+    /** The discount that a person set, of a line or, without `text`, of the document. */
+    readonly discount?: {
+      readonly text: string | null;
+      readonly currency: string;
+      readonly from: DiscountValue;
+      readonly to: DiscountValue;
     };
     /** Who gave up the contact and who received it, as the viewer may name them. */
     readonly handover?: {

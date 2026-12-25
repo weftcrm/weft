@@ -75,6 +75,13 @@ const CODES = [
   "price_zero",
   "price_text",
   "price_held",
+  "discounted",
+  "discount_over",
+  "discount_line_over",
+  "discount_mixed",
+  "discount_rule",
+  "discount_rounding",
+  "discount_zero",
   "proposed",
   "removed",
   "printed",
@@ -310,6 +317,7 @@ export default async function QuoteEditorPage({
     code?.startsWith("order_") ||
     code?.startsWith("line_") ||
     code?.startsWith("price_") ||
+    code?.startsWith("discount_") ||
     code === "part_refused" ||
     code === "tax_required" ||
     code === "number_taken" ||
@@ -406,7 +414,10 @@ export default async function QuoteEditorPage({
           quote={{ ...quote, canEdit: editable }}
           orderId={order.id}
           categories={order.categories ?? []}
-          document={order.document}
+          // The first revision is what was signed: nothing changed after it.
+          document={
+            order.revision > 1 ? order.document : { ...order.document, roundingRemoved: false }
+          }
           linePrices={linePrices}
           kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
           prices={prices}
@@ -490,6 +501,7 @@ export default async function QuoteEditorPage({
         quote={quote}
         locale={locale}
         document={document}
+        askZero={code === "discount_zero"}
         linePrices={linePrices}
         kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
         prices={prices}

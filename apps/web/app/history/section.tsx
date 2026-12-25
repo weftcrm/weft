@@ -39,6 +39,30 @@ function priceText(t: Translate, locale: string, price: LinePrice): string {
   return t("history.price", { line: price.text, from: said(price.from, price.fromList), to });
 }
 
+type Discount = NonNullable<RecordHistory["rows"][number]["discount"]>;
+
+/** The discount a person set, with the one before it, and the total of a document. */
+function discountText(t: Translate, locale: string, { text, currency, from, to }: Discount) {
+  const amount = (minor: string) => `${formatMinor(BigInt(minor), locale)} ${currency}`;
+  const said = ({ bps, minor }: Discount["from"]) =>
+    minor
+      ? amount(minor)
+      : bps
+        ? `${formatMinor(BigInt(bps), locale).replace(/[.,]00$/, "")}%`
+        : t("history.discount.none");
+  const values = { from: said(from), to: said(to) };
+  if (text !== null) return t("history.discount.line", { line: text, ...values });
+  const rounding = (value: Discount["from"]) =>
+    value.rounding ? amount(`-${value.rounding}`) : t("history.discount.none");
+  return [
+    t("history.discount", values),
+    ...(from.rounding || to.rounding
+      ? [t("history.discount.rounding", { from: rounding(from), to: rounding(to) })]
+      : []),
+    t("history.discount.total", { from: amount(from.total ?? "0"), to: amount(to.total ?? "0") }),
+  ].join(" · ");
+}
+
 export function HistorySection({
   t,
   locale,
@@ -149,6 +173,11 @@ export function HistorySection({
                       </bdi>
                     </div>
                   ))}
+                  {fact.discount ? (
+                    <div>
+                      <bdi>{discountText(t, locale, fact.discount)}</bdi>
+                    </div>
+                  ) : null}
                   {fact.price ? (
                     <div>
                       <bdi>{priceText(t, locale, fact.price)}</bdi>

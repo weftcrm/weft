@@ -7,11 +7,15 @@ import { salesPrintInput } from "../quote-print.ts";
 import { validateSourceKey, validateSourceTable } from "./map.ts";
 import { hashImportToken, type ImportSessionCredentials, validateImportUuid } from "./session.ts";
 
+/** An imported document has its discounts in percent, or already in its amounts. */
+type OnlyHere = "discountMinor" | "roundingMinor";
 type Stored<T> = T extends bigint
   ? string
-  : T extends object
-    ? { [K in keyof T]: Stored<T[K]> }
-    : T;
+  : T extends readonly (infer Item)[]
+    ? readonly Stored<Item>[]
+    : T extends object
+      ? { [K in keyof T as K extends OnlyHere ? never : K]: Stored<T[K]> }
+      : T;
 
 export interface LineExtension {
   schema: string;

@@ -142,7 +142,7 @@ it("says that a price is for this customer also to who may not read the price li
   const text = place.querySelector(".quote-price")?.textContent ?? "";
   expect(text).toContain("For this customer only 75.00 EUR");
   expect(text).not.toContain("List");
-  expect(place.querySelectorAll("details form"), "no way back to the list").toHaveLength(1);
+  expect(field("back"), "no way back to the list").toBeNull();
 });
 
 it("names the list price in the history, and its amount only when the answer has it", async () => {
@@ -185,14 +185,14 @@ it("shows a free line as text in its own direction", async () => {
 
 it("offers a new price on a draft, and says why a checked line has none", async () => {
   await show([line(1), line(2)], { [id(2)]: { list: null, own: false, checked: true } });
-  expect(place.querySelectorAll("details")).toHaveLength(1);
+  expect(place.querySelectorAll('details [name="own"]')).toHaveLength(1);
   expect(place.querySelector('[data-line$="2"]')?.textContent).toContain(
     "A plugin checks this line",
   );
   await show([line(1)], {}, { orderId: id(5) });
-  expect(place.querySelectorAll("details"), "an order").toHaveLength(0);
+  expect(place.querySelectorAll('details [name="own"]'), "an order").toHaveLength(0);
   await show([line(1)], {}, { canEdit: false });
-  expect(place.querySelectorAll("details"), "who only reads").toHaveLength(0);
+  expect(place.querySelectorAll('details [name="own"]'), "who only reads").toHaveLength(0);
 });
 
 it("sends the new price with the one on the page, or goes back to the list", async () => {
@@ -240,7 +240,7 @@ it("adds a free line, and starts with the tax of the price list of the quote", a
   expect(field("own", adder())?.required, "a product needs no price").toBe(false);
   await type(field<HTMLSelectElement>("kind"), "free");
   expect(field("price"), "no price list").toBeNull();
-  expect(field("discount")).toBeNull();
+  expect(field("discount", adder())).toBeNull();
   expect(field<HTMLSelectElement>("tax")?.value, "as the line of the quote").toBe("excluded");
   const own = field("own", adder());
   expect(own?.required).toBe(true);

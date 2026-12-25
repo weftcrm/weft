@@ -879,7 +879,7 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - The runner fingerprint and its fixtures include the migration of the order sheets.
 - The same suite issues the supplier document of a line with the real program of the example. It covers the words that must not be in the input, in the evidence and on the paper, the order of the steps, each right, the link before and after a change, the same content, a changed card or setting after the preview, two people at once, the export and the erasure. The [unit tests](../packages/core/test/supplier-sheet.test.ts) refuse each wrong row and number.
 - The letter suite undoes this migration too, and compares the older supplier link when it is issued, opened, replaced and closed.
-- An order with [a free line and a price for one customer](#the-price-of-a-line) gives the staff its words without money, and gives the supplier neither. One more free line asks for a new check, and the next supplier document says that its content is the same.
+- An order with [a free line, a price for one customer](#the-price-of-a-line), discounts in euros and a rounding gives the staff its words without money, and gives the supplier neither. One more free line asks for a new check, and the next supplier document says that its content is the same.
 
 ## The price of a line
 
@@ -887,6 +887,13 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - `MUTANT_SUITE=line-price scripts/record-mutants.sh` runs [one mutant for each guard](../packages/core/test/db/line-price.mutants.ts) in the way described above.
 - The [form test](../apps/web/test/line-price.test.tsx) checks the fields of each choice, the VAT mode that the form starts with, the confirmation of zero, the three amounts on the staff page and the reason on a checked line.
 - The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include that migration.
+
+## Discounts in the currency and the rounding
+
+- The [suite](../packages/core/test/db/quote-discounts.db.test.ts) makes quotes and orders before the migration, for each discount rule, among them one with an instalment plan, one that was amended and one with payments, and compares every document, balance and amount to collect after it. It works out the split again in the test and compares it with the one of the database on many generated documents with equal lines, zero lines and discounts that leave one cent. It also writes the lines in another order. For each rule, with mixed rates, both tax plugins and prices with and without tax, it checks that every place gives the same amount, before and after a change of the order. It covers the refusals, the rounding that a change removes, the history and its undo, the rights, a quote that the customer has, a credit after a change of the order and the export for the person.
+- `MUTANT_SUITE=quote-discounts scripts/record-mutants.sh` runs [one mutant for each guard](../packages/core/test/db/quote-discounts.mutants.ts) in the way described above.
+- The [suite of the checked lines](../packages/core/test/db/checked-lines.db.test.ts) checks that a discount asks the rules of the plugin again, and the total of a proposal on a draft with these discounts. The [assistant](../packages/mcp/test/writes.db.test.ts) and [credential](../packages/core/test/db/credentials.db.test.ts) suites check what an agent is refused.
+- The [form test](../apps/web/test/quote-discounts.test.tsx) checks the fields, the confirmation of zero, the notices and what each discount rule offers.
 
 ## Orbio Incognito provider (0104_ai_provider_consent)
 

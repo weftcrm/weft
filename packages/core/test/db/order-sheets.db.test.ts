@@ -31,6 +31,8 @@ import {
   createSite,
   createVariant,
   decideShareText,
+  discountQuote,
+  discountQuoteLine,
   documentList,
   documentSettings,
   encodePrivateTrustConfig,
@@ -940,7 +942,7 @@ it("gives the plugin and the supplier nothing of the customer, the order, the pr
     expect(JSON.stringify([call, kept.shop, kept.answer]), secret).not.toContain(secret);
 });
 
-it("keeps a price that a person set and a free line away from the supplier, and asks for a new check after one more", async () => {
+it("keeps prices, discounts and free lines away from the supplier, and asks for a new check after one more", async () => {
   const FREE = "Ritiro del vecchio mobile";
   const free = (minor: bigint) => ({
     kind: "vendite.note",
@@ -961,8 +963,31 @@ it("keeps a price that a person set and a free line away from the supplier, and 
       quantity: 1,
       own: { minor: 2_468n },
     });
+    const { rows } = await admin.query(
+      "select id from weft.quote_lines where quote_id=$1 and checked",
+      [quote],
+    );
+    const seen = { bps: 0, minor: null };
+    await discountQuoteLine(business, company, seller, quote, {
+      id: rows[0].id,
+      minor: 777n,
+      seen,
+    });
+    // 400.00 less 7.77, 30.00, 129.63 and 24.68, then 13.57 less, and 560.00 to pay.
+    await discountQuote(business, company, seller, quote, {
+      minor: 1_357n,
+      payMinor: 56_000n,
+      seenMinor: "57654",
+    });
   });
   await check(made);
+  // The money is fixed since the signature, so it cannot move under a check.
+  const late = discountQuote(business, company, seller, made.quote, {
+    minor: 1n,
+    seenMinor: "56000",
+  });
+  expect(await answer(late), "signed").not.toBe("done");
+  expect((await view(made.quote))?.checks, "stands").toMatchObject([{ current: true }]);
   await issue(made);
   const first = await deliver(made);
   const [sheet, supplied] = await evidence(made.quote);
@@ -983,8 +1008,9 @@ it("keeps a price that a person set and a free line away from the supplier, and 
   // Without the random identifiers, which can hold the digits of an amount.
   const words = (value: unknown) =>
     JSON.stringify(value).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{64}/g, "");
-  const amounts = ["4321", "12963", "2468", "3000", "20000", "Minor", "discount", "list_minor"];
-  for (const secret of amounts)
+  const amounts = ["4321", "12963", "2468", "3000", "20000", "777", "1357", "56000", "297"];
+  const keys = ["Minor", "discount", "rounding", "totals", "list_minor"];
+  for (const secret of [...amounts, ...keys])
     expect(words([calls, sheet.evidence, supplied.evidence]), secret).not.toContain(secret);
   for (const text of [FREE, "Consegna"])
     expect(JSON.stringify([calls, supplied.evidence]), text).not.toContain(text);

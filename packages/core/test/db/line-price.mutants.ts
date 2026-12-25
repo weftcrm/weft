@@ -4,10 +4,10 @@
 import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
 
 const base =
-  "weft.quote_line_add_base(uuid,uuid,uuid,text,uuid,text,integer,text,integer,bigint,boolean)";
+  "weft.quote_line_add_base(uuid,uuid,uuid,text,uuid,text,integer,text,integer,bigint,boolean,bigint)";
 const price = "weft.quote_line_price(uuid,uuid,uuid,bigint,bigint)";
 const amend = "weft.order_amend(jsonb,jsonb,jsonb,uuid)";
-const inverse = "weft.history_inverse(uuid,weft.audit_facts)";
+const inverse = "weft.history_before_discounts(uuid,weft.audit_facts)";
 const story = "weft.history_line_price(uuid,text)";
 
 const EQUAL = "gives one amount everywhere: it before_tax";
@@ -25,7 +25,7 @@ export const PRICE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   documentDiscount: mutant(
     EQUAL,
     "screen",
-    "weft.line_money(jsonb,integer,bigint,boolean,text,integer,integer)",
+    "weft.line_money(jsonb,integer,bigint,boolean,text,integer,integer,bigint)",
     "='before_tax'",
     "='never'",
   ),
@@ -41,8 +41,8 @@ export const PRICE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     LIST,
     "list price of that day",
     "weft.quote_revise(uuid,uuid,uuid)",
-    "line.list_minor, line.data",
-    "null, line.data",
+    "line.list_minor, line.discount_minor",
+    "null, line.discount_minor",
   ),
   addedList: mutant(
     HISTORY,
@@ -69,8 +69,8 @@ export const PRICE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     HISTORY,
     "the line is another one now",
     "weft.history_inverse_s36(uuid,weft.audit_facts)",
-    "or (current_line.unit_minor,current_line.list_minor) is distinct from (added.unit_minor,added.list_minor)",
-    "",
+    "added.unit_minor,added.list_minor,",
+    "current_line.unit_minor,current_line.list_minor,",
   ),
   silentList: mutant(
     HISTORY,
@@ -139,14 +139,14 @@ export const PRICE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     PLAIN,
     "quote",
     base,
-    "if p_discount is distinct from 0 then raise exception 'a free",
+    "if p_discount is distinct from 0 or p_less is not null then raise exception 'a free",
     "if false then raise exception 'a free",
   ),
   freeOrderDiscount: mutant(
     PLAIN,
     "order",
     amend,
-    "if reduction<>0 then raise exception 'a free",
+    "if reduction<>0 or less is not null then raise exception 'a free",
     "if false then raise exception 'a free",
   ),
   removedList: mutant(

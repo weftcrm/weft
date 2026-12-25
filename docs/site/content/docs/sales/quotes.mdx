@@ -40,7 +40,7 @@ A line marked **To complete** has a choice still to make. It can stay in the dra
 
 Some plugins sell articles that exist only in certain combinations. Weft checks these lines with the rules of the plugin when it saves them. A combination that is not allowed, not complete or withdrawn is refused, and the notice says which line and why. A line with a choice still to make can stay in a draft. The quote cannot be accepted, signed or sent to a supplier until the line is completed or removed.
 
-Before Weft adds the line, it shows a summary: the text, the quantity, the price and its list, the VAT, the discounts and the total. If any part changes before the save, Weft saves nothing and shows the new summary. This protects against a change between the view and the save. It is not a proof that somebody looked. To change the quantity or the discount of a saved line, remove it and add it again: it needs a new summary too. The price of such a line is always the list price, because the plugin checks it: for another amount, use the line discount. After the save, the draft keeps its amount when the price list changes. If a new version of the plugin sells that article in another way, remove the line and add it again.
+Before Weft adds the line, it shows a summary: the text, the quantity, the price and its list, the VAT, the discounts and the total. If any part changes before the save, Weft saves nothing and shows the new summary. This protects against a change between the view and the save. It is not a proof that somebody looked. To change the quantity of a saved line, remove it and add it again: it needs a new summary too. To change its discount, open **Change the discount** on the line: Weft checks the line again with the rules of the plugin before it saves. If its price in the list has changed or was withdrawn since, Weft refuses the discount: remove the line and add it again. The price of such a line is always the list price, because the plugin checks it: for another amount, use the line discount. After the save, the draft keeps its amount when the price list changes. If a new version of the plugin sells that article in another way, remove the line and add it again.
 
 If the plugin is off or damaged, Weft says so and does not accept the quote or make a new revision of it. You can still remove the line or cancel the quote. Quotes without these lines are not affected. A line written before its plugin was installed stays free text.
 
@@ -54,7 +54,7 @@ Open the [contact archive](/docs/crm/contacts#plugin-flows-and-saved-sheets) and
 
 ## Prices, discounts and VAT
 
-Creating a quote requires a [ready tax regime](/docs/sales/tax). The draft saves the selected regime and pack ID, pack version, rates valid on the creation date in the company’s time zone, rounding rule, currency and company discount rule. If the rule allows a document discount, enter its percentage when creating the draft. To change it, create a new draft.
+Creating a quote requires a [ready tax regime](/docs/sales/tax). The draft saves the selected regime and pack ID, pack version, rates valid on the creation date in the company’s time zone, rounding rule, currency and company discount rule. If the rule allows a document discount, enter its percentage when creating the draft. You can [change it later](#a-discount-in-euros) on the draft.
 
 Choose **Product**, a price-list item and a tax category. Check the category for the product. Weft takes the price and VAT mode from the list when you add the line. If you add a chair at €120, change its list price to €130 and add another, the first stays €120 and the second costs €130. The saved quote uses its own rates even for later lines. Notes and other text lines contribute nothing.
 
@@ -74,7 +74,39 @@ The line keeps the list price of the day when it was added, also in a revision a
 
 You need permission to update the lines of the quote. When the customer already has the quote, because a letter was sent, a link is open or it was signed, Weft refuses a new price: make a new revision first. An assistant can read these lines. It cannot add a free line or set a price, as it cannot give a discount.
 
-Discounts run from 0 to 100%, with up to two decimal places. Weft multiplies unit cents by quantity and applies the line discount. The company chooses one of three rules for new quotes in **Settings**, **Tax regime**.
+### A discount in euros
+
+A discount is a percentage or an amount in euros. Choose one of the two in **Discount in**. It is never both in the same place, but a line can have one kind and the document the other.
+
+- **On a line**, enter it when you add a product, or open **Change the discount** on a line of a draft. An amount in euros counts on the whole line and not on each piece. A free line has no discount of its own: change its price. The price and the list price stay as they are.
+- **On the document**, open **Change the document discount or round** under the totals. The discount rule of the quote decides what is possible:
+  - with **Line discounts only** there is no document discount and no rounding, and the page says so;
+  - with the discount **before tax**, the amount is taken from the prices of the lines as their price list has them. The page says whether that is with or without VAT. When a quote has lines of both kinds, an amount in euros has no single meaning, so Weft refuses it: use a percentage or **Round to**;
+  - with the discount **on the total including tax**, the amount is taken from the total with VAT.
+
+A discount larger than the amount it is taken from is refused. So is a change of the lines that leaves less than the discount: lower the discount first. When the amount to pay becomes zero, Weft asks you to confirm **The amount becomes zero on purpose**.
+
+### Round to
+
+In the same place, enter in **Round to** the amount that the customer pays. Weft shows the difference as **Rounding**, on its own line in the totals and separate from the discount. The amount to pay can only go down.
+
+The rounding belongs to that total. If somebody adds, removes or changes a line and the total is another one, Weft removes the rounding and the page says so until you save the document discount again. The document discount stays. Text and notes do not change the total, so the rounding stays too. A new revision keeps the rounding when its total is the same.
+
+### How an amount is shared among the VAT rates
+
+Each part is in proportion to the amount of its rate and is first cut down to the cent. The cents left over go one each to the largest remainders. In a tie the lower rate comes first. The parts always add up to the exact amount, and the order of the lines does not matter.
+
+For example, a quote has €1,220.00 at 22%, €550.00 at 10% and €104.00 at 4%, all including VAT. The total is €1,874.00 and Giulia rounds it to **€1,870.00**. The €4.00 become €2.61, €1.17 and €0.22. The new totals by rate are €1,217.39, €548.83 and €103.78, with €1,596.59 net and €273.41 VAT.
+
+### Who can change a discount
+
+You need permission to update the lines of the quote. When the customer already has the quote, because a letter was sent, a link is open or it was signed, Weft refuses a new discount or rounding: make a new revision first. History shows who changed it, with the old and the new value, and can take back the last change. An assistant cannot set a discount or a rounding, and it cannot add a priced line to a quote that has one.
+
+The customer sees the discount and the rounding in the document. The public page shows no prices.
+
+### How discounts are worked out
+
+Percentages run from 0 to 100%, with up to two decimal places. Weft multiplies unit cents by quantity and applies the line discount. The company chooses one of three rules for new quotes in **Settings**, **Tax regime**.
 
 - **Line discounts only** leaves the discounted lines as they are.
 - **Document discount on each line before tax calculation** is the default. Weft applies the second percentage to each discounted line in that list's VAT mode.
@@ -132,6 +164,8 @@ Creating the order moves the linked deal to a stage of type **Won** and the cont
 To add a cushion, open the latest order revision, choose **Product**, select its price and tax category, and enter the description and quantity. You can also choose **Free line**, or give the product a price for this customer only. To change the price of a line that is already in the order, remove it and add it again. Choose **Add line in a new revision**. Revision 2 keeps the order number. Select **Revision 1** to see the original. Removing a line also saves a new revision. History on the quote records both creation and amendments.
 
 An amendment keeps the signed document discount and each retained line’s saved price, discount and VAT. Only added lines use the current price list, tax rates and discount rule. The form shows current tax categories and rates. Weft checks them again when you save. A discount after tax applies only to the subtotal of lines using that rule.
+
+An added line can have a discount in euros. A document discount in euros stays the amount that was signed, and Weft shares it again among the lines that are left. If they are worth less than the discount, the change is refused. A rounding is removed when the total changes, and the page of the order says so. You cannot round an order again. If a change brings the order below what the customer has already paid, Weft saves it. The payments page then shows the credit, and the order leaves **To collect**. It is the same with a percentage.
 
 For example, the signed chairs cost €216 after a 10% document discount. If the owner switches to line discounts only, adding a €10 cushion brings the order to €226. The chairs still cost €216.
 

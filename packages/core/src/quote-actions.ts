@@ -19,6 +19,8 @@ export const QUOTE_CANCELLED = "core.quote.cancelled";
 export const QUOTE_CREATED_REF = `${QUOTE_CREATED}@1`;
 export const QUOTE_LINE_ADDED_REF = `${QUOTE_LINE_ADDED}@1`;
 export const QUOTE_LINE_PRICED_REF = "core.quote_line.priced@1";
+export const QUOTE_LINE_DISCOUNTED_REF = "core.quote_line.discounted@1";
+export const QUOTE_DISCOUNTED_REF = "core.quote.discounted@1";
 export const QUOTE_LINE_REMOVED_REF = `${QUOTE_LINE_REMOVED}@1`;
 export const QUOTE_LINE_KIND_REGISTERED_REF = `${QUOTE_LINE_KIND_REGISTERED}@1`;
 export const QUOTE_REVISED_REF = `${QUOTE_REVISED}@1`;
@@ -34,6 +36,8 @@ export interface QuoteLineAddInput {
   readonly quantity: number;
   readonly category: string | null;
   readonly discountBps: number;
+  /** A discount in the currency on the whole line, instead of the percentage. */
+  readonly discountMinor?: string;
   /** The price a person set, in minor units: of a free line, or for this customer only. */
   readonly unitMinor?: string;
   /** Free line only: a line of the price list has the tax of its list. */
@@ -49,15 +53,27 @@ type ProposedLineInput = Pick<QuoteLineAddInput, "lineId" | "checked">;
 export interface ProposalStart {
   readonly contactId: string;
   readonly firstLine: string;
-  /** Takes the quote as it is under the lock, before the lines. Throws when the total is another. */
-  readonly agree: (stored: unknown) => void;
+  /** The summaries that the person saw. */
+  readonly seen: readonly unknown[];
+  /**
+   * Takes the quote as it is under the lock, before the lines, and as it is with them when only the
+   * database can tell. Throws when the total is another.
+   */
+  readonly agree: (stored: unknown, after?: unknown) => void;
 }
-const PROPOSAL_START = "select weft.quote_proposal_start($1, $2, $3) as stored";
+const PROPOSAL_STATEMENTS = {
+  start_proposal: "select weft.quote_proposal_start($1, $2, $3) as stored",
+  proposal_after: "select weft.quote_with_lines($1, $2::jsonb) as stored",
+};
 async function startProposal(data: ActionData, quote: string, proposal?: ProposalStart) {
   if (!proposal) return;
   const values = [quote, proposal.contactId, proposal.firstLine];
   const { rows } = await data.run<{ stored: unknown }>("start_proposal", values);
-  proposal.agree(rows[0]?.stored);
+  const stored = rows[0]?.stored;
+  if (!Object(stored).discountMinor) return proposal.agree(stored);
+  const lines = [quote, JSON.stringify(proposal.seen)];
+  const after = await data.run<{ stored: unknown }>("proposal_after", lines);
+  proposal.agree(stored, after.rows[0]?.stored);
 }
 
 /** The other lines of a proposal, each with a fact of its own, all in the transaction of the call. */
@@ -97,7 +113,7 @@ const QUOTE_CREATED_ACTION: ActionDef<{
   content: KEEP,
   statements: {
     create_quote: "select weft.quote_create($1, $2, $3, $4, $5, $6) as previous",
-    start_proposal: PROPOSAL_START,
+    ...PROPOSAL_STATEMENTS,
   },
   async run(data, call) {
     await requireSalesBarrier();
@@ -135,7 +151,9 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<
       "select weft.quote_line_add_priced($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) as previous",
     add_checked:
       "select weft.quote_line_add_checked($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10::jsonb) as previous",
-    start_proposal: PROPOSAL_START,
+    add_less:
+      "select weft.quote_line_add_less($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) as previous",
+    ...PROPOSAL_STATEMENTS,
   },
   async run(data, call) {
     await requireSalesBarrier();
@@ -149,10 +167,10 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<
         ...linesOf(call.target.id, call.input.more),
       };
     }
-    const { unitMinor, vatIncluded } = call.input;
+    const { unitMinor, vatIncluded, discountMinor } = call.input;
     const own = unitMinor === undefined ? [] : [unitMinor, vatIncluded ?? null];
     const written = await data.run<{ previous: string[] | null }>(
-      own[0] ? "add_priced" : "add_line",
+      discountMinor ? "add_less" : own[0] ? "add_priced" : "add_line",
       [
         call.callId,
         call.input.lineId,
@@ -162,8 +180,9 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<
         call.input.body,
         call.input.quantity,
         call.input.category ?? null,
-        call.input.discountBps ?? 0,
-        ...own,
+        ...(discountMinor
+          ? [unitMinor ?? null, vatIncluded ?? null, discountMinor]
+          : [call.input.discountBps ?? 0, ...own]),
       ],
     );
     return { content: { previous: written.rows[0]?.previous ?? [] } };
@@ -193,6 +212,76 @@ const QUOTE_LINE_PRICED_ACTION: ActionDef<QuoteLinePriceInput> = {
       call.input.lineId,
       call.input.unitMinor,
       call.input.seenMinor,
+    ]);
+    return { content: { previous: written.rows[0]?.previous ?? [] } };
+  },
+};
+
+/** The discount as it was on the page, and the new one. A total of zero says that it is wanted. */
+export interface QuoteLineDiscountInput {
+  readonly lineId: string;
+  readonly discountBps: number;
+  readonly discountMinor: string | null;
+  readonly seenBps: number;
+  readonly seenMinor: string | null;
+  readonly zero: boolean;
+}
+
+const QUOTE_LINE_DISCOUNTED_ACTION: ActionDef<QuoteLineDiscountInput> = {
+  id: "core.quote_line.discounted",
+  version: 1,
+  target: "quote",
+  allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+  undo: { kind: "inverse", action: QUOTE_LINE_DISCOUNTED_REF },
+  content: KEEP,
+  statements: {
+    discount_line: "select weft.quote_line_discount($1, $2, $3, $4, $5, $6, $7, $8) as previous",
+  },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const written = await data.run<{ previous: string[] | null }>("discount_line", [
+      call.callId,
+      call.target.id,
+      call.input.lineId,
+      call.input.discountBps,
+      call.input.discountMinor,
+      call.input.seenBps,
+      call.input.seenMinor,
+      call.input.zero,
+    ]);
+    return { content: { previous: written.rows[0]?.previous ?? [] } };
+  },
+};
+
+/** `payMinor` is the final amount that the person wrote: what is over it is the rounding. */
+export interface QuoteDiscountInput {
+  readonly discountBps: number;
+  readonly discountMinor: string | null;
+  readonly payMinor: string | null;
+  readonly seenMinor: string;
+  readonly zero: boolean;
+}
+
+const QUOTE_DISCOUNTED_ACTION: ActionDef<QuoteDiscountInput> = {
+  id: "core.quote.discounted",
+  version: 1,
+  target: "quote",
+  allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+  undo: { kind: "inverse", action: QUOTE_DISCOUNTED_REF },
+  content: KEEP,
+  statements: {
+    discount_quote: "select weft.quote_discount_set($1, $2, $3, $4, $5, $6, $7) as previous",
+  },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const written = await data.run<{ previous: string[] | null }>("discount_quote", [
+      call.callId,
+      call.target.id,
+      call.input.discountBps,
+      call.input.discountMinor,
+      call.input.payMinor,
+      call.input.seenMinor,
+      call.input.zero,
     ]);
     return { content: { previous: written.rows[0]?.previous ?? [] } };
   },
@@ -530,6 +619,7 @@ function orderAction(
     content: KEEP,
     statements: {
       own_price: "select weft.quote_line_prices($1)",
+      own_discount: "select weft.quote_with_lines($1, '[]'::jsonb)",
       save_order: "select weft.order_write($1,$2,$3,$4) as receipt",
     },
     async run(data, call) {
@@ -538,6 +628,9 @@ function orderAction(
       // list. This function comes with the same migration, so without it nothing is saved.
       if (call.input.change && "unitMinor" in call.input.change)
         await data.run("own_price", [call.target.id]);
+      // The same for a discount in the currency.
+      if (call.input.change && "discountMinor" in call.input.change)
+        await data.run("own_discount", [call.target.id]);
       const saved = await data.run<{ receipt: string[] }>("save_order", [
         call.callId,
         call.target.id,
@@ -971,6 +1064,8 @@ export const QUOTE_ACTIONS = Object.freeze([
   ORDER_COMPLETED_ACTION,
   QUOTE_LINE_COMPLETED_ACTION,
   QUOTE_LINE_PRICED_ACTION,
+  QUOTE_LINE_DISCOUNTED_ACTION,
+  QUOTE_DISCOUNTED_ACTION,
   orderAction("core.order.created"),
   orderAction("core.order.revised"),
   QUOTE_ACCEPTED_ACTION,

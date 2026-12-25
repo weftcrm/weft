@@ -62,6 +62,91 @@ export function OwnPriceFields({
   );
 }
 
+/**
+ * A discount in percent or in the currency of the quote, one of the two. With `round` also the
+ * amount to pay that the person writes. An amount that becomes zero asks for a confirmation.
+ */
+export function DiscountFields({
+  label,
+  unit,
+  currency,
+  zero,
+  bps = 0,
+  minor,
+  most,
+  round,
+  asked = false,
+}: {
+  label: string;
+  unit: string;
+  currency: string;
+  /** Without it there is nothing to confirm. */
+  zero?: string;
+  bps?: number;
+  minor?: string | undefined;
+  /** The amount that the discount is taken from, in minor units. */
+  most?: string;
+  round?: { readonly label: string; readonly hint: string; readonly value: string };
+  /** The last save was refused for want of the confirmation. */
+  asked?: boolean;
+}) {
+  const [none, setNone] = useState(false);
+  const place = useRef<HTMLDivElement>(null);
+  useReset(place, () => setNone(false));
+  const typed = (cents: bigint) => `${cents / 100n},${String(cents % 100n).padStart(2, "0")}`;
+  return (
+    <div
+      ref={place}
+      className="form"
+      onChange={(event) => {
+        const form = event.currentTarget.closest("form");
+        if (!form) return;
+        const fields = new FormData(form);
+        const read = (name: string) => parseEuros(String(fields.get(name) ?? ""));
+        const whole = fields.get("unit") === "amount" ? BigInt(most ?? -1) : 10_000n;
+        setNone(read("discount") === whole || read("pay") === 0n);
+      }}
+    >
+      <Input
+        name="discount"
+        label={label}
+        autoComplete="off"
+        inputMode="decimal"
+        maxLength={13}
+        required={false}
+        placeholder="0"
+        defaultValue={minor ? typed(BigInt(minor)) : bps ? typed(BigInt(bps)) : ""}
+      />
+      <Select
+        name="unit"
+        label={unit}
+        defaultValue={minor ? "amount" : "percent"}
+        options={[
+          { value: "percent", label: "%" },
+          { value: "amount", label: currency },
+        ]}
+      />
+      {round ? (
+        <Input
+          name="pay"
+          label={round.label}
+          hint={round.hint}
+          autoComplete="off"
+          inputMode="decimal"
+          maxLength={13}
+          required={false}
+          defaultValue={round.value ? typed(BigInt(round.value)) : ""}
+        />
+      ) : null}
+      {zero && (none || asked) ? (
+        <label>
+          <input type="checkbox" name="zero" required={none} /> {zero}
+        </label>
+      ) : null}
+    </div>
+  );
+}
+
 /** The add-line form. A text kind, including the free-text sentinel, has no price. */
 export function QuoteLineForm({
   quoteId,
@@ -71,6 +156,7 @@ export function QuoteLineForm({
   categories,
   textKinds,
   taxIncluded,
+  currency,
   labels,
 }: {
   quoteId: string;
@@ -81,12 +167,14 @@ export function QuoteLineForm({
   textKinds: readonly string[];
   /** Where the choice of a free line starts. */
   taxIncluded: boolean;
+  currency: string;
   labels: {
     kind: string;
     kindKey: string;
     price: string;
     category: string;
     discount: string;
+    unit: string;
     own: string;
     ownHint: string;
     free: string;
@@ -121,13 +209,9 @@ export function QuoteLineForm({
       <input type="hidden" name="quote" value={quoteId} />
       {orderId ? <input type="hidden" name="order" value={orderId} /> : null}
       <Select name="kind" label={labels.kind} options={options} />
-      <Input
-        name="kindKey"
-        label={labels.kindKey}
-        autoComplete="off"
-        maxLength={80}
-        required={false}
-      />
+      {kind === "text" ? (
+        <Input name="kindKey" label={labels.kindKey} autoComplete="off" maxLength={80} />
+      ) : null}
       {priced && prices.length > 0 ? (
         <fieldset data-quote-price="">
           <div className="form">
@@ -139,15 +223,7 @@ export function QuoteLineForm({
               required={false}
             />
             <Select name="category" label={labels.category} options={categories} />
-            <Input
-              name="discount"
-              label={labels.discount}
-              autoComplete="off"
-              inputMode="decimal"
-              maxLength={6}
-              required={false}
-              placeholder="0"
-            />
+            <DiscountFields label={labels.discount} unit={labels.unit} currency={currency} />
           </div>
         </fieldset>
       ) : null}

@@ -9,6 +9,9 @@ import {
   completeQuoteLinePart,
   createOrder,
   createQuote,
+  type Discount,
+  discountQuote,
+  discountQuoteLine,
   type HistoricPaymentInput,
   listQuoteLineKinds,
   type OwnPrice,
@@ -68,13 +71,25 @@ function percentage(form: FormData): number {
   return Number(bps);
 }
 
-/** The price a person typed. Undefined when the field is empty or not in the form. */
-function ownPrice(form: FormData): OwnPrice | undefined {
-  const raw = text(form, "own").trim();
+/** An amount of money that a person typed. Undefined when the field is empty. */
+function typedMinor(form: FormData, name: string): bigint | undefined {
+  const raw = text(form, name).trim();
   if (!raw) return undefined;
   const minor = parseEuros(raw);
-  if (minor === null) throw new QuoteInputError("invalid price");
-  return { minor, zeroConfirmed: text(form, "zero") === "on" };
+  if (minor === null) throw new QuoteInputError("invalid amount");
+  return minor;
+}
+
+/** One field with its unit, so a discount is in percent or in the currency and never both. */
+function discountIn(form: FormData): Discount {
+  if (text(form, "unit") !== "amount") return { bps: percentage(form) };
+  return { minor: typedMinor(form, "discount") || undefined };
+}
+
+/** The price a person typed. Undefined when the field is empty or not in the form. */
+function ownPrice(form: FormData): OwnPrice | undefined {
+  const minor = typedMinor(form, "own");
+  return minor === undefined ? undefined : { minor, zeroConfirmed: text(form, "zero") === "on" };
 }
 
 function count(form: FormData): number {
@@ -174,13 +189,14 @@ export async function addQuoteLineAction(form: FormData): Promise<void> {
     try {
       const own = textKind && !free ? undefined : ownPrice(form);
       if (free && !own) throw new QuoteInputError("a free line has a price");
+      const discount: Discount = textKind ? { bps: 0 } : discountIn(form);
       const line = {
         own,
         ...(free ? { vatIncluded: text(form, "tax") === "included" } : {}),
         kind,
         priceId: price,
         category: textKind && !free ? null : text(form, "category"),
-        discountBps: textKind ? 0 : percentage(form),
+        ...(discount.minor ? { discountMinor: discount.minor } : { discountBps: discount.bps }),
         body: text(form, "body"),
         quantity: count(form),
       };
@@ -212,6 +228,52 @@ export async function priceQuoteLineAction(form: FormData): Promise<void> {
     if (own === undefined) throw new QuoteInputError("a price is required");
     const line = { id: text(form, "line"), seenMinor: text(form, "seen"), own };
     await priceQuoteLine(pool, companyId, person, quote, line);
+  } catch (error) {
+    code = refused(error);
+  }
+  redirect(`/vendite/quotes/${quote}?code=${code}`);
+}
+
+/** Sets the discount of a line, in percent or in the currency. */
+export async function discountQuoteLineAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  if (!pool || !companyId || !quote) redirect(failPath(form, "unavailable"));
+  let code = "discounted";
+  try {
+    await discountQuoteLine(pool, companyId, person, quote, {
+      id: text(form, "line"),
+      seen: { bps: Number(text(form, "seenBps")), minor: text(form, "seenMinor") },
+      ...discountIn(form),
+      zeroConfirmed: text(form, "zero") === "on",
+    });
+  } catch (error) {
+    code = refused(error);
+  }
+  redirect(`/vendite/quotes/${quote}?code=${code}`);
+}
+
+/** Sets the discount of the whole draft and the amount to pay that the person wrote. */
+export async function discountQuoteAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  if (!pool || !companyId || !quote) redirect(failPath(form, "unavailable"));
+  let code = "discounted";
+  try {
+    await discountQuote(pool, companyId, person, quote, {
+      ...discountIn(form),
+      payMinor: typedMinor(form, "pay"),
+      seenMinor: text(form, "seenMinor"),
+      zeroConfirmed: text(form, "zero") === "on",
+    });
   } catch (error) {
     code = refused(error);
   }
@@ -320,8 +382,9 @@ export async function printQuoteAction(form: FormData): Promise<void> {
 function orderFailure(form: FormData, error: unknown) {
   const order = uuid(text(form, "order"));
   if (!order) return refused(error);
-  const code = lineNotice(error) ? "invalid" : refused(error);
-  return `${code.startsWith("price_") ? "" : "order_"}${code}&order=${order}`;
+  const found = refused(error);
+  const own = /^(price|discount)_/.test(found);
+  return `${own ? found : `order_${lineNotice(error) ? "invalid" : found}`}&order=${order}`;
 }
 
 export async function createOrderAction(form: FormData): Promise<void> {

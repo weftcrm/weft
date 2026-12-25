@@ -21,6 +21,13 @@ const NOTICES = {
   order_changed: "line_order_changed",
   quote_changed: "line_quote_changed",
   confirmation_date: "line_confirmation_date",
+  // What a discount or a rounding cannot do. They name no line.
+  discount_over: "discount_over",
+  line_discount_over: "discount_line_over",
+  discount_mixed: "discount_mixed",
+  discount_rule: "discount_rule",
+  rounding_over: "discount_rounding",
+  total_zero: "discount_zero",
 } as const;
 const noticeOf = (problem: string) =>
   Object.hasOwn(NOTICES, problem) ? NOTICES[problem as keyof typeof NOTICES] : "line_refused";
