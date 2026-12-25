@@ -170,5 +170,45 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `card-tab`            | The plugin has the tab that opens the screen.                         | manifest      |
 | `card-twice`          | A screen id appears once.                                             | manifest      |
 | `closing-tag`         | A file cannot end the element around it.                              | manifest      |
+| `theme-mode`          | The person chooses the mode, and not the device.                      | Chromium      |
+| `theme-device`        | A person who follows the device sees it change.                       | WebKit        |
+| `theme-frozen`        | A listener cannot change the theme of the next one.                   | Firefox       |
+| `theme-follows`       | An open screen follows a new theme.                                   | Chromium      |
+| `theme-kept`          | An answer without a theme leaves the present one.                     | Chromium      |
+| `theme-size`          | The sample screen grows with the text size of the company.            | Chromium      |
+| `theme-bar-row`       | Larger words take a second row of a wide bar, and none is cut.        | Chromium      |
+| `theme-font-list`     | The address of the font gives the four fonts and no other file.       | PostgreSQL 19 |
+| `theme-font-person`   | Only a person who signed in gets a font.                              | PostgreSQL 19 |
+| `theme-names`         | A style reads only the names that Weft gives.                         | manifest      |
+| `theme-set`           | A style cannot set a name of Weft.                                    | manifest      |
+| `theme-copy`          | A document keeps the look that it was made with.                      | PostgreSQL 19 |
+| `theme-paper`         | A document has the light colours, whoever makes it.                   | PostgreSQL 19 |
+| `theme-white`         | The document stays light under a dark bar.                            | Chromium      |
+| `theme-bar-font`      | The bar keeps its font when the document is built.                    | WebKit        |
+| `scene-opener`        | The second window drops its way to the first before it has a frame.   | Chromium      |
+| `scene-storage`       | The second window keeps no copy of the address of the contact.        | Chromium      |
+| `scene-asks`          | The script asks for nothing in the second window.                     | Chromium      |
+| `scene-form`          | A scene has only the closed values of the signed card.                | Chromium      |
+| `scene-size`          | A scene has at most 64 KiB.                                           | Chromium      |
+| `scene-wrong`         | A wrong scene empties the window and does not leave the old one.      | Chromium      |
+| `scene-blank`         | An empty window has a new frame, not the old one without a scene.     | Chromium      |
+| `scene-slider`        | About three scenes a second leave.                                    | Chromium      |
+| `scene-end`           | The second window closes with the screen.                             | Chromium      |
+| `scene-silent`        | Without the first window the picture goes.                            | Chromium      |
+| `scene-gone`          | A long silence closes the window.                                     | Chromium      |
+| `scene-hidden`        | The picture is paused while nobody sees the first window.             | Chromium      |
+| `scene-unchecked`     | The picture is paused until a good check.                             | Chromium      |
+| `scene-waits`         | No new scene leaves during a pause.                                   | Chromium      |
+| `scene-second-lost`   | The loss of the second contact empties the window.                    | Chromium      |
+| `scene-older`         | A scene from before that loss is thrown away.                         | Chromium      |
+| `scene-messages`      | Any other message of the frame ends the second window.                | Chromium      |
+| `scene-source`        | A frame cannot pass for the second window.                            | Chromium      |
+| `scene-same-form`     | The browser reads a scene as the server reads an operation.           | unit test     |
+| `scene-text`          | Every text of a scene comes from a list.                              | manifest      |
+| `scene-fields`        | A scene has at least one field.                                       | manifest      |
 
 The rows that begin with `price-` belong to the page of the price lists and use the same script. All eight were caught on 2026-12-24.
+
+The rows that begin with `theme-` are about the look of the company in the screens and in the [personal documents](decisions.md#a-personal-document-is-a-checked-tree-that-never-changes). All fifteen were caught on 2026-12-25.
+
+The rows that begin with `scene-` are about the [second window](decisions.md#a-plugin-draws-a-full-page-in-a-frame-that-weft-does-not-trust). All 21 were caught on 2026-12-25. The 70 older rows that change the page, its script or the frame were run again with it. One survived the first time, `guard-history`: its test could read the length of the history after the attack. The test now reads it first.

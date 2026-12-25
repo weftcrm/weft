@@ -21,12 +21,15 @@ import { join } from "node:path";
 import {
   type Browser,
   type BrowserContext,
+  type BrowserContextOptions,
   chromium,
   firefox,
+  type Locator,
   type Page,
   webkit,
 } from "@playwright/test";
 import {
+  type AppearanceMode,
   BUSINESS_ROLE,
   changePlugin,
   createContact,
@@ -42,6 +45,7 @@ import {
   JOBS_ROLE,
   type PersonActor,
   parsePrivateTrustConfig,
+  pluginTheme,
   RUNTIME_ROLE,
   readContactRelations,
   readRoles,
@@ -53,18 +57,24 @@ import {
 } from "@weft/core";
 import * as gate from "@weft/core/plugin-barrier";
 import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
+import type { PluginTheme } from "@weft/plugin-manifest";
+import { type CompanyTheme, DEFAULT_THEME, PRESETS } from "@weft/theme";
 import { NextRequest } from "next/server";
 import type pg from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { withShelf, workshopFiles } from "../../../../examples/workshop/package";
+import { GET as fontRoute } from "../../app/appearance/font/route";
 import { POST as checkRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/check/route";
 import { GET as pageRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/route";
 import { POST as secondRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/second/route";
 import { GET as frameRoute } from "../../app/plugins/[pluginId]/screens/[screen]/route";
+import { GET as sceneRoute } from "../../app/plugins/[pluginId]/screens/[screen]/scene/route";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
 import { GUARD, PROOF } from "../../lib/plugin-screen/frame";
 import { proxy } from "../../proxy";
 import { BROKEN, hostileScript, LINE, LINKS, MOVES, OPERATION, REQUESTS } from "./hostile-screen";
+import * as look from "./look";
+import { follow, rgb, worn } from "./look";
 
 const ENGINES = { chromium, firefox, webkit } as const;
 const GUIDE = join(
@@ -135,6 +145,9 @@ const stage = {
   proposed: [] as { package: string; lines: unknown }[],
   /** The same for the list of contacts of the window. */
   list: async () => {},
+  /** The keys of the fonts that the page asked for, and whether the server gives them. */
+  fonts: [] as (string | null)[],
+  font: true,
 };
 /** Names of what arrived outside, by how. */
 let arrived = new Set<string>();
@@ -195,6 +208,8 @@ async function handle(request: NextRequest): Promise<Response> {
       return new Response(page.body, { status: page.status, headers });
     }
   }
+  if (room === "plugins" && kind === "screens" && fourth === "scene" && verb === "GET")
+    return sceneRoute(request, { params: Promise.resolve({ pluginId: first, screen: third }) });
   if (room === "plugins" && kind === "screens" && verb === "GET") {
     stage.frames.push({
       url: base + pathname + request.nextUrl.search,
@@ -224,6 +239,10 @@ async function handle(request: NextRequest): Promise<Response> {
       html = html.replace(GUARD, () => TOOTHLESS).replace(PROOF, "");
     }
     return new Response(await stage.document(html), { headers });
+  }
+  if (room === "appearance" && first === "font" && verb === "GET") {
+    stage.fonts.push(request.nextUrl.searchParams.get("key"));
+    return stage.font ? fontRoute(request) : new Response(null, { status: 503 });
   }
   if (room === "plugins" && kind === "interactive" && verb === "POST")
     return stage.answer((await request.json()) as Call, request.headers.get("x-attack") ?? "");
@@ -264,13 +283,15 @@ const cookie = (token: string) => ({
   sameSite: "Lax" as const,
 });
 
-/** Installs the next version of the sample plugin, with this script or its own. */
-async function install(script?: string, people?: 2) {
+/** Installs the next version of the sample plugin, with this script and style or its own. */
+async function install(script?: string, people?: 2, style?: string, scene?: object | null) {
   // Every version has the shelf: an upgrade may not take a line kind away.
   const files = withShelf(WORKSHOP, workshopFiles(WORKSHOP));
   const card = JSON.parse(files["manifest.json"]);
   card.version = `1.${version++}.0`;
   if (people) card.screens[0].people = people;
+  if (scene) card.screens[0].scene = scene;
+  if (scene === null) delete card.screens[0].scene;
   const raw = JSON.stringify(
     createPrivatePluginPackage({
       companyId: company,
@@ -278,6 +299,7 @@ async function install(script?: string, people?: 2) {
         ...files,
         "manifest.json": JSON.stringify(card),
         ...(script !== undefined && { "screens/guide.js": script }),
+        ...(style !== undefined && { "screens/guide.css": style }),
       },
       publisherPrivateKey: publisher.privateKey,
       reviewerPrivateKey: reviewer.privateKey,
@@ -295,6 +317,24 @@ async function install(script?: string, people?: 2) {
   );
   expect(answer).toMatch(/^(installed|upgraded)$/);
 }
+
+/** The look that the owner chose, and the mode that the person chose. */
+async function paint(theme: CompanyTheme, mode: AppearanceMode = "system") {
+  const session = await openFullSession(db, seller);
+  const person: PersonActor = { kind: "user", id: seller, credential: { kind: "web", session } };
+  await look.paint(business, company, owner, person, theme, mode);
+}
+/** Text that is wider than its own box, or a page that scrolls sideways. */
+const cut = (body: Locator) =>
+  body.evaluate((element) => {
+    const bad = [...element.querySelectorAll<HTMLElement>("*")]
+      .filter((item) => item.tagName !== "SCRIPT" && item.scrollWidth > item.clientWidth + 1)
+      .filter((item) => getComputedStyle(item).display !== "inline" && item.clientWidth > 0)
+      .filter((item) => !(item instanceof SVGElement))
+      .map((item) => `${item.tagName} ${item.textContent}`);
+    if (document.documentElement.scrollWidth > innerWidth) bad.push("the page");
+    return bad;
+  });
 
 const hostile = () =>
   hostileScript({
@@ -447,6 +487,8 @@ beforeEach(() => {
     propose: async () => Response.json({ status: "unavailable" }),
     proposed: [],
     list: async () => {},
+    fonts: [],
+    font: true,
   });
   arrived = new Set();
 });
@@ -678,12 +720,19 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     const tried = new Promise<void>((resolve) => {
       done = resolve;
     });
+    // The attack begins with the first answer, so the length is read before it.
+    let begin = () => {};
+    const measured = new Promise<void>((resolve) => {
+      begin = resolve;
+    });
     stage.answer = async ({ input }) => {
+      await measured;
       if (!input.next) done();
       return Response.json({ status: "ok", attack: "history" });
     };
     await page.goto(base + path);
     const before = await page.evaluate(() => history.length);
+    begin();
     await tried;
     await page.waitForTimeout(400);
     expect(page.url()).toBe(base + path);
@@ -798,6 +847,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
       expect(JSON.parse(facts.opened ?? "")).toEqual({
         locale: "en",
         colorScheme: "light",
+        theme: pluginTheme(DEFAULT_THEME, "light"),
         view: "full",
       });
       for (const closed of [
@@ -1820,7 +1870,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     const guide = (await readFile(GUIDE, "utf8")).split("\n## Plugin screens\n")[1] ?? "";
     const section = guide.split("\n## ")[0] ?? "";
     const examples = [...section.matchAll(/\n```js\n([\s\S]*?)\n```/g)].map(([, code]) => code);
-    expect(examples).toHaveLength(3);
+    expect(examples).toHaveLength(5);
     await install(examples.join("\n"), 2);
     const calls: Call[] = [];
     stage.answer = async (call) => {
@@ -1833,6 +1883,14 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await page.goto(base + path);
     await inside(page).getByText("1200 mm").waitFor();
     expect(calls).toMatchObject([{ operation: OPERATION, input: { width: 60, pieces: 2 } }]);
+    const [second] = await Promise.all([
+      context.waitForEvent("page"),
+      page.getByRole("button", { name: "Second display" }).click(),
+    ]);
+    const wall = second.frameLocator("iframe").locator("body");
+    await wall.getByText("2 × 60 cm").waitFor();
+    expect(await wall.locator("p").count()).toBe(1);
+    await second.close();
     await inside(page).getByRole("button", { name: "Propose" }).click();
     // The right form of the lines. In this test the server has no page for them.
     await inside(page).getByText("unavailable").waitFor();
@@ -1947,7 +2005,767 @@ ${script}`);
   }, 30_000);
 });
 
+/** Says what it got, in the order in which it got it. */
+const LISTENER = `
+const seen = [];
+weft.opened.then((facts) => seen.push(["opened", facts.colorScheme, facts.theme]));
+weft.onTheme((theme) => seen.push(["theme", theme.mode, theme]));
+const sample = (font) => {
+  const line = document.createElement("span");
+  line.style.cssText = "position:absolute;white-space:nowrap;font:40px " + font;
+  line.textContent = "Quanto è largo? 1234567890";
+  document.body.append(line);
+  return line;
+};
+const lines = [sample("var(--weft-font)"), sample("system-ui, sans-serif")];
+window.report = () => ({
+  seen,
+  frozen: seen.every(([, , theme]) => Object.isFrozen(theme) && Object.isFrozen(theme.colors)),
+  widths: lines.map((line) => line.offsetWidth),
+});`;
+const BODY = "body{margin:0;color:var(--weft-text-primary);background:var(--weft-bg-surface)}";
+interface Report {
+  seen: [string, "light" | "dark", PluginTheme][];
+  frozen: boolean;
+  widths: [number, number];
+}
+
+describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
+  "look of a screen in %s",
+  (engine) => {
+    let browser: Browser;
+    beforeAll(async () => {
+      browser = await ENGINES[engine].launch();
+      await install(LISTENER, undefined, BODY);
+    }, 60_000);
+    afterEach(() => paint(DEFAULT_THEME));
+    afterAll(() => browser?.close(), 30_000);
+
+    async function visit(
+      use: (page: Page, frame: Locator) => Promise<void>,
+      set: BrowserContextOptions = {},
+    ) {
+      const context = await browser.newContext({ locale: "it-IT", ...set });
+      try {
+        await context.addCookies([cookie(await openFullSession(db, seller))]);
+        const page = await context.newPage();
+        await page.goto(base + path);
+        await page.waitForFunction(() => document.getElementById("cover")?.hidden);
+        await use(page, page.frameLocator("#stage iframe").locator("body"));
+      } finally {
+        await context.close();
+      }
+    }
+    const report = (frame: Locator) =>
+      frame.evaluate(() => (window as unknown as { report(): Report }).report());
+
+    it("is the one of the company, in the mode of the person and not of the device", async () => {
+      for (const [mode, device, used] of [
+        ["dark", "light", "dark"],
+        ["light", "dark", "light"],
+        ["system", "dark", "dark"],
+        ["system", "light", "light"],
+      ] as const) {
+        await paint(PRESETS.warm, mode);
+        const theme = pluginTheme(PRESETS.warm, used);
+        await visit(
+          async (page, frame) => {
+            const { seen, frozen } = await report(frame);
+            expect(seen.slice(0, 2), `${mode} ${device}`).toEqual(
+              expect.arrayContaining([
+                ["opened", used, theme],
+                ["theme", used, theme],
+              ]),
+            );
+            expect(frozen).toBe(true);
+            const inside = await worn(frame);
+            expect(inside.vars).toEqual({
+              ...Object.fromEntries(
+                Object.entries(theme.colors).map(([name, value]) => [`--weft-${name}`, value]),
+              ),
+              "--weft-radius": "10px",
+              "--weft-font": expect.stringMatching(/^"weft·company", ?system-ui, ?sans-serif$/),
+              "--weft-text-scale": "1.12",
+            });
+            expect(inside.color).toBe(rgb(theme.colors["text-primary"]));
+            // The bar of Weft has the same look.
+            const bar = await worn(page.locator("header"));
+            expect(bar.background).toBe(rgb(theme.colors["bg-chrome"]));
+            expect(bar.scheme).toBe(used);
+            // 14 px, larger by the text size of the company.
+            expect(Number.parseFloat(bar.size)).toBeCloseTo(15.68, 1);
+            // A person who follows the device sees the change at once, and nobody else does.
+            const other = device === "dark" ? "light" : "dark";
+            await page.emulateMedia({ colorScheme: other });
+            const next = mode === "system" ? other : used;
+            await expect
+              .poll(async () => (await worn(frame)).color, PATIENT)
+              .toBe(rgb(pluginTheme(PRESETS.warm, next).colors["text-primary"]));
+            expect((await worn(page.locator("header"))).scheme).toBe(next);
+          },
+          { colorScheme: device },
+        );
+      }
+    }, 40_000);
+
+    it("writes in the font of the company without a request from the frame", async () => {
+      await paint(PRESETS.warm);
+      await visit(async (page, frame) => {
+        const asked: string[] = [];
+        page.on("request", (request) => {
+          if (request.frame() !== page.mainFrame()) asked.push(request.url());
+        });
+        await expect
+          .poll(async () => (await worn(frame)).faces, PATIENT)
+          .toEqual(["weft·company loaded"]);
+        const { widths, seen } = await report(frame);
+        expect(Math.abs(widths[0] - widths[1])).toBeGreaterThan(4);
+        // The listener hears of the font, because the text has another width now.
+        expect(seen.filter(([kind]) => kind === "theme").length).toBeGreaterThan(1);
+        expect((await worn(page.locator("header"))).faces).toEqual(["weft·bar loaded"]);
+        expect((await worn(page.locator("header"))).family).toMatch(/^"?weft·bar"?, ?system-ui/);
+        expect(stage.fonts).toEqual(["nunito"]);
+
+        // Another font takes the place of the first, and the same one is not asked for again.
+        await paint(PRESETS.sober);
+        await follow(page);
+        await expect.poll(async () => (await report(frame)).widths[0], PATIENT).not.toBe(widths[0]);
+        expect((await worn(frame)).faces).toEqual(["weft·company loaded"]);
+        const { checks } = stage;
+        await follow(page);
+        await expect.poll(() => stage.checks, PATIENT).toBeGreaterThan(checks);
+        expect(stage.fonts).toEqual(["nunito", "ibm-plex-sans"]);
+        expect(asked).toEqual([]);
+      });
+    }, 30_000);
+
+    it("changes while the screen is open, and stays when the answer has no theme", async () => {
+      await visit(async (page, frame) => {
+        const before = await worn(frame);
+        expect(before.color).toBe(rgb(pluginTheme(DEFAULT_THEME, "light").colors["text-primary"]));
+        const teal = { ...DEFAULT_THEME, accent: "#0F766E", size: "large", radius: 14 } as const;
+        await paint(teal, "dark");
+        await follow(page);
+        const theme = pluginTheme(teal, "dark");
+        await expect
+          .poll(async () => (await worn(frame)).color, PATIENT)
+          .toBe(rgb(theme.colors["text-primary"]));
+        expect((await report(frame)).seen.at(-1)).toEqual(["theme", "dark", theme]);
+        const bar = async () => (await worn(page.locator("header"))).background;
+        expect(await bar()).toBe(rgb(theme.colors["bg-chrome"]));
+
+        // The rights are good and the theme cannot be read: nothing changes.
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+        // The inner function, which the app holds no right on: Weft refuses each new connection of
+        // a role with a right that no migration grants.
+        await admin.query("alter function weft.appearance_for_base() rename to appearance_away");
+        try {
+          const checks = stage.checks;
+          await follow(page);
+          await expect.poll(() => stage.checks, PATIENT).toBeGreaterThan(checks);
+          await page.waitForTimeout(300);
+          expect(await page.locator("#ended").isHidden()).toBe(true);
+          expect(await bar()).toBe(rgb(theme.colors["bg-chrome"]));
+          expect((await report(frame)).seen.at(-1)).toEqual(["theme", "dark", theme]);
+          // A page that opens now has the look of Weft.
+          await visit(async (_page, other) => {
+            expect((await report(other)).seen[0]?.[2]).toEqual(pluginTheme(DEFAULT_THEME, "light"));
+          });
+          expect(quiet).toHaveBeenCalled();
+        } finally {
+          await admin.query("alter function weft.appearance_away() rename to appearance_for_base");
+          quiet.mockRestore();
+        }
+      });
+    }, 30_000);
+
+    it("opens without the font when it does not come, and asks for it again", async () => {
+      stage.font = false;
+      await visit(async (page, frame) => {
+        await expect.poll(() => stage.fonts, PATIENT).toEqual(["inter"]);
+        expect((await worn(frame)).faces).toEqual([]);
+        stage.font = true;
+        await follow(page);
+        await expect
+          .poll(async () => (await worn(frame)).faces, PATIENT)
+          .toEqual(["weft·company loaded"]);
+        expect(stage.fonts).toEqual(["inter", "inter"]);
+      });
+    }, 20_000);
+
+    it("leaves a screen from before as it was", async () => {
+      // It knows only `colorScheme`, and has colours, a font and sizes of its own.
+      await install(
+        "weft.opened.then(({ locale, colorScheme }) => { document.body.className = colorScheme; document.body.textContent = locale; });",
+        undefined,
+        "body{margin:0;color:#24211c;background:#fbf8f2;font:20px/1.4 serif}body.dark{color:#f3eee4;background:#1d1b18}",
+      );
+      try {
+        await paint(PRESETS.warm, "dark");
+        await visit(async (page, frame) => {
+          await expect.poll(() => stage.fonts, PATIENT).toEqual(["nunito"]);
+          await expect.poll(() => frame.innerText()).toBe("it");
+          await page.waitForTimeout(200);
+          expect(await worn(frame)).toMatchObject({
+            color: "rgb(243, 238, 228)",
+            background: "rgb(29, 27, 24)",
+            size: "20px",
+            family: "serif",
+            scheme: "normal",
+          });
+        });
+      } finally {
+        await install(LISTENER, undefined, BODY);
+      }
+    }, 20_000);
+  },
+);
+
+/** Draws what it gets as text. The tests speak to its `weft` from outside. */
+const PUBLISHER = `
+const box = document.createElement("p");
+document.body.append(box);
+window.drawn = [];
+// Asked before the view is known: in the second window it has an answer and does not leave.
+window.early = Promise.all([weft.call("${OPERATION}", { width: 60, pieces: 1 }), weft.askSecond(), weft.propose([{}]), weft.show({ model: "oak", width: 1 })]);
+weft.opened.then((facts) => { window.facts = facts; });
+weft.onScene((scene) => {
+  drawn.push(scene);
+  box.textContent = scene.model + " " + scene.width;
+});
+weft.onSecond(({ status }) => { window.second = status; });`;
+const SCENE = {
+  type: "object",
+  additionalProperties: false,
+  required: ["model", "width"],
+  properties: {
+    model: { type: "string", maxLength: 10, enum: ["oak", "pine"] },
+    width: { type: "integer", minimum: 0, maximum: 500 },
+    marks: {
+      type: "array",
+      maxItems: 4096,
+      items: { type: "integer", minimum: 0, maximum: 1e15 },
+    },
+  },
+};
+type Shown = { model?: unknown; width?: unknown; marks?: number[] } | null;
+interface Weft {
+  show(scene: unknown): Promise<{ status: string }>;
+  close(): void;
+}
+
+describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("second window in %s", (engine) => {
+  let browser: Browser;
+  let context: BrowserContext;
+  let token: string;
+  let page: Page;
+
+  beforeAll(async () => {
+    browser = await ENGINES[engine].launch();
+    await install(PUBLISHER, 2, "body{margin:0;font:5vw sans-serif}", SCENE);
+  }, 60_000);
+  afterAll(() => browser?.close(), 30_000);
+  beforeEach(async () => {
+    stage.answer = async () => Response.json({ status: "ok", output: { millimetres: 7 } });
+    context = await browser.newContext({ locale: "en-GB" });
+    context.setDefaultTimeout(8_000);
+    token = await openFullSession(db, seller);
+    await context.addCookies([cookie(token)]);
+    page = await context.newPage();
+    return () => context.close();
+  });
+
+  const body = (at: Page) => at.locator("iframe").contentFrame().locator("body");
+  const visit = async (at = path) => {
+    await page.goto(base + at);
+    await page.waitForFunction(() => document.getElementById("cover")?.hidden);
+    await body(page).locator("p").waitFor({ state: "attached" });
+  };
+  const button = () => page.getByRole("button", { name: "Second display" });
+  async function television() {
+    const [second] = await Promise.all([context.waitForEvent("page"), button().click()]);
+    await second.setViewportSize({ width: 1920, height: 1080 });
+    return second;
+  }
+  /** What the publisher's script in the first window shows, and the answer that it gets. */
+  const show = (scene: Shown) =>
+    body(page).evaluate(
+      async (_, value) => (await (window as unknown as { weft: Weft }).weft.show(value)).status,
+      scene,
+    );
+  const sees = (second: Page, text: string) =>
+    expect
+      .poll(
+        async () =>
+          (await second.locator("iframe").count()) &&
+          (await second.locator("#cover").isHidden()) &&
+          (await body(second)
+            .locator("p")
+            .innerText({ timeout: 500 })
+            .catch(() => "")),
+        { timeout: 8_000 },
+      )
+      .toBe(text);
+  /** No picture is left: not covered, but gone. A new frame may wait, and it is blank. */
+  const blank = async (second: Page, timeout = 8_000) => {
+    await second.getByText("The picture appears here").waitFor({ timeout });
+    if (await second.locator("iframe").count())
+      expect(
+        await body(second)
+          .evaluate(() => (window as unknown as { drawn?: unknown[] }).drawn ?? [])
+          .catch(() => []),
+      ).toEqual([]);
+  };
+  const hide = (hidden: boolean) =>
+    page.evaluate((value) => {
+      Object.defineProperty(document, "hidden", { value, configurable: true });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, hidden);
+  const gone = (second: Page) =>
+    second.isClosed() ? Promise.resolve() : second.waitForEvent("close", { timeout: 8_000 });
+
+  it("shows the present scene on a television, and knows nothing about the contact", async () => {
+    // Every word between the pages of Weft and their frames, kept where it leaves.
+    await context.addInitScript(() => {
+      const sent: string[] = [];
+      Object.assign(window, { sent });
+      const { postMessage } = MessagePort.prototype;
+      MessagePort.prototype.postMessage = function (...given: unknown[]) {
+        sent.push(JSON.stringify(given[0]) ?? "");
+        return Reflect.apply(postMessage, this, given);
+      };
+    });
+    await paint({ ...PRESETS.warm, size: "large" }, "dark");
+    try {
+      await visit();
+      await page.getByRole("button", { name: "Show name", exact: true }).click();
+      await page.getByText(NAME).waitFor();
+      // Shown before there is a window: the window gets it when it opens.
+      expect(await show({ model: "oak", width: 120 })).toBe("ok");
+      const second = await television();
+      await sees(second, "oak 120");
+      expect(await show({ model: "pine", width: 80 })).toBe("ok");
+      await sees(second, "pine 80");
+
+      const { pathname } = new URL(second.url());
+      expect(pathname).toBe(`/plugins/${PLUGIN}/screens/guide/scene`);
+      expect(await second.title()).toBe("Panel guide · Weft");
+      expect(await second.locator("header").innerText()).toBe("Full screen");
+      const kept = await second.evaluate(() => ({
+        page: document.documentElement.outerHTML,
+        referrer: document.referrer,
+        storage: JSON.stringify(sessionStorage),
+        sent: (window as unknown as { sent: string[] }).sent,
+        opener: window.opener,
+      }));
+      expect(kept.opener).toBeNull();
+      const given = await page.evaluate(() =>
+        (window as unknown as { sent: string[] }).sent.filter((text) => /"paused"/.test(text)),
+      );
+      expect(given.length).toBeGreaterThan(1);
+      for (const secret of [...NAME.split(" "), contactId, company, seller])
+        expect(JSON.stringify([kept, given, second.url()])).not.toContain(secret);
+      const inner = await body(second).evaluate(async () => {
+        const { facts, early } = window as unknown as {
+          facts: { view: string; theme: PluginTheme };
+          early: Promise<{ status: string }[]>;
+        };
+        return {
+          facts,
+          early: (await early).map(({ status }) => status),
+          opener: top?.opener ?? null,
+        };
+      });
+      // The script of the publisher finds no way to the first window, and nothing to ask.
+      expect(inner.opener).toBeNull();
+      expect(inner.early).toEqual(["invalid", "invalid", "invalid", "invalid"]);
+      expect(inner.facts).toMatchObject({
+        view: "scene",
+        theme: pluginTheme({ ...PRESETS.warm, size: "large" }, "dark"),
+      });
+      expect((await worn(second.locator("main"))).scheme).toBe("dark");
+
+      // The window follows a new theme too, and a second press only brings it to the front.
+      await paint(DEFAULT_THEME, "light");
+      await follow(page);
+      const colors = pluginTheme(DEFAULT_THEME, "light").colors;
+      await expect
+        .poll(async () => (await worn(second.locator("header"))).background, PATIENT)
+        .toBe(rgb(colors["bg-chrome"]));
+      await expect
+        .poll(async () => (await worn(body(second))).vars["--weft-bg-surface"], PATIENT)
+        .toBe(colors["bg-surface"]);
+      await button().click();
+      await page.waitForTimeout(300);
+      expect(context.pages()).toHaveLength(2);
+    } finally {
+      await paint(DEFAULT_THEME);
+    }
+  }, 40_000);
+
+  it("sends a slider about three times a second, and always its last value", async () => {
+    await visit();
+    const second = await television();
+    const answers = await body(page).evaluate(async () => {
+      const { weft } = window as unknown as { weft: Weft };
+      const all: Promise<{ status: string }>[] = [];
+      // For twelve seconds, longer than the ten in which Weft counts the messages.
+      for (let width = 0; width < 300; width++) {
+        all.push(weft.show({ model: "oak", width }));
+        await new Promise((resolve) => setTimeout(resolve, 40));
+      }
+      return (await Promise.all(all)).map(({ status }) => status);
+    });
+    expect(new Set(answers)).toEqual(new Set(["ok", "replaced"]));
+    expect(answers.at(-1)).toBe("ok");
+    expect(answers.filter((status) => status === "ok").length).toBeGreaterThan(10);
+    await sees(second, "oak 299");
+    expect(await page.locator("#ended").isHidden()).toBe(true);
+  }, 40_000);
+
+  it("takes only the closed form of the card, and empties the window for anything else", async () => {
+    await visit();
+    const second = await television();
+    const wrong: unknown[] = [
+      { model: NAME, width: 1 },
+      { model: "oak", width: 501 },
+      { model: "oak", width: 1.5 },
+      { model: "oak" },
+      { model: "oak", width: 1, name: "Anna" },
+      { model: "oak", width: 1, marks: ["1"] },
+      // In the form of the card and longer than 64 KiB.
+      { model: "oak", width: 1, marks: Array(4096).fill(1e15) },
+      [],
+      "oak",
+    ];
+    for (const scene of wrong) {
+      expect(await show({ model: "oak", width: 10 })).toBe("ok");
+      await sees(second, "oak 10");
+      expect(await show(scene as Shown), JSON.stringify(scene).slice(0, 60)).toBe("invalid");
+      await blank(second);
+    }
+    expect(await show({ model: "pine", width: 10, marks: Array(4000).fill(1e9) })).toBe("ok");
+    await sees(second, "pine 10");
+    // Nothing is also a scene.
+    expect(await show(null)).toBe("ok");
+    await blank(second);
+    // The script speaks past `weft`: the page checks for itself.
+    const answers = await page.evaluate(`(() => {
+      const answers = [];
+      port.postMessage = (text) => answers.push(JSON.parse(text));
+      showScene({ id: 1, lost: false, scene: { model: "Anna", width: 1 } });
+      showScene({ id: 2, lost: true, scene: { model: "oak", width: 1 } });
+      delete port.postMessage;
+      return answers;
+    })()`);
+    expect(answers).toEqual([
+      { type: "answer", id: 1, answer: { status: "invalid" } },
+      { type: "answer", id: 2, answer: { status: "replaced" } },
+    ]);
+    await blank(second);
+  }, 60_000);
+
+  it("empties and closes with the screen, whatever ended it", async () => {
+    const ways: Record<string, () => Promise<unknown>> = {
+      "the script closes it": () =>
+        body(page).evaluate(() => (window as unknown as { weft: Weft }).weft.close()),
+      "the person leaves": async () => {
+        await page.getByRole("link", { name: "Leave" }).first().click();
+        await page.locator("#contact").waitFor();
+      },
+      "the page is loaded again": () => page.reload(),
+      "the tab is closed": () => page.close(),
+      "the session ends": async () => {
+        await admin.query("delete from weft_auth.sessions where token = $1", [token]);
+        await follow(page);
+      },
+      "the plugin is switched off": async () => {
+        await changePlugin(business, company, owner, "disable", PLUGIN, { store: folder, trust });
+        await follow(page);
+      },
+    };
+    for (const [way, end] of Object.entries(ways)) {
+      // A tab of its own for each: this test is not about opening a screen again.
+      page = await context.newPage();
+      try {
+        await visit();
+        expect(await show({ model: "oak", width: 10 })).toBe("ok");
+        const second = await television();
+        await sees(second, "oak 10");
+        await Promise.all([gone(second), end()]);
+      } catch (error) {
+        throw new Error(way, { cause: error });
+      } finally {
+        if (way === "the session ends") {
+          token = await openFullSession(db, seller);
+          await context.addCookies([cookie(token)]);
+        }
+        if (way === "the plugin is switched off")
+          await changePlugin(business, company, owner, "enable", PLUGIN, { store: folder, trust });
+      }
+    }
+  }, 80_000);
+
+  it("takes the picture away when the first window is silent, and brings it back", async () => {
+    await visit();
+    expect(await show({ model: "oak", width: 10 })).toBe("ok");
+    const second = await television();
+    await sees(second, "oak 10");
+    // A text runs beside the script of the page and reaches its variables.
+    const speaks = (speak: boolean) =>
+      page.evaluate(
+        speak
+          ? "link.onmessage = window.kept; 0"
+          : "window.kept = link.onmessage; link.onmessage = null; 0",
+      );
+    await speaks(false);
+    await expect.poll(() => second.locator("iframe").count(), { timeout: 8_000 }).toBe(0);
+    await blank(second);
+    await speaks(true);
+    await sees(second, "oak 10");
+
+    // Longer silence ends the window. Its clock says that thirty seconds have passed.
+    await speaks(false);
+    await Promise.all([gone(second), second.evaluate("heardAt -= 30_000").catch(() => {})]);
+    // The button opens another one.
+    const other = await television();
+    await sees(other, "oak 10");
+  }, 60_000);
+
+  it("pauses while nobody sees the first window or its rights are not confirmed", async () => {
+    await visit();
+    expect(await show({ model: "oak", width: 10 })).toBe("ok");
+    const second = await television();
+    await sees(second, "oak 10");
+    const paused = async () => {
+      await second.getByText("Paused", { exact: true }).waitFor();
+      expect(await second.locator("iframe").evaluate((f) => f.style.visibility)).toBe("hidden");
+    };
+    await hide(true);
+    await paused();
+    // What the script shows meanwhile waits, and leaves after a good check.
+    expect(await show({ model: "pine", width: 20 })).toBe("ok");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    stage.check = () => held;
+    await hide(false);
+    await second.waitForTimeout(2_500);
+    await paused();
+    expect(await body(second).locator("p").textContent()).toBe("oak 10");
+    release();
+    stage.check = async () => {};
+    await sees(second, "pine 20");
+
+    // Without the network the picture stays, as the screen does, and follows it.
+    stage.offline = true;
+    await follow(page);
+    await page.getByText("Connection lost").waitFor();
+    expect(await show({ model: "oak", width: 30 })).toBe("ok");
+    await sees(second, "oak 30");
+    stage.offline = false;
+  }, 60_000);
+
+  it("empties when the second contact is lost, and takes no older scene after it", async () => {
+    await visit();
+    await page.getByRole("button", { name: "Second contact" }).click();
+    await page.getByRole("button", { name: "Show names" }).click();
+    await page.locator("#people label").filter({ hasText: LINKED }).click();
+    const second = await television();
+    expect(await second.content()).not.toContain("Verdi");
+    await page.getByRole("button", { name: "Use this contact" }).click();
+    await page.getByText("Second contact open").waitFor();
+    expect(await show({ model: "oak", width: 40 })).toBe("ok");
+    await sees(second, "oak 40");
+    const move = (to: string | null) =>
+      admin.query("update weft.contacts set merged_into = $2 where id = $1", [secondId, to]);
+    try {
+      await move(contactId);
+      await follow(page);
+      await page.getByText("Second contact closed").waitFor();
+      await blank(second);
+      // On its way when the contact was lost: it was made for two people.
+      await page.evaluate(`showScene({ id: 9, lost: false, scene: { model: "oak", width: 40 } })`);
+      await second.waitForTimeout(1_500);
+      await blank(second);
+      expect(await show({ model: "pine", width: 5 })).toBe("ok");
+      await sees(second, "pine 5");
+    } finally {
+      await move(null);
+    }
+  }, 60_000);
+
+  it("shows nothing after a reload or by its address, and one answer to all others", async () => {
+    await visit();
+    expect(await show({ model: "oak", width: 10 })).toBe("ok");
+    const second = await television();
+    await sees(second, "oak 10");
+    const address = second.url();
+    await second.reload();
+    await second.getByText("Open it again from the screen").waitFor();
+    expect(await second.locator("iframe").count()).toBe(0);
+    const other = await television();
+    await sees(other, "oak 10");
+    const alone = await context.newPage();
+    expect((await alone.goto(address))?.status()).toBe(200);
+    await alone.getByText("Open it again from the screen").waitFor();
+    expect(await alone.locator("iframe").count()).toBe(0);
+    const refused = [
+      address.replace("guide", "other"),
+      address.replace(PLUGIN, "com.example.absent"),
+      address.replace(/package=.*/, `package=${"0".repeat(64)}`),
+      address.replace(/\?.*/, ""),
+    ];
+    const pages = new Set<string>();
+    for (const url of refused) {
+      expect((await alone.goto(url))?.status(), url).toBe(404);
+      pages.add((await alone.content()).replaceAll(/nonce="[^"]*"/g, ""));
+    }
+    expect(pages.size).toBe(1);
+    expect([...pages][0]).toContain("Open it again from the screen");
+  }, 40_000);
+
+  it("ends for any message but its three, and leaves the first window as it is", async () => {
+    await visit();
+    for (const text of [
+      '{"type":"call","id":1,"operation":"workshop.estimate@1","input":{},"person":"first"}',
+      '{"type":"show","id":1,"scene":null,"lost":false}',
+      '{"type":"askSecond","id":1}',
+      '{"type":"pong","more":1}',
+      '{"type":"close"}',
+      "[]",
+    ]) {
+      expect(await show({ model: "oak", width: 10 })).toBe("ok");
+      const second = await television();
+      await sees(second, "oak 10");
+      // The guard writes its answer to the next ping with this function.
+      await Promise.all([
+        gone(second),
+        body(second)
+          .evaluate((_, value) => {
+            JSON.stringify = () => value;
+          }, text)
+          .catch(() => {}),
+      ]);
+    }
+    expect(await page.locator("#ended").isHidden()).toBe(true);
+    expect(await show({ model: "oak", width: 11 })).toBe("ok");
+    // A frame cannot pass for the second window.
+    await page.evaluate("link = undefined; sceneWindow = window; 0");
+    await body(page).evaluate(() =>
+      parent.postMessage("weft.scene", "*", [new MessageChannel().port2]),
+    );
+    await page.waitForTimeout(300);
+    const linked = await page.evaluate("String(link)");
+    expect(linked).toBe("undefined");
+  }, 60_000);
+
+  it("fills the display without the bar, and says when the browser opens no window", async () => {
+    await visit();
+    expect(await show({ model: "oak", width: 10 })).toBe("ok");
+    const second = await television();
+    await sees(second, "oak 10");
+    if (engine === "webkit")
+      // Without a display this WebKit ends when a page fills it, so only the request is seen.
+      await second.evaluate(() => {
+        document.documentElement.requestFullscreen = async () => {
+          document.title = "asked";
+        };
+      });
+    await second.getByRole("button", { name: "Full screen" }).click();
+    if (engine === "webkit") await expect.poll(() => second.title(), PATIENT).toBe("asked");
+    else {
+      await expect.poll(() => second.locator("header").isVisible(), PATIENT).toBe(false);
+      expect(await body(second).locator("p").innerText()).toBe("oak 10");
+      // The frame has no such right.
+      expect(await body(second).evaluate(() => document.fullscreenEnabled)).toBe(false);
+      await second.evaluate(() => document.exitFullscreen());
+      await expect.poll(() => second.locator("header").isVisible(), PATIENT).toBe(true);
+    }
+    await second.close();
+    await page.evaluate(() => {
+      window.open = () => null;
+    });
+    await button().click();
+    await page.getByText("The browser did not open the window.").waitFor();
+    expect(await page.locator("#ended").isHidden()).toBe(true);
+  }, 30_000);
+});
+
 describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("sample screen in %s", (engine) => {
+  it("cuts no text when the company changes to the largest size and the widest font", async () => {
+    await install(undefined, 2);
+    const browser = await ENGINES[engine].launch();
+    try {
+      const context = await browser.newContext({ locale: "it-IT" });
+      await context.addCookies([cookie(await openFullSession(db, seller))]);
+      const page = await context.newPage();
+      const body = page.frameLocator("#stage iframe").locator("body");
+      const sizes = [
+        [1180, 820],
+        [1024, 768],
+        [820, 1180],
+        [360, 740],
+      ] as const;
+      stage.answer = async () =>
+        Response.json({ status: "ok", output: { millimetres: 12000, previous: 11500 } });
+      await page.setViewportSize({ width: 1180, height: 820 });
+      await page.goto(base + path);
+      await body.getByRole("button", { name: "Calcola la lunghezza" }).click();
+      await body.getByText("Lunghezza da tagliare: 12000 mm").waitFor();
+      const line = body.getByText("Lunghezza da tagliare: 12000 mm");
+      const letters = () =>
+        line.evaluate((text) => Number.parseFloat(getComputedStyle(text).fontSize));
+      const small = await letters();
+      for (const [font, size, scale] of [
+        ["inter", "normal", 1],
+        ["inter", "large", 1.12],
+        ["nunito", "large", 1.12],
+        ["ibm-plex-sans", "large", 1.12],
+        ["geist", "large", 1.12],
+      ] as const) {
+        await paint({ ...DEFAULT_THEME, font, size });
+        await follow(page);
+        await expect.poll(() => stage.fonts.at(-1), PATIENT).toBe(font);
+        await expect
+          .poll(
+            () =>
+              body.evaluate(() =>
+                Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+              ),
+            PATIENT,
+          )
+          .toBeCloseTo(16 * scale, 1);
+        // The font has reached the frame when its text has stopped moving.
+        await page.waitForTimeout(200);
+        for (const [width, height] of sizes) {
+          await page.setViewportSize({ width, height });
+          expect(await cut(body), `${font} ${size} ${width}`).toEqual([]);
+          const bar = await page.locator("header").evaluate((header) => ({
+            wide: document.documentElement.scrollWidth,
+            cut: [...header.querySelectorAll<HTMLElement>("*")]
+              .filter((item) => item.scrollWidth > item.offsetWidth)
+              .map((item) => item.textContent),
+            row:
+              header.querySelector("#name")?.getBoundingClientRect().top ===
+              header.querySelector("a")?.getBoundingClientRect().top,
+          }));
+          // At the normal size a wide bar keeps one row, and shortens names for it.
+          if (scale === 1) bar.cut = [];
+          expect(bar, `${font} ${size} ${width}`).toEqual({ wide: width, cut: [], row: true });
+        }
+        await page.setViewportSize({ width: 1180, height: 820 });
+      }
+      // The text did grow: a screen that ignores the size would pass all of the above.
+      expect(await letters()).toBeCloseTo(small * 1.12, 1);
+      expect(await line.isVisible()).toBe(true);
+    } finally {
+      await browser.close();
+      await paint(DEFAULT_THEME);
+    }
+  }, 60_000);
+
   it("guides a person through a choice, by touch, and shows the answer", async () => {
     // With a second place, so the bar has all it can hold.
     await install(undefined, 2);
@@ -1975,6 +2793,33 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("sample screen i
       await frame.getByRole("button", { name: "Calcola la lunghezza" }).tap();
       await frame.getByText("Lunghezza da tagliare: 1840 mm L'ultima volta era 1200 mm.").waitFor();
       expect(calls).toMatchObject([{ contactId, input: { width: 60, pieces: 3 } }]);
+
+      // The television shows the same picture, and people read its words from far away.
+      const [second] = await Promise.all([
+        context.waitForEvent("page"),
+        page.getByRole("button", { name: "Secondo schermo" }).tap(),
+      ]);
+      const wall = second.frameLocator("iframe").locator("body");
+      await wall.getByText("3 pannelli, 60 centimetri ciascuno").waitFor();
+      await frame.getByRole("button", { name: "Più" }).tap();
+      await wall.getByText("4 pannelli, 60 centimetri ciascuno").waitFor();
+      await frame.getByRole("button", { name: "Meno" }).tap();
+      await wall.getByText("3 pannelli, 60 centimetri ciascuno").waitFor();
+      expect(await wall.locator("rect").count()).toBe(3);
+      expect(await wall.locator("button, input").count()).toBe(0);
+      for (const [width, height] of [
+        [1920, 1080],
+        [1280, 720],
+        [390, 844],
+      ] as const) {
+        await second.setViewportSize({ width, height });
+        expect(await cut(wall), `${width}`).toEqual([]);
+        const words = wall.locator(".words");
+        const box = await words.boundingBox();
+        expect((box?.y ?? height) + (box?.height ?? 0), `${width}`).toBeLessThanOrEqual(height);
+      }
+      await page.setViewportSize({ width: 820, height: 1180 });
+      await second.close();
 
       // A repeated write has no answer of its own: the screen asks what is saved now.
       stage.answer = async (call) => {

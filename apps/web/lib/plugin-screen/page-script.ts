@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { ASK } from "./ask";
+import { DRESS } from "./dress";
+import { SUITS } from "./suits";
 
 /**
  * Plain browser JavaScript of Weft's page around a plugin screen. Static: everything about the
@@ -7,7 +9,8 @@ import { ASK } from "./ask";
  *
  * Nothing from the frame is trusted. It can only send short JSON text through the port this
  * page gave it, name one of its own operations, propose lines for a quote in the closed fields
- * of its signed card, ask for the second contact, and ask to close.
+ * of its signed card, ask for the second contact, show a scene in the second window, and ask to
+ * close.
  *
  * The contacts of a screen for two sit in places called first and second. Their ids and names stay
  * here. A person chooses the second one in this page's own window, once for each opening.
@@ -36,6 +39,7 @@ function next() {
   who();
   other();
   hideList();
+  tellWindow();
 }
 // The person is back: nothing is in sight and nothing leaves until a good check.
 function back() {
@@ -98,15 +102,26 @@ function end(reason) {
   mark("");
   say("");
   note("");
-  for (const id of ["who", "name", "other", "add", "choose"]) if (el(id)) el(id).remove();
+  for (const id of ["who", "name", "other", "add", "choose", "window"]) if (el(id)) el(id).remove();
   el("stage").hidden = true;
   el("reason").textContent = config.text.ended[reason];
   el("ended").hidden = false;
   el("reason").focus();
+  endWindow();
 }
 el("again").onclick = () => location.reload();
 
-// Every request of this page is made here, for the check and for the gate below and for nothing else.
+// The bar and the screen have the same look. The frame gets it with its opening and at each change,
+// and the font as bytes, because it has no way to load one.
+${DRESS}
+function changed(part) {
+  if (over || !ready) return;
+  if (part === "font") port.postMessage(bytes);
+  else post({ type: "theme", theme: look });
+}
+dress(config.themes);
+
+// Every other request of this page is made here, for the check and for the gate below.
 ${ASK}
 // The one gate. Every request but the check waits here for a good period, as long as its own time
 // lasts. Nothing comes between the last look and the request. The body is made there too: the second
@@ -209,6 +224,7 @@ function closeWindow(status) {
 // The place stays empty until the next opening, so a late answer never meets another person.
 function loseSecond() {
   second = undefined;
+  put(null);
   next();
   post({ type: "second", status: "second_lost" });
   check();
@@ -272,7 +288,13 @@ async function check() {
     nextCheck = confirmedAt + CHECK_EVERY;
     grace = 0;
     say("");
+    // Without a theme in the answer the page keeps the one it has.
+    if (answer.reply.themes) {
+      dress(answer.reply.themes);
+      if (link) link.postMessage({ type: "themes", themes });
+    }
     if (ready) cover("");
+    tellWindow();
     if (sent && right !== "ok") return loseSecond();
     // The person asked for the name, or chose the second contact, while this question was on its way.
     if ((wanted && !withName) || second !== sent) check();
@@ -318,6 +340,7 @@ const MESSAGES = {
   call: { id: Number.isSafeInteger, operation: (value) => typeof value === "string", input: plain, person: (value) => value === "first" || value === "second" },
   askSecond: { id: Number.isSafeInteger },
   propose: { id: Number.isSafeInteger, lines: Array.isArray },
+  show: { id: Number.isSafeInteger, scene: (value) => value === null || plain(value), lost: (value) => typeof value === "boolean" },
 };
 function read(data) {
   let message;
@@ -341,15 +364,75 @@ function receive({ data }) {
   if (type === "ready" && !ready) {
     ready = true;
     silent = 0;
-    post({ type: "open", view: "full", locale: config.locale, colorScheme: matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light" });
+    post({ type: "open", view: "full", locale: config.locale, theme: look });
+    if (bytes) port.postMessage(bytes);
     if (good) cover("");
-    if (el("add")) el("add").hidden = false;
+    for (const id of ["add", "window"]) if (el(id)) el(id).hidden = false;
   }
   if (type === "close") return end("closed");
   if (!ready) return;
   if (type === "call") call(message);
   if (type === "propose") propose(message);
   if (type === "askSecond") askSecond(message.id);
+  if (type === "show") showScene(message);
+}
+
+// The second window, for the eyes of other people. It gets one closed object, the present one, and
+// nothing about the contact. It asks once a second. The answer is also a sign of life: without it
+// the window takes its picture away. So nothing here depends on a timer of this page, which a
+// browser slows down when nobody sees it.
+${SUITS}
+let sceneWindow, link, heardAt = 0;
+// The present scene with its number, and the number that the window holds.
+let scene = null, number = 1, held = 0;
+function put(value) {
+  scene = value;
+  number++;
+}
+function tellWindow() {
+  if (!link || over) return;
+  const paused = !good || document.hidden;
+  // An empty window needs no right, and a picture does.
+  const more = held !== number && (scene === null || !paused);
+  if (more) held = number;
+  link.postMessage({ type: "state", paused, ...(more && { number, scene }) });
+}
+function endWindow() {
+  if (link) link.postMessage({ type: "end" });
+  if (sceneWindow) sceneWindow.close();
+  link = sceneWindow = undefined;
+  scene = null;
+}
+function showScene({ id, scene: value, lost }) {
+  const answer = (status) => post({ type: "answer", id, answer: { status } });
+  if (lost !== (taken && !second)) return answer("replaced");
+  const right = !!config.scene && (value === null || (suits(value, config.scene) && new TextEncoder().encode(JSON.stringify(value)).length <= 65536));
+  put(right ? value : null);
+  tellWindow();
+  answer(right ? "ok" : "invalid");
+}
+if (el("window")) {
+  el("window").onclick = () => {
+    if (link && !sceneWindow.closed && Date.now() - heardAt < 5 * SECOND) return sceneWindow.focus();
+    if (sceneWindow) sceneWindow.close();
+    link = undefined;
+    sceneWindow = open(config.sceneWindow, "_blank", "popup,width=1280,height=720");
+    note(sceneWindow ? "" : config.text.blocked);
+  };
+  // The frame can write to this page too: only the window that the button opened is heard.
+  addEventListener("message", ({ source, origin, data, ports }) => {
+    if (over || link || !sceneWindow || source !== sceneWindow || origin !== location.origin || data !== "weft.scene" || !ports[0]) return;
+    link = ports[0];
+    held = 0;
+    heardAt = Date.now();
+    link.onmessage = ({ data }) => {
+      if (data.type === "end") return void (link = undefined);
+      heardAt = Date.now();
+      held = data.held;
+      tellWindow();
+    };
+    tellWindow();
+  });
 }
 
 const closed = (value, rules) =>
@@ -461,7 +544,7 @@ async function call({ id, operation, input, person }) {
   if (value.status === "permission_lost" || value.status.startsWith("plugin_")) check();
 }
 
-function open() {
+function start() {
   startedAt = Date.now();
   mark(location.pathname);
   frame = document.createElement("iframe");
@@ -489,10 +572,13 @@ addEventListener("pagehide", () => {
   next();
   if (frame) frame.remove();
   mark("");
+  endWindow();
 });
 addEventListener("pageshow", (event) => { if (event.persisted) location.reload(); });
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) { back(); tick(); }
+  if (document.hidden) return tellWindow();
+  back();
+  tick();
 });
 addEventListener("online", () => check());
 // The keyboard of a tablet covers part of the page: keep the frame in the part that is seen.
@@ -502,7 +588,7 @@ if (window.visualViewport) visualViewport.addEventListener("resize", () => {
 
 if (!isSecureContext) end("insecure");
 else if (marked()) end("interrupted");
-else open();
+else start();
 el("title").focus();
 setInterval(tick, SECOND);
 `;

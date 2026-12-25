@@ -38,16 +38,50 @@ const make = (name, attributes = {}, text = "") => {
   return node;
 };
 
-weft.opened.then(({ locale, colorScheme }) => {
+// The style follows the theme by itself. This tells the browser how to draw its own controls.
+weft.onTheme(({ mode }) => {
+  document.documentElement.style.colorScheme = mode;
+});
+
+weft.opened.then(({ locale, view }) => {
   const text = TEXT[locale];
   const say = (key, values = {}) =>
     text[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
   document.documentElement.lang = locale;
-  document.documentElement.dataset.scheme = colorScheme;
 
-  const choice = { width: 60, pieces: 2 };
   const picture = document.createElementNS(SVG, "svg");
   picture.setAttribute("role", "img");
+  function drawPicture({ width, pieces }) {
+    const gap = 8;
+    picture.setAttribute("viewBox", `0 0 ${pieces * (width + gap) + gap} 140`);
+    picture.setAttribute("aria-label", say("picture", { width, pieces }));
+    picture.replaceChildren(
+      ...Array.from({ length: pieces }, (_, index) => {
+        const panel = document.createElementNS(SVG, "rect");
+        panel.setAttribute("x", String(gap + index * (width + gap)));
+        panel.setAttribute("y", "10");
+        panel.setAttribute("width", String(width));
+        panel.setAttribute("height", "120");
+        panel.setAttribute("rx", "3");
+        return panel;
+      }),
+    );
+  }
+
+  // The second window has only the picture and its words, for people who look from far away.
+  if (view === "scene") {
+    const words = make("p", { class: "words" });
+    const shown = make("main", { class: "scene" });
+    shown.append(picture, words);
+    weft.onScene((scene) => {
+      drawPicture(scene);
+      words.textContent = say("picture", scene);
+      document.body.replaceChildren(shown);
+    });
+    return;
+  }
+
+  const choice = { width: 60, pieces: 2 };
   const heading = make("h1", {}, text.title);
   const width = make("input", {
     type: "range",
@@ -69,20 +103,9 @@ weft.opened.then(({ locale, colorScheme }) => {
     count.textContent = String(choice.pieces);
     fewer.disabled = choice.pieces === 1;
     more.disabled = choice.pieces === 6;
-    const gap = 8;
-    picture.setAttribute("viewBox", `0 0 ${choice.pieces * (choice.width + gap) + gap} 140`);
-    picture.setAttribute("aria-label", say("picture", choice));
-    picture.replaceChildren(
-      ...Array.from({ length: choice.pieces }, (_, index) => {
-        const panel = document.createElementNS(SVG, "rect");
-        panel.setAttribute("x", String(gap + index * (choice.width + gap)));
-        panel.setAttribute("y", "10");
-        panel.setAttribute("width", String(choice.width));
-        panel.setAttribute("height", "120");
-        panel.setAttribute("rx", "3");
-        return panel;
-      }),
-    );
+    drawPicture(choice);
+    // Weft keeps the newest scene for a second window, also when none is open yet.
+    weft.show({ ...choice });
   }
 
   width.addEventListener("input", () => {

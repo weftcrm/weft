@@ -1,11 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { spawn } from "node:child_process";
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
-import { chmod, mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { statSync } from "node:fs";
+import { chmod, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
+import {
+  MAX_DRAWINGS_BYTES,
+  MAX_FONT_BYTES,
+  MAX_STYLE_BYTES,
+  THEME_COLORS,
+} from "@weft/plugin-manifest";
 import type { RpcRequest, RpcResponse } from "@weft/plugin-sdk";
+import { type CompanyTheme, DEFAULT_THEME, PRESETS } from "@weft/theme";
 import pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
@@ -42,7 +50,9 @@ import {
   personalDocumentLive,
   personalDocuments,
   pluginsWithUnreadableScreens,
+  pluginTheme,
   RUNTIME_ROLE,
+  readAppearance,
   readContactTake,
   readPluginScreen,
   readPluginScreenAs,
@@ -50,6 +60,8 @@ import {
   releasePluginContext,
   restorePlugin,
   runInteractiveOperation,
+  setCompanyTheme,
+  setPersonAppearance,
   setPersonRoles,
   setPersonSites,
   sweepPlugins,
@@ -104,7 +116,17 @@ const trust = parsePrivateTrustConfig(
     publishers: { bottega: [publisher.publicKey] },
   }),
 );
-const options = () => ({ store, trust });
+const FONTS = join(import.meta.dirname, "../../../../apps/web/app/fonts");
+/** The fonts that a document asked for, read as the web application reads them. */
+let fonts: string[] = [];
+const options = () => ({
+  store,
+  trust,
+  font: (key: string) => {
+    fonts.push(key);
+    return readFile(join(FONTS, `${key}-latin-wght-normal.woff2`));
+  },
+});
 
 type Rpc = (method: RpcRequest["method"], params: Record<string, unknown>) => Promise<RpcResponse>;
 /** The parts of a run that a test can hold: the queue, the plugin, and the time after it. */
@@ -379,6 +401,7 @@ beforeEach(() => {
   opened = 0;
   ran = 0;
   seen = [];
+  fonts = [];
 });
 
 const contact = (name = "Anna Bianchi", siteId = site, by = seller) =>
@@ -2899,7 +2922,9 @@ it("runs the operation of the sample plugin", async () => {
   expect(frozen?.lang).toBe("it");
   expect(frozen?.content).toContain('"Schema dei pannelli"');
   expect(JSON.parse(frozen?.template ?? "")).toMatchObject({
-    style: expect.stringContaining("article{--ink:#1f2933;"),
+    style: expect.stringContaining("article{--edge:#52606d;color:var(--weft-text-primary);"),
+    theme: pluginTheme(DEFAULT_THEME, "light"),
+    themeFont: (await readFile(join(FONTS, "inter-latin-wght-normal.woff2"))).toString("base64"),
     drawings: { shapes: { board: expect.any(Array) } },
     fonts: [],
   });
@@ -2970,7 +2995,11 @@ describe("a personal document", () => {
         contact: id,
         lang: "en",
         content: JSON.stringify(tree()),
-        template: '{"style":"h1{color:#123456}","fonts":[]}',
+        template: JSON.stringify({
+          style: "h1{color:#123456}",
+          fonts: [],
+          theme: pluginTheme(DEFAULT_THEME, "light"),
+        }),
       },
     ]);
     expect(await listed(id)).toMatchObject([{ id: frozen?.id, title: REPORT, document: "report" }]);
@@ -2989,6 +3018,125 @@ describe("a personal document", () => {
     );
     expect(facts.rows).toHaveLength(2);
     expect(JSON.stringify(facts.rows)).not.toContain("Report");
+  });
+
+  /** The company takes another look. */
+  const paint = async (theme: CompanyTheme) => {
+    const { themeRevision } = await readAppearance(business, company, owner);
+    await setCompanyTheme(business, company, owner, { ...theme, expectedRevision: themeRevision });
+  };
+
+  it("keeps the look of the company as it was, and gives the same one to the plugin", async () => {
+    const id = await agreed();
+    let frame: Record<string, unknown> = {};
+    const look = async () => {
+      stage.plugin = async (input) => {
+        frame = input;
+        // The look changes while the plugin works: both keep the one of the start.
+        await paint({ ...PRESETS.indigo, radius: 1 });
+        return tree();
+      };
+      const answer = await call(id, report);
+      if (answer.status !== "ok") throw new Error(answer.status);
+      return String(answer.output.document);
+    };
+    const drawn = (document: string) =>
+      openPersonalDocument(business, company, seller, id, document);
+    try {
+      await install(
+        "1.1.1",
+        /^upgraded$/,
+        "h1 { color: var(--weft-accent-text); }" +
+          " p { font-family: var(--weft-font); border-radius: var(--weft-radius); }",
+      );
+      await paint(PRESETS.warm);
+      // Paper is white, whatever the person chose for the screen.
+      await setPersonAppearance(business, company, seller, { mode: "dark", singleKey: true });
+      const first = await look();
+      const warm = pluginTheme(PRESETS.warm, "light");
+      expect(frame.theme).toEqual(warm);
+      expect(warm).toMatchObject({ mode: "light", radius: 10, font: "nunito", textScale: 1.12 });
+      expect(Object.keys(warm.colors)).toEqual([...THEME_COLORS]);
+      expect(fonts).toEqual(["nunito"]);
+      const kept = await drawn(first);
+      expect(kept?.vars).toMatchObject({
+        "--weft-accent-text": warm.colors["accent-text"],
+        "--weft-radius": "10px",
+        "--weft-text-scale": "1.12",
+      });
+      expect(kept?.fonts).toMatchObject([{ weight: "100 900", style: "normal" }]);
+
+      // Another look changes the next document, and nothing in the first one.
+      await paint(PRESETS.sober);
+      const second = await look();
+      expect((await drawn(second))?.vars["--weft-text-scale"]).toBe("0.92");
+      expect(fonts).toEqual(["nunito", "ibm-plex-sans"]);
+      expect(await drawn(first)).toEqual(kept);
+
+      // A style that does not use the font does not carry it.
+      await install("1.1.2", /^upgraded$/, "h1 { color: var(--weft-accent-text); }");
+      expect((await drawn(await look()))?.fonts).toEqual([]);
+      expect(fonts).toHaveLength(2);
+      // Only a document has a look to keep.
+      stage.plugin = async (input) => {
+        frame = input as typeof frame;
+        return {};
+      };
+      expect(await call(id, { operation: "panels.look@1", key: undefined })).toMatchObject({
+        status: "ok",
+      });
+      expect(frame).not.toHaveProperty("theme");
+    } finally {
+      await paint(DEFAULT_THEME);
+      await setPersonAppearance(business, company, seller, { mode: "system", singleKey: true });
+      await install("1.1.3");
+    }
+  });
+
+  it("starts nothing for a document when the look or the font cannot be read", async () => {
+    const id = await agreed();
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    stage.plugin = async () => tree();
+    ran = 0;
+    try {
+      // The inner function: the business role holds no right on it, so its connections stay good.
+      await admin.query("alter function weft.appearance_for_base() rename to appearance_away");
+      expect(await call(id, report)).toEqual({ status: "unavailable" });
+      await admin.query("alter function weft.appearance_away() rename to appearance_for_base");
+      await install("1.1.4", /^upgraded$/, "h1 { font-family: var(--weft-font); }");
+      const request = { pluginId: PLUGIN, contactId: id, ...report, input: { width: 21 } };
+      const answer = await runInteractiveOperation(
+        business,
+        jobs,
+        company,
+        seller,
+        { ...request, key: randomUUID(), signal: new AbortController().signal },
+        { store, trust, font: () => Promise.reject(new Error("no such file")) },
+      );
+      expect(answer).toEqual({ status: "unavailable" });
+      expect([opened, ran, await stored(id)]).toEqual([0, 0, []]);
+      expect(error).toHaveBeenCalledTimes(2);
+      expect((await call(id, report)).status).toBe("ok");
+    } finally {
+      error.mockRestore();
+      await install("1.1.5");
+    }
+  });
+
+  it("keeps the largest style, drawings and fonts together with the font of the company", () => {
+    // PostgreSQL takes 524288 bytes for one template.
+    const largest = ["geist", "ibm-plex-sans", "inter", "nunito"].map(
+      (key) => statSync(join(FONTS, `${key}-latin-wght-normal.woff2`)).size,
+    );
+    const base64 = (bytes: number) => Math.ceil(bytes / 3) * 4;
+    const theme = JSON.stringify(pluginTheme(PRESETS.sober, "light")).length;
+    const all =
+      MAX_STYLE_BYTES +
+      MAX_DRAWINGS_BYTES +
+      base64(MAX_FONT_BYTES) +
+      base64(Math.max(...largest)) +
+      theme;
+    expect(all).toBeLessThan(524_288 - 32_768);
   });
 
   it("holds three names when the card asks for them, and gives them to nothing else", async () => {
@@ -3746,6 +3894,7 @@ describe("a personal document", () => {
         ["p", {}, {}, ["Fit"]],
       ],
       style: expect.stringMatching(/^h1\{color:#\d{6}\}$/),
+      vars: expect.objectContaining({ "--weft-text-scale": "1" }),
       fonts: [],
     });
     expect(await personalDocuments(business, company, seller, id)).toMatchObject([
@@ -4538,6 +4687,7 @@ describe("screens of the sample plugin", () => {
       },
       lines: {},
       people: 1,
+      scene: JSON.parse(all["manifest.json"]).screens[0].scene,
     });
     expect(await read("other")).toEqual({ status: "missing" });
     // The runner opens only `.mjs` files, so no file of a screen can ever be its program.

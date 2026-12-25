@@ -6,6 +6,7 @@ import { authSettings } from "../../../../../../lib/auth";
 import { instanceCompanyId } from "../../../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../../../lib/database";
 import { logEvent } from "../../../../../../lib/log";
+import { readThemes } from "../../../../../../lib/plugin-screen/dress";
 import { screenPage, screenRefusal } from "../../../../../../lib/plugin-screen/page";
 import { localeOf, refusalPage } from "../../../../../../lib/refusal";
 import { ForbiddenError, requirePerson } from "../../../../../../lib/visitor";
@@ -33,8 +34,9 @@ export async function GET(
       await delay(wait);
       live = await ask();
     }
-    if (live.status !== "ok") return screenRefusal(locale, contactId, origin, live.status);
-    return screenPage({ origin, locale, pluginId, contactId, live });
+    const themes = await readThemes(pool, company, person);
+    if (live.status !== "ok") return screenRefusal(locale, contactId, origin, live.status, themes);
+    return screenPage({ origin, locale, pluginId, contactId, live, themes });
   } catch (error) {
     if (error instanceof ForbiddenError) return refusalPage(request.headers, 403);
     logEvent("plugins.unavailable", error);

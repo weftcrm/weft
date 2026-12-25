@@ -1,15 +1,11 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
+/* Weft sets the colours, the corner, the font and the text size of the company, and changes them
+   while the screen is open. Only the wood is ours. */
 :root {
-  --ink: #24211c;
-  --paper: #fbf8f2;
+  --ink: var(--weft-text-primary);
+  --paper: var(--weft-bg-surface);
   --wood: #b98a52;
-  color-scheme: light;
-}
-:root[data-scheme="dark"] {
-  --ink: #f3eee4;
-  --paper: #1d1b18;
-  --wood: #d3a569;
-  color-scheme: dark;
+  font-size: calc(100% * var(--weft-text-scale));
 }
 * {
   box-sizing: border-box;
@@ -18,9 +14,7 @@ body {
   margin: 0;
   color: var(--ink);
   background: var(--paper);
-  font:
-    1.25rem / 1.4 system-ui,
-    sans-serif;
+  font: 1.25rem / 1.4 var(--weft-font);
 }
 main {
   display: grid;
@@ -60,8 +54,9 @@ p {
 }
 input {
   width: 100%;
+  margin: 0;
   min-height: 48px;
-  accent-color: var(--wood);
+  accent-color: var(--weft-accent-default);
 }
 label {
   display: grid;
@@ -69,8 +64,8 @@ label {
 }
 select {
   min-height: 48px;
-  border: 2px solid var(--ink);
-  border-radius: 0.5rem;
+  border: 2px solid var(--weft-line-control);
+  border-radius: var(--weft-radius);
   padding: 0 0.75rem;
   color: inherit;
   background: var(--paper);
@@ -79,8 +74,8 @@ select {
 button {
   min-width: 56px;
   min-height: 56px;
-  border: 2px solid var(--ink);
-  border-radius: 0.5rem;
+  border: 2px solid var(--weft-line-control);
+  border-radius: var(--weft-radius);
   color: inherit;
   background: transparent;
   font: inherit;
@@ -90,13 +85,14 @@ button[aria-disabled="true"] {
   opacity: 0.45;
 }
 button.ask {
-  color: var(--paper);
-  background: var(--ink);
+  border-color: transparent;
+  color: var(--weft-accent-on);
+  background: var(--weft-accent-default);
 }
 button:focus-visible,
 select:focus-visible,
 input:focus-visible {
-  outline: 3px solid var(--wood);
+  outline: 3px solid var(--weft-focus-ring);
   outline-offset: 3px;
 }
 .pieces {
@@ -104,6 +100,20 @@ input:focus-visible {
   flex-wrap: wrap;
   gap: 1rem;
   align-items: center;
+}
+main.scene {
+  grid-template-columns: 1fr;
+  gap: 2vh;
+  height: 100vh;
+  align-content: center;
+}
+.scene svg {
+  height: 70vh;
+}
+.scene .words {
+  min-height: 0;
+  font-size: clamp(1.75rem, 4vw, 5rem);
+  text-align: center;
 }
 @media (orientation: portrait) {
   main {
