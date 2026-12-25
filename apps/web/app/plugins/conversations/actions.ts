@@ -15,6 +15,7 @@ import {
   whatsappManage,
   whatsappMedia,
 } from "@weft/core";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { instanceCompanyId } from "../../../lib/company";
@@ -246,5 +247,8 @@ export async function whatsappAction(form: FormData) {
         : `${INBOX_PATH}?notice=error`,
     );
   }
+  // A row opens this address with #conversation. When only the hash changes, the router keeps
+  // the page of before: who takes a conversation would not get the reply form.
+  revalidatePath(INBOX_PATH);
   redirect(thread ? INBOX_PATH + "?thread=" + encodeURIComponent(thread) : INBOX_PATH);
 }
