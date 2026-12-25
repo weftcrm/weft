@@ -375,6 +375,44 @@ export async function sendConversationReply(
   return status ? { ...result, deliveryStatus: status } : result;
 }
 
+/**
+ * Sends again, as the person's own message, a reply that did not leave because
+ * the contact passed to them first. Its key names that reply, so it goes once.
+ */
+export async function sendConversationReplyAgain(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  input: { readonly threadId: string; readonly messageId: string } & Pick<
+    Parameters<typeof sendConversationReply>[3],
+    "transport" | "whatsappTransport"
+  >,
+): Promise<SendMessageResult> {
+  const { messageId, ...rest } = input;
+  const thread = await readConversationThread(pool, company, actor, input.threadId);
+  const message = thread?.messages.find(({ id }) => id === messageId);
+  if (!message || !canSendAgain(message)) throw new RangeError("Invalid reply");
+  return sendConversationReply(pool, company, actor, {
+    ...rest,
+    clientKey: `again:${message.id}`,
+    body: message.body,
+    ...(message.attachmentFileId ? { attachmentFileId: message.attachmentFileId } : {}),
+  });
+}
+
+/**
+ * An ordinary reply the hand-over of its contact stopped. A quote letter and a
+ * reminder have their own way to leave again; the text of an approved template
+ * is only its name and language.
+ */
+export function canSendAgain(message: ConversationMessageRow): boolean {
+  return (
+    message.webFailure === "handed_over" &&
+    !/^(quote-letter|reminder):/.test(message.clientKey ?? "") &&
+    !/^\w{1,128} \([\w-]{2,16}\)$/.test(message.body)
+  );
+}
+
 export async function listConversationAlerts(
   pool: pg.Pool,
   company: string,

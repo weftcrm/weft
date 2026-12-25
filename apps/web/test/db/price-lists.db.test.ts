@@ -471,7 +471,9 @@ it("explains a file of prices, imports it whole, and writes nothing the second t
       refused: [],
     },
   });
-  expect(exam.said).not.toMatch(/Winter|Bench|Pine|123|private-name/);
+  // The digest may hold "123" by chance.
+  expect(exam.digest).toMatch(/^[0-9a-f]{64}$/);
+  expect(exam.said.replaceAll(exam.digest, "")).not.toMatch(/Winter|Bench|Pine|123|private-name/);
   expect(await held()).toEqual(before);
 
   const barrier = vi.mocked(gate.targetBarrierStatus);

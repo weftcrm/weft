@@ -23,6 +23,7 @@ export {
   type ConversationThreadDetail,
   type ConversationWaitRule,
   type CrossSiteDuplicateNotice,
+  canSendAgain,
   changeConversationEnrollment,
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
@@ -49,6 +50,7 @@ export {
   saveConversationTemplate,
   saveConversationWaitRule,
   sendConversationReply,
+  sendConversationReplyAgain,
   sequenceStepClientKey,
   setConversationChannelActive,
 } from "./conversations.ts";
@@ -106,6 +108,23 @@ export {
 } from "./audit.ts";
 export type { AuthorizationContext, Decision, DenialReason } from "./authorize.ts";
 export { readAppOrigin } from "./base-url.ts";
+export {
+  type ContactHandover,
+  HANDOVER_FAMILY_LIMIT,
+  HANDOVER_STOPS,
+  type HandoverInput,
+  type HandoverStop,
+  handOverContact,
+  readContactHandover,
+  readContactHolder,
+  readContactTake,
+  TAKE_LIMIT,
+  type TakeMarks,
+  type TakeOffer,
+  type TakeResult,
+  takeContact,
+  takeMarks,
+} from "./contact-handover.ts";
 export {
   type ContactRelationChange,
   type ContactRelations,
@@ -204,6 +223,7 @@ export {
   authorize,
   CONTACT_BECAME_CUSTOMER_REF,
   CONTACT_CREATED_REF,
+  CONTACT_HANDED_OVER_REF,
   CONTACT_IMPORT_CONFLICT_REF,
   CONTACT_IMPORTED_REF,
   CONTACT_MERGED_REF,
@@ -212,6 +232,7 @@ export {
   CONTACT_STATUS_CREATED_REF,
   CONTACT_STATUS_EDITED_REF,
   CONTACT_STATUS_MOVED_REF,
+  CONTACT_TAKEN_REF,
   CONTACT_UNMERGED_REF,
   CORE_ACTIONS,
   type CountedCheck,
@@ -471,6 +492,12 @@ export {
   personalDocumentLive,
   personalDocuments,
 } from "./personal-document.ts";
+export {
+  type DocumentLink,
+  linkedDocumentLive,
+  openLinkedDocument,
+  personalDocumentLink,
+} from "./personal-document-link.ts";
 export {
   issuePluginContext,
   listPluginRecords,
@@ -858,6 +885,7 @@ export {
   type ActorHistory,
   AUDIT_REASON_LIMIT,
   changeContactPhone,
+  GiverLeftError,
   HistoryInputError,
   type HistoryKind,
   historyKind,

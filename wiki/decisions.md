@@ -16,15 +16,17 @@ The receipt ID binds the proof to the recorded session. The format and SHA-256 d
 
 **Reason:** The core cannot erase purpose data it cannot name. Existing plugins may install without a declaration. Erase-promising cards stay refused until the declaration is complete.
 
-## The erasure of a whole person (0145_person_erasure)
+## The erasure of a whole person (0148_person_erasure)
 
-**2026-12-25.** [Migration 0145](../packages/core/migrations/0145_person_erasure.sql) makes the erasure of a person take the data of the plugins too. Before, any plugin record stopped the request, and the owner had no way to end it.
+**2026-12-25.** [Migration 0148](../packages/core/migrations/0148_person_erasure.sql) makes the erasure of a person take the data of the plugins too. Before, any plugin record stopped the request, and the owner had no way to end it.
 
 - **The same engine.** The request queues one erasure of the purpose engine for each plugin with data of the person, with the purpose `*`: every purpose at once. The declarations, the review of each item and the replay are the ones of [0124](#purpose-erasure-0124_purpose_erasure). When purposes disagree about whose a type is, the owner decides.
 - **All or none.** The owner confirms how many merged contacts the person has. When nothing waits, one transaction removes the last links and erases every contact, the deepest first. Quotes, contracts, after-sales documents and answers given for somebody else stop the request before any plugin data goes.
 - **What waits is closed** until the owner decides. A removed plugin whose data waits stays past its retention, and the job goes on with the other plugins.
 - **A consent that somebody else gave** for the person, such as a parent for a child, waits with its proof and its receipt. The consent that the person gave alone goes at once.
 - **Personal documents** (0143) go at the request, for every merged contact and every purpose.
+- **The links of the documents** ([0145](../packages/core/migrations/0145_personal_document_links.sql)) go with their documents. After a restore the replay closes every link that the copy holds.
+- **The notices of a contact that was given or taken** (0144, 0146) go with the contact, live and in the replay. They name who had it and who has it now.
 - **What the owner keeps** with a written reason stays after the person, with its link, and can be erased later. The page shows the reason with the name of who decided and the time, also when that person is no longer active. The day to look at it again is only a reminder. A reason written after a withdrawal is carried over.
 - **A database one migration older** has no function for that day. The app asks before the decision, because an error would undo it. It saves the decision, and the page says that the day is not saved.
 - **Records of other people** that name the person lose the parts that the card gives to the person, and the ID in them becomes the nil one. A sheet of the person alone goes whole. A shared one goes on under a person who remains.
@@ -33,9 +35,9 @@ The receipt ID binds the proof to the recorded session. The format and SHA-256 d
 
 **Reason:** A person who asks for erasure asks it of the whole company, not of each plugin.
 
-## The contacts of an erasure in the journal (0144_rights_people)
+## The contacts of an erasure in the journal (0147_rights_people)
 
-**2026-12-24.** [Migration 0144](../packages/core/migrations/0144_rights_people.sql) closes a gap of the restore. The journal named only the contact of a withdrawal, and the replay looked for the others in the merges of the restored copy. That was wrong in both directions. A copy taken before a merge gave back the data of the absorbed contact. A copy taken before a separation erased a person who had left the merge and never withdrew, and the proof of their consent too.
+**2026-12-24.** [Migration 0147](../packages/core/migrations/0147_rights_people.sql) closes a gap of the restore. The journal named only the contact of a withdrawal, and the replay looked for the others in the merges of the restored copy. That was wrong in both directions. A copy taken before a merge gave back the data of the absorbed contact. A copy taken before a separation erased a person who had left the merge and never withdrew, and the proof of their consent too.
 
 - **The names.** Operation 10 says which entry it completes, and one operation 11 for each contact follows it, also when there is one contact. For an erasure of a purpose (operation 7) they are written with the entry, and they are the contacts whose data it takes: no merge can change before it ends. For a withdrawal, a refusal, a decision of the owner and a request that waits they are written at once, and they are the contacts whose shared documents went.
 - **The replay** uses the names at the place of the entry that they complete, so a consent given again later is not touched. It never follows the merges of the copy. It adds nothing to the journal, so the copy keeps a prefix of the replica.
@@ -346,7 +348,7 @@ The runtime pool checks every new connection. It refuses an unexpected or switch
 **Limits:**
 
 - Every contact change of a company waits for the team lock, as team changes do. That is enough for one company of a few people; a finer lock can come when the load asks for it.
-- A contact cannot be changed, reassigned, shared or deleted yet, and neither action has an inverse (S19 brings undo for the actions that declare one). A note is never edited: a later note corrects it.
+- A contact cannot be changed, shared or deleted yet, and neither action has an inverse (S19 brings undo for the actions that declare one). Giving it to a colleague came with 0136 (see [A contact passes to a colleague in one transaction](#a-contact-passes-to-a-colleague-in-one-transaction)). A note is never edited: a later note corrects it.
 - The search reads every contact of the company the person may see, with no text index, for each page. A page goes on by name and id, so a contact added or renamed between two pages can be met twice or not at all, as in any list that goes on by key.
 - Moving a person to another site does not close their sessions: the next read or change answers with the sites they have then.
 - An email address is kept in ASCII: a domain written with accents is stored and shown in its IDNA form (`xn--...`), converted by Node's `domainToASCII()` label by label. Local parts beyond ASCII (SMTPUTF8) and quoted local parts are refused; they can come when a mail path that sends to them does. The check of `weft.contact_channels` is of shape only: the database has no IDNA, so it keeps an `xn--` label that does not decode, which core, the one path that writes an address, refuses. A search that is a whole address is converted the same way before it reaches the database.
@@ -1592,6 +1594,33 @@ The opening message carries `view: "full"`. A second window with the scene alone
 
 Heavy images are left for later, as a separate signed pack. They can arrive through the same message channel, so nothing of this design has to change.
 
+## A contact passes to a colleague in one transaction
+
+**2026-12-24.** The person in charge of a contact, the owner or the site manager gives it to a colleague of its site. `weft.contact_hand_over` ([0144](../packages/core/migrations/0144_contact_handover.sql)) is the only function that does it. It changes the assignee and moves the open tasks, the future calls and meetings, the open after-sales cases and the sequences of the former person. It ends that person's quote links, signing requests and record shares, stops their replies that have not left, takes the contact out of the Meta queue and writes one notification for each of the two people. The action `core.contact.handed_over@1` keeps from whom, to whom, the reason and the ids of what moved for 365 days.
+
+**Reason:** access follows the assignee, so a change of the assignee alone would leave work on an agenda that nobody reads any more. One function for every movement means that a later way to pass a contact cannot forget one. Its reason is `given`. Taking a contact will add a second reason to the same function.
+
+- The right is an update field of its own, `assignee`, as the relations are. Adding it changes no rule that asks for every field of a contact, and no visibility.
+- `weft.contact_receiver_allowed` decides who can receive: active, at the site of the contact, with a role that reads and updates its notes and activities. A contact with an open personal data request goes to an owner only, because the owner in charge closes that request.
+- An owner or a site manager may give a contact to themselves, and so read its restricted text. The former person gets the notification in any case.
+- The call names the person in charge that the page showed. If the contact passed to someone else first, the function refuses with 55006 and the page says who has it now. A person who can no longer read the contact learns that name only if they had the contact themselves in the last hour.
+- Relatives are follow-up calls of the same action, each with its own fact, in the same transaction. They pass all or none. The call carries the list the page showed, and the function reads the links again under the lock: a different list refuses everything (55006, constraint `family`). When the giver cannot give one relative, the page gets no list at all and does not say who or why.
+- No movement asks a function that filters what somebody reads. `weft.contact_handover_left` counts the rows still in the name of the former person at the end, and one row refuses the whole hand-over (55006, constraint `stays`). The rights on a case come from `weft.after_access_rights`, which does not look at the state of the plugin: work moves also while a plugin is off.
+- The confirmation and the save ask the same question about a line, `weft.contact_line_open`, also for a sequence without a thread.
+- A reply still `queued` becomes `failed` with `web_failure` `handed_over`. The sender claims only a queued reply, under the same team lock, so a reply leaves or stops and never both. Sending again is a new message whose key names the stopped one, so it goes once.
+- Only who has every contact named by a restricted activity reads it (0097). An open one that also names a contact outside the hand-over would be lost to everybody, so `weft.contact_shared_work` finds it before the move: it goes to the first of the other contacts, by id, with the former person, and its links to the contacts that pass get an `ended_at`. The fact of the hand-over keeps `stays:` with the id of the activity. An activity that nobody read before is not touched and not counted. When a merge is undone after a hand-over, an open activity that names both contacts keeps only the link to the one it goes with.
+- A change of the person in charge closes every open consent request of the contact, whoever made it (0109). The hand-over keeps that rule.
+- The triggers that a hand-over passes (a restricted activity, one notification instead of many) recognise it by its own row in `weft.team_effects`, which only `weft.team_effect` writes. A setting of the session would be a door for any other call.
+- The undo of a merge compares the rows the merge moved. A hand-over refreshes that mark on the rows that were intact, so its own change does not block the undo, and a change made by a person still does. When the merge is undone, open activities and cases that go back also return to the person of that contact.
+- The undo is the same action the other way. It is offered on the latest hand-over only, and it asks the same questions about the person who gets the contact back.
+
+**Limits:**
+
+- The mailbox of the former person stays closed to the new one.
+- A restricted activity that also names a contact of another person stays closed to the new one.
+- Contacts pass one at a time with their relatives, up to 10. There is no list for a colleague who leaves.
+- External assistants cannot call the action.
+
 ## A personal document is a checked tree that never changes
 
 **2026-12-24.** An interactive operation can name a `document` in place of an `outputSchema`: its answer is one finished page about one contact. The core checks the answer against closed lists, freezes it with the style, the fonts and the drawings of the signed package, and saves it in the transaction that saves the records and the key of the call. Nobody can change it afterwards, and no code of the plugin runs when it is read. [0143](../packages/core/migrations/0143_personal_documents.sql) has the tables and what the page, the print and the export need. It needs no dependency.
@@ -1613,4 +1642,21 @@ Heavy images are left for later, as a separate signed pack. They can arrive thro
 - **The title.** It is the same for every document, because it goes on paper, in the name of a file and in the history of a browser.
 - **The print.** The button asks the server first: the same statement that weighs the right writes the fact. The print opens only with an answer that came within 5 seconds and in the present period. So the fact says that a print was asked, not that it was made. A print from the menu of the browser cannot wait, so the page reports it while it happens. The guide says so. The fact is on the contact that shows the document at that moment, because after a merge nobody may act on the other one, and it names the document, so the export finds it.
 - **The export.** One HTML file for each document, with its style and fonts, written from the same nodes as the page. An export is already for an owner in charge of the contact alone. If that owner may not read the notes there is no file, and a review. The state of the consent is proved again when the file is ready, as the last question before the answer. A withdrawal that ends in the same instant in which the copy leaves cannot be told from one that arrives a moment later, so nothing promises to stop it. While a withdrawal waits for a decision the export holds the word that a document is being checked, and not its content. A removed plugin is another case: the removal is not a decision of the person, who keeps the right to a copy until the deletion.
+- **The link of the person.** [0145](../packages/core/migrations/0145_personal_document_links.sql) keeps one row for each document with the SHA-256 of 32 random bytes. The secret is after the `#`, and only the script of the page sends it, in the body. A link that was closed or replaced leaves no row, so the page has nothing to tell apart, and a refusal waits for a whole number of 200 milliseconds. The link alone is enough: a code by SMS would need the number of a person who may only have shown up in a shop. It lasts 30 days and is shown once. A renewal makes another one, because the first cannot be read again.
+- **What closes a link.** It goes with the row of its document. Triggers close it in the transactions that leave the document: a merge and its undoing, the removal of the plugin and an erasure in review. A restore closes all of them, because a copy can hold a link that somebody closed later. A hand-over ([0144](../packages/core/migrations/0144_contact_handover.sql)) closes none. The quote links that it ends say on whose behalf they were sent, and a document link names nobody: it is of the person, who may have it at home. The rights follow the assignee, so the new person renews or closes it and the former one cannot. The act of making one takes the lock of a withdrawal, so it comes before it or finds no document.
+- **The page of the link.** It is the page of the document with another bar and other words. The limits, the secret and the QR code are those of the consent page, and `capabilityDoor` holds the limits of both. The visits of the person leave no trace, because a history of when somebody reads about themselves is more than the company needs.
+- **The code on the tablet.** It is 34 rem wide, more than 10 cm on a tablet, for a phone at one metre. It leaves the screen after three minutes and with the page. The policy closes the clipboard to scripts, so the button copies the selected address, and says how to do it by hand when the browser refuses.
 - **The removal of the plugin.** `weft.personal_document_remove` compares the number that the person accepted with the present one in the transaction that removes the plugin, after the lock that a save takes too. `weft.plugin_change` goes through it with no document accepted, so there is one road.
+
+## A colleague takes a contact with what the customer says
+
+**2026-12-24.** The owner decided that a salesperson takes the customer of a colleague of the same site alone, at once, with a notice to the colleague and to the people responsible. `weft.contact_take` ([0146](../packages/core/migrations/0146_contact_take.sql)) proves that right and calls the move of 0144 with the reason `taken`. There is one road for the rows.
+
+- The proof is the whole phone number or email address of the customer, compared by the keys of the check on duplicates (0017), and the name when more contacts share it. The save asks for it again, so an id of a contact is never enough.
+- The right is that of adding a contact with a role that hears of possible duplicates. The person does not read the contact yet, so no right on the row can be asked before.
+- The browser never holds an id of the contact, of its relatives or of a person: it holds two digests of what the person read, and the server compares them with a new answer.
+- The check on duplicates answers "can be taken" in its own transaction, for the unit it has already spent. The offer and the confirmation spend one each, so a guess of a number costs what it cost before.
+- The limit of ten in 24 hours counts the recorded facts, after the team lock: one for each contact, relatives included. It is asked before the contact and not before its relatives, so the last take may go over ten and a large family is never impossible.
+- A contact of a person who is not active can be taken: the customer who comes back must find somebody who serves them. That person can lose a contact and never receive one, so `weft.contact_giver_left` gives the reason to who could have chosen the undo, in the history and in the answer to an older page.
+- `weft.contact_take` and the offer ask for a web session. The assistant role has neither function, and the tool catalogue excludes both.
+- The undo is `core.contact.handed_over@1`: a contact is given back, never taken back.

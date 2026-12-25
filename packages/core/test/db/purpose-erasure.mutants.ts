@@ -1109,6 +1109,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "order by not coalesce(",
   ),
   person_retention: m("weft.sweep_plugin_installations()", "and e.status<>'done')", "and false)"),
+  person_notices: m("weft.erase_subject(uuid)", "if result then", "if false then"),
   person_every_purpose: m("weft.purpose_is(text,text)", "mine='*' or ", ""),
 };
 

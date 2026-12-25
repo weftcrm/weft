@@ -367,6 +367,11 @@ begin
   started := weft.purpose_engine_begin();
   perform weft.person_unlink(weft.erasing_people(p_subject));
   result := weft.erase_subject_before_purpose(p_subject);
+  -- The notices of a contact that was given or taken (0144, 0146) name who had it.
+  if result then
+    delete from weft.notifications where company_id=weft.require_company() and subject_id=p_subject
+      and kind in ('contact_received','contact_lost','contact_taken','contact_taken_team');
+  end if;
   perform weft.purpose_engine_end(started);
   return result;
 end $$;

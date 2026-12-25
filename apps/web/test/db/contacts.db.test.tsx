@@ -59,12 +59,16 @@ import {
   checkDuplicatesAction,
   createContactAction,
   findContactsAction,
+  handOverAction,
   mergeAction,
+  offerTakeAction,
   setStatusAction,
+  takeContactAction,
   unmergeAction,
 } from "../../app/contacts/actions";
 import NewContactPage from "../../app/contacts/new/page";
 import { viewer } from "../../app/contacts/read";
+import { undoHistoryAction } from "../../app/history/actions";
 import { POST as pluginAction } from "../../app/plugins/[pluginId]/actions/route";
 import {
   addPerson,
@@ -1398,6 +1402,231 @@ describe("bulk status and saved views on the list", () => {
     expectLacks(html, "Contacts shown:");
     expectLacks(html, 'aria-label="Saved views"');
     expectLacks(html, 'aria-label="Find contacts"');
+  });
+});
+
+describe("handing a contact over on the web", () => {
+  it("lets Giulia give Bruno and his family to a colleague, who gives him back from the history", async () => {
+    const nora = { name: "Nora", email: "nora@example.test", password: "una password per Nora" };
+    as(full.marco);
+    await expectEnds(addPerson(form({ ...nora, confirm: nora.password })), {
+      redirect: "/settings?done=person#team",
+    });
+    const id = await idOf(nora.email);
+    const giulia = await idOf(GIULIA.email);
+    as(full.marco);
+    await expectEnds(setRoles(form({ person: id, role: await readyRole("sales") })), {
+      redirect: "/settings?done=roles#team",
+    });
+    as(full.marco);
+    await expectEnds(setSites(form({ person: id, site: sites.Milano as string })), {
+      redirect: "/settings?done=sites#team",
+    });
+    const add = async (name: string) => {
+      as(full.giulia);
+      await createContactAction(form({ kind: "person", name, site: sites.Milano as string })).catch(
+        () => undefined,
+      );
+      return contactNamed(name);
+    };
+    const bruno = await add("Bruno");
+    const wife = await add("Bruna");
+    const son = await add("Bruno junior");
+    await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+    for (const relative of [wife, son])
+      await admin.query(
+        "insert into weft.contact_relations(company_id,first_id,second_id,type,revision) values($1,least($2::uuid,$3::uuid),greatest($2::uuid,$3::uuid),'family',gen_random_uuid())",
+        [company, bruno, relative],
+      );
+    // The page of a read-only colleague and of the giver, before and after the choice.
+    expectLacks(await page(full.carla, bruno), "Give to a colleague");
+    const first = await page(full.giulia, bruno);
+    expectHolds(first, 'name="giveTo"');
+    expectHolds(first, ">Nora</option>");
+    expectLacks(first, ">Luca</option>");
+    const second = await page(full.giulia, bruno, { giveTo: id });
+    expectHolds(second, "Give to Nora");
+    expectHolds(second, "Nothing stops.");
+    // One box for the whole family, with what the save finds again.
+    expectHolds(second, `value="${wife}:${giulia},${son}:${giulia}"`);
+    expectHolds(second, "Linked relatives too: Bruna, Bruno junior");
+    expect(second.split('name="family"').length, "one box").toBe(2);
+    expectLacks(second, "restricted activit");
+    // A restricted task about Bruno and his wife stays when only one of them passes.
+    const task = randomUUID();
+    await admin.query("set session_replication_role=replica");
+    await admin.query(
+      `insert into weft.activities(company_id,id,contact_id,origin_id,kind,title,assignee,created_by,scheduled_at,scheduled_local,time_zone)
+       values($1,$2,$3,$3,'task','Private words',$4,$4,now()+interval '1 day','2030-01-01','UTC')`,
+      [company, task, bruno, giulia],
+    );
+    for (const named of [bruno, wife])
+      await admin.query(
+        "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'activity',$2,$3,'manual','health',true)",
+        [company, task, named],
+      );
+    await admin.query("reset session_replication_role");
+    const stays = await page(full.giulia, bruno, { giveTo: id });
+    expectHolds(
+      stays,
+      'data-stays="alone">A restricted activity that also concerns another contact stays with you.</p>',
+    );
+    expectLacks(stays, 'data-stays="together"');
+
+    const entries = { contact: bruno, from: giulia, to: id, return: "/contacts?view=mine" };
+    // An older page knew only one of the two relatives.
+    as(full.giulia);
+    await expectEnds(handOverAction(form({ ...entries, family: `${wife}:${giulia}` })), {
+      redirect: `/contacts/${bruno}?handover=family&from=%2Fcontacts%3Fview%3Dmine#contact-channels`,
+    });
+    expectHolds(
+      await page(full.giulia, bruno, { handover: "family" }),
+      "The linked relatives changed in the meantime. Nothing changed.",
+    );
+    // A relative of somebody else closes the box, and the page says no more.
+    const luca = await idOf(LUCA.email);
+    await admin.query("update weft.contacts set assignee=$2 where id=$1", [son, luca]);
+    const closed = await page(full.giulia, bruno, { giveTo: id });
+    expectHolds(closed, "The linked relatives cannot pass to Nora with this contact.");
+    expect(/<input[^>]*disabled[^>]*name="family"|name="family"[^>]*disabled/.test(closed)).toBe(
+      true,
+    );
+    expectLacks(closed, `${wife}:${giulia}`);
+    await admin.query("update weft.contacts set assignee=$2 where id=$1", [son, giulia]);
+
+    as(full.giulia);
+    await expectListAnswer(
+      handOverAction(form({ ...entries, family: `${wife}:${giulia},${son}:${giulia}` })),
+      "done",
+      "handed_over",
+    );
+    expectHolds(
+      await list(full.giulia, { done: "handed_over", n: randomUUID() }),
+      "The contact now belongs to the new person.",
+    );
+    expect(
+      await count(
+        "select count(*)::integer as n from weft.contacts where id = any($1) and assignee = $2",
+        [[bruno, wife, son], id],
+      ),
+    ).toBe(3);
+
+    // Giulia still has the old page open: the list tells her who has him now.
+    as(full.giulia);
+    await expectListAnswer(handOverAction(form(entries)), "moved", bruno);
+    expectHolds(
+      await list(full.giulia, { moved: bruno, n: randomUUID() }),
+      "Meanwhile it passed to Nora. Nothing changed.",
+    );
+    expectLacks(await list(full.luca, { moved: bruno, n: randomUUID() }), "Nora");
+
+    // The owner had the old page open too, and still reads the contact.
+    as(full.marco);
+    await expectEnds(handOverAction(form(entries)), {
+      redirect: `/contacts/${bruno}?handover=passed&from=%2Fcontacts%3Fview%3Dmine#contact-channels`,
+    });
+    expectHolds(
+      await page(full.marco, bruno, { handover: "passed" }),
+      "Meanwhile it passed to Nora. Nothing changed.",
+    );
+
+    full.nora = await signIn(nora);
+    const history = await page(full.nora, bruno);
+    expectHolds(history, "From Giulia to Nora");
+    const fact = await admin.query<{ id: string }>(
+      "select id::text from weft.audit_facts where target_id = $1 and action_id = 'core.contact.handed_over' and outcome = 'succeeded'",
+      [bruno],
+    );
+    as(full.nora);
+    await expectEnds(
+      undoHistoryAction(form({ kind: "contact", record: bruno, fact: fact.rows[0]?.id as string })),
+      { redirect: "/contacts?done=handed_over" },
+    );
+    expectHolds(await page(full.giulia, bruno), "From Nora to Giulia");
+
+    as(full.giulia);
+    await expectEnds(handOverAction(form({ contact: bruno, from: giulia, to: "nobody" })), {
+      redirect: `/contacts/${bruno}?handover=failed#contact-channels`,
+    });
+    as(undefined);
+    const refused = await handOverAction(form(entries)).catch((caught: unknown) => caught);
+    expect(refused instanceof ForbiddenError, "refused with 403").toBe(true);
+  });
+});
+
+describe("taking a contact over on the web", () => {
+  it("offers Giulia's customer to Nora in the check on duplicates only, and gives him to her", async () => {
+    const zeno = { name: "Zeno Esempio", phone: "+39 02 0000 7777" };
+    const probe = { kind: "person", site: sites.Milano as string, name: "", phone: zeno.phone };
+    as(full.giulia);
+    await createContactAction(form({ ...probe, name: zeno.name })).catch(() => undefined);
+    const id = await contactNamed(zeno.name);
+    const giulia = await idOf(GIULIA.email);
+    // Torino hears that the contact exists, as before, and nothing more.
+    as(full.luca);
+    const away = await checkDuplicatesAction(form(probe));
+    expect(away?.notes).toHaveLength(1);
+    expect(away).not.toHaveProperty("take");
+    as(full.nora);
+    expect(await checkDuplicatesAction(form({ ...probe, phone: "", name: zeno.name }))).toEqual({
+      seen: [],
+      notes: ["Already present at Milano, assigned to Giulia, among the contacts you do not see."],
+    });
+    const warning = await checkDuplicatesAction(form(probe));
+    expect(warning).toMatchObject({ seen: [], take: true });
+    const offer = await offerTakeAction(form(probe));
+    if (!("seen" in offer)) throw new Error(offer.refused);
+    expect(offer.text).toContain("Giulia loses this contact at once.");
+    for (const secret of [id, giulia, zeno.name])
+      expect(JSON.stringify([warning, offer])).not.toContain(secret);
+    // Four letters may be in a digest by chance.
+    const { seen, ...words } = offer;
+    for (const mark of Object.values(seen)) expect(mark).toMatch(/^[\w-]{43}$/);
+    expect(JSON.stringify([warning, words])).not.toContain("Zeno");
+
+    // Without what the page showed, or without a session, nothing changes.
+    expect(await takeContactAction(form(probe))).toEqual({
+      refused: "Meanwhile it passed to Giulia. Nothing changed.",
+    });
+    const confirm = form({
+      ...probe,
+      takeContact: offer.seen.contact,
+      takeFamily: offer.seen.family,
+    });
+    as(undefined);
+    for (const send of [() => offerTakeAction(form(probe)), () => takeContactAction(confirm)]) {
+      const refused = await send().catch((caught: unknown) => caught);
+      expect(refused instanceof ForbiddenError, "refused with 403").toBe(true);
+    }
+    as(full.nora);
+    await expectEnds(takeContactAction(confirm), { redirect: `/contacts/${id}?done=taken` });
+    const mine = await page(full.nora, id, { done: "taken" });
+    expectHolds(mine, "The contact is now yours.");
+    expectHolds(mine, "From Giulia to Nora");
+    expectHolds(mine, "Taken over");
+
+    // Giulia leaves while the page is open: its Undo says why nothing goes back.
+    const fact = await admin.query<{ id: string }>(
+      "select id from weft.audit_facts where target_id=$1 and action_id='core.contact.taken'",
+      [id],
+    );
+    const undo = form({ kind: "contact", record: id, fact: fact.rows[0]?.id as string });
+    const why = "Undo is not available: the former person is no longer active";
+    expectHolds(mine, fact.rows[0]?.id as string);
+    expectLacks(mine, why);
+    const active = (value: string) =>
+      admin.query(`update weft_auth.users set deactivated_at=${value} where id=$1`, [giulia]);
+    await active("now()");
+    try {
+      await expectEnds(undoHistoryAction(undo), {
+        redirect: `/contacts/${id}?historyAnswer=left#record-history`,
+      });
+      const after = await page(full.nora, id, { historyAnswer: "left" });
+      expect(after.split(why), "in the answer and in the history").toHaveLength(3);
+      expectLacks(after, `value="${fact.rows[0]?.id}"`);
+    } finally {
+      await active("null");
+    }
   });
 });
 

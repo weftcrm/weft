@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The forms and the filters of the contacts (S14), and the duplicate warning
 // and the merge form (S16), read and checked without a database.
+
 import type { Bundle } from "@weft/core";
+import { takeMarks } from "@weft/core";
 import { describe, expect, it } from "vitest";
 import { translator } from "../i18n/translate";
 import { localActivityTime, loggedNote } from "../lib/contact-log";
@@ -22,9 +24,11 @@ import {
   readContactFilters,
   readContactForm,
   readDuplicateProbe,
+  readHandoverForm,
   readMergeForm,
   readNoteForm,
   readRelationForm,
+  takeAnswer,
   viewPath,
 } from "../lib/contacts";
 
@@ -455,6 +459,55 @@ describe("duplicate warning", () => {
   });
 });
 
+describe("taking a contact over", () => {
+  const en = translator("en");
+  const ready = {
+    state: "ready",
+    id: CONTACT,
+    from: ME,
+    person: "Giulia",
+    family: [{ id: "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d", from: ME }],
+  } as const;
+
+  it("shows who loses it and how many relatives follow, and holds no id", () => {
+    const answer = takeAnswer(en, ready);
+    expect(answer).toMatchObject({
+      text: "Giulia loses this contact at once. Giulia and the people responsible for the site receive a notice.",
+      family: { label: "Linked relatives too (1)", closed: null },
+    });
+    expect(JSON.stringify(answer)).not.toMatch(/[0-9a-f]{8}-[0-9a-f]{4}-/);
+    expect(takeAnswer(en, { ...ready, family: [] })).toMatchObject({ family: null });
+    expect(takeAnswer(en, { ...ready, family: null })).toMatchObject({
+      family: { closed: "The linked relatives cannot come along with this contact." },
+    });
+  });
+
+  it("marks another person, another contact and another family, in any order", () => {
+    const other = { id: ME, from: CONTACT };
+    const marks = takeMarks(ready);
+    expect(takeMarks({ ...ready, from: CONTACT }).contact).not.toBe(marks.contact);
+    expect(takeMarks({ ...ready, id: ME }).contact).not.toBe(marks.contact);
+    expect(takeMarks({ ...ready, family: [] }).family).not.toBe(marks.family);
+    expect(takeMarks({ ...ready, family: [other, ...ready.family] })).toEqual(
+      takeMarks({ ...ready, family: [...ready.family, other] }),
+    );
+  });
+
+  it("says why nothing changed", () => {
+    const refused = (answer: Parameters<typeof takeAnswer>[1]) =>
+      (takeAnswer(en, answer) as { refused: string }).refused;
+    expect(refused({ state: "passed", person: "Nora" })).toBe(
+      "Meanwhile it passed to Nora. Nothing changed.",
+    );
+    expect(refused({ state: "spent" })).toContain("10 contacts in the last 24 hours");
+    expect(refused({ state: "limited" })).toBe(en("contacts.duplicates.limited"));
+    expect(refused({ state: "family" })).toBe(en("contacts.error.family"));
+    expect(refused({ state: "stays" })).toBe(en("contacts.take.stays"));
+    for (const answer of [null, { state: "denied" } as const])
+      expect(refused(answer)).toBe("You cannot take this contact over. Nothing changed.");
+  });
+});
+
 describe("merge form", () => {
   it("names the contact that stays and the absorbed one, in lowercase", () => {
     expect(
@@ -471,6 +524,22 @@ describe("merge form", () => {
     ]) {
       expect(readMergeForm(form(entries))).toEqual({ ok: false });
     }
+  });
+
+  it("reads who gives, who receives and the relatives, or nothing", () => {
+    const entries = { from: ME, to: MILANO };
+    expect(readHandoverForm(form(entries))).toEqual({ ...entries, reason: "given", family: [] });
+    const member = `${CONTACT}:${ME}`;
+    const read = (family: string) => readHandoverForm(form({ ...entries, family }))?.family;
+    expect(read(member)).toEqual([{ id: CONTACT, from: ME }]);
+    expect(read(`${member},${MILANO}:${ME}`)).toEqual([
+      { id: CONTACT, from: ME },
+      { id: MILANO, from: ME },
+    ]);
+    expect(read(`${member},`)).toBeUndefined();
+    expect(read(`${member},${CONTACT}`)).toBeUndefined();
+    expect(read(Array(11).fill(member).join(","))).toBeUndefined();
+    expect(readHandoverForm(form({ from: ME }))).toBeUndefined();
   });
 
   it("answers with keys the page knows", () => {

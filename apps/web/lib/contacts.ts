@@ -20,6 +20,8 @@ import {
   contactRelationChange,
   type DuplicateCheck,
   type DuplicateProbe,
+  HANDOVER_FAMILY_LIMIT,
+  type HandoverInput,
   type HiddenDuplicate,
   isContactKind,
   isContactSource,
@@ -27,6 +29,11 @@ import {
   noteBody,
   type ReadyContactStatus,
   type SeenDuplicate,
+  TAKE_LIMIT,
+  type TakeMarks,
+  type TakeOffer,
+  type TakeResult,
+  takeMarks,
 } from "@weft/core";
 import type { Translate } from "../i18n/translate";
 import { logPrefix } from "./contact-log";
@@ -60,6 +67,8 @@ export const CONTACT_DONE = [
   "linked",
   "removed",
   "revoked",
+  "handed_over",
+  "taken",
 ] as const;
 export type ContactDone = (typeof CONTACT_DONE)[number];
 
@@ -81,6 +90,9 @@ export const CONTACT_ERRORS = [
   "merge_quote",
   "merge_accepted",
   "relation",
+  "passed",
+  "family",
+  "stays",
   "failed",
   "disk_full",
   "disk_stale",
@@ -176,6 +188,19 @@ export function readContactForm(form: FormData): Read<NewContact> {
 export function readNoteContact(form: FormData): string | undefined {
   const contact = text(form, "contact");
   return UUID.test(contact) ? contact.toLowerCase() : undefined;
+}
+
+/** Who gives the contact, who receives it and the relatives, all in one value; undefined for a broken form. */
+export function readHandoverForm(form: FormData): HandoverInput | undefined {
+  const [from, to] = [text(form, "from"), text(form, "to")];
+  const members = text(form, "family");
+  const family = (members ? members.split(",") : []).map((member) => {
+    const [id = "", holder = ""] = member.split(":");
+    return { id, from: holder };
+  });
+  const ids = [from, to, ...family.flatMap((member) => [member.id, member.from])];
+  if (family.length > HANDOVER_FAMILY_LIMIT || !ids.every((id) => UUID.test(id))) return undefined;
+  return { from, to, reason: "given", family };
 }
 
 /** A note for a contact from its form; or the problem. */
@@ -452,12 +477,63 @@ export function readDuplicateProbe(form: FormData): DuplicateProbe {
   return { name: text(form, "name"), email: text(form, "email"), phone: text(form, "phone") };
 }
 
+/** The line on the restricted activities that stay with who had the contact; none when there are none. */
+export function staysText(t: Translate, count: number): string[] {
+  if (count === 0) return [];
+  return [t(count === 1 ? "contacts.give.stays.one" : "contacts.give.stays.many", { count })];
+}
+
 /** What the form of a new contact shows before it adds one that may exist already. */
 export interface DuplicateWarning {
   /** The contacts the person sees, each a link to its page. */
   readonly seen: readonly { readonly href: string; readonly label: string }[];
   /** What the person may learn of one they do not see, or that the check did not run. */
   readonly notes: readonly string[];
+  /** One of them is of a colleague, and the person may take it over. */
+  readonly take?: boolean;
+}
+
+/** The confirmation of taking a contact over, or why it cannot be taken. */
+export type TakeAnswer =
+  | {
+      /** Marks of what the person reads here. No contact is ever named. */
+      readonly seen: TakeMarks;
+      readonly text: string;
+      /** The box for the relatives, when there are any. */
+      readonly family: { readonly label: string; readonly closed: string | null } | null;
+    }
+  | { readonly refused: string };
+
+export function takeAnswer(
+  t: Translate,
+  answer: TakeOffer | Exclude<TakeResult, { state: "taken" }> | null,
+): TakeAnswer {
+  if (answer === null) return { refused: t("contacts.take.denied") };
+  if (answer.state === "ready") {
+    const { person, family } = answer;
+    const label = t("contacts.take.family", { count: family?.length ?? 0 });
+    return {
+      seen: takeMarks(answer),
+      text: t("contacts.take.text", { person }),
+      family:
+        family === null
+          ? { label: t("contacts.give.family"), closed: t("contacts.take.family.unavailable") }
+          : family.length > 0
+            ? { label, closed: null }
+            : null,
+    };
+  }
+  if (answer.state === "passed") {
+    return { refused: t("contacts.error.passed", { person: answer.person }) };
+  }
+  return {
+    refused:
+      answer.state === "limited"
+        ? t("contacts.duplicates.limited")
+        : answer.state === "family"
+          ? t("contacts.error.family")
+          : t(`contacts.take.${answer.state}`, { limit: TAKE_LIMIT }),
+  };
 }
 
 /** One contact the person sees, as a line: its name, site and assignee as they read them. */

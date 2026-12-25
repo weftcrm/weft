@@ -151,8 +151,11 @@ const SHIPPED = [
   "0141_older_plugin_entries",
   "0142_merged_contacts",
   "0143_personal_documents",
-  "0144_rights_people",
-  "0145_person_erasure",
+  "0144_contact_handover",
+  "0145_personal_document_links",
+  "0146_contact_take",
+  "0147_rights_people",
+  "0148_person_erasure",
 ];
 
 const databases: TestDatabase[] = [];

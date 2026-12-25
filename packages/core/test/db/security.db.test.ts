@@ -320,6 +320,7 @@ describe("row-level security", () => {
       "payment_events",
       "person_appearance",
       "person_rights",
+      "personal_document_links",
       "personal_document_templates",
       "personal_documents",
       "pings",

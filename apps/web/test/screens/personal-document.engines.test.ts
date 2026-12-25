@@ -52,12 +52,14 @@ import * as gate from "@weft/core/plugin-barrier";
 import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
 import { NextRequest } from "next/server";
 import type pg from "pg";
+import qrcode from "qrcode-generator";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { withDocument, workshopFiles } from "../../../../examples/workshop/package";
 import * as supervisor from "../../../../packages/core/src/plugin-runner/supervisor.ts";
 import { GET, POST } from "../../app/contacts/[id]/documents/[document]/route";
+import { GET as linkGET, POST as linkPOST } from "../../app/document/route";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
-import { proxy } from "../../proxy";
+import { config, proxy } from "../../proxy";
 
 const ENGINES = { chromium, firefox, webkit } as const;
 const WORKSHOP = join(import.meta.dirname, "../../../../examples/workshop");
@@ -140,6 +142,15 @@ const actor = async (id: string): Promise<PersonActor> => ({
 });
 
 async function handle(request: NextRequest): Promise<Response> {
+  // Which requests pass the proxy is the choice of the app, as Next.js reads it.
+  const guarded = config.matcher.some((each) =>
+    new RegExp(`^${each}$`).test(request.nextUrl.pathname),
+  );
+  if (!guarded && request.nextUrl.pathname === "/document") {
+    if (request.method === "GET") return linkGET(request);
+    stage.asked.push(/"op":"(\w+)"/.exec(await request.clone().text())?.[1] ?? "");
+    return linkPOST(request);
+  }
   const refused = await proxy(request);
   if (refused) return refused;
   const [, room, id = "", kind, document = ""] = request.nextUrl.pathname.split("/");
@@ -166,7 +177,7 @@ async function serve(incoming: IncomingMessage, outgoing: ServerResponse) {
   try {
     const chunks: Buffer[] = [];
     for await (const chunk of incoming) chunks.push(chunk as Buffer);
-    const headers = new Headers();
+    const headers = new Headers({ "x-weft-peer": "127.0.0.1" });
     for (const [name, value] of Object.entries(incoming.headers))
       if (typeof value === "string") headers.set(name, value);
     const response = await handle(
@@ -354,10 +365,10 @@ beforeEach(() => {
   });
 });
 
-/** Longer than all that the page waits by itself before it says something. */
 // These limits only end a test that hangs. A slow machine must not decide a result.
 vi.setConfig({ testTimeout: 60_000 });
 
+/** Longer than all that the page waits by itself before it says something. */
 const until = <T>(look: () => T) => expect.poll(look, { timeout: 15_000 });
 
 type Seen = { requests: string[]; errors: string[] };
@@ -383,13 +394,16 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
     use: (page: Page, seen: Seen) => Promise<void>,
     set: BrowserContextOptions = {},
     clock = false,
+    guest = false,
   ) {
     const context = await browser.newContext({ viewport: { width: 1000, height: 700 }, ...set });
     try {
       const session = { name: "weft.session_token", value: await cookie(seller) };
-      await context.addCookies(
-        [session, { name: "weft_locale", value: "it" }].map((each) => ({ ...each, url: base })),
-      );
+      // The person of the document has no account: a browser that knows nothing of Weft.
+      if (!guest)
+        await context.addCookies(
+          [session, { name: "weft_locale", value: "it" }].map((each) => ({ ...each, url: base })),
+        );
       await context.addInitScript(() => {
         const mine = window as unknown as Marked;
         const attach = Element.prototype.attachShadow;
@@ -830,6 +844,299 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("document page i
       },
       { viewport },
     );
+  });
+
+  describe("with a link", () => {
+    const LINK = /^http:\/\/127\.0\.0\.1:\d+\/document#[\w-]{43}$/;
+    const button = (page: Page, name: string) => page.getByRole("button", { name, exact: true });
+    const state = (page: Page) => page.locator("#state");
+    const address = (page: Page) => page.locator("#address").inputValue();
+    /** Opens the part of the link and makes one. */
+    const share = async (page: Page) => {
+      await button(page, "Link").click();
+      await button(page, "Crea il link").click();
+      await page.locator("#code").waitFor();
+      return address(page);
+    };
+    const guest = (
+      link: string,
+      use: (page: Page, seen: Seen) => Promise<void>,
+      set: BrowserContextOptions = {},
+      clock = false,
+    ) => visit(link.slice(base.length), use, { locale: "it-IT", ...set }, clock, true);
+    const OVER = "Questo link non è più attivo. Chiedi a chi te lo ha dato.";
+    const wide = (page: Page) =>
+      page.evaluate(
+        () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+      );
+
+    it("is made, shown, renewed and closed with the keyboard", async () => {
+      const { path, contact } = await make(sample("en"));
+      await visit(path, async (page, seen) => {
+        await page.getByRole("heading", { name: "Panel plan" }).waitFor();
+        await page.evaluate(() =>
+          document.addEventListener("copy", () => {
+            const field = document.activeElement as HTMLInputElement;
+            document.title = field.value.slice(field.selectionStart ?? 0, field.selectionEnd ?? 0);
+          }),
+        );
+        const press = async (name: string, back = "") => {
+          const target = button(page, name);
+          await target.waitFor();
+          // By Tab from where the focus is, as far as the bar and this part go.
+          for (let i = 0; i < 12; i++) {
+            if (await target.evaluate((item) => item === document.activeElement)) break;
+            await page.keyboard.press(`${engine === "webkit" ? "Alt+" : ""}${back}Tab`);
+          }
+          expect(await target.evaluate((item) => item === document.activeElement), name).toBe(true);
+          await page.keyboard.press("Enter");
+        };
+        await press("Link");
+        await until(() => state(page).textContent()).toBe("Non c'è un link attivo.");
+        await press("Crea il link");
+        await page.getByRole("img", { name: "Codice QR del link" }).waitFor();
+        const first = await address(page);
+        expect(first).toMatch(LINK);
+        const end = new Date(Date.now() + 30 * 86_400_000);
+        expect(await page.locator("#until").textContent()).toBe(
+          `Vale fino al ${end.toLocaleDateString("it", { dateStyle: "long" })}`,
+        );
+        // The code is the address, module by module, dark on white with four modules around it.
+        const code = qrcode(0, "M");
+        code.addData(first);
+        code.make();
+        const size = code.getModuleCount();
+        const seenCode = await page.evaluate((n) => {
+          const pen = document.createElement("canvas").getContext("2d") as CanvasRenderingContext2D;
+          const dark = new Path2D(document.getElementById("dark")?.getAttribute("d") ?? "");
+          const svg = document.getElementById("code") as unknown as SVGSVGElement;
+          const { width, height } = svg.getBoundingClientRect();
+          return {
+            modules: Array.from({ length: n * n }, (_, i) =>
+              pen.isPointInPath(dark, (i % n) + 0.5, Math.floor(i / n) + 0.5),
+            ),
+            box: svg.getAttribute("viewBox"),
+            ground: getComputedStyle(svg).backgroundColor,
+            width,
+            height,
+          };
+        }, size);
+        expect(seenCode.modules).toEqual(
+          Array.from({ length: size * size }, (_, i) =>
+            code.isDark(Math.floor(i / size), i % size),
+          ),
+        );
+        expect(seenCode.box).toBe(`-4 -4 ${size + 8} ${size + 8}`);
+        expect(seenCode.ground).toBe("rgb(255, 255, 255)");
+        // Ten centimetres for a phone at one metre, on a tablet with 132 pixels for each inch.
+        expect(seenCode.width / 132).toBeGreaterThan(10 / 2.54);
+        expect(seenCode.height).toBe(seenCode.width);
+        await press("Copia l'indirizzo");
+        expect(await page.title()).toBe(first);
+        expect(await page.locator("#copied").textContent()).toBe("Indirizzo copiato.");
+        await press("Rinnova il link");
+        await until(() => address(page)).not.toBe(first);
+        const second = await address(page);
+        expect(second).toMatch(LINK);
+        await guest(first, async (other) => until(() => status(other).textContent()).toBe(OVER));
+        await guest(second, async (other) =>
+          other.getByRole("heading", { name: "Panel plan" }).waitFor(),
+        );
+        // Closed and opened again, the part has the date and not the code.
+        await press("Link", "Shift+");
+        expect(await page.locator("#share").isVisible()).toBe(false);
+        await press("Link");
+        await until(() => state(page).textContent()).toMatch(/^Un link vale fino al \d/);
+        expect(await address(page)).toBe("");
+        await press("Chiudi il link");
+        await until(() => state(page).textContent()).toMatch(/^Il link è chiuso/);
+        await guest(second, async (other) => until(() => status(other).textContent()).toBe(OVER));
+        const secrets = [first, second].map((each) => each.slice(each.indexOf("#") + 1));
+        for (const secret of secrets) {
+          expect(seen.requests.join()).not.toContain(secret);
+          expect(await page.locator("body").innerHTML()).not.toContain(secret);
+        }
+        expect(seen.errors).toEqual([]);
+      });
+      const { rows } = await admin.query(
+        `select replace(action_id,'core.plugin.document.link_','') as act from weft.audit_facts
+         where action_id like 'core.plugin.document.link%' and target_id=$1 order by occurred_at`,
+        [contact],
+      );
+      expect(rows.map((row) => row.act)).toEqual(["make", "renew", "close"]);
+    });
+
+    it("leaves the screen by itself after three minutes, and still opens", async () => {
+      const { path } = await make(sample("en"));
+      await visit(
+        path,
+        async (page) => {
+          const link = await share(page);
+          await page.clock.runFor(170_000);
+          expect(await address(page)).toBe(link);
+          await page.clock.runFor(11_000);
+          await until(() => address(page)).toBe("");
+          expect(await page.locator("#code").isVisible()).toBe(false);
+          expect(await page.locator("#dark").getAttribute("d")).toBeNull();
+          expect(await state(page).textContent()).toMatch(/^Il codice ha lasciato lo schermo/);
+          // The clock can jump over the check of that moment, and then the page asks again.
+          await until(() => button(page, "Rinnova il link").isVisible()).toBe(true);
+          await guest(link, async (other) =>
+            other.getByRole("heading", { name: "Panel plan" }).waitFor(),
+          );
+        },
+        {},
+        true,
+      );
+      // Firefox takes long to run three minutes of its clock.
+    }, 120_000);
+
+    it("says what it does not know when an answer is lost, and closes with the document", async () => {
+      const { path, contact } = await make(sample("en"));
+      await visit(path, async (page) => {
+        await button(page, "Link").click();
+        stage.after = async (op) => {
+          if (op === "make") stage.offline = true;
+        };
+        // The link was made and its code never came: nobody can have it.
+        stage.before = async (op) =>
+          op === "make" ? new Response(null, { status: 503 }) : undefined;
+        await button(page, "Crea il link").click();
+        await until(() => state(page).textContent()).toMatch(/^Weft non ha risposto in tempo/);
+        stage.before = async () => undefined;
+        stage.after = async () => {};
+        await button(page, "Riprova").click();
+        await until(() => state(page).textContent()).toBe("Non c'è un link attivo.");
+        await button(page, "Crea il link").click();
+        await page.locator("#code").waitFor();
+        expect(await look(page, true)).toBe(false);
+        expect(await page.locator("#code").isVisible()).toBe(false);
+        await look(page, false);
+        await page.locator("#code").waitFor();
+        const link = await address(page);
+        await consent(contact, "no");
+        await look(page, true);
+        await look(page, false);
+        await until(() => status(page).textContent()).toMatch(GONE);
+        expect(await page.locator("#share").isVisible()).toBe(false);
+        expect(await address(page)).toBe("");
+        await guest(link, async (other) => until(() => status(other).textContent()).toBe(OVER));
+      });
+    });
+
+    it("has no controls for a person who only reads", async () => {
+      const roles = await admin.query(
+        "delete from weft.role_grants where resource='contact' and operation='update' returning *",
+      );
+      try {
+        await visit(plain.path, async (page) => {
+          await page.getByRole("heading", { name: "Panel plan" }).waitFor();
+          await until(() => print(page).isEnabled()).toBe(true);
+          expect(await page.locator("#link, #share").count()).toBe(0);
+        });
+      } finally {
+        for (const row of roles.rows)
+          await admin.query(
+            "insert into weft.role_grants select * from jsonb_populate_record(null::weft.role_grants,$1)",
+            [JSON.stringify(row)],
+          );
+      }
+    });
+
+    it("opens for the person of the document, and closes at the next check after a withdrawal", async () => {
+      const { path, contact } = await make(sample("en"));
+      let link = "";
+      await visit(path, async (page) => {
+        link = await share(page);
+      });
+      const secret = link.slice(link.indexOf("#") + 1);
+      await guest(
+        link,
+        async (page, seen) => {
+          await page.getByRole("heading", { name: "Panel plan" }).waitFor();
+          expect(await page.title()).toBe("Il tuo documento");
+          expect(await page.locator("header").innerText()).toMatch(
+            /^Il tuo documento\s+Stampa\s*$/,
+          );
+          expect(await page.content()).not.toContain(NAME);
+          await print(page).click();
+          await until(() => printed(page)).toBe(1);
+          // The visits and the prints of the person are not written down.
+          expect(await prints(contact)).toBe(0);
+          expect(stage.asked.slice(-2)).toEqual(["open", "check"]);
+          await consent(contact, "no");
+          expect(await sheet(page).isVisible()).toBe(true);
+          await page.clock.runFor(31_000);
+          await until(() => status(page).textContent()).toBe(OVER);
+          expect([await sheet(page).isVisible(), await empty(page)]).toEqual([false, true]);
+          expect(seen.requests.join()).not.toContain(secret);
+          expect(seen.errors.filter((line) => !line.includes("404"))).toEqual([]);
+        },
+        {},
+        true,
+      );
+      // Nothing, something wrong and a link that was: one page.
+      for (const wrong of ["", "#", "#x", `#${"a".repeat(43)}`, `#${secret}`])
+        await guest(`${base}/document${wrong}`, async (page) => {
+          await until(() => status(page).textContent()).toBe(OVER);
+          expect(await print(page).isDisabled()).toBe(true);
+        });
+      await guest(
+        `${base}/document#x`,
+        async (page) =>
+          until(() => status(page).textContent()).toBe(
+            "This link is no longer active. Ask whoever gave it to you.",
+          ),
+        { locale: "en-GB" },
+      );
+    });
+
+    it("opens another secret of the same tab from the start", async () => {
+      const links: string[] = [];
+      for (const tree of [sample("en"), RUDE_TREE]) {
+        const { path } = await make(tree);
+        await visit(path, async (page) => void links.push(await share(page)));
+      }
+      await guest(links[0] as string, async (page) => {
+        await page.getByRole("heading", { name: "Panel plan" }).waitFor();
+        await page.evaluate((next) => location.assign(next), links[1] as string);
+        await page.getByRole("heading", { name: "Foglio <b>uno</b>" }).waitFor();
+        expect(await page.getByRole("heading", { name: "Panel plan" }).count()).toBe(0);
+      });
+    });
+
+    it("fits in 390 pixels, and stays off the paper", async () => {
+      const { path } = await make(sample("en"));
+      const viewport = { width: 390, height: 844 };
+      await visit(
+        path,
+        async (page) => {
+          await page.getByRole("heading", { name: "Panel plan" }).waitFor();
+          const before = await wide(page);
+          const link = await share(page);
+          expect(await wide(page)).toBe(before);
+          const box = await page.locator("#code").boundingBox();
+          expect(box?.width).toBeGreaterThan(350);
+          expect((box?.x ?? 0) + (box?.width ?? 999)).toBeLessThanOrEqual(390);
+          for (const name of ["Link", "Copia l'indirizzo", "Rinnova il link", "Chiudi il link"]) {
+            const place = await button(page, name).boundingBox();
+            expect(place?.height, name).toBeGreaterThanOrEqual(44);
+            expect((place?.x ?? 0) + (place?.width ?? 999), name).toBeLessThanOrEqual(390);
+          }
+          await page.emulateMedia({ media: "print" });
+          expect(await page.locator("#share").isVisible()).toBe(false);
+          await guest(
+            link,
+            async (other) => {
+              await other.getByRole("heading", { name: "Panel plan" }).waitFor();
+              expect(await wide(other)).toBe(before);
+            },
+            { viewport },
+          );
+        },
+        { viewport },
+      );
+    });
   });
 
   it("goes on paper without the bar", async () => {

@@ -15,6 +15,7 @@ import {
   closeImportSession,
   createContact,
   createOwner,
+  createPerson,
   createSite,
   decidePurposeErasure,
   decidePurposeItem,
@@ -34,10 +35,16 @@ import {
   openRights,
   personRights,
   RUNTIME_ROLE,
+  readContactTake,
   readPluginRecord,
+  readRoles,
   runOnce,
+  setPersonRoles,
+  setPersonSites,
   sweepPlugins,
   sweepPurposeErasures,
+  takeContact,
+  takeMarks,
   undoPluginRecord,
   unmergeContacts,
   withCompany,
@@ -5736,6 +5743,107 @@ describe("the erasure of a whole person", () => {
       ).rows,
     ).toEqual([{ record_key: "lesson-1_001", value: "partner step stays" }]);
     expect(joint).toBeTruthy();
+  });
+
+  it("closes the links of the documents with the person, and every link of a restored copy", {
+    timeout: 60000,
+  }, async () => {
+    const { plugin } = await install(archiveCard("com.example.wholelink"));
+    const [subject, other] = [await person("Link sample"), await person("Link other")];
+    const documents: string[] = [];
+    for (const who of [subject, other]) {
+      const { rows } = await admin.query<{ id: string }>(
+        `with t as (insert into weft.personal_document_templates(company_id,installation,body,digest)
+           values ($1,$2,$3,sha256(convert_to($3,'UTF8'))) returning id)
+         insert into weft.personal_documents(company_id,installation,contact,template,document,title,version,purpose,lang,content,person)
+           select $1,$2,$4,id,'plan','{"en":"Plan"}','1.0.0','archive','en','text',$5 from t returning id`,
+        [company, plugin, `style ${who}`, who, owner.id],
+      );
+      documents.push(rows[0]!.id);
+      await admin.query(
+        "insert into weft.personal_document_links(company_id,document,digest) values ($1,$2,sha256($3))",
+        [company, rows[0]!.id, Buffer.from(who)],
+      );
+    }
+    const left = async (table: string, column: string) =>
+      (
+        await admin.query<{ id: string }>(
+          `select ${column} as id from weft.${table} where ${column}=any($1)`,
+          [documents],
+        )
+      ).rows.map(({ id }) => id);
+    const links = () => left("personal_document_links", "document");
+    const restore = await archive(admin);
+    expect(await erase(subject)).toMatchObject({ review: false });
+    expect(await links()).toEqual([documents[1]]);
+    const replay = await rightsReplica();
+    await restore();
+    expect(await links()).toHaveLength(2);
+    await replay();
+    // The other person keeps the document. Nobody knows whether that link was closed meanwhile.
+    expect(await left("personal_documents", "id")).toEqual([documents[1]]);
+    expect(await links()).toEqual([]);
+  });
+
+  it("takes the notices of a contact that a colleague took, also in a restored copy", {
+    timeout: 60000,
+  }, async () => {
+    const siteId = await createSite(business, company, owner, "Site of the notices");
+    const roles = await readRoles(business, company, owner);
+    const team: WebActor[] = [];
+    for (const [name, role] of [
+      ["Giulia", "sales"],
+      ["Paola", "owner"],
+    ] as const) {
+      const id = await createPerson(
+        business,
+        company,
+        owner,
+        { name, email: `${name.toLowerCase()}@notices.example.test` },
+        async () => "hash-of-a-fixture-password",
+      );
+      await setPersonRoles(business, company, owner, id, [
+        roles.find(({ readyKey }) => readyKey === role)!.id,
+      ]);
+      await setPersonSites(business, company, owner, id, [siteId]);
+      team.push({
+        kind: "user",
+        id,
+        credential: { kind: "web", session: await openFullSession(db, id) },
+      });
+    }
+    const subject = await createContact(business, company, team[0]!, {
+      kind: "person",
+      name: "Notice sample",
+      siteId,
+    });
+    await admin.query(
+      "insert into weft.contact_channels(company_id,contact_id,kind,value) values ($1,$2,'phone','+390655507788')",
+      [company, subject],
+    );
+    const probe = { name: "", phone: "+390655507788" };
+    const offer = await readContactTake(business, company, owner, probe);
+    if (offer?.state !== "ready") throw new Error("no offer");
+    expect(
+      await takeContact(business, company, owner, probe, { seen: takeMarks(offer), family: false }),
+    ).toMatchObject({ state: "taken" });
+    const notices = async () =>
+      (
+        await admin.query<{ kind: string }>(
+          "select kind from weft.notifications where subject_id=$1 order by kind",
+          [subject],
+        )
+      ).rows.map(({ kind }) => kind);
+    expect(await notices()).toEqual(["contact_taken", "contact_taken_team"]);
+    const restore = await archive(admin);
+    expect(await erase(subject)).toMatchObject({ review: false });
+    expect(await notices()).toEqual([]);
+    const replay = await rightsReplica();
+    await restore();
+    expect(await notices()).toHaveLength(2);
+    await replay();
+    expect(await gone(subject)).toBe(true);
+    expect(await notices()).toEqual([]);
   });
 
   it("erases the two people of a relation one after the other", { timeout: 60000 }, async () => {
