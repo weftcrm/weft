@@ -23,7 +23,8 @@ export type PaymentInput =
   | { kind: "account"; details: string }
   | { kind: "archive"; account: string }
   | ({ kind: "receipt" | "reversal"; account: string | null } & Moved)
-  | { kind: "plan"; count: number; revision: string };
+  /** The day of the first instalment (YYYY-MM-DD), or null while nobody agreed on one. */
+  | { kind: "plan"; count: number; revision: string; firstDue: string | null };
 /** A reversal on an imported order undoes one payment, and says why. */
 export type HistoricPaymentInput =
   | ({ kind: "receipt" } & Moved)
@@ -56,6 +57,8 @@ export interface PaymentView {
     revision: string;
     amount: string;
     count: number | null;
+    /** Of a plan. Null when there is none: Weft never works one out. */
+    firstDue: string | null;
     account: string | null;
     date: string;
     means: PaymentMeans | null;
@@ -101,6 +104,61 @@ export async function readPayments(
       [item],
     );
     return result.rows[0]?.value ?? null;
+  });
+}
+
+/** An order that is still to be paid. */
+export interface Receivable {
+  /** The row of the ledger that holds its movements: one balance, one row. */
+  root: string;
+  item: string;
+  latest: string;
+  number: string;
+  imported: boolean;
+  /** The numbers of the imported orders that share this balance, when more than one does. */
+  shared: string[] | null;
+  contact: string | null;
+  name: string | null;
+  total: string;
+  net: string;
+  currency: string | null;
+  day: string;
+  /** The first instalment that is not covered yet. Null without an agreed date. */
+  due: string | null;
+  late: boolean;
+  /** The number of instalments. */
+  plan: number | null;
+}
+export type ReceivableCursor = Pick<Receivable, "due" | "day" | "root">;
+export interface Receivables {
+  rows: Receivable[];
+  next: ReceivableCursor | null;
+  /** Of every order that the person can open, not of this page alone. */
+  totals: { currency: string | null; due: string; orders: number }[];
+  shops: { id: string; name: string }[];
+  /** There may be orders that the person cannot open. */
+  partial: boolean;
+}
+
+/** The orders that are still to be paid, 50 at a time: the oldest agreed date first. */
+export async function readReceivables(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  { shop = null, after = null }: { shop?: string | null; after?: ReceivableCursor | null } = {},
+): Promise<Receivables> {
+  return asViewer(pool, company, actor, async (client) => {
+    const result = await client.query<{ value: Omit<Receivables, "next"> }>(
+      "select weft.receivables($1,$2) as value",
+      [shop, after && JSON.stringify(after)],
+    );
+    const found = result.rows[0]?.value;
+    if (!found) throw new Error("Missing receivables");
+    const rows = found.rows.slice(0, 50);
+    const last = rows.at(-1);
+    const next =
+      found.rows.length > 50 && last ? { due: last.due, day: last.day, root: last.root } : null;
+    return { ...found, rows, next };
   });
 }
 

@@ -12,7 +12,19 @@ import type { Translate } from "../../../i18n/translate";
 import { formatMinor } from "../../../lib/money";
 import { Submit } from "../../../ui/submit";
 import { historicPaymentAction, paymentAction } from "./actions";
-import { KeptInput, KeptSelect, PaymentDetails, PaymentForm, PaymentForms } from "./payment-form";
+import {
+  KeptInput,
+  KeptSelect,
+  PaymentDetails,
+  PaymentForm,
+  PaymentForms,
+  PlanDate,
+} from "./payment-form";
+
+/** A calendar day (YYYY-MM-DD), the same in every time zone. */
+export function calendarDay(day: string, locale: string) {
+  return new Date(day).toLocaleDateString(locale, { timeZone: "UTC" });
+}
 
 export function Payments({
   view,
@@ -37,9 +49,7 @@ export function Payments({
   const active = accounts.filter((a) => a.active);
   const editable = writable && view.editable && latest === (order ?? item);
   const day = (e: Pick<PaymentView["events"][number], "date" | "paidOn">) =>
-    e.paidOn
-      ? new Date(e.paidOn).toLocaleDateString(locale, { timeZone: "UTC" })
-      : new Date(e.date).toLocaleDateString(locale);
+    e.paidOn ? calendarDay(e.paidOn, locale) : new Date(e.date).toLocaleDateString(locale);
   const reversible = view.historical && editable ? reversiblePayments(view) : [];
   const due = editable && balance !== null && balance.due > 0n;
   const takes = !view.historical && editable && (due || net > 0n);
@@ -165,7 +175,10 @@ export function Payments({
                   : null}
                 {plan && e.count ? (
                   <p>
-                    {e.count - 1} × {money(plan.part)} · {t("payment.last")} {money(plan.last)}
+                    {e.count - 1} × {money(plan.part)} · {t("payment.last")} {money(plan.last)} ·{" "}
+                    {e.firstDue
+                      ? t("payment.firstOn", { date: calendarDay(e.firstDue, locale) })
+                      : t("payment.noDate")}
                   </p>
                 ) : null}
                 <small>
@@ -239,6 +252,7 @@ export function Payments({
                   min={1}
                   max={999}
                 />
+                <PlanDate label={t("payment.firstDue")} undated={t("payment.undated")} />
                 {fields("plan")}
                 <Submit label={t("payment.plan")} />
               </PaymentForm>

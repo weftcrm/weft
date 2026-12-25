@@ -45,6 +45,7 @@ const event = {
   author: null,
   amount: "30000",
   count: null,
+  firstDue: null,
   account: null,
   date: "2026-01-02T10:00:00Z",
   means: "cash",
@@ -164,6 +165,24 @@ it("keeps a refused payment of a quote of Weft in its form", async () => {
   refused("movement");
   expect(values("movement")).toMatchObject(native);
   expect(values("movement")).not.toHaveProperty("confirmed");
+});
+
+it("asks for the date of the first instalment, or that there is none yet, and keeps both", async () => {
+  await show({ historical: false });
+  const date = () => form("plan").elements.namedItem("firstDue") as HTMLInputElement;
+  expect(date().required).toBe(true);
+  // An empty date is no answer: the core never sees it.
+  await send("plan", { count: "3" });
+  expect(core.native).not.toHaveBeenCalled();
+  expect(document.activeElement?.closest("form")).toBe(form("plan"));
+  await send("plan", { firstDue: "2026-05-31" });
+  expect(core.native.mock.lastCall?.[5]).toMatchObject({ count: 3, firstDue: "2026-05-31" });
+  expect(values("plan")).toMatchObject({ count: "3", firstDue: "2026-05-31" });
+  await settle(() => (form("plan").elements.namedItem("undated") as HTMLInputElement).click());
+  expect(date().disabled).toBe(true);
+  await send("plan", {});
+  expect(core.native.mock.lastCall?.[5]).toMatchObject({ count: 3, firstDue: null });
+  expect(values("plan")).toMatchObject({ count: "3", undated: "on" });
 });
 
 it("sends the same request again, unless it is already recorded with other values", async () => {

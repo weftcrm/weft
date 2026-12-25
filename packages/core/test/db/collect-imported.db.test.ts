@@ -263,6 +263,8 @@ it("makes one movement of one request, also when two calls carry it", async () =
   expect(await rows(id), "once").toHaveLength(1);
   const other = outcome(pay(id, receipt(id, "101"), giulia, request));
   expect(await other, "other amount").toBe("payment conflict");
+  // The form tells this refusal from the others by its message.
+  await expect(pay(id, receipt(id, "101"), giulia, request)).rejects.toThrow(/^payment conflict$/);
   expect(await outcome(pay(id, receipt(id, "100"), marta, request)), "other person").toBe(
     "payment conflict",
   );

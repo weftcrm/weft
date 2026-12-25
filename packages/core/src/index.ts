@@ -1135,7 +1135,11 @@ export {
   postHistoricPayment,
   postPayment,
   REVERSAL_REASONS,
+  type Receivable,
+  type ReceivableCursor,
+  type Receivables,
   readPayments,
+  readReceivables,
   reversiblePayments,
 } from "./payments.ts";
 export {

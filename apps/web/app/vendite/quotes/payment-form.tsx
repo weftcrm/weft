@@ -11,6 +11,7 @@ import {
   useContext,
   useEffect,
   useRef,
+  useState,
 } from "react";
 import type { PaymentState } from "./actions";
 
@@ -130,6 +131,39 @@ export function KeptInput({
         {...props}
       />
     </label>
+  );
+}
+
+/** When the first instalment is due, or that nobody agreed on a day yet. */
+export function PlanDate(props: { label: string; undated: string }) {
+  const { attempt } = useContext(Kept);
+  return <PlanDateFields key={attempt} {...props} />;
+}
+
+function PlanDateFields({ label, undated }: { label: string; undated: string }) {
+  const { values } = useContext(Kept);
+  const [open, setOpen] = useState(values.undated === "on");
+  return (
+    <>
+      <KeptInput
+        label={label}
+        type="date"
+        name="firstDue"
+        min="2000-01-01"
+        max="2099-12-31"
+        required={!open}
+        disabled={open}
+      />
+      <label>
+        <input
+          type="checkbox"
+          name="undated"
+          defaultChecked={open}
+          onChange={(event) => setOpen(event.target.checked)}
+        />{" "}
+        {undated}
+      </label>
+    </>
   );
 }
 

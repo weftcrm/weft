@@ -9145,6 +9145,16 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(taken.locator('select[name="means"]')).toHaveValue("card");
       await receive("16,00");
       await expect(section).toContainText("Residuo 164,00 EUR");
+      // A plan asks for the day of its first instalment, or for the word that there is none.
+      const plan = section.locator("form", { has: page.locator('input[name="count"]') });
+      await plan.locator('input[name="count"]').fill("3");
+      await plan.getByLabel("Data non ancora fissata").check();
+      await expect(plan.getByLabel("Data della prima rata")).toBeDisabled();
+      await plan.getByLabel("Data non ancora fissata").uncheck();
+      await plan.getByLabel("Data della prima rata").fill("2054-01-31");
+      await plan.getByLabel("Confermo questa modifica").check();
+      await plan.getByRole("button").tap();
+      await expect(section).toContainText("prima rata il 31/01/2054");
       await page.setViewportSize({ width: 768, height: 1024 });
       const copy = section.locator("[data-bank-copy]");
       await copy.locator("select").selectOption({ label: "Sample Bank 123" });
@@ -9250,6 +9260,20 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(undo.getByRole("checkbox")).not.toBeChecked();
       expect(page.url()).toBe(address);
       await expect(section).toContainText("Residuo 5,02 EUR");
+      // On a phone the list of what is still to be paid leads to this form with one tap.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto("/vendite");
+      await page.getByRole("link", { name: "Da incassare" }).tap();
+      await expect(page.locator("[data-receivable-total]")).toContainText("Da incassare 5,02 EUR");
+      const owed = page.locator("[data-receivable]");
+      await expect(owed).toHaveCount(1);
+      await expect(owed).toContainText("Nessuna data concordata");
+      await expect(owed).toContainText("5,02 EUR");
+      expect(
+        await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+      ).toBe(true);
+      await owed.getByRole("link", { name: "ORD-2019/0031" }).tap();
+      await expect(collect.getByRole("button", { name: "Registra incasso" })).toBeInViewport();
       if (viewport) await page.setViewportSize(viewport);
       await page.goto(quote);
     });

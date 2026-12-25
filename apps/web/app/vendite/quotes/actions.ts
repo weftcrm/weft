@@ -395,7 +395,8 @@ export interface PaymentState {
   readonly attempt: number;
 }
 
-const KEPT = "operation amount paidOn means account movement reason count details".split(" ");
+const KEPT =
+  "operation amount paidOn means account movement reason count firstDue undated details".split(" ");
 
 function answered(previous: PaymentState, form: FormData, error?: unknown): PaymentState {
   // The page reads the balance again: a colleague may have changed it.
@@ -458,9 +459,11 @@ export async function paymentAction(previous: PaymentState, form: FormData): Pro
   let input: PaymentInput | undefined;
   if (kind === "account") input = { kind, details: text(form, "details").trim() };
   else if (kind === "archive" && account) input = { kind, account };
-  else if (kind === "plan" && revision)
-    input = { kind, revision, count: Number(text(form, "count")) };
-  else if (kind === "receipt" || kind === "reversal") {
+  else if (kind === "plan" && revision) {
+    const firstDue = text(form, "undated") === "on" ? null : text(form, "firstDue");
+    // Without a date the person says that nobody agreed on one. An empty field is no answer.
+    if (firstDue !== "") input = { kind, revision, count: Number(text(form, "count")), firstDue };
+  } else if (kind === "receipt" || kind === "reversal") {
     const entry = revision ? moved(form, revision) : undefined;
     if (entry) input = { kind, account, ...entry };
   }

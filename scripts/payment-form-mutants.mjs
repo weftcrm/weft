@@ -15,11 +15,13 @@ const test = ["apps/web", "unit", "test/payment-form.test.tsx"];
 const IMPORTED = "keeps a refused payment of an imported order";
 const REVERSAL = "keeps a refused reversal";
 const NATIVE = "keeps a refused payment of a quote of Weft";
+const PLAN = "asks for the date of the first instalment";
 const REQUEST = "sends the same request again";
 const GONE = "when a colleague paid the rest";
 const KEPT = "values[name] ?? defaultValue";
 const CHOSEN = "defaultValue={values[name]}";
-const LIST = '"operation amount paidOn means account movement reason count details"';
+const LIST =
+  '"operation amount paidOn means account movement reason count firstDue undated details"';
 
 runMutants({
   "typed-imported": [[[FORM, KEPT, "defaultValue"]], test, IMPORTED],
@@ -33,6 +35,9 @@ runMutants({
   place: [[[FORM, "!forms.includes(state.refused)", "true"]], test, IMPORTED],
   gone: [[[FORM, "!forms.includes(state.refused)", "false"]], test, GONE],
   listed: [[[PAGE, '? ["receipt"]', "? []"]], test, IMPORTED],
+  undated: [[[ACTIONS, 'text(form, "undated") === "on" ? null : ', ""]], test, PLAN],
+  empty: [[[ACTIONS, 'if (firstDue !== "") input', "input"]], test, PLAN],
+  "undated-kept": [[[FORM, 'useState(values.undated === "on")', "useState(false)"]], test, PLAN],
   request: [[[FORM, "(mine && state.request) || request", "request"]], test, REQUEST],
   conflict: [[[ACTIONS, "request: taken ? undefined : ", "request: "]], test, REQUEST],
 });

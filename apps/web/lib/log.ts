@@ -50,6 +50,7 @@ export const LOG_EVENTS = [
   "proxy.session-unchecked",
   "quote.failed",
   "quote.signature-failed",
+  "receivables.failed",
   "settings.disk-unavailable",
   "settings.lockout-unavailable",
   "settings.password-unavailable",

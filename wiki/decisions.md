@@ -1840,3 +1840,16 @@ Heavy images are left for later, as a separate signed pack. They can arrive thro
 - **The history** is on a contact, because an imported order has no history of its own. The document names its customer only as printed text, so the contact with that name has the entry, and the first one by id when no name matches. When somebody corrects the name of that contact, its link to the order keeps a mark (`buyer`), so the contact stays the buyer. A contact that has the printed name now comes first. **Rejected:** keeping the old name, which is personal data. The fact keeps the kind and the revision, not the amount.
 - **The day** goes from 2020-01-01 to today in the time zone of the shop, from the site and then from the company. Rows written before have no means and are not filled in.
 - **Agents** do not get the action, as they do not get the payment of a quote.
+
+## The list of what is still to be paid
+
+**2026-12-25.** The migration `receivables` adds `weft.receivables`, which the page **To collect** reads, and the date of the first instalment of a plan.
+
+**Reason:** a shop has to know who still owes money, for its new orders and for those that came with the import, without opening them one by one.
+
+- **One row for each balance.** The row is the lineage of the payments, as on the page of the order, so a revision or a linked quote never counts the same money twice. Two imported orders of one quote are one row without a payment. The tests compare each row with `weft.payment_view`.
+- **The rights are those of the page of the order.** `weft.grant_covers` and `weft.sales_history` decide, not a copy of their rules. They take milliseconds for each order, so the function asks once for all the documents that look the same to them: the shop of each contact, whether the contact is of the person, a merge, a share, and the review, the end and the purpose of an imported link. A rule that looks at something else needs it there too. A test holds a pair of orders for each of these, one open and one closed. **Rejected:** a call for each order, which took about 25 ms each.
+- **A date only when somebody agreed on it.** A plan has the day of its first instalment or says that there is none yet. The next ones follow on the same day of each month, counted from the first, so a short February does not move March. **Rejected:** a day worked out from the order or from its delivery, which would call late a customer who agreed on nothing.
+- **The date moves with the money.** The money received after the last plan covers the oldest instalment first. Nothing is stored, so a reversal opens the instalment again on its own. When the order grows after its plan is paid, no date is left.
+- **The total says what it does not count.** It covers the orders of the person only. The notice depends on the role, on the shops and on the reviews that are open, and names no order and no shop.
+- **An order of Weft cannot be cancelled today**, so the list has no rule for it. A cancelled quote has no order.
