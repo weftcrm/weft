@@ -110,6 +110,8 @@ create function weft.agenda_days(p_from date, p_to date, p_visits boolean) retur
           join weft.sites s on s.company_id = company and s.id = v.site_id
           join weft.companies t on t.id = company
          where p_visits and v.company_id = company and v.assignee = person and v.state = 'scheduled'
+           -- The day of a visit is the one of its site, not the one of the database or of the reader.
+           and (v.appointment at time zone coalesce(s.time_zone, t.time_zone))::date between p_from and p_to
       )
       select array_agg(d.day order by d.day)
         from (select p_from + n as day from generate_series(0, p_to - p_from) n) d
@@ -138,11 +140,28 @@ create function weft.agenda_days(p_from date, p_to date, p_visits boolean) retur
                       else false end
            limit 1
         ) entry on true
-       where entry.found or exists (
-         select from visits v
-           join weft.contacts c on c.company_id = company and c.id = weft.after_contact(v.contact_id)
-          where v.day = d.day and weft.after_access(person, c, v.order_id, false, v.site_id)
-       )
+        left join lateral (
+          select true as found
+            from visits v
+            -- after_access decides. The sites and the scope are two of its conditions, read here
+            -- from the variables, so that a visit out of reach costs little.
+            join lateral (
+              select case when o.merged_into is null then o.id else weft.after_contact(o.id) end as id
+                from weft.contacts o where o.company_id = company and o.id = v.contact_id
+               offset 0
+            ) k on true
+            join lateral (
+              select c.* from weft.contacts c
+               where c.company_id = company and c.id = k.id
+                 and v.site_id = any (sites) and c.site_id = any (sites)
+                 and weft.activity_scope_allows(person, scopes, sites, within_sites, c)
+               offset 0
+            ) c on true
+           where entry.found is null and v.day = d.day
+             and weft.after_access(person, c, v.order_id, false, v.site_id)
+           limit 1
+        ) visit on true
+       where entry.found or visit.found
     ), '{}');
   end
   $$;

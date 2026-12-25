@@ -533,8 +533,10 @@ html:not([data-shortcuts="off"]) .shortcuts__off {
     margin-inline: auto;
     overflow-x: auto;
     scrollbar-width: none;
-    /* An entry that scrolls into view stops clear of the fades and of the notifications. */
-    scroll-padding-inline: var(--space-5) 112px;
+    /* An entry that scrolls into view stops clear of the fades and of the notifications, whose
+       width follows the size of their name. */
+    scroll-padding-inline: var(--space-5) calc(var(--space-8) + 8em);
+    font-size: var(--type-label-size);
   }
   .shell__menu::before,
   .shell__menu [data-path="/notifications"]::before {

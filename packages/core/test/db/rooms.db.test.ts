@@ -197,12 +197,58 @@ it("names the days with an activity or a visit of the reader, and no other day",
   expect(await days(giulia, true)).toEqual(["2031-03-03", "2031-03-06"]);
   expect(await days(giulia, false)).toEqual(["2031-03-03"]);
   expect(await days(owner, true)).toEqual(["2031-03-04"]);
-  await assign(carla, owner.id);
+  // The visit follows its contact through a merge, and goes away with an order out of reach.
+  const joined = await contact(giulia, "Carla Rossi");
+  await mergeContacts(business, company, owner, joined, carla);
+  expect(await days(giulia, true)).toEqual(["2031-03-03", "2031-03-06"]);
+  await admin.query("update weft.after_sales set order_id = $2 where id = $1", [id, randomUUID()]);
+  expect(await days(giulia, true)).toEqual(["2031-03-03"]);
+  await admin.query("update weft.after_sales set order_id = null where id = $1", [id]);
+  await assign(joined, owner.id);
   expect(await days(giulia, true)).toEqual([]);
 
   await expect(
     readAgendaDays(business, company, giulia, "2031-01-01", "2031-02-12", false),
   ).rejects.toMatchObject({ code: "22007" });
+});
+
+it("puts a visit near midnight on the day of its site, at both ends of the range", async () => {
+  const lontano = await createSite(business, company, owner, "Lontano");
+  // Nine hours behind the zone of the company, which Milano follows.
+  await admin.query("update weft.sites set time_zone = 'America/Los_Angeles' where id = $1", [
+    lontano,
+  ]);
+  await setPersonSites(business, company, owner, giulia.id, [milano, lontano]);
+  const visit = async (site: string, local: string) => {
+    const target = await contact(giulia, `Visita ${local}`, site);
+    const step = (input: Record<string, unknown>) =>
+      changeAfterSales(business, company, giulia, input);
+    const id = await step({ op: "create", contact: target, kind: "ticket", detail: "Door" });
+    await step({ id, op: "assign", version: 1, assignee: giulia.id });
+    await step({ id, op: "schedule", version: 2, local });
+  };
+  for (const local of ["2031-05-04T23:45", "2031-05-05T00:15", "2031-05-07T23:45"]) {
+    await visit(milano, local);
+    await visit(lontano, local);
+  }
+  await visit(milano, "2031-05-08T00:15");
+  await visit(lontano, "2031-05-08T00:15");
+  const days = (from: string, to: string) =>
+    readAgendaDays(business, company, giulia, from, to, true);
+  expect(await days("2031-05-05", "2031-05-07")).toEqual(["2031-05-05", "2031-05-07"]);
+  expect(await days("2031-05-06", "2031-05-06")).toEqual([]);
+  expect(await days("2031-05-04", "2031-05-08")).toEqual([
+    "2031-05-04",
+    "2031-05-05",
+    "2031-05-07",
+    "2031-05-08",
+  ]);
+
+  // With the visits of the far site only, no visit of the other one can fill a day in its place.
+  await setPersonSites(business, company, owner, giulia.id, [lontano]);
+  expect(await days("2031-05-05", "2031-05-07")).toEqual(["2031-05-05", "2031-05-07"]);
+  expect(await days("2031-05-08", "2031-05-09")).toEqual(["2031-05-08"]);
+  await setPersonSites(business, company, owner, giulia.id, [milano]);
 });
 
 it("counts and filters the contacts to call back by their open work, not by their status", async () => {
