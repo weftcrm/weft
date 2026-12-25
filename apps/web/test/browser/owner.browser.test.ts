@@ -6321,7 +6321,7 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await form.getByRole("button").press("Enter");
     await expect(lines.locator('[name="session"][readonly]')).toHaveCount(1);
     await page.reload();
-    await lines.getByText("Web sales", { exact: true }).tap();
+    await lines.locator("summary").filter({ hasText: "Web sales" }).tap();
     await lines.getByRole("button", { name: "Collega o riconnetti" }).tap();
     await expect(lines.locator("output")).toHaveText("Collegata");
     const envelope = JSON.stringify({
