@@ -1,0 +1,33 @@
+{
+  "format": 2,
+  "id": "com.weft.google-address",
+  "version": "0.1.0",
+  "publisher": "weft",
+  "engines": {
+    "weft": ">=0.1.0 <1.0.0"
+  },
+  "requiresCapabilities": {},
+  "providesCapabilities": {},
+  "data": {
+    "grants": [],
+    "export": false,
+    "search": [],
+    "touches": {
+      "reads": ["contacts", "own"],
+      "writes": ["own"],
+      "outside": ["https://places.googleapis.com"]
+    }
+  },
+  "actions": [],
+  "ui": [],
+  "connectors": [
+    {
+      "id": "google_places",
+      "secretRef": "google_places_key",
+      "baseUrl": "https://places.googleapis.com",
+      "methods": ["GET", "POST"],
+      "paths": ["/v1/places"],
+      "maxBodyKb": 4
+    }
+  ]
+}

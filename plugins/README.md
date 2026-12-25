@@ -6,12 +6,13 @@ Plugins add to the slots the core provides and never change core screens. Each p
 
 Private plugins and customer-specific plugins never go here: each lives in its own private repository.
 
-| Plugin                       | Status                                 |
-| ---------------------------- | -------------------------------------- |
-| [`saluti`](saluti)           | demo                                   |
-| [`tax-it`](tax-it)           | Italy tax regime data                  |
-| [`tax-sm`](tax-sm)           | San Marino tax regime data, unverified |
-| [`vendite`](vendite) (Sales) | placeholder                            |
+| Plugin                             | Status                                 |
+| ---------------------------------- | -------------------------------------- |
+| [`google-address`](google-address) | address suggestions, off by default    |
+| [`saluti`](saluti)                 | demo                                   |
+| [`tax-it`](tax-it)                 | Italy tax regime data                  |
+| [`tax-sm`](tax-sm)                 | San Marino tax regime data, unverified |
+| [`vendite`](vendite) (Sales)       | placeholder                            |
 
 Give each official package a `weft` part in its `package.json`. `work` is required:
 the group of **Settings, Plugins** that it belongs to (`reply`, `sell`, `after_sales`,

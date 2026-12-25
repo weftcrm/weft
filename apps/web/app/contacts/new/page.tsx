@@ -27,7 +27,8 @@ import {
   offerTakeAction,
   takeContactAction,
 } from "../actions";
-import { readNewContactFor, viewer } from "../read";
+import { AddressInput } from "../address-input";
+import { readAddressSuggestions, readNewContactFor, viewer } from "../read";
 import { NewContactForm } from "./form";
 
 export const dynamic = "force-dynamic";
@@ -48,7 +49,10 @@ export default async function NewContactPage({
   const query = (await searchParams) ?? {};
   const person = await viewer();
   if (person === undefined) notFound();
-  const offer = await readNewContactFor(person);
+  const [offer, suggest] = await Promise.all([
+    readNewContactFor(person),
+    readAddressSuggestions(person),
+  ]);
   const error = errorKey(CONTACT_ERRORS, query.error);
   const errorText = error === undefined ? undefined : t(`contacts.error.${error}`, CONTACT_LIMITS);
   const optional = t("contacts.new.optional");
@@ -169,14 +173,7 @@ export default async function NewContactPage({
                   />
                 ) : null}
                 {offer.fields.has("address") ? (
-                  <Input
-                    name="address"
-                    label={t("contacts.field.address")}
-                    hint={optional}
-                    autoComplete="off"
-                    maxLength={CONTACT_LIMITS.address}
-                    required={false}
-                  />
+                  <AddressInput t={t} suggest={suggest} contact={null} hint={optional} />
                 ) : null}
               </fieldset>
             ) : null}

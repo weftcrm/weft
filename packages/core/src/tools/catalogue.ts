@@ -784,6 +784,7 @@ export const exclusions = [
     "contact.details_changed",
     "checkDetailsAction",
   ),
+  exclude("Choose a suggested address in the contact forms in Weft.", "", "contacts/address"),
   exclude(
     "Use Weft to change record definitions, records and record links.",
     "record.changed record.created record.deleted record.link_added record.link_removed record_type.defined record_type.versioned",

@@ -774,7 +774,7 @@ const NOT_HOLDERS: Record<string, string> = {
     automation_rules.author conversation_messages.author_id conversation_sequence_enrollments.author_id
     import_records.original_author notes.author personal_documents.person record_ai_policy.author`,
   "it is about their own sign-in, device, choice or notice": `
-    ai_accounts.person assistant_connections.person assistant_key_forms.person calendar_history.person
+    address_calls.person ai_accounts.person assistant_connections.person assistant_key_forms.person calendar_history.person
     conversation_alerts.recipient_id conversation_choices.person duplicate_checks.person interactive_receipts.person notification_mail_sent.recipient notification_preferences.person
     notifications.recipient oauth_requests.person person_appearance.person plugin_contexts.person push_devices.person
     record_ai_choices.person record_ai_events.person session_proofs.person`,

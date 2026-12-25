@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
+  ADDRESS_GRANTS,
   APPOINTMENT_GRANTS,
   BULK_STATUS_GRANT,
   CATALOG_GRANTS,
@@ -380,6 +381,7 @@ describe("rollout", () => {
         ...CONVERSATION_QUEUE_GRANTS,
         ...DETAILS_GRANTS,
         ...PLUGIN_CARD_GRANTS,
+        ...ADDRESS_GRANTS,
       ];
       expect(held, role).toEqual(
         [...(INTENDED_GRANTS[role] ?? [])]

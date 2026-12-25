@@ -1684,6 +1684,23 @@ The frame has no network, so the page fetches the font from Weft and passes the 
 
 Heavy images are left for later, as a separate signed pack. They can arrive through the same message channel, so nothing of this design has to change.
 
+## Address suggestions are help for a free field
+
+**2026-12-25.** The official plugin `com.weft.google-address` suggests addresses from Places API (New) in the two contact forms. [Migration 0164](../packages/core/migrations/0164_address_suggestions.sql) keeps the yes of the owner, the requests of the last day and the count of the month.
+
+**Reason:** a long address written at the counter is slow and often wrong. A field that waits for a service of somebody else would be worse, so the list is only help.
+
+- **The field never depends on the list.** Every failure gives an empty answer. The server checks the saved text as before, and does not know if it came from a suggestion.
+- **The server asks, not the browser.** The key stays in the vault. The route takes the text, a random code and the contact, and only the text, the code and the language go on. A name in the request is not possible, except one that a person writes in the address itself.
+- **The yes belongs to one key and one notice.** `address_settings.id` is the id of the key in the vault. A new key has a new id and the notice has a version, so the yes ends with either.
+- **The database counts before the request leaves.** The row of the month makes the requests wait for each other, so no two pass the same limit. A request that fails counts too: Google may charge it.
+- **An answer has one time and one size.** After 3 seconds, or after 32 KB counted without compression, the server stops reading and Google counts as away.
+- **9,000 a month, searches and choices together.** Google charges the key of the owner, and a fixed ceiling keeps a mistake or a very busy month from becoming a large bill. It is a number in the migration, not a setting.
+- **One session for each address.** The code starts with the first search and ends with a choice, as the documentation of Google asks. The database refuses a second choice with the same code.
+- **Only the chosen text stays.** The policy of Google lets an address be kept when the person who enters it could have written it. The list, the place ID and the position are never written. The owner reads this rule before the yes.
+- **The name of the provider is a text.** The rules of Google fix its size, weight and colour, so they do not come from the theme. The colour is in the data of the plugin.
+- **Another provider** would be another plugin with the same two functions, `suggest` and `complete` ([provider](../plugins/google-address/src/provider.ts)). There is no registry for a second one that does not exist.
+
 ## The lists of a plugin describe, and an installed card is never written again
 
 **2026-12-25.** `data.touches` says what a plugin reads, writes and talks to. It is a field of its own and not `grants`, because `grants` gives rights to the assistant and to the runner. For an official plugin the page states the lists of the release as a fact, and only when the installed card is that release. For a private plugin nobody compares them with the code, so the page and the consent give them as the statement of its author, apart from the rights that Weft enforces.

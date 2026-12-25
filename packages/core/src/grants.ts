@@ -87,6 +87,16 @@ export const PLUGIN_CARD_GRANTS: readonly string[] = [
   "function weft.plugin_private_install(p_card text, p_enable boolean, p_manifest_text text, p_digests jsonb, p_publisher_key text, p_package_digest text, p_code_digest text, p_review_mode text, p_approval jsonb, p_consent_digest text, p_person_export text): EXECUTE",
 ];
 
+/** 0164_address_suggestions for weft_business: one counted request to the provider, what its last
+ * answer means for the owner, the state of the field, and the switch of the owner. Earlier rollout
+ * tests exclude them. */
+export const ADDRESS_GRANTS: readonly string[] = [
+  "function weft.address_problem(p_reference uuid, p_problem text): EXECUTE",
+  "function weft.address_switch(p_reference uuid, p_notice text): EXECUTE",
+  "function weft.address_ticket(p_notice text, p_contact uuid, p_session uuid, p_choice boolean): EXECUTE",
+  "function weft.address_view(p_notice text): EXECUTE",
+];
+
 /** Controlled historical import grants (0068, 0071) for weft_business. Earlier rollout tests exclude them. */
 export const IMPORT_GRANTS: readonly string[] = [
   "function weft.team_create_role(p_call uuid, p_id uuid, p_row jsonb): EXECUTE",
@@ -705,6 +715,7 @@ const WEB_CORE = [
   ...CONVERSATION_QUEUE_GRANTS,
   ...DETAILS_GRANTS,
   ...PLUGIN_CARD_GRANTS,
+  ...ADDRESS_GRANTS,
   "function weft.contact_custom_publish(p_call uuid, p_target uuid, p_input jsonb): EXECUTE",
   "function weft.contact_custom_settings(): EXECUTE",
   // 0024_files: a person reads and changes files only through these

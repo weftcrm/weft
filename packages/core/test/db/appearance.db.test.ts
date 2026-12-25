@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
+  ADDRESS_GRANTS,
   APPOINTMENT_GRANTS,
   BULK_STATUS_GRANT,
   CATALOG_GRANTS,
@@ -261,6 +262,7 @@ describe("rollout", () => {
               !CONVERSATION_QUEUE_GRANTS.includes(grant) &&
               !DETAILS_GRANTS.includes(grant) &&
               !PLUGIN_CARD_GRANTS.includes(grant) &&
+              !ADDRESS_GRANTS.includes(grant) &&
               grant !== BULK_STATUS_GRANT &&
               grant !== DIRECTORY_GRANT &&
               !ROOM_GRANTS.includes(grant) &&

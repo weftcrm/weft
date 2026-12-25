@@ -53,6 +53,7 @@ import {
   PUT as authPut,
 } from "../../app/api/auth/[...all]/route";
 import { POST as secondContact } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/second/route";
+import { POST as suggestAddress } from "../../app/contacts/address/route";
 import { POST as uploadWhatsApp } from "../../app/plugins/conversations/[thread]/files/route";
 import { GET as exportWhatsApp } from "../../app/plugins/conversations/unprocessed/route";
 import AcceptancePage, { generateMetadata } from "../../app/settings/acceptance/page";
@@ -571,6 +572,7 @@ describe("auth acceptance gate on the web", () => {
       "/contacts/[id]/screens/[pluginId]/[screen]/consent",
       "/contacts/[id]/screens/[pluginId]/[screen]/propose",
       "/contacts/[id]/screens/[pluginId]/[screen]/second",
+      "/contacts/address",
       "/document",
       "/files/c/download",
       "/files/model",
@@ -642,6 +644,15 @@ describe("auth acceptance gate on the web", () => {
         { params: Promise.resolve({ id: company, pluginId: "com.example.a", screen: "guide" }) },
       );
       expect([second.status, await second.json()]).toEqual([403, { status: "session" }]);
+      // The address field asks a route of its own, and that one checks the session too.
+      const suggested = await suggestAddress(
+        new NextRequest(`${BASE}/contacts/address`, {
+          method: "POST",
+          headers: { ...visitor, origin: BASE, "content-type": "application/json" },
+          body: JSON.stringify({ session: company, text: "via delle prove" }),
+        }),
+      );
+      expect([suggested.status, await suggested.json()]).toEqual([403, { stop: true }]);
     }
     for (const path of [...pages, ...handlers.filter((each) => !each.startsWith("/api/"))]) {
       const open = PUBLIC_PATHS.includes(path);

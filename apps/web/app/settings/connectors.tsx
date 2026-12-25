@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { listConnectors, listInbound, type PersonActor, pendingEffects } from "@weft/core";
+import {
+  ADDRESS_ID,
+  listConnectors,
+  listInbound,
+  type PersonActor,
+  pendingEffects,
+} from "@weft/core";
 import type { Locale } from "../../i18n/locale";
 import { translator } from "../../i18n/translate";
 import { instanceCompanyId } from "../../lib/company";
@@ -13,7 +19,8 @@ export async function renderConnectors(actor: PersonActor, locale: Locale) {
   const t = translator(locale);
   try {
     const items = (await listConnectors({ business, companyId, actor })).filter(
-      (item) => item.enabled || item.reference,
+      // The address suggestions have a section of their own while the plugin is on.
+      (item) => (item.enabled ? item.plugin !== ADDRESS_ID : item.reference),
     );
     const scope = { business, companyId, actor };
     const pending = await pendingEffects(scope);

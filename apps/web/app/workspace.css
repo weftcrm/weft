@@ -977,6 +977,51 @@
 .room--compose button[type="submit"] {
   justify-self: start;
 }
+/* The list lies over the page, so the form does not move while a person writes. */
+.address {
+  position: relative;
+}
+.address__popup {
+  position: absolute;
+  z-index: 6;
+  inset-inline: 0;
+  top: calc(100% + 4px);
+  background: var(--bg-raised);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-popover);
+}
+.address__option {
+  display: flex;
+  align-items: center;
+  min-height: 44px;
+  padding: var(--space-2) var(--space-3);
+  color: var(--text-primary);
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.address__option[aria-selected="true"] {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  box-shadow: inset 3px 0 var(--accent-text);
+}
+/* The rules of the provider fix the look of its name: size, weight and spacing here, and the
+   colour in the data of the plugin. */
+.address__source {
+  margin: 0;
+  padding: var(--space-2) var(--space-3);
+  border-top: 1px solid var(--line-default);
+  font: 400 max(12px, 0.75rem) / 1.4 var(--font-sans);
+  letter-spacing: normal;
+  white-space: nowrap;
+}
+@media (forced-colors: active) {
+  .address__option[aria-selected="true"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
 @media (max-width: 1030px) {
   .desk,
   .agenda {
