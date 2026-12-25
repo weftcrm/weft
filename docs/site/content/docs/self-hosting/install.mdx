@@ -394,7 +394,7 @@ Before applying `0097_subject_sites`, review **Settings** under **Team**. Assign
 
 For each upgrade from S35 through S47, stop the app, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0170_whatsapp_and_contact_mail`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
+from `0044_quote_money` through `0171_plugin_start_order`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those

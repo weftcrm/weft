@@ -355,7 +355,7 @@ async function within<T>(
     read: (resource: string, key: string) => ReturnType<typeof readPluginRecord>;
     series: (resource: string, prefix: string) => ReturnType<typeof readPluginSeries>;
     list: (resource: string) => ReturnType<typeof listPluginRecords>;
-    start: () => ReturnType<typeof interactiveStart>;
+    start: (pool?: pg.Pool) => ReturnType<typeof interactiveStart>;
     /** The start of an ordinary records job. */
     ordinary: (targetId?: string) => ReturnType<typeof recordsStart>;
     check: (job: {
@@ -385,7 +385,7 @@ async function within<T>(
       series: (resource, prefix) => readPluginSeries(business, target, token, resource, prefix),
       list: (resource) =>
         listPluginRecords(business, target, token, { resource, fields: ["value"] }),
-      start: () => interactiveStart(business, target, token),
+      start: (pool = business) => interactiveStart(pool, target, token),
       ordinary: (targetId = contactId) => recordsStart(business, { ...target, targetId }, token),
       async check({ read = [], writes }) {
         const live = await admin.query(
@@ -438,6 +438,45 @@ async function withCard(change: string, use: () => Promise<void>) {
     await admin.query("reset session_replication_role");
   }
 }
+
+// First, because the statistics have to be those of a company with few records. With the written
+// order of the joins and these statistics, the bodies of 0142 and 0143 asked for every record.
+it("asks its questions at the start once, however many records the company has", async () => {
+  const id = await agreed();
+  await admin.query("analyze");
+  const absorbed = await contact("Anna Rossi");
+  await mergeContacts(business, company, owner, id, absorbed);
+  await records(STEP, [absorbed], ["absorbed_01"]);
+  const other = await contact("Bruno Verdi");
+  const keys = Array.from({ length: 30 }, () => randomUUID());
+  await records(PROOF, [other], keys);
+  const name = (await admin.query("select current_database() as name")).rows[0].name;
+  await admin.query(`alter database "${name}" set track_functions='all'`);
+  // One new connection, which counts the calls of the functions.
+  const own = db.pool(BUSINESS_ROLE, 1);
+  const asked = async (): Promise<Record<string, number>> => {
+    await own.query("select pg_stat_force_next_flush()");
+    const calls = await admin.query(
+      `select funcname,calls::integer from pg_stat_user_functions
+        where schemaname='weft' and funcname in ('consent_live','context_reads')`,
+    );
+    return Object.fromEntries(calls.rows.map((row) => [row.funcname, row.calls]));
+  };
+  try {
+    await own.query("set join_collapse_limit=1");
+    const { consent_live = 0 } = await asked();
+    const start = await within(id, "visits.show@1", (rules) => rules.start(own));
+    expect(start, "start").toMatchObject({ mergedFrom: [absorbed], proof: {} });
+    await vi.waitFor(async () => {
+      const now = await asked();
+      expect({ ...now, consent_live: (now.consent_live ?? 0) - consent_live }, "questions").toEqual(
+        { consent_live: 1, context_reads: 1 },
+      );
+    });
+  } finally {
+    await admin.query(`alter database "${name}" reset track_functions`);
+  }
+});
 
 it("saves a step for the contact, and reads it back alone and in its series", async () => {
   const id = await agreed();
