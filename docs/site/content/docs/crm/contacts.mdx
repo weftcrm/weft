@@ -146,7 +146,7 @@ The form of a new contact checks the name, the email address and the phone numbe
 
 Each check counts against a budget of 30 checks every 10 minutes for each person. Past it, the form says that the check did not run and lets you add the contact; the budget opens again as the oldest checks leave the 10 minutes.
 
-For example, at Bottega Esempio, Luca (sales, Torino) adds Anna with her email address `anna@example.test`. Giulia added Anna at Milano, and Luca cannot see her. The form reads "Già presente in un'altra sede: Milano, assegnato a Giulia." Luca can call Giulia, or press **Crea comunque** to add his own Anna at Torino.
+For example, at Bottega Esempio, Luca (sales, Torino) adds Anna with her email address `anna@example.test`. Giulia added Anna at Milano, and Luca cannot see her. The form reads "Già presente in un'altra sede: Milano, assegnato a Giulia." Luca can call Giulia, or press **Crea comunque** to add his own Anna at Torino. A colleague at Milano would also see **I serve this customer** (see [Take a contact over](#take-a-contact-over)).
 
 ### On a contact's page
 
@@ -245,14 +245,37 @@ A salesperson who gives a contact away no longer sees it, not even if someone ha
 
 **Limits:**
 
-- You give one contact at a time, with its relatives. There is no bulk change, and a colleague cannot take a contact that is not theirs.
+- You give one contact at a time, with its relatives. There is no bulk change.
 - Give away the contacts of a person before you take them off a site. Weft does not move them for you.
 - An absorbed contact follows the main contact. If the merge is undone, also after a hand-over, it goes back to its own person with the open work it brought.
 - A task that was deleted earlier and is restored later returns to the person it had then.
 - A finished or past activity marked as restricted that names two contacts stays where it is. Nobody reads it while the two contacts have different people in charge.
 - An open one that already named a contact of somebody else was hidden before the hand-over. It stays exactly as it is.
-- Assistants cannot give contacts.
+- Assistants cannot give or take contacts.
 - Custom roles created before `0144_contact_handover` cannot give contacts. Create a role with the **Assignee** field to allow it.
+
+## Take a contact over
+
+A customer comes back while the person in charge is away. A colleague of the same site can take the contact over alone. It takes effect at once.
+
+1. Open **New contact** and type the customer's phone number or email address, as for a new contact. Press **Add the contact**.
+2. Weft says that the contact is already present and who has it. Select **I serve this customer**.
+3. Read who loses the contact. Tick **Linked relatives too** if the family comes along. Select **Take over**.
+
+The button appears only in that answer, and only for a whole phone number or email address. When more contacts have the same one, type the full name too: without it, or when two of them also have the same name, there is no button. Before you confirm, Weft shows nothing of the contact beyond the site and the person in charge. Of the relatives you read only how many come along.
+
+You need a role that adds contacts, hears of [possible duplicates](#possible-duplicates) and works on the contact's notes at its site: the owner, the site manager and sales have it. While a [personal data request](#personal-data-requests) is open, only an owner can take the contact.
+
+The contact moves by the same rules as one that is [given](#give-a-contact-to-a-colleague): the same work follows, the same links and replies stop, all of it or nothing, and all the relatives or none.
+
+**Who learns about it.** The former person gets a notification without the name of the contact. It says how many open restricted activities stay with them because they also concern another contact. Weft does not tell the person who takes the contact about those. The site managers and owners of the site who can give it back get one with the name. With none at the site, those of the company get it. **History** says "Taken over", who did it, from whom and when. The new person, the site manager or the owner can choose **Undo**.
+
+**Limits:**
+
+- 10 contacts in 24 hours for each person. A contact with its relatives counts as one, and an undo does not give it back.
+- Each step is one of the [30 checks every 10 minutes](#when-you-add-a-contact): the check on duplicates, **I serve this customer** and **Take over**.
+- Two people at once: the first one succeeds, and the other reads who has the contact now.
+- Without JavaScript the form does not check for duplicates, so it does not offer to take a contact.
 
 ## Not there yet
 

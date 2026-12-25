@@ -12,8 +12,9 @@
 // The check never stops the creation. Without JavaScript, or when the check
 // fails, the form is sent as it is, and the server decides as for any other
 // contact (actions.ts).
+import { unstable_rethrow } from "next/navigation";
 import { type ReactNode, useEffect, useRef, useState, useTransition } from "react";
-import type { DuplicateWarning } from "../../../lib/contacts";
+import type { DuplicateWarning, TakeAnswer } from "../../../lib/contacts";
 import { Icon } from "../../../ui/icon";
 import { Submit } from "../../../ui/submit";
 
@@ -33,16 +34,125 @@ export interface NewContactFormTexts {
   readonly title: string;
   readonly seen: string;
   readonly reference: string;
+  readonly take: string;
+  readonly takeConfirm: string;
+  readonly takeFailed: string;
+}
+
+/**
+ * Taking the contact over from a colleague, in two steps: the button, then who
+ * loses it and how many relatives follow. Both read the values of the form as
+ * they were checked: a change of a field takes the warning, and this, away.
+ */
+function Take({
+  values,
+  offer,
+  take,
+  texts,
+}: {
+  values: () => FormData;
+  offer: (form: FormData) => Promise<TakeAnswer>;
+  take: (form: FormData) => Promise<TakeAnswer>;
+  texts: NewContactFormTexts;
+}) {
+  const [answer, setAnswer] = useState<TakeAnswer | null>(null);
+  const [family, setFamily] = useState(false);
+  const [pending, startTransition] = useTransition();
+  const confirm = useRef<HTMLButtonElement>(null);
+  const refusal = useRef<HTMLParagraphElement>(null);
+  // The button that was pressed is gone: the focus goes to what took its place,
+  // once the wait is over, because a disabled button takes no focus.
+  useEffect(() => {
+    if (answer !== null && !pending) (confirm.current ?? refusal.current)?.focus();
+  }, [answer, pending]);
+
+  const ask = (action: (form: FormData) => Promise<TakeAnswer>, more: [string, string][] = []) =>
+    startTransition(async () => {
+      const data = values();
+      for (const [name, value] of more) data.set(name, value);
+      try {
+        setAnswer(await action(data));
+      } catch (error) {
+        // The page of the contact, once it is taken.
+        unstable_rethrow(error);
+        setAnswer({ refused: texts.takeFailed });
+      }
+    });
+
+  if (answer === null) {
+    return (
+      <div>
+        <button type="button" className="button" disabled={pending} onClick={() => ask(offer)}>
+          {texts.take}
+        </button>
+      </div>
+    );
+  }
+  if ("refused" in answer) {
+    return (
+      <p ref={refusal} tabIndex={-1} className="duplicates__text">
+        {answer.refused}
+      </p>
+    );
+  }
+  const { seen, text, family: relatives } = answer;
+  return (
+    <>
+      <p className="duplicates__text">{text}</p>
+      {relatives === null ? null : (
+        <>
+          <label className="choices__option">
+            <input
+              type="checkbox"
+              checked={family}
+              disabled={relatives.closed !== null}
+              onChange={(event) => {
+                // Not a field of the new contact: it does not ask for another check.
+                event.stopPropagation();
+                setFamily(event.target.checked);
+              }}
+            />
+            {relatives.label}
+          </label>
+          {relatives.closed === null ? null : (
+            <p className="duplicates__text">{relatives.closed}</p>
+          )}
+        </>
+      )}
+      <div>
+        <button
+          ref={confirm}
+          type="button"
+          className="button button--primary"
+          disabled={pending}
+          aria-busy={pending}
+          onClick={() =>
+            ask(take, [
+              ["takeContact", seen.contact],
+              ["takeFamily", seen.family],
+              ...(family ? ([["takeRelatives", "1"]] as [string, string][]) : []),
+            ])
+          }
+        >
+          {texts.takeConfirm}
+        </button>
+      </div>
+    </>
+  );
 }
 
 export function NewContactForm({
   action,
   check,
+  offer,
+  take,
   texts,
   children,
 }: {
   action: (form: FormData) => Promise<void>;
   check: (form: FormData) => Promise<DuplicateWarning | null>;
+  offer: (form: FormData) => Promise<TakeAnswer>;
+  take: (form: FormData) => Promise<TakeAnswer>;
   texts: NewContactFormTexts;
   children: ReactNode;
 }) {
@@ -126,6 +236,14 @@ export function NewContactForm({
               {note}
             </p>
           ))}
+          {warning.take ? (
+            <Take
+              values={() => new FormData(form.current ?? undefined)}
+              offer={offer}
+              take={take}
+              texts={texts}
+            />
+          ) : null}
         </div>
       )}
       <Submit

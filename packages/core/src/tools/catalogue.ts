@@ -756,6 +756,11 @@ export const exclusions = [
   ),
   exclude("Give a contact to a colleague in Weft.", "contact.handed_over", "handOverAction"),
   exclude(
+    "Take a contact over from a colleague in Weft.",
+    "contact.taken",
+    "offerTakeAction takeContactAction",
+  ),
+  exclude(
     "Use Weft to change record definitions, records and record links.",
     "record.changed record.created record.deleted record.link_added record.link_removed record_type.defined record_type.versioned",
     "saveRecordAction",

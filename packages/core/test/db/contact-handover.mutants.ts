@@ -1,10 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Mutants of handing a contact to a colleague (0144): one for each guard.
+// Mutants of handing a contact to a colleague (0144) and of taking one over (0145): one for each guard.
 // MUTANT_SUITE=contact-handover scripts/record-mutants.sh runs them.
 import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
 
 const receiver = "weft.contact_receiver_allowed(uuid,weft.contacts)";
-const give = "weft.contact_hand_over(uuid,uuid,uuid,uuid,text,text[])";
+const give = "weft.contact_handover_move(uuid,uuid,uuid,uuid,text,text[])";
+const door = "weft.contact_hand_over(uuid,uuid,uuid,uuid,text,text[])";
+const match = "weft.contact_take_match(uuid,text,text,text)";
+const offer = "weft.contact_take_for(text,text,text)";
+const spent = "weft.contact_takes_spent(uuid)";
+const take = "weft.contact_take(uuid,uuid,uuid,text,text,text,text[],uuid)";
 const ahead = "weft.activity_ahead(weft.activities)";
 const page = "weft.contact_handover_for(uuid,uuid)";
 const notice = "weft.contact_handover_notice(uuid,text,uuid,uuid,integer)";
@@ -23,12 +28,14 @@ const WORKS = "asks the colleague for a role that reads the notes and works on t
 const REFUSE = "refuses a person who cannot work on the contact, and changes nothing";
 const REQUEST = "gives a contact with an open personal data request to the owner only";
 const RIGHT = "asks for the right to hand over, which a role of the company may lack";
-const REASON = "knows one reason only until a contact can be taken";
+const REASON = "gives only, and leaves taking a contact to its own call";
 const AGENDA = "moves the open tasks and the future calls and meetings of the old person only";
 const TELL = "tells each person once, without the name of the contact";
 const CASES = "moves the after-sales cases that are still open";
 const SEQUENCE =
   "passes a sequence where the new person writes on its line, and stops it elsewhere";
+const SILENT =
+  "does not tell who takes about a restricted activity that stays with the former person";
 const LINKS = "ends the links, signing requests and consent requests of the old person";
 const QUEUE = "takes the contact out of the queue of requests without a person";
 const TWO = "lets one of two people win and tells the other who has the contact";
@@ -52,6 +59,11 @@ const OFFER = "offers the relatives only to a person who reads their names";
 const UNDO = "undoes a merge after a hand-over, and gives the open work back with the contact";
 const BEFORE = "leaves every activity with its person when no hand-over came after the merge";
 const CHANGED = "still refuses to undo a merge whose activities someone changed";
+const NAMED = "asks also for the name when more people have the number";
+const COLLEAGUE = "offers it to a colleague of the site who may receive it, and to nobody else";
+const PRICE = "says in the check on duplicates that it can be taken, for the price of that check";
+const TEN = "stops at ten in a day, and counts a family as one";
+const TOGETHER = "takes all the relatives or none, and counts them without a name";
 const NAMES = "offers only the colleagues the person may name";
 const ERASED = "forgets an erased contact";
 const TRACE = "shows from whom and to whom, and lets the new person or the manager give back";
@@ -95,7 +107,7 @@ export const HANDOVER_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   reason: mutant(
     REASON,
     "reason",
-    give,
+    door,
     "if p_reason is distinct from 'given' then",
     "if false then",
   ),
@@ -236,6 +248,14 @@ export const HANDOVER_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   ),
   sharedMoved: mutant(HIDDEN, "hidden", give, "and a.id<>all(hidden)", ""),
   sharedWith: mutant(RELATIVES, "both links", give, "where w like 'with:%'", "where false"),
+  sharedTaken: mutant(
+    SILENT,
+    "relatives",
+    give,
+    "not x.recorded and x.action_id in('core.contact.handed_over','core.contact.taken')",
+    "not x.recorded and x.action_id='core.contact.handed_over'",
+  ),
+  sharedTakenTold: mutant(SILENT, "told", give, "person,stays);", "person,0);"),
   sharedBefore: mutant(RELATIVES, "passes", give, "(select x.target_id id", "(select p_contact id"),
   sharedFamilyReader: mutant(
     RELATIVES,
@@ -407,7 +427,7 @@ export const HANDOVER_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     TRACE,
     "reader",
     inverse,
-    "perform weft.audit_admitted('user',p_person::text,f.action_id,1,'contact',c.id);",
+    "perform weft.audit_admitted('user',p_person::text,'core.contact.handed_over',1,'contact',c.id);",
     "",
   ),
   undoReceiver: mutant(
@@ -417,4 +437,72 @@ export const HANDOVER_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "or not weft.contact_receiver_allowed((kept->>0)::uuid,c)",
     "",
   ),
+  // Taking a contact over (0145).
+  takeNamed: mutant(
+    NAMED,
+    "named",
+    match,
+    "where named or not exists(select from found f where f.id<>found.id)",
+    "",
+  ),
+  takeTwins: mutant(NAMED, "twins", match, "n=1 and", ""),
+  takeDeaf: mutant(
+    COLLEAGUE,
+    "deaf role",
+    match,
+    "and weft.grant_covers(p_person,'contact_duplicate','read','{exists,site,assignee}',null,null,null)",
+    "",
+  ),
+  takeReceiver: mutant(
+    COLLEAGUE,
+    "offer",
+    offer,
+    "and weft.contact_receiver_allowed(viewer,k)",
+    "",
+  ),
+  takeNumber: mutant(
+    COLLEAGUE,
+    "wrong number",
+    take,
+    "weft.contact_take_match(person,p_name,p_email,p_phone) is distinct from p_contact",
+    "false",
+  ),
+  takeFree: mutant(
+    PRICE,
+    "the offer is a check too",
+    offer,
+    "and not weft.spend_duplicate_check(company,viewer,null,null)",
+    "and false",
+  ),
+  takeTwice: mutant(PRICE, "one unit", offer, "d.xmin=pg_current_xact_id()::xid", "false"),
+  takeLimit: mutant(
+    TEN,
+    "tenth",
+    take,
+    "if p_via is null and weft.contact_takes_spent(person)",
+    "if false",
+  ),
+  takeLimitOffer: mutant(
+    TEN,
+    "limit",
+    offer,
+    "if weft.contact_takes_spent(viewer) then",
+    "if false then",
+  ),
+  takeCouple: mutant(TEN, "nine and a family", spent, "count(distinct occurred_at)", "count(*)"),
+  takeDay: mutant(
+    TEN,
+    "next day",
+    spent,
+    "and occurred_at>statement_timestamp()-interval '24 hours'",
+    "",
+  ),
+  takeAlone: mutant(
+    TOGETHER,
+    "alone",
+    take,
+    "(p_via is not null and not exists(",
+    "(false and not exists(",
+  ),
+  takeEnded: mutant(TOGETHER, "ended call", take, "and not e.recorded", ""),
 };
