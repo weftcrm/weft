@@ -162,7 +162,7 @@ export function NotificationItem({
           ) : entry.kind === "wa_waiting" ? (
             <a href="/plugins/com.weft.conversations">WhatsApp</a>
           ) : entry.kind === "mail_blocked" || entry.kind === "mail_expiring" ? (
-            <a className="button" href="/plugins/com.weft.conversations">
+            <a className="button" href="/settings/channels#channels-email">
               {t("mail.configure")}
               {named}
             </a>

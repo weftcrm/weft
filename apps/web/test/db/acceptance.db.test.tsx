@@ -529,6 +529,7 @@ describe("auth acceptance gate on the web", () => {
       "/settings/ai/personal",
       "/settings/appearance",
       "/settings/automation",
+      "/settings/channels",
       "/setup",
       "/sign-in",
       "/stato",

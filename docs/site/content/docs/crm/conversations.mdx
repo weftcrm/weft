@@ -5,6 +5,19 @@ description: Multi-channel threads, shared templates and quick replies, text-fre
 
 Install **Conversations** (`com.weft.conversations`) independently in **Settings → Plugins**. Its bilingual menu opens `/plugins/com.weft.conversations`, and its contact tab links to the latest visible threads, including merged history.
 
+## Set up the channels
+
+The page of Conversations holds conversations only. Everything that prepares them is in **Settings → Channels** (`/settings/channels`), also linked at the top of Conversations. Each person sees the parts they may use:
+
+| Part | Who sees it |
+| --- | --- |
+| Channels on and off, mailboxes, WhatsApp Business, WhatsApp Web and its appointment reminders, the alert for messages without an answer | Owner |
+| Adding or changing templates and quick replies, the simulator | Owner and site managers |
+| Reading templates and sequences, enrolling a contact, pausing and resuming an enrollment | Whoever can open Conversations and update that contact |
+| Defining a sequence and running the steps that are due | Owner |
+
+The page only chooses what to show. The database checks every change again. A disabled channel sends nothing, and its conversations stay where they are.
+
 ## Channel contract
 
 Conversations provides version 1 of `conversations.channel`. Channel plugins require `^1` and are suspended when Conversations is disabled. Delivery receipt processing belongs to the channel integrations.
@@ -73,9 +86,9 @@ existing links. The next download chunk checks these rules again.
 
 ## Conversation email
 
-Apply migration `0102_conversation_mail` and install **Conversation email** (`com.weft.email`) after Conversations. In Conversations, open **Configure mailbox**. Enter the mailbox address and select a site and a receiving operator with manager rights at that site. Tick **Allow replies to the sender** only if the operator should answer. Enter the email consent purpose before enabling delegation. Existing mailboxes show their settings and a one-click revocation button. Owners can also record a verbal objection by email address. The service mail account used for password resets is separate.
+Apply migration `0102_conversation_mail` and install **Conversation email** (`com.weft.email`) after Conversations. In **Settings → Channels**, open **Configure mailbox**. Enter the mailbox address and select a site and a receiving operator with manager rights at that site. Tick **Allow replies to the sender** only if the operator should answer. Enter the email consent purpose before enabling delegation. Existing mailboxes show their settings and a one-click revocation button. Owners can also record a verbal objection by email address. The service mail account used for password resets is separate.
 
-The owner sees a bell notification once per mailbox blockage and a count in Conversations. The quarantine defaults to 30 days, configurable per mailbox. The worker warns the owner at least 24 hours before erasing pending mail. Delivery immediately clears the inbox payload and preserves the event key for deduplication. No sender, subject or message appears in that warning. Correct the operator assignment or site access and save the mailbox again to process held arrivals. This does not transfer previously delivered threads. The operator can link an unlinked thread to an assigned contact at that site with the same email address.
+The owner sees a bell notification once per mailbox blockage and a count in Conversations and in **Settings → Channels**. The quarantine defaults to 30 days, configurable per mailbox. The worker warns the owner at least 24 hours before erasing pending mail. Delivery immediately clears the inbox payload and preserves the event key for deduplication. No sender, subject or message appears in that warning. Correct the operator assignment or site access and save the mailbox again to process held arrivals. This does not transfer previously delivered threads. The operator can link an unlinked thread to an assigned contact at that site with the same email address.
 
 The gateway sends signed JSON events to the dedicated `/api/connectors/mail` endpoint, using connector `conversation_mail` and action `receive`. Configure its HTTPS origin and token in Settings. A message carries `kind: "message"`, `to` (the mailbox), `from`, `messageId` in angle brackets, `body`, and a required boolean `authenticated`. Set it to true only for an aligned DMARC pass. Missing or false values create a separate unverified thread even with valid references. The operator must verify the sender independently and confirm in the thread or explicitly link a matching contact before replying. An objection still blocks replies even without authentication.
 
@@ -83,13 +96,13 @@ Optional fields include `subject`, `inReplyTo`, `references` (oldest first) and 
 
  The web form accepts a file up to 45,000 bytes. Use `kind: "bounce"` with the mailbox and original outbound Message-ID for failures. Send `opposition` or `revocation` with `to` and `from` to block that sender across mailboxes.
 
-The adapter posts replies to `/messages` with a stable idempotency key. Only the original sender on the selected thread can receive a reply. A matching subject alone never joins threads. Check uncertain outcomes with the gateway before taking any further action. A mailbox ending in `.test` always uses simulation. To try it, configure such a mailbox and use **Simulate .test mail** as its operator.
+The adapter posts replies to `/messages` with a stable idempotency key. Only the original sender on the selected thread can receive a reply. A matching subject alone never joins threads. Check uncertain outcomes with the gateway before taking any further action. A mailbox ending in `.test` always uses simulation. To try it, configure such a mailbox and use **Simulate .test mail** in **Settings → Channels** as its operator.
 
 This adapter supports replies only. Delegation requires a `consentPurpose` string identifying a purpose declared by a consent plugin. A matching revocation blocks replies even on unlinked threads when the address belongs to a contact at the mailbox site. Saving it does not authorize first contact, campaigns or automated sends. Those need live evidence. The existing sequence simulator stays separate.
 
 ## WhatsApp Business
 
-Install **WhatsApp Business** (`com.weft.whatsapp-business`) after Conversations. Only the owner can configure it. Set the server vault key before setup. In Conversations, expand **WhatsApp Business**. Enter the WhatsApp Business Account ID and phone number ID as digits. Choose the site, operators and quarantine period. Use the same account for its different phone lines. Saving all three credentials rotates the vault entry for that account. Leave all three blank to keep it. Keep tokens out of links, screenshots and logs.
+Install **WhatsApp Business** (`com.weft.whatsapp-business`) after Conversations. Only the owner can configure it. Set the server vault key before setup. In **Settings → Channels**, under **WhatsApp Business**, open **Add a line**. Enter the WhatsApp Business Account ID and phone number ID as digits. Choose the site, operators and quarantine period. Use the same account for its different phone lines. Saving all three credentials rotates the vault entry for that account. Leave all three blank to keep it. Keep tokens out of links, screenshots and logs.
 
 Subscribe to messages at `https://example.test/api/connectors/whatsapp?account=101`, replacing the example origin and account ID. The verification request must match the verify token. Configure proxies to suppress query strings, including the verification challenge. The supplied proxy and handler accept up to 4 MiB (4,194,304 bytes) of webhook JSON, including provider batches of up to 3 MB. Two requests per process can read and store it at once. A busy handler returns 503 with Retry-After. Only a valid app signature over the original bytes can add a pending event. An acknowledgement follows the database commit.
 
@@ -129,7 +142,7 @@ For each session subscribe to `message.received`, `message.ack` and `message.rev
 
 ### Connect a line
 
-In Settings install WhatsApp Web. In Conversations open WhatsApp Web, add the session ID, dedicated number with country code, site, operators and consent purpose. Enable replies explicitly. Enter the key and webhook secret together. Leave both blank on later edits to keep them. Start the session and request its QR when ready. Scan it under Linked devices. The view clears the image after 15 seconds. Only the owner managing the site can request it. Reconnect or disconnect one line at a time. If the reported number differs from the configured one, sending stops.
+In Settings install WhatsApp Web. In **Settings → Channels**, under **WhatsApp Web**, open **Add a line** and enter the session ID, dedicated number with country code, site, operators and consent purpose. Enable replies explicitly. Enter the key and webhook secret together. Leave both blank on later edits to keep them. Start the session and request its QR when ready. Scan it under Linked devices. The view clears the image after 15 seconds. Only the owner managing the site can request it. Reconnect or disconnect one line at a time. If the reported number differs from the configured one, sending stops.
 
 A claimed conversation allows an operator reply for 24 hours after the last inbound message. A privacy ID without a resolved phone displays a warning. A STOP or a manual objection applies across linked identifiers and both channels. On STOP, Weft attempts to resolve the privacy ID immediately. If lookup fails, the objection remains on that ID until the number becomes known. Multiple matching contacts leave the conversation in the queue. A previous `@c.us` conversation alone does not trigger review when the first `@lid` arrives for the same number. A changed identity or reused number requires the owner or site manager to choose a matching contact or leave the new conversation unlinked. Only matching contacts assigned to an operator of the queue at that site can be selected. The owner or site manager can revise the decision. Each decision is audited and keeps objections intact.
 
@@ -149,9 +162,9 @@ The default five messages per rolling minute allows one reply every twelve secon
 
 Weft can send one WhatsApp reminder for each future meeting, call or scheduled after-sales visit. Only the owner turns this on. Operators and site managers see the reminder state on the appointments they can already open.
 
-1. Open **Conversations**, then **WhatsApp Web**, and open a paired line of the site.
+1. Open **Settings → Channels** and, under **WhatsApp Web**, open a paired line of the site.
 2. Select **Send appointment reminders from this line** and save. Reminders are off by default for every line.
-3. Below **WhatsApp Web**, open **Appointment reminders** for the site. Set the hours before the appointment, the sending hours, the language and, if needed, the purpose to check. The defaults are 24 hours before, 09:00 to 19:00 in the site time zone, and Italian.
+3. In the same section, open **Appointment reminders** for the site. Set the hours before the appointment, the sending hours, the language and, if needed, the purpose to check. The defaults are 24 hours before, 09:00 to 19:00 in the site time zone, and Italian.
 4. If the site has more than one line with reminders on, choose the line. Weft never uses a line of another site.
 
 Turning a line on uses the defaults above until the owner saves other settings. Weft then plans every future appointment of the site in the background, in small batches, so the rest of the app keeps working. Changing the hours before, the sending hours or the language updates every reminder still to be sent. The reminder goes at the planned moment inside the sending hours. If that moment falls outside them, it goes at the latest moment before. If the moment already passed, for example because the visit was booked or moved the evening before, it goes at the next moment inside the sending hours, at least two hours before the appointment. Otherwise Weft sends nothing and shows that it was booked too late.

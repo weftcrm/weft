@@ -662,6 +662,7 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - [Migration order](../packages/core/test/db/migrations.db.test.ts), [function grants](../packages/core/test/db/relations.db.test.ts), [forced row security](../packages/core/test/db/security.db.test.ts) and the [action registry](../packages/core/test/actions.test.ts) cover the new schema and actions.
 - The [plugin database fixture](../packages/core/test/db/plugins.db.test.ts) and [private runner fixture](../packages/core/test/plugin-private-runner.test.ts) include the migration. [Barrier tests](../packages/core/test/plugin-barrier.test.ts) check that changing it invalidates the runner fingerprint.
 - The [owner browser test](../apps/web/test/browser/owner.browser.test.ts) checks line filters, alerts without message text, restricted messages, quick replies and the inbox after disabling Conversations.
+- [Channels page tests](../apps/web/test/settings-channels.test.tsx) check what an owner, a site manager and a salesperson see in Settings > Channels, that the page does not exist without Conversations, and that its forms return to it.
 
 ## Conversation sequences and unanswered waits (S94, 0092_conversation_sequences)
 

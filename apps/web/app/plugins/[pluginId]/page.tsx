@@ -6,37 +6,27 @@ import {
   CONVERSATIONS_ID,
   listApproved,
   listConversationAlerts,
-  listConversationChannels,
-  listConversationEnrollments,
-  listConversationSequences,
-  listConversationTemplates,
   listConversationThreads,
-  type MailSettingsView,
-  mailboxSettings,
+  mailStatus,
   readCallsToday,
   readContactFiles,
   readConversationThread,
-  readConversationWaitRule,
-  readSites,
   readTeam,
-  type WhatsAppSettings,
-  webLines,
-  webReminders,
   webReviews,
-  whatsappManage,
 } from "@weft/core";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { requestLocale } from "../../../i18n/request";
 import { translator } from "../../../i18n/translate";
 import { instanceCompanyId } from "../../../lib/company";
+import { CHANNELS_PATH, inboxNotice } from "../../../lib/conversations";
 import { businessPool } from "../../../lib/database";
 import { readPluginMenuView } from "../../../lib/plugins-menu";
 import { reminderText } from "../../contacts/[id]/activities";
 import { viewer } from "../../contacts/read";
 import { PluginViewBlocks } from "../action-form";
 import { Queue } from "../after-sales";
-import { ConversationsInbox, type ConversationsNotice } from "../conversations/inbox";
+import { ConversationsInbox } from "../conversations/inbox";
 
 export const dynamic = "force-dynamic";
 
@@ -89,39 +79,7 @@ export default async function PluginMenuPage({
   const page = Number(rawPage ?? 1);
   const calls =
     active && pool && company ? await readCallsToday(pool, company, person, page) : null;
-  let convData: {
-    reviews: Awaited<ReturnType<typeof webReviews>>;
-    web: {
-      lines: NonNullable<Awaited<ReturnType<typeof webLines>>>;
-      team: Awaited<ReturnType<typeof readTeam>>;
-      sites: Awaited<ReturnType<typeof readSites>>;
-      reminders: Awaited<ReturnType<typeof webReminders>>;
-    } | null;
-    waTemplates: Awaited<ReturnType<typeof listApproved>>;
-    waFiles: { id: string; displayName: string }[];
-    whatsapp:
-      | (WhatsAppSettings & {
-          team: Awaited<ReturnType<typeof readTeam>>;
-          sites: Awaited<ReturnType<typeof readSites>>;
-        })
-      | null;
-    mailbox:
-      | (MailSettingsView & {
-          sites: Awaited<ReturnType<typeof readSites>>;
-          team: Awaited<ReturnType<typeof readTeam>>;
-        })
-      | null;
-    threads: Awaited<ReturnType<typeof listConversationThreads>>["rows"];
-    selected: Awaited<ReturnType<typeof readConversationThread>>;
-    alerts: Awaited<ReturnType<typeof listConversationAlerts>>;
-    templates: Awaited<ReturnType<typeof listConversationTemplates>>;
-    channels: Awaited<ReturnType<typeof listConversationChannels>>;
-    sequences: Awaited<ReturnType<typeof listConversationSequences>>;
-    enrollments: Awaited<ReturnType<typeof listConversationEnrollments>>;
-    waitRule: Awaited<ReturnType<typeof readConversationWaitRule>>;
-    activeChannel: string;
-    notice: ConversationsNotice | undefined;
-  } | null = null;
+  let inbox: Omit<Parameters<typeof ConversationsInbox>[0], "t"> | null = null;
   if (conversations && pool && company) {
     const channelParam = typeof query.channel === "string" ? query.channel : "all";
     const [kindRaw, lineKeyRaw] = channelParam.includes(":") ? channelParam.split(":") : [];
@@ -133,104 +91,42 @@ export default async function PluginMenuPage({
         ? kindRaw
         : undefined;
     const threadParam = typeof query.thread === "string" ? query.thread : undefined;
-    const noticeParam = typeof query.notice === "string" ? query.notice : undefined;
-    const validNotices: readonly ConversationsNotice[] = [
-      "received",
-      "mail_saved",
-      "uncertain",
-      "sent",
-      "deduplicated",
-      "template_saved",
-      "sequence_saved",
-      "sequence_enrolled",
-      "sequence_paused",
-      "sequence_resumed",
-      "sequence_canceled",
-      "sequence_sent",
-      "sequence_idle",
-      "manual_only",
-      "channel_missing",
-      "channel_updated",
-      "wait_rule_saved",
-      "invalid",
-      "error",
-      "unavailable",
-    ];
-    const validNotice = validNotices.find((item) => item === noticeParam);
-    const [threadsPage, selected, alerts, templates, channels, sequences, enrollments, waitRule] =
-      await Promise.all([
-        listConversationThreads(pool, company, person, {
-          ...(kind ? { kind } : {}),
-          ...(lineKeyRaw ? { lineKey: lineKeyRaw } : {}),
-        }),
-        threadParam
-          ? readConversationThread(pool, company, person, threadParam)
-          : Promise.resolve(null),
-        listConversationAlerts(pool, company, person),
-        listConversationTemplates(pool, company, person),
-        listConversationChannels(pool, company, person),
-        listConversationSequences(pool, company, person),
-        listConversationEnrollments(pool, company, person),
-        readConversationWaitRule(pool, company, person),
-      ]);
-    const settings = await mailboxSettings({ business: pool, companyId: company, actor: person });
-    const wa = await whatsappManage(
-      { business: pool, companyId: company, actor: person },
-      "settings",
-    );
-    const lines = await webLines({ business: pool, companyId: company, actor: person });
-    convData = {
-      reviews: await webReviews({ business: pool, companyId: company, actor: person }),
-      web: lines
-        ? {
-            lines,
-            team: await readTeam(pool, company, person),
-            sites: await readSites(pool, company, person),
-            reminders: await webReminders({ business: pool, companyId: company, actor: person }),
-          }
-        : null,
+    const scope = { business: pool, companyId: company, actor: person };
+    const [threadsPage, selected, alerts, mailPending, reviews] = await Promise.all([
+      listConversationThreads(pool, company, person, {
+        ...(kind ? { kind } : {}),
+        ...(lineKeyRaw ? { lineKey: lineKeyRaw } : {}),
+      }),
+      threadParam ? readConversationThread(pool, company, person, threadParam) : null,
+      listConversationAlerts(pool, company, person),
+      mailStatus(scope),
+      webReviews(scope),
+    ]);
+    const queue = selected?.queue;
+    inbox = {
+      threads: threadsPage.rows,
+      selected,
+      alerts,
+      reviews,
+      mailPending: mailPending ?? 0,
+      team: queue?.manager && !queue.linked ? await readTeam(pool, company, person) : [],
       waTemplates:
-        selected?.queue?.mine &&
-        selected.queue.account &&
-        selected.channelKind === "whatsapp_business" &&
-        !selected.queue.withinWindow
-          ? await listApproved(selected.queue.account, {
-              business: pool,
-              companyId: company,
-            }).catch(() => [])
+        queue?.mine &&
+        queue.account &&
+        selected?.channelKind === "whatsapp_business" &&
+        !queue.withinWindow
+          ? await listApproved(queue.account, { business: pool, companyId: company }).catch(
+              () => [],
+            )
           : [],
       waFiles:
-        selected?.queue?.mine && selected.contactId
+        queue?.mine && selected?.contactId
           ? (await readContactFiles(pool, company, person, selected.contactId).catch(() => [])).map(
               ({ id, displayName }) => ({ id, displayName }),
             )
           : [],
-      whatsapp:
-        wa && typeof wa !== "string"
-          ? {
-              ...wa,
-              sites: await readSites(pool, company, person),
-              team: await readTeam(pool, company, person),
-            }
-          : null,
-      mailbox:
-        settings === null
-          ? null
-          : {
-              ...settings,
-              sites: await readSites(pool, company, person),
-              team: await readTeam(pool, company, person),
-            },
-      threads: threadsPage.rows,
-      selected,
-      alerts,
-      templates,
-      channels,
-      sequences,
-      enrollments,
-      waitRule,
       activeChannel: kind && lineKeyRaw ? `${kind}:${lineKeyRaw}` : "all",
-      notice: validNotice,
+      notice: inboxNotice(query.notice),
     };
   }
   const messages = view.content.messages[locale];
@@ -242,12 +138,19 @@ export default async function PluginMenuPage({
           <h1>
             <bdi>{view.content.title[locale]}</bdi>
           </h1>
-          <p className="slot__empty">
-            {t("contacts.slot.attribution", {
-              plugin: view.content.title[locale],
-            })}
-          </p>
+          {conversations ? null : (
+            <p className="slot__empty">
+              {t("contacts.slot.attribution", {
+                plugin: view.content.title[locale],
+              })}
+            </p>
+          )}
         </div>
+        {conversations ? (
+          <a className="button" href={CHANNELS_PATH}>
+            {t("channels.title")}
+          </a>
+        ) : null}
       </header>
       <section className="card">
         <div className="slot__blocks">
@@ -259,26 +162,8 @@ export default async function PluginMenuPage({
               query={query}
               reminder={(state) => reminderText(state, t)}
             />
-          ) : convData ? (
-            <ConversationsInbox
-              t={t}
-              mailbox={convData.mailbox}
-              waTemplates={convData.waTemplates}
-              waFiles={convData.waFiles}
-              web={convData.web}
-              reviews={convData.reviews}
-              whatsapp={convData.whatsapp}
-              threads={convData.threads}
-              selected={convData.selected}
-              alerts={convData.alerts}
-              templates={convData.templates}
-              channels={convData.channels}
-              sequences={convData.sequences}
-              enrollments={convData.enrollments}
-              waitRule={convData.waitRule}
-              activeChannel={convData.activeChannel}
-              notice={convData.notice}
-            />
+          ) : inbox ? (
+            <ConversationsInbox t={t} {...inbox} />
           ) : calls ? (
             calls.rows.length ? (
               <ol className="room__list">
