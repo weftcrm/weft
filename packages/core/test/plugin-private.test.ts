@@ -589,3 +589,90 @@ it("signs, imports and reads back a card whose scene has a list of objects", () 
     }),
   ).toBe(true);
 });
+
+it("accepts the file of the export only as the card names it, under both signatures", () => {
+  const trust = trustConfig();
+  const now = new Date("2026-12-20T12:00:00.000Z");
+  const type = "shelf.fitting";
+  const said = (en: string) => ({ en, it: en });
+  const text = JSON.stringify({
+    version: 1,
+    words: { width: said("Width of the shelf") },
+    records: [
+      {
+        resource: type,
+        title: said("Fitting"),
+        fields: [{ path: "width", name: "width" }],
+        kept: said("The guarantee."),
+      },
+    ],
+  });
+  const { data, ...rest } = JSON.parse(SAMPLE_MANIFEST);
+  const manifest = (digest: string | null) =>
+    JSON.stringify({
+      ...rest,
+      data: {
+        ...data,
+        adds: { ...data.adds, recordTypes: [...(data.adds?.recordTypes ?? []), type] },
+        ...(digest && { personExportFile: { file: "./person-export.json", digest } }),
+      },
+    });
+  const pack = (files: Record<string, string>) =>
+    createPrivatePluginPackage({
+      companyId: COMPANY_A,
+      files,
+      publisherPrivateKey: publisherKeyPair.privateKey,
+      reviewerPrivateKey: reviewerKeyPair.privateKey,
+      issuedAt: now,
+    });
+  const verify = (pkg: object) =>
+    verifyPrivatePluginPackage(JSON.stringify(pkg), COMPANY_A, trust, { now });
+  const named = manifest(sha256(text));
+  const good = pack({ "manifest.json": named, "person-export.json": text });
+  const verified = verify(good);
+  if (!verified.ok) throw Error(JSON.stringify(verified));
+  expect(verified.personExport).toBe(text);
+  expect(verified.manifest.data.personExport).toBeUndefined();
+  expect(verified.described.data.personExport?.records[0]?.fields[0]?.name.en).toBe(
+    "Width of the shelf",
+  );
+  const seen = inspectPrivatePluginPackage(JSON.stringify(good), COMPANY_A, trust, "en", { now });
+  expect(seen.ok && seen.preview.permissions).toContain("Width of the shelf");
+  // Without the file nothing changes.
+  expect(verify(pack({ "manifest.json": manifest(null) }))).toMatchObject({
+    ok: true,
+    personExport: null,
+  });
+
+  const invalid = { ok: false, answer: "private_package_invalid" };
+  const mismatch = { ok: false, answer: "private_digest_mismatch" };
+  expect(verify(pack({ "manifest.json": named })), "missing").toEqual(invalid);
+  for (const path of ["person-export.json", "docs/person-export.json", "Person-Export.json"])
+    expect(verify(pack({ "manifest.json": manifest(null), [path]: text })), path).toEqual(invalid);
+  expect(
+    verify(
+      pack({ "manifest.json": named, "person-export.json": text, "a/person-export.json": text }),
+    ),
+    "a second one",
+  ).toEqual(invalid);
+  const other = `${text} `;
+  expect(
+    verify(pack({ "manifest.json": named, "person-export.json": other })),
+    "another digest",
+  ).toEqual(mismatch);
+  const changed = {
+    ...good,
+    files: { ...good.files, "person-export.json": Buffer.from(other).toString("base64") },
+  };
+  expect(verify(changed), "changed after the signatures").toEqual(mismatch);
+  // The digests agree, but the publisher did not sign them.
+  const digests = { ...good.digests, "person-export.json": sha256(other) };
+  expect(
+    verify({ ...changed, digests, packageDigest: computePackageDigest(digests) }).ok,
+    "digests made again",
+  ).toBe(false);
+  const wrong = JSON.stringify({ version: 1, records: [], more: 1 });
+  expect(
+    verify(pack({ "manifest.json": manifest(sha256(wrong)), "person-export.json": wrong })),
+  ).toMatchObject({ ok: false, answer: "manifest" });
+});

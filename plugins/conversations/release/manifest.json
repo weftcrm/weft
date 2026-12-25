@@ -13,7 +13,22 @@
   "data": {
     "grants": [],
     "export": false,
-    "search": []
+    "search": [],
+    "touches": {
+      "reads": [
+        "contacts",
+        "messages",
+        "activities",
+        "after_sales",
+        "sequences",
+        "attachments",
+        "refusals",
+        "notifications",
+        "own"
+      ],
+      "writes": ["messages", "sequences", "notifications", "own"],
+      "outside": []
+    }
   },
   "actions": [],
   "ui": [

@@ -79,10 +79,9 @@ it("wants the work of an official plugin, and gives the page what it needs to kn
     await writeFile(card, wrong);
     await expect(generateRelease(fixture)).rejects.toThrow("Official plugin work required");
   }
-  await writeFile(card, '{"weft":{"work":"sell","offered":false,"partial":true}}');
+  await writeFile(card, '{"weft":{"work":"sell","offered":false}}');
   const made = await generateRelease(fixture);
-  for (const line of ['"work": "sell"', '"offered": false', '"partial": true'])
-    expect(made).toContain(line);
+  for (const line of ['"work": "sell"', '"offered": false']) expect(made).toContain(line);
   const needs = new Map(listedOfficialPlugins().map((entry) => [entry.folder, entry.needs]));
   expect(needs.get("email")).toEqual(["conversations.channel"]);
   expect(needs.get("saluti")).toBeUndefined();

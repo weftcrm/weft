@@ -16,8 +16,9 @@ Private plugins and customer-specific plugins never go here: each lives in its o
 Give each official package a `weft` part in its `package.json`. `work` is required:
 the group of **Settings, Plugins** that it belongs to (`reply`, `sell`, `after_sales`,
 `organise`, `assistant` or `other`). `"offered": false` means that Settings has no
-button to install it, and `"partial": true` that its manifest declares only a part of
-what its code reads and writes. Then add its three texts to the messages of the web
+button to install it. In the manifest, `data.touches` says what the code reads, writes and
+talks to: the page states it as a fact, so change it in the same commit as the code.
+[A test](../packages/core/test/db/plugin-touches.db.test.ts) compares the two. Then add its three texts to the messages of the web
 app in English and Italian: `settings.plugins.official.<folder>.name`, `.does` (one
 sentence that says what it does) and `.stops` (what no longer works when it stops). The
 build fails without `work`, and a unit test fails without the texts. They stay out of

@@ -63,9 +63,11 @@ export function readableTypes(
   timeZone: string,
   t: Translate,
 ): ReadableType[] {
-  return types.map(({ plugin, type, entry, check, records }) => {
+  return types.map(({ plugin, type, entry, check, damaged, records }) => {
     const title = entry?.title[locale] ?? t("rights.copy.unnamed", { type, plugin });
-    const notes = check ? [t("rights.copy.check", { title })] : [];
+    const notes = check
+      ? [t(damaged ? "rights.copy.damaged" : "rights.copy.check", { title })]
+      : [];
     if (!entry) return { title, records: [], notes };
     const withheld = entry.withheld ?? [];
     const has = (as: string) => withheld.some((item) => item.as === as);

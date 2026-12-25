@@ -26,6 +26,7 @@ import {
   IMPORT_CREDENTIAL_RUNTIME_GRANTS,
   IMPORT_GRANTS,
   OAUTH_BACKCHANNEL,
+  PLUGIN_CARD_GRANTS,
   PLUGIN_GRANTS,
   PUSH_JOBS_GRANTS,
   QUOTE_GRANTS,
@@ -259,6 +260,7 @@ describe("rollout", () => {
               !HANDOVER_GRANTS.includes(grant) &&
               !CONVERSATION_QUEUE_GRANTS.includes(grant) &&
               !DETAILS_GRANTS.includes(grant) &&
+              !PLUGIN_CARD_GRANTS.includes(grant) &&
               grant !== BULK_STATUS_GRANT &&
               grant !== DIRECTORY_GRANT &&
               !ROOM_GRANTS.includes(grant) &&
