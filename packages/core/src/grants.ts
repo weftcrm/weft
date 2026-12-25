@@ -1033,7 +1033,6 @@ export const READ_DEPENDENCIES = {
     "weft.contact_status_changes",
     "weft.contact_statuses",
     "weft.conversation_channels",
-    "weft.conversation_choices",
     "weft.conversation_messages",
     "weft.conversation_sequence_enrollments",
     "weft.conversation_sequences",
