@@ -7,13 +7,16 @@ import {
   type ConversationState,
   type ConversationThreadDetail,
   clearConversationQueue,
+  whatsappManage,
 } from "@weft/core";
+import { revalidatePath } from "next/cache";
 import { renderToStaticMarkup } from "react-dom/server";
 import { expect, it, vi } from "vitest";
-import { clearQueueAction } from "../app/plugins/conversations/actions";
+import { clearQueueAction, whatsappAction } from "../app/plugins/conversations/actions";
 import { ConversationsInbox } from "../app/plugins/conversations/inbox";
 import { translator } from "../i18n/translate";
 
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => import("./fake-request"));
 vi.mock("../lib/database", () => ({ businessPool: () => "pool" }));
 vi.mock("../lib/company", () => ({ instanceCompanyId: () => "company" }));
@@ -25,6 +28,7 @@ vi.mock("../lib/visitor", () => ({
 vi.mock("@weft/core", async (original) => ({
   ...(await original<typeof import("@weft/core")>()),
   clearConversationQueue: vi.fn(),
+  whatsappManage: vi.fn(),
 }));
 
 const NOW = "2026-03-10T10:00:00Z";
@@ -263,6 +267,17 @@ it("tells how no reply needed ended", async () => {
   expect(await run(true)).toBe("changed");
   clear.mockRejectedValueOnce(new Error("denied"));
   expect(await run(false)).toBe("error");
+});
+
+it("draws the conversation again for who takes it", async () => {
+  const form = new FormData();
+  form.set("thread", "thread");
+  form.set("operation", "claim");
+  const thrown = await whatsappAction(form).catch((error: unknown) => error);
+  expect(vi.mocked(whatsappManage).mock.calls[0]?.[1]).toBe("claim");
+  // The address differs from the one of the row only in the hash, which alone changes nothing.
+  expect(String((thrown as { digest?: string }).digest)).toContain("?thread=thread;");
+  expect(revalidatePath).toHaveBeenCalledWith("/plugins/com.weft.conversations");
 });
 
 it("goes on to who has waited longest among the others", () => {
