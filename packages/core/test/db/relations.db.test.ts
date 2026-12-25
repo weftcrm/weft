@@ -6,6 +6,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { CONTACT_RELATION_CHANGED_REF } from "../../src/core-actions.ts";
 import {
+  ADDRESS_GRANTS,
   APPOINTMENT_GRANTS,
   BULK_STATUS_GRANT,
   CATALOG_GRANTS,
@@ -596,6 +597,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       ...CONVERSATION_QUEUE_GRANTS,
       ...DETAILS_GRANTS,
       ...PLUGIN_CARD_GRANTS,
+      ...ADDRESS_GRANTS,
       ...QUOTE_GRANTS,
       "function weft.prove_confirmed_call(p_confirmation uuid, p_session text): EXECUTE",
       "function weft.prove_signing(p_token text): EXECUTE",

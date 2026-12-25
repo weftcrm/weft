@@ -33,6 +33,7 @@ test("official plugins name a slot of the vault and hold no credential", () => {
   const slot = ".connectors.secretRef";
   expect(found).toEqual({
     email: [slot, `${slot}=mail_token`],
+    "google-address": [slot],
     orbio: [slot],
     surplus: [slot],
   });

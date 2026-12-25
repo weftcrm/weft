@@ -115,7 +115,7 @@ export async function listConnectors({ business, companyId, actor }: VaultScope)
 export function binding(
   company: string,
   installation: string,
-  spec: ManifestConnector,
+  spec: Pick<ManifestConnector, "id" | "secretRef">,
   origin: string,
   reference: string,
   key: string,

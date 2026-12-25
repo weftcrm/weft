@@ -31,7 +31,8 @@ const WORDS: Partial<Record<TouchedData, string>> = {
   payments: "payment_events",
   after_sales: "after_sales",
   documents: "plugin_documents personal_documents",
-  own: `call_queue call_refresh calendar_accounts calendar_history calendar_revocations
+  own: `address_settings address_calls address_months
+    call_queue call_refresh calendar_accounts calendar_history calendar_revocations
     meta_apps meta_forms meta_requests meta_quarantine mailboxes connector_inbox
     wa_lines wa_keys wa_events wa_numbers web_reminder_sites web_reminder_numbers
     sms_settings sms_templates sms_webhook_nonces quote_share_settings quote_share_texts
@@ -62,6 +63,7 @@ const CODE: Record<string, { named: RegExp; opens?: string }> = {
   "after-sales": { named: /^after_/, opens: "after_access" },
   conversations: { named: /^conversations?_/, opens: "conversations_enabled" },
   email: { named: /^mail_/, opens: "mail_enabled" },
+  "google-address": { named: /^address_/, opens: "address_key" },
   "google-calendar": { named: /^calendar_/, opens: "calendar_enabled" },
   meta: { named: /^meta_/, opens: "meta_enabled" },
   sms: { named: /^sms_/, opens: "sms_enabled" },

@@ -29,6 +29,7 @@ import {
   HANDOVER_GROUP_LIMIT,
   type HandoverGroup,
   type PersonActor,
+  readAddressView,
   readAgenda,
   readBundles,
   readContact,
@@ -355,6 +356,14 @@ export async function readContactDetailsFor(
     if (code === "42883" && message?.includes("weft.contact_details_for(")) return null;
     throw error;
   }
+}
+
+/** Whether the address field suggests while the person writes. */
+export async function readAddressSuggestions(actor: PersonActor): Promise<boolean> {
+  const view = await asPerson((business, companyId) =>
+    readAddressView({ business, companyId, actor }),
+  );
+  return view?.on ?? false;
 }
 
 /** Who has a contact that this person has just lost, or null. */

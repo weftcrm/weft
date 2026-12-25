@@ -120,6 +120,30 @@ export const OFFICIAL_RELEASE = [
     }
   },
   {
+    "id": "com.weft.google-address",
+    "publisher": "weft",
+    "version": "0.1.0",
+    "folder": "google-address",
+    "work": "organise",
+    "touches": {
+      "reads": [
+        "contacts",
+        "own"
+      ],
+      "writes": [
+        "own"
+      ],
+      "outside": [
+        "https://places.googleapis.com"
+      ]
+    },
+    "card": "2b40f89394babf2dcc791dbdc1bb0163d3e2e36c2abab66e216aee5a9898b756",
+    "digest": "ee9957e51a73a732e6ed7b034d36e4db6fdc167cbf84ebb8b0f70489ab9f111e",
+    "files": {
+      "manifest.json": "3559a9cdf5968e95e683608941e8d12907750349aaa5f886ec6c255c36b1d1ad"
+    }
+  },
+  {
     "id": "com.weft.google-calendar",
     "publisher": "weft",
     "version": "0.1.0",

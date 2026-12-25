@@ -171,6 +171,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0161_receivables.sql",
     "packages/core/migrations/0162_site_key.sql",
     "packages/core/migrations/0163_plugin_cards.sql",
+    "packages/core/migrations/0164_address_suggestions.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",

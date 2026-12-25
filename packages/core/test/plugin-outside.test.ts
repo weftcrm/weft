@@ -11,6 +11,7 @@ const repository = fileURLToPath(new URL("../../..", import.meta.url));
 /** The part of the core that speaks for a plugin. */
 const CORE: Record<string, readonly string[]> = {
   email: ["conversation-mail"],
+  "google-address": ["address"],
   "google-calendar": ["calendar"],
   meta: ["meta"],
   orbio: ["ai/orbio"],

@@ -46,7 +46,7 @@ Choose **New contact** or press **N** on the list when your role lets you add co
 - the **name**: one line, up to 200 characters;
 - the **site**: one of your sites, or any site if your role covers every site, as the owner's does;
 - the **source**, if you know it;
-- an **email address**, a **phone number** (digits, spaces and `( ) . / -`, with an optional `+` first, up to 40 characters) and an **address** (one line, up to 500 characters), all optional.
+- an **email address**, a **phone number** (digits, spaces and `( ) . / -`, with an optional `+` first, up to 40 characters) and an **address** (one line, up to 500 characters), all optional. With [address suggestions](#address-suggestions) on, a list helps you to write the address.
 
 An email address is one single address, such as `anna@example.test`: before the `@`, letters without accents, digits and the signs an address may hold, such as `. _ + - '` (a dot never first, last or twice in a row; at most 64 characters); after it, a domain of letters, digits, `-` and dots, each part between dots at most 63 characters and the whole domain at most 253, as the internet's names allow. A list of addresses, a name with an address (`Anna <anna@example.test>`), quotes, spaces, commas and semicolons are refused.
 
@@ -209,6 +209,34 @@ A person with several roles sees, for each contact, the fields of every role tha
 For example, at Bottega Esempio, Giulia works in sales at the Milano site and Luca in sales at the Torino site. Giulia adds Anna: Anna is assigned to Giulia, at Milano. Giulia sees Anna in her list and can write notes on her page. Luca does not see Anna, and her page does not exist for him. Marco, the owner, sees every contact.
 
 A salesperson's contacts follow the sites they work in. When the owner moves Giulia from Milano to Torino, or takes her off every site, Giulia no longer sees Anna or writes notes on her, although Anna is still assigned to her. The site manager of Milano and the owner still see Anna, and so does Giulia again if she goes back to Milano. A contact shared with Giulia stays visible to her wherever she works.
+
+## Address suggestions
+
+With the optional official plugin **Address suggestions (Google)** (`com.weft.google-address`), Weft suggests addresses from Google Maps while you write the address of a contact. It works in the form of a new contact and in the window that [corrects one](#correct-the-data-of-a-contact). It is off until the owner switches it on.
+
+Write at least four characters and wait a moment. Choose with the arrows and **Enter**, or with a click or a tap. **Esc** closes the list. The field stays free: you can ignore the list and save any address. When Google is slow, refuses or does not answer, you see no list and no error, and you can save as always.
+
+Only a person who can write that address gets suggestions. Weft keeps only the text that you save. It never keeps the list, the place code of Google or a position on the map.
+
+### Switch the suggestions on
+
+You need a Google Cloud project of your own with **Places API (New)** on, and a key that works only for that API. Google charges your project. Set a quota there too, because Weft does not count what else uses the same key.
+
+1. As the owner, open **Settings → Plugins** and install **Address suggestions (Google)**.
+2. In **Settings → Address suggestions**, read what goes to Google and what you may keep.
+3. Enter the key, check the box and choose **Switch on suggestions**. The key goes to the vault, so the server needs `WEFT_VAULT_KEY`. Weft never shows it again.
+
+What a person writes in the address field goes to Google at each pause, also when it is not saved. The language of the person and a random code for that address go with it. Weft adds nothing else of the contact or of the person. A name written in that field by mistake goes out too. **Settings → Plugins** says that the plugin reads contacts: Weft looks at the contact only to know if you may write its address.
+
+**Switch off suggestions** keeps the key. **Remove the key** deletes it from Weft. To stop the key itself, delete it at Google. A new key needs a new yes.
+
+### Limits
+
+- At most 5 suggestions, 12 searches for one address, 30 requests in a minute and 300 in 24 hours for each person.
+- At most 9,000 requests in a month for the whole company, searches and choices together. The month is the one of Google, in Pacific time. After that the field goes on as free text. Only the owner sees the count and the notice, in **Settings**.
+- When Google refuses the key or its quota ends, the owner reads it in **Settings** with the date.
+- A copy restored from a backup has no key, so the suggestions are off there. The count of the month is the one of the backup.
+- The assistants have no tool for it.
 
 ## Correct the data of a contact
 
