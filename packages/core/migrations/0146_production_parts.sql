@@ -89,17 +89,96 @@ revoke all on function weft.order_completed(jsonb,uuid) from public;
 
 insert into weft_meta.actions(action_id,action_version,target_kind,allow_system,keep_days,
   grant_resource,grant_operation,grant_fields,changes_team)
-values ('core.order.completed',1,'quote','{}',365,'quote','update','{lines}',true);
+values ('core.order.completed',1,'quote','{}',365,'quote','update','{lines}',true),
+  ('core.quote_line.completed',1,'quote','{}',365,'quote','update','{lines}',true);
 
--- Fills one open part. The caller gives the values of that part and nothing else, so the article,
--- the size, the amounts and the other parts stay as they were signed. The card of today judges
--- the line. `p_seen` is the revision on the page: when two people act at once the second is refused.
+-- Whether this person may fill the open parts now: of a draft in the quote, of an order on the
+-- order. Null when there is no place for it, as for an accepted quote without its order.
+create function weft.completion_allowed(p_quote uuid) returns boolean
+language sql stable set search_path='' as $$
+  select case when q.status='draft' then weft.quote_sales_on() and c.merged_into is null
+      and weft.grant_covers(weft.require_full_person(),'quote','update','{lines}',q.id,array[c.site_id],c.assignee)
+    when exists(select from weft.order_revisions r where r.company_id=q.company_id and r.quote_id=q.id)
+      then weft.order_sales_on() and weft.quote_accept_allowed(q.id) end
+    from weft.quotes q join weft.contacts c on c.id=q.contact_id
+    where q.company_id=weft.require_company() and q.id=p_quote
+$$;
+revoke all on function weft.completion_allowed(uuid) from public;
+
+-- The data of a line with another value for one part.
+create function weft.part_put(p_data jsonb,p_part jsonb) returns jsonb
+language sql immutable set search_path='' as $$
+  select jsonb_set(p_data,'{parts}',(select jsonb_agg(case when x.v->'part'=p_part->'part' then p_part else x.v end order by x.n)
+    from jsonb_array_elements(p_data->'parts') with ordinality x(v,n)))
+$$;
+revoke all on function weft.part_put(jsonb,jsonb) from public;
+
+-- A line with one open part filled: {"mark","data","body","waiting","text"}. The caller gives the
+-- values of that part and nothing else, so the article, the size, the amounts and the other parts
+-- stay as they were. The card of today judges the line.
+create function weft.part_filled(l weft.quote_lines,p_part text,p_values jsonb) returns jsonb
+language plpgsql stable set search_path='' as $$
+declare mark jsonb; filled jsonb; verdict jsonb; lang text; old_text text; new_body text; left_open jsonb;
+begin
+  select w into mark from jsonb_array_elements(l.waiting) w where w->>'part'=p_part;
+  if mark is null or jsonb_typeof(p_values) is distinct from 'object' or p_values ? 'part' then
+    raise exception 'no open part' using errcode='22023'; end if;
+  filled:=weft.part_put(l.data,jsonb_build_object('part',p_part)||p_values);
+  verdict:=weft.line_check(weft.line_rules(l.kind),filled);
+  if verdict ? 'problem' then
+    perform weft.line_refuse(verdict||jsonb_build_object('line',l.position)); end if;
+  if verdict ? 'open' or verdict->'waiting' @> jsonb_build_array(jsonb_build_object('part',p_part)) then
+    perform weft.line_refuse(jsonb_build_object('problem','incomplete','line',l.position,'part',mark->'name')); end if;
+  -- Only the words of this part change, in the language of the line.
+  lang:=case when strpos(l.body,mark#>>'{text,it}')>0 then 'it' else 'en' end;
+  old_text:=mark#>>array['text',lang];
+  new_body:=weft.quote_line_text(overlay(l.body placing verdict#>>array['segments',p_part,lang]
+    from strpos(l.body,old_text) for char_length(old_text)));
+  if strpos(l.body,old_text)=0 or not weft.quote_text(new_body) then
+    raise exception 'the text of the line does not fit' using errcode='22023'; end if;
+  select jsonb_agg(w order by n) into left_open from jsonb_array_elements(l.waiting) with ordinality x(w,n)
+    where w->>'part'<>p_part;
+  return jsonb_build_object('mark',mark,'data',filled,'body',new_body,'text',verdict#>array['segments',p_part])
+    ||case when left_open is null then '{}' else jsonb_build_object('waiting',left_open) end;
+end $$;
+revoke all on function weft.part_filled(weft.quote_lines,text,jsonb) from public;
+
+-- Fills one open part of a draft, in its own line. No customer has signed, so there is no note.
+-- The line keeps its place, its price and its name in the history, so a key still finds it.
+create function weft.quote_line_complete(p_call uuid,p_quote uuid,p_line uuid,p_part text,p_values jsonb) returns text[]
+language plpgsql volatile security definer set search_path='' as $$
+declare company uuid:=weft.team_effect(p_call,'core.quote_line.completed','quote',p_quote);
+  q weft.quotes; l weft.quote_lines; filled jsonb; kept text[];
+begin
+  perform weft.signing_gate();
+  if not weft.quote_sales_on() then raise exception 'Sales is off' using errcode='55000'; end if;
+  select * into q from weft.quotes where company_id=company and id=p_quote for update;
+  -- The call was admitted for this person. The same right is asked again under the lock.
+  if q.status='draft' and weft.completion_allowed(p_quote) is not true then
+    raise exception 'quote access required' using errcode='42501'; end if;
+  if q.status='draft' and weft.quote_with_customer(q) then
+    raise exception 'the customer already has this quote' using errcode='P3942'; end if;
+  select * into l from weft.quote_lines x where x.company_id=company and x.quote_id=p_quote and x.id=p_line;
+  -- Somebody else was first: they filled the part, removed the line, or the quote is no draft now.
+  if q.status is distinct from 'draft' or (l.waiting @> jsonb_build_array(jsonb_build_object('part',p_part))) is not true then
+    perform weft.line_refuse('{"problem":"quote_changed"}'); end if;
+  filled:=weft.part_filled(l,p_part,p_values);
+  update weft.quote_lines set data=filled->'data',body=filled->>'body' where company_id=company and id=l.id;
+  set constraints weft.quote_line_guard immediate;
+  set constraints weft.quote_line_guard deferred;
+  kept:=array[l.id::text,l.kind,p_part];
+  update weft.team_effects set previous=kept where id=p_call;
+  return kept;
+end $$;
+revoke all on function weft.quote_line_complete(uuid,uuid,uuid,text,jsonb) from public;
+grant execute on function weft.quote_line_complete(uuid,uuid,uuid,text,jsonb) to weft_business;
+
+-- Fills one open part of an order. `p_seen` is the revision on the page: when two people act at once the second is refused.
 create function weft.order_complete(p_call uuid,p_quote uuid,p_seen uuid,p_line uuid,p_part text,p_values jsonb,
   p_by text,p_via text,p_on date) returns text[]
 language plpgsql volatile security definer set search_path='' as $$
 declare company uuid:=weft.team_effect(p_call,'core.order.completed','quote',p_quote);
-  person uuid:=weft.require_web_credential(); q weft.quotes; latest weft.order_revisions; l weft.quote_lines;
-  mark jsonb; filled jsonb; verdict jsonb; lang text; old_text text; new_body text; left_open jsonb;
+  person uuid:=weft.require_web_credential(); q weft.quotes; latest weft.order_revisions; l weft.quote_lines; filled jsonb;
   item uuid:=gen_random_uuid(); saved weft.order_revisions; kept text[];
 begin
   -- A signature in progress proves a person for the signature alone.
@@ -113,32 +192,13 @@ begin
   if latest.id is null or latest.id is distinct from p_seen then
     perform weft.line_refuse('{"problem":"order_changed"}'); end if;
   select * into l from weft.quote_lines_now(p_quote) x where x.id=p_line;
-  select w into mark from jsonb_array_elements(l.waiting) w where w->>'part'=p_part;
-  if mark is null or jsonb_typeof(p_values) is distinct from 'object' or p_values ? 'part' then
-    raise exception 'no open part' using errcode='22023'; end if;
   if (p_on between weft.tax_company_date(q.accepted_at) and weft.tax_company_date(clock_timestamp())) is not true then
     perform weft.line_refuse(jsonb_build_object('problem','confirmation_date')); end if;
-  filled:=jsonb_set(l.data,'{parts}',(select jsonb_agg(case when x.v->>'part'=p_part
-    then jsonb_build_object('part',p_part)||p_values else x.v end order by x.n)
-    from jsonb_array_elements(l.data->'parts') with ordinality x(v,n)));
-  verdict:=weft.line_check(weft.line_rules(l.kind),filled);
-  if verdict ? 'problem' then
-    perform weft.line_refuse(verdict||jsonb_build_object('line',l.position)); end if;
-  if verdict ? 'open' or verdict->'waiting' @> jsonb_build_array(jsonb_build_object('part',p_part)) then
-    perform weft.line_refuse(jsonb_build_object('problem','incomplete','line',l.position,'part',mark->'name')); end if;
-  -- Only the words of this part change, in the language of the signed text.
-  lang:=case when strpos(l.body,mark#>>'{text,it}')>0 then 'it' else 'en' end;
-  old_text:=mark#>>array['text',lang];
-  new_body:=weft.quote_line_text(overlay(l.body placing verdict#>>array['segments',p_part,lang]
-    from strpos(l.body,old_text) for char_length(old_text)));
-  if strpos(l.body,old_text)=0 or not weft.quote_text(new_body) then
-    raise exception 'the text of the line does not fit' using errcode='22023'; end if;
-  select jsonb_agg(w order by n) into left_open from jsonb_array_elements(l.waiting) with ordinality x(w,n)
-    where w->>'part'<>p_part;
+  filled:=weft.part_filled(l,p_part,p_values);
   insert into weft.order_completions(company_id,quote_id,revision_id,line_id,part,data,body,waiting,
       confirmed_by,confirmed_via,confirmed_on,writer)
-    values(company,p_quote,item,p_line,mark||jsonb_build_object('text',verdict#>array['segments',p_part]),
-      filled,new_body,left_open,p_by,p_via,p_on,person);
+    values(company,p_quote,item,p_line,(filled->'mark')||jsonb_build_object('text',filled->'text'),
+      filled->'data',filled->>'body',filled->'waiting',p_by,p_via,p_on,person);
   insert into weft.order_revisions(company_id,id,quote_id,revision,document)
     values(company,item,p_quote,latest.revision+1,'{}') returning * into saved;
   -- The history holds no name: the one who confirmed is only in the row above.
@@ -178,7 +238,7 @@ begin
     where q.company_id=weft.require_company() and q.id=p_quote and c.merged_into is null
       and weft.grant_covers(person,'quote','read','{title,lines}',q.id,array[c.site_id],c.assignee)) then return null; end if;
   select r.id into latest from weft.order_revisions r where r.quote_id=p_quote order by r.revision desc limit 1;
-  editable:=latest is not null and weft.quote_accept_allowed(p_quote) and weft.order_sales_on();
+  editable:=coalesce(weft.completion_allowed(p_quote),false);
   select jsonb_agg(jsonb_build_object('line',l.id,'position',l.position,'part',w.v->>'part','name',w.v->'name',
       'fields',case when editable then weft.part_fields(r.rules,l.data-'parts') end,'problem',r.rules->>'problem')
       order by l.position,w.n) into waiting
@@ -226,6 +286,79 @@ language sql immutable set search_path='' as $$
 $$;
 revoke all on function weft.proposal_equal(jsonb,jsonb) from public;
 
+-- What the proposal chooses for the parts that still wait, as [{"line","part","values"}]. The two
+-- lists are equal in all the rest. `p_saved` also has the line as it is now, in "now" and "left".
+-- Two lines can fit one another in more than one way: the pair with the fewest changes wins.
+create function weft.proposal_fill(p_saved jsonb,p_asked jsonb) returns jsonb
+language plpgsql immutable set search_path='' as $$
+declare s jsonb; a jsonb; rest jsonb:=p_saved; free jsonb:=p_asked; pick integer; found jsonb:='[]';
+begin
+  for s in select v from jsonb_array_elements(p_saved) with ordinality x(v,n) order by n loop
+    rest:=rest-0;
+    select i into pick from generate_series(0,jsonb_array_length(free)-1) i
+      where weft.proposal_equal(jsonb_build_array(s),jsonb_build_array(free->i)) and weft.proposal_equal(rest,free-i)
+      order by (select count(*)
+        from jsonb_array_elements(case when s ? 'now' then free#>array[i::text,'data','parts'] else '[]' end) v
+        where not s#>'{now,parts}' @> jsonb_build_array(v)),i limit 1;
+    a:=free->pick; free:=free-pick;
+    found:=found||coalesce((select jsonb_agg(jsonb_build_object('line',s->'id','part',v->'part','values',v-'part') order by n)
+      from jsonb_array_elements(case when s ? 'now' then a#>'{data,parts}' else '[]' end) with ordinality x(v,n)
+      where s->'left' @> jsonb_build_array(jsonb_build_object('part',v->'part'))
+        and not exists(select from jsonb_array_elements(s#>'{now,parts}') o where o=v)),'[]');
+  end loop;
+  return found;
+end $$;
+revoke all on function weft.proposal_fill(jsonb,jsonb) from public;
+
+-- As before, with one answer more:
+--   fill       the same lines, with a choice for parts that still wait: the choice, and the order when
+--              there is one. Nothing is written. A person confirms it on the quote or on the order.
+-- Who may not fill the parts gets `exists`. A choice that the card refuses is refused here too, and
+-- so is one for a draft that the customer already has.
+create or replace function weft.quote_proposal_key(p_contact uuid,p_proposal uuid,p_lines uuid[],p_proposed jsonb) returns jsonb
+language plpgsql stable security definer set search_path='' as $$
+declare person uuid:=weft.require_web_credential(); home weft.quotes; latest weft.quotes; shown jsonb; saved jsonb;
+  fill jsonb; allowed boolean; one jsonb; item weft.quote_lines; verdict jsonb; kept jsonb:='[]';
+begin
+  home:=weft.quote_proposal_home(p_proposal||p_lines);
+  if home.id is null then return '{"status":"free"}'; end if;
+  select q.* into latest from weft.quotes q where q.lineage=home.lineage order by q.revision desc limit 1;
+  select jsonb_build_object('id',q.id,'number',q.number,'revision',q.revision,'title',q.title) into shown
+    from weft.quotes_for(p_contact) q join weft.contacts c on c.id=q.contact_id
+    where q.id=latest.id and weft.grant_covers(person,'quote','read','{lines}',q.id,array[c.site_id],c.assignee);
+  if shown is null then return '{"status":"exists"}'; end if;
+  if latest.status='cancelled' then return '{"status":"closed"}'; end if;
+  -- A part that was open in the proposal and is filled in a later revision is still the same line.
+  select coalesce(jsonb_agg(jsonb_build_object('id',l.id,'kind',l.kind,'data',l.data,'waiting',l.waiting)
+      ||case when l.waiting is null or n.id is null then '{}'
+        else jsonb_build_object('now',n.data,'left',coalesce(n.waiting,'[]')) end order by l.position),'[]')
+    into saved from weft.quote_lines o join weft.quote_lines l on l.quote_id=latest.id and l.position=o.position
+      and l.kind=o.kind and weft.proposal_line(l.kind,l.data,o.waiting)=weft.proposal_line(o.kind,o.data,o.waiting)
+    left join weft.quote_lines_now(latest.id) n on n.id=l.id
+    where o.quote_id=home.id and o.id=any(p_lines);
+  if not weft.proposal_equal(saved,p_proposed) then
+    return jsonb_build_object('status','different','quote',shown); end if;
+  fill:=weft.proposal_fill(saved,p_proposed);
+  allowed:=weft.completion_allowed(latest.id);
+  if fill='[]' or allowed is null then return jsonb_build_object('status','same','quote',shown); end if;
+  if not allowed then return '{"status":"exists"}'; end if;
+  if latest.status='draft' and weft.quote_with_customer(latest) then
+    raise exception 'the customer already has this quote' using errcode='P3942'; end if;
+  for one in select v from jsonb_array_elements(fill) with ordinality x(v,n) order by n loop
+    select * into item from weft.quote_lines_now(latest.id) x where x.id=(one->>'line')::uuid;
+    verdict:=weft.line_check(weft.line_rules(item.kind),
+      weft.part_put(item.data,jsonb_build_object('part',one->'part')||(one->'values')));
+    if verdict ? 'problem' then
+      perform weft.line_refuse(verdict||jsonb_build_object('line',item.position)); end if;
+    -- Another open value is no choice.
+    if (verdict ? 'open' or verdict->'waiting' @> jsonb_build_array(jsonb_build_object('part',one->'part'))) is not true then
+      kept:=kept||jsonb_build_array(one); end if;
+  end loop;
+  if kept='[]' then return jsonb_build_object('status','same','quote',shown); end if;
+  return jsonb_build_object('status','fill','quote',shown,'fill',kept,'order',(select r.id from weft.order_revisions r
+    where r.company_id=latest.company_id and r.quote_id=latest.id order by r.revision desc limit 1));
+end $$;
+
 do $patch$
 declare r record; src text;
 begin
@@ -262,44 +395,44 @@ begin
       when p_line is not null and l.withdrawn_at',11),
     ('quote_lines_problem(uuid,boolean,uuid)','verdict-''text''-''item''-''open''','verdict-''text''-''item''-''open''-''waiting''-''segments''',12),
     ('quote_proposal(uuid,uuid,integer,text,jsonb)','''open'',verdict ? ''open'',','''open'',verdict ? ''open'',''waiting'',coalesce(verdict->''waiting'',''[]''),',13),
-    ('quote_proposal_key(uuid,uuid,uuid[],jsonb)','select jsonb_agg(x order by x) into saved from (
-    select weft.proposal_line(l.kind,l.data) x from','select coalesce(jsonb_agg(x),''[]'') into saved from (
-    select jsonb_build_object(''kind'',l.kind,''data'',l.data,''waiting'',l.waiting) x from',14),
-    ('quote_proposal_key(uuid,uuid,uuid[],jsonb)','  select jsonb_agg(x order by x) into asked from (
-    select weft.proposal_line(p->>''kind'',p->''data'') x from jsonb_array_elements(p_proposed) p) proposed;
-','',15),
-    ('quote_proposal_key(uuid,uuid,uuid[],jsonb)','case when saved=asked then','case when weft.proposal_equal(saved,p_proposed) then',16),
-    ('quote_proposal_key(uuid,uuid,uuid[],jsonb)',' asked jsonb;','',17),
+    -- Filling a part of a draft is no new offer: the line keeps the price that it was saved with, also
+    -- when the price list has another one now. Its text must still be the one of the card.
+    ('quote_line_guard()','    if problem is not null then','    if tg_op=''UPDATE'' and problem->>''problem'' in (''altered'',''price_withdrawn'')
+      and (old.kind,old.price_id,old.quantity,old.unit_minor,old.vat_included,old.category,old.discount_bps)
+        is not distinct from (new.kind,new.price_id,new.quantity,new.unit_minor,new.vat_included,new.category,new.discount_bps)
+      and (select new.body in (v#>>''{text,it}'',v#>>''{text,en}'')
+        from weft.line_check(weft.line_rules(new.kind),new.data) v) then problem:=null; end if;
+    if problem is not null then',25),
     -- Only the function above writes a completion, so a change by hand never reaches a checked line.
     ('order_store()','new.document := weft.order_amend(prior.document,new.tax_snapshot,new.document,new.quote_id);',
       'new.document := coalesce(weft.order_completed(prior.document,new.id),
-        weft.order_amend(prior.document,new.tax_snapshot,new.document,new.quote_id));',18),
+        weft.order_amend(prior.document,new.tax_snapshot,new.document,new.quote_id));',14),
     -- The supplier reads the lines as they are now, and only when no part waits.
     ('quote_share_free_texts(uuid)','select body from weft.quote_lines
-     where company_id = q.company_id and quote_id = q.id order by position','select body from weft.quote_lines_now(q.id) order by position',19),
-    ('quote_share_decide_text(uuid,uuid,bytea,text,text)','from weft.quote_lines l','from weft.quote_lines_now(q.id) l',20),
-    ('quote_share_document(weft.quotes,jsonb)','from weft.quote_lines l','from weft.quote_lines_now(q.id) l',21),
-    ('quote_share_source(uuid)','select body from weft.quote_lines where company_id = q.company_id and quote_id = q.id','select body from weft.quote_lines_now(q.id)',22),
+     where company_id = q.company_id and quote_id = q.id order by position','select body from weft.quote_lines_now(q.id) order by position',15),
+    ('quote_share_decide_text(uuid,uuid,bytea,text,text)','from weft.quote_lines l','from weft.quote_lines_now(q.id) l',16),
+    ('quote_share_document(weft.quotes,jsonb)','from weft.quote_lines l','from weft.quote_lines_now(q.id) l',17),
+    ('quote_share_source(uuid)','select body from weft.quote_lines where company_id = q.company_id and quote_id = q.id','select body from weft.quote_lines_now(q.id)',18),
     ('quote_share_source(uuid)','  perform weft.quote_lines_ready(q.id);','  perform weft.quote_lines_ready(q.id);
-  perform weft.production_ready(q.id);',23),
+  perform weft.production_ready(q.id);',19),
     ('quote_share_live(weft.quote_shares)','  if weft.quote_lines_problem(q.id) is not null then return false; end if;','  if weft.quote_lines_problem(q.id) is not null then return false; end if;
-  if weft.production_waits(q.id,p_share.line_id) then return false; end if;',24),
+  if weft.production_waits(q.id,p_share.line_id) then return false; end if;',20),
     ('quote_share_issue(uuid,uuid,bytea,bytea,integer,jsonb,bytea)','  perform weft.quote_lines_ready(q.id);','  perform weft.quote_lines_ready(q.id);
-  perform weft.production_ready(q.id,line_key);',25),
+  perform weft.production_ready(q.id,line_key);',21),
     ('document_context(uuid,weft.quotes,jsonb)','  else
     if ord.id is null or weft.order_for(q.id,ord.id) is null','    perform weft.production_ready(q.id,(opts->>''line'')::uuid);
   else
-    if ord.id is null or weft.order_for(q.id,ord.id) is null',26),
+    if ord.id is null or weft.order_for(q.id,ord.id) is null',22),
     -- An open page holds a preview only for a line in this list.
     ('plugin_document(text,uuid,jsonb,bytea)','and f.generation::text=config->>''generation''
 ','and f.generation::text=config->>''generation''
           and not weft.production_waits(q.id,(f.target->>''line'')::uuid)
-',27),
+',23),
     ('person_request(uuid,text)','''quotes'',array(select jsonb_build_object(''number'',q.number','''orderConfirmations'',array(select jsonb_build_object(''order'',o.number,''revision'',o.revision,
       ''line'',c.body,''confirmedBy'',c.confirmed_by,''way'',c.confirmed_via,''date'',c.confirmed_on,''written'',c.created_at)
       from weft.order_completions c join weft.order_revisions o on o.company_id=c.company_id and o.id=c.revision_id
       where c.company_id=tenant and c.quote_id=any(quote_ids) order by o.number,o.revision),
-    ''quotes'',array(select jsonb_build_object(''number'',q.number',28)
+    ''quotes'',array(select jsonb_build_object(''number'',q.number',24)
   ) changes(signature,needle,replacement,step) order by step loop
     src:=pg_get_functiondef(('weft.'||r.signature)::regprocedure);
     if (length(src)-length(replace(src,r.needle,'')))/length(r.needle)<>1 then

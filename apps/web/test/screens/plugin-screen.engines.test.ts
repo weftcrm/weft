@@ -1423,6 +1423,35 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     }
   }, 30_000);
 
+  it("opens the completion of a saved line, and tells the screen that it is one", async () => {
+    // What the screen heard, kept outside of it: the page of the completion takes its place.
+    const heard: string[] = [];
+    const href = `/vendite/quotes/new?contact=${contactId}`;
+    let give = () => {};
+    const held = new Promise<void>((resolve) => {
+      give = resolve;
+    });
+    stage.propose = async () => {
+      await held;
+      return Response.json({ status: "completion", href });
+    };
+    const { page } = await one("nothing");
+    await open(page);
+    page.on("console", (message) => heard.push(message.text()));
+    await inside(page)
+      .locator("body")
+      .evaluate((_, line) => {
+        const { weft } = window as unknown as {
+          weft: { propose(lines: unknown[]): Promise<{ status: string }> };
+        };
+        void weft.propose([line]).then(({ status }) => console.log(`heard ${status}`));
+      }, LINE);
+    give();
+    await page.waitForURL(base + href);
+    expect(stage.proposed).toHaveLength(1);
+    expect(heard.filter((text) => text.startsWith("heard "))).toEqual(["heard completion"]);
+  }, 15_000);
+
   it("sends the key of a proposal in its one form, and stays open when nothing opens", async () => {
     const replies = ["different", "exists", "refused", "refused"];
     stage.propose = async () => Response.json({ status: replies[stage.proposed.length - 1] });

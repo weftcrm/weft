@@ -14,7 +14,7 @@ Weft can run on one dedicated Linux machine with the [operator commands](../docs
 
 ## A part open for production
 
-Apply [0146](../packages/core/migrations/0146_production_parts.sql) and refresh the Linux barrier report. The card of a plugin can say that [a part is open for production](../docs/site/content/docs/developers/plugins.mdx#a-part-open-for-production). The customer signs, the signed text says "to complete", the supplier document waits, and a person [completes the part on the order](../docs/site/content/docs/sales/quotes.mdx#complete-a-part-for-production) with a note of who confirmed it. The reasons are in [Decisions](./decisions.md#a-part-open-for-production). Still to do after the full erasure of a contact is on `main`: join `weft.order_completions` with it, as the comment of the table says.
+Apply [0146](../packages/core/migrations/0146_production_parts.sql) and refresh the Linux barrier report. The card of a plugin can say that [a part is open for production](../docs/site/content/docs/developers/plugins.mdx#a-part-open-for-production). The customer signs, the signed text says "to complete", the supplier document waits, and a person [completes the part on the order](../docs/site/content/docs/sales/quotes.mdx#complete-a-part-for-production) with a note of who confirmed it. A plugin screen can bring the choice later with the same key, and Weft opens the completion filled in. The reasons are in [Decisions](./decisions.md#a-part-open-for-production). Still to do after the full erasure of a contact is on `main`: join `weft.order_completions` with it, as the comment of the table says.
 
 ## The key of a proposal
 

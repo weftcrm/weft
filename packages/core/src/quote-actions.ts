@@ -524,12 +524,38 @@ function orderAction(
   };
 }
 
-export const ORDER_COMPLETED_REF = "core.order.completed@1";
-interface CompletionInput {
-  readonly order: string;
+export const QUOTE_LINE_COMPLETED_REF = "core.quote_line.completed@1";
+interface PartInput {
   readonly line: string;
   readonly part: string;
   readonly values: Readonly<Record<string, string | number>>;
+}
+// A part of a draft that the customer could have signed as open for production.
+const QUOTE_LINE_COMPLETED_ACTION: ActionDef<PartInput> = {
+  id: "core.quote_line.completed",
+  version: 1,
+  target: "quote",
+  allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+  undo: { kind: "none", reason: "Remove the line and add it again." },
+  content: KEEP,
+  statements: { complete: "select weft.quote_line_complete($1,$2,$3,$4,$5) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const { line, part, values } = call.input;
+    const saved = await data.run<{ previous: string[] | null }>("complete", [
+      call.callId,
+      call.target.id,
+      line,
+      part,
+      values,
+    ]);
+    return { content: { previous: saved.rows[0]?.previous ?? [] } };
+  },
+};
+
+export const ORDER_COMPLETED_REF = "core.order.completed@1";
+interface CompletionInput extends PartInput {
+  readonly order: string;
   readonly confirmedBy: string;
   readonly via: string;
   readonly on: string;
@@ -886,6 +912,7 @@ export const QUOTE_ACTIONS = Object.freeze([
   paymentAction("core.bank_account.added"),
   paymentAction("core.bank_account.archived"),
   ORDER_COMPLETED_ACTION,
+  QUOTE_LINE_COMPLETED_ACTION,
   orderAction("core.order.created"),
   orderAction("core.order.revised"),
   QUOTE_ACCEPTED_ACTION,

@@ -3,7 +3,13 @@
 // answer is the address of the page that shows them, or the reason why it does not open. A screen
 // that names its proposal with a key gets the quote where the same lines are saved already.
 import { randomUUID } from "node:crypto";
-import { openPluginScreen, parseProposal, proposalOfKey } from "@weft/core";
+import {
+  openPluginScreen,
+  parseProposal,
+  proposalOfKey,
+  QuoteHeldError,
+  QuoteLineRefusedError,
+} from "@weft/core";
 import { translator } from "../../../../../../../i18n/translate";
 import { sameOrigin } from "../../../../../../../lib/access";
 import { authSettings } from "../../../../../../../lib/auth";
@@ -11,6 +17,8 @@ import { instanceCompanyId } from "../../../../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../../../../lib/database";
 import { logEvent } from "../../../../../../../lib/log";
 import { KEY } from "../../../../../../../lib/plugin-screen/keyed";
+import { productionHref } from "../../../../../../../lib/production-fill";
+import { lineSentence } from "../../../../../../../lib/quote-line";
 import { proposalHref, showProposal } from "../../../../../../../lib/quote-proposal";
 import { localeOf } from "../../../../../../../lib/refusal";
 import { ForbiddenError, requirePerson } from "../../../../../../../lib/visitor";
@@ -58,6 +66,11 @@ export async function POST(
       const named = { pluginId, key, contactId };
       const found = await proposalOfKey(pool, company, person, named, lines);
       if (found.status === "exists") return reply("exists");
+      // The lines are the saved ones, with a choice for parts that waited. A person confirms it there.
+      if (found.status === "fill")
+        return reply("completion", 200, {
+          href: productionHref(found.quote.id, found.order, found.fill),
+        });
       if (found.status !== "free") {
         if (found.status === "different" && open !== "true") return reply("different");
         return reply("ok", 200, { href: `/vendite/quotes/${found.quote.id}` });
@@ -78,6 +91,12 @@ export async function POST(
     return reply("ok", 200, { href: proposalHref(contactId, id, lines) });
   } catch (error) {
     if (error instanceof ForbiddenError) return reply("session", 403);
+    if (error instanceof QuoteHeldError)
+      return reply("refused", 200, { text: translator(locale)("quotes.notice.line_held") });
+    if (error instanceof QuoteLineRefusedError)
+      return reply("refused", 200, {
+        text: lineSentence(translator(locale), error.problem, Number(error.line ?? 1)),
+      });
     if ((error as { code?: string } | null)?.code === "42501") return reply("permission_lost");
     logEvent("plugins.unavailable", error);
     return reply("unavailable", 503, unavailable);

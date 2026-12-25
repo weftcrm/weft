@@ -18,6 +18,7 @@ const NOTICES = {
   altered: "line_altered",
   production: "line_production",
   order_changed: "line_order_changed",
+  quote_changed: "line_quote_changed",
   confirmation_date: "line_confirmation_date",
 } as const;
 const noticeOf = (problem: string) =>

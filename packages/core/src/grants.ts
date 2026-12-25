@@ -130,6 +130,7 @@ const WEB_QUOTE = [
   "function weft.order_write(p_call uuid, p_quote uuid, p_previous uuid, p_change jsonb): EXECUTE",
   "function weft.order_complete(p_call uuid, p_quote uuid, p_seen uuid, p_line uuid, p_part text, p_values jsonb, p_by text, p_via text, p_on date): EXECUTE",
   "function weft.order_production(p_quote uuid): EXECUTE",
+  "function weft.quote_line_complete(p_call uuid, p_quote uuid, p_line uuid, p_part text, p_values jsonb): EXECUTE",
   "function weft.quote_can_accept(p_quote uuid): EXECUTE",
   "function weft.quote_accept(p_call uuid, p_quote uuid, p_upload uuid): EXECUTE",
   "function weft.quote_sheet_for(p_quote uuid): EXECUTE",

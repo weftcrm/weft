@@ -314,6 +314,7 @@ describe("row-level security", () => {
       "oauth_grants",
       "oauth_refresh",
       "oauth_requests",
+      "order_completions",
       "order_document_checks",
       "order_revisions",
       "outbox",

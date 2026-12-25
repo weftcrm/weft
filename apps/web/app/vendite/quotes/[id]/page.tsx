@@ -31,6 +31,7 @@ import type { MessageKey } from "../../../../i18n/translate";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../lib/database";
 import { historyFor } from "../../../../lib/history";
+import { parseFill } from "../../../../lib/production-fill";
 import { Icon } from "../../../../ui/icon";
 import { Room } from "../../../../ui/room";
 import { Submit } from "../../../../ui/submit";
@@ -106,8 +107,11 @@ const CODES = [
   "line_altered",
   "line_production",
   "line_order_changed",
+  "line_quote_changed",
+  "line_held",
   "line_confirmation_date",
   "part_completed",
+  "part_filled",
   "part_refused",
 ] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
@@ -349,6 +353,7 @@ export default async function QuoteEditorPage({
             order={order.id}
             production={production}
             writable={writable}
+            fill={parseFill(one(query?.fill))}
           />
         ) : null}
         {documents ? (
@@ -557,7 +562,8 @@ export default async function QuoteEditorPage({
           locale={locale}
           production={production}
           accepted={quote.status === "accepted"}
-          href={`/vendite/quotes/${id}`}
+          quote={id}
+          fill={quote.status === "draft" && writable ? parseFill(one(query?.fill)) : []}
         />
       ) : null}
       {documents &&

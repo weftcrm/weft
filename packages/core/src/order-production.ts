@@ -6,7 +6,7 @@ import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
-import { ORDER_COMPLETED_REF } from "./quote-actions.ts";
+import { ORDER_COMPLETED_REF, QUOTE_LINE_COMPLETED_REF } from "./quote-actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
 import { type LineLabel, QuoteInputError, refusal, uuidOf } from "./quotes.ts";
 
@@ -28,7 +28,7 @@ export interface WaitingPart {
   readonly position: number;
   readonly part: string;
   readonly name: LineLabel;
-  /** Null for a person who cannot complete the order. */
+  /** Null for a person who cannot complete the part now. */
   readonly fields: readonly PartField[] | null;
   /** Why the card cannot be read now: its plugin is off, damaged or changed. */
   readonly problem: string | null;
@@ -77,14 +77,17 @@ export async function readOrderProduction(
   });
 }
 
-export interface PartCompletion {
+/** The fields of one part. The database takes nothing else of the line. */
+export interface PartChoice {
+  readonly line: string;
+  readonly part: string;
+  readonly values: Readonly<Record<string, string | number>>;
+}
+
+export interface PartCompletion extends PartChoice {
   readonly quote: string;
   /** The revision of the order that the person saw. */
   readonly order: string;
-  readonly line: string;
-  readonly part: string;
-  /** The fields of this part alone. The database takes nothing else of the line. */
-  readonly values: Readonly<Record<string, string | number>>;
   readonly confirmedBy: string;
   readonly via: string;
   readonly on: string;
@@ -125,6 +128,28 @@ export async function completeOrderPart(
         via,
         on,
       },
+    });
+  } catch (error) {
+    refusal(error);
+  }
+}
+
+/** Fills one part of a line of a draft. No customer has signed it, so nobody confirms it. */
+export async function completeQuoteLinePart(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  { quote, line, part, values }: PartChoice & { readonly quote: string },
+): Promise<void> {
+  try {
+    await requireSalesBarrier();
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: QUOTE_LINE_COMPLETED_REF,
+      target: { kind: "quote", id: uuidOf(quote, "a quote") },
+      input: { line: uuidOf(line, "a line"), part, values },
     });
   } catch (error) {
     refusal(error);

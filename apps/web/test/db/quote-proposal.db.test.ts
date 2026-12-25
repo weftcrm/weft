@@ -52,7 +52,7 @@ import * as gate from "../../../../packages/core/src/plugin-runner/gate";
 import { POST as proposeRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/propose/route";
 import { GET as screenRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/route";
 import QuotePage from "../../app/vendite/quotes/[id]/page";
-import { completeOrderPartAction } from "../../app/vendite/quotes/actions";
+import { completeDraftPartAction, completeOrderPartAction } from "../../app/vendite/quotes/actions";
 import { saveProposalAction, showProposalAction } from "../../app/vendite/quotes/new/actions";
 import NewQuotePage from "../../app/vendite/quotes/new/page";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
@@ -716,4 +716,139 @@ it("shows a part open for production before the signature, and completes it on t
   expect(await page(quote), "signed").toContain("Right: To choose · to complete");
   const older = await page(quote, { order });
   expect(older, "the older revision").toContain("Right: To choose · to complete");
+});
+
+it("fills in the completion of the saved line for a second choice with the same key", async () => {
+  const files = withShelf(WORKSHOP, workshopFiles(WORKSHOP));
+  const manifest = JSON.parse(files["manifest.json"]);
+  manifest.version = "9.1.0";
+  manifest.data.adds.lineKinds[0].check.rows[1].is = "production";
+  const { answer, digest } = await installPackage({
+    ...files,
+    "manifest.json": JSON.stringify(manifest),
+  });
+  expect(answer).toEqual({ answer: "upgraded" });
+  const page = async (address: string) => {
+    const url = new URL(address, BASE);
+    as(seller);
+    return renderToStaticMarkup(
+      await QuotePage({
+        params: Promise.resolve({ id: url.pathname.split("/").at(-1) as string }),
+        searchParams: Promise.resolve(Object.fromEntries(url.searchParams)),
+      }),
+    );
+  };
+  const start = async () => {
+    const key = randomUUID();
+    const press = (left: string, right: string, person = seller) =>
+      propose(
+        [
+          shelf({
+            parts: [
+              { part: "left", finish: left },
+              { part: "right", finish: right },
+            ],
+          }),
+        ],
+        { digest, person, named: { key, open: false } },
+      );
+    const { href = "" } = await press("later", "later");
+    const request = boxOf(href);
+    as(seller);
+    await sentTo(saveProposalAction(saveOf(request, await showProposalAction(request))));
+    return { quote: request.id, press };
+  };
+  /** The form of a part, as the page made it. */
+  const formOf = (html: string, part: string) => {
+    const from = html.indexOf(`data-production-part="${part}"`);
+    const form = from < 0 ? "" : html.slice(from, html.indexOf("</form>", from));
+    const fields = new FormData();
+    for (const [tag] of form.matchAll(/<input[^>]*>/g)) {
+      const name = /name="([^"]*)"/.exec(tag)?.[1];
+      const value = /value="([^"]*)"/.exec(tag)?.[1] ?? "";
+      if (name) fields.set(name, value.replaceAll("&quot;", '"'));
+    }
+    for (const [, name, options] of form.matchAll(
+      /<select[^>]*name="([^"]*)"[^>]*>(.*?)<\/select>/g,
+    ))
+      fields.set(
+        name as string,
+        /<option[^>]*value="([^"]*)" selected=""/.exec(options as string)?.[1] ?? "",
+      );
+    return fields;
+  };
+  const send = async (action: (form: FormData) => Promise<void>, form: FormData) => {
+    as(seller);
+    return action(form).then(
+      () => "",
+      (error) => String(error.digest).split(";")[2] as string,
+    );
+  };
+
+  // On the draft: the form has the choice, and saves it with one press.
+  const { quote, press } = await start();
+  const opened = await press("raw", "oil");
+  expect(opened, "draft").toMatchObject({ code: 200, status: "completion" });
+  expect(await press("raw", "oil"), "a second press").toEqual(opened);
+  expect(await press("raw", "oil", reader), "a reader").toEqual({ code: 200, status: "exists" });
+  const first = await page(opened.href ?? "");
+  expect(first, "says where it comes from").toContain("The choice made on the plugin screen");
+  expect(first, "nothing is saved").toContain("Left: To choose · to complete");
+  expect(formOf(first, "right").get("field.finish")).toBe("oil");
+  expect(await page(`/vendite/quotes/${quote}`), "no form alone").not.toContain(
+    "data-production-part",
+  );
+  const next = await send(completeDraftPartAction, formOf(first, "left"));
+  expect(next).toContain("code=part_filled");
+  const second = await page(next);
+  expect(second).toContain("Left: Raw; Right: To choose · to complete");
+  expect(formOf(second, "right").get("field.finish"), "still filled in").toBe("oil");
+  expect(await send(completeDraftPartAction, formOf(first, "left")), "twice").toContain(
+    "code=line_quote_changed",
+  );
+  expect((await press("oil", "oil")).status, "a closed part").toBe("different");
+  // An address that somebody wrote offers only what the card has.
+  const choice = JSON.parse(formOf(second, "right").get("fill") as string)[0];
+  const forged = JSON.stringify([{ ...choice, values: { finish: "<b>" } }]);
+  const html = await page(`/vendite/quotes/${quote}?fill=${encodeURIComponent(forged)}`);
+  expect(formOf(html, "right").get("field.finish")).toBe("");
+
+  // On the order: the note of the customer is still to write.
+  const signed = await start();
+  await acceptQuote(
+    db.pool(RUNTIME_ROLE),
+    business,
+    company,
+    seller,
+    signed.quote,
+    (async function* () {
+      yield Buffer.from(
+        '--s\r\nContent-Disposition: form-data; name="file"; filename="s.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4\n%%EOF\r\n--s--\r\n',
+      );
+    })(),
+    "multipart/form-data; boundary=s",
+    folder,
+  );
+  const order = await createOrder(business, company, seller, signed.quote);
+  const answered = await signed.press("raw", "oil");
+  expect(answered.status).toBe("completion");
+  expect(answered.href).toContain(`order=${order}`);
+  const onOrder = await page(answered.href ?? "");
+  const form = formOf(onOrder, "left");
+  expect([form.get("field.finish"), form.get("confirmedBy"), form.get("via")]).toEqual([
+    "raw",
+    "",
+    "",
+  ]);
+  expect(await send(completeOrderPartAction, form), "without a note").toContain(
+    "code=order_invalid",
+  );
+  form.set("confirmedBy", "Zelda Conferma");
+  form.set("via", "phone");
+  const done = await send(completeOrderPartAction, form);
+  expect(done).toContain("code=part_completed");
+  expect(formOf(await page(done), "right").get("field.finish"), "the other part").toBe("oil");
+  expect(await send(completeOrderPartAction, form), "the order changed").toContain(
+    "code=line_order_changed",
+  );
 });

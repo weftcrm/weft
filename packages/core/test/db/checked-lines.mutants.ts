@@ -45,6 +45,13 @@ const FORGOTTEN = "finds a proposal after the history has forgotten its lines";
 const COMPARES = "compares the lines of a key with the last revision of its quote";
 const FREES = "frees a key only when its quote is cancelled";
 const HIDES = "says only that a key exists to who may not read its quote";
+const FILLS = "opens the completion of a draft for a key that fills only its open parts";
+const FILLS_ORDER = "opens the completion of an order for a key, and only for who may complete it";
+const LEAST = "gives each saved line the proposed line that changes it least";
+const part = "weft.quote_line_complete(uuid,uuid,uuid,text,jsonb)";
+const filled = "weft.part_filled(weft.quote_lines,text,jsonb)";
+const allowed = "weft.completion_allowed(uuid)";
+const picks = "weft.proposal_fill(jsonb,jsonb)";
 const HELD = "adds no proposal to a quote that the customer already has";
 const DISCOUNT = "applies the discount of a new quote by the rule of the company";
 const WITHDRAWS = "withdraws a price without touching the quotes that hold it";
@@ -529,7 +536,7 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     COMPARES,
     "a place used again",
     keyed,
-    "and l.kind=o.kind and l.data=o.data",
+    "and l.kind=o.kind and weft.proposal_line(l.kind,l.data,o.waiting)=weft.proposal_line(o.kind,o.data,o.waiting)",
     "",
   ),
   key_revision: mutant(
@@ -693,13 +700,7 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "order by r.revision desc limit 1) c",
     "order by r.revision limit 1) c",
   ),
-  production_left: mutant(
-    CLOSED,
-    "one left",
-    complete,
-    "where w->>'part'<>p_part;",
-    "where false;",
-  ),
+  production_left: mutant(CLOSED, "one left", filled, "where w->>'part'<>p_part;", "where false;"),
   production_document: mutant(
     WORDS,
     "document",
@@ -712,11 +713,11 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   completion_open: mutant(
     NOTE,
     "still open",
-    complete,
+    filled,
     "or verdict->'waiting' @> jsonb_build_array(jsonb_build_object('part',p_part))",
     "",
   ),
-  completion_part: mutant(NOTE, "another part", complete, "or p_values ? 'part'", ""),
+  completion_part: mutant(NOTE, "another part", filled, "or p_values ? 'part'", ""),
   completion_early: mutant(
     NOTE,
     "2020-01-01",
@@ -731,13 +732,7 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "and weft.tax_company_date(clock_timestamp())",
     "and 'infinity'",
   ),
-  completion_card: mutant(
-    NOTE,
-    "nothing",
-    complete,
-    "if verdict ? 'problem' then",
-    "if false then",
-  ),
+  completion_card: mutant(NOTE, "nothing", filled, "if verdict ? 'problem' then", "if false then"),
   completion_choices: mutant(
     NOTE,
     "only allowed choices",
@@ -749,8 +744,8 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     RIGHT,
     "reader",
     production,
-    "and weft.quote_accept_allowed(p_quote)",
-    "",
+    "coalesce(weft.completion_allowed(p_quote),false)",
+    "true",
   ),
   completion_reader: mutant(RIGHT, "titles", production, "'{title,lines}'", "'{title}'"),
   completion_lost_line: mutant(
@@ -789,4 +784,58 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "p_open is not null",
   ),
   key_one_for_two: mutant(WHATEVER, "one line for two", equal, "where f.used&(1<<p.a)=0", ""),
+  fill_line: mutant(
+    FILLS,
+    "still the key",
+    keyed,
+    "weft.proposal_line(l.kind,l.data,o.waiting)=weft.proposal_line(o.kind,o.data,o.waiting)",
+    "l.data=o.data",
+  ),
+  fill_card: mutant(FILLS, "refused", keyed, "if verdict ? 'problem' then", "if false then"),
+  fill_held: mutant(FILLS, "held", keyed, "weft.quote_with_customer(latest)", "false"),
+  fill_held_save: mutant(FILLS, "held save", part, "weft.quote_with_customer(q)", "false"),
+  fill_twice: mutant(
+    FILLS,
+    "twice",
+    part,
+    "or (l.waiting @> jsonb_build_array(jsonb_build_object('part',p_part))) is not true",
+    "",
+  ),
+  fill_old: mutant(FILLS, "old", part, "q.status is distinct from 'draft' or", ""),
+  fill_price: mutant(
+    FILLS,
+    "price kept",
+    "weft.quote_line_guard()",
+    "in ('altered','price_withdrawn')",
+    "in ('price_withdrawn')",
+  ),
+  fill_no_order: mutant(
+    FILLS_ORDER,
+    "no order yet",
+    allowed,
+    "when exists(select from weft.order_revisions r where r.company_id=q.company_id and r.quote_id=q.id)",
+    "when true",
+  ),
+  fill_reader: mutant(FILLS_ORDER, "a reader", keyed, "if not allowed then", "if false then"),
+  fill_closed: mutant(
+    FILLS_ORDER,
+    "a completed part",
+    picks,
+    "where s->'left' @> jsonb_build_array(jsonb_build_object('part',v->'part'))",
+    "where true",
+  ),
+  fill_least: mutant(
+    LEAST,
+    "turned",
+    picks,
+    "where not s#>'{now,parts}' @> jsonb_build_array(v)),i",
+    "where false),i",
+  ),
+  fill_open: mutant(
+    LEAST,
+    "another open value",
+    keyed,
+    "or verdict->'waiting' @> jsonb_build_array(jsonb_build_object('part',one->'part'))",
+    "",
+  ),
 };

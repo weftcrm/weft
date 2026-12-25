@@ -39,6 +39,7 @@ const LABELS = {
   "core.quote.revised": "history.action.quoteRevised",
   "core.quote.cancelled": "history.action.quoteCancelled",
   "core.order.completed": "history.action.orderCompleted",
+  "core.quote_line.completed": "history.action.quoteLineCompleted",
   "core.order.created": "history.action.orderCreated",
   "core.order.revised": "history.action.orderRevised",
   "core.quote.accepted": "history.action.quoteAccepted",

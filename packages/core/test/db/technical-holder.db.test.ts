@@ -263,7 +263,7 @@ const READERS: Record<string, string> = {
     acceptance_checklist assistant_key_lock assistant_usable lock_review oauth_consent_lock oauth_redeem plugin_flow
     quote_sign quote_sign_number quote_signature_for`,
   "shows the name beside the work it holds":
-    "contact_duplicate_check contact_duplicates_for person_name_for",
+    "contact_duplicate_check contact_duplicates_for order_production person_name_for",
   "says who may see a fact about a person": "record_scope",
   "asks contact_receiver_allowed for each person": "contact_handover_for",
 };

@@ -463,6 +463,7 @@ This goes on from the example above. Like `weft.call`, `weft.propose` always end
 | Status | Meaning | What to do |
 | --- | --- | --- |
 | `opened` | Weft is opening the page with the lines. Your screen closes. | Nothing. |
+| `completion` | Only with a key: the lines are saved already, and yours fill parts that were open for production. Weft is opening the completion of those parts. Your screen closes. | Nothing. A person confirms the choice, or leaves it. |
 | `different` | Only with a key: a quote holds other lines of this key. Nothing opens. | Ask the person, then propose again with `open: true` to open that quote. |
 | `exists` | Only with a key: a quote was made with it, and this person may not read that quote from this contact. | Say that a quote exists. Weft tells you nothing more. |
 | `refused` | The combination is not allowed or withdrawn, it has no price, or the person cannot write quotes. | Keep the choice on the screen. Weft has told the person why. |
@@ -491,6 +492,7 @@ The key is a UUID that your plugin chooses. It is valid for your plugin in one c
 - **Nothing is saved with the key.** Weft opens the page of a new quote, as without a key. It is the same proposal on every device: when two people save it, the second one reads where the lines already are.
 - **A quote holds the same lines.** Weft opens that quote, and the answer is `opened`. The order of the lines and of the parts does not matter. The quantity, the VAT category, the discounts and the lines that a person added by hand are not compared.
 - **A quote holds other lines of the key.** Nothing opens, and the answer is `different`. This is also the answer when a person deleted one of the lines. `{ key, open: true }` opens the quote as it is, and changes nothing in it.
+- **The new lines only fill parts that are [open for production](#a-part-open-for-production).** Weft opens the completion of those parts, already filled in, and the answer is `completion`. Nothing is saved until a person confirms it there. Read [the second choice](#the-second-choice-for-an-open-part).
 - **The quote was cancelled.** The key is free, and the next proposal makes a new quote. A quote that was accepted or has become an order is not free.
 - **The person may not read the quote**, or it belongs to another contact. The answer is `exists`, without a link and without a reason.
 
@@ -567,7 +569,7 @@ Tell the owner of the installation about these limits. They are the reason why s
 - Browsers must send the `Sec-Fetch-Dest` and `Sec-Fetch-Site` headers, as Chrome and Edge 80, Firefox 90 and Safari 16.4 and later do. The address of the server must use `https`.
 - `weft.propose` opens the page of a quote from `0138_quote_proposal`. An older Weft with screens answers `unavailable` to a proposal in the right form, so keep the choice on the screen for that answer. The form of the lines did not change. A screen that treats an unknown status as `unavailable` needs no change.
 - `weft.opened` carries `proposalKeys: true` when Weft knows the [key of a proposal](#one-quote-for-one-choice), from `0145_proposal_key`. An older Weft has no such field, ignores the second argument of `weft.propose` and makes a new proposal each time. A screen that sends no key works as before.
-- `"is": "production"` in a row works from `0146_production_parts`. An older Weft refuses the whole package, so keep `"is": "open"` in the package that you give to an older installation. A card without it behaves as before.
+- `"is": "production"` in a row works from `0146_production_parts`. An older Weft refuses the whole package, so keep `"is": "open"` in the package that you give to an older installation. A card without it behaves as before. The answer `completion` of `weft.propose` comes with the same migration, and only for such a card.
 - Test on the tablet that people will use. Weft tests the frame in Chromium, Firefox and WebKit on a computer, not on a real iPad and not with VoiceOver.
 
 ## Import a settings file
@@ -1355,9 +1357,20 @@ Before the installation, the owner reads that a customer can sign with a part st
 
 A saved draft follows the card of the day. If an update opens or closes a part for production, the text of a saved line says the other thing. Weft then refuses the acceptance with the problem `altered`: remove the line and add it again.
 
-With a [key](#one-quote-for-one-choice), a part that the saved line left open for production counts as equal, whatever its value is now. The same key opens the quote before and after the completion, and the person reaches the order from there.
+The core functions are `readOrderProduction`, `completeOrderPart` and, for a draft, `completeQuoteLinePart`. A plugin and an assistant cannot complete a part.
 
-The core functions are `readOrderProduction` and `completeOrderPart`. A plugin and an assistant cannot complete a part.
+##### The second choice for an open part
+
+The customer comes back another day and chooses the open part on your screen. Propose all the lines again with the same [key](#one-quote-for-one-choice), now with that part filled. When everything else is equal, the answer is `completion`:
+
+- **On a draft** Weft opens the quote with a form for each part that you filled. The line keeps its place, its quantity and the price that it was saved with.
+- **On an order** Weft opens the latest revision with the same form. The person adds who confirmed the choice, how and on which day.
+- **Nothing is saved by the proposal.** A second press opens the same completion. Two filled parts are two forms, and the second one stays filled in after the first is saved.
+- **Any other difference** is still `different`. On a draft this includes another value for a part that is complete already.
+- **A part that was completed on the order** never changes in this way. It counts as equal whatever its value is, so the answer is `opened`, or `completion` when another part is still open.
+- **A person who may not complete the part** gets `exists`.
+- `refused` means that the card of today does not allow the value, or that the customer already has the draft in a letter, a link or a signature in progress. Weft tells the person why.
+- After the acceptance and before the order there is no place to complete a part. The answer is `opened`, and the page of the quote names the parts that wait.
 
 The owner links a price to an article in **Sales**, **Price lists**. To link many at once, the owner imports [a file of prices](/docs/sales/price-lists#import-prices-from-a-file): give them the `kind` and the `item` of each article. That page builds its form from the names, values and limits of the `item` fields on your card, so write them for a person. It needs `0136_catalog_line_kinds`, and the card does not change. An article has one price on sale in the whole company, not one for each price list: a second one is refused with `price_taken`. `linkPrice` and `withdrawPrice` take the price that the person saw and refuse with `price_changed` when it is another one by then. `setPrice` and `withdrawPrice` answer `false` when the price is already as they ask: nothing is saved, and the history gets no entry. The core functions are `previewCheckedQuoteLine`, `addQuoteLine`, `linkPrice`, `withdrawPrice` and `listPricedKinds`, which gives the fields of an article.
 

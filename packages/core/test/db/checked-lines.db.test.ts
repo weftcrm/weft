@@ -19,6 +19,7 @@ import {
   changePlugin,
   changeQuoteRule,
   completeOrderPart,
+  completeQuoteLinePart,
   confirmSignature,
   createContact,
   createCustomRole,
@@ -1600,6 +1601,7 @@ it("knows every function that writes a line, a price or a line kind", async () =
     "price_withdraw",
     "quote_line_add_base",
     "quote_line_add_checked",
+    "quote_line_complete",
     "quote_line_insert",
     "quote_line_kinds_seed",
     "quote_line_remove",
@@ -2795,6 +2797,211 @@ it("waits for no line that the order lost, and gives the notes in the export of 
   );
 });
 
+/** A proposal of one plank with these two parts, for this key. */
+const plank = (key: string, left: string, right: string, more: Parameters<typeof ask>[2] = {}) =>
+  ask(key, [line(shelf("oak", 100, halves(left, right)))], more);
+const fill = (quote: string, choice: object, by = seller) =>
+  completeQuoteLinePart(business, company, by, { quote, ...choice } as never);
+
+it("opens the completion of a draft for a key that fills only its open parts", async () => {
+  await rules(TO_DO);
+  const key = randomUUID();
+  const quote = await free(key, "new");
+  await keep(quote, [line(shelf("oak", 100, halves("later", "later")), { quantity: 2 })]);
+  const [saved] = await stored(quote);
+  const written = [await count("quote_lines"), await count("action_attempts")];
+  const one = { line: saved.id, part: "right", values: { finish: "raw" } };
+  const opened = await plank(key, "later", "raw");
+  expect(opened, "one part").toEqual({
+    status: "fill",
+    quote: expect.objectContaining({ id: quote }),
+    order: null,
+    fill: [one],
+  });
+  expect(await plank(key, "later", "raw"), "a second press").toEqual(opened);
+  expect(await plank(key, "oil", "raw"), "two parts").toMatchObject({
+    fill: [{ ...one, part: "left", values: { finish: "oil" } }, one],
+  });
+  expect((await plank(key, "later", "later")).status, "nothing new").toBe("same");
+  expect(
+    [await count("quote_lines"), await count("action_attempts")],
+    "nothing is written",
+  ).toEqual(written);
+  // A choice that the card refuses opens nothing.
+  expect(await outcome(plank(key, "later", "paint")), "refused").toBe("incomplete 1 Right Colour");
+  expect((await production(quote))?.canComplete, "draft").toBe(true);
+
+  // Nothing changes in a draft that the customer has, for example in a letter.
+  await admin.query(
+    `insert into weft.quote_letters(company_id,quote_id,revision,body,body_hash,send_state)
+       values ($1,$2,1,'Buongiorno',sha256('a'),'sent')`,
+    [company, quote],
+  );
+  expect(await outcome(plank(key, "later", "raw")), "held").toBe("QuoteHeldError");
+  expect(await outcome(fill(quote, one)), "held save").toBe("QuoteHeldError");
+  expect((await stored(quote))[0], "held line").toEqual(saved);
+  await admin.query("update weft.quote_letters set send_state='approved' where quote_id=$1", [
+    quote,
+  ]);
+
+  // The price of the list is another one now. The line keeps the one that it was saved with.
+  const amount = async () =>
+    (
+      await admin.query(
+        "select unit_minor,quantity,net_minor,vat_minor,gross_minor from weft.quote_lines where quote_id=$1",
+        [quote],
+      )
+    ).rows;
+  const before = await amount();
+  const listed = price("oak 100");
+  await admin.query("update weft.prices set amount_minor=amount_minor+100 where id=$1", [
+    listed.id,
+  ]);
+  try {
+    expect(await outcome(fill(quote, one)), "price kept").toBe("saved");
+  } finally {
+    await admin.query("update weft.prices set amount_minor=amount_minor-100 where id=$1", [
+      listed.id,
+    ]);
+  }
+  expect(await amount(), "the amounts").toEqual(before);
+  const [now] = await stored(quote);
+  expect(now, "the line").toMatchObject({ id: saved.id, price_id: saved.price_id });
+  expect(now.data.parts).toEqual(halves("later", "raw"));
+  expect(now.body).toBe(
+    "Mensola Rovere 100 cm; Sinistra: Da scegliere · da completare; Destra: Grezza",
+  );
+  // The part is closed now: the second tablet and another value change nothing.
+  expect(await outcome(fill(quote, one)), "twice").toBe("quote_changed");
+  expect((await plank(key, "later", "oil")).status, "a closed part").toBe("different");
+  expect((await plank(key, "later", "raw")).status, "the same").toBe("same");
+  expect((await plank(key, "oil", "raw")).status, "the other part").toBe("fill");
+  // The next revision of the quote is still the one of the key.
+  const revised = await reviseQuote(business, company, seller, quote);
+  expect(await plank(key, "oil", "raw"), "revised").toMatchObject({
+    status: "fill",
+    quote: { id: revised },
+  });
+  const [copy] = await stored(revised);
+  const left = { line: copy.id, part: "left", values: { finish: "oil" } };
+  expect(await outcome(fill(quote, { ...left, line: now.id })), "old").toBe("quote_changed");
+  expect(await outcome(fill(revised, { ...left, values: { finish: "later" } })), "still open").toBe(
+    "incomplete 1 Left",
+  );
+  await fill(revised, left);
+  expect((await production(revised))?.waiting, "complete").toEqual([]);
+  expect((await plank(key, "oil", "raw")).status, "still the key").toBe("same");
+  await accept(revised);
+  expect(await outcome(fill(revised, left)), "signed").toBe("quote_changed");
+});
+
+it("opens the completion of an order for a key, and only for who may complete it", async () => {
+  await rules(TO_DO);
+  const key = randomUUID();
+  const quote = await free(key, "new");
+  await keep(quote, [line(shelf("oak", 100, halves("later", "later")))]);
+  await accept(quote);
+  expect((await plank(key, "later", "raw")).status, "no order yet").toBe("same");
+  const order = await createOrder(business, company, seller, quote);
+  const id = (await stored(quote))[0]?.id;
+  const one = { line: id, part: "right", values: { finish: "raw" } };
+  expect(await plank(key, "later", "raw"), "order").toMatchObject({
+    status: "fill",
+    order,
+    fill: [one],
+  });
+  const clerk = await actor(
+    await createPerson(
+      business,
+      company,
+      owner,
+      { name: "Rita", email: "rita@example.test" },
+      hash,
+    ),
+  );
+  await setPersonSites(business, company, owner, clerk.id, [await homeSite()]);
+  const reads = await createCustomRole(business, company, owner, {
+    name: "Solo lettura",
+    required: false,
+    bundles: [
+      { resource: "contact", operation: "read", fields: ["name"], scope: "site" },
+      { resource: "quote", operation: "read", fields: ["title", "lines"], scope: "site" },
+    ],
+  } as never);
+  await setPersonRoles(business, company, owner, clerk.id, [reads]);
+  expect(await plank(key, "later", "raw", { by: clerk }), "a reader").toEqual({ status: "exists" });
+  expect((await plank(key, "later", "later", { by: clerk })).status, "reads").toBe("same");
+  expect(await outcome(fill(quote, one, clerk)), "a reader fills").not.toBe("saved");
+  // The other tablet fills one part. The next press has the order of now, and only the other part.
+  const next = await complete({ quote, order, line: id });
+  expect(await plank(key, "oil", "raw"), "one left").toMatchObject({
+    status: "fill",
+    order: next,
+    fill: [{ line: id, part: "left", values: { finish: "oil" } }],
+  });
+  expect((await plank(key, "later", "oil")).status, "a completed part").toBe("same");
+});
+
+it("gives each saved line the proposed line that changes it least", async () => {
+  await rules(TO_DO);
+  const key = randomUUID();
+  const quote = await free(key, "new");
+  await keep(quote, [line(LATER), line(LATER)]);
+  await accept(quote);
+  const order = await createOrder(business, company, seller, quote);
+  const [first, second] = await stored(quote);
+  await complete({ quote, order, line: first.id });
+  const both = (...rights: string[]) =>
+    ask(
+      key,
+      rights.map((right) => line(shelf("oak", 100, halves("oil", right)))),
+    );
+  const other = [{ line: second.id, part: "right", values: { finish: "oil" } }];
+  expect(await both("raw", "oil"), "in order").toMatchObject({ status: "fill", fill: other });
+  expect(await both("oil", "raw"), "turned").toMatchObject({ status: "fill", fill: other });
+  expect((await both("later", "raw")).status, "nothing for the open one").toBe("same");
+  // Another value that the card leaves for production is no choice.
+  await rules(
+    changed((r) => {
+      const row = r.rows[3];
+      if (row) row.is = "production";
+      r.rows.push({ when: { finish: { in: ["oil"] } }, is: "production" });
+    }),
+  );
+  expect((await both("raw", "oil")).status, "another open value").toBe("same");
+});
+
+it("lets only who may write the quote fill a part of a draft", async () => {
+  await rules(TO_DO);
+  const quote = await draft("Bozza");
+  await add(quote, LATER);
+  const [saved] = await stored(quote);
+  const choice = { line: saved.id, part: "right", values: { finish: "raw" } };
+  const clerk = await actor(
+    await createPerson(
+      business,
+      company,
+      owner,
+      { name: "Ada", email: "drafts.elsewhere@example.test" },
+      hash,
+    ),
+  );
+  await setPersonSites(business, company, owner, clerk.id, [
+    await createSite(business, company, owner, "Altrove"),
+  ]);
+  const sales = (await readRoles(business, company, owner)).find((r) => r.readyKey === "sales");
+  await setPersonRoles(business, company, owner, clerk.id, [sales?.id as string]);
+  expect(await outcome(fill(quote, choice, clerk)), "another site").toBe("QuoteDeniedError");
+  const extra = { ...choice, values: { finish: "raw", part: "left" } };
+  expect(await outcome(fill(quote, extra)), "another part").not.toBe("saved");
+  expect(await outcome(fill(quote, { ...choice, part: "left" })), "a closed part").toBe(
+    "quote_changed",
+  );
+  expect((await stored(quote))[0], "unchanged").toEqual(saved);
+  await fill(quote, choice);
+  expect((await stored(quote))[0].data.parts).toEqual(halves("oil", "raw"));
+});
+
 it("finds the quote of a key whatever completed its open part", async () => {
   await rules(TO_DO);
   const key = randomUUID();
@@ -2818,8 +3025,8 @@ it("finds the quote of a key whatever completed its open part", async () => {
       twin,
       [one, two].map((right) => line(shelf("oak", 100, halves("oil", right)))),
     );
-  expect((await pair("oil", "raw")).status, "in order").toBe("same");
-  expect((await pair("raw", "oil")).status, "turned").toBe("same");
+  expect((await pair("oil", "raw")).status, "in order").toBe("fill");
+  expect((await pair("raw", "oil")).status, "turned").toBe("fill");
   expect((await pair("oil", "oil")).status, "none for the closed line").toBe("different");
   const double = randomUUID();
   await keep(await free(double, "double"), [line(LATER), line(LATER)]);
