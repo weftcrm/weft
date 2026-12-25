@@ -181,12 +181,15 @@ addEventListener("message", (event) => {
 }, true);
 ${KEYED}
 // The form that Weft's page takes. It closes the screen for any other.
-const fits = ({ type, operation, input, person, lines, options }) =>
+const fits = ({ type, operation, input, person, lines, options, purpose }) =>
   type === "call"
     ? typeof operation === "string" && input !== null && typeof input === "object" && !Array.isArray(input) && (person === "first" || person === "second")
-    : type === "propose"
-      ? Array.isArray(lines)
-      : type !== "proposeKey" || (Array.isArray(lines) && keyed(options));
+    : type === "askConsent"
+      ? typeof purpose === "string" && (person === "first" || person === "second")
+      : type === "propose"
+        ? Array.isArray(lines)
+        : type !== "proposeKey" || (Array.isArray(lines) && keyed(options));
+const place = (options) => options === undefined ? "first" : options?.person;
 // Always ends: with an answer, at once for a value that cannot be sent, when the time is over, or
 // with the view. A person who looks for a contact has all the time.
 const ask = (message, timed = true) => new Promise((resolve) => {
@@ -205,7 +208,8 @@ const ask = (message, timed = true) => new Promise((resolve) => {
 const weft = Object.freeze({
   opened,
   // A wrong third argument is refused: it must not become a call about the first contact.
-  call: (operation, input, options) => ask({ type: "call", operation, input, person: options === undefined ? "first" : options?.person }),
+  call: (operation, input, options) => ask({ type: "call", operation, input, person: place(options) }),
+  askConsent: (purpose, options) => ask({ type: "askConsent", purpose, person: place(options) }),
   askSecond: () => ask({ type: "askSecond" }, false),
   onSecond: (listener) => {
     listeners.push(listener);
