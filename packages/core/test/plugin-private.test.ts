@@ -517,3 +517,75 @@ it("recomputes manifest and package digests from stored manifest_text and digest
     }),
   ).toBe(false);
 });
+
+it("signs, imports and reads back a card whose scene has a list of objects", () => {
+  const closed = { type: "object", additionalProperties: false, properties: {} };
+  const width = { type: "integer", minimum: 0, maximum: 500 };
+  const model = { type: "string", maxLength: 10, enum: ["oak", "pine"] };
+  const sample = JSON.parse(SAMPLE_MANIFEST);
+  const manifestText = JSON.stringify({
+    ...sample,
+    data: {
+      ...sample.data,
+      grants: [{ resource: "bottega.shelf", op: "read", fields: ["value"] }],
+    },
+    actions: [
+      {
+        id: "bottega.estimate",
+        version: 1,
+        risk: "read",
+        effects: ["records.read"],
+        interactive: { inputSchema: closed, outputSchema: closed },
+      },
+    ],
+    screens: [
+      {
+        id: "guide",
+        title: { en: "Guide", it: "Guida" },
+        script: "./screens/guide.js",
+        style: "./screens/guide.css",
+        operations: ["bottega.estimate@1"],
+        scene: {
+          ...closed,
+          properties: {
+            shelves: {
+              type: "array",
+              maxItems: 6,
+              items: { ...closed, properties: { model, width } },
+            },
+          },
+        },
+      },
+    ],
+  });
+  const pkg = createPrivatePluginPackage({
+    companyId: COMPANY_A,
+    files: {
+      "manifest.json": manifestText,
+      "plugin.mjs": SAMPLE_CODE,
+      "screens/guide.js": "weft.show(null);",
+      "screens/guide.css": "p { margin: 0; }",
+    },
+    publisherPrivateKey: publisherKeyPair.privateKey,
+    reviewerPrivateKey: reviewerKeyPair.privateKey,
+  });
+  const raw = JSON.stringify(pkg);
+  expect(inspectPrivatePluginPackage(raw, COMPANY_A, trustConfig(), "en")).toMatchObject({
+    ok: true,
+    preview: { permissions: expect.stringContaining('"shelves[].model"') },
+  });
+  const verified = verifyPrivatePluginPackage(raw, COMPANY_A, trustConfig());
+  expect(verified).toMatchObject({ ok: true });
+  if (!verified.ok) return;
+  const stored = JSON.parse(JSON.stringify(verified.manifest));
+  expect(
+    verifyStoredManifestBinding({
+      storedManifest: stored,
+      verifiedManifest: stored,
+      manifestText,
+      digests: pkg.digests,
+      packageDigest: pkg.packageDigest,
+      codeDigest: sha256(SAMPLE_CODE),
+    }),
+  ).toBe(true);
+});

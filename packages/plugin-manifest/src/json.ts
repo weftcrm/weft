@@ -8,6 +8,8 @@ export const MAX_MANIFEST_DEPTH = 8;
 // The root object schema opens at depth 5. Each nested object adds its properties and itself.
 // The deepest rule may hold one list, its enum.
 const MAX_INTERACTIVE_JSON_DEPTH = 6 + 2 * INTERACTIVE_DEPTH;
+// The scene of a screen has the same grammar and opens at depth 4, one container higher.
+const MAX_SCENE_JSON_DEPTH = MAX_INTERACTIVE_JSON_DEPTH - 1;
 
 /** Check a single JSON card, preserving depth and duplicate-key refusals before JSON.parse. */
 export function checkManifestJson(text: string): CheckResult {
@@ -75,7 +77,13 @@ export function parseBoundedJson(
                           stack[2]?.key === "lineKinds" &&
                           stack[4]?.key === "check"
                         ? 12
-                        : MAX_MANIFEST_DEPTH;
+                        : // A scene: screens[].scene
+                          manifest &&
+                            stack[0]?.key === "screens" &&
+                            stack[1] === null &&
+                            stack[2]?.key === "scene"
+                          ? MAX_SCENE_JSON_DEPTH
+                          : MAX_MANIFEST_DEPTH;
         if (stack.length >= limit) return refused({ code: "depth", path });
         stack.push(token === "{" ? { keys: new Set() } : null);
       } else if (token === "}" || token === "]") {
