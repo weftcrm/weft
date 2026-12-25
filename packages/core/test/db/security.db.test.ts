@@ -384,6 +384,8 @@ describe("row-level security", () => {
       "sales_revisions",
       "schedules",
       "session_proofs",
+      "site_booking",
+      "site_hours",
       "sites",
       "sms_codes",
       "sms_deliveries",

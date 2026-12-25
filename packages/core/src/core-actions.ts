@@ -997,6 +997,36 @@ const SITE_CREATED: ActionDef<SiteInput> = {
   },
 };
 
+/** The opening hours of a site (site-hours.ts), checked already, and the ones they start from. */
+export interface SiteHoursInput {
+  readonly mark: string;
+  readonly data: object;
+}
+
+const SITE_HOURS_SET: ActionDef<SiteHoursInput> = {
+  id: "core.site.hours_set",
+  version: 1,
+  target: "site",
+  allow: { system: [], grant: { resource: "site", operation: "update", fields: ["name"] } },
+  undo: {
+    kind: "none",
+    reason: "A person sets the hours again in Settings; the fact keeps the ones it replaced.",
+  },
+  content: { keepDays: 365 },
+  statements: {
+    set_hours: "select weft.team_set_site_hours($1, $2, $3, $4::jsonb) as previous",
+  },
+  async run(data, call) {
+    const set = await data.run<{ previous: string[] }>("set_hours", [
+      call.callId,
+      call.target.id,
+      call.input.mark,
+      JSON.stringify(call.input.data),
+    ]);
+    return { content: { previous: set.rows[0]?.previous ?? [] } };
+  },
+};
+
 /** What creating a person needs. The password arrives hashed. */
 export interface PersonInput {
   readonly name: string;
@@ -2268,6 +2298,7 @@ const CORE = createActionRegistry([
   LOCKOUT_SETTINGS_CHANGED_V1,
   LOCKOUT_SETTINGS_CHANGED,
   SITE_CREATED,
+  SITE_HOURS_SET,
   PERSON_CREATED,
   PERSON_ROLES_SET,
   PERSON_SITES_SET,
@@ -2712,6 +2743,8 @@ export const PASSWORD_RESET_REQUESTED_REF = "core.password_reset.requested@2";
 export const PASSWORD_RESET_COMPLETED_REF = "core.password_reset.completed@1";
 /** A person creates a site (team.ts). */
 export const SITE_CREATED_REF = "core.site.created@1";
+/** A person sets the opening hours of a site and who receives its bookings (site-hours.ts). */
+export const SITE_HOURS_SET_REF = "core.site.hours_set@1";
 /** A person creates another person who can sign in (team.ts). */
 export const PERSON_CREATED_REF = "core.person.created@1";
 /** A person sets the roles of a person; the fact keeps the set it replaced. */

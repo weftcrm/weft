@@ -79,7 +79,7 @@ export const READY_ROLES = Object.freeze([
   "read_only",
 ] as const);
 
-function requireUuid(value: string, what: string): string {
+export function requireUuid(value: string, what: string): string {
   if (typeof value !== "string" || !UUID.test(value)) throw new TypeError(`${what} must be a uuid`);
   return value.toLowerCase();
 }

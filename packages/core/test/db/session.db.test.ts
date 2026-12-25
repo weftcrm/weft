@@ -261,9 +261,11 @@ describe("runtime connection check", () => {
         "quote_proposal_place",
         "quote_proposal_start",
         "remind_purpose_item",
+        "site_hours_for",
+        "team_set_site_hours",
       ].map((name) => `function weft.${name}`),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+48$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+50$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);

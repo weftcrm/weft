@@ -272,6 +272,7 @@ export {
   SIGN_IN,
   SIGN_IN_PASSWORD_REFUSED_REF,
   SITE_CREATED_REF,
+  SITE_HOURS_SET_REF,
   TWO_FACTOR_CODE_REFUSED_REF,
   TWO_FACTOR_ENROLLED_REF,
   TWO_FACTOR_ENROLMENT_REFUSED_REF,
@@ -1300,6 +1301,18 @@ export {
   rightsRegistry,
 } from "./rights.ts";
 export { bindSalesProvider, resolveSalesProvider, salesOptions } from "./sales-bindings.ts";
+export {
+  readSiteHours,
+  SITE_HOURS_BOUNDS,
+  type SiteHours,
+  SiteHoursInputError,
+  type SiteHoursProblem,
+  SiteHoursStaleError,
+  type SiteHoursView,
+  type SiteInterval,
+  setSiteHours,
+  siteHours,
+} from "./site-hours.ts";
 export {
   addSmsOpposition,
   disconnectSms,

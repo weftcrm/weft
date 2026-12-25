@@ -133,6 +133,7 @@ export function readSignInForm(form: FormData): { email: string; password: strin
 export const TEAM_DONE = [
   "role",
   "site",
+  "hours",
   "person",
   "roles",
   "sites",
