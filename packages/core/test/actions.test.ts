@@ -305,6 +305,7 @@ describe("action registry", () => {
       "core.contact.data_erased@1",
       "core.contact.data_exported@1",
       "core.contact.data_held@1",
+      "core.contact.details_changed@1",
       "core.contact.file_added@1",
       "core.contact.file_capability_created@1",
       "core.contact.file_capability_revoked@1",

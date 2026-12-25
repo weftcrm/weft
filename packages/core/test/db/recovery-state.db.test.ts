@@ -2,19 +2,23 @@
 // A copy restored from an older archive takes the decisions made after it. The
 // same scenario runs once per mutant: one changed fragment of one statement
 // must change exactly the fact that statement protects.
+import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import type pg from "pg";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { MIGRATOR_ROLE, RUNTIME_ROLE, withCompany } from "../../src/index.ts";
 import {
+  applyRefused,
   applyState,
   CUSTODY,
   checkState,
+  currentRefused,
   currentState,
   HELD,
   OUTSIDE,
   openReviews,
   type RecoveryState,
+  type Refused,
 } from "../../src/recovery-state.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
 
@@ -30,6 +34,22 @@ const PEOPLE = ["olga", "otto", "anna", "bruno", "carla", "dario", "elena"];
 let db: TestDatabase;
 let migrator: pg.Pool;
 let state: RecoveryState;
+let refused: Refused;
+/** What each changed fragment of the reading makes of its section. */
+const misread: { list: keyof Refused; from: string; pairs: string[] }[] = [];
+const pairs = (from: Refused, list: keyof Refused) =>
+  from[list].map(({ contact, key }) => `${names([contact])} ${key}`).sort();
+const READING: [keyof Refused, string, string][] = [
+  ["mail", " and m.address=h.key", ""],
+  ["mail", "unnest(c.former_mail)", "unnest('{}'::bytea[])"],
+  ["mail", "h.top=o.top\n    join weft.mail", "h.top=c.id\n    join weft.mail"],
+  ["mail", "m.address=h.key where c.erased_at is null", "m.address=h.key"],
+  ["sms", "h.contact is distinct from c.id", "false"],
+  ["sms", "h.added>c.created_at", "false"],
+  ["sms", "h.added>c.created_at", "true"],
+  ["sms", "unnest(c.missing_phones)", "unnest('{}'::bytea[])"],
+  ["sms", "where c.erased_at is null and (h", "where (h"],
+];
 
 // What the archive holds. Foreign keys are off: each row stands for a record
 // the application creates with many others around it.
@@ -75,7 +95,12 @@ const ARCHIVE = () => `
   insert into weft.after_sales(company_id,id,contact_id,site_id,kind,detail,state,history,assignee)
     select '${company}',a.id::uuid,'${id("mara")}','${id("north")}','ticket',a.detail,'assigned','[]','${id("anna")}'
     from (values ('${id("moved visit")}','moved'),('${id("lost visit")}','lost')) a(id,detail);
-  insert into weft.contact_channels(company_id,contact_id,kind,value) values ('${company}','${id("mara")}','phone','+39 000 0000001');
+  insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id,merged_into)
+    select '${company}','${id("twin")}','person','Twin',site_id,assignee,created_by,status_id,id from weft.contacts where id='${id("pia")}';
+  insert into weft.contact_channels(company_id,contact_id,kind,value) values ('${company}','${id("mara")}','phone','+39 000 0000001'),
+    ('${company}','${id("mara")}','email','mara.old@example.org'),('${company}','${id("pia")}','email','pia@example.org');
+  insert into weft.web_reminder_numbers(company_id,contact_id,phone,added_at) values ('${company}','${id("mara")}','390000000001',null),
+    ('${company}','${id("pia")}','390000000004',now()+interval '1 minute'),('${company}','${id("pia")}','390000000005',now());
   insert into weft.private_assets(company_id,id,purpose,media_type,display_name,original,fingerprint,consent_purpose,link_hash,expires_at)
     select '${company}',a.id::uuid,'consent','image/png','sample.png','x',sha256('x'),'archive',
       case when a.linked then sha256(a.id::bytea) end,case when a.linked then now()+interval '1 day' end
@@ -160,7 +185,18 @@ const LATER = () => `
   update weft.roles set assistants_allowed=false,second_factor_required=true where id='${id("own")}';
   insert into weft.mail_oppositions(company_id,address) values ('${company}',weft.mail_suppression_key('${company}','mara@example.org'));
   insert into weft.sms_oppositions(company_id,phone_key) values ('${company}',sha256('sms'));
-  update weft.contact_channels set value='+39 000 0000002';
+  insert into weft.mail_oppositions(company_id,address) values ('${company}',weft.mail_suppression_key('${company}','pia@example.org'));
+  update weft.contact_channels set value='mara@example.org' where value='mara.old@example.org';
+  update weft.contact_channels set value='pia.new@example.org' where value='pia@example.org';
+  update weft.contacts set former_mail=array[weft.mail_suppression_key('${company}','mara.old@example.org')] where id='${id("mara")}';
+  update weft.contacts set former_mail=array[weft.mail_suppression_key('${company}','pia@example.org')],
+    missing_phones=array[weft.wa_key('${company}','p:390000000006')] where id='${id("pia")}';
+  update weft.contact_channels set value='+39 000 0000002' where kind='phone';
+  insert into weft.web_reminder_numbers(company_id,contact_id,phone,added_at)
+    values ('${company}','${id("mara")}','00390000000002',now()+interval '1 minute');
+  update weft.contacts set merged_into='${id("mara")}' where id='${id("nadia")}';
+  insert into weft.contacts(company_id,id,kind,name,site_id,assignee,created_by,status_id,merged_into,erased_at)
+    select company_id,'${id("gone")}','person','Gone',site_id,assignee,created_by,status_id,id,now() from weft.contacts where id='${id("mara")}';
   insert into weft.contact_channels(company_id,contact_id,kind,value) values ('${company}','${id("nadia")}','phone','+39 000 0000003');
   insert into weft.wa_oppositions(company_id,identity_key,manual,stopped,changed) values
     ('${company}',weft.wa_key('${company}','lid:mara'),false,true,5),('${company}',weft.wa_key('${company}','p:390000000003'),true,false,0),
@@ -247,7 +283,14 @@ async function observe(client: pg.ClientBase) {
       "select name||' '||credential_version as v from weft_auth.users where name in ('carla','otto','olga') order by 1",
     ),
     mail: await list(
-      `select (address=weft.mail_suppression_key('${company}','mara@example.org'))::text as v from weft.mail_oppositions`,
+      `select a as v from unnest(array['mara','pia','mara.old']) a join weft.mail_oppositions on address=weft.mail_suppression_key('${company}',a||'@example.org') order by 1`,
+    ),
+    // Who may not be written to because of an address or a number this copy does not have.
+    refused: await list(
+      "select concat_ws(' ',name,cardinality(former_mail),weft.mail_opposed_before(id)) as v from weft.contacts where former_mail<>'{}' order by 1",
+    ),
+    unsure: await list(
+      "select concat_ws(' ',name,cardinality(missing_phones),weft.sms_unsure(id)) as v from weft.contacts where missing_phones<>'{}' order by 1",
     ),
     sms: await list("select (phone_key=sha256('sms'))::text as v from weft.sms_oppositions"),
     // The number the archive knows, the one she wrote STOP from, and a sender
@@ -286,6 +329,7 @@ const EXPECTED = {
     `Mara carla Location ${id("west").slice(0, 8)}`,
     "Nadia Waiting for a holder North",
     "Pia anna North",
+    "Twin anna North",
     "activity call anna",
     "activity lost Waiting for a holder",
     "activity moved carla",
@@ -316,7 +360,9 @@ const EXPECTED = {
   passwords: ["anna", "bruno", "carla", "dario", "elena", "olga", "otto"],
   factors: [],
   versions: ["carla 5", "olga 2", "otto 5"],
-  mail: ["true"],
+  mail: ["mara", "pia"],
+  refused: ["Mara 1 t", "Nadia 1 t"],
+  unsure: ["Mara 1 t", "Nadia 2 t", "Pia 1 t", "Twin 1 t"],
   sms: ["true"],
   stopped: ["p:390000000001", "p:390000000002", "p:390000000007"],
   refusals: ["mara"],
@@ -413,6 +459,23 @@ const MUTANTS: [Fact, string, string][] = [
     "phone_key) select weft.require_company(),decode(reverse(p),'hex')",
   ],
   [
+    "refused",
+    "set former_mail=array(select distinct unnest(c.former_mail||n.keys))",
+    "set former_mail='{}'",
+  ],
+  ["refused", "a.kind='email' and a.contact_id", "false and a.contact_id"],
+  ["unsure", "unnest(c.missing_phones||n.keys)", "unnest(c.missing_phones)"],
+  [
+    "unsure",
+    "from weft.web_reminder_numbers a where",
+    "from weft.web_reminder_numbers a where false and",
+  ],
+  [
+    "unsure",
+    "a.contact_id in (select weft.consent_merge_tree(p.contact)) and weft.wa_key",
+    "a.contact_id=p.contact and weft.wa_key",
+  ],
+  [
     "stopped",
     "select weft.require_company(),decode(key,'hex'),manual,stopped,changed",
     "select weft.require_company(),decode(key,'hex'),false,false,changed",
@@ -430,7 +493,7 @@ const MUTANTS: [Fact, string, string][] = [
 ];
 
 /** Applies the state to the archive, observes, and leaves the archive as it was. */
-async function restored(change = (sql: string) => sql, carried = state) {
+async function restored(change = (sql: string) => sql, carried = state, lists: unknown = refused) {
   const undo = new Error("undo");
   let seen: Awaited<ReturnType<typeof observe>> | undefined;
   let notices: string[] = [];
@@ -439,7 +502,7 @@ async function restored(change = (sql: string) => sql, carried = state) {
     const changed = Object.create(client, {
       query: { value: (sql: string, values?: unknown[]) => query(change(sql), values) },
     });
-    notices = await applyState(changed, carried);
+    notices = [...(await applyState(changed, carried)), ...(await applyRefused(changed, lists))];
     seen = await observe(client);
     throw undo;
   }).catch((error) => {
@@ -462,12 +525,25 @@ beforeAll(async () => {
   await admin.query("begin");
   await admin.query(LATER());
   state = await currentState(admin);
+  const query = admin.query.bind(admin) as (sql: string) => unknown;
+  refused = await currentRefused(admin);
+  for (const [list, from, to] of READING) {
+    const changed = Object.create(admin, {
+      query: {
+        value: (sql: string) => query(sql.replace(from, to)),
+      },
+    });
+    const pairsOf = pairs(await currentRefused(changed), list);
+    misread.push({ list, from, pairs: pairsOf });
+  }
   await admin.query("rollback");
 }, 120_000);
 afterAll(() => db?.drop());
 
 it("carries later decisions into an older copy without a name, a number or a note", async () => {
-  expect(JSON.stringify(state)).not.toMatch(/mara|bruno|example\.org|\+39|reason|her mind/i);
+  expect(JSON.stringify([state, refused])).not.toMatch(
+    /mara|bruno|example\.org|\+39|reason|her mind/i,
+  );
   const { seen, notices } = await restored();
   expect(seen).toEqual(EXPECTED);
   const text = notices.join("\n");
@@ -476,13 +552,45 @@ it("carries later decisions into an older copy without a name, a number or a not
   for (const name of Object.values(OUTSIDE)) expect(text).toContain(name);
   expect(text).toContain("1 permission(s)");
   expect(text).toContain("1 contact(s) said STOP from a number this copy does not have");
+  expect(text).toContain("2 contact(s) refused email from an address this copy does not have");
+  expect(text).toContain("4 contact(s) had a phone number this copy does not have");
   expect(text).toContain("1 original(s) stay because an owner decided so");
   expect(text).not.toMatch(/mara|bruno|example\.org/i);
 });
 
+it("names whose is each address that refused, and each number a copy may not know", async () => {
+  const key = async (sql: string) =>
+    (await migrator.query<{ key: string }>(`select encode(${sql},'hex') as key`)).rows[0]?.key;
+  const mail = (address: string) =>
+    key(`weft.mail_suppression_key('${company}','${address}@example.org')`);
+  const phone = (last: number) => key(`weft.wa_key('${company}','p:39000000000${last}')`);
+  const [mara, pia, two, four, six] = await Promise.all([
+    mail("mara"),
+    mail("pia"),
+    phone(2),
+    phone(4),
+    phone(6),
+  ]);
+  const EXACT: Record<keyof Refused, string[]> = {
+    mail: [`mara ${mara}`, `nadia ${mara}`, `pia ${pia}`, `twin ${pia}`],
+    sms: [],
+  };
+  const one = await phone(1);
+  const five = await phone(5);
+  EXACT.sms = [
+    ...[`mara ${two}`, `nadia ${one}`, `nadia ${two}`],
+    ...[`pia ${four}`, `pia ${six}`, `twin ${four}`, `twin ${five}`, `twin ${six}`],
+  ].sort();
+  for (const list of ["mail", "sms"] as const) expect(pairs(refused, list)).toEqual(EXACT[list]);
+  for (const { list, from, pairs: wrong } of misread) expect(wrong, from).not.toEqual(EXACT[list]);
+});
+
 it("closes every session and link when the copy is as recent as the state", async () => {
   const same = await withCompany(migrator, company, currentState);
-  const { seen, notices } = await restored(undefined, same);
+  const none = await withCompany(migrator, company, currentRefused);
+  // Nobody refused an SMS there, so no number travels.
+  expect(none).toEqual({ mail: [], sms: [] });
+  const { seen, notices } = await restored(undefined, same, none);
   expect(seen?.open).toEqual(EXPECTED.open);
   // A password that nobody changed since the archive opens nothing either.
   expect(seen).toMatchObject({ passwords: EXPECTED.passwords, factors: [], mail: [] });
@@ -551,6 +659,17 @@ it("refuses a state with a section that is missing or malformed", async () => {
   await expect(restored(undefined, { ...state, users: undefined })).rejects.toThrow(
     "malformed recovery section: users",
   );
+  // A journal of the release before has no lists: its archive opens with that release.
+  const entry = { contact: stranger, key: "0".repeat(64) };
+  for (const lists of [
+    undefined,
+    { mail: [entry] },
+    { mail: [{ contact: stranger }], sms: [] },
+    { mail: [], sms: [{ ...entry, key: "+39" }] },
+  ])
+    await expect(restored(undefined, state, lists ?? null)).rejects.toThrow(
+      "Missing or malformed list of refusals",
+    );
 });
 
 it("keeps what has no known holder where nobody can read it", async () => {
@@ -626,7 +745,7 @@ const SECRETS: Record<string, string> = {
     quote_signatures.document_digest quote_signatures.text_digest quote_signing_requests.document_digest
     quote_signing_requests.text_digest quotes.signed_sha256`,
   "is an address or an identity": `
-    calendar_accounts.erased_events mail_oppositions.address meta_requests.lead_key quote_signing_requests.phone_key sms_codes.phone_key
+    calendar_accounts.erased_events contacts.former_mail contacts.missing_phones mail_oppositions.address meta_requests.lead_key quote_signing_requests.phone_key sms_codes.phone_key
     sms_deliveries.phone_key sms_oppositions.phone_key wa_numbers.identity_key wa_numbers.phone wa_oppositions.identity_key
     weft_auth.reset_request_events.email_hash`,
   "is content of the company": `
@@ -677,4 +796,33 @@ it.each(MUTANTS)("catches a weaker statement by %s: %s", async (fact, from, to) 
   });
   expect(hits).toBeGreaterThan(0);
   expect(seen?.[fact]).not.toEqual(EXPECTED[fact]);
+});
+
+// The last test: it leaves the copy restored.
+it("carries the refusals through the real commands, which have no key of the vault", async () => {
+  const recovery = (command: string, input = "") => {
+    const { status, stdout, stderr } = spawnSync(process.execPath, ["recovery.mjs", command], {
+      cwd: new URL("../..", import.meta.url),
+      env: {
+        PATH: process.env.PATH,
+        WEFT_COMPANY_ID: company,
+        WEFT_MIGRATOR_DATABASE_URL: db.urlFor(MIGRATOR_ROLE),
+      },
+      input,
+      encoding: "utf8",
+    });
+    expect(stderr).toBe("");
+    expect(status).toBe(0);
+    return JSON.parse(stdout);
+  };
+  const snapshot = recovery("snapshot");
+  expect(snapshot.refused).toEqual({ mail: [], sms: [] });
+  const notices = recovery("replay", JSON.stringify({ ...snapshot, state, refused })).join("\n");
+  expect(notices).toContain("2 contact(s) refused email from an address");
+  const { refused: email, unsure } = await withCompany(migrator, company, observe);
+  expect({ email, unsure }).toEqual({ email: EXPECTED.refused, unsure: EXPECTED.unsure });
+  // The next copy starts from this one, and loses none of it.
+  expect(recovery("snapshot").refused.sms).toEqual(
+    expect.arrayContaining(refused.sms.filter(({ contact }) => contact !== id("gone"))),
+  );
 });

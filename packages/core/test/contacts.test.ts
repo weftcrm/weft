@@ -4,6 +4,7 @@
 // (migration 0015). Only fictional people of "Bottega Esempio" appear, and
 // email addresses use example.test.
 import { describe, expect, it } from "vitest";
+import { contactDetailsRefusal } from "../src/contact-details.ts";
 import {
   CONTACT_FIELDS,
   CONTACT_KINDS,
@@ -11,6 +12,7 @@ import {
   CONTACT_SLOTS,
   CONTACT_SOURCES,
   ContactInputError,
+  contactDetailChanges,
   contactIdFromSeed,
   contactInput,
   isContactKind,
@@ -270,5 +272,56 @@ describe("contact ids", () => {
     );
     expect(contactIdFromSeed(MILANO)).not.toBe(contactIdFromSeed(seed));
     expect(() => contactIdFromSeed("Anna")).toThrow(TypeError);
+  });
+});
+
+describe("the correction of a contact", () => {
+  const id = "7e6d5c4b-3a29-4f18-8e07-6d5c4b3a2918";
+
+  it("writes only what changed, in the form of a new contact", () => {
+    expect(
+      contactDetailChanges([
+        { field: "name", from: "Anna", to: "  Anna   Esempio " },
+        { field: "source", from: null, to: "" },
+        { field: "address", from: "Via Esempio 1", to: "" },
+        { field: "email", id, from: "anna@example.test", to: "anna@example.test" },
+        { field: "phone", from: null, to: " +39 02 1234 " },
+      ]),
+    ).toEqual([
+      { field: "name", from: "Anna", to: "Anna Esempio" },
+      { field: "address", from: "Via Esempio 1", to: null },
+      { field: "phone", from: null, to: "+39 02 1234" },
+    ]);
+  });
+
+  it("does not add an address twice, and names the value that is not acceptable", () => {
+    const same = {
+      field: "email",
+      id,
+      from: "anna@example.test",
+      to: "anna@example.test",
+    } as const;
+    expect(
+      contactDetailChanges([same, { field: "email", from: null, to: "ANNA@example.test" }]),
+    ).toEqual([]);
+    for (const [field, to] of [
+      ["name", " "],
+      ["email", "anna"],
+      ["phone", "x"],
+      ["kind", "other"],
+      ["source", "nowhere"],
+    ] as const)
+      expect(problemOf(() => contactDetailChanges([{ field, from: "a", to }]))).toBe(field);
+    // An older value that would not be accepted today stays as it is.
+    expect(contactDetailChanges([{ field: "phone", id, from: "x", to: "x" }])).toEqual([]);
+  });
+
+  it("gives a person the reason of a refusal, and hides any other error", () => {
+    const problem = (error: object) => contactDetailsRefusal(error)?.problem;
+    expect(problem({ code: "55006", constraint: "held" })).toBe("held");
+    expect(problem({ cause: { code: "55006", constraint: "kind" } })).toBe("kind_closed");
+    expect(problem({ code: "55006", constraint: "changed" })).toBe("changed");
+    expect(problem({ code: "23505" })).toBe("changed");
+    expect(problem({ code: "42501" })).toBeUndefined();
   });
 });

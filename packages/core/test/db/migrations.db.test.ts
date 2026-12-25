@@ -166,6 +166,7 @@ const SHIPPED = [
   "0156_opening_hours",
   "0157_conversation_queue",
   "0158_conversation_start",
+  "0159_contact_details",
 ];
 
 const databases: TestDatabase[] = [];

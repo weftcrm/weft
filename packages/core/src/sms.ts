@@ -485,6 +485,25 @@ async function executeSmsSend(
     if (!raw) return { error: "contact_denied" } as const;
     const normalized = normalizeSmsPhone(raw);
     if (!normalized) return { error: "invalid_phone" } as const;
+    // An opt-out follows the person: also the one of a number this contact had before.
+    if (!customer && !params.test) {
+      const former = await client.query<{ phones: string[] | null }>(
+        "select weft.sms_former_phones($1,$2) as phones",
+        [params.contactId, params.siteId],
+      );
+      // A restored copy may miss a number that refused. While it cannot tell, nothing leaves.
+      const phones = former.rows[0]?.phones;
+      if (!phones) return { error: "channel_opposed" } as const;
+      const keys = phones.flatMap((digits) => {
+        const old = normalizeSmsPhone(`+${digits}`);
+        return old ? [smsPhoneKey(scope.companyId, old.e164)] : [];
+      });
+      const opposed = await client.query<{ opposed: boolean }>(
+        "select weft.sms_opposed($1) as opposed",
+        [keys],
+      );
+      if (opposed.rows[0]!.opposed) return { error: "channel_opposed" } as const;
+    }
     const phone = [
       smsPhoneKey(scope.companyId, normalized.e164),
       normalized.country,

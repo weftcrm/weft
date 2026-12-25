@@ -214,6 +214,7 @@ it("gives the reason in one line where nobody can reply, without the form", () =
     ],
     ["other", show({ queue: { ...line, mine: false } }), "La segue un’altra persona"],
     ["reads", show({ queue: undefined }, { mayAnswer: false }), "ma non rispondere"],
+    ["old number", show({}, { left: true }), "ma non rispondere"],
     [
       "reads, archived",
       show({ ...simulated, state: "archived" }, { mayAnswer: false }),
@@ -238,6 +239,8 @@ it("gives the reason in one line where nobody can reply, without the form", () =
 it("offers no reply needed to who may answer, and the way back", () => {
   expect(words(show())).toContain("Non serve risposta");
   expect(show({}, { mayAnswer: false })).not.toContain("conversations-clear");
+  // The number is not of the contact any more: the customer still leaves the queue.
+  expect(show({}, { left: true })).toContain("conversations-clear");
   expect(show({}, { waits: false })).not.toContain("conversations-clear");
   expect(show({ state: "archived" })).not.toContain("conversations-clear");
   const cleared = show({}, { waits: false, cleared: { at: "2026-03-10T09:00:00Z", by: "Sara" } });

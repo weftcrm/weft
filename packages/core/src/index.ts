@@ -121,6 +121,14 @@ export {
 export type { AuthorizationContext, Decision, DenialReason } from "./authorize.ts";
 export { readAppOrigin } from "./base-url.ts";
 export {
+  type ContactDetailChange,
+  type ContactDetailField,
+  type ContactDetailsOpen,
+  changeContactDetails,
+  contactDetailChanges,
+  readContactDetailsOpen,
+} from "./contact-details.ts";
+export {
   type ContactHandover,
   type GroupResult,
   HANDOVER_FAMILY_LIMIT,
@@ -241,6 +249,7 @@ export {
   authorize,
   CONTACT_BECAME_CUSTOMER_REF,
   CONTACT_CREATED_REF,
+  CONTACT_DETAILS_CHANGED_REF,
   CONTACT_HANDED_OVER_REF,
   CONTACT_IMPORT_CONFLICT_REF,
   CONTACT_IMPORTED_REF,

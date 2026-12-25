@@ -26,6 +26,8 @@ import {
   readBulkStatusForm,
   readContactFilters,
   readContactForm,
+  readDetailsForm,
+  readDetailsProbes,
   readDuplicateProbe,
   readGroupForm,
   readHandoverForm,
@@ -56,6 +58,43 @@ const anna = {
   phone: " +39 02  1234 5678 ",
   address: "",
 };
+
+describe("correction form", () => {
+  const sent = form({
+    contact: CONTACT,
+    "was:name": "Anna",
+    name: "Anna Esempio",
+    "was:kind": "person",
+    [`was:email:${ME}`]: "anna@example.test",
+    [`email:${ME}`]: "",
+    "was:email": "",
+    email: "anna.esempio@example.test",
+    [`was:phone:${MILANO}`]: "+39 02 1",
+    [`phone:${MILANO}`]: "+39 02 1",
+    "was:phone": "",
+    phone: "+39 02 2",
+    "was:site": MILANO,
+    site: CONTACT,
+    address: "Via Esempio 1",
+  });
+
+  it("reads each field with the value the person had, and no field that the form does not offer", () => {
+    expect(readDetailsForm(sent)).toEqual([
+      { field: "name", from: "Anna", to: "Anna Esempio" },
+      { field: "email", id: ME, from: "anna@example.test", to: "" },
+      { field: "email", from: null, to: "anna.esempio@example.test" },
+      { field: "phone", id: MILANO, from: "+39 02 1", to: "+39 02 1" },
+      { field: "phone", from: null, to: "+39 02 2" },
+    ]);
+  });
+
+  it("asks for duplicates of the new values only", () => {
+    expect(readDetailsProbes(sent)).toEqual([
+      { name: "Anna Esempio", email: "anna.esempio@example.test", phone: "+39 02 2" },
+    ]);
+    expect(readDetailsProbes(form({ "was:name": "Anna", name: "Anna" }))).toEqual([]);
+  });
+});
 
 describe("relation form", () => {
   it("reads a selected contact and type, a type change and removal", () => {

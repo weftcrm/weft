@@ -2304,9 +2304,9 @@ test.describe("contacts in a real browser", () => {
     await page.getByRole("link", { name: "Anna", exact: true }).click();
     const wrong = "+39 02 0000 0102";
     const original = "+39 02 0000 0000";
-    const editPhone = page.getByRole("button", { name: "Modifica telefono", exact: true });
-    const dialog = page.getByRole("dialog", { name: "Modifica telefono" });
-    const phone = dialog.getByLabel("Numero di telefono", { exact: true });
+    const editPhone = page.getByRole("button", { name: "Modifica i dati", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Modifica i dati" });
+    const phone = dialog.getByLabel("Telefono", { exact: true });
     await expect(
       page.locator('[data-slot="contact.detail.tab"] > div:not([hidden])'),
     ).toBeAttached();
@@ -2319,23 +2319,23 @@ test.describe("contacts in a real browser", () => {
     );
     // The second failure redirects to the same URL. Both replies must be visible.
     for (const invalid of ["non valido", "ancora errato"]) {
-      await expect(phone).toBeFocused();
+      await expect(dialog.getByLabel("Nome", { exact: true })).toBeFocused();
       await phone.fill(invalid);
       const submitted = page.waitForResponse((response) => response.request().method() === "POST");
-      await dialog.getByRole("button", { name: "Salva telefono" }).click();
+      await dialog.getByRole("button", { name: "Salva", exact: true }).click();
       await submitted;
       await expect(dialog).toBeHidden();
-      await expect(page.getByText("Inserisci un numero di telefono valido.")).toBeVisible();
+      await expect(page.getByText(/^Scrivi un numero di telefono solo con cifre/)).toBeVisible();
       await editPhone.click();
     }
-    await page.getByLabel("Numero di telefono", { exact: true }).fill(wrong);
-    await page.getByRole("button", { name: "Salva telefono" }).click();
+    await phone.fill(wrong);
+    await dialog.getByRole("button", { name: "Salva", exact: true }).click();
     await expect(dialog).toBeHidden();
-    await expect(page.getByText("Numero di telefono salvato.")).toBeVisible();
+    await expect(page.getByText("I dati del contatto sono stati salvati.")).toBeVisible();
     await expect(page.getByRole("link", { name: wrong, exact: true })).toBeVisible();
     await page.getByRole("tab", { name: "Storico" }).click();
     const history = page.getByTestId("history-entries");
-    const entry = history.locator("li").filter({ hasText: "Numero di telefono modificato" });
+    const entry = history.locator("li").filter({ hasText: "Dati del contatto corretti" });
     await entry.getByRole("button", { name: "Annulla", exact: true }).click();
     await expect(page.getByText("Modifica annullata.", { exact: true })).toBeVisible();
     await page.getByRole("tab", { name: "Panoramica" }).click();
@@ -2357,9 +2357,9 @@ test.describe("contacts in a real browser", () => {
       await expect(settings.getByRole("alert")).toBeVisible();
       await settings.getByLabel("Motivo di sicurezza").fill("Verifica della scheda");
       await settings.getByRole("button", { name: "Cerca", exact: true }).click();
-      await expect(settings.getByText("core.contact.phone_changed@1", { exact: true })).toHaveCount(
-        2,
-      );
+      await expect(
+        settings.getByText("core.contact.details_changed@1", { exact: true }),
+      ).toHaveCount(2);
       await expect(settings.getByText(wrong, { exact: true })).toHaveCount(0);
     } finally {
       await marco.close();
