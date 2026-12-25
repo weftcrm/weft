@@ -157,6 +157,11 @@ and the key. When the answer is `already_saved`, it asks
 person can try again. The drawing works without a runner. The answer needs the
 executable package and a verified runner, as above.
 
+`scene` in the manifest lets the page show its drawing in a second window, for a
+television. `guide.js` sends the width and the number of panels with `weft.show`
+at each change, and draws the same picture from `weft.onScene`, without controls.
+Select **Second display** in the bar to open it.
+
 `workshop.fit@1` saves the next step of a visit in `workshop.fitting`, a company
 record type with subjects that the action names in `linked`. `plugin.mjs` reads
 the steps of the visit with one `records.series`, stops if `highest` shows that a

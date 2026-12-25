@@ -20,6 +20,8 @@ const CATALOG = "packages/core/src/catalog-actions.ts";
 const PROPOSE = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/propose/route.ts";
 const QUOTE = "apps/web/app/vendite/quotes/new/";
 const DOCUMENT = "apps/web/app/plugins/[pluginId]/screens/[screen]/route.ts";
+const WINDOW = "apps/web/lib/plugin-screen/scene-script.ts";
+const SUITS = "apps/web/lib/plugin-screen/suits.ts";
 const DRESS = "apps/web/lib/plugin-screen/dress.ts";
 const FONT = "apps/web/app/appearance/font/route.ts";
 const PAPER = "apps/web/lib/personal-document/page.ts";
@@ -41,6 +43,8 @@ const card = ["packages/plugin-manifest", "unit", "src/screens.test.ts"];
 const style = ["packages/plugin-manifest", "unit", "src/documents.test.ts"];
 const paper = ["apps/web", "engines", "test/screens/personal-document.engines.test.ts"];
 const fonts = ["apps/web", "db", "test/db/appearance.db.test.tsx"];
+const form = ["apps/web", "unit", "test/scene-form.test.ts"];
+const second = (title) => `second window in chromium\\W+${title}`;
 const looks = (engine, title) => `look of a screen in ${engine}\\W+${title}`;
 const onPaper = (engine, title) => `document page in ${engine}\\W+${title}`;
 const inEngine = (engine, title) => `plugin screen in ${engine}\\W+${title}`;
@@ -100,7 +104,7 @@ const rows = {
     inEngine("firefox", "sends no request"),
   ],
   "frame-address": [
-    [[PAGE, `frame-src \${parts.frame ? origin + parts.frame : "'none'"}`, "frame-src *"]],
+    [[PAGE, `frame-src \${parts.frame ?? "'none'"}`, "frame-src *"]],
     web,
     inEngine("webkit", "takes neither"),
   ],
@@ -659,7 +663,7 @@ const rows = {
     inEngine("chromium", "empties only"),
   ],
   "second-list-hidden": [
-    [[SCRIPT, "  other();\n  hideList();\n}", "  other();\n}"]],
+    [[SCRIPT, "  other();\n  hideList();\n", "  other();\n"]],
     web,
     inEngine("chromium", "takes the names out"),
   ],
@@ -1303,7 +1307,7 @@ const rows = {
     looks("firefox", "is the one of the company"),
   ],
   "theme-follows": [
-    [[SCRIPT, "if (answer.reply.themes) dress(answer.reply.themes);", ""]],
+    [[SCRIPT, "if (answer.reply.themes) {", "if (false) {"]],
     web,
     looks("chromium", "changes while the screen is open"),
   ],
@@ -1311,8 +1315,8 @@ const rows = {
     [
       [
         SCRIPT,
-        "if (answer.reply.themes) dress(answer.reply.themes);",
-        "dress(answer.reply.themes ?? config.themes);",
+        "if (answer.reply.themes) {\n      dress(answer.reply.themes);",
+        "{\n      dress(answer.reply.themes ?? config.themes);",
       ],
     ],
     web,
@@ -1391,6 +1395,134 @@ const rows = {
     [[PAPER, "if (face) document.fonts.add(face);", ""]],
     paper,
     onPaper("webkit", "keeps the look"),
+  ],
+  "scene-opener": [[[WINDOW, "window.opener = null;\n", ""]], web, second("shows the present")],
+  "scene-storage": [
+    [[WINDOW, "try { sessionStorage.clear(); } catch {}", ""]],
+    web,
+    second("shows the present"),
+  ],
+  "scene-asks": [
+    [
+      [
+        FRAME,
+        'if (inWindow) for (const id of [...waiting.keys()]) settle(id, { status: "invalid" });',
+        "",
+      ],
+    ],
+    web,
+    second("shows the present"),
+  ],
+  "scene-form": [
+    [[SCRIPT, "suits(value, config.scene) && ", ""]],
+    web,
+    second("takes only the closed"),
+  ],
+  "scene-size": [
+    [
+      [FRAME, "if (text.length <= ${MAX_SCENE}) made", "made"],
+      [SCRIPT, " && new TextEncoder().encode(JSON.stringify(value)).length <= 65536", ""],
+    ],
+    web,
+    second("takes only the closed"),
+  ],
+  "scene-wrong": [
+    [[SCRIPT, "put(right ? value : null);", "if (right) put(value);"]],
+    web,
+    second("takes only the closed"),
+  ],
+  "scene-blank": [
+    [[WINDOW, "if (!data.scene) strip();", ""]],
+    web,
+    second("takes only the closed"),
+  ],
+  "scene-slider": [
+    [[FRAME, "const SCENE_EVERY_MS = 340;", "const SCENE_EVERY_MS = 10;"]],
+    web,
+    second("sends a slider"),
+  ],
+  "scene-end": [
+    [
+      [
+        SCRIPT,
+        '  if (link) link.postMessage({ type: "end" });\n  if (sceneWindow) sceneWindow.close();\n',
+        "",
+      ],
+    ],
+    web,
+    second("empties and closes"),
+  ],
+  "scene-silent": [
+    [[WINDOW, "if (now - heardAt > SILENT && held) {", "if (false) {"]],
+    web,
+    second("takes the picture away"),
+  ],
+  "scene-gone": [
+    [[WINDOW, "if (now - heardAt > GONE) return leave();", ""]],
+    web,
+    second("takes the picture away"),
+  ],
+  "scene-hidden": [
+    [[SCRIPT, "const paused = !good || document.hidden;", "const paused = !good;"]],
+    web,
+    second("pauses while"),
+  ],
+  "scene-unchecked": [
+    [[SCRIPT, "const paused = !good || document.hidden;", "const paused = document.hidden;"]],
+    web,
+    second("pauses while"),
+  ],
+  "scene-waits": [
+    [[SCRIPT, "held !== number && (scene === null || !paused)", "held !== number"]],
+    web,
+    second("pauses while"),
+  ],
+  "scene-second-lost": [
+    [[SCRIPT, "  second = undefined;\n  put(null);", "  second = undefined;"]],
+    web,
+    second("empties when the second"),
+  ],
+  "scene-older": [
+    [[SCRIPT, 'if (lost !== (taken && !second)) return answer("replaced");', ""]],
+    web,
+    second("empties when the second"),
+  ],
+  "scene-messages": [
+    [
+      [
+        WINDOW,
+        'if (!type || type === "close" || messages.length > 60) return leave();',
+        'if (type === "close") return leave();',
+      ],
+    ],
+    web,
+    second("ends for any message"),
+  ],
+  "scene-source": [
+    [[SCRIPT, "source !== sceneWindow || origin !== location.origin || ", ""]],
+    web,
+    second("ends for any message"),
+  ],
+  "scene-same-form": [
+    [[SUITS, "Number.isInteger(value)", "Number.isFinite(value)"]],
+    form,
+    "scene",
+  ],
+  "scene-text": [
+    [
+      [
+        CARD + "screens.ts",
+        'return value.type !== "string" || value.enum !== undefined;',
+        "return true;",
+      ],
+    ],
+    card,
+    "takes a scene only",
+  ],
+  "scene-fields": [
+    [[CARD + "screens.ts", " && sceneFields(rule).length > 0", ""]],
+    card,
+    "takes a scene only",
   ],
 };
 

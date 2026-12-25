@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: MIT
 
 import { VIEW_CONTENT_SCHEMA } from "@weft/plugin-ui";
+import {
+  type InteractiveObject,
+  type InteractiveValue,
+  interactiveObject,
+  validInteractiveValue,
+} from "./interactive.ts";
 
 /**
  * A screen: a full page that the publisher draws with its own script and style. The host
@@ -52,6 +58,7 @@ export function screensSchema<T>(operation: T) {
           items: operation,
         },
         people: { type: "integer", minimum: 2, maximum: 2 },
+        scene: interactiveObject,
       },
     },
   } as const;
@@ -67,6 +74,26 @@ export interface ManifestScreen {
   readonly operations: readonly string[];
   /** The screen can work on a second contact, which a person chooses in Weft's own window. */
   readonly people?: 2;
+  /** What the screen can show in a second window, which other people may see. */
+  readonly scene?: InteractiveObject;
+}
+
+/** As in an operation, and every text comes from a list: a name has no field to enter. */
+export function validScene(rule: InteractiveValue): boolean {
+  const closed = (value: InteractiveValue): boolean => {
+    if (value.type === "object") return Object.values(value.properties).every(closed);
+    if (value.type === "array") return closed(value.items);
+    return value.type !== "string" || value.enum !== undefined;
+  };
+  return validInteractiveValue(rule) && closed(rule) && sceneFields(rule).length > 0;
+}
+
+/** The fields of a scene, as `panels[].width`, for the person who approves the card. */
+export function sceneFields(rule: InteractiveValue, path = ""): readonly string[] {
+  if (rule.type === "array") return sceneFields(rule.items, `${path}[]`);
+  const members = rule.type === "object" ? Object.entries(rule.properties) : [];
+  if (members.length === 0) return path ? [path] : [];
+  return members.flatMap(([name, value]) => sceneFields(value, path ? `${path}.${name}` : name));
 }
 
 /** The path of a screen file inside the package inventory, which has no leading `./`. */
