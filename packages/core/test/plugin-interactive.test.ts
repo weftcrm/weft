@@ -8,9 +8,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   configuredPrivateTrustConfig,
   encodePrivateTrustConfig,
-  interactiveSettings,
-  interactiveTrustConfig,
-  trustServes,
+  pluginSettings,
+  pluginTrustConfig,
 } from "../src/plugin-integrity/private.ts";
 import { RunnerError } from "../src/plugin-runner/errors.ts";
 import {
@@ -24,7 +23,7 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("gives the names of the published web app to interactive operations alone", () => {
+it("takes the published names for every entry, and never mixes them with an ordinary store", () => {
   const names = {
     WEFT_PLUGIN_ARTEFACT_STORE: undefined,
     WEFT_PRIVATE_PLUGIN_KEYS: undefined,
@@ -33,44 +32,23 @@ it("gives the names of the published web app to interactive operations alone", (
   };
   const given = (own: Partial<Record<keyof typeof names, string>>) => {
     for (const [name, value] of Object.entries({ ...names, ...own })) vi.stubEnv(name, value);
-    return interactiveSettings();
+    return pluginSettings();
   };
   const published = { store: "/published", published: true };
-  expect(given({})).toEqual({ ...published, keys: "/published-keys", codeOnly: true });
-  // Keys of the installation itself go on serving packages without code.
+  expect(given({})).toEqual({ ...published, keys: "/published-keys" });
   expect(given({ WEFT_PRIVATE_PLUGIN_KEYS: "/own-keys" })).toEqual({
     ...published,
     keys: "/own-keys",
-    codeOnly: false,
   });
-  // A store of the installation itself is never mixed with the published names.
+  // MCP of a published installation has a store and no keys: it takes no others.
   expect(given({ WEFT_PLUGIN_ARTEFACT_STORE: "/own" })).toEqual({
     store: "/own",
     keys: undefined,
     published: false,
-    codeOnly: false,
   });
-
-  type Args = Parameters<typeof trustServes>;
-  const card = (...actions: object[]) => ({ actions }) as unknown as Args[1];
-  const serves = (scope: string | undefined, manifest: Args[1], code: string | null) =>
-    trustServes({ serves: scope } as unknown as Args[0], manifest, code);
-  const interactive = card({}, { interactive: {} });
-  const table = [undefined, "interactive", "interactive_or_data"].map((scope) => [
-    serves(scope, interactive, "digest"),
-    serves(scope, card({}), "digest"),
-    serves(scope, card({}), null),
-    serves(scope, interactive, null),
-  ]);
-  expect(table).toEqual([
-    [true, true, true, true],
-    [true, false, false, false],
-    [true, false, true, true],
-  ]);
-  expect(trustServes(null, interactive, "digest")).toBe(false);
 });
 
-it("reads the published keys for nothing but the interactive settings", async () => {
+it("gives assistants no key under the published names", async () => {
   const directory = await mkdtemp(join(tmpdir(), "weft-interactive-keys-"));
   try {
     const path = join(directory, "keys.json");
@@ -81,8 +59,10 @@ it("reads the published keys for nothing but the interactive settings", async ()
     vi.stubEnv("WEFT_PRIVATE_PLUGIN_KEYS", undefined);
     vi.stubEnv("WEFT_INTERACTIVE_PLUGIN_STORE", directory);
     vi.stubEnv("WEFT_INTERACTIVE_PLUGIN_KEYS", path);
-    expect(await interactiveTrustConfig()).toMatchObject({ serves: "interactive" });
+    expect(await pluginTrustConfig()).not.toBeNull();
     expect(await configuredPrivateTrustConfig()).toBeNull();
+    vi.stubEnv("WEFT_PLUGIN_ARTEFACT_STORE", directory);
+    expect(await pluginTrustConfig()).toBeNull();
     vi.stubEnv("WEFT_PRIVATE_PLUGIN_KEYS", path);
     expect(await configuredPrivateTrustConfig()).not.toBeNull();
   } finally {
@@ -117,7 +97,7 @@ it("leaves an assistant call time for its job, and never waits past its end", ()
 });
 
 it("tells an assistant that the server is busy, apart from a plugin that is unavailable", () => {
-  for (const code of ["runner_busy", "busy"])
+  for (const code of ["runner_busy", "busy", "not_started"])
     expect(toolError(new RunnerError(code))).toBe("plugin_busy");
   expect(toolError(new RunnerError("plugin_result_withdrawn"))).toBe("plugin_result_withdrawn");
   for (const error of [new RunnerError("launcher_unavailable"), new Error("runner_busy"), null])
@@ -152,7 +132,7 @@ it("asks the database for a consent only in a read, for its own contact and purp
 
 it("stages only a new record or an update, of a type of the contact", () => {
   const manifest = { data: { adds: { recordTypes: ["panels.note"] } }, ui: [], actions: [] };
-  const work = { writes: true, reads: ["panels.stock"], manifest, staged: [] };
+  const work = { writes: true, reads: ["panels.stock"], linked: [], manifest, staged: [] };
   const write = (params: object, patch: object = {}) =>
     interactiveRefusal({ ...work, ...patch } as unknown as InteractiveWork, "contact", {
       id: "1",
@@ -165,4 +145,35 @@ it("stages only a new record or an update, of a type of the contact", () => {
     expect(write({ op }), String(op)).toBe("denied");
   expect(write({ resource: "panels.stock" })).toBe("denied");
   expect(write({}, { writes: false })).toBe("denied");
+});
+
+it("reads and creates a linked type, only when it is named and for its purpose", () => {
+  const erased = { resource: "panels.fitting", purpose: "suggestions", erase: "record" };
+  const data = { adds: { recordTypes: [] }, purposeErasure: { records: [erased] } };
+  const work = {
+    writes: true,
+    purpose: "suggestions",
+    reads: ["panels.stock"],
+    linked: ["panels.fitting"],
+    manifest: { data, ui: [], actions: [] },
+    staged: [],
+  };
+  const ask = (method: string, params: object = {}, patch: object = {}) =>
+    interactiveRefusal({ ...work, ...patch } as unknown as InteractiveWork, "contact", {
+      id: "1",
+      token: "t",
+      method,
+      params: { resource: "panels.fitting", op: "create", ...params },
+    } as Parameters<typeof interactiveRefusal>[2]);
+  const policy = (...subjects: string[]) => ({ policy: { subjects } });
+  for (const method of ["records.read", "records.series", "records.write"]) {
+    expect(ask(method, policy("contact")), method).toBeUndefined();
+    expect(ask(method, {}, { linked: [] }), method).toBe("denied");
+    expect(ask(method, {}, { purpose: undefined }), method).toBe("denied");
+  }
+  expect(ask("records.write", policy("contact", "other"))).toBe("denied");
+  expect(ask("records.write", {}, { writes: false })).toBe("denied");
+  for (const op of ["update", "link", "unlink", "bindAsset"])
+    expect(ask("records.write", { op }), op).toBe("denied");
+  expect(ask("numbers.assign")).toBe("denied");
 });

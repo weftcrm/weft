@@ -6,9 +6,9 @@ browser test are synthetic.
 
 ## Try it in Weft
 
-Use the signed package workflow in Settings. Package `manifest.json` as the
-only file with `createPrivatePluginPackage`, using the target company ID and
-trusted publisher and reviewer keys. Install the package after reviewing its
+Use the signed package workflow in Settings. Package `manifest.json` and the
+two files of `screens/` with `createPrivatePluginPackage`, using the target
+company ID and trusted publisher and reviewer keys. Install the package after reviewing its
 grants. The owner browser suite does this through the real upload form in
 `apps/web/test/browser/owner.browser.test.ts` (S42).
 
@@ -25,12 +25,13 @@ grants. The owner browser suite does this through the real upload form in
 
 The manifest-only example uses the core's `binding: "fields"` for a signed,
 data-only projection. To run the calculation in `plugin.mjs`, remove
-`binding` from all three flows, increment the package version and sign both
-files. This variant needs a verified runner. It converts centimetres to
+`binding` from all three flows, increment the package version and sign it
+together with the other files. This variant needs a verified runner. It converts centimetres to
 millimetres for each selected finish. The host rejects a package that combines
-code and the data-only binding. No plugin code is delivered to the browser.
+code and the data-only binding. `plugin.mjs` is never delivered to the
+browser. Only the files of a declared screen are.
 
-For the executable fixture, `workshopFiles` in `package.ts` prepares both files
+For the executable fixture, `workshopFiles` in `package.ts` prepares the files
 and adds sample consent, catalog and source declarations. The database suite
 runs that signed package through the host with a test supervisor. Linux S42
 uses the same files, the application and its supervisor with a socket fixture
@@ -139,8 +140,69 @@ const response = await fetch("/plugins/com.example.workshop/interactive", {
 ```
 
 A page repeats a `busy` answer after `Retry-After`, and a lost answer with the
-same key. After `already_saved` it asks for the present state with a read
-operation, which this sample does not have. Weft does not add a screen for this operation.
+same key. After `already_saved` it asks for the present state with
+`workshop.latest@1`, a read operation that takes no input and no key.
+
+## Panel guide, a full page screen
+
+`screens` in the manifest declares **Panel guide**: a page that a person follows
+on a tablet to choose the width and the number of panels, with a drawing to
+scale. `screens/guide.js` draws it and `screens/guide.css` styles it. Open it
+from the **Workshop survey** tab of a contact.
+
+The page runs in an isolated frame. It asks for the length with
+`weft.call("workshop.estimate@1", { width, pieces })`, and Weft adds the contact
+and the key. When the answer is `already_saved`, it asks
+`workshop.latest@1` for the length that is saved. The page keeps the choice when an answer is late or refused, so the
+person can try again. The drawing works without a runner. The answer needs the
+executable package and a verified runner, as above.
+
+`workshop.fit@1` saves the next step of a visit in `workshop.fitting`, a company
+record type with subjects that the action names in `linked`. `plugin.mjs` reads
+the steps of the visit with one `records.series`, stops if `highest` shows that a
+step is missing, and creates `<visit>_01`, `<visit>_02` and so on. Each record
+belongs to the contact of the call alone and names the person who asked, from
+`input.operatorId`. The page chooses `visit` once, for example with
+`crypto.randomUUID()`, for each contact. If two pages save the same number, one
+gets `conflict` and asks again.
+
+## A personal document
+
+`withDocument` in `package.ts` adds `workshop.plan@1` and the files of `documents/`. The operation answers with a
+[personal document](../../docs/site/content/docs/developers/plugins.mdx): a plan of the panels with a drawing and a
+table, in the language that the page asks for. `plan.json` holds the one board that every plan repeats, and `plan.css`
+the style. Weft checks the three parts and saves the plan with the consent for `archive`. It then opens from the contact,
+under **Documents**, and prints on one A4 sheet. All values are invented.
+
+## Choose a shelf, from a screen to a quote
+
+`shelf.json` holds what a second variant of the sample adds to `manifest.json`: a kind of line with
+[declared rules](../../docs/site/content/docs/developers/plugins.mdx#quote-lines-with-declared-rules)
+and the screen **Choose a shelf**. `withShelf` in `package.ts` joins the two. The kind needs quotes,
+so this variant requires the Sales plugin, and the plain sample does not.
+
+`screens/shelf.js` lets a person choose a model, a width and a finish, then calls `weft.propose`.
+Weft checks the line, opens the page of a new quote and shows the summary. The screen keeps the
+choice when the answer is not `opened`. Set a price for each article of `shelf.json` before you
+try it: a combination without a price is refused.
+
+## Import a settings file
+
+`withImport` in `package.ts` adds one kind of settings file to the signed package: the rates of
+the workshop, which only the owner reads. The owner chooses a JSON file on the page of the plugins:
+
+```json
+{
+  "version": 1,
+  "oak": 42,
+  "ash": 38,
+  "hour": 30
+}
+```
+
+`workshop.check_rates@1` receives the text of the file and the values imported before. It answers
+with the names of declared fields, line numbers and declared refusals. It has no access to records,
+to the network or to the browser.
 
 ## Structure of a product line
 

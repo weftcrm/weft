@@ -288,6 +288,9 @@ decided() {
     "select name from weft.contacts where weft.rights_pending(id)" | sql)" = hold
   test "$(echo "select status from weft.purpose_erasures" | sql)" = queued
   test "$(echo 'select count(*) from weft.files' | sql)" = 2
+  # PostgreSQL measured every table, the empty ones too, before anybody came in.
+  test "$(echo "select count(*) from pg_class where relkind='r' and reltuples<0
+    and relnamespace in ('weft'::regnamespace,'weft_auth'::regnamespace)" | sql)" = 0
   test "$(ls -A "$(objects)/$company" | wc -l)" = 1
   test "$(cat "$(objects)/$company/"*)" = keep
 }

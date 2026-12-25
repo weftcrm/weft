@@ -134,19 +134,81 @@ Open **Settings → Plugins** as the owner and select a signed private plugin pa
 
 Before installing, Settings shows the publisher identity and key fingerprint, the company review mode (automatic or manual), the package digest, and the plain-language permission summary in your language. Check the consent box to confirm the publisher and permissions for this company, then select **Install private plugin**.
 
-If the package includes executable code (`plugin.mjs`), Weft stores the verified bundle by SHA-256 digest in an external artefact directory outside the checkout (`WEFT_PLUGIN_ARTEFACT_STORE`) and re-verifies the host barrier, stored `manifest.json` bytes against `package_digest`, approval, and code digest on every load and enable. A tampered artefact or drifted manifest is refused, quarantined to **Disabled**, and recorded in the audit log. When this server has no approved host isolation report, a private code plugin installs **Disabled** and stays off until the barrier report is ready. In the Docker installation, a package with code installs only if it has an [interactive operation](/docs/developers/plugins#interactive-operations), and only that operation runs. On a server with its own configuration, contact tabs, signed form actions and contact creation use the target runner on Linux. New activations enforce a 7-day approval window and refuse version downgrades while an installation is retained; already-installed plugins keep running offline across reviewer key rotation. To revoke trust in an already-installed private plugin, disable or remove it in Settings or remove the publisher’s key from `WEFT_PRIVATE_PLUGIN_KEYS` (which quarantines the plugin on the next load).
+If the package includes executable code (`plugin.mjs`), Weft stores the verified bundle by SHA-256 digest in an external artefact directory outside the checkout (`WEFT_PLUGIN_ARTEFACT_STORE`) and re-verifies the host barrier, stored `manifest.json` bytes against `package_digest`, approval, and code digest on every load and enable. A tampered artefact or drifted manifest is refused, quarantined to **Disabled**, and recorded in the audit log. When this server has no approved host isolation report, a private code plugin installs **Disabled** and stays off until the barrier report is ready. In the Docker installation, a package with code installs only if it has an [interactive operation](/docs/developers/plugins#interactive-operations) or [imports a file](#import-a-file-into-a-plugin), and only those run. On a server with its own configuration, contact tabs, signed form actions and contact creation use the target runner on Linux. New activations enforce a 7-day approval window and refuse version downgrades while an installation is retained; already-installed plugins keep running offline across reviewer key rotation. To revoke trust in an already-installed private plugin, disable or remove it in Settings or remove the publisher’s key from `WEFT_PRIVATE_PLUGIN_KEYS` (which quarantines the plugin on the next load).
+
+If the summary says that an operation **also reads and creates** records of a type, “only those in which the contact is the only person”, staff can use that plugin screen on such records of the open contact. Weft checks each time that the record belongs to that contact alone, and that the person at the screen may see it. It does not read what the plugin writes inside a record, so ask the publisher what the plugin saves when a visit involves two people. A record shared by two people stays out of these operations.
 
 ## Full page plugin screens
 
-A signed private plugin can bring a full page of its own, for example a guided picture to follow with a customer on a tablet. The publisher draws that page, not Weft. The permission summary says so before you install it, and lists what the page can ask for. **Install it only if you trust the publisher.** This version of Weft checks and stores these pages, and does not open them yet.
+A signed private plugin can bring a full page of its own, for example a guided picture to follow with a customer on a tablet. The publisher draws that page, not Weft. The permission summary says so before you install it, and lists what the page can ask for. **Install it only if you trust the publisher.**
 
-Weft keeps the page apart from your data and from the network, but three limits remain in the browsers of today:
+Open a contact, then the tab of the plugin, and select the link with the name of the screen. In the Docker installation the tab shows only these links. A low bar stays above it. It shows the name of the screen, the publisher and the words **Contact open**, and **Leave** takes you back to the contact.
 
-- **A hidden way out may exist.** In the engine of Safari, a page can make the browser contact another computer against the rules that Weft sets, and the names of those computers can carry what the page knows. The amount would have no limit. Weft removes every way to do it that was found, but no second barrier would stop a way that nobody knows yet.
-- **The page can freeze** the browser tab it is in. Close the tab.
+**The name of the contact** is hidden each time a screen opens, because a television may show the tablet. Select **Show name** to see it. Before you share the tablet again, select **Shared screen**: the name goes away. Weft does not remember the choice, so the next opening hides the name again. When you come back to the tab, the name returns only after Weft has confirmed your access again. The title of the browser tab never shows it. The contact page does: stop showing the tablet before you select **Leave**.
+
+**A second contact.** Some screens can work on two people together, for example a couple. The summary before the installation says so. Select **Second contact** in the bar, or follow the page. Weft opens its own window:
+
+1. The window shows no name at first. Turn the screen away from other people, or stop showing it on a television, and select **Show names**.
+2. A contact already linked to the open one is only a suggestion. Select it, or search for another contact.
+3. Select **Use this contact**.
+
+The page hears only that a contact was chosen. **Show name** and **Shared screen** then apply to both names. To change the second contact, leave the screen and open it again. If you lose access to the second contact, the screen stays open for the first one and says **Second contact closed**.
+
+**On a weak network.** The screen stays open when the connection is lost, and says so. If Weft cannot confirm for two minutes that you may still use it, the screen closes. It also closes when your session ends, when you lose access to the contact, or when the plugin is disabled or updated.
+
+**A page can propose lines for a quote.** Weft checks them and opens a new quote, which [you read and save](/docs/sales/quotes#save-a-proposal-from-a-plugin-screen). That page shows the name of the customer.
+
+Know these limits before you hand over a tablet:
+
+- **The tablet is not locked.** Whoever holds it can select **Leave** and use Weft with the rights of the person who signed in. Stay near it, or sign in with a role that sees little.
+- **Weft never asks for a password in a plugin screen**, and the bar says so. If the page asks for one, do not type it. Leave and tell the owner.
+- **A hidden way out may exist.** In the engine of Safari, a page can make the browser contact another computer against the rules that Weft sets, and the names of those computers can carry what the page knows. The amount would have no limit. Weft removes every way to do it that was found, but no second barrier would stop a way that nobody knows yet. The page knows what is typed there and what the plugin answers about this contact.
+- **With two contacts, the page knows the answers of both.** A plugin with an error could save something about one person with the other. Ask the publisher how they tested it.
+- **Closing the page does not undo a save that has begun.** If you close it while Weft is saving a step, that step can be saved. The next opening finds it.
+- **The page can freeze**, together with the bar. Close the browser tab. Weft does not open that screen again until you ask for it.
 - **With a keyboard, the page can hold the Tab key.** Leave by touch or mouse, or with the browser.
 
 A person who cannot open such a page sees no reason. When Weft cannot read or check its files, **Settings → Plugins** says so beside the plugin.
+
+## Personal documents from a plugin
+
+A signed private plugin can prepare a document about one contact, for example a plan with drawings and a table. The publisher composes it. Weft checks its form and style, saves it as it is and lets nobody change it. The permission summary names each kind of document before you install the plugin. It also says when the plugin gets the names of the contact, of the branch and of the person who makes the document, to write them in it. The document keeps those names, also when one of them changes later. A person whose role hides one of the three cannot make such a document, but whoever may open it reads them.
+
+The contact shows its documents under **Documents**, the newest first. Select one to open it on a page of its own, without other data of the contact. The title of that page is always **Your document**, so the tab, the paper and the name of a saved PDF do not say what it is about.
+
+- **Who can open it.** A person who may read the notes of the contact, with the same limits as the plugin's records for that purpose. A person who only reads can open and print it.
+- **While it is open** the page asks Weft every 30 seconds whether the document may stay. It hides the document at once when Weft says no or does not answer in time, and when the page is no longer visible, for example behind another tab. When you come back, the document appears only after a new yes. A page that stays visible while you work in another window stays open. The question every 30 seconds goes on in both cases.
+- **Print** checks the right and the consent again, writes the request in **History** and then opens the print window of the browser. If the answer does not come within 5 seconds, or comes after you left the page, nothing opens: select **Print** again. The menu of the browser also prints what is in sight: Weft writes that request in the history when it can, but cannot stop it.
+- **History** says who made a document and who asked to print it, and never what it holds. It cannot say whether the paper came out: a print that you cancel is there too.
+- **The export of the person's data** holds each document as a file that opens in any browser, with the dates on which it was made and on which a print was asked. If you may not read the notes of the contact, the export leaves the documents out and asks for a review. Weft asks for the consent once more when the file is ready. A withdrawal that arrives in the same instant in which the copy leaves cannot stop it.
+- **While Weft waits for a decision** on a withdrawal, for example because it is not clear who withdrew, nobody can open the document. The export says that a document is being checked, without its content, and the request goes to review.
+- **After a merge** the documents are on the contact that remains. If you undo the merge, they go back.
+
+A document needs the person's consent for the purpose that the plugin declares. Weft deletes it when the person withdraws that consent, when you erase the person, or when the plugin is removed with its data. A page that is already open, in front of somebody, closes within 40 seconds. A copy on paper or in a PDF stays with whoever has it. Switching the plugin off or updating it changes nothing.
+
+Before you remove a plugin that holds documents, **Settings → Plugins** gives their number and asks you to confirm. If the number changes before you confirm, Weft removes nothing and shows the new one. After the removal nobody can open them. Install the plugin again within 30 days to get them back. In those 30 days the person still has the right to a copy, so the export of their data holds the documents. After that they are deleted with the rest of the plugin's data.
+
+When you restore an older copy of the database, Weft deletes again each document that a withdrawal or an erasure took away after that copy, also when two contacts were merged or separated in between. It deletes no other document. A contact can have 20 documents.
+
+## Import a file into a plugin
+
+A signed private plugin can take its settings from a file, for example a price table that you keep on your computer. Only an owner signed in with two-step verification sees **Import a file** beside the plugin in **Settings → Plugins**, while the plugin is on.
+
+1. **Exam.** Choose the kind of file, if there are several, and the file. Select **Examine the file**. Weft saves nothing.
+2. **Explanation.** Weft lists what is new, what changes and what the plugin refuses, with the line in the file. It shows the names of the fields and never their values. One refusal refuses the whole file: correct it and examine it again.
+3. **Confirmation.** Select **Import version …**. Weft examines the file once more and saves all of it or nothing.
+
+Every file has a version, a whole number that you raise at each change. Weft refuses a lower version, and the same version with other values. The same file again changes nothing, so **if the answer to a confirmation does not arrive, confirm again**: Weft says that the version was already imported.
+
+If the file, the plugin or the current version changed after the exam, Weft asks for a new exam.
+
+**Last imports** shows up to 50 imports, with the person, the time, the kind and the version. **History** also has a line for each. Neither keeps the name of the file or a value. To go back to earlier settings, import them again with a higher version.
+
+- Some plugins keep every version, and others replace the one before. The text that you accept at the installation and the explanation of each file say which. Where versions are kept, an import never changes an older one. You can skip a number, but not use it later.
+- A file has at most 16 KB, or less if the plugin says so.
+- Weft never rounds a number. If it cannot keep one exactly, it refuses the file and names the line.
+- The plugin checks the file on a server that is ready to run its code. Otherwise Weft could not check the file, and saves nothing.
+- The plugin decides who reads the imported settings. A type reserved to the owner stays reserved.
 
 ## Control assistant access to private lists and record changes
 

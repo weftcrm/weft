@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Mutants of handing a contact to a colleague (0136): one for each guard.
+// Mutants of handing a contact to a colleague (0144): one for each guard.
 // MUTANT_SUITE=contact-handover scripts/record-mutants.sh runs them.
 import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
 

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+import { documentName } from "./personal-documents.ts";
+
 /**
  * An interactive operation: a person asks for a result on one contact and waits for it.
  * Its input and output have a closed schema, so the host can check both without knowing
@@ -93,31 +95,38 @@ export const interactiveDefs: Readonly<Record<string, object>> = Object.fromEntr
   ]),
 );
 
+const recordTypes = (maxItems: number) =>
+  ({
+    type: "array",
+    minItems: 1,
+    maxItems,
+    uniqueItems: true,
+    items: {
+      type: "string",
+      minLength: 3,
+      maxLength: 120,
+      pattern: "^(?!core\\.)[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+(?![\\s\\S])",
+    },
+  }) as const;
+
+/** An operation answers with values, or it hands over one personal document. Never both. */
 export const interactiveSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["inputSchema", "outputSchema"],
+  required: ["inputSchema"],
   properties: {
     inputSchema: objectOf(level(1)),
     outputSchema: objectOf(level(1)),
+    document: documentName,
+    names: { const: true },
     purpose: {
       type: "string",
       minLength: 1,
       maxLength: 64,
       pattern: "^[a-z][a-z0-9_.-]{0,63}(?![\\s\\S])",
     },
-    reads: {
-      type: "array",
-      minItems: 1,
-      maxItems: 4,
-      uniqueItems: true,
-      items: {
-        type: "string",
-        minLength: 3,
-        maxLength: 120,
-        pattern: "^(?!core\\.)[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+(?![\\s\\S])",
-      },
-    },
+    reads: recordTypes(4),
+    linked: recordTypes(8),
   },
 } as const;
 
@@ -143,7 +152,15 @@ export type InteractiveValue = InteractiveScalar | InteractiveObject | Interacti
 
 export interface InteractiveCard {
   readonly inputSchema: InteractiveObject;
-  readonly outputSchema: InteractiveObject;
+  /** Absent when the operation hands over a document. */
+  readonly outputSchema?: InteractiveObject;
+  /** The id of the personal document that this operation makes. It is saved with its writes. */
+  readonly document?: string;
+  /**
+   * Only beside `document`: the job starts with the names of the contact, of its branch and of the
+   * person who asks. The operation may not write records, so they stay inside the document.
+   */
+  readonly names?: true;
   /** The operation runs, and answers, only while the contact's consent for it is live. */
   readonly purpose?: string;
   /**
@@ -151,6 +168,11 @@ export interface InteractiveCard {
    * company as a whole and have no access level. It never writes them.
    */
   readonly reads?: readonly string[];
+  /**
+   * Company record types with subjects. The operation reads the records whose only person is the
+   * contact of the call, and an operation that writes creates such records. It never changes one.
+   */
+  readonly linked?: readonly string[];
 }
 
 /** Every rule states its own bounds, and only the bounds of its type. */

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Handing a contact to a colleague (migration 0136). The database says who can
+// Handing a contact to a colleague (migration 0144). The database says who can
 // receive it and what stops, and moves everything in one transaction. A
 // linked relative passes in the same transaction: all of them, or none.
 import type pg from "pg";

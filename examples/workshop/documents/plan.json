@@ -1,0 +1,8 @@
+{
+  "shapes": {
+    "board": [
+      ["rect", { "class": "board", "x": 0, "y": 0, "width": 40, "height": 80, "rx": 2 }],
+      ["path", { "class": "board-grain", "d": "M8 6V74M16 10V70M24 6V74M32 10V70" }]
+    ]
+  }
+}

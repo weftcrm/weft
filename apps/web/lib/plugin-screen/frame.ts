@@ -81,9 +81,17 @@ const send = (message) => post(JSON.stringify(message));
 const receive = ({ data }) => {
   const message = JSON.parse(data);
   if (message.type === "ping") send({ type: "pong" });
-  if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: message.colorScheme }));
+  if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: message.colorScheme, view: message.view }));
   if (message.type === "answer") settle(message.id, message.answer);
+  if (message.type === "second") {
+    second = Object.freeze({ status: message.status });
+    for (const listener of listeners) tell(listener);
+  }
 };
+// Whether a second contact sits there, and never who it is.
+let second;
+const listeners = [];
+const tell = (listener) => void Promise.resolve(second).then(listener);
 // A call that has its answer is over: what still waits for the port must not leave after it.
 const settle = (id, answer) => {
   early.delete(id);
@@ -104,21 +112,36 @@ addEventListener("message", (event) => {
   for (const text of early.values()) post(text);
   early.clear();
 }, true);
+// The form that Weft's page takes. It closes the screen for any other.
+const fits = ({ type, operation, input, person, lines }) =>
+  type === "call"
+    ? typeof operation === "string" && input !== null && typeof input === "object" && !Array.isArray(input) && (person === "first" || person === "second")
+    : type === "askSecond" || Array.isArray(lines);
 // Always ends: with an answer, at once for a value that cannot be sent, when the time is over, or
-// with the view.
-const ask = (message) => new Promise((resolve) => {
+// with the view. A person who looks for a contact has all the time.
+const ask = (message, timed = true) => new Promise((resolve) => {
   const id = ++last;
   let text;
-  try { text = JSON.stringify({ ...message, id }); } catch {}
+  try {
+    const written = JSON.stringify({ ...message, id });
+    if (fits(JSON.parse(written))) text = written;
+  } catch {}
   if (text === undefined || text.length > ${MAX_MESSAGE}) return resolve({ status: "invalid" });
   if (over) return resolve({ status: "lost" });
   waiting.set(id, resolve);
-  setTimeout(settle, ${ANSWER_WITHIN_MS}, id, { status: "lost" });
+  if (timed) setTimeout(settle, ${ANSWER_WITHIN_MS}, id, { status: "lost" });
   post(text, id);
 });
 const weft = Object.freeze({
   opened,
-  call: (operation, input) => ask({ type: "call", operation, input }),
+  // A wrong third argument is refused: it must not become a call about the first contact.
+  call: (operation, input, options) => ask({ type: "call", operation, input, person: options === undefined ? "first" : options?.person }),
+  askSecond: () => ask({ type: "askSecond" }, false),
+  onSecond: (listener) => {
+    listeners.push(listener);
+    if (second) tell(listener);
+  },
+  propose: (lines) => ask({ type: "propose", lines }),
   close: () => {
     finish();
     send({ type: "close" });

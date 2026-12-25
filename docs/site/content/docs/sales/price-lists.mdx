@@ -1,6 +1,6 @@
 ---
 title: Price lists
-description: Euro price lists, VAT included or excluded, and the line preview.
+description: Euro price lists, VAT included or excluded, how to find, change, withdraw, link and import prices, and the line preview.
 ---
 
 # Price lists
@@ -11,12 +11,94 @@ Open **Sales**, then **Price lists**. Each list has a name and a currency. The c
 
 A price is an amount in euro on one variant. Weft stores it as integer cents. `120` is 120.00 euro. `98,36` and `98.36` are 98.36 euro. An amount that does not fit that form, or that is above 9,999,999,999.99 euro, is refused.
 
+## Find a price
+
+The page has one table for each list. Type in **Search for a product** to find a product, a variant or the plugin article that uses the price. Accents and capital letters make no difference. **On sale**, **Withdrawn** and **All** show how many prices there are of each kind. A withdrawn price has a line through the amount. On a phone each price is a card.
+
+**Set price** adds the first price of a variant in a list. When the variant already has one there, also a withdrawn one, Weft saves nothing and says so: change it in the table. **Add price list** and **Tax preview** open in the same place.
+
+## Change, withdraw and put back
+
+1. Select **Change**, type the new amount and select **Save price**. Enter saves and Escape closes the field without a change.
+2. Select **Withdraw** to take the price off sale. A withdrawn price takes no new line.
+3. Select **Put back on sale** to use it again with the same amount.
+
+If someone else changed the price while your page was open, Weft saves nothing, shows the present price and says so. This is true for all four buttons, also when two people press at the same moment. Look at the price, then change it again if you still want to. Saving an amount never puts a withdrawn price back on sale.
+
+If the price is already as you ask, for example because you pressed twice, Weft says so. It saves nothing and the history gets no second entry.
+
+Quotes that already hold a price keep the line and the saved amount: a draft can still be revised and accepted, and accepted quotes and orders do not change.
+
+## Link a price to a plugin article
+
+Some plugins sell their own articles, such as a shelf of one model and one width. Their lines take the amount from the price that is linked to the article. An article without a price cannot be proposed for a quote.
+
+1. Add a variant for the article in **Products**, and set its price.
+2. Select **Link**, choose the plugin article and its values, and confirm with **Link**.
+
+**Used by** then shows the article in the words of the plugin. Such a price is used only by the lines of that plugin, and no longer by ordinary lines. A price is linked once. To give the article another price row, withdraw the old one first: an article has one price on sale in the whole company, not one for each list. If you sell the same article in two lists, only one of them can have its price. If the plugin is off, the page says so and the price stays.
+
+**Link** appears only when an enabled plugin has such articles.
+
+## Import prices from a file
+
+**Import prices** adds a whole price list at once: the list, its products, their variants and the prices, with the plugin articles if you have them. The file is one JSON object. Weft does not read a spreadsheet: export it to JSON first.
+
+```json
+{
+  "list": { "name": "Showroom 2027", "currency": "EUR", "vatIncluded": true },
+  "rows": [
+    { "product": "Bench", "variant": "Short", "cents": 18000 },
+    {
+      "product": "Shelf",
+      "variant": "Oak 80 cm",
+      "cents": 32000,
+      "article": { "kind": "workshop.shelf", "item": { "model": "oak", "width": 80 } }
+    }
+  ]
+}
+```
+
+`cents` is the amount in whole cents: `18000` is 180.00 euro. `article` is optional. `kind` is the kind of line of the plugin and `item` has the fields and the values that name the article. The publisher of the plugin gives you both. The file can have no other field.
+
+1. **Exam.** Choose the file and select **Examine the file**. Nothing is saved.
+2. **Explanation.** Weft says what is new, what is equal and what is refused, with the field and the number of the row. Row 1 is the first price in `rows`.
+3. **Confirmation.** Select **Import the prices**. Weft saves the whole file, or nothing.
+
+Weft finds a list, a product and a variant by its exact name, also with capital letters and spaces. One wrong row refuses the file, and Weft says which rows are wrong:
+
+- An import adds prices and changes none. If a price in Sales has another amount, the file is refused. Change that price in the table, or correct the file.
+- A withdrawn price with the same amount stays withdrawn.
+- A price that is already there can get its article, if it has none. The rules of [a single link](#link-a-price-to-a-plugin-article) apply.
+- If Sales has two products with the same name, Weft cannot choose, and refuses the row.
+
+Weft never rounds a number. If it cannot keep one exactly, it refuses the file and names the line.
+
+A name with a character that a person cannot see, such as a zero-width space, a change of direction or a non-breaking space, is refused too, because it looks the same as another name. Accents and combined letters are fine. Copies from a web page or a spreadsheet often have such a character: type the name again.
+
+If you import the same file again, Weft says that the prices were already imported and writes nothing. If the answer to a confirmation does not arrive, confirm again. If the file or the prices changed after the exam, Weft asks for a new one.
+
+The [tax regime](/docs/sales/tax) must be chosen and verified first. Otherwise Weft does not read the file, says what is missing and links to the page where you record the check of the accountant.
+
+Limits:
+
+- A file has at most 64 KB and 100 prices. Divide a longer list into more files with the same `list`.
+- While Weft saves, other changes to products and prices wait. 100 prices take one or two seconds. If Weft itself has to wait too long, it says that the server is busy and saves nothing. Try again in a moment.
+- An import cannot be undone as a whole. The history has a line for each product, variant, list and price, as if you had typed them.
+- Weft keeps no copy of the file and does not record its name.
+
+### Compatibility
+
+The import needs `0136_catalog_line_kinds` and no other change of the database. A later version of Weft can accept more fields. It does not give another meaning to the fields of this page.
+
+## Tax preview
+
 The line preview runs only when the [tax regime](/docs/sales/tax) is ready. Type the category id from the selected pack, such as `standard` for the Italian ordinary rate. The preview uses the rate that covers today in the company’s time zone and rounds half up. It does not write a document.
 
 With the Italian pack and the ordinary category, 120.00 euro on a VAT-included list is 98.36 euro net and 21.64 euro of VAT. The same 98.36 euro on a VAT-excluded list is the net, and the VAT is 21.64 euro.
 
-**Owner** and **Sales** can add a list and set a price. **Read only** can see them. **Site manager** and **Warehouse** are refused.
+## Who can do what
+
+**Owner** can do everything on this page. **Sales** can add a list, set a price, change its amount and import a file without articles, but cannot withdraw, put back or link a price. That needs the permission to delete in the catalogue. **Read only** can see the prices. **Site manager** and **Warehouse** are refused. The page shows only the buttons that you can use, and the server checks the permission again. An import checks the session and the permissions at each step: if you lose one in the middle, nothing is saved.
 
 A [quote](/docs/sales/quotes) copies the item price and VAT mode when the line is added. A later change applies to the next line, including on the same draft. The quote's saved tax categories and rates still apply.
-
-The owner can withdraw a price. A withdrawn price takes no new line. Quotes that already hold it keep the line and the saved amount: a draft can still be revised and accepted, and accepted quotes and orders do not change. Setting the amount again puts the price back on sale, and also needs the permission to withdraw it. A plugin can tie a price to one of its own articles. Such a price is used only by the lines of that plugin. Both functions exist in the core and have no page yet.

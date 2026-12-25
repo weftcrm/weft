@@ -15,8 +15,11 @@ export async function GET(request: Request) {
       : null;
   const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
   if (!result) return new Response(null, { status: 404, headers });
-  const { omitted, ...data } = "omitted" in result ? result : { ...result, omitted: false };
-  const notice = omitted && translator(localeOf(request.headers))("rights.omitted");
+  const { omitted, checking, ...data } = { omitted: false, checking: false, ...result };
+  const t = translator(localeOf(request.headers));
+  const notice = [omitted && t("rights.omitted"), checking && t("rights.checking")]
+    .filter(Boolean)
+    .join(" ");
   return Response.json(notice ? { notice, ...data } : data, {
     headers: { ...headers, "Content-Disposition": 'attachment; filename="personal-data.json"' },
   });

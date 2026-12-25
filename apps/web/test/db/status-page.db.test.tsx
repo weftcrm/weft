@@ -245,10 +245,10 @@ describe("status page", () => {
       expect(late, "0129").toContain(
         `<dd>129 of ${MIGRATIONS.length} applied (not up to date)</dd>`,
       );
-      expect(late).toContain(`${unfinished}.contact_handover_for(`);
-      expect(late).toContain("function weft.interactive_check(");
+      expect(late).toContain(`${unfinished}.catalog_line_kinds(`);
+      expect(late).toContain("function weft.contact_handover_for(");
       // Ten names, then how many more.
-      expect(late).toMatch(/function weft\.interactive_record_write\([^<]*\) \+6<\/dd>/);
+      expect(late).toMatch(/function weft\.interactive_record_read\([^<]*\) \+25<\/dd>/);
       expect(late).not.toContain("Grant missing");
       resetFakeRequest({ cookie: "it" });
       expect(await render()).toContain("<dt>Aggiornamenti non finiti: mancano</dt>");

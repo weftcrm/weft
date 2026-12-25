@@ -1365,7 +1365,7 @@ it("keeps the first 120 euro line and takes 130 for the next with the original p
   const price = (await listPrices(business, companyId, owner)).find((p) => p.id === priceId);
   if (!price) throw new Error("Missing price");
   const admin = await database.connect("admin");
-  await setPrice(business, companyId, owner, price.priceListId, price.variantId, 13000n);
+  await setPrice(business, companyId, owner, price.priceListId, price.variantId, 13000n, price);
   try {
     await admin.query("begin");
     await admin.query("update weft.price_lists set vat_included=false where id=$1", [
@@ -1400,7 +1400,10 @@ it("keeps the first 120 euro line and takes 130 for the next with the original p
       `update weft.tax_regime_documents set document=jsonb_set(document,'{rates,1,rate_bps}','2200') where regime_id='it'`,
     );
     await admin.end();
-    await setPrice(business, companyId, owner, price.priceListId, price.variantId, 12000n);
+    await setPrice(business, companyId, owner, price.priceListId, price.variantId, 12000n, {
+      ...price,
+      amountMinor: 13000n,
+    });
   }
 });
 

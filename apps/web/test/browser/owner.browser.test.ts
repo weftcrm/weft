@@ -98,6 +98,7 @@ import {
   issueInstallCode,
   JOBS_ROLE,
   listConnectors,
+  listPrices,
   loadPrintFonts,
   mailSetup,
   openImportSession,
@@ -139,7 +140,7 @@ import {
 import saluti from "@weft/plugin-saluti/manifest.json" with { type: "json" };
 import { PRESETS, themeVariables } from "@weft/theme";
 import pg from "pg";
-import { workshopFiles } from "../../../../examples/workshop/package.ts";
+import { withImport, withShelf, workshopFiles } from "../../../../examples/workshop/package.ts";
 import { samplePdf } from "../../../../packages/core/test/knowledge-pdf-fixture.ts";
 import { accessibilityFindings, expectAccessible, expectVisibleFocus } from "./a11y";
 import { type ReleaseRoot, releaseRoot } from "./release-root";
@@ -7027,23 +7028,29 @@ test("edits the catalog with a ready Sales provider", async ({ browser }) => {
     await page.getByRole("button", { name: "Imposta prezzo" }).click();
     await expectAt(page, /\/vendite\/price-lists\?code=created$/);
     // Creating the list and setting the price redirect to the same URL.
-    // Wait for the saved item before typing into the refreshed form.
-    await expect(page.locator("li", { hasText: "Incluso" })).toContainText("120,00 EUR");
+    // Wait for the saved row before opening the next form.
+    const included = page.getByRole("table", { name: /^Incluso/ });
+    await expect(included).toContainText("120,00");
+    await page.locator("summary", { hasText: "Anteprima fiscale" }).click();
     await page.getByLabel("Categoria fiscale").fill("standard");
     await page.getByRole("button", { name: "Anteprima della riga" }).click();
     await expect(page.getByText("98,36")).toBeVisible();
+    await page.locator("summary", { hasText: "Aggiungi listino" }).click();
     await page.getByLabel("Nome del listino").fill("Escluso");
     await page.getByRole("checkbox", { name: "IVA inclusa" }).uncheck();
     await page.getByRole("button", { name: "Aggiungi listino" }).click();
     await expectAt(page, /\/vendite\/price-lists\?code=created$/);
+    await page.locator("summary", { hasText: "Imposta prezzo" }).click();
     await page.locator('select[name="list"]').selectOption({ label: "Escluso" });
     await page.getByLabel("Importo in euro").fill("98,36");
     await page.getByRole("button", { name: "Imposta prezzo" }).click();
     await expectAt(page, /\/vendite\/price-lists\?code=created$/);
-    await expect(page.locator("li", { hasText: "Escluso" })).toContainText("98,36 EUR");
+    const excluded = page.getByRole("table", { name: /^Escluso/ });
+    await expect(excluded).toContainText("98,36");
+    await page.locator("summary", { hasText: "Anteprima fiscale" }).click();
     await page.getByLabel("Categoria fiscale").fill("standard");
     await page.getByRole("button", { name: "Anteprima della riga" }).click();
-    await expect(page.locator("li", { hasText: "Escluso" })).toContainText("21,64");
+    await expect(excluded).toContainText("21,64");
   } finally {
     await context.close();
     await stopApp(app);
@@ -7112,7 +7119,7 @@ test("denies tax and price lists to a warehouse person and hides the settings li
     const lists = await page.goto("/vendite/price-lists");
     expect(lists?.status()).toBe(200);
     await expect(page.getByText("Il tuo ruolo non può farlo.")).toBeVisible();
-    await expect(page.getByRole("button", { name: "Aggiungi listino" })).toHaveCount(0);
+    await expect(page.getByText("Aggiungi listino")).toHaveCount(0);
     const deals = await page.goto("/vendite/deals");
     expect(deals?.status()).toBe(200);
     await expect(page.getByText("Il tuo ruolo non include le trattative.")).toBeVisible();
@@ -7884,8 +7891,11 @@ test("warns before disabling Sales and prints the saved order with Sales off", a
     await expect(catalog.getByText("Sedia in faggio", { exact: true }).first()).toBeVisible();
     await expect(catalog.getByRole("button", { name: "Aggiungi prodotto" })).toHaveCount(0);
     await catalog.goto("/vendite/price-lists");
-    await expect(catalog.locator("li", { hasText: "Incluso" })).toContainText("120,00 EUR");
-    await expect(catalog.getByRole("button", { name: "Imposta prezzo" })).toHaveCount(0);
+    await expect(catalog.getByRole("table", { name: /^Incluso/ })).toContainText("120,00");
+    await expect(catalog.getByText("Imposta prezzo")).toHaveCount(0);
+    await expect(catalog.getByRole("button", { name: /^(Cambia|Ritira|Collega): / })).toHaveCount(
+      0,
+    );
     const page = await context.newPage();
     await signInGiulia(page);
     await openAnnaQuotes(page);
@@ -8209,13 +8219,15 @@ async function preparePriceList(page: Page, products: readonly string[]) {
   await page.getByLabel("Nome del listino").fill("Milano");
   await page.getByRole("button", { name: "Aggiungi listino" }).click();
   await expectAt(page, /code=created$/);
-  for (const product of products) {
-    await page.locator("select[name=variant]").selectOption({ label: `${product} base` });
+  for (const [index, product] of products.entries()) {
+    // The form is open until the first price exists.
+    if (index > 0) await page.locator("summary", { hasText: "Imposta prezzo" }).click();
+    await page
+      .locator("select[name=variant]")
+      .selectOption({ label: `${product} · ${product} base` });
     await page.getByLabel("Importo in euro").fill("100");
     await page.getByRole("button", { name: "Imposta prezzo" }).click();
-    await expect(page.locator("li", { hasText: `${product} base` }).first()).toContainText(
-      "100,00 EUR",
-    );
+    await expect(page.locator("tr", { hasText: `${product} base` })).toContainText("100,00");
   }
 }
 
@@ -8294,6 +8306,43 @@ async function holdAnswer(page: Page) {
   };
 }
 
+/** Imports a settings file of the sample with the keyboard, and has a wrong one refused. */
+async function importRates(page: Page): Promise<void> {
+  const part = page.getByRole("region", { name: "Importa un file" });
+  const explanation = part.getByRole("heading", { name: "2. Spiegazione" });
+  const exam = async (rates: object) => {
+    await part.getByLabel(/File di impostazioni/).setInputFiles({
+      name: "rates.json",
+      mimeType: "application/json",
+      buffer: Buffer.from(JSON.stringify(rates, null, 2)),
+    });
+    await part.getByLabel(/File di impostazioni/).focus();
+    await page.keyboard.press("Tab");
+    await expect(part.getByRole("button", { name: "Esamina il file" })).toBeFocused();
+    await page.keyboard.press("Enter");
+    await expect(explanation).toBeFocused();
+  };
+  await exam({ version: 1, oak: -42.5, ash: 38, hour: 30 });
+  await expect(part.getByRole("listitem")).toHaveText([
+    "Frassino, al metro, riga 4",
+    "Ora di lavoro, riga 5",
+    "Rovere, al metro, riga 3: Scrivi un numero maggiore di zero.",
+  ]);
+  await expect(part.getByRole("button", { name: /Importa la versione/ })).toHaveCount(0);
+  await expectAccessible(page, "a refused settings file");
+
+  await exam({ version: 1, oak: 42.5, ash: 38, hour: 30 });
+  await expectAccessible(page, "an examined settings file");
+  await page.keyboard.press("Tab");
+  await expect(part.getByRole("button", { name: "Importa la versione 1" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(part.getByRole("status")).toHaveText("Versione 1 importata.");
+  await expect(part.getByRole("heading", { name: "Importa un file" })).toBeFocused();
+  await expect(part.getByText(/^Tariffe di laboratorio, versione 1: Marco, /)).toBeVisible();
+  expect(new URL(page.url()).search).not.toMatch(/42|rates/);
+  expect(await page.content()).not.toContain("42.5");
+}
+
 test("S42 accepts a sale across two sites on a fresh install", async ({ browser }) => {
   test.setTimeout(150_000);
   const company = randomUUID();
@@ -8330,12 +8379,9 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         WEFT_COMPANY_ID: company,
         WEFT_PRIVATE_PLUGIN_KEYS: trustPath,
         WEFT_SALES_ACCEPTANCE: "1",
-        ...(executable
-          ? {
-              WEFT_PLUGIN_ARTEFACT_STORE: sampleStore,
-              WORKSHOP_SOCKET: join(sampleStore, "test.sock"),
-            }
-          : {}),
+        // The files of the sample's screen are kept here, also without its program.
+        WEFT_PLUGIN_ARTEFACT_STORE: sampleStore,
+        ...(executable ? { WORKSHOP_SOCKET: join(sampleStore, "test.sock") } : {}),
         WEFT_DATABASE_URL: database,
         WEFT_BUSINESS_DATABASE_URL: acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL"),
         WEFT_JOBS_DATABASE_URL: acceptanceDatabase("WEFT_JOBS_DATABASE_URL"),
@@ -8402,7 +8448,9 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         return new URL(page.url()).pathname;
       });
     await test.step("interactive workshop in contact, menu and live quote line", async () => {
-      const files = workshopFiles(join(PACKAGE, "../../examples/workshop"), executable);
+      const sample = join(PACKAGE, "../../examples/workshop");
+      const plain = withShelf(sample, workshopFiles(sample, executable));
+      const files = executable ? withImport(plain) : plain;
       if (executable) {
         const manifest = JSON.parse(files["manifest.json"]);
         manifest.actions.push({ id: "workshop.supplier", version: 1, risk: "read", effects: [] });
@@ -8413,9 +8461,10 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
         };
         files["manifest.json"] = JSON.stringify(manifest);
       }
+      const { "plugin.mjs": _program, ...dataOnly } = files;
       const pkg = createPrivatePluginPackage({
         companyId: company,
-        files: executable ? files : { "manifest.json": files["manifest.json"] },
+        files: executable ? files : dataOnly,
         publisherPrivateKey: publisher.privateKey,
         reviewerPrivateKey: reviewer.privateKey,
       });
@@ -8431,6 +8480,7 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await install.getByRole("button", { name: "Installa plugin privato" }).click();
       await expectAt(admin, /pluginAnswer=installed/);
       if (executable) {
+        await importRates(admin);
         await admin.goto("/vendite/share");
         const settings = admin.locator("[data-document-settings]");
         await settings.locator("select").selectOption({ index: 1 });
@@ -8470,6 +8520,19 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await button("Chiudi").click();
       await page.setViewportSize({ width: 820, height: 1000 });
       await page.goto(contact);
+      // The full page screen of the plugin, from its tab and back.
+      await page.getByRole("link", { name: "Guida ai pannelli" }).click();
+      await expect(page).toHaveTitle("Guida ai pannelli · Weft");
+      await expect(page.locator("#who")).toHaveText("Contatto aperto");
+      await page.getByRole("button", { name: "Mostra nome" }).tap();
+      await expect(page.locator("#who")).toHaveText("Anna Bianchi");
+      await page.getByRole("button", { name: "Schermo condiviso" }).tap();
+      await expect(page.locator("#who")).toHaveText("Contatto aperto");
+      const screen = page.frameLocator("iframe");
+      await screen.getByRole("button", { name: "Più" }).tap();
+      await expect(screen.locator("rect")).toHaveCount(3);
+      await page.getByRole("banner").getByRole("link").tap();
+      await expectAt(page, new RegExp(`${contact}$`));
       const endpoint = "**/plugins/com.example.workshop/flow";
       // Exercise the selector with a two-person response before the real single-contact exchange.
       const first = { id: randomUUID(), name: "First sample" };
@@ -9098,6 +9161,220 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await admin.goto(order);
       await expect(admin.locator("[data-order-number]")).toBeVisible();
       await expect(admin.locator("[data-quote-totals]")).toContainText("180,00 EUR");
+    });
+    await test.step("the owner changes, links, withdraws and puts back a price by keyboard", async () => {
+      await admin.goto("/vendite/products");
+      await admin.locator("select[name=product]").selectOption({ label: "Sedia" });
+      await admin.getByLabel("Nome della variante").fill("Mensola rovere 80");
+      await admin.getByRole("button", { name: "Aggiungi variante" }).click();
+      await expect(admin.getByText("Mensola rovere 80", { exact: true })).toBeVisible();
+      await admin.goto("/vendite/price-lists");
+      await admin.locator("summary", { hasText: "Imposta prezzo" }).click();
+      await admin
+        .locator("select[name=variant]")
+        .selectOption({ label: "Sedia · Mensola rovere 80" });
+      await admin.getByLabel("Importo in euro").fill("120");
+      await admin.getByRole("button", { name: "Imposta prezzo" }).click();
+      await expectAt(admin, /code=created$/);
+
+      // The rest of the price by keyboard: found, changed, linked, withdrawn and put back.
+      await admin.getByRole("searchbox", { name: "Cerca un prodotto" }).fill("MENSOLA");
+      const row = admin.locator("tr[data-price]");
+      await expect(row).toHaveCount(1);
+      const action = (name: string) =>
+        row.getByRole("button", { name: `${name}: Sedia, Mensola rovere 80` });
+      const said = admin.locator("[data-answer]");
+      await action("Cambia").press("Enter");
+      const amount = admin.getByRole("textbox", { name: "Nuovo prezzo: Sedia, Mensola rovere 80" });
+      await expect(amount).toBeFocused();
+      await admin.keyboard.type("122,001");
+      await admin.keyboard.press("Enter");
+      await expect(said).toHaveAttribute("role", "alert");
+      await expect(amount).toHaveValue("122,001");
+      await admin.keyboard.press("ControlOrMeta+a");
+      await admin.keyboard.type("122");
+      await admin.keyboard.press("Enter");
+      await expect(said).toContainText("Prezzo salvato");
+      await expect(row).toContainText("122,00");
+      await expect(action("Cambia")).toBeFocused();
+      await action("Collega").press("Enter");
+      await expect(admin.getByLabel("Articolo di")).toBeFocused();
+      await admin.keyboard.press("Escape");
+      await expect(admin.getByLabel("Articolo di")).toHaveCount(0);
+      await expect(action("Cambia")).toBeFocused();
+      await action("Collega").press("Enter");
+      await admin.getByLabel("Modello").selectOption({ label: "Rovere" });
+      await admin.getByLabel("Larghezza (cm)").fill("80");
+      await expectAccessible(admin, "the link of a price");
+      for (const width of [1280, 820, 390]) {
+        await admin.setViewportSize({ width, height: 900 });
+        expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      }
+      await admin.setViewportSize({ width: 1280, height: 900 });
+      await admin.getByLabel("Larghezza (cm)").press("Enter");
+      await expect(said).toContainText("Prezzo collegato");
+      await expect(row).toContainText("Modello Rovere · Larghezza (cm) 80");
+      await expect(action("Collega")).toHaveCount(0);
+      await admin.getByRole("button", { name: /^In vendita/ }).click();
+      await action("Ritira").press("Enter");
+      await expect(row).toHaveCount(0);
+      await expect(said).toBeFocused();
+      await admin.getByRole("button", { name: /^Ritirati/ }).click();
+      await action("Rimetti in vendita").press("Enter");
+      await expect(said).toContainText("di nuovo in vendita");
+      await expect(row).toHaveCount(0);
+    });
+    await test.step("Giulia proposes a shelf from the screen and saves the quote by keyboard", async () => {
+      // The owner has just priced this shelf and linked it.
+      await page.setViewportSize({ width: 820, height: 1180 });
+      const opens = async () => {
+        await page.goto(contact);
+        await page.getByRole("link", { name: "Scegli una mensola" }).click();
+        await expect(page).toHaveTitle("Scegli una mensola · Weft");
+        return page.frameLocator("iframe");
+      };
+      const screen = await opens();
+      const propose = screen.getByRole("button", { name: "Proponi per il preventivo" });
+      // No price for this width: Weft says so in its bar, and the screen stays.
+      await screen.getByLabel("Larghezza").fill("90");
+      await propose.tap();
+      await expect(page.locator("#note")).toContainText("non ha un prezzo nel listino");
+      await expect(screen.getByText("Weft dice il motivo in alto.")).toBeVisible();
+      await screen.getByLabel("Larghezza").fill("80");
+      await propose.tap();
+      await expectAt(page, /\/vendite\/quotes\/new\?/);
+      expect(decodeURIComponent(page.url())).not.toMatch(/Anna|Bianchi/);
+      const box = page.getByRole("form", { name: "Righe da salvare" });
+      await expect(box.getByRole("listitem", { name: "Riga 1: Mensola" })).toBeVisible();
+      await expect(box.getByRole("status")).toContainText("Totale 122,00 EUR");
+      await expect(box.getByText("Da completare")).toBeVisible();
+      await expectAccessible(page, "a proposal before the save");
+      for (const width of [1280, 820, 390]) {
+        await page.setViewportSize({ width, height: 900 });
+        expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      }
+      // Keyboard only: a wrong quantity, a right one, then Enter saves the summary of now.
+      const address = page.url();
+      const save = box.getByRole("button", { name: "Salva preventivo" });
+      await box.getByLabel("Quantità").focus();
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.type("0");
+      await expect(box.getByRole("alert")).toContainText("Controlla i numeri");
+      await expect(save).toHaveAttribute("aria-disabled", "true");
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("ControlOrMeta+a");
+      await page.keyboard.type("2");
+      await expect(box.getByRole("status")).toContainText("Totale 244,00 EUR");
+      await expect(box.getByRole("alert")).toHaveCount(0);
+      await expect(save).toHaveAttribute("aria-disabled", "false");
+      await page.keyboard.press("Enter");
+      await expectAt(page, /\/vendite\/quotes\/[a-f0-9-]{36}\?code=proposed$/);
+      await expect(page.getByText("Le righe proposte sono in questo preventivo.")).toBeVisible();
+      await expect(page.locator("tr[data-line]")).toHaveCount(1);
+      // Back goes past the proposal, to the screen.
+      await page.goBack();
+      await expect(page).toHaveTitle("Scegli una mensola · Weft");
+
+      // The address of a saved proposal says where its lines are, and offers no second save.
+      const saved = page.getByRole("status").filter({ hasText: "Si salva una volta sola." });
+      await page.goto(address);
+      await expect(saved.getByRole("link")).toHaveAttribute(
+        "href",
+        /\/vendite\/quotes\/[a-f0-9-]{36}$/,
+      );
+      await expect(box).toHaveCount(0);
+      await expectAccessible(page, "a proposal that is saved already");
+
+      // For a draft the total is the one of the whole quote. Another tab saves the same proposal
+      // first: this one writes nothing, says where the lines are and moves the focus there.
+      const third = await opens();
+      await third.getByRole("button", { name: "Proponi per il preventivo" }).tap();
+      await expectAt(page, /\/vendite\/quotes\/new\?/);
+      const tab = await browser.newContext({
+        locale: "it-IT",
+        storageState: await page.context().storageState(),
+      });
+      const other = await tab.newPage();
+      await other.goto(page.url());
+      await box.getByLabel("Aggiungi a").selectOption({ index: 1 });
+      await expect(box.getByRole("status")).toContainText(
+        "Totale del preventivo dopo il salvataggio 366,00 EUR",
+      );
+      await expect(box.getByRole("status")).toContainText("Totale prima: 244,00 EUR");
+      await expect(box.getByRole("status")).toContainText("Righe proposte: 122,00 EUR");
+      await expectAccessible(page, "a proposal for a draft");
+      await other.getByRole("button", { name: "Salva preventivo" }).click();
+      await expectAt(other, /\/vendite\/quotes\/[a-f0-9-]{36}\?code=proposed$/);
+      await tab.close();
+      await box.getByRole("button", { name: "Aggiungi al preventivo" }).press("Enter");
+      await expect(saved).toBeFocused();
+      await expect(saved.getByRole("link")).toHaveCount(1);
+
+      // A removed line leaves the focus on the heading of the box, and nothing to save.
+      const second = await opens();
+      await second.getByRole("button", { name: "Proponi per il preventivo" }).tap();
+      await expectAt(page, /\/vendite\/quotes\/new\?/);
+      await box.getByRole("button", { name: "Rimuovi riga" }).press("Enter");
+      await expect(box.getByRole("heading", { level: 2 })).toBeFocused();
+      await expect(box.getByText("Non è rimasta nessuna riga.")).toBeVisible();
+      await expect(save).toHaveAttribute("aria-disabled", "true");
+      await box.getByRole("link", { name: "Non salvare" }).click();
+      await expectAt(page, new RegExp(`${contact}$`));
+    });
+    await test.step("the owner imports a file of prices by keyboard, once", async () => {
+      const rows = [
+        {
+          product: "Sedia",
+          variant: "Mensola rovere 90",
+          cents: 13_000,
+          article: { kind: "workshop.shelf", item: { model: "oak", width: 90 } },
+        },
+        { product: "Sgabello", variant: "Alto", cents: 4_500 },
+      ];
+      const list = { name: "Estate", currency: "EUR", vatIncluded: true };
+      await admin.goto("/vendite/price-lists");
+      await admin.locator("summary", { hasText: "Importa prezzi" }).press("Enter");
+      const give = async (cents: number) => {
+        const text = JSON.stringify({
+          list,
+          rows: [...rows, { ...rows[1], variant: "Basso", cents }],
+        });
+        await admin.getByLabel("File dei prezzi (JSON, fino a 64 KB)").setInputFiles({
+          name: "listino.json",
+          mimeType: "application/json",
+          buffer: Buffer.from(text),
+        });
+        await admin.getByRole("button", { name: "Esamina il file" }).press("Enter");
+        await expect(admin.getByRole("heading", { name: "2. Spiegazione" })).toBeFocused();
+      };
+      const confirm = admin.getByRole("button", { name: "Importa i prezzi" });
+      await give(-1);
+      await expect(admin.getByText("Importo, riga 3: il valore non è ammesso")).toBeVisible();
+      await expect(confirm).toHaveCount(0);
+      await give(3_900);
+      await expect(admin.getByText("Importo, righe 1–3")).toBeVisible();
+      await expectAccessible(admin, "the explanation of a file of prices");
+      for (const width of [820, 390, 1280]) {
+        await admin.setViewportSize({ width, height: 900 });
+        expect(await admin.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(
+          true,
+        );
+      }
+      await admin.keyboard.press("Tab");
+      await expect(confirm).toBeFocused();
+      await admin.keyboard.press("Enter");
+      await expect(admin.getByText("Prezzi importati. Prezzi nel file: 3.")).toBeVisible();
+      await expect(admin.getByRole("heading", { name: "Importa prezzi" })).toBeFocused();
+      const table = admin.getByRole("table", { name: /^Estate/ });
+      await expect(table.locator("tr[data-price]")).toHaveCount(3);
+      await expect(table).toContainText("Modello Rovere · Larghezza (cm) 90");
+      await give(3_900);
+      await expect(admin.getByText("Questi prezzi erano già importati.")).toBeVisible();
+      await expect(confirm).toHaveCount(0);
     });
     await test.step("8. Sales off preserves both prints and Sales on restores editing", async () => {
       await admin.goto("/settings");

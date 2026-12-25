@@ -138,6 +138,8 @@ it("sends only reviewed values to every checked writer, including ordered and ne
       }
       const [call, ...args] = query.values ?? [];
       const writer = query.text.match(/select weft\.(\w+)\(/)?.[1];
+      // It compares the price that the person saw, and writes nothing.
+      if (writer === "price_seen") return { rows: [] };
       writes.push([attempts.get(call), writer, ...args]);
       return {
         rows: [

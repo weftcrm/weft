@@ -24,6 +24,8 @@ const state = vi.hoisted(() => ({
   },
   calls: [] as { id: string; method: string; params: Record<string, unknown> }[],
   replies: [] as unknown[],
+  inputs: [] as unknown[],
+  start: { mergedFrom: ["00000000-0000-4000-8000-0000000000dd"] } as unknown,
   timeouts: [] as string[],
   simulateTimeout: false,
   series: {} as Record<string, unknown>,
@@ -50,7 +52,11 @@ vi.mock("../src/plugin-runner/supervisor.ts", () => ({
       call: (call: unknown, signal: AbortSignal) => Promise<unknown>;
     }) {
       const signal = AbortSignal.timeout(5_000);
-      await work.start(() => undefined, signal);
+      try {
+        await work.start((input) => state.inputs.push(input), signal);
+      } catch (error) {
+        return (error as { code: string }).code;
+      }
       for (const next of state.calls) {
         try {
           const reply = await work.call({ ...next, token: work.token }, signal);
@@ -123,6 +129,8 @@ function client() {
           command: "SELECT",
         };
       }
+      if (sql.includes("plugin_records_start"))
+        return { rows: [{ start: state.start }], command: "SELECT" };
       if (sql.includes("plugin_private_live")) {
         return { rows: [], command: "SELECT" };
       }
@@ -205,6 +213,8 @@ afterEach(async () => {
   };
   state.calls = [];
   state.replies = [];
+  state.inputs = [];
+  state.start = { mergedFrom: ["00000000-0000-4000-8000-0000000000dd"] };
   state.timeouts = [];
   state.simulateTimeout = false;
   state.writeAnswer = {
@@ -280,6 +290,21 @@ it("dispatches paged list, read, versioned write, conflict, manifest-gated rever
   ];
 
   expect(await runner.runPluginRecords(target, token)).toBe("complete");
+  expect(state.inputs).toEqual([
+    {
+      operation: "core.plugin.records@1",
+      recordId: target.targetId,
+      mergedFrom: ["00000000-0000-4000-8000-0000000000dd"],
+    },
+  ]);
+  // Without an answer about the contact the job gets nothing at all.
+  state.start = null;
+  const replies = state.replies;
+  state.replies = [];
+  expect(await runner.runPluginRecords(target, token)).toBe("context_denied");
+  expect([state.inputs.length, state.replies]).toEqual([1, []]);
+  state.start = { mergedFrom: [] };
+  state.replies = replies;
   expect(state.timeouts.every((sql) => sql.includes("500ms"))).toBe(true);
   expect(state.timeouts.length).toBeGreaterThanOrEqual(4);
   expect(state.replies).toEqual([

@@ -16,6 +16,8 @@ import { asViewer, ViewerMismatchError } from "../contacts.ts";
 import { withCompany } from "../context.ts";
 import {
   declaredHistory,
+  type InteractiveStart,
+  interactiveStart,
   internalDeclaration,
   listPluginRecords,
   liveConsent,
@@ -26,6 +28,7 @@ import {
   projectPluginEventForDispatch,
   readPluginRecord,
   readPluginSeries,
+  recordsStart,
   undoPluginRecord,
   writePluginRecord,
 } from "../plugin-context.ts";
@@ -35,9 +38,11 @@ import {
   officialCodePlugins,
   officialPlugin,
 } from "../plugin-integrity/index.ts";
+import { pluginSettings } from "../plugin-integrity/private.ts";
 import { sweepOfficialPluginStages } from "../plugin-integrity/stages.ts";
 import { loadOfficialPlugin, loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
 import { repositoryRoot } from "../repository-root.ts";
+import { MCP_LAUNCHER_SOCKET } from "./launcher-protocol.ts";
 import type { QueueTicket } from "./launcher-queue.ts";
 import { DIGEST } from "./linux.ts";
 import { object, RunnerError, request, TOKEN, UUID } from "./protocol.ts";
@@ -97,7 +102,17 @@ export interface InteractiveWork {
   readonly purpose?: string;
   /** Company catalogues that the operation may read, and nothing else of the company. */
   readonly reads: readonly string[];
+  /** Types with subjects: it reads and creates only records of the contact alone. */
+  readonly linked: readonly string[];
+  /** Set when the job starts. */
+  start?: Omit<InteractiveStart, "names">;
   readonly signal: AbortSignal;
+  /** The operation hands over a personal document. */
+  readonly document?: boolean;
+  /** Set when the document needs a name that the person may not read. Nothing was started. */
+  hidden?: boolean;
+  /** The plugin may run from now on, so the call is no longer one that never started. */
+  started(): void;
   result(value: unknown): void;
   /** Writes the plugin asked for. Nothing here reaches the database during the job. */
   readonly staged: PluginRecordWrite[];
@@ -138,7 +153,7 @@ export function queueTicket(
 }
 
 /**
- * An interactive operation keeps to this plugin's records of one contact, and to the catalogues it
+ * An interactive operation keeps to this plugin's records of one contact, and to the types it
  * names. It has no connector, number, link or revert. The database holds the same rule for the
  * records; here a refused call also stays out of the staged writes.
  */
@@ -159,6 +174,7 @@ export function interactiveRefusal(
   if (
     call.method !== "records.list" &&
     call.method !== "records.read" &&
+    call.method !== "records.series" &&
     call.method !== "records.write"
   )
     return "denied";
@@ -167,14 +183,15 @@ export function interactiveRefusal(
   const purposes = pluginRecordPurposes(work.manifest, resource);
   if (purposes.size > 0 && !(work.purpose !== undefined && purposes.has(work.purpose)))
     return "denied";
-  const own = data.adds.recordTypes.includes(resource);
+  const linked = work.linked.includes(resource);
+  const own = linked || data.adds.recordTypes.includes(resource);
   if (call.method !== "records.write")
     return own || work.reads.includes(resource) ? undefined : "denied";
   const subjects = (policy as RecordPolicy | undefined)?.subjects;
   if (
     !work.writes ||
     !own ||
-    (op !== "create" && op !== "update") ||
+    (op !== "create" && (op !== "update" || linked)) ||
     // A record of this contact alone: no other person joins it here.
     (subjects !== undefined && subjects.length !== 1)
   )
@@ -205,20 +222,35 @@ type PrivateAction = {
   operation: string;
   packageDigest: string;
   values: Readonly<Record<string, unknown>>;
-  interaction?: { context: unknown; result: (value: unknown) => void };
+  interaction?: {
+    context: unknown;
+    result: (value: unknown) => void;
+    /** Calls `give` to send the context, or throws. Without it the context leaves at once. */
+    handOver?: (give: () => void) => Promise<void>;
+  };
 };
+
+type HostedWork =
+  | { target: PluginContextTarget; token: string }
+  | { companyId: string; fact: string }
+  | PrivateAction;
+
+/** A person waits for a tab, an action, a flow or a document. Nobody waits for an event. */
+function hostedTicket(work: HostedWork): QueueTicket {
+  if ("fact" in work) return queueTicket("background", work.companyId);
+  const { companyId, actor, pluginId } = "target" in work ? work.target : work;
+  return queueTicket("person", companyId, actor.id, pluginId);
+}
 
 /** Contact, action and event hosts share the target gate. No development fallback. */
 export async function runHostedPlugin(
   business: pg.Pool,
   jobs: pg.Pool,
-  work:
-    | { target: PluginContextTarget; token: string }
-    | { companyId: string; fact: string }
-    | PrivateAction,
+  work: HostedWork,
   options: PrivatePluginOptions = {},
 ) {
-  const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+  const settings = pluginSettings();
+  const store = options.store ?? settings.store;
   if (!store) return "unavailable";
   if (
     "fact" in work &&
@@ -231,6 +263,9 @@ export async function runHostedPlugin(
       privateOptions: options,
       artefactStore: store,
       artefacts: {},
+      // The published store belongs to the persistent launcher, which has its own socket.
+      ...(options.store === undefined &&
+        settings.published && { socketPath: MCP_LAUNCHER_SOCKET, queue: hostedTicket(work) }),
     },
     { business, jobs },
   );
@@ -509,14 +544,36 @@ async function startPluginRunner(
         digest: card.digest,
         token,
         current,
-        ...(work && { signal: work.signal, result: work.result }),
+        ...(work && { signal: work.signal, result: work.result, document: work.document }),
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
-          emit(
-            work
-              ? { operation: work.operation, recordId: target.targetId, values: work.input }
-              : { operation: target.operation, recordId: target.targetId },
-          );
+          const recordId = target.targetId;
+          const bounds = { signal, statementTimeoutMs: RUNNER_STATEMENT_TIMEOUT_MS };
+          if (!work) {
+            const start = await recordsStart(pools.business, target, token, bounds);
+            if (!start) throw new RunnerError("context_denied");
+            return emit({ operation: target.operation, recordId, mergedFrom: start.mergedFrom });
+          }
+          const start = await interactiveStart(pools.business, target, token, bounds);
+          if (!start || (work.purpose !== undefined && !start.proof))
+            throw new RunnerError("context_denied");
+          const { names, ...held } = start;
+          if (names === null) {
+            work.hidden = true;
+            throw new RunnerError("context_denied");
+          }
+          work.start = held;
+          work.started();
+          emit({
+            operation: work.operation,
+            recordId,
+            operatorId: target.actor.id,
+            siteId: start.site,
+            mergedFrom: start.mergedFrom,
+            ...(start.proof && { proofId: start.proof.key }),
+            ...(names && { names }),
+            values: work.input,
+          });
         },
         async call(raw, signal) {
           const call = request(raw, token);
@@ -623,6 +680,7 @@ async function startPluginRunner(
             if (series.status === "timeout") throw new RunnerError("timeout");
             if (series.status !== "ok")
               return denied(call, series.status, SERIES_REFUSALS[series.status]);
+            if (!remember(work, series.ids)) return denied(call, "budget_exceeded");
             const { items, highest } = series;
             try {
               return checkedResponse(
@@ -925,15 +983,18 @@ async function startPluginRunner(
         current,
         async start(emit, signal) {
           if (!(await current(signal))) throw new RunnerError("context_denied");
-          emit(
-            submission
-              ? {
-                  operation,
-                  values: submission.values,
-                  ...(submission.interaction && { context: submission.interaction.context }),
-                }
-              : { operation },
-          );
+          const give = () =>
+            emit(
+              submission
+                ? {
+                    operation,
+                    values: submission.values,
+                    ...(submission.interaction && { context: submission.interaction.context }),
+                  }
+                : { operation },
+            );
+          const handOver = submission?.interaction?.handOver;
+          await (handOver ? handOver(give) : give());
         },
         ...(submission?.interaction && { result: submission.interaction.result }),
         async call(raw, signal) {

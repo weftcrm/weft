@@ -30,6 +30,7 @@ import {
   verifyCanonicalSignature,
   verifyStoredPrivateApproval,
 } from "./approval.ts";
+import { documentFiles, documentTemplate } from "./document.ts";
 import { officialPlugin } from "./index.ts";
 import { MAX_FILES, MAX_PACKAGE_BYTES, MAX_PATH_BYTES, validSegment } from "./package.ts";
 
@@ -88,7 +89,7 @@ export interface VerifiedPrivatePackage {
   readonly packageDigest: string;
   readonly codeDigest: string | null;
   readonly codeBytes: Buffer | undefined;
-  /** The scripts and styles of the declared screens, by digest. */
+  /** The files of the declared screens and personal documents, by digest. */
   readonly screenBytes: ReadonlyMap<string, Buffer>;
   readonly approval: SignedPrivateApproval;
   readonly consentDigest: string;
@@ -187,49 +188,28 @@ export async function configuredPrivateTrustConfig(): Promise<PrivateTrustConfig
 }
 
 /**
- * The settings of the interactive operation, and of installing a package that has one.
+ * The keys and the store of private packages in this process, for every entry of the web app.
  *
- * The published web app gets its store and its keys only under these two names. Contact tabs,
- * record actions, flows, documents, events and assistants read the ordinary names, find nothing
- * and refuse a package with code before a job, a queued event or a read. That is the whole gate:
- * do not give the published web app the ordinary store. An installation that sets the ordinary
- * store itself keeps it for everything.
+ * The published web app gets them under names of its own, which also say that its launcher is the
+ * persistent one, on another socket. An installation that sets the ordinary store itself uses
+ * only the ordinary names. MCP of a published installation has a store and no keys, so it runs no
+ * private code.
  */
-export function interactiveSettings() {
+export function pluginSettings() {
   const {
     WEFT_PRIVATE_PLUGIN_KEYS: keys,
     WEFT_PLUGIN_ARTEFACT_STORE: store,
-    WEFT_INTERACTIVE_PLUGIN_KEYS: interactiveKeys,
-    WEFT_INTERACTIVE_PLUGIN_STORE: interactiveStore,
+    WEFT_INTERACTIVE_PLUGIN_KEYS: publishedKeys,
+    WEFT_INTERACTIVE_PLUGIN_STORE: publishedStore,
   } = process.env;
-  if (store) return { keys, store, published: false, codeOnly: false } as const;
-  return {
-    keys: keys || interactiveKeys,
-    store: interactiveStore,
-    published: true,
-    // Ordinary keys without a store still install packages without code, as they always did.
-    codeOnly: !keys,
-  } as const;
+  if (store) return { keys, store, published: false } as const;
+  return { keys: keys || publishedKeys, store: publishedStore, published: true } as const;
 }
 
-/** The keys for `interactiveSettings`, with what the published web app may use them for. */
-export async function interactiveTrustConfig(): Promise<PrivateTrustConfig | null> {
-  const { keys, published, codeOnly } = interactiveSettings();
-  const trust = keys ? await readPrivateTrustConfig(keys) : null;
-  if (!trust || !published) return trust;
-  return { ...trust, serves: codeOnly ? "interactive" : "interactive_or_data" };
-}
-
-/** Whether these keys may serve this package at all. */
-export function trustServes(
-  trust: PrivateTrustConfig | null,
-  manifest: PluginManifest,
-  codeDigest: string | null,
-): trust is PrivateTrustConfig {
-  if (!trust?.serves) return trust !== null;
-  return codeDigest === null
-    ? trust.serves === "interactive_or_data"
-    : manifest.actions.some((action) => action.interactive !== undefined);
+/** The keys of `pluginSettings`. */
+export async function pluginTrustConfig(): Promise<PrivateTrustConfig | null> {
+  const { keys } = pluginSettings();
+  return keys ? readPrivateTrustConfig(keys) : null;
 }
 
 /** Serialize a trust config to JSON for configuration and tests. */
@@ -520,8 +500,6 @@ export function verifyPrivatePluginPackage(
   const checked = checkManifestJson(parsed.manifest);
   if (!checked.ok) return { ok: false, answer: "manifest", refusal: checked };
   const manifest = checked.manifest;
-  if (!trustServes(trust, manifest, computedDigests[ENTRY] ?? null))
-    return { ok: false, answer: "private_trust_unavailable" };
 
   const path = manifest.migrations?.steps.replace(/^\.\//, "");
   const steps =
@@ -540,6 +518,17 @@ export function verifyPrivatePluginPackage(
       if (!screenText(kind, bytes)) return { ok: false, answer: "private_package_invalid" };
       screenBytes.set(computedDigests[file] as string, bytes);
     }
+  }
+
+  const { files } = parsed;
+  for (const document of manifest.personalDocuments ?? []) {
+    const file = (path: string) =>
+      Object.hasOwn(computedDigests, path)
+        ? Buffer.from(files[path] as string, "base64")
+        : undefined;
+    if (!documentTemplate(document, file)) return { ok: false, answer: "private_package_invalid" };
+    for (const path of documentFiles(document))
+      screenBytes.set(computedDigests[path] as string, file(path) as Buffer);
   }
 
   // Private packages cannot impersonate compiled official plugins or ship tax-pack code.

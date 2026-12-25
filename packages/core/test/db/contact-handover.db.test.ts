@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Handing a contact to a colleague against a real database (migration 0136):
+// Handing a contact to a colleague against a real database (migration 0144):
 // who may give and who may receive, every row that moves or stops with it, the
 // two notices, the trace and its undo, the relatives that pass together, and
 // two people who hand over the same contact at one moment.
@@ -1314,6 +1314,22 @@ describe("after the hand-over", () => {
           targetId: anna,
         }) as const;
       const context = await issuePluginContext(business, target(who.marco));
+      // Who may open a personal document of the contact, apart from the consent behind it.
+      const document = randomUUID();
+      await sql("set session_replication_role=replica");
+      await sql(
+        `insert into weft.personal_documents(company_id,id,installation,contact,template,document,title,version,purpose,lang,content,person)
+         values($1,$2,$2,$3,$2,'sample','{}','1.0.0','health','en','{}',$4)`,
+        [COMPANY, document, anna, who.marco.id],
+      );
+      await sql("reset session_replication_role");
+      const opens = async (person: WebActor) =>
+        (
+          await sql<{ yes: boolean }>(
+            "select weft.personal_document_allowed($1,d) yes from weft.personal_documents d where d.id=$2",
+            [person.id, document],
+          )
+        )[0]?.yes;
       const sees = async (person: WebActor) => {
         const page = await readContact(business, COMPANY, person, anna);
         const download = await openContactFileDownload(
@@ -1335,6 +1351,7 @@ describe("after the hand-over", () => {
           files: (await readContactFiles(business, COMPANY, person, anna)).length,
           download: download !== undefined,
           newContext: (await issuePluginContext(business, target(person))) !== null,
+          document: await opens(person),
         };
       };
       const related = async () =>
@@ -1350,6 +1367,7 @@ describe("after the hand-over", () => {
         files: 1,
         download: true,
         newContext: true,
+        document: true,
       };
       expect(await sees(who.marco)).toEqual(open);
       expect(await related()).toContain(name);
@@ -1364,6 +1382,7 @@ describe("after the hand-over", () => {
         files: 0,
         download: false,
         newContext: false,
+        document: false,
       });
       expect(await related()).not.toContain(name);
       expect(await projected(), "issued context").toEqual({ answer: "denied" });

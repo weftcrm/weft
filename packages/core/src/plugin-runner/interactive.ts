@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
+  checkPersonalDocument,
   checkStoredManifest,
+  type DocumentProblem,
   type InteractiveCard,
   isPluginId,
   MAX_INTERACTIVE_INPUT_BYTES,
@@ -10,9 +12,13 @@ import {
 } from "@weft/plugin-manifest";
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
+import { hasContact } from "../contacts.ts";
 import {
   checkInteractive,
+  type FrozenDocument,
+  interactiveStart,
   issuePluginContext,
+  mayIssuePluginContext,
   PluginContextContendedError,
   type PluginContextTarget,
   type PluginRecordWrite,
@@ -20,7 +26,8 @@ import {
   releasePluginContext,
 } from "../plugin-context.ts";
 import { integrityUnavailable } from "../plugin-integrity/index.ts";
-import { interactiveSettings, interactiveTrustConfig } from "../plugin-integrity/private.ts";
+import { pluginSettings, pluginTrustConfig } from "../plugin-integrity/private.ts";
+import { isOtherContact } from "../plugin-screen.ts";
 import { loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
 import { repositoryRoot } from "../repository-root.ts";
 import { type InteractiveWork, queueTicket, startTargetPluginRunner } from "./index.ts";
@@ -35,6 +42,16 @@ export interface InteractiveRequest {
   readonly input: unknown;
   /** One UUID for one intention to write. The page sends it again after a lost answer. */
   readonly key?: unknown;
+  /** The screen that asks, and the package it was drawn from. */
+  readonly screen?: {
+    readonly id: string;
+    readonly packageDigest: string;
+    /**
+     * The contact in the other place of a screen for two. The operation never sees it: the call
+     * only stops when this person may no longer work on it.
+     */
+    readonly otherId?: string;
+  };
   /** Ends when the person leaves the page. */
   readonly signal: AbortSignal;
 }
@@ -43,6 +60,8 @@ export type InteractiveAnswer =
   | { readonly status: "ok"; readonly output: Readonly<Record<string, unknown>> }
   /** This key was saved before. Weft keeps no answer: ask a read operation for the present state. */
   | { readonly status: "already_saved" }
+  /** The document broke a rule: where and which one, for the author. Never what it said. */
+  | { readonly status: "invalid_output"; readonly problem: DocumentProblem }
   | { readonly status: InteractiveRefusal };
 export type InteractiveRefusal =
   | "invalid"
@@ -57,6 +76,10 @@ export type InteractiveRefusal =
   | "failed"
   | "invalid_output"
   | "conflict"
+  /** The document needs a name that this person may not read. Nothing ran. */
+  | "names_hidden"
+  /** This contact has as many personal documents as Weft keeps. */
+  | "document_limit"
   | "key_reused"
   | "cancelled";
 
@@ -84,6 +107,15 @@ const OPEN_CODES: ReadonlySet<string> = new Set([
   "stopped",
   "unsupported_platform",
 ]);
+
+/** The code can be any text that came from the socket of the launcher. */
+export const openReason = ({ code }: { readonly code: string }) =>
+  OPEN_CODES.has(code) ? code : "other";
+
+function unavailable(error: { readonly code: string }): InteractiveAnswer {
+  console.error("weft plugin runner: interactive operation unavailable", openReason(error));
+  return { status: "unavailable" };
+}
 
 /** JSON text without the strings PostgreSQL refuses, or undefined. */
 function jsonWithin(value: unknown, limit: number): string | undefined {
@@ -127,17 +159,20 @@ export async function runInteractiveOperation(
   options: PrivatePluginOptions = {},
 ): Promise<InteractiveAnswer> {
   const { signal } = request;
+  let started = false;
+  // `busy` promises that the plugin did not start, whatever was too slow after it did.
+  const busy = (): InteractiveAnswer => ({ status: started ? "failed" : "busy" });
   try {
-    return await interactive(business, jobs, companyId, actor, request, options);
+    const answer = await interactive(business, jobs, companyId, actor, request, options, (sent) => {
+      started = sent;
+    });
+    return answer.status === "busy" ? busy() : answer;
   } catch (error) {
     if (signal.aborted) return { status: "cancelled" };
-    if (error instanceof PluginContextContendedError) return { status: "busy" };
+    if (error instanceof PluginContextContendedError) return busy();
     if (!(error instanceof RunnerError)) throw error;
-    if (error.code === "runner_busy") return { status: "busy" };
-    // The code can be any text that came from the socket of the launcher.
-    const reason = OPEN_CODES.has(error.code) ? error.code : "other";
-    console.error("weft plugin runner: interactive operation unavailable", reason);
-    return { status: "unavailable" };
+    if (error.code === "runner_busy" || error.code === "not_started") return busy();
+    return unavailable(error);
   }
 }
 
@@ -148,18 +183,16 @@ async function interactive(
   actor: PersonActor,
   request: InteractiveRequest,
   options: PrivatePluginOptions,
+  started: (sent: boolean) => void,
 ): Promise<InteractiveAnswer> {
   const { pluginId, contactId, operation, signal } = request;
   const refused = (status: InteractiveRefusal) => ({ status }) as const;
-  if (
-    !isPluginId(pluginId) ||
-    !UUID.test(contactId) ||
-    contactId === companyId ||
-    typeof operation !== "string" ||
-    actor.credential.kind !== "web"
-  )
+  if (!UUID.test(contactId) || contactId === companyId || actor.credential.kind !== "web")
     return refused("invalid");
-  const settings = interactiveSettings();
+  // Before anything about the plugin: without this right there is one answer for every request.
+  if (!(await hasContact(business, companyId, actor, contactId))) return refused("permission_lost");
+  if (!isPluginId(pluginId) || typeof operation !== "string") return refused("invalid");
+  const settings = pluginSettings();
   const store = options.store ?? settings.store;
   if (!store) {
     integrityUnavailable("private_artefact_store", undefined, "WEFT_INTERACTIVE_PLUGIN_STORE");
@@ -168,17 +201,34 @@ async function interactive(
   const trusted: PrivatePluginOptions = {
     ...options,
     store,
-    trust: options.trust !== undefined ? options.trust : await interactiveTrustConfig(),
+    trust: options.trust !== undefined ? options.trust : await pluginTrustConfig(),
   };
-  const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
+  const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, { ...trusted, operation });
   if (!pkg) return refused("plugin_disabled");
+  if (pkg.answer === "restore_review") return refused("permission_lost");
   if (pkg.answer !== "verified" || !pkg.digest) return refused("plugin_invalid");
+  const { screen } = request;
+  // A page drawn from another package may not speak for this one.
+  if (screen && screen.packageDigest !== pkg.packageDigest) return refused("plugin_updated");
   const checked = checkStoredManifest(pkg.manifest);
   if (!checked.ok) return refused("plugin_invalid");
   const { manifest } = checked;
+  const otherId = screen?.otherId;
+  if (
+    screen &&
+    !manifest.screens?.some(
+      ({ id, operations, people }) =>
+        id === screen.id &&
+        operations.includes(operation) &&
+        (otherId === undefined || (people === 2 && isOtherContact(otherId, contactId))),
+    )
+  )
+    return refused("invalid");
   const action = manifest.actions.find((a) => `${a.id}@${a.version}` === operation);
   const card: InteractiveCard | undefined = action?.interactive;
   if (!action || !card) return refused("invalid");
+  const { template } = pkg;
+  if ((card.document !== undefined) !== (template !== undefined)) return refused("plugin_invalid");
   const input = readInteractiveValue(request.input, card.inputSchema);
   const inputText = input && jsonWithin(input, MAX_INTERACTIVE_INPUT_BYTES);
   if (!input || inputText === undefined) return refused("invalid");
@@ -205,6 +255,12 @@ async function interactive(
     }),
   };
 
+  /** Two people sit in front of this screen: the right on one is not the right on the other. */
+  const mayUseOther = async () =>
+    otherId === undefined ||
+    ((await hasContact(business, companyId, actor, otherId)) &&
+      (await mayIssuePluginContext(business, { ...target, targetId: otherId })));
+
   /** Why the call cannot go on, or that it was saved before. Undefined when it may run. */
   const settled = async (token: string): Promise<InteractiveAnswer | undefined> => {
     const status = await checkInteractive(business, target, token, check, undefined, {
@@ -218,8 +274,11 @@ async function interactive(
 
   /** Say why a call lost its right to go on, from what is true now. */
   const lost = async (): Promise<InteractiveAnswer> => {
+    if (!(await hasContact(business, companyId, actor, contactId)))
+      return refused("permission_lost");
     const live = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
     if (!live) return refused("plugin_disabled");
+    if (live.answer === "restore_review") return refused("permission_lost");
     if (live.answer !== "verified") return refused("plugin_invalid");
     if (live.revision !== pkg.revision) return refused("plugin_updated");
     return (await withContext(business, target, settled)) ?? refused("permission_lost");
@@ -231,6 +290,17 @@ async function interactive(
   }));
   if (before === null || before.answer?.status === "permission_lost") return lost();
   if (before.answer) return before.answer;
+  if (!(await mayUseOther())) return refused("permission_lost");
+  // Asked again at the start, because a right can go while the call waits.
+  if (
+    card.names &&
+    (
+      await withContext(business, target, (token) =>
+        interactiveStart(business, target, token, { signal, statementTimeoutMs: READ_MS }),
+      )
+    )?.names === null
+  )
+    return refused("names_hidden");
 
   let produced: { value: unknown } | undefined;
   const staged: PluginRecordWrite[] = [];
@@ -240,10 +310,14 @@ async function interactive(
     input,
     manifest,
     stored: pkg.manifest,
-    writes,
+    // A document needs a key like a write, but only the declared effect opens the records.
+    writes: action.effects.includes("records.write"),
     reads: card.reads ?? [],
+    linked: card.linked ?? [],
     ...(card.purpose !== undefined && { purpose: card.purpose }),
     signal,
+    document: template !== undefined,
+    started: () => started(true),
     result(value) {
       produced = { value };
     },
@@ -273,21 +347,53 @@ async function interactive(
     await runner.close();
   }
   signal.throwIfAborted();
+  // Certain, also when the start was on its way: the launcher kept it from the plugin.
+  if (outcome === "not_started") started(false);
+  if (work.hidden) return refused("names_hidden");
   if (outcome === null || outcome === "context_denied") return lost();
   if (outcome === "plugin_changed") return refused("plugin_updated");
-  if (outcome === "runner_busy" || outcome === "busy") return refused("busy");
+  // The server was full or too slow, and nothing of the plugin ran.
+  if (outcome === "runner_busy" || outcome === "busy" || outcome === "not_started")
+    return refused("busy");
+  // The runner could not start the plugin, or could not prove that it cleaned up after it.
+  if (["runner_unavailable", "cleanup_failed", "barrier_unavailable"].includes(outcome))
+    return unavailable({ code: outcome });
+  // The runner stops an answer larger than its frame before anybody can read it.
+  if (template && outcome === "size")
+    return { status: "invalid_output", problem: { code: "too_large", path: "document" } };
   if (outcome !== "complete") return refused("failed");
-  const output = produced && readInteractiveValue(produced.value, card.outputSchema);
-  const outputText = output && jsonWithin(output, MAX_INTERACTIVE_OUTPUT_BYTES);
-  if (!output || outputText === undefined) return refused("invalid_output");
+  let document: FrozenDocument | undefined;
+  let output: Readonly<Record<string, unknown>>;
+  if (template) {
+    const made = checkPersonalDocument(produced?.value, template.drawings);
+    if (!made.ok) return { status: "invalid_output", problem: made.problem };
+    const id = randomUUID();
+    const { lang } = made.value;
+    document = { id, template: JSON.stringify(template), lang, content: made.text };
+    // The page learns which document it is, and asks for it like anybody else.
+    output = { document: id };
+  } else {
+    const values =
+      produced && card.outputSchema && readInteractiveValue(produced.value, card.outputSchema);
+    if (!values || jsonWithin(values, MAX_INTERACTIVE_OUTPUT_BYTES) === undefined)
+      return refused("invalid_output");
+    output = values;
+  }
 
+  // The call can have waited for its turn, and worked for seconds.
+  if (!(await mayUseOther())) return refused("permission_lost");
   const saved = await withContext(business, target, (token) =>
     checkInteractive(
       business,
       target,
       token,
       check,
-      { read, ...(writes && { writes: staged }) },
+      {
+        read,
+        start: work.start,
+        ...(writes && { writes: staged }),
+        ...(document && { document }),
+      },
       { signal, statementTimeoutMs: COMMIT_MS },
     ),
   );

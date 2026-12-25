@@ -12,7 +12,7 @@
     "adds": {
       "recordTypes": ["workshop.sheet", "workshop.estimate"],
       "numberSeries": ["workshop"],
-      "companyRecordTypes": ["workshop.stock"]
+      "companyRecordTypes": ["workshop.stock", "workshop.fitting"]
     },
     "grants": [
       {
@@ -44,6 +44,16 @@
         "resource": "workshop.stock",
         "op": "read",
         "fields": ["record_key", "label", "value", "version"]
+      },
+      {
+        "resource": "workshop.fitting",
+        "op": "read",
+        "fields": ["record_key", "value"]
+      },
+      {
+        "resource": "workshop.fitting",
+        "op": "create",
+        "fields": ["record_key", "label", "value"]
       }
     ],
     "export": false,
@@ -51,6 +61,10 @@
     "companySchemas": {
       "workshop.stock": {
         "scope": "company"
+      },
+      "workshop.fitting": {
+        "visibility": "all",
+        "immutable": true
       }
     }
   },
@@ -92,12 +106,67 @@
           }
         }
       }
+    },
+    {
+      "id": "workshop.fit",
+      "version": 1,
+      "risk": "internal_write",
+      "effects": ["records.read", "records.write"],
+      "interactive": {
+        "linked": ["workshop.fitting"],
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["visit", "height"],
+          "properties": {
+            "visit": { "type": "string", "maxLength": 36 },
+            "height": { "type": "number", "minimum": 10, "maximum": 300 }
+          }
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["number"],
+          "properties": {
+            "number": { "type": "integer", "minimum": 1, "maximum": 99 },
+            "previous": { "type": "number", "minimum": 10, "maximum": 300 }
+          }
+        }
+      }
+    },
+    {
+      "id": "workshop.latest",
+      "version": 1,
+      "risk": "read",
+      "effects": ["records.read"],
+      "interactive": {
+        "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "millimetres": { "type": "number", "minimum": 0, "maximum": 100000 }
+          }
+        }
+      }
     }
   ],
   "events": {
     "emits": [],
     "subscribes": []
   },
+  "screens": [
+    {
+      "id": "guide",
+      "title": {
+        "en": "Panel guide",
+        "it": "Guida ai pannelli"
+      },
+      "script": "./screens/guide.js",
+      "style": "./screens/guide.css",
+      "operations": ["workshop.estimate@1", "workshop.latest@1"]
+    }
+  ],
   "ui": [
     {
       "slot": "contact.detail.tab",

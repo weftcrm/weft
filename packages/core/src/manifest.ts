@@ -690,7 +690,47 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
   },
   {
     version: 136,
-    name: "0136_contact_handover",
+    name: "0136_catalog_line_kinds",
+    checksum: "2d283ef196d31e386553d6153255c9977188b622b8a6a1ae01f5904fd69ec008",
+  },
+  {
+    version: 137,
+    name: "0137_linked_records",
+    checksum: "3abeba6059e40ab5f2eec0949b5dc43a86e65b244812e800773a525dd9be73ee",
+  },
+  {
+    version: 138,
+    name: "0138_quote_proposal",
+    checksum: "253aeb06517c3250b0e45817b114df8130d8c782f74890216c6a74750c4a987a",
+  },
+  {
+    version: 139,
+    name: "0139_settings_import",
+    checksum: "218df4765b1b2d10794a19f24b291179a9504494efa7b8699f5745822f507478",
+  },
+  {
+    version: 140,
+    name: "0140_conversation_alerts",
+    checksum: "74ca68a360a6168ad20585bc42d073c10b5e93ad11c44eef8ea6ee7c6be227a5",
+  },
+  {
+    version: 141,
+    name: "0141_older_plugin_entries",
+    checksum: "ade0f5eea3e8316561c2a3463b1ef3b8a04ad21056e69bdcf07b192b43267795",
+  },
+  {
+    version: 142,
+    name: "0142_merged_contacts",
+    checksum: "4aff586f567bd1d72f033ab5c1371bd422f687ac1248780e25d085126d171fe3",
+  },
+  {
+    version: 143,
+    name: "0143_personal_documents",
+    checksum: "d472a1588733704db4f2e7e1727ba3862fdb3f2d6e23ccef0621c1b3fe19c8f3",
+  },
+  {
+    version: 144,
+    name: "0144_contact_handover",
     checksum: "3ce6655b71273d382f02eb43aa1e05ea6db0c5e9484a25f99a42f4db1e876e88",
   },
 ]);

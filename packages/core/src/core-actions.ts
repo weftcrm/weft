@@ -2291,6 +2291,20 @@ const CORE = createActionRegistry([
     },
   },
   {
+    id: "core.plugin.settings_imported",
+    version: 1,
+    target: "plugin",
+    allow: {
+      system: [],
+      grant: { resource: "plugin", operation: "update", fields: ["lifecycle"] },
+    },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "Import a newer version of the file." },
+    async run() {
+      throw new Error("Use the settings import");
+    },
+  },
+  {
     id: "core.plugin.calendar.settings",
     version: 1,
     target: "user",
@@ -2487,6 +2501,28 @@ const CORE = createActionRegistry([
     },
   },
   {
+    id: "core.plugin.document.created",
+    version: 1,
+    target: "contact",
+    allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["notes"] } },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "A frozen document never changes. A correction is a new one." },
+    async run() {
+      throw new Error("use the interactive operation entry point");
+    },
+  },
+  {
+    id: "core.plugin.document.printed",
+    version: 1,
+    target: "contact",
+    allow: { system: [], grant: { resource: "contact", operation: "read", fields: ["notes"] } },
+    content: { keepDays: 365 },
+    undo: { kind: "none", reason: "Paper cannot be taken back." },
+    async run() {
+      throw new Error("use the page of the document");
+    },
+  },
+  {
     id: "core.plugin.record.updated",
     version: 1,
     target: "contact",
@@ -2672,7 +2708,8 @@ export const authorize = CORE.authorize;
 /**
  * Carries out a call to an action of the core and records its fact: one
  * "succeeded" fact with the effect, or one "failed" fact and nothing else, or no
- * fact when the call is denied. See ActionRegistry.perform (audit.ts).
+ * fact when the call is denied or finds everything as it asks (ActionOutcome.unchanged).
+ * See ActionRegistry.perform (audit.ts).
  */
 export const performAction = CORE.perform;
 

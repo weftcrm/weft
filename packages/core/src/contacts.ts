@@ -739,6 +739,28 @@ export async function canReadContact(
   });
 }
 
+/** The session of this person is refused. Not a failure of the database. */
+export const isRefusal = (error: unknown): boolean =>
+  error instanceof ViewerMismatchError || (error as { code?: string } | null)?.code === "42501";
+
+/**
+ * The first question about a plugin on one contact, asked before anything about the plugin. A
+ * refused session is a no too, so one answer covers every person without this contact.
+ */
+export async function hasContact(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  contactId: string,
+): Promise<boolean> {
+  try {
+    return await canReadContact(pool, companyId, viewer, contactId);
+  } catch (error) {
+    if (isRefusal(error)) return false;
+    throw error;
+  }
+}
+
 /** The sites where `viewer` may place a new contact; empty when they may create none. */
 export async function readContactSites(
   pool: pg.Pool,

@@ -267,7 +267,7 @@ export async function readContactHandoverFor(
       null
     );
   } catch (error) {
-    // Before 0136 the page of a contact has no hand-over.
+    // Before 0144 the page of a contact has no hand-over.
     const { code, message } = error as { code?: unknown; message?: string };
     if (code === "42883" && message?.includes("weft.contact_handover_for(")) return null;
     throw error;

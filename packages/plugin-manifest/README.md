@@ -35,7 +35,10 @@ An action can declare `interactive`: an operation that a page calls for one
 contact while a person waits. It holds a closed `inputSchema` and
 `outputSchema` (every text, number and list has its bound, five levels below
 the root), an optional consent `purpose`, and optional `reads`: one to four
-company catalogues of the plugin, without an access level, that it only reads. `readInteractiveValue(value,
+company catalogues of the plugin, without an access level, that it only reads.
+Optional `linked` names one to eight company record types with subjects. The
+operation reads and creates only records whose one person is the contact, and
+updates none. A type of `consentEvidence` cannot be there. `readInteractiveValue(value,
 schema)` checks and copies one side of a call. A checker that does not know
 `interactive` refuses the card as an unknown property.
 
@@ -45,7 +48,18 @@ it can ask for. The host shows it in an isolated frame, and only from a signed
 private package. `screenFile(path)` gives the path inside the package, and
 `screenFileProblem(kind, text)` tells whether a file could end the element the
 host puts it in. The approval summary says that the publisher draws the page and
-lists its operations. A checker that does not know `screens` refuses the card.
+lists its operations. With `people: 2` a screen can also work on a second contact,
+which a person chooses in the host's own window, and the summary says so. A checker
+that does not know `screens` or `people` refuses the card.
+
+`imports` declares up to eight kinds of settings file that the owner imports from the
+browser. A kind has an `id`, a `title` in English and Italian, the company record it
+fills (`resource` and `key`), its limit `maxBytes` (16,384 at most), the read action
+that checks it (`check`), and the closed lists of `fields` and `refusals` that the
+check may name, each with its words in both languages. The type is a company type of
+the same card, not immutable and not `plugin.reserved`, and the card grants read
+(`value`, `version`), create (`record_key`, `label`, `value`) and update (`value`)
+on it. A checker that does not know `imports` refuses the card.
 
 ## Explain a card
 

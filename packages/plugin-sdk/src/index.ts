@@ -32,13 +32,39 @@ export interface PluginFlowInput {
     owner: boolean;
   };
 }
+/** The start frame of a `core.plugin.records@1` job. */
+export interface PluginRecordsInput {
+  operation: "core.plugin.records@1";
+  /** The contact, or the company for a job on the records of the company. */
+  recordId: string;
+  /** The contacts merged into this one, at every level, that own a record this job can read. Their
+   * records stay on them. Empty when there are none and in a job of the company. Weft gives the
+   * list as it is when the job starts. Missing on a Weft older than migration 0142. */
+  mergedFrom?: readonly string[];
+}
 /** The start frame of an interactive operation: a person waits for the result on one contact. */
 export interface PluginInteractiveInput<Values = Readonly<Record<string, unknown>>> {
   /** `<id>@<version>` of the declared action. */
   operation: string;
   /** The contact. `records.*` calls reach this plugin's records of this contact alone,
-   * and the company catalogues that the action names in `reads`. */
+   * the records of the types in `linked` that have this contact as their only person, and the
+   * company catalogues that the action names in `reads`. */
   recordId: string;
+  /** The person who asks, given by Weft. */
+  operatorId: string;
+  /** The branch of the contact, given by Weft. A contact always has exactly one. Weft
+   * compares it at the start and at the end: if it is different, nothing is saved and the page gets
+   * `failed`, or `permission_lost` if the person does not work in the new branch. A contact that went to another branch and came back during the job is in the same
+   * branch, and the call may save. */
+  siteId: string;
+  /** The contacts merged into this one, as in `PluginRecordsInput`. If the list is different at the
+   * end, nothing is saved and the page gets `failed`. */
+  mergedFrom?: readonly string[];
+  /** Only with a `purpose`: the key of the record that proves the contact's live consent. */
+  proofId?: string;
+  /** Only when the card asks for `names` beside `document`: how Weft shows the contact, its branch
+   * and the person who asks, when the job starts. Put them in the document and nowhere else. */
+  names?: { contact: string; site: string; operator: string };
   /** Already checked against the declared `inputSchema`. */
   values: Values;
 }

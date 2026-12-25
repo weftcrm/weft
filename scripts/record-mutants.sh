@@ -11,7 +11,7 @@
 #     scripts/record-mutants.sh [name ...]
 #
 # MUTANT_SUITE is record-permission (the default), checked-lines, larger-card, record-series,
-# sheet-access or contact-handover.
+# sheet-access, linked-records, older-entries or contact-handover.
 
 set -uo pipefail
 

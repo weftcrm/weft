@@ -290,10 +290,11 @@ by root. The launcher reads the same file for every job. Without it, private
 packages stay off and only the code of the official release can run.
 
 The web app gets the store and that file as `WEFT_INTERACTIVE_PLUGIN_STORE` and
-`WEFT_INTERACTIVE_PLUGIN_KEYS`. Only interactive operations read these names, so
-a private package with code opens nothing else: no contact tab, record action,
-flow, document or event. Do not give the web app `WEFT_PLUGIN_ARTEFACT_STORE` or
-`WEFT_PRIVATE_PLUGIN_KEYS`. MCP has no trust file and runs no private code.
+`WEFT_INTERACTIVE_PLUGIN_KEYS`. With them it runs a signed private package on
+every entry: interactive operations, contact tabs, record actions, flows,
+documents and events. Do not give the web app `WEFT_PLUGIN_ARTEFACT_STORE`: it
+selects the socket of a launcher that this server does not have. MCP has no trust
+file and runs no private code.
 
 The launcher runs a bundle only when the digest of the bytes it copied is
 official, or when a signed review of exactly that digest is in the store. It
@@ -303,6 +304,24 @@ is inspected. The launcher does not know which installation approved the package
 package can run until its reviewer key is revoked or its publisher key is
 removed from the trust file. It passes the input and output of a job through
 its memory and never writes them.
+
+When the launcher cannot prove that it removed a finished job, for example
+because the disk is so busy that Docker does not answer in five seconds, it
+closes and runs no code. The next request repeats the cleanup, one at a time and
+at most once every ten seconds, and only for containers with the label of this
+launcher. It works again only after the proof that nothing is left and that
+Docker is no longer creating a container. A cleanup has ten seconds in all. A
+job that waits for its start when the launcher closes ends without running, and
+can be asked again. A job that already started runs to its end. Read when it
+closed and when it worked again:
+
+```sh
+sudo journalctl -u weft-plugin-launcher --since today | grep 'weft launcher:'
+```
+
+`Docker did not answer in time` in that log means that the server was too slow.
+The person was told to try again, unless the plugin had already started. If it
+comes often, look at the disk.
 
 Upgrade the launcher and the web app together. An older launcher refuses the
 web app's request, and code plugins stay unavailable until both match.

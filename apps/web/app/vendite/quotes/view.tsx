@@ -8,10 +8,13 @@ import {
 import type { Locale } from "../../../i18n/locale";
 import type { Translate } from "../../../i18n/translate";
 import { formatMinor } from "../../../lib/money";
+import { quoteLabel } from "../../../lib/quote-label";
 import { Submit } from "../../../ui/submit";
 import { FlowDialog } from "../../plugins/flow-dialog";
 import { removeQuoteLineAction } from "./actions";
 import { QuoteLineForm } from "./line-form";
+
+export { quoteLabel };
 
 const VENDITE_NOTE_KIND = "vendite.note";
 
@@ -19,14 +22,6 @@ function kindLabel(t: Translate, key: string): string {
   if (key === VENDITE_PRODUCT_KIND) return t("quotes.kind.product");
   if (key === VENDITE_NOTE_KIND) return t("quotes.kind.note");
   return key;
-}
-
-/** "PRV-2027/0001", then "· rev. 2" from the second revision on. */
-export function quoteLabel(t: Translate, quote: Quote): string {
-  if (quote.number === null) return "";
-  return quote.revision > 1
-    ? `${quote.number} · ${t("quotes.revision.short", { n: String(quote.revision) })}`
-    : quote.number;
 }
 
 /** A list shows each quote once: a superseded revision is read from its quote. */

@@ -526,7 +526,7 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
       }
     }
     if (action.interactive) {
-      const { purpose, reads } = action.interactive;
+      const { purpose, names, reads, linked } = action.interactive;
       sentences.push(
         lang === "it"
           ? `Risponde a una persona che attende, dalla scheda di un contatto, con ${reference}.`
@@ -538,12 +538,27 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
             ? `Funziona solo con il consenso attivo per ${declared(purpose)}.`
             : `Works only with live consent for ${declared(purpose)}.`,
         );
+      if (names)
+        sentences.push(
+          lang === "it"
+            ? `Per il documento, ${reference} riceve il nome del contatto, della sede e della persona che lo prepara. Restano nel documento.`
+            : `For the document, ${reference} gets the names of the contact, of the branch and of the person who makes it. They stay in the document.`,
+        );
       if (reads)
         sentences.push(
           lang === "it"
             ? `Con ${reference} legge anche i record aziendali ${reads.map(declared).join(", ")}.`
             : `With ${reference} it also reads the company records ${reads.map(declared).join(", ")}.`,
         );
+      if (linked) {
+        const types = linked.map(declared).join(", ");
+        const writes = action.effects.includes("records.write");
+        sentences.push(
+          lang === "it"
+            ? `Con ${reference} legge${writes ? " e crea" : ""} anche i record ${types}, solo quelli in cui il contatto è l’unica persona.`
+            : `With ${reference} it also reads${writes ? " and creates" : ""} the records ${types}, only those in which the contact is the only person.`,
+        );
+      }
     }
     for (const effect of action.effects) {
       const sentence = SIDE_EFFECT[effect]?.[lang];
@@ -577,10 +592,43 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
   for (const screen of manifest.screens ?? []) {
     const operations = joinList(screen.operations.map(declared), lang);
     const title = declared(screen.title[lang]);
+    const [en, it] =
+      screen.people === 2
+        ? [
+            "for one contact and, when a person chooses it in Weft, a second one. It then receives the answers about both",
+            "per un contatto e, quando una persona lo sceglie in Weft, per un secondo. Allora riceve le risposte su tutti e due",
+          ]
+        : ["for one contact", "per un contatto"];
     sentences.push(
       lang === "it"
-        ? `Mostra una propria schermata a pagina intera, ${title}, per un contatto. La disegna l'editore, non Weft. Può chiedere: ${operations}. Quello che una persona vi scrive può essere salvato nei record del plugin. Installalo solo se ti fidi dell'editore.`
-        : `Shows its own full page screen, ${title}, for one contact. The publisher draws it, not Weft. It can ask for: ${operations}. What a person types there can be saved in this plugin's records. Install it only if you trust the publisher.`,
+        ? `Mostra una propria schermata a pagina intera, ${title}, ${it}. La disegna l'editore, non Weft. Può chiedere: ${operations}. Quello che una persona vi scrive può essere salvato nei record del plugin. Installalo solo se ti fidi dell'editore.`
+        : `Shows its own full page screen, ${title}, ${en}. The publisher draws it, not Weft. It can ask for: ${operations}. What a person types there can be saved in this plugin's records. Install it only if you trust the publisher.`,
+    );
+  }
+  for (const document of manifest.personalDocuments ?? []) {
+    const title = declared(document.title[lang]);
+    sentences.push(
+      lang === "it"
+        ? `Prepara un documento su un contatto, ${title}. Lo compone l'editore. Weft ne controlla forma e stile, lo salva com'è e lo mostra senza codice del plugin. Il contenuto può riguardare la salute. Si cancella quando la persona ritira il consenso o quando rimuovi il plugin.`
+        : `Prepares a document about one contact, ${title}. The publisher composes it. Weft checks its form and style, saves it as it is and shows it without code of the plugin. The content can be about health. It is deleted when the person withdraws the consent or when you remove the plugin.`,
+    );
+  }
+  for (const kind of manifest.imports ?? []) {
+    const title = declared(kind.title[lang]);
+    const resource = declared(kind.resource);
+    const kept = kind.versions
+      ? {
+          it: "Ogni versione importata resta in un record suo, che non cambia più.",
+          en: "Every imported version stays in a record of its own, which never changes.",
+        }
+      : {
+          it: "Ogni import sostituisce il contenuto di prima.",
+          en: "Each import replaces the content of before.",
+        };
+    sentences.push(
+      lang === "it"
+        ? `Il titolare può importare il file ${title}, che riempie i record ${resource} della società. ${kept.it} Il codice del plugin controlla il file e il contenuto importato prima, senza accesso ad altri dati.`
+        : `The owner can import the file ${title}, which fills the company records ${resource}. ${kept.en} The code of the plugin checks the file and the content imported before, without access to other data.`,
     );
   }
   for (const kind of manifest.data.adds.lineKinds) {

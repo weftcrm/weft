@@ -40,5 +40,5 @@ it("rejects extra text, missing entries, duplicates and a stale replica", () => 
   for (const list of [[withText], [], [{ ...event, ordinal: 2 }], [event, event]])
     expect(() => validateJournal(list, 1)).toThrow();
   expect(() => validateJournal([event], 2)).toThrow();
-  expect(() => validateJournal([{ ...event, operation: 9 as 1 }], 1)).toThrow();
+  expect(() => validateJournal([{ ...event, operation: 10 as 1 }], 1)).toThrow();
 });

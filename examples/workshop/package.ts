@@ -2,6 +2,28 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+/**
+ * The package with `shelf.json`: a kind of quote line with declared rules, and a screen that
+ * proposes such lines. It needs a plugin that provides quotes, so it is not in the plain sample.
+ */
+export function withShelf<Files extends { "manifest.json": string }>(
+  directory: string,
+  files: Files,
+) {
+  const read = (name: string) => readFileSync(join(directory, name), "utf8");
+  const manifest = JSON.parse(files["manifest.json"]);
+  const shelf = JSON.parse(read("shelf.json"));
+  Object.assign(manifest.requiresCapabilities, shelf.requiresCapabilities);
+  manifest.data.adds.lineKinds = shelf.lineKinds;
+  manifest.screens.push(...shelf.screens);
+  return {
+    ...files,
+    "manifest.json": JSON.stringify(manifest),
+    "schemas/shelf.json": read("schemas/shelf.json"),
+    "screens/shelf.js": read("screens/shelf.js"),
+  };
+}
+
 /** The same executable package is signed per installation in both application tests. */
 export function workshopFiles(directory: string, executable = true) {
   const manifest = JSON.parse(readFileSync(join(directory, "manifest.json"), "utf8"));
@@ -10,7 +32,7 @@ export function workshopFiles(directory: string, executable = true) {
     state = "workshop.state",
     source = "workshop.sample",
     catalog = "workshop.stock";
-  manifest.data.adds.companyRecordTypes = [proof, state, source, catalog];
+  manifest.data.adds.companyRecordTypes.push(proof, state, source);
   manifest.data.companySchemas = {
     ...manifest.data.companySchemas,
     [proof]: { immutable: true },
@@ -79,29 +101,86 @@ export function workshopFiles(directory: string, executable = true) {
   return {
     "manifest.json": JSON.stringify(manifest),
     "plugin.mjs": readFileSync(join(directory, "plugin.mjs"), "utf8"),
+    "screens/guide.css": readFileSync(join(directory, "screens/guide.css"), "utf8"),
+    "screens/guide.js": readFileSync(join(directory, "screens/guide.js"), "utf8"),
   };
 }
 
-/** The files of a package with one full page screen, which the tests draw themselves. */
-export function withScreen<T extends { "manifest.json": string }>(
-  files: T,
-  script = "weft.opened;\n",
-  style = "body { margin: 0 }\n",
-) {
+/** The files of a package that also makes one personal document, the plan of the panels. */
+export function withDocument<T extends { "manifest.json": string }>(files: T, directory: string) {
   const manifest = JSON.parse(files["manifest.json"]);
-  manifest.screens = [
+  manifest.personalDocuments = [
     {
-      id: "guide",
-      title: { en: "Panel guide", it: "Guida ai pannelli" },
-      script: "./screens/guide.js",
-      style: "./screens/guide.css",
-      operations: ["workshop.estimate@1"],
+      id: "plan",
+      title: { en: "Panel plan", it: "Schema dei pannelli" },
+      style: "./documents/plan.css",
+      drawings: "./documents/plan.json",
     },
   ];
+  manifest.actions.push({
+    id: "workshop.plan",
+    version: 1,
+    risk: "internal_write",
+    effects: [],
+    interactive: {
+      inputSchema: {
+        type: "object",
+        additionalProperties: false,
+        required: ["lang", "width", "pieces"],
+        properties: {
+          lang: { type: "string", maxLength: 2, enum: ["en", "it"] },
+          width: { type: "number", minimum: 10, maximum: 500 },
+          pieces: { type: "integer", minimum: 1, maximum: 8 },
+        },
+      },
+      document: "plan",
+      purpose: "archive",
+    },
+  });
   return {
     ...files,
     "manifest.json": JSON.stringify(manifest),
-    "screens/guide.js": script,
-    "screens/guide.css": style,
+    "documents/plan.css": readFileSync(join(directory, "documents/plan.css"), "utf8"),
+    "documents/plan.json": readFileSync(join(directory, "documents/plan.json"), "utf8"),
   };
+}
+
+/** The files of a package whose owner can import the rates of the workshop from a file. */
+export function withImport<T extends { "manifest.json": string }>(files: T) {
+  const manifest = JSON.parse(files["manifest.json"]);
+  const rates = "workshop.rates";
+  manifest.data.adds.companyRecordTypes.push(rates);
+  manifest.data.companySchemas[rates] = { scope: "company", access: "owner" };
+  manifest.data.grants.push(
+    { resource: rates, op: "read", fields: ["value", "version"] },
+    { resource: rates, op: "create", fields: ["record_key", "label", "value"] },
+    { resource: rates, op: "update", fields: ["value"] },
+  );
+  manifest.actions.push({ id: "workshop.check_rates", version: 1, risk: "read", effects: [] });
+  manifest.imports = [
+    {
+      id: "rates",
+      title: { en: "Workshop rates", it: "Tariffe di laboratorio" },
+      resource: rates,
+      key: "current",
+      maxBytes: 4096,
+      check: "workshop.check_rates@1",
+      fields: {
+        oak: { en: "Oak, per metre", it: "Rovere, al metro" },
+        ash: { en: "Ash, per metre", it: "Frassino, al metro" },
+        hour: { en: "Hour of work", it: "Ora di lavoro" },
+      },
+      refusals: {
+        not_a_rate: {
+          en: "Write a number greater than zero.",
+          it: "Scrivi un numero maggiore di zero.",
+        },
+        unknown_field: {
+          en: "The file has a field that this plugin does not know.",
+          it: "Il file ha un campo che questo plugin non conosce.",
+        },
+      },
+    },
+  ];
+  return { ...files, "manifest.json": JSON.stringify(manifest) };
 }

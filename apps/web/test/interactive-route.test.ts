@@ -68,6 +68,28 @@ it("passes one call of the signed-in person to the host and stores no answer in 
   });
 });
 
+it("passes the screen that asks, and only in its own closed form", async () => {
+  const screen = { id: "guide", packageDigest: "a".repeat(64) };
+  expect((await post({ ...body, screen }).answer).status).toBe(200);
+  expect(mocks.run.mock.calls[0]?.[4]).toMatchObject({ screen });
+  const two = { ...screen, otherId: "b" };
+  expect((await post({ ...body, screen: two }).answer).status).toBe(200);
+  expect(mocks.run.mock.calls[1]?.[4]).toMatchObject({ screen: two });
+  mocks.run.mockClear();
+  for (const other of [
+    null,
+    "guide",
+    [screen],
+    { id: "guide" },
+    { ...screen, more: 1 },
+    { ...screen, otherId: 1 },
+  ]) {
+    const response = await post({ ...body, screen: other }).answer;
+    expect(response.status).toBe(400);
+  }
+  expect(mocks.run).not.toHaveBeenCalled();
+});
+
 it("refuses another origin and a missing session before it reads the body", async () => {
   mocks.origin.mockReturnValueOnce(false);
   const foreign = post(body);
@@ -136,6 +158,8 @@ it("gives every refusal a status, and says when to try again", async () => {
     plugin_invalid: 409,
     plugin_updated: 409,
     conflict: 409,
+    document_limit: 409,
+    names_hidden: 403,
     key_reused: 409,
     cancelled: 499,
     failed: 502,

@@ -196,11 +196,64 @@ it("rejects a forged launcher close from broker output without poisoning the sup
   }
 });
 
+it("takes an answer over 64 KiB only for a document, and no call or answer beyond its limit", async () => {
+  const send = (message: object) => (socket: Socket) => {
+    const bytes = Buffer.from(`${JSON.stringify(message)}\n`);
+    socket.write(brokerPacket(wire({ type: "ready" })));
+    for (let at = 0; at < bytes.length; at += 65_536)
+      socket.write(brokerPacket(bytes.subarray(at, at + 65_536)));
+    closed(socket);
+  };
+  const end = (length: number) =>
+    send({ type: "end", outcome: "complete", result: "x".repeat(length) });
+  const large = 256 * 1024;
+  const call = {
+    id: "1",
+    token: lease,
+    method: "records.write",
+    params: { a: "x".repeat(65_536) },
+  };
+  const fake = await fakeLauncher([
+    leased,
+    end(large),
+    end(large + 1024),
+    end(60_000),
+    end(65_536),
+    send(call),
+  ]);
+  try {
+    const supervisor = await openSupervisor(config, fake.connect, 1_000);
+    const run = async (document: boolean) => {
+      let length = 0;
+      const outcome = await supervisor.run({
+        ...work,
+        document,
+        result: (value) => {
+          length = String(value).length;
+        },
+      });
+      return [outcome, length];
+    };
+    try {
+      expect(await run(true)).toEqual(["complete", large]);
+      expect(await run(true)).toEqual(["size", 0]);
+      expect(await run(false)).toEqual(["complete", 60_000]);
+      expect(await run(false)).toEqual(["size", 0]);
+      // The larger answer opens nothing for the calls of the plugin.
+      expect(await run(true)).toEqual(["protocol", 0]);
+    } finally {
+      await supervisor.close();
+    }
+  } finally {
+    await fake.close();
+  }
+});
+
 it("times out a silent launcher handshake", async () => {
   const fake = await fakeLauncher([() => {}]);
   try {
     await expect(openSupervisor(config, fake.connect, 100)).rejects.toMatchObject({
-      code: "launcher_timeout",
+      code: "not_started",
     });
   } finally {
     await fake.close();
@@ -301,6 +354,94 @@ it("preserves cleanup_failed with a partial broker frame and refuses another run
   }
 });
 
+it("says not_started only when the plugin never got its start frame", async () => {
+  const start = (socket: Socket) => socket.write(brokerPacket(wire({ type: "ready" })));
+  const close = (outcome: string) => (socket: Socket) =>
+    socket.end(launcherPacket({ type: "closed", outcome }));
+  const cases = [
+    // Docker was too slow before the start: the same work can be asked again.
+    ["runtime_timeout", false, "not_started"],
+    ["launcher_timeout", false, "not_started"],
+    // Docker refused, or the runner is broken: asking again at once does not help.
+    ["runtime_failed", false, "runner_unavailable"],
+    ["barrier_unavailable", false, "barrier_unavailable"],
+    // The plugin had started, so its own end must stay a failure.
+    ["runtime_timeout", true, "runtime_failed"],
+    ["launcher_timeout", true, "launcher_timeout"],
+    ["runtime_failed", true, "runtime_failed"],
+    ["plugin_exited", true, "plugin_exited"],
+    ["memory_limit", true, "memory_limit"],
+  ] as const;
+  const fake = await fakeLauncher([
+    leased,
+    ...cases.map(([outcome, started]) => (socket: Socket) => {
+      if (!started) return close(outcome)(socket);
+      // The supervisor answers `ready` with the start frame.
+      socket.once("data", () => close(outcome)(socket));
+      start(socket);
+    }),
+  ]);
+  try {
+    const supervisor = await openSupervisor(config, fake.connect, 5_000);
+    try {
+      for (const [outcome, started, answer] of cases) {
+        // The first data on the socket would be the request, which this transport does not send.
+        const emitted = vi.fn(work.start);
+        await expect(supervisor.run({ ...work, start: emitted }), outcome).resolves.toBe(answer);
+        expect(emitted.mock.calls.length, outcome).toBe(started ? 1 : 0);
+      }
+    } finally {
+      await supervisor.close();
+    }
+  } finally {
+    await fake.close();
+  }
+});
+
+it("says not_started when Docker is too slow to give a lease", async () => {
+  const fake = await fakeLauncher([
+    (socket) => socket.end(launcherPacket({ type: "closed", outcome: "runtime_timeout" })),
+  ]);
+  try {
+    await expect(openSupervisor(config, fake.connect, 5_000)).rejects.toMatchObject({
+      code: "not_started",
+    });
+  } finally {
+    await fake.close();
+  }
+});
+
+it("believes the launcher, and only it, that a start which was sent never arrived", async () => {
+  const answer = (last: Buffer) => (socket: Socket) => {
+    // The supervisor answers `ready` with the start frame.
+    socket.once("data", () => socket.end(last));
+    socket.write(brokerPacket(wire({ type: "ready" })));
+  };
+  const fake = await fakeLauncher([
+    leased,
+    answer(launcherPacket({ type: "closed", outcome: "not_started" })),
+    answer(
+      Buffer.concat([
+        brokerPacket(wire({ type: "end", outcome: "not_started" })),
+        launcherPacket({ type: "closed", outcome: "closed" }),
+      ]),
+    ),
+  ]);
+  try {
+    const supervisor = await openSupervisor(config, fake.connect, 5_000);
+    try {
+      const start = vi.fn(work.start);
+      await expect(supervisor.run({ ...work, start })).resolves.toBe("not_started");
+      await expect(supervisor.run({ ...work, start })).resolves.toBe("runtime_failed");
+      expect(start).toHaveBeenCalledTimes(2);
+    } finally {
+      await supervisor.close();
+    }
+  } finally {
+    await fake.close();
+  }
+});
+
 it("times out a missing launcher close and releases the installation slot", async () => {
   const fake = await fakeLauncher([
     leased,
@@ -312,7 +453,7 @@ it("times out a missing launcher close and releases the installation slot", asyn
   try {
     const supervisor = await openSupervisor(config, fake.connect, 100);
     try {
-      await expect(supervisor.run(work)).resolves.toBe("launcher_timeout");
+      await expect(supervisor.run(work)).resolves.toBe("not_started");
       await expect(supervisor.run(work)).resolves.toBe("broker_failed");
     } finally {
       await supervisor.close();

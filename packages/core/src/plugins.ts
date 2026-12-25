@@ -7,7 +7,9 @@ import {
   checkStoredManifest,
   isPluginId,
   MAX_MANIFEST_BYTES,
+  type ManifestImport,
   type ManifestIssue,
+  type ManifestPersonalDocument,
   type ManifestScreen,
   type ManifestView,
   type PluginManifest,
@@ -19,6 +21,11 @@ import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 import {
+  type DocumentTemplate,
+  documentFiles,
+  documentTemplate,
+} from "./plugin-integrity/document.ts";
+import {
   copyOfficialPlugin,
   INTEGRITY_REFUSAL,
   INTEGRITY_UNAVAILABLE,
@@ -28,13 +35,11 @@ import {
   officialPluginPath,
 } from "./plugin-integrity/index.ts";
 import {
-  configuredPrivateTrustConfig,
-  interactiveSettings,
-  interactiveTrustConfig,
   type PrivateReviewMode,
   type PrivateTrustConfig,
+  pluginSettings,
+  pluginTrustConfig,
   screenText,
-  trustServes,
   verifyPrivatePluginPackage,
   verifyStoredManifestBinding,
   verifyStoredPrivateApproval,
@@ -93,6 +98,8 @@ export const PLUGIN_ANSWERS = [
   "private_identity_mismatch",
   "consent_required",
   "screens_unsigned",
+  "documents",
+  "imports_unsigned",
 ] as const;
 export type PluginAnswer = (typeof PLUGIN_ANSWERS)[number];
 export type PluginInstallResult =
@@ -104,6 +111,11 @@ export interface PrivatePluginInstallationInfo {
   readonly comparisonManifest?: PluginManifest;
   /** The ids of its full page screens. Absent when it has none. */
   readonly screens?: readonly string[];
+  /** The settings files that the owner can import. Absent when it has none. */
+  readonly imports?: readonly Pick<
+    ManifestImport,
+    "id" | "title" | "versions" | "maxBytes" | "fields" | "refusals"
+  >[];
   readonly publisher_key: string;
   readonly package_digest: string;
   readonly code_digest: string | null;
@@ -232,8 +244,10 @@ const STORED = new Set(["installed", "enabled", "restored", "unchanged"]);
 async function installCard(client: pg.PoolClient, manifest: PluginManifest) {
   if (!supportsEngine(manifest.engines.weft)) return answer("engine_mismatch");
   if (taxPackDeclaresCode(manifest)) return answer("content_refused");
-  // A card alone has no signed files, so it cannot say what its screens would show.
-  if (manifest.screens) return answer("screens_unsigned");
+  // A card alone has no signed files, so it cannot say what its pages would show.
+  if (manifest.screens || manifest.personalDocuments) return answer("screens_unsigned");
+  // Nor does it have the code that checks a file.
+  if (manifest.imports) return answer("imports_unsigned");
   const official = officialPlugin(manifest.id, manifest.publisher);
   let document: unknown;
   if (official && providesTaxRegime(manifest)) {
@@ -339,11 +353,11 @@ export interface PrivatePluginOptions {
   readonly acceptWeakerErasure?: boolean;
 }
 
-/** What installing, enabling or restoring a private package, or showing a screen, may use. */
-export async function installationSettings(options: PrivatePluginOptions) {
+/** What a private package may use here: the options of the caller, then the settings. */
+async function installationSettings(options: PrivatePluginOptions) {
   return {
-    trust: options.trust !== undefined ? options.trust : await interactiveTrustConfig(),
-    store: options.store ?? interactiveSettings().store,
+    trust: options.trust !== undefined ? options.trust : await pluginTrustConfig(),
+    store: options.store ?? pluginSettings().store,
   };
 }
 
@@ -375,6 +389,23 @@ async function readScreen(
   return { id: screen.id, title: screen.title, script, style };
 }
 
+async function readTemplate(
+  store: string,
+  document: ManifestPersonalDocument,
+  digests: Readonly<Record<string, string>>,
+  checkoutRoot: string,
+): Promise<DocumentTemplate> {
+  const files = new Map<string, Buffer>();
+  for (const path of documentFiles(document)) {
+    const digest = digests[path];
+    if (digest === undefined) throw new ArtefactMismatch("Document file is not in the package");
+    files.set(path, await verifyStoredArtefact(store, digest, checkoutRoot, "screen"));
+  }
+  const template = documentTemplate(document, (path) => files.get(path));
+  if (!template) throw new ArtefactMismatch("Document file cannot be used");
+  return template;
+}
+
 /** Before a package goes live again, every file it can send to a browser is still there. */
 async function checkScreens(
   store: string | undefined,
@@ -382,10 +413,13 @@ async function checkScreens(
   digests: Readonly<Record<string, string>>,
   checkoutRoot: string,
 ): Promise<"ok" | "mismatch" | "unavailable"> {
-  if (!manifest.screens) return "ok";
+  if (!manifest.screens && !manifest.personalDocuments) return "ok";
   if (!store) return "unavailable";
   try {
-    for (const screen of manifest.screens) await readScreen(store, screen, digests, checkoutRoot);
+    for (const screen of manifest.screens ?? [])
+      await readScreen(store, screen, digests, checkoutRoot);
+    for (const document of manifest.personalDocuments ?? [])
+      await readTemplate(store, document, digests, checkoutRoot);
     return "ok";
   } catch (error) {
     return error instanceof ArtefactMismatch ? "mismatch" : "unavailable";
@@ -554,7 +588,7 @@ export async function restorePlugin(
       if (!supportsEngine(row.manifest.engines.weft)) return answer("engine_mismatch");
       const { trust, store } = await installationSettings(options);
       if (
-        !trustServes(trust, row.manifest, row.code_digest) ||
+        !trust ||
         !verifyStoredPrivateApproval(
           row.approval,
           {
@@ -638,7 +672,10 @@ export async function changePlugin(
   actor: PersonActor,
   operation: PluginChange,
   pluginId: string,
-  options: PrivatePluginOptions = {},
+  options: PrivatePluginOptions & {
+    /** How many personal documents the person accepted to lose with a removal. */
+    documents?: number | undefined;
+  } = {},
 ): Promise<{ answer: PluginAnswer }> {
   if (typeof pluginId !== "string" || !isPluginId(pluginId)) return { answer: "invalid" };
   return transition(() =>
@@ -689,8 +726,7 @@ export async function changePlugin(
               if (barrier !== "barrier_ready") return answer("denied");
             }
             const { trust, store } = await installationSettings(options);
-            if (!trustServes(trust, priv.verified_manifest, priv.code_digest))
-              return answer(integrityUnavailable("private_trust").answer);
+            if (!trust) return answer(integrityUnavailable("private_trust").answer);
             const checkedApproval = verifyStoredPrivateApproval(
               priv.approval,
               {
@@ -732,6 +768,11 @@ export async function changePlugin(
           }
         }
       }
+      if (operation === "uninstall")
+        return client.query("select weft.personal_document_remove($1, $2) as answer", [
+          pluginId,
+          options.documents ?? 0,
+        ]);
       return client.query("select weft.plugin_change($1, $2) as answer", [operation, pluginId]);
     }),
   );
@@ -798,19 +839,25 @@ export async function loadPrivatePlugin(
   companyId: string,
   id: string,
   publisher: string | null,
-  /** `screen` also reads the files of that screen. An id the card lacks gives none. */
-  options: PrivatePluginOptions & { readonly screen?: string } = {},
+  /**
+   * `screen` also reads the files of that screen, and `operation` those of the document that the
+   * operation makes. An id the card lacks gives none.
+   */
+  options: PrivatePluginOptions & { readonly screen?: string; readonly operation?: string } = {},
 ) {
   if (publisher !== null && officialPlugin(id, publisher)) return undefined;
   if (!host) return undefined;
   const live = await withCompany(host, companyId, async (client) => {
-    const result = await client.query<LivePrivatePackageRow>(
-      "select * from weft.plugin_private_live($1, $2)",
+    const result = await client.query<LivePrivatePackageRow & { under_review: boolean }>(
+      `select *, coalesce(obj_description(to_regnamespace('weft_meta'),'pg_namespace'),'open')<>'open'
+         as under_review from weft.plugin_private_live($1, $2)`,
       [id, publisher],
     );
     return result.rows[0];
   });
   if (!live) return undefined;
+  // No code of a plugin runs in a restored copy before an owner closes its review.
+  if (live.under_review && live.code_digest !== null) return { answer: "restore_review" } as const;
 
   const livePublisher = live.manifest.publisher;
   const quarantine = () =>
@@ -839,7 +886,7 @@ export async function loadPrivatePlugin(
     return { answer: INTEGRITY_REFUSAL } as const;
   }
 
-  const trust = options.trust !== undefined ? options.trust : await configuredPrivateTrustConfig();
+  const { trust, store } = await installationSettings(options);
   if (!trust) return integrityUnavailable("private_trust");
 
   const checkedApproval = verifyStoredPrivateApproval(
@@ -867,7 +914,6 @@ export async function loadPrivatePlugin(
     if (barrier !== "barrier_ready") {
       return { answer: barrier } as const;
     }
-    const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
     if (!store) return integrityUnavailable("private_artefact_store");
     try {
       await verifyStoredArtefact(store, live.code_digest, checkoutRoot);
@@ -885,12 +931,16 @@ export async function loadPrivatePlugin(
   const declared = options.screen
     ? live.manifest.screens?.find(({ id }) => id === options.screen)
     : undefined;
+  const made = live.manifest.actions.find((a) => `${a.id}@${a.version}` === options.operation)
+    ?.interactive?.document;
+  const document = made && live.manifest.personalDocuments?.find(({ id }) => id === made);
   let screen: PluginScreen | undefined;
-  if (declared) {
-    const store = options.store ?? process.env.WEFT_PLUGIN_ARTEFACT_STORE;
+  let template: DocumentTemplate | undefined;
+  if (declared || document) {
     if (!store) return integrityUnavailable("private_artefact_store");
     try {
-      screen = await readScreen(store, declared, live.digests, checkoutRoot);
+      if (declared) screen = await readScreen(store, declared, live.digests, checkoutRoot);
+      if (document) template = await readTemplate(store, document, live.digests, checkoutRoot);
     } catch (error) {
       if (error instanceof ArtefactMismatch) {
         await quarantine();
@@ -908,6 +958,7 @@ export async function loadPrivatePlugin(
     publisherKey: live.publisher_key,
     packageDigest: live.package_digest,
     ...(screen && { screen }),
+    ...(template && { template }),
   } as const;
 }
 
@@ -934,6 +985,18 @@ export async function listPlugins(
             ...(row.previous ? { previousVersion: row.previous } : {}),
             ...(row.verified_manifest.screens && {
               screens: row.verified_manifest.screens.map(({ id }) => id),
+            }),
+            ...(row.verified_manifest.imports && {
+              imports: row.verified_manifest.imports.map(
+                ({ id, title, versions, maxBytes, fields, refusals }) => ({
+                  id,
+                  title,
+                  ...(versions && { versions }),
+                  maxBytes,
+                  fields,
+                  refusals,
+                }),
+              ),
             }),
             publisher_key: row.publisher_key,
             package_digest: row.package_digest,

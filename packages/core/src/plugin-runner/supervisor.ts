@@ -10,6 +10,7 @@ import { launcherPackets } from "./launcher-transport.ts";
 import { DIGEST, engineering, type Limits, limitsFor } from "./linux.ts";
 import {
   CALL_TIMEOUT_MS,
+  DOCUMENT_FRAME_BYTES,
   encode,
   HOST_FRAME_BYTES,
   JsonFrames,
@@ -29,6 +30,8 @@ export interface SupervisedWork {
   readonly token: string;
   readonly signal?: AbortSignal;
   result?(value: unknown): void;
+  /** The result is a personal document, which may be larger than any other answer. */
+  readonly document?: boolean;
   current(signal: AbortSignal): Promise<boolean>;
   start(emit: (input: unknown) => void, signal: AbortSignal): Promise<void>;
   call(call: RpcRequest, signal: AbortSignal): Promise<RpcResponse>;
@@ -113,6 +116,20 @@ function armDeadline(socket: Socket, milliseconds: number) {
   return () => clearTimeout(timer);
 }
 
+/**
+ * What an outcome says about the plugin, for the lease and for each run. The broker releases the
+ * code of a plugin only when it gets the start frame, so without that frame nothing of the plugin
+ * ran, whatever went wrong. Then any time limit is `not_started`, and the same work can be asked
+ * again. `started` is true as well when it is not certain.
+ */
+export function settledOutcome(outcome: string, started: boolean): string {
+  if (started)
+    return outcome === "runtime_timeout" || outcome === "not_started" ? "runtime_failed" : outcome;
+  if (["runtime_timeout", "launcher_timeout", "wall_timeout"].includes(outcome))
+    return "not_started";
+  return outcome === "runtime_failed" ? "runner_unavailable" : outcome;
+}
+
 /** Transport seam used by the engineering entry point and the supervisor tests. */
 export async function openSupervisor(
   config: Omit<EngineeringRunnerConfig, "mode"> & {
@@ -154,7 +171,9 @@ export async function openSupervisor(
     token = initial.token;
   } catch (error) {
     control.destroy();
-    throw error instanceof RunnerError ? error : new RunnerError("barrier_unavailable");
+    throw new RunnerError(
+      error instanceof RunnerError ? settledOutcome(error.code, false) : "barrier_unavailable",
+    );
   } finally {
     cancelHandshake();
     lifetime?.removeEventListener("abort", abortControl);
@@ -165,6 +184,18 @@ export async function openSupervisor(
   let unhealthy = false;
 
   async function supervise(work: SupervisedWork, stop: AbortSignal): Promise<string> {
+    let started = false;
+    const outcome = await attempt(work, stop, (sent) => {
+      started = sent;
+    });
+    return settledOutcome(outcome, started);
+  }
+
+  async function attempt(
+    work: SupervisedWork,
+    stop: AbortSignal,
+    starting: (sent: boolean) => void,
+  ): Promise<string> {
     const deadline = AbortSignal.timeout(config.deadlines?.workMs ?? WORK_TIMEOUT_MS);
     const signal = AbortSignal.any([stop, deadline, ...(work.signal ? [work.signal] : [])]);
     if (signal.aborted || !(await work.current(signal))) return "context_denied";
@@ -203,7 +234,7 @@ export async function openSupervisor(
     let outcome = "broker_failed";
     try {
       let ready = false;
-      const broker = new JsonFrames();
+      const broker = new JsonFrames(work.document ? DOCUMENT_FRAME_BYTES : undefined);
       for await (const packet of launcherPackets(channel)) {
         if (packet.source === "launcher") {
           const message = object(JSON.parse(packet.body.toString("utf8")));
@@ -214,6 +245,8 @@ export async function openSupervisor(
             unhealthy = true;
             return message.outcome;
           }
+          // The launcher closed first and kept the start frame from the broker.
+          if (message.outcome === "not_started") starting(false);
           if (forced) return forced;
           broker.finish();
           if (message.outcome === "closed" || message.outcome === "broker_failed") return outcome;
@@ -227,6 +260,7 @@ export async function openSupervisor(
               await work.start((input) => {
                 end.throwIfAborted();
                 if (ready) throw new RunnerError("protocol");
+                starting(true);
                 channel.write(
                   encode(
                     {
@@ -234,6 +268,7 @@ export async function openSupervisor(
                       token: work.token,
                       input,
                       ...(work.result && { result: true }),
+                      ...(work.document && { document: true }),
                     },
                     HOST_FRAME_BYTES,
                   ),

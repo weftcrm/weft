@@ -31,6 +31,7 @@ import {
   handOverContact,
   mergeContacts,
   type PersonActor,
+  pluginSettings,
   readContactPage,
   readContactSites,
   removeContactFile,
@@ -166,7 +167,7 @@ export async function createContactAction(form: FormData): Promise<void> {
   let error: ContactError = "failed";
   try {
     created = await createContact(who.pool, who.companyId, who.actor, read.value, (fact) => {
-      if (!process.env.WEFT_PLUGIN_ARTEFACT_STORE) return;
+      if (!pluginSettings().store) return;
       after(async () => {
         try {
           const jobs = pluginHostPool();

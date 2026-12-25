@@ -3,10 +3,10 @@
 // still the one that was added on the current draft revision. Creating,
 // revising or cancelling a quote, registering a kind, changing the numbering
 // and removing a line cannot: numbers are never given back, and a removed
-// line is added again. Only creating an order follows another
-// action. Follow stays inside the core. Each write checks the live barrier
+// line is added again. Creating an order follows another action, and so do the
+// lines of a proposal (0138). Follow stays inside the core. Each write checks the live barrier
 // before it touches the database, so a stale report refuses an undo as well.
-import type { ActionDef } from "./actions.ts";
+import type { ActionData, ActionDef } from "./actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
 
 export const QUOTE_CREATED = "core.quote.created";
@@ -37,6 +37,33 @@ export interface QuoteLineAddInput {
   readonly checked?: readonly unknown[];
 }
 
+/** A checked line of a proposal. */
+type ProposedLineInput = Pick<QuoteLineAddInput, "lineId" | "checked">;
+
+/** The save of a proposal, which happens once and only with the total that the person saw. */
+export interface ProposalStart {
+  readonly contactId: string;
+  readonly firstLine: string;
+  /** Takes the quote as it is under the lock, before the lines. Throws when the total is another. */
+  readonly agree: (stored: unknown) => void;
+}
+const PROPOSAL_START = "select weft.quote_proposal_start($1, $2, $3) as stored";
+async function startProposal(data: ActionData, quote: string, proposal?: ProposalStart) {
+  if (!proposal) return;
+  const values = [quote, proposal.contactId, proposal.firstLine];
+  const { rows } = await data.run<{ stored: unknown }>("start_proposal", values);
+  proposal.agree(rows[0]?.stored);
+}
+
+/** The other lines of a proposal, each with a fact of its own, all in the transaction of the call. */
+const linesOf = (quote: string, lines: readonly ProposedLineInput[] = []) => ({
+  follow: lines.map((input) => ({
+    action: QUOTE_LINE_ADDED_REF,
+    target: { kind: "quote" as const, id: quote },
+    input,
+  })),
+});
+
 export interface QuoteLineKindInput {
   readonly id: string;
   readonly key: string;
@@ -51,6 +78,8 @@ const QUOTE_CREATED_ACTION: ActionDef<{
   dealId: string | null;
   title: string;
   discountBps: number;
+  lines?: readonly ProposedLineInput[];
+  proposal?: ProposalStart;
 }> = {
   id: QUOTE_CREATED,
   version: 1,
@@ -63,6 +92,7 @@ const QUOTE_CREATED_ACTION: ActionDef<{
   content: KEEP,
   statements: {
     create_quote: "select weft.quote_create($1, $2, $3, $4, $5, $6) as previous",
+    start_proposal: PROPOSAL_START,
   },
   async run(data, call) {
     await requireSalesBarrier();
@@ -74,11 +104,20 @@ const QUOTE_CREATED_ACTION: ActionDef<{
       call.input.title,
       call.input.discountBps ?? 0,
     ]);
-    return { content: { previous: written.rows[0]?.previous ?? [] } };
+    await startProposal(data, call.target.id, call.input.proposal);
+    return {
+      content: { previous: written.rows[0]?.previous ?? [] },
+      ...linesOf(call.target.id, call.input.lines),
+    };
   },
 };
 
-const QUOTE_LINE_ADDED_ACTION: ActionDef<QuoteLineAddInput> = {
+const QUOTE_LINE_ADDED_ACTION: ActionDef<
+  QuoteLineAddInput & {
+    readonly more?: readonly ProposedLineInput[];
+    readonly proposal?: ProposalStart;
+  }
+> = {
   id: QUOTE_LINE_ADDED,
   version: 1,
   target: "quote",
@@ -89,14 +128,19 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<QuoteLineAddInput> = {
     add_line: "select weft.quote_line_add($1, $2, $3, $4, $5, $6, $7, $8, $9) as previous",
     add_checked:
       "select weft.quote_line_add_checked($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10::jsonb) as previous",
+    start_proposal: PROPOSAL_START,
   },
   async run(data, call) {
     await requireSalesBarrier();
     const { lineId, checked } = call.input;
     if (checked) {
+      await startProposal(data, call.target.id, call.input.proposal);
       const values = [call.callId, lineId, call.target.id, ...checked];
       const saved = await data.run<{ previous: string[] | null }>("add_checked", values);
-      return { content: { previous: saved.rows[0]?.previous ?? [] } };
+      return {
+        content: { previous: saved.rows[0]?.previous ?? [] },
+        ...linesOf(call.target.id, call.input.more),
+      };
     }
     const written = await data.run<{ previous: string[] | null }>("add_line", [
       call.callId,

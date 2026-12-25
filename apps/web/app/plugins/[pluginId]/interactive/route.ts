@@ -14,13 +14,23 @@ import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../lib/database";
 import { logEvent, logSettings } from "../../../../lib/log";
 import { ForbiddenError, requirePerson } from "../../../../lib/visitor";
-import { readBoundedText } from "../../read-body";
+import { isJson, readBoundedText } from "../../read-body";
 
 export const dynamic = "force-dynamic";
 
-/** The input and the four short fields around it. */
+/** The input and the short fields around it. */
 const MAX_BODY = MAX_INTERACTIVE_INPUT_BYTES + 1_024;
-const KEYS = new Set(["contactId", "operation", "input", "key"]);
+const KEYS = new Set(["contactId", "operation", "input", "key", "screen"]);
+
+/** The screen that asks, as Weft's own page around it names it. */
+function screenOf(value: unknown) {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
+  const { id, packageDigest, otherId, ...rest } = value as Record<string, unknown>;
+  if (typeof id !== "string" || typeof packageDigest !== "string" || Object.keys(rest).length)
+    return null;
+  if (otherId === undefined) return { id, packageDigest };
+  return typeof otherId === "string" ? { id, packageDigest, otherId } : null;
+}
 const STATUS: Readonly<Record<InteractiveRefusal, number>> = {
   invalid: 400,
   permission_lost: 403,
@@ -29,6 +39,8 @@ const STATUS: Readonly<Record<InteractiveRefusal, number>> = {
   plugin_invalid: 409,
   plugin_updated: 409,
   conflict: 409,
+  document_limit: 409,
+  names_hidden: 403,
   key_reused: 409,
   // The person has left: nobody reads this one.
   cancelled: 499,
@@ -37,15 +49,6 @@ const STATUS: Readonly<Record<InteractiveRefusal, number>> = {
   busy: 503,
   unavailable: 503,
 };
-
-/**
- * Whether the body says that it is JSON. A form of another page cannot send this type without a
- * question from the browser first, so it is a second guard beside the origin.
- */
-function isJson(request: Request): boolean {
-  const type = request.headers.get("content-type") ?? "";
-  return type.split(";", 1)[0]?.trim().toLowerCase() === "application/json";
-}
 
 function reply(answer: InteractiveAnswer, status?: number): Response {
   return Response.json(answer, {
@@ -87,6 +90,8 @@ export async function POST(
     const { contactId, operation, input, key } = body as Record<string, unknown>;
     if (Object.keys(body).some((name) => !KEYS.has(name)) || typeof contactId !== "string")
       return reply({ status: "invalid" });
+    const screen = "screen" in body ? screenOf(body.screen) : undefined;
+    if (screen === null) return reply({ status: "invalid" });
     return reply(
       await runInteractiveOperation(pool, host, company, person, {
         pluginId: (await params).pluginId,
@@ -94,6 +99,7 @@ export async function POST(
         operation,
         input,
         ...(key !== undefined && { key }),
+        ...(screen && { screen }),
         signal: request.signal,
       }),
     );

@@ -1,0 +1,90 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* The style of the panel plan. Weft checks it and writes it out again. */
+* {
+  box-sizing: border-box;
+}
+article {
+  --ink: #1f2933;
+  --edge: #52606d;
+  color: var(--ink);
+  line-height: 1.5;
+  max-width: 180mm;
+  margin: 0 auto;
+}
+h1 {
+  font-size: 1.6em;
+  line-height: 1.2;
+  margin: 0 0 0.4em;
+}
+h2 {
+  font-size: 1.15em;
+  margin: 1.4em 0 0.4em;
+  break-after: avoid;
+}
+figure {
+  margin: 1em 0;
+  break-inside: avoid;
+}
+figure svg {
+  width: 100%;
+  height: auto;
+  max-height: 90mm;
+}
+.board {
+  fill: #f0f4f8;
+  stroke: var(--edge);
+  stroke-width: 1;
+}
+.board-grain {
+  fill: none;
+  stroke: var(--edge);
+  stroke-width: 0.5;
+}
+.measure {
+  stroke: var(--ink);
+  stroke-width: 0.8;
+}
+.board-label {
+  fill: var(--ink);
+  font-size: 9px;
+}
+figcaption {
+  font-size: 0.9em;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-variant-numeric: tabular-nums;
+}
+caption {
+  text-align: start;
+  font-weight: 700;
+  padding: 0.3em 0;
+}
+th,
+td {
+  border-bottom: 1px solid var(--edge);
+  padding: 0.35em 0.5em;
+  text-align: start;
+}
+td:last-child,
+thead th:last-child {
+  text-align: end;
+}
+tr {
+  break-inside: avoid;
+}
+@media (max-width: 480px) {
+  th,
+  td {
+    padding: 0.3em 0.2em;
+  }
+}
+@media print {
+  article {
+    font-size: 11pt;
+  }
+  .board {
+    fill: none;
+  }
+}

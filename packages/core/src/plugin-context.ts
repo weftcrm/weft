@@ -15,7 +15,7 @@ const CONTACT_READ = "core.contact.read@1";
 const CONTACT_CREATED = "core.contact.created@1";
 const PLUGIN_RECORDS = "core.plugin.records@1";
 /** The two sets of database functions take the same arguments. */
-const recordFunction = (target: PluginContextTarget, name: "list" | "read" | "write") =>
+const recordFunction = (target: PluginContextTarget, name: "list" | "read" | "series" | "write") =>
   `weft.${target.interactive === undefined ? "plugin" : "interactive"}_record_${name}`;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN = /^[0-9a-f]{64}$/;
@@ -202,6 +202,20 @@ export async function releasePluginContext(
   );
 }
 
+/**
+ * Whether this person may start this now. The context is given back at once, and one that is not
+ * given back ends by itself in thirty seconds.
+ */
+export async function mayIssuePluginContext(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+): Promise<boolean> {
+  const token = await issuePluginContext(pool, target);
+  if (token === null) return false;
+  await releasePluginContext(pool, target, token).catch(() => undefined);
+  return true;
+}
+
 async function project<T>(
   pool: pg.Pool,
   target: PluginContextTarget,
@@ -327,6 +341,69 @@ export async function liveConsent(
   );
 }
 
+const START = "select weft.interactive_start($1,$2,$3) as start";
+/** What Weft tells an interactive operation when it starts. Neither the page nor the plugin gives it. */
+export interface InteractiveStart {
+  /** The branch of the contact. A contact always has exactly one. */
+  readonly site: string;
+  /** The contacts merged into this one, at every level, that own a record this job can read. */
+  readonly mergedFrom: readonly string[];
+  /** The record that proves the live consent, or null. The plugin sees only its key. */
+  readonly proof: {
+    readonly key: string;
+    /** The ids and versions of the proof and of its state. Another record can have the same key. */
+    readonly evidence: unknown;
+  } | null;
+  /** Only for an operation that makes a document and asks for them. Null when the person who asks
+   * may not read one of the three. */
+  readonly names?: {
+    readonly contact: string;
+    readonly site: string;
+    readonly operator: string;
+  } | null;
+}
+/** The start of an interactive operation, or null when the person has no right on the contact. */
+export async function interactiveStart(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  bounds?: PluginCallBounds,
+): Promise<InteractiveStart | null> {
+  return asPluginViewer(
+    pool,
+    target,
+    async (client) => {
+      const values = [tokenDigest(token), target.pluginId, target.targetId];
+      return (
+        (await client.query<{ start: InteractiveStart | null }>(START, values)).rows[0]?.start ??
+        null
+      );
+    },
+    bounds,
+  );
+}
+
+/** What Weft tells an ordinary records job when it starts, or null without a live context. */
+export async function recordsStart(
+  pool: pg.Pool,
+  target: PluginContextTarget,
+  token: string,
+  bounds?: PluginCallBounds,
+): Promise<Pick<InteractiveStart, "mergedFrom"> | null> {
+  return asPluginViewer(
+    pool,
+    target,
+    async (client) => {
+      const answer = await client.query<{ start: Pick<InteractiveStart, "mergedFrom"> | null }>(
+        "select weft.plugin_records_start($1,$2,$3) as start",
+        [tokenDigest(token), target.pluginId, target.targetId],
+      );
+      return answer.rows[0]?.start ?? null;
+    },
+    bounds,
+  );
+}
+
 /** An explicit projection. An unauthorized field refuses the whole request. */
 export async function projectPluginContact(
   pool: pg.Pool,
@@ -408,6 +485,7 @@ export type PluginRecordSeriesResult =
       readonly status: "ok";
       readonly items: readonly PluginRecordRow[];
       readonly highest: string | null;
+      readonly ids?: readonly string[];
     }
   | {
       readonly status:
@@ -634,7 +712,7 @@ export async function readPluginSeries(
       async (client) =>
         (
           await client.query<{ answer: PluginRecordSeriesResult }>(
-            "select weft.plugin_record_series($1, $2, $3, $4, $5) as answer",
+            `select ${recordFunction(target, "series")}($1, $2, $3, $4, $5) as answer`,
             [hash, target.pluginId, target.targetId, resource, prefix],
           )
         ).rows[0]?.answer,
@@ -819,6 +897,16 @@ export interface InteractiveCheck {
 export interface InteractiveJob {
   readonly read: Iterable<string>;
   readonly writes?: readonly PluginRecordWrite[];
+  /** The checked document of an operation that makes one. */
+  readonly document?: FrozenDocument;
+  /** What the job was given when it started. A record may name it. */
+  readonly start?: Omit<InteractiveStart, "names"> | undefined;
+}
+export interface FrozenDocument {
+  readonly id: string;
+  readonly template: string;
+  readonly lang: "en" | "it";
+  readonly content: string;
 }
 export type InteractiveCheckStatus =
   | "ready"
@@ -826,6 +914,7 @@ export type InteractiveCheckStatus =
   | "already_saved"
   | "key_reused"
   | "conflict"
+  | "document_limit"
   | "invalid"
   | "denied"
   | "consent_missing"
@@ -852,7 +941,7 @@ export async function checkInteractive(
   target: PluginContextTarget,
   token: string,
   check: InteractiveCheck,
-  { read, writes }: InteractiveJob = { read: [] },
+  { read, writes, document, start }: InteractiveJob = { read: [] },
   bounds?: PluginCallBounds,
 ): Promise<InteractiveCheckStatus> {
   const hash = tokenDigest(token);
@@ -882,6 +971,18 @@ export async function checkInteractive(
         if (!live || !isDeepStrictEqual(live.manifest, check.manifest))
           throw new CommitRefusedError("denied");
         if (live.status !== "ready") return live.status;
+        if (start !== undefined) {
+          const values = [hash, target.pluginId, target.targetId];
+          const now = (await client.query<{ start: InteractiveStart | null }>(START, values))
+            .rows[0]?.start;
+          const { names, ...held } = now ?? {};
+          // The person lost the right to read one of the names that the document now holds.
+          if (names === null) throw new CommitRefusedError("denied");
+          // The contact moved to another branch, or the consent holds with another proof or ended and
+          // came back, or a contact was merged or separated. The same call can start again with what
+          // holds now. A name may change: the document keeps the one it was made with.
+          if (!isDeepStrictEqual(held, start)) throw new CommitRefusedError("timeout");
+        }
         for (const write of writes ?? []) {
           bounds?.signal?.throwIfAborted();
           const status = (await queryRecordWrite(client, hash, target, write))?.status;
@@ -894,6 +995,22 @@ export async function checkInteractive(
                 : "denied",
           );
         }
+        if (!document) return live.status;
+        const saved = await client.query<{ status: string }>(
+          "select weft.personal_document_save($1,$2,$3,$4,$5,$6,$7) as status",
+          [
+            hash,
+            target.pluginId,
+            target.targetId,
+            document.id,
+            document.template,
+            document.lang,
+            document.content,
+          ],
+        );
+        const status = saved.rows[0]?.status;
+        if (status !== "saved")
+          throw new CommitRefusedError(status === "limit" ? "document_limit" : "denied");
         return live.status;
       },
       bounds,

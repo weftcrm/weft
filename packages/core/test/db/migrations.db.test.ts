@@ -143,7 +143,15 @@ const SHIPPED = [
   "0133_record_series",
   "0134_sheet_access",
   "0135_interactive_person",
-  "0136_contact_handover",
+  "0136_catalog_line_kinds",
+  "0137_linked_records",
+  "0138_quote_proposal",
+  "0139_settings_import",
+  "0140_conversation_alerts",
+  "0141_older_plugin_entries",
+  "0142_merged_contacts",
+  "0143_personal_documents",
+  "0144_contact_handover",
 ];
 
 const databases: TestDatabase[] = [];

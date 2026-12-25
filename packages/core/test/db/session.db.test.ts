@@ -200,10 +200,12 @@ describe("runtime connection check", () => {
     expect(late.migrations).toMatchObject({ applied: 129, upToDate: false });
     expect(late.functions.noGrant).toBe("");
     const { absent } = await missingFunctions(runtime, 10_000);
-    expect(absent.match(/function weft\.\w+/g)).toEqual(
+    // The database sorts these names by its own collation, so the test sorts them again.
+    expect(absent.match(/function weft\.\w+/g)?.sort()).toEqual(
       [
-        "contact_handover_for",
+        "catalog_line_kinds",
         "contact_hand_over",
+        "contact_handover_for",
         "contact_holder_for",
         "interactive_check",
         "interactive_consent",
@@ -211,16 +213,34 @@ describe("runtime connection check", () => {
         "interactive_person",
         "interactive_record_list",
         "interactive_record_read",
+        "interactive_record_series",
         "interactive_record_write",
         "interactive_runner_person",
+        "interactive_start",
+        "personal_document_counts",
+        "personal_document_export_live",
+        "personal_document_read",
+        "personal_document_remove",
+        "personal_document_save",
+        "personal_document_use",
+        "personal_documents_of",
+        "plugin_import_lock",
+        "plugin_import_record",
+        "plugin_import_version",
+        "plugin_imports",
         "plugin_record_series",
+        "plugin_records_start",
         "price_link",
+        "price_seen",
         "price_withdraw",
         "quote_line_add_checked",
         "quote_line_offer",
+        "quote_proposal",
+        "quote_proposal_place",
+        "quote_proposal_start",
       ].map((name) => `function weft.${name}`),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+6$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+25$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);
