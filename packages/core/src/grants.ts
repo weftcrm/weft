@@ -672,7 +672,14 @@ const WEB_CORE = [
   "function weft.company_theme_set(p_call uuid, p_expected_revision uuid, p_accent text, p_label text, p_font text, p_size text, p_radius integer): EXECUTE",
 ];
 
-const WEB_ONLY = new Set([...WEB_CORE, ...WEB_CATALOG, ...WEB_DEAL, ...WEB_QUOTE, ...WEB_PLUGINS]);
+const WEB_ONLY = new Set([
+  ...WEB_CORE,
+  ...WEB_CATALOG,
+  ...WEB_DEAL,
+  ...WEB_QUOTE,
+  ...WEB_PLUGINS,
+  ...ROOM_GRANTS,
+]);
 
 // These grants never accept a person proof.
 export const OAUTH_BACKCHANNEL: readonly string[] = [

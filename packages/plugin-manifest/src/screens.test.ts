@@ -128,6 +128,45 @@ describe("screens", () => {
     );
   });
 
+  it("takes a scene only in closed values, and names its fields to the owner", () => {
+    const object = (properties: Any) => ({ ...closed, properties });
+    const width = { type: "integer", minimum: 0, maximum: 500 };
+    const model = { type: "string", maxLength: 10, enum: ["oak", "pine"] };
+    const list = (items: Any) => ({ type: "array", maxItems: 6, items });
+    const scene = object({ model, open: { type: "boolean" }, panels: list(object({ width })) });
+    const good = card([{ ...screen, scene }]);
+    expect(issue(good)).toBe("ok");
+    expect(validate(good)).toBe(true);
+    const { summary } = checkManifest(good) as { summary: { en: string; it: string } };
+    expect(summary.en).toContain(
+      'It can ask for: "panels.estimate@1". It can show these values in a second window, for ' +
+        'example on a television: "model", "open" and "panels[].width". Check that none of them ' +
+        "says who the person is. What a person types there",
+    );
+    expect(summary.it).toContain(
+      'Può mostrare in una seconda finestra, per esempio su un televisore, questi valori: "model", ' +
+        '"open" e "panels[].width".',
+    );
+    expect(JSON.stringify(checkManifest(card([screen])))).not.toContain("second window");
+
+    // A text without its list could hold a name, wherever it is.
+    const free = { type: "string", maxLength: 40 };
+    for (const [name, wrong] of Object.entries({
+      "free text": object({ model: free }),
+      "free text in a list": object({ panels: list(object({ name: free })) }),
+      "a number without its ends": object({ width: { type: "number", minimum: 0 } }),
+      "no field": object({}),
+    }))
+      expect(issue(card([{ ...screen, scene: wrong }])), name).toBe(
+        "value manifest.screens[0].scene",
+      );
+    for (const wrong of [model, list(model), { ...scene, additionalProperties: true }, null, {}]) {
+      const input = card([{ ...screen, scene: wrong }]);
+      expect(issue(input), JSON.stringify(wrong)).not.toBe("ok");
+      expect(validate(input), JSON.stringify(wrong)).toBe(false);
+    }
+  });
+
   it("finds text that could end or change the element around a file", () => {
     for (const text of ["</script>", "x</SCRIPT x", "<!--"])
       expect(screenFileProblem("script", text)).toBe(true);

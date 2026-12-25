@@ -21,6 +21,10 @@ import { KEYED } from "./keyed";
 
 /** The longest message, in characters: the input of an operation and the few words around it. */
 const MAX_MESSAGE = 70_000;
+/** The largest scene, as JSON text. Weft's page counts it again, in bytes. */
+export const MAX_SCENE = 64 * 1024;
+/** About three scenes a second leave: a slider makes many more, and the page counts messages. */
+const SCENE_EVERY_MS = 340;
 /** The page around the frame gives up after two minutes. This is for a page that says nothing. */
 const ANSWER_WITHIN_MS = 130_000;
 
@@ -80,19 +84,76 @@ const opened = new Promise((resolve) => { open = resolve; });
 const post = (text, id = ++last) => { port ? port.postMessage(text) : early.set(id, text); };
 const send = (message) => post(JSON.stringify(message));
 const receive = ({ data }) => {
+  // The only thing that is not text is the font of the company.
+  if (typeof data !== "string") return void letters(data);
   const message = JSON.parse(data);
   if (message.type === "ping") send({ type: "pong" });
-  if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: message.colorScheme, view: message.view, proposalKeys: message.proposalKeys }));
+  if (message.type === "theme" || message.type === "open") wear(message.theme);
+  if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: theme.mode, view: message.view, theme, proposalKeys: message.proposalKeys }));
   if (message.type === "answer") settle(message.id, message.answer);
+  if (message.type === "scene") {
+    scene = message.scene;
+    for (const listener of viewers) draw(listener);
+  }
   if (message.type === "second") {
+    lost = message.status === "second_lost";
     second = Object.freeze({ status: message.status });
     for (const listener of listeners) tell(listener);
   }
+};
+// The look of the company: for the style as custom properties, for the script as a frozen object.
+let theme, face;
+const { FontFace } = window, dressers = [];
+const wear = (given) => {
+  theme = Object.freeze({ ...given, colors: Object.freeze(given.colors) });
+  const { style } = document.documentElement;
+  for (const [name, value] of Object.entries(theme.colors)) style.setProperty("--weft-" + name, value);
+  style.setProperty("--weft-radius", theme.radius + "px");
+  style.setProperty("--weft-font", '"weft\\u00b7company",system-ui,sans-serif');
+  style.setProperty("--weft-text-scale", theme.textScale);
+  for (const listener of dressers) show(listener);
+};
+const show = (listener) => void Promise.resolve(theme).then(listener);
+// A text changes its width with the font, so the listeners hear of it too.
+const letters = async (bytes) => {
+  const next = await new FontFace("weft\\u00b7company", bytes, { weight: "100 900" }).load();
+  if (face) document.fonts.delete(face);
+  document.fonts.add(face = next);
+  for (const listener of dressers) show(listener);
 };
 // Whether a second contact sits there, and never who it is.
 let second;
 const listeners = [];
 const tell = (listener) => void Promise.resolve(second).then(listener);
+// The second window. Each listener gets a copy of its own, and only the newest scene.
+let inWindow = false, scene, lost = false, next, sending = false;
+const viewers = [];
+const draw = (listener) => void Promise.resolve(JSON.parse(JSON.stringify(scene))).then(listener);
+// The newest scene waits for its turn, and takes the place of the one that waits. The text is made
+// at once, because the script can go on changing its object. A value that cannot be shown empties
+// the window: the picture of before would say something that is no longer true.
+const present = (value) => new Promise((resolve) => {
+  if (inWindow) return resolve({ status: "invalid" });
+  let made = null, good = false;
+  try {
+    const text = JSON.stringify(value);
+    if (text.length <= ${MAX_SCENE}) made = JSON.parse(text);
+    good = value === null || (made !== null && typeof made === "object" && !Array.isArray(made));
+  } catch {}
+  if (next) next.resolve({ status: "replaced" });
+  // A scene from before the loss of the second contact must not come after it.
+  next = { message: { type: "show", scene: good ? made : null, lost }, good, resolve };
+  if (!sending) flush();
+});
+const flush = async () => {
+  sending = !!next;
+  if (!next) return;
+  const { message, good, resolve } = next;
+  next = undefined;
+  setTimeout(flush, ${SCENE_EVERY_MS});
+  const answer = await ask(message);
+  resolve(!good && answer.status === "ok" ? { status: "invalid" } : answer);
+};
 // A call that has its answer is over: what still waits for the port must not leave after it.
 const settle = (id, answer) => {
   early.delete(id);
@@ -102,6 +163,8 @@ const settle = (id, answer) => {
 const finish = () => {
   over = true;
   for (const id of [...waiting.keys()]) settle(id, { status: "lost" });
+  if (next) next.resolve({ status: "lost" });
+  next = undefined;
 };
 addEventListener("pagehide", finish);
 addEventListener("message", (event) => {
@@ -109,6 +172,9 @@ addEventListener("message", (event) => {
   if (port || event.source !== parent || !event.ports[0]) return;
   port = event.ports[0];
   port.onmessage = receive;
+  // The second window only shows: what was asked before this moment ends here.
+  inWindow = event.data === "scene";
+  if (inWindow) for (const id of [...waiting.keys()]) settle(id, { status: "invalid" });
   send({ type: "ready" });
   for (const text of early.values()) post(text);
   early.clear();
@@ -118,7 +184,9 @@ ${KEYED}
 const fits = ({ type, operation, input, person, lines, options }) =>
   type === "call"
     ? typeof operation === "string" && input !== null && typeof input === "object" && !Array.isArray(input) && (person === "first" || person === "second")
-    : type === "askSecond" || (Array.isArray(lines) && (type === "propose" || keyed(options)));
+    : type === "propose"
+      ? Array.isArray(lines)
+      : type !== "proposeKey" || (Array.isArray(lines) && keyed(options));
 // Always ends: with an answer, at once for a value that cannot be sent, when the time is over, or
 // with the view. A person who looks for a contact has all the time.
 const ask = (message, timed = true) => new Promise((resolve) => {
@@ -128,7 +196,7 @@ const ask = (message, timed = true) => new Promise((resolve) => {
     const written = JSON.stringify({ ...message, id });
     if (fits(JSON.parse(written))) text = written;
   } catch {}
-  if (text === undefined || text.length > ${MAX_MESSAGE}) return resolve({ status: "invalid" });
+  if (inWindow || text === undefined || text.length > ${MAX_MESSAGE}) return resolve({ status: "invalid" });
   if (over) return resolve({ status: "lost" });
   waiting.set(id, resolve);
   if (timed) setTimeout(settle, ${ANSWER_WITHIN_MS}, id, { status: "lost" });
@@ -143,8 +211,17 @@ const weft = Object.freeze({
     listeners.push(listener);
     if (second) tell(listener);
   },
+  onTheme: (listener) => {
+    dressers.push(listener);
+    if (theme) show(listener);
+  },
   // A wrong second argument is refused: it must not become a proposal without its key.
   propose: (lines, options) => ask(options === undefined ? { type: "propose", lines } : { type: "proposeKey", lines, options }),
+  show: present,
+  onScene: (listener) => {
+    viewers.push(listener);
+    if (scene) draw(listener);
+  },
   close: () => {
     finish();
     send({ type: "close" });

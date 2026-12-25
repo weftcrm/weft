@@ -13,6 +13,7 @@ import {
   MANIFEST_SCHEMA,
   MAX_STYLE_BYTES,
   STYLE_LIMITS,
+  THEME_VARIABLES,
 } from "./index.ts";
 
 type Any = Record<string, unknown>;
@@ -465,6 +466,33 @@ describe("the style of a document", () => {
       "--weft-a",
     ])
       expect(rule(`${property}:none`), property).toBe("property style.rules[0].declarations[0]");
+  });
+
+  it("reads the look of the company by its exact names, and never sets it", () => {
+    expect(THEME_VARIABLES).toHaveLength(26);
+    for (const name of THEME_VARIABLES) {
+      expect(rule(`color:var(${name})`)).toBe(`p{color:var(${name})}`);
+      expect(rule(`${name}:red`), name).toBe("property style.rules[0].declarations[0]");
+      // One letter more, one less, or another case is another name.
+      for (const other of [`${name}a`, `${name}-a`, name.slice(0, -1), name.toUpperCase()])
+        expect(rule(`color:var(${other})`), other).toBe("style style.rules[0].declarations[0]");
+    }
+    expect(rule("font-size:calc(1rem * var(--weft-text-scale))")).toBe(
+      "p{font-size:calc(1rem * var(--weft-text-scale))}",
+    );
+    expect(rule("font-family:var(--weft-font,serif)")).toBe(
+      "p{font-family:var(--weft-font,serif)}",
+    );
+    for (const declaration of [
+      "color:--weft-text-primary",
+      "color:max(--weft-text-primary)",
+      "--ink:var(--weft-text-primary)",
+      "display:var(--weft-font)",
+      'font-family:"weft\u00b7document"',
+      "font-family:weft\u00b7document",
+      "color:var(--weft-inner)",
+    ])
+      expect(rule(declaration), declaration).toMatch(/^style style\.rules/);
   });
 
   it("refuses selectors and rules outside its grammar", () => {

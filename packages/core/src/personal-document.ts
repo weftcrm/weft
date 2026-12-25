@@ -12,6 +12,7 @@ import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
 import type { DocumentTemplate } from "./plugin-integrity/document.ts";
 import { UUID } from "./plugin-runner/protocol.ts";
+import { themeVars } from "./plugin-theme.ts";
 
 /** A text, or the element, its attributes, its custom properties and its children. */
 export type DrawnNode =
@@ -28,16 +29,27 @@ export interface DrawnDocument {
   /** One hidden drawing with the outlines that cut the others, when there are any. */
   readonly clips?: DrawnNode;
   readonly style: string;
-  readonly fonts: DocumentTemplate["fonts"];
+  /** The look of the company as it was, for the element around the body. */
+  readonly vars: Readonly<Record<string, string>>;
+  readonly fonts: readonly {
+    readonly family: string;
+    /** One weight, or the two ends of a font that has them all. */
+    readonly weight: number | string;
+    readonly style: "normal" | "italic";
+    readonly data: string;
+  }[];
 }
 
 /** No name of an author starts with `weft`, so this one is never theirs. */
 const CLIP = "weft-clip-";
+/** The font of the company in a document. No style of an author can write the dot in the middle. */
+const COMPANY_FONT = "weft\u00b7document";
 
 /** Puts the frozen content and its template together. Throws for what the lists do not hold. */
 export function drawDocument(content: string, template: string): DrawnDocument {
   const document = JSON.parse(content) as PersonalDocument;
-  const { style, drawings, fonts } = JSON.parse(template) as DocumentTemplate;
+  const frozen = JSON.parse(template) as DocumentTemplate;
+  const { style, drawings, theme, themeFont } = frozen;
   const shapes = { ...drawings?.shapes, ...document.shapes };
   const clips = { ...drawings?.clips, ...document.clips };
   const draw = (node: DocumentNode): DrawnNode => {
@@ -82,7 +94,13 @@ export function drawDocument(content: string, template: string): DrawnDocument {
       clips: ["svg", { "aria-hidden": "true", width: "0", height: "0" }, {}, outlines],
     }),
     style,
-    fonts,
+    vars: theme ? themeVars(theme, COMPANY_FONT) : {},
+    fonts: themeFont
+      ? [
+          ...frozen.fonts,
+          { family: COMPANY_FONT, weight: "100 900", style: "normal", data: themeFont },
+        ]
+      : frozen.fonts,
   };
 }
 
@@ -117,7 +135,8 @@ export function documentFile(document: DrawnDocument, title: string): string {
   const hidden = document.clips
     ? `<div style="position:absolute;width:0;height:0;overflow:hidden">${write(document.clips)}</div>`
     : "";
-  return `<!doctype html><html lang="${document.lang}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>${faces.join("")}body{margin:0;padding:1.25rem;${DOCUMENT_BASE}}${DOCUMENT_SHEET}@media print{body{padding:0}}${document.style}</style></head><body>${document.body.map(write).join("")}${hidden}</body></html>`;
+  const look = Object.entries(document.vars).map(([key, value]) => `${key}:${value};`);
+  return `<!doctype html><html lang="${document.lang}"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; font-src data:"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escapeHtml(title)}</title><style>${faces.join("")}body{margin:0;padding:1.25rem;${DOCUMENT_BASE}${look.join("")}}${DOCUMENT_SHEET}@media print{body{padding:0}}${document.style}</style></head><body>${document.body.map(write).join("")}${hidden}</body></html>`;
 }
 
 export const DOCUMENT_TITLE = Object.freeze({ en: "Your document", it: "Il tuo documento" });

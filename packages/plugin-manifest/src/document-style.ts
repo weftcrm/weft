@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 
 import { DOCUMENT_TAGS, type DocumentProblem } from "./document-tree.ts";
+import { THEME_VARIABLES } from "./plugin-theme.ts";
 
 /**
  * The style of a personal document. It is read with a small grammar of its own and written out
@@ -92,7 +93,9 @@ const tags = new Set(
   [...DOCUMENT_TAGS.html, ...DOCUMENT_TAGS.svg].filter((tag) => tag !== "shape"),
 );
 
+/** A property of the author. The ones of Weft can be read, by their exact names, and never set. */
 const customName = /^--(?!weft)[a-z][a-z0-9-]{0,39}$/;
+const ofWeft = new Set(THEME_VARIABLES);
 const token =
   /^(?:"[A-Za-z0-9 _-]{1,60}"|#[0-9a-f]{3,8}(?![0-9a-z-])|[+-]?(?:\d{1,5}(?:\.\d{1,6})?|\.\d{1,6})(?:%|[a-z]{1,4})?(?![0-9a-z.%-])|-?-?[a-z][a-z0-9-]*\(?|[(),/*+]|-(?= ))/i;
 
@@ -118,8 +121,8 @@ function readValue(property: string, source: string): string | undefined {
       if ((unit && !units.has(unit)) || Math.abs(Number.parseFloat(found)) > STYLE_LIMITS.number)
         return undefined;
     } else if (found.startsWith("--")) {
-      if (open.at(-1) !== "var" || !customName.test(found) || !out.endsWith("var("))
-        return undefined;
+      if (open.at(-1) !== "var" || !out.endsWith("var(")) return undefined;
+      if (!customName.test(found) && !ofWeft.has(found)) return undefined;
     } else if (found.endsWith("(")) {
       const called = found === "(" ? "" : lower.slice(0, -1);
       // A bare bracket groups a sum, so it only stands inside a function.

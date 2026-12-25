@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What the page builds and what the exported file holds, from one frozen document.
-import { checkPersonalDocument, DOCUMENT_TAGS } from "@weft/plugin-manifest";
+import { checkPersonalDocument, DOCUMENT_TAGS, THEME_VARIABLES } from "@weft/plugin-manifest";
+import { PRESETS } from "@weft/theme";
 import { describe, expect, it } from "vitest";
 import { documentFile, drawDocument, exportedDocuments } from "../src/personal-document.ts";
+import { pluginTheme } from "../src/plugin-theme.ts";
 
 const template = (patch: object = {}) =>
   JSON.stringify({ style: "p{color:#123456}", fonts: [], ...patch });
@@ -61,6 +63,7 @@ describe("a frozen document", () => {
         [["clipPath", { id: "weft-clip-edge" }, {}, [["rect", { width: "4" }, {}, []]]]],
       ],
       style: "p{color:#123456}",
+      vars: {},
       fonts: [],
     });
   });
@@ -108,6 +111,29 @@ describe("a frozen document", () => {
     const text = "&lt;/style&gt;&lt;script&gt;x()&lt;/script&gt;&amp;amp;&quot;'";
     expect(file).toContain(`<h1>${text}</h1>`);
     expect(file).toContain(`<nav aria-label="${text}">`);
+  });
+
+  it("has the look of the company that was frozen with it, also in the file", () => {
+    const theme = pluginTheme(PRESETS.warm, "light");
+    const own = { family: "Plan Sans", weight: 700, style: "normal", data: "d09GMg==" };
+    const drawn = draw([["h1", "Plan"]], {}, { theme, themeFont: "d09GMkE=", fonts: [own] });
+    expect(Object.keys(drawn.vars)).toEqual([...THEME_VARIABLES]);
+    expect(drawn.vars).toMatchObject({
+      "--weft-accent-default": "#B4532A",
+      "--weft-radius": "10px",
+      "--weft-font": '"weft·document",system-ui,sans-serif',
+      "--weft-text-scale": "1.12",
+    });
+    const face = { family: "weft·document", weight: "100 900", style: "normal", data: "d09GMkE=" };
+    expect(drawn.fonts).toEqual([own, face]);
+    const file = documentFile(drawn, "Your document");
+    for (const [name, value] of Object.entries(drawn.vars))
+      expect(file).toContain(`${name}:${value};`);
+    expect(file).toContain('font-family:"weft·document";font-weight:100 900;font-style:normal');
+    // A document from before has neither, and looks as it did.
+    const before = draw([["h1", "Plan"]]);
+    expect([before.vars, before.fonts]).toEqual([{}, []]);
+    expect(documentFile(before, "Your document")).not.toContain("--weft");
   });
 
   it("knows every element of the lists", () => {
