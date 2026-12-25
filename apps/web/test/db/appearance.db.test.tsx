@@ -22,7 +22,7 @@ import {
   withCompany,
 } from "@weft/core";
 import { createTestDatabase, type TestDatabase } from "@weft/core/testing";
-import { PRESETS, themeVariables } from "@weft/theme";
+import { FONTS, PRESETS, themeVariables } from "@weft/theme";
 import { hashPassword } from "better-auth/crypto";
 import { NextRequest } from "next/server";
 import type pg from "pg";
@@ -30,6 +30,7 @@ import { isValidElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as authPost } from "../../app/api/auth/[...all]/route";
+import { GET as fontRoute } from "../../app/appearance/font/route";
 import { GET as appearanceRoute } from "../../app/appearance/route";
 import { undoHistoryAction } from "../../app/history/actions";
 import RootLayout from "../../app/layout";
@@ -491,6 +492,25 @@ describe("appearance on the web", () => {
     as(full.luca);
     expect((await appearanceRoute()).status).toBe(200);
   });
+});
+
+it("gives the four fonts of Weft to a person who signed in, and no other file", async () => {
+  const ask = (key: string | undefined, cookie = full.luca) =>
+    fontRoute(
+      new Request(`${BASE}/appearance/font${key === undefined ? "" : `?key=${key}`}`, {
+        headers: cookie ? { cookie } : {},
+      }),
+    );
+  for (const key of FONTS) {
+    const answer = await ask(key);
+    expect([answer.status, answer.headers.get("content-type")], key).toEqual([200, "font/woff2"]);
+    // Only the browser of this person may keep it.
+    expect(answer.headers.get("cache-control")).toBe("private, max-age=86400");
+    expect(Buffer.from(await answer.arrayBuffer()).toString("latin1", 0, 4)).toBe("wOF2");
+  }
+  for (const key of [undefined, "", "jetbrains-mono", "Inter", "inter%00", "..%2Ffonts%2Finter"])
+    expect((await ask(key)).status, String(key)).toBe(404);
+  for (const key of ["inter", "other"]) expect((await ask(key, "")).status, key).toBe(403);
 });
 
 // The two Settings features share the signed-in test fixture.

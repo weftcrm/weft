@@ -6,6 +6,7 @@ import {
   isWoff2,
   MAX_FONT_BYTES,
   type ManifestPersonalDocument,
+  type PluginTheme,
   screenFile,
 } from "@weft/plugin-manifest";
 
@@ -21,6 +22,10 @@ export interface DocumentTemplate {
     /** WOFF2 in base64. */
     readonly data: string;
   }[];
+  /** The look of the company when the document was made. Missing in the documents from before. */
+  readonly theme?: PluginTheme;
+  /** The font of the company, WOFF2 in base64, only when the style uses it. */
+  readonly themeFont?: string;
 }
 
 /** The files that a card names for one document, by their path in the signed inventory. */

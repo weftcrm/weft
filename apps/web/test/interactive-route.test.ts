@@ -2,6 +2,7 @@
 import type { InteractiveAnswer, InteractiveRefusal } from "@weft/core";
 import { beforeEach, expect, it, vi } from "vitest";
 import { POST } from "../app/plugins/[pluginId]/interactive/route";
+import { companyFont } from "../lib/company-font";
 import { ForbiddenError } from "../lib/visitor";
 
 const mocks = vi.hoisted(() => ({
@@ -61,11 +62,14 @@ it("passes one call of the signed-in person to the host and stores no answer in 
   expect(response.status).toBe(200);
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   expect(await response.json()).toEqual({ status: "ok", output: { total: 1 } });
-  expect(mocks.run).toHaveBeenCalledExactlyOnceWith("business", "jobs", "company", person, {
-    ...body,
-    pluginId: "com.example.panels",
-    signal: request.signal,
-  });
+  expect(mocks.run).toHaveBeenCalledExactlyOnceWith(
+    "business",
+    "jobs",
+    "company",
+    person,
+    { ...body, pluginId: "com.example.panels", signal: request.signal },
+    { font: companyFont },
+  );
 });
 
 it("passes the screen that asks, and only in its own closed form", async () => {

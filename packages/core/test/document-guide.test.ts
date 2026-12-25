@@ -19,8 +19,13 @@ import {
   STYLE_UNITS,
   STYLE_VALUES,
   STYLE_WORDS,
+  THEME_COLORS,
+  THEME_VARIABLES,
+  type ThemeColor,
 } from "@weft/plugin-manifest";
+import { DEFAULT_THEME, LABELS, MODES, ratio, SWATCHES, themeCorrection } from "@weft/theme";
 import { describe, expect, it } from "vitest";
+import { pluginTheme } from "../src/plugin-theme.ts";
 
 describe("the guide on personal documents", () => {
   const guide = readFileSync(
@@ -107,6 +112,45 @@ describe("the guide on personal documents", () => {
         ],
         name,
       ).toEqual(Array(9).fill(free));
+  });
+
+  it("names the look of the company, and every pair that it promises can be read", () => {
+    expect(block("Colours of the theme")).toEqual([THEME_COLORS.join(" ")]);
+    for (const name of THEME_VARIABLES.slice(THEME_COLORS.length)) expect(guide).toContain(name);
+    const promised = (title: string) =>
+      (block(title) ?? []).flatMap((line) => {
+        const [front, back] = line.split(" on ").map((names) => names.split(" ")) as [
+          ThemeColor[],
+          ThemeColor[],
+        ];
+        return front.flatMap((f) => back.map((b) => [f, b] as const));
+      });
+    const [text, parts] = ["Pairs with contrast 4.5 to 1", "Pairs with contrast 3 to 1"].map(
+      promised,
+    );
+    expect([text?.length, parts?.length]).toEqual([41, 11]);
+    // Every colour of a coarse grid that the owner could save, with each label, and the ready ones.
+    const steps = ["00", "33", "66", "99", "CC", "FF"];
+    const grid = steps.flatMap((r) => steps.flatMap((g) => steps.map((b) => `#${r}${g}${b}`)));
+    let themes = 0;
+    for (const accent of [...grid, ...SWATCHES.map(({ hex }) => hex)])
+      for (const label of LABELS) {
+        if (!themeCorrection(accent, label).canApply) continue;
+        themes++;
+        for (const mode of MODES) {
+          const { colors } = pluginTheme({ ...DEFAULT_THEME, accent, label }, mode);
+          for (const [pairs, least] of [
+            [text, 4.5],
+            [parts, 3],
+          ] as const)
+            for (const [front, back] of pairs ?? [])
+              expect(
+                ratio(colors[front], colors[back]),
+                `${accent} ${label} ${mode}: ${front} on ${back}`,
+              ).toBeGreaterThanOrEqual(least);
+        }
+      }
+    expect(themes).toBeGreaterThan(100);
   });
 
   it("gives the limits and explains every problem", () => {

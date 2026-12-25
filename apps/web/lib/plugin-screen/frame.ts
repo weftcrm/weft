@@ -79,14 +79,37 @@ const opened = new Promise((resolve) => { open = resolve; });
 const post = (text, id = ++last) => { port ? port.postMessage(text) : early.set(id, text); };
 const send = (message) => post(JSON.stringify(message));
 const receive = ({ data }) => {
+  // The only thing that is not text is the font of the company.
+  if (typeof data !== "string") return void letters(data);
   const message = JSON.parse(data);
   if (message.type === "ping") send({ type: "pong" });
-  if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: message.colorScheme, view: message.view }));
+  if (message.type === "theme" || message.type === "open") wear(message.theme);
+  if (message.type === "open") open(Object.freeze({ locale: message.locale, colorScheme: theme.mode, view: message.view, theme }));
   if (message.type === "answer") settle(message.id, message.answer);
   if (message.type === "second") {
     second = Object.freeze({ status: message.status });
     for (const listener of listeners) tell(listener);
   }
+};
+// The look of the company: for the style as custom properties, for the script as a frozen object.
+let theme, face;
+const { FontFace } = window, dressers = [];
+const wear = (given) => {
+  theme = Object.freeze({ ...given, colors: Object.freeze(given.colors) });
+  const { style } = document.documentElement;
+  for (const [name, value] of Object.entries(theme.colors)) style.setProperty("--weft-" + name, value);
+  style.setProperty("--weft-radius", theme.radius + "px");
+  style.setProperty("--weft-font", '"weft\\u00b7company",system-ui,sans-serif');
+  style.setProperty("--weft-text-scale", theme.textScale);
+  for (const listener of dressers) show(listener);
+};
+const show = (listener) => void Promise.resolve(theme).then(listener);
+// A text changes its width with the font, so the listeners hear of it too.
+const letters = async (bytes) => {
+  const next = await new FontFace("weft\\u00b7company", bytes, { weight: "100 900" }).load();
+  if (face) document.fonts.delete(face);
+  document.fonts.add(face = next);
+  for (const listener of dressers) show(listener);
 };
 // Whether a second contact sits there, and never who it is.
 let second;
@@ -140,6 +163,10 @@ const weft = Object.freeze({
   onSecond: (listener) => {
     listeners.push(listener);
     if (second) tell(listener);
+  },
+  onTheme: (listener) => {
+    dressers.push(listener);
+    if (theme) show(listener);
   },
   propose: (lines) => ask({ type: "propose", lines }),
   close: () => {

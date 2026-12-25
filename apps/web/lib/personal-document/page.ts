@@ -13,11 +13,11 @@
 // The title is neutral, also in the tab, on paper and in the name of a saved file. The address
 // holds two identifiers and nothing else, or the secret of the link after the `#`.
 import { randomBytes } from "node:crypto";
-import { DOCUMENT_BASE, DOCUMENT_SHEET, DOCUMENT_TITLE } from "@weft/core";
+import { DOCUMENT_BASE, DOCUMENT_SHEET, DOCUMENT_TITLE, type PluginThemes } from "@weft/core";
 import type { Locale } from "../../i18n/locale";
 import { translator } from "../../i18n/translate";
-import { STANDALONE_COLORS } from "../../ui/standalone";
 import { ASK } from "../plugin-screen/ask";
+import { DRESS, dress, WEFT_THEMES } from "../plugin-screen/dress";
 import { SCREEN_HEADERS } from "../plugin-screen/frame";
 import { escapeHtml } from "../refusal";
 
@@ -28,12 +28,13 @@ export const DOCUMENT_HEADERS = {
 };
 
 // `contain` keeps every box of the document inside its own place, and the bar and the part of the
-// link are painted above it. The font of the bar is a word of the browser, so no font of a
-// document can take its name.
-const STYLE = `${STANDALONE_COLORS}
+// link are painted above it. No font of a document can take the name of the font of the bar. Both
+// have the look of the company as it is today, with its text size: the document keeps its own.
+const STYLE = `
 *{box-sizing:border-box}
 html{background:#fff}
-body{margin:0;min-height:100vh;color:var(--text-primary);font:1rem/1.4 system-ui,sans-serif}
+body{margin:0;min-height:100vh;color:var(--text-primary);font:1rem/1.4 var(--letters)}
+header,#share{font-size:calc(1rem*var(--text-scale))}
 header{position:sticky;top:0;left:0;z-index:2;display:flex;flex-wrap:wrap;align-items:center;gap:0 1rem;min-height:48px;padding:0 max(.875rem,env(safe-area-inset-right)) 0 max(.875rem,env(safe-area-inset-left));background:var(--bg-chrome);border-bottom:1px solid var(--line-default)}
 header>:first-child{margin-right:auto}
 a,button{display:inline-flex;align-items:center;min-height:44px;padding:0 .75rem;border:1px solid transparent;border-radius:var(--corner);background:none;color:var(--text-primary);font:inherit;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
@@ -44,17 +45,17 @@ button:disabled{opacity:.5;cursor:default}
 #status:not(:empty){padding-block:.5rem}
 #share{position:relative;z-index:1;display:grid;gap:.75rem;justify-items:start;padding:1.25rem .875rem;background:var(--bg-surface);border-bottom:1px solid var(--line-default)}
 #share h2,#share p{margin:0;max-width:42rem}
-#share h2{font-size:1.25rem}
+#share h2{font-size:1.25em}
 #shown{display:grid;gap:.75rem;width:100%}
 #code{display:block;width:min(34rem,100%,80vh);background:#fff}
-#until{font-size:1.25rem;font-weight:600}
+#until{font-size:1.25em;font-weight:600}
 #about{display:grid;gap:.75rem;align-content:center}
 @media(min-width:62rem){#shown{grid-template-columns:min(34rem,80vh) minmax(0,34rem)}}
 #shown label{display:grid;gap:.25rem;max-width:34rem}
 #address{min-height:44px;width:100%;padding:0 .75rem;border:1px solid var(--line-control);border-radius:var(--corner);background:var(--bg-surface);color:inherit;font:inherit}
 .row{display:flex;flex-wrap:wrap;gap:.5rem}
 .plain{background:none;border-color:var(--line-control);color:var(--text-primary)}
-main{position:relative;z-index:0;isolation:isolate;contain:layout;padding:1.25rem;${DOCUMENT_BASE}}
+main{color-scheme:light;position:relative;z-index:0;isolation:isolate;contain:layout;padding:1.25rem;${DOCUMENT_BASE}}
 [hidden]{display:none!important}
 ${DOCUMENT_SHEET}
 @media print{header,#share{display:none}}@media print{main{contain:none;padding:0}main.paper{display:block!important}}
@@ -155,6 +156,9 @@ const OPEN_WITHIN = 20 * SECOND, ANSWER_WITHIN = 5 * SECOND;
 const nonce = document.currentScript.nonce;
 const el = (id) => document.getElementById(id);
 const text = JSON.parse(el("text").textContent);
+// The bar follows the theme. The document has the values that were frozen with it.
+${DRESS}
+const changed = () => {};
 const say = (words) => { if (el("status").textContent !== words) el("status").textContent = words; };
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const main = el("document"), print = el("print"), again = el("again");
@@ -194,6 +198,7 @@ function clear() {
   built = false;
   root.replaceChildren();
   document.fonts.clear();
+  if (face) document.fonts.add(face);
 }
 function gone() {
   over = true;
@@ -222,6 +227,7 @@ const fill = async (made) => {
   style.textContent = made.style;
   const body = document.createElement("div");
   body.lang = made.lang;
+  for (const [name, value] of Object.entries(made.vars)) body.style.setProperty(name, value);
   body.append(...made.body.map((node) => build(node, HTML)));
   const parts = [style, body];
   if (made.clips) {
@@ -270,6 +276,8 @@ async function check() {
     nextCheck = started + CHECK_EVERY;
     again.hidden = true;
     say(notice);
+    // Without a theme in the answer the bar keeps the one it has.
+    if (answer.reply && answer.reply.themes) dress(answer.reply.themes);
     draw();
   } else {
     next();
@@ -354,6 +362,7 @@ root.addEventListener("click", (event) => {
   target.focus({ preventScroll: true });
   target.scrollIntoView();
 });
+if (text.themes) dress(text.themes);
 ${share}
 check();
 setInterval(tick, SECOND);
@@ -377,8 +386,11 @@ const SHARE_WORDS = [
 function page(
   locale: Locale,
   start: string,
-  words?: Record<string, string | boolean>,
-  share = false,
+  {
+    words,
+    themes,
+    share = false,
+  }: { words?: Record<string, unknown>; themes?: PluginThemes | undefined; share?: boolean },
 ): Response {
   const t = translator(locale);
   const e = (key: Parameters<typeof t>[0]) => escapeHtml(t(key));
@@ -395,7 +407,7 @@ function page(
     ? `${panel}<main id="document" hidden></main><noscript>${e("document.noScript")}</noscript><script type="application/json" id="text">${JSON.stringify(words).replace(/</g, "\\u003c")}</script><script nonce="${nonce}">${script(share ? SHARE : "")}</script>`
     : "";
   return new Response(
-    `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${escapeHtml(DOCUMENT_TITLE[locale])}</title><style nonce="${nonce}">${STYLE}</style></head><body><header>${start}${controls}<p id="status" role="status">${words ? "" : e("document.gone")}</p></header>${rest}</body></html>`,
+    `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"><title>${escapeHtml(DOCUMENT_TITLE[locale])}</title><style nonce="${nonce}">${dress(themes ?? WEFT_THEMES)}${STYLE}</style></head><body><header>${start}${controls}<p id="status" role="status">${words ? "" : e("document.gone")}</p></header>${rest}</body></html>`,
     {
       status: words ? 200 : 404,
       headers: {
@@ -411,24 +423,30 @@ const back = (locale: Locale, contactId: string) =>
   `<a href="/contacts/${encodeURIComponent(contactId)}">${escapeHtml(translator(locale)("document.back"))}</a>`;
 
 /** The page without the document: its script asks for it. `share` adds the controls of the link. */
-export function documentPage(locale: Locale, contactId: string, share = false): Response {
+export function documentPage(
+  locale: Locale,
+  contactId: string,
+  { themes = WEFT_THEMES, share = false }: { themes?: PluginThemes | undefined; share?: boolean },
+): Response {
   const t = translator(locale);
   const words = Object.fromEntries([
     ...WORDS.map((name) => [name, t(`document.${name}`)]),
     ...(share ? SHARE_WORDS.map((name) => [name, t(`document.share.${name}`)]) : []),
   ]);
-  return page(locale, back(locale, contactId), words, share);
+  return page(locale, back(locale, contactId), { words: { ...words, themes }, themes, share });
 }
 /** The same bar for a document that does not open, whatever the reason. */
-export const documentRefusal = (locale: Locale, contactId: string) =>
-  page(locale, back(locale, contactId));
+export const documentRefusal = (locale: Locale, contactId: string, themes?: PluginThemes) =>
+  page(locale, back(locale, contactId), { themes });
 
-/** The page of a link, the same for every link: only its script knows the secret. */
+/**
+ * The page of a link, the same for every link: only its script knows the secret. Nobody signed in
+ * here, so the bar has the look of Weft, and its script asks for no theme and no font.
+ */
 export function linkPage(locale: Locale): Response {
   const t = translator(locale);
   const words = Object.fromEntries(WORDS.map((name) => [name, t(`document.link.${name}`)]));
   return page(locale, `<strong>${escapeHtml(DOCUMENT_TITLE[locale])}</strong>`, {
-    ...words,
-    link: true,
+    words: { ...words, link: true },
   });
 }

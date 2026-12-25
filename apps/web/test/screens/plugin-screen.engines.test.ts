@@ -21,12 +21,15 @@ import { join } from "node:path";
 import {
   type Browser,
   type BrowserContext,
+  type BrowserContextOptions,
   chromium,
   firefox,
+  type Locator,
   type Page,
   webkit,
 } from "@playwright/test";
 import {
+  type AppearanceMode,
   BUSINESS_ROLE,
   changePlugin,
   createContact,
@@ -42,6 +45,7 @@ import {
   JOBS_ROLE,
   type PersonActor,
   parsePrivateTrustConfig,
+  pluginTheme,
   RUNTIME_ROLE,
   readContactRelations,
   readRoles,
@@ -53,10 +57,13 @@ import {
 } from "@weft/core";
 import * as gate from "@weft/core/plugin-barrier";
 import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
+import type { PluginTheme } from "@weft/plugin-manifest";
+import { type CompanyTheme, DEFAULT_THEME, PRESETS } from "@weft/theme";
 import { NextRequest } from "next/server";
 import type pg from "pg";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { withShelf, workshopFiles } from "../../../../examples/workshop/package";
+import { GET as fontRoute } from "../../app/appearance/font/route";
 import { POST as checkRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/check/route";
 import { GET as pageRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/route";
 import { POST as secondRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/second/route";
@@ -65,6 +72,8 @@ import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../
 import { GUARD, PROOF } from "../../lib/plugin-screen/frame";
 import { proxy } from "../../proxy";
 import { BROKEN, hostileScript, LINE, LINKS, MOVES, OPERATION, REQUESTS } from "./hostile-screen";
+import * as look from "./look";
+import { follow, rgb, worn } from "./look";
 
 const ENGINES = { chromium, firefox, webkit } as const;
 const GUIDE = join(
@@ -135,6 +144,9 @@ const stage = {
   proposed: [] as { package: string; lines: unknown }[],
   /** The same for the list of contacts of the window. */
   list: async () => {},
+  /** The keys of the fonts that the page asked for, and whether the server gives them. */
+  fonts: [] as (string | null)[],
+  font: true,
 };
 /** Names of what arrived outside, by how. */
 let arrived = new Set<string>();
@@ -225,6 +237,10 @@ async function handle(request: NextRequest): Promise<Response> {
     }
     return new Response(await stage.document(html), { headers });
   }
+  if (room === "appearance" && first === "font" && verb === "GET") {
+    stage.fonts.push(request.nextUrl.searchParams.get("key"));
+    return stage.font ? fontRoute(request) : new Response(null, { status: 503 });
+  }
   if (room === "plugins" && kind === "interactive" && verb === "POST")
     return stage.answer((await request.json()) as Call, request.headers.get("x-attack") ?? "");
   return new Response("nothing here", { status: 404 });
@@ -264,8 +280,8 @@ const cookie = (token: string) => ({
   sameSite: "Lax" as const,
 });
 
-/** Installs the next version of the sample plugin, with this script or its own. */
-async function install(script?: string, people?: 2) {
+/** Installs the next version of the sample plugin, with this script and style or its own. */
+async function install(script?: string, people?: 2, style?: string) {
   // Every version has the shelf: an upgrade may not take a line kind away.
   const files = withShelf(WORKSHOP, workshopFiles(WORKSHOP));
   const card = JSON.parse(files["manifest.json"]);
@@ -278,6 +294,7 @@ async function install(script?: string, people?: 2) {
         ...files,
         "manifest.json": JSON.stringify(card),
         ...(script !== undefined && { "screens/guide.js": script }),
+        ...(style !== undefined && { "screens/guide.css": style }),
       },
       publisherPrivateKey: publisher.privateKey,
       reviewerPrivateKey: reviewer.privateKey,
@@ -295,6 +312,24 @@ async function install(script?: string, people?: 2) {
   );
   expect(answer).toMatch(/^(installed|upgraded)$/);
 }
+
+/** The look that the owner chose, and the mode that the person chose. */
+async function paint(theme: CompanyTheme, mode: AppearanceMode = "system") {
+  const session = await openFullSession(db, seller);
+  const person: PersonActor = { kind: "user", id: seller, credential: { kind: "web", session } };
+  await look.paint(business, company, owner, person, theme, mode);
+}
+/** Text that is wider than its own box, or a page that scrolls sideways. */
+const cut = (body: Locator) =>
+  body.evaluate((element) => {
+    const bad = [...element.querySelectorAll<HTMLElement>("*")]
+      .filter((item) => item.tagName !== "SCRIPT" && item.scrollWidth > item.clientWidth + 1)
+      .filter((item) => getComputedStyle(item).display !== "inline" && item.clientWidth > 0)
+      .filter((item) => !(item instanceof SVGElement))
+      .map((item) => `${item.tagName} ${item.textContent}`);
+    if (document.documentElement.scrollWidth > innerWidth) bad.push("the page");
+    return bad;
+  });
 
 const hostile = () =>
   hostileScript({
@@ -447,6 +482,8 @@ beforeEach(() => {
     propose: async () => Response.json({ status: "unavailable" }),
     proposed: [],
     list: async () => {},
+    fonts: [],
+    font: true,
   });
   arrived = new Set();
 });
@@ -798,6 +835,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
       expect(JSON.parse(facts.opened ?? "")).toEqual({
         locale: "en",
         colorScheme: "light",
+        theme: pluginTheme(DEFAULT_THEME, "light"),
         view: "full",
       });
       for (const closed of [
@@ -1820,7 +1858,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     const guide = (await readFile(GUIDE, "utf8")).split("\n## Plugin screens\n")[1] ?? "";
     const section = guide.split("\n## ")[0] ?? "";
     const examples = [...section.matchAll(/\n```js\n([\s\S]*?)\n```/g)].map(([, code]) => code);
-    expect(examples).toHaveLength(3);
+    expect(examples).toHaveLength(4);
     await install(examples.join("\n"), 2);
     const calls: Call[] = [];
     stage.answer = async (call) => {
@@ -1947,7 +1985,295 @@ ${script}`);
   }, 30_000);
 });
 
+/** Says what it got, in the order in which it got it. */
+const LISTENER = `
+const seen = [];
+weft.opened.then((facts) => seen.push(["opened", facts.colorScheme, facts.theme]));
+weft.onTheme((theme) => seen.push(["theme", theme.mode, theme]));
+const sample = (font) => {
+  const line = document.createElement("span");
+  line.style.cssText = "position:absolute;white-space:nowrap;font:40px " + font;
+  line.textContent = "Quanto è largo? 1234567890";
+  document.body.append(line);
+  return line;
+};
+const lines = [sample("var(--weft-font)"), sample("system-ui, sans-serif")];
+window.report = () => ({
+  seen,
+  frozen: seen.every(([, , theme]) => Object.isFrozen(theme) && Object.isFrozen(theme.colors)),
+  widths: lines.map((line) => line.offsetWidth),
+});`;
+const BODY = "body{margin:0;color:var(--weft-text-primary);background:var(--weft-bg-surface)}";
+interface Report {
+  seen: [string, "light" | "dark", PluginTheme][];
+  frozen: boolean;
+  widths: [number, number];
+}
+
+describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
+  "look of a screen in %s",
+  (engine) => {
+    let browser: Browser;
+    beforeAll(async () => {
+      browser = await ENGINES[engine].launch();
+      await install(LISTENER, undefined, BODY);
+    }, 60_000);
+    afterEach(() => paint(DEFAULT_THEME));
+    afterAll(() => browser?.close(), 30_000);
+
+    async function visit(
+      use: (page: Page, frame: Locator) => Promise<void>,
+      set: BrowserContextOptions = {},
+    ) {
+      const context = await browser.newContext({ locale: "it-IT", ...set });
+      try {
+        await context.addCookies([cookie(await openFullSession(db, seller))]);
+        const page = await context.newPage();
+        await page.goto(base + path);
+        await page.waitForFunction(() => document.getElementById("cover")?.hidden);
+        await use(page, page.frameLocator("#stage iframe").locator("body"));
+      } finally {
+        await context.close();
+      }
+    }
+    const report = (frame: Locator) =>
+      frame.evaluate(() => (window as unknown as { report(): Report }).report());
+
+    it("is the one of the company, in the mode of the person and not of the device", async () => {
+      for (const [mode, device, used] of [
+        ["dark", "light", "dark"],
+        ["light", "dark", "light"],
+        ["system", "dark", "dark"],
+        ["system", "light", "light"],
+      ] as const) {
+        await paint(PRESETS.warm, mode);
+        const theme = pluginTheme(PRESETS.warm, used);
+        await visit(
+          async (page, frame) => {
+            const { seen, frozen } = await report(frame);
+            expect(seen.slice(0, 2), `${mode} ${device}`).toEqual(
+              expect.arrayContaining([
+                ["opened", used, theme],
+                ["theme", used, theme],
+              ]),
+            );
+            expect(frozen).toBe(true);
+            const inside = await worn(frame);
+            expect(inside.vars).toEqual({
+              ...Object.fromEntries(
+                Object.entries(theme.colors).map(([name, value]) => [`--weft-${name}`, value]),
+              ),
+              "--weft-radius": "10px",
+              "--weft-font": expect.stringMatching(/^"weft·company", ?system-ui, ?sans-serif$/),
+              "--weft-text-scale": "1.12",
+            });
+            expect(inside.color).toBe(rgb(theme.colors["text-primary"]));
+            // The bar of Weft has the same look.
+            const bar = await worn(page.locator("header"));
+            expect(bar.background).toBe(rgb(theme.colors["bg-chrome"]));
+            expect(bar.scheme).toBe(used);
+            // 14 px, larger by the text size of the company.
+            expect(Number.parseFloat(bar.size)).toBeCloseTo(15.68, 1);
+            // A person who follows the device sees the change at once, and nobody else does.
+            const other = device === "dark" ? "light" : "dark";
+            await page.emulateMedia({ colorScheme: other });
+            const next = mode === "system" ? other : used;
+            await expect
+              .poll(async () => (await worn(frame)).color, PATIENT)
+              .toBe(rgb(pluginTheme(PRESETS.warm, next).colors["text-primary"]));
+            expect((await worn(page.locator("header"))).scheme).toBe(next);
+          },
+          { colorScheme: device },
+        );
+      }
+    }, 40_000);
+
+    it("writes in the font of the company without a request from the frame", async () => {
+      await paint(PRESETS.warm);
+      await visit(async (page, frame) => {
+        const asked: string[] = [];
+        page.on("request", (request) => {
+          if (request.frame() !== page.mainFrame()) asked.push(request.url());
+        });
+        await expect
+          .poll(async () => (await worn(frame)).faces, PATIENT)
+          .toEqual(["weft·company loaded"]);
+        const { widths, seen } = await report(frame);
+        expect(Math.abs(widths[0] - widths[1])).toBeGreaterThan(4);
+        // The listener hears of the font, because the text has another width now.
+        expect(seen.filter(([kind]) => kind === "theme").length).toBeGreaterThan(1);
+        expect((await worn(page.locator("header"))).faces).toEqual(["weft·bar loaded"]);
+        expect((await worn(page.locator("header"))).family).toMatch(/^"?weft·bar"?, ?system-ui/);
+        expect(stage.fonts).toEqual(["nunito"]);
+
+        // Another font takes the place of the first, and the same one is not asked for again.
+        await paint(PRESETS.sober);
+        await follow(page);
+        await expect.poll(async () => (await report(frame)).widths[0], PATIENT).not.toBe(widths[0]);
+        expect((await worn(frame)).faces).toEqual(["weft·company loaded"]);
+        const { checks } = stage;
+        await follow(page);
+        await expect.poll(() => stage.checks, PATIENT).toBeGreaterThan(checks);
+        expect(stage.fonts).toEqual(["nunito", "ibm-plex-sans"]);
+        expect(asked).toEqual([]);
+      });
+    }, 30_000);
+
+    it("changes while the screen is open, and stays when the answer has no theme", async () => {
+      await visit(async (page, frame) => {
+        const before = await worn(frame);
+        expect(before.color).toBe(rgb(pluginTheme(DEFAULT_THEME, "light").colors["text-primary"]));
+        const teal = { ...DEFAULT_THEME, accent: "#0F766E", size: "large", radius: 14 } as const;
+        await paint(teal, "dark");
+        await follow(page);
+        const theme = pluginTheme(teal, "dark");
+        await expect
+          .poll(async () => (await worn(frame)).color, PATIENT)
+          .toBe(rgb(theme.colors["text-primary"]));
+        expect((await report(frame)).seen.at(-1)).toEqual(["theme", "dark", theme]);
+        const bar = async () => (await worn(page.locator("header"))).background;
+        expect(await bar()).toBe(rgb(theme.colors["bg-chrome"]));
+
+        // The rights are good and the theme cannot be read: nothing changes.
+        const quiet = vi.spyOn(console, "error").mockImplementation(() => {});
+        // The inner function, which the app holds no right on: Weft refuses each new connection of
+        // a role with a right that no migration grants.
+        await admin.query("alter function weft.appearance_for_base() rename to appearance_away");
+        try {
+          const checks = stage.checks;
+          await follow(page);
+          await expect.poll(() => stage.checks, PATIENT).toBeGreaterThan(checks);
+          await page.waitForTimeout(300);
+          expect(await page.locator("#ended").isHidden()).toBe(true);
+          expect(await bar()).toBe(rgb(theme.colors["bg-chrome"]));
+          expect((await report(frame)).seen.at(-1)).toEqual(["theme", "dark", theme]);
+          // A page that opens now has the look of Weft.
+          await visit(async (_page, other) => {
+            expect((await report(other)).seen[0]?.[2]).toEqual(pluginTheme(DEFAULT_THEME, "light"));
+          });
+          expect(quiet).toHaveBeenCalled();
+        } finally {
+          await admin.query("alter function weft.appearance_away() rename to appearance_for_base");
+          quiet.mockRestore();
+        }
+      });
+    }, 30_000);
+
+    it("opens without the font when it does not come, and asks for it again", async () => {
+      stage.font = false;
+      await visit(async (page, frame) => {
+        await expect.poll(() => stage.fonts, PATIENT).toEqual(["inter"]);
+        expect((await worn(frame)).faces).toEqual([]);
+        stage.font = true;
+        await follow(page);
+        await expect
+          .poll(async () => (await worn(frame)).faces, PATIENT)
+          .toEqual(["weft·company loaded"]);
+        expect(stage.fonts).toEqual(["inter", "inter"]);
+      });
+    }, 20_000);
+
+    it("leaves a screen from before as it was", async () => {
+      // It knows only `colorScheme`, and has colours, a font and sizes of its own.
+      await install(
+        "weft.opened.then(({ locale, colorScheme }) => { document.body.className = colorScheme; document.body.textContent = locale; });",
+        undefined,
+        "body{margin:0;color:#24211c;background:#fbf8f2;font:20px/1.4 serif}body.dark{color:#f3eee4;background:#1d1b18}",
+      );
+      try {
+        await paint(PRESETS.warm, "dark");
+        await visit(async (page, frame) => {
+          await expect.poll(() => stage.fonts, PATIENT).toEqual(["nunito"]);
+          await expect.poll(() => frame.innerText()).toBe("it");
+          await page.waitForTimeout(200);
+          expect(await worn(frame)).toMatchObject({
+            color: "rgb(243, 238, 228)",
+            background: "rgb(29, 27, 24)",
+            size: "20px",
+            family: "serif",
+            scheme: "normal",
+          });
+        });
+      } finally {
+        await install(LISTENER, undefined, BODY);
+      }
+    }, 20_000);
+  },
+);
+
 describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("sample screen in %s", (engine) => {
+  it("cuts no text when the company changes to the largest size and the widest font", async () => {
+    await install(undefined, 2);
+    const browser = await ENGINES[engine].launch();
+    try {
+      const context = await browser.newContext({ locale: "it-IT" });
+      await context.addCookies([cookie(await openFullSession(db, seller))]);
+      const page = await context.newPage();
+      const body = page.frameLocator("#stage iframe").locator("body");
+      const sizes = [
+        [1180, 820],
+        [1024, 768],
+        [820, 1180],
+        [360, 740],
+      ] as const;
+      stage.answer = async () =>
+        Response.json({ status: "ok", output: { millimetres: 12000, previous: 11500 } });
+      await page.setViewportSize({ width: 1180, height: 820 });
+      await page.goto(base + path);
+      await body.getByRole("button", { name: "Calcola la lunghezza" }).click();
+      await body.getByText("Lunghezza da tagliare: 12000 mm").waitFor();
+      const line = body.getByText("Lunghezza da tagliare: 12000 mm");
+      const letters = () =>
+        line.evaluate((text) => Number.parseFloat(getComputedStyle(text).fontSize));
+      const small = await letters();
+      for (const [font, size, scale] of [
+        ["inter", "normal", 1],
+        ["inter", "large", 1.12],
+        ["nunito", "large", 1.12],
+        ["ibm-plex-sans", "large", 1.12],
+        ["geist", "large", 1.12],
+      ] as const) {
+        await paint({ ...DEFAULT_THEME, font, size });
+        await follow(page);
+        await expect.poll(() => stage.fonts.at(-1), PATIENT).toBe(font);
+        await expect
+          .poll(
+            () =>
+              body.evaluate(() =>
+                Number.parseFloat(getComputedStyle(document.documentElement).fontSize),
+              ),
+            PATIENT,
+          )
+          .toBeCloseTo(16 * scale, 1);
+        // The font has reached the frame when its text has stopped moving.
+        await page.waitForTimeout(200);
+        for (const [width, height] of sizes) {
+          await page.setViewportSize({ width, height });
+          expect(await cut(body), `${font} ${size} ${width}`).toEqual([]);
+          const bar = await page.locator("header").evaluate((header) => ({
+            wide: document.documentElement.scrollWidth,
+            cut: [...header.querySelectorAll<HTMLElement>("*")]
+              .filter((item) => item.scrollWidth > item.offsetWidth)
+              .map((item) => item.textContent),
+            row:
+              header.querySelector("#name")?.getBoundingClientRect().top ===
+              header.querySelector("a")?.getBoundingClientRect().top,
+          }));
+          // At the normal size a wide bar keeps one row, and shortens names for it.
+          if (scale === 1) bar.cut = [];
+          expect(bar, `${font} ${size} ${width}`).toEqual({ wide: width, cut: [], row: true });
+        }
+        await page.setViewportSize({ width: 1180, height: 820 });
+      }
+      // The text did grow: a screen that ignores the size would pass all of the above.
+      expect(await letters()).toBeCloseTo(small * 1.12, 1);
+      expect(await line.isVisible()).toBe(true);
+    } finally {
+      await browser.close();
+      await paint(DEFAULT_THEME);
+    }
+  }, 60_000);
+
   it("guides a person through a choice, by touch, and shows the answer", async () => {
     // With a second place, so the bar has all it can hold.
     await install(undefined, 2);

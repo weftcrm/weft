@@ -1,17 +1,20 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
-/* The style of the panel plan. Weft checks it and writes it out again. */
+/* The style of the panel plan. Weft checks it and writes it out again. The colours, the font and
+   the text size are those of the company on the day the plan is made. */
 * {
   box-sizing: border-box;
 }
 article {
-  --ink: #1f2933;
   --edge: #52606d;
-  color: var(--ink);
+  color: var(--weft-text-primary);
+  font-family: var(--weft-font);
+  font-size: calc(1rem * var(--weft-text-scale));
   line-height: 1.5;
   max-width: 180mm;
   margin: 0 auto;
 }
 h1 {
+  color: var(--weft-accent-text);
   font-size: 1.6em;
   line-height: 1.2;
   margin: 0 0 0.4em;
@@ -31,7 +34,7 @@ figure svg {
   max-height: 90mm;
 }
 .board {
-  fill: #f0f4f8;
+  fill: var(--weft-accent-soft);
   stroke: var(--edge);
   stroke-width: 1;
 }
@@ -41,11 +44,11 @@ figure svg {
   stroke-width: 0.5;
 }
 .measure {
-  stroke: var(--ink);
+  stroke: var(--weft-text-primary);
   stroke-width: 0.8;
 }
 .board-label {
-  fill: var(--ink);
+  fill: var(--weft-text-primary);
   font-size: 9px;
 }
 figcaption {
@@ -82,7 +85,7 @@ tr {
 }
 @media print {
   article {
-    font-size: 11pt;
+    font-size: calc(11pt * var(--weft-text-scale));
   }
   .board {
     fill: none;
