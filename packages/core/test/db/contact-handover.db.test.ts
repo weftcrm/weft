@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Handing a contact to a colleague against a real database (migration 0144):
+// Handing a contact to a colleague, and taking one over, against a real database (0144, 0146):
 // who may give and who may receive, every row that moves or stops with it, the
 // two notices, the trace and its undo, the relatives that pass together, and
 // two people who hand over the same contact at one moment.
@@ -11,16 +11,19 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type pg from "pg";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { asViewer } from "../../src/contacts.ts";
+import { performAction } from "../../src/core-actions.ts";
 import {
   ActionDeniedError,
   addContactActivity,
   addContactNote,
   attachContactFile,
   BUSINESS_ROLE,
+  CONTACT_TAKEN_REF,
   ContactInputError,
   changeContactTask,
+  checkContactDuplicates,
   createContact,
   createContactFileCapability,
   createOwner,
@@ -28,6 +31,7 @@ import {
   createQuote,
   createSite,
   deactivatePerson,
+  GiverLeftError,
   handOverContact,
   issueInstallCode,
   issuePluginContext,
@@ -44,6 +48,7 @@ import {
   readContactHolder,
   readContactRelations,
   readContacts,
+  readContactTake,
   readConversationThread,
   readNotifications,
   readRecordHistory,
@@ -53,6 +58,8 @@ import {
   setContactRelation,
   setPersonRoles,
   setPersonSites,
+  takeContact,
+  takeMarks,
   undoHistory,
   unmergeContacts,
   whatsappManage,
@@ -383,6 +390,12 @@ const titlesOf = async (person: WebActor, contact: string) =>
 /** Whether a person reads an activity, on whichever contact it is. */
 const seesActivity = async (person: WebActor, id: string) =>
   (await titlesOf(person, (await placeOf(id))?.contact as string))?.includes(id) ?? false;
+/** An open request about the personal data of the contact. */
+const rightsRequest = (contact: string) =>
+  sql(
+    "insert into weft.person_rights(company_id,ordinal,operation,subject_id) select $1,coalesce(max(ordinal),0)+1,1,$2 from weft.person_rights where company_id=$1",
+    [COMPANY, contact],
+  );
 const count = async (table: string, where: string, values: unknown[]) =>
   (await sql<{ n: number }>(`select count(*)::int n from weft.${table} where ${where}`, values))[0]
     ?.n;
@@ -513,10 +526,7 @@ describe("who gives and who receives", () => {
 
   it("gives a contact with an open personal data request to the owner only", async () => {
     const anna = await newContact(who.giulia);
-    await sql(
-      "insert into weft.person_rights(company_id,ordinal,operation,subject_id) select $1,coalesce(max(ordinal),0)+1,1,$2 from weft.person_rights where company_id=$1",
-      [COMPANY, anna],
-    );
+    await rightsRequest(anna);
     expect(await refused(give(who.paolo, anna, who.giulia, who.marco)), "request").toBe("denied");
     await give(who.paolo, anna, who.giulia, who.paolo);
     expect(await assignee(anna)).toBe(who.paolo.id);
@@ -538,7 +548,7 @@ describe("who gives and who receives", () => {
     }
   });
 
-  it("knows one reason only until a contact can be taken", async () => {
+  it("gives only, and leaves taking a contact to its own call", async () => {
     const anna = await newContact(who.giulia);
     const taken = handOverContact(business, COMPANY, who.giulia, anna, {
       from: who.giulia.id,
@@ -1813,5 +1823,453 @@ describe("merged contacts", () => {
       await refused(unmergeContacts(business, COMPANY, who.sara, main, absorbed)),
       "changed activity",
     ).not.toBe("done");
+  });
+});
+
+describe("taking a contact over", () => {
+  let last = 0;
+  /** A contact of `owner` with a phone number that nobody else has. */
+  const customer = async (owner: WebActor, name = "Anna", more: object = {}) => {
+    last += 1;
+    const phone = `+39 02 5550 ${String(last).padStart(4, "0")}`;
+    const about = { kind: "person", name, phone, siteId: site.milano, ...more } as never;
+    return { id: await createContact(business, COMPANY, owner, about), phone, name: "" };
+  };
+  type Probe = { name?: string; phone?: string; email?: string };
+  const offer = (person: WebActor, probe: Probe) =>
+    readContactTake(business, COMPANY, person, { name: "", ...probe });
+  /** Reads the offer as the page does, then confirms it. */
+  const take = async (person: WebActor, probe: Probe, family = false) => {
+    const found = await offer(person, probe);
+    if (found?.state !== "ready") return found;
+    const seen = takeMarks(found);
+    return takeContact(business, COMPANY, person, { name: "", ...probe }, { seen, family });
+  };
+  /** The call itself, with whatever a page could never send. */
+  const direct = (person: WebActor, contact: string, input: object) =>
+    performAction(business, {
+      companyId: COMPANY,
+      actor: person,
+      via: "web",
+      action: CONTACT_TAKEN_REF,
+      target: { kind: "contact", id: contact },
+      input: { from: who.giulia.id, ...input } as never,
+    });
+  const replica = async (text: string, values: unknown[] = []) => {
+    await sql("set session_replication_role=replica");
+    await sql(text, values);
+    await sql("reset session_replication_role");
+  };
+
+  beforeEach(async () => {
+    // Neither limit is left over from the test before.
+    await replica("delete from weft.duplicate_checks");
+    await replica(
+      "update weft.audit_facts set occurred_at=occurred_at-interval '2 days' where action_id='core.contact.taken'",
+    );
+  });
+
+  it("takes the contact with the exact number at once, and tells who must know", async () => {
+    const anna = await customer(who.giulia, "Unmistakable Name", { email: "anna@example.test" });
+    const task = await activity(anna.id, "task", who.giulia, "1 day");
+    expect(await offer(who.marco, { phone: `${anna.phone}9` }), "other number").toBeNull();
+    expect(await offer(who.marco, { name: "Unmistakable Name" }), "name alone").toBeNull();
+    const found = await offer(who.marco, { email: "ANNA@example.test" });
+    expect(found).toEqual({
+      state: "ready",
+      id: anna.id,
+      from: who.giulia.id,
+      person: "Giulia",
+      family: [],
+    });
+    expect(await take(who.marco, anna), "takes").toEqual({ state: "taken", id: anna.id });
+    expect(await assignee(anna.id)).toBe(who.marco.id);
+    expect(await holderOf("activities", task), "moves the work").toBe(who.marco.id);
+    expect(await reads(who.giulia, anna.id)).toBe(false);
+    const told = async (person: WebActor) => (await bell(person, anna.id))[0];
+    const lost = await told(who.giulia);
+    expect(lost, "former person").toMatchObject({ kind: "contact_taken", actorName: "Marco" });
+    expect(JSON.stringify(lost), "no name").not.toContain("Unmistakable");
+    for (const person of [who.sara, who.paolo])
+      expect(await told(person), "responsible").toMatchObject({
+        kind: "contact_taken_team",
+        contactName: "Unmistakable Name",
+        canOpen: true,
+      });
+    expect(await bell(who.marco, anna.id)).toEqual([]);
+    expect(await bell(who.luca, anna.id), "colleagues").toEqual([]);
+  });
+
+  it("offers it to a colleague of the site who may receive it, and to nobody else", async () => {
+    const anna = await customer(who.giulia);
+    for (const person of [who.nadia, who.carla, who.giulia])
+      expect(await offer(person, anna), "offer").toBeNull();
+    const probe = { name: null, email: null, phone: anna.phone };
+    for (const person of [who.nadia, who.carla])
+      expect(await refused(direct(person, anna.id, { probe }))).toBe("denied");
+    expect(
+      await refused(direct(who.marco, anna.id, { probe: { ...probe, phone: `${anna.phone}9` } })),
+      "wrong number",
+    ).toBe("denied");
+    expect(await refused(direct(who.marco, anna.id, {})), "no number").toBe("denied");
+    // A role that does not hear of the contacts it does not see hears nothing here either.
+    const hears = (change: string) =>
+      sql(
+        `update weft.role_grants set fields=${change} where role_id=$1 and resource='contact_duplicate'`,
+        [roles.sales],
+      );
+    await hears("array_remove(fields,'assignee')");
+    try {
+      expect(await offer(who.marco, anna), "deaf role").toBeNull();
+    } finally {
+      await hears("fields||'{assignee}'");
+    }
+    expect(await assignee(anna.id)).toBe(who.giulia.id);
+    const { rows } = await admin.query(
+      `select has_function_privilege('weft_assistant',f,'execute') may from unnest(array[
+         'weft.contact_take_for(text,text,text)',
+         'weft.contact_take(uuid,uuid,uuid,text,text,text,text[],uuid)']) f`,
+    );
+    expect(rows, "assistants").toEqual([{ may: false }, { may: false }]);
+  });
+
+  it("does not tell who takes about a restricted activity that stays with the former person", async () => {
+    const anna = await customer(who.giulia);
+    const bruno = await customer(who.giulia, "Bruno");
+    const other = await customer(who.giulia, "Other");
+    await relate(who.giulia, anna.id, bruno.id, "family");
+    const naming = async (...contacts: string[]) => {
+      const id = await activity(contacts[0] as string, "task", who.giulia, "1 day");
+      for (const contact of contacts) await restrict(id, contact);
+      return id;
+    };
+    const both = await naming(bruno.id, anna.id);
+    const before = await offer(who.marco, anna);
+    const secret = await naming(anna.id, other.id);
+    expect(await offer(who.marco, anna), "the same offer").toEqual(before);
+    expect(await take(who.marco, anna, true), "the same answer").toEqual({
+      state: "taken",
+      id: anna.id,
+    });
+    expect(await placeOf(both), "relatives").toMatchObject({
+      contact: bruno.id,
+      assignee: who.marco.id,
+    });
+    expect(await seesActivity(who.marco, both), "relatives").toBe(true);
+    expect(await placeOf(secret), "stays").toMatchObject({
+      contact: other.id,
+      assignee: who.giulia.id,
+      names: [other.id],
+    });
+    expect(await seesActivity(who.giulia, secret)).toBe(true);
+    expect(await seesActivity(who.marco, secret)).toBe(false);
+    expect((await bell(who.giulia, anna.id))[0], "told").toMatchObject({
+      kind: "contact_taken",
+      stays: 1,
+    });
+    expect((await bell(who.sara, anna.id))[0], "responsible").toMatchObject({ stays: 0 });
+  });
+
+  it("leaves a contact with an open personal data request where it is", async () => {
+    const anna = await customer(who.giulia);
+    await rightsRequest(anna.id);
+    expect(await offer(who.marco, anna), "open request").toBeNull();
+    expect(await offer(who.paolo, anna)).toMatchObject({ state: "ready" });
+  });
+
+  it("asks also for the name when more people have the number", async () => {
+    const anna = await customer(who.giulia, "Anna Bianchi");
+    const { phone } = anna;
+    await customer(who.giulia, "Bruno Bianchi", { phone });
+    expect(await offer(who.marco, { phone }), "number alone").toBeNull();
+    expect(await offer(who.marco, { phone, name: "Carla" }), "other name").toBeNull();
+    const named = { phone, name: "anna bianchi" };
+    expect(await offer(who.marco, named), "named").toMatchObject({ id: anna.id });
+    const twin = await customer(who.luca, "Anna Bianchi", { phone });
+    expect(await offer(who.marco, named), "twins").toBeNull();
+    const probe = { name: "Anna Bianchi", email: null, phone };
+    expect(await refused(direct(who.marco, twin.id, { from: who.luca.id, probe }))).toBe("denied");
+  });
+
+  it("says in the check on duplicates that it can be taken, for the price of that check", async () => {
+    const anna = await customer(who.giulia);
+    const spent = () => count("duplicate_checks", "person=$1", [who.marco.id]);
+    const check = (probe: Probe, options?: { take: boolean }) =>
+      checkContactDuplicates(business, COMPANY, who.marco, { name: "", ...probe }, options);
+    expect(await check(anna, { take: true })).toEqual({
+      state: "checked",
+      seen: [],
+      elsewhere: { siteName: "Milano", assigneeName: "Giulia" },
+      take: true,
+    });
+    expect(await spent(), "one unit").toBe(1);
+    expect(await check(anna), "not asked").not.toHaveProperty("take");
+    expect(await check({ name: "Anna" }, { take: true }), "name alone").not.toHaveProperty("take");
+    expect(await spent()).toBe(3);
+    await offer(who.marco, anna);
+    expect(await spent(), "the offer is a check too").toBe(4);
+    await replica(
+      "insert into weft.duplicate_checks(company_id,person) select $1,$2 from generate_series(1,26)",
+      [COMPANY, who.marco.id],
+    );
+    expect(await offer(who.marco, anna), "thirty").toEqual({ state: "limited" });
+    expect(await check(anna, { take: true })).toEqual({ state: "limited" });
+  });
+
+  it("stops at ten contacts in a day, and lets the last take bring its family", async () => {
+    const [anna, bruno] = [await customer(who.giulia, "Anna"), await customer(who.giulia, "Bruno")];
+    await relate(who.paolo, anna.id, bruno.id, "family");
+    expect(await take(who.marco, anna, true)).toMatchObject({ state: "taken" });
+    const byPhone = async () => {
+      const { id, phone } = await customer(who.giulia);
+      return { id, phone, call: () => direct(who.marco, id, { probe: { phone } }) };
+    };
+    // The two of the family and these seven.
+    for (let taken = 2; taken < 9; taken += 1) await (await byPhone()).call();
+    const tenth = await byPhone();
+    expect(await offer(who.marco, tenth), "nine").toMatchObject({ state: "ready" });
+    const more = await byPhone();
+    // Two calls at one moment: the tenth passes and the next does not.
+    const answers = await queued([tenth.call, more.call]);
+    expect([...answers].sort(), "tenth").toEqual(["54000", "done"]);
+    const left = answers[0] === "done" ? more : tenth;
+    expect(await offer(who.marco, left), "limit").toEqual({ state: "spent" });
+    expect(await assignee(left.id)).toBe(who.giulia.id);
+    expect(await offer(who.luca, left), "other person").toMatchObject({ state: "ready" });
+    await replica(
+      "update weft.audit_facts set occurred_at=occurred_at-interval '25 hours' where action_id='core.contact.taken'",
+    );
+    expect(await offer(who.marco, left), "next day").toMatchObject({ state: "ready" });
+    for (let taken = 0; taken < 9; taken += 1) await (await byPhone()).call();
+    // Two relatives: the second one is asked for after the fact of the first.
+    const carlo = await customer(who.giulia, "Carlo");
+    const relatives = [await customer(who.giulia, "Dora"), await customer(who.giulia, "Ezio")];
+    for (const { id } of relatives) await relate(who.paolo, carlo.id, id, "family");
+    expect(await take(who.marco, carlo, true), "last family").toMatchObject({ state: "taken" });
+    for (const { id } of relatives) expect(await assignee(id)).toBe(who.marco.id);
+    expect(await offer(who.marco, left), "twelve").toEqual({ state: "spent" });
+  });
+
+  it("takes the contact of a colleague who has left, and says why it cannot go back", async () => {
+    const leaving = await newPerson("Elio", "sales", site.milano);
+    const anna = await customer(leaving, "Elio's customer");
+    const taken = async (person: WebActor) =>
+      (await readRecordHistory(business, COMPANY, person, "contact", anna.id))?.rows.find(
+        ({ action }) => action === "core.contact.taken",
+      );
+    const undo = (person: WebActor, fact?: string) =>
+      undoHistory(business, COMPANY, person, "contact", anna.id, fact as string);
+    await deactivatePerson(business, COMPANY, who.paolo, leaving.id);
+    expect(await offer(who.marco, anna)).toMatchObject({ state: "ready", person: "Elio" });
+    expect(await take(who.marco, anna)).toEqual({ state: "taken", id: anna.id });
+    expect(await assignee(anna.id)).toBe(who.marco.id);
+    for (const person of [who.sara, who.paolo])
+      expect((await bell(person, anna.id))[0], "responsible").toMatchObject({
+        kind: "contact_taken_team",
+        actorName: "Marco",
+        contactName: "Elio's customer",
+      });
+    for (const person of [who.marco, who.sara]) {
+      const row = await taken(person);
+      expect(row, "trace").toMatchObject({
+        actorName: "Marco",
+        handover: { from: "Elio", to: "Marco", left: true },
+        canUndo: false,
+      });
+      await expect(undo(person, row?.id), "undo").rejects.toBeInstanceOf(GiverLeftError);
+    }
+    // Who could not undo it anyway does not read that the colleague has left.
+    const read = await taken(who.carla);
+    expect(read?.handover?.left, "reader").toBe(false);
+    const answer = await undo(who.carla, read?.id).catch((error: unknown) => error);
+    expect(answer).toBeInstanceOf(ActionDeniedError);
+    expect(answer).not.toBeInstanceOf(GiverLeftError);
+    expect(await assignee(anna.id)).toBe(who.marco.id);
+    await give(who.marco, anna.id, who.marco, who.luca);
+    expect((await taken(who.sara))?.handover?.left, "passed on").toBe(false);
+  });
+
+  it("lets one of two people win and tells the other who has the contact", async () => {
+    const anna = await customer(who.giulia);
+    const read = async (person: WebActor) => {
+      const found = await offer(person, anna);
+      if (found?.state !== "ready") throw new Error("no offer");
+      const seen = takeMarks(found);
+      return () =>
+        takeContact(
+          business,
+          COMPANY,
+          person,
+          { name: "", phone: anna.phone },
+          {
+            seen,
+            family: false,
+          },
+        );
+    };
+    const results: unknown[] = [];
+    const answer = (call: () => Promise<unknown>) => async () => {
+      results.push(await call());
+    };
+    const calls = [answer(await read(who.marco)), answer(await read(who.luca))];
+    const late = await read(who.sara);
+    expect(await queued(calls)).toEqual(["done", "done"]);
+    const holder = await assignee(anna.id);
+    const person = holder === who.marco.id ? "Marco" : "Luca";
+    expect(results, "one winner").toEqual(
+      expect.arrayContaining([
+        { state: "taken", id: anna.id },
+        { state: "passed", person },
+      ]),
+    );
+    expect(await late(), "older page").toEqual({ state: "passed", person });
+    expect(await assignee(anna.id)).toBe(holder);
+  });
+
+  it("refuses a session that ends, and a person who leaves, while the call waits", async () => {
+    const anna = await customer(who.giulia);
+    const probe = { phone: anna.phone };
+    const meanwhile = async (person: WebActor, change: string, values: unknown[]) =>
+      (
+        await queued([() => direct(person, anna.id, { probe })], (client) =>
+          client.query(change, values),
+        )
+      )[0];
+    const away = await newPerson("Dora", "sales", site.milano);
+    expect(
+      await meanwhile(away, "delete from weft_auth.sessions where user_id=$1", [away.id]),
+      "session",
+    ).toBe("denied");
+    const leaving = await newPerson("Enea", "sales", site.milano);
+    expect(
+      await meanwhile(leaving, "update weft_auth.users set deactivated_at=now() where id=$1", [
+        leaving.id,
+      ]),
+      "inactive",
+    ).toBe("denied");
+    const moving = await newPerson("Ugo", "sales", site.milano);
+    expect(
+      await meanwhile(moving, "update weft.user_sites set site_id=$2 where user_id=$1", [
+        moving.id,
+        site.torino,
+      ]),
+      "other branch",
+    ).toBe("denied");
+    expect(await assignee(anna.id)).toBe(who.giulia.id);
+  });
+
+  it("takes all the relatives or none, and counts them without a name", async () => {
+    const anna = await customer(who.giulia, "Anna");
+    const bruno = await newContact(who.giulia, "Bruno");
+    const carlo = await newContact(who.luca, "Carlo");
+    const friend = await newContact(who.giulia, "Friend");
+    await relate(who.paolo, anna.id, bruno, "family");
+    await relate(who.paolo, anna.id, carlo, "family");
+    await relate(who.paolo, anna.id, friend, "related");
+    const found = await offer(who.marco, anna);
+    if (found?.state !== "ready") throw new Error("no offer");
+    expect(found.family, "relatives").toHaveLength(2);
+    expect(JSON.stringify(found), "no names").not.toMatch(/Bruno|Carlo/);
+    const confirm = (seen = takeMarks(found)) =>
+      takeContact(
+        business,
+        COMPANY,
+        who.marco,
+        { name: "", phone: anna.phone },
+        {
+          seen,
+          family: true,
+        },
+      );
+    // Someone unlinks a relative between the page and the confirmation.
+    await sql("update weft.contact_relations set type='related' where $1 in(first_id,second_id)", [
+      carlo,
+    ]);
+    expect(await confirm(), "changed").toEqual({ state: "family" });
+    const family = [{ id: bruno, from: who.giulia.id }];
+    const probe = { phone: anna.phone };
+    expect(
+      await refused(
+        direct(who.marco, anna.id, {
+          probe,
+          family: [...family, { id: friend, from: who.giulia.id }],
+        }),
+      ),
+      "not a relative",
+    ).toBe("55006");
+    expect(await assignee(bruno)).toBe(who.giulia.id);
+    // A relative does not follow a call that is not running.
+    expect(await refused(direct(who.marco, bruno, { via: randomUUID() })), "alone").toBe("denied");
+    await sql("update weft.contact_relations set type='family' where $1 in(first_id,second_id)", [
+      carlo,
+    ]);
+    expect(await confirm()).toEqual({ state: "taken", id: anna.id });
+    for (const id of [anna.id, bruno, carlo]) expect(await assignee(id)).toBe(who.marco.id);
+    expect(await assignee(friend)).toBe(who.giulia.id);
+    expect((await bell(who.luca, carlo))[0]?.kind, "their own person").toBe("contact_taken");
+    expect((await bell(who.sara, bruno))[0]).toMatchObject({ contactName: "Bruno" });
+    // Nor one that has ended.
+    const later = await newContact(who.giulia, "Later");
+    await relate(who.paolo, anna.id, later, "family");
+    const [ended] = await sql<{ id: string }>(
+      "select id from weft.team_effects where target_id=$1 and action_id='core.contact.taken'",
+      [anna.id],
+    );
+    expect(await refused(direct(who.marco, later, { via: ended?.id })), "ended call").toBe(
+      "denied",
+    );
+  });
+
+  it("does not offer the relatives when one of them cannot come along", async () => {
+    const anna = await customer(who.giulia);
+    await relate(who.paolo, anna.id, await newContact(who.paolo, "Away", site.torino), "family");
+    expect(await offer(who.marco, anna), "closed").toMatchObject({ state: "ready", family: null });
+    expect(await take(who.marco, anna, true), "asked anyway").toEqual({ state: "family" });
+    expect(await take(who.marco, anna)).toMatchObject({ state: "taken" });
+  });
+
+  it("keeps the trace, and lets the new person or the responsible give it back", async () => {
+    const anna = await customer(who.giulia);
+    const history = async (person: WebActor) =>
+      (await readRecordHistory(business, COMPANY, person, "contact", anna.id))?.rows.find(
+        ({ action }) => action === "core.contact.taken",
+      );
+    const undo = async (person: WebActor, fact?: string) =>
+      refused(undoHistory(business, COMPANY, person, "contact", anna.id, fact as string));
+    for (const person of [who.marco, who.sara]) {
+      expect(await take(who.marco, anna)).toMatchObject({ state: "taken" });
+      const row = await history(person);
+      expect(row, "trace").toMatchObject({
+        actorName: "Marco",
+        handover: { from: "Giulia", to: "Marco", left: false },
+        canUndo: true,
+      });
+      expect((await history(who.carla))?.canUndo, "reader").toBe(false);
+      expect(await readContactHolder(business, COMPANY, who.giulia, anna.id), "holder").toBe(
+        "Marco",
+      );
+      expect(await undo(who.giulia, row?.id), "former person").toBe("denied");
+      expect(await undo(person, row?.id), "gives back").toBe("done");
+      expect(await assignee(anna.id)).toBe(who.giulia.id);
+      expect((await bell(who.giulia, anna.id))[0]?.kind, "back").toBe("contact_received");
+      await replica(
+        "update weft.audit_facts set occurred_at=occurred_at-interval '3 days' where target_id=$1",
+        [anna.id],
+      );
+    }
+  });
+
+  it("finds the main contact by the number of the merged one, and undoes the merge after", async () => {
+    const main = await customer(who.giulia, "Main");
+    const absorbed = await customer(who.giulia, "Absorbed");
+    const task = await activity(absorbed.id, "task", who.giulia, "1 day");
+    const secret = await activity(absorbed.id, "task", who.giulia, "2 days");
+    await restrict(secret, absorbed.id);
+    await mergeContacts(business, COMPANY, who.giulia, main.id, absorbed.id);
+    expect(await take(who.marco, absorbed)).toEqual({ state: "taken", id: main.id });
+    expect(await holderOf("activities", secret), "restricted").toBe(who.marco.id);
+    await unmergeContacts(business, COMPANY, who.sara, main.id, absorbed.id);
+    expect(await holderOf("activities", task), "returns").toBe(who.giulia.id);
+    expect(await assignee(absorbed.id)).toBe(who.giulia.id);
   });
 });

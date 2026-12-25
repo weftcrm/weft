@@ -11117,6 +11117,7 @@ test("Giulia gives a contact and the whole family to Marco with the keyboard alo
       await page.goto("/contacts/new");
       await page.getByLabel("Tipo").selectOption({ label: "Persona" });
       await page.getByLabel("Nome", { exact: true }).fill(name);
+      if (name.startsWith("Ugo")) await page.getByLabel("Telefono").fill("+39 02 0000 4141");
       await submitUniqueContact(page);
       await expectAt(page, CONTACT_PAGE);
     }
@@ -11172,6 +11173,28 @@ test("Giulia gives a contact and the whole family to Marco with the keyboard alo
     await expect(page.getByText("Il contatto è passato alla nuova persona.")).toBeVisible();
     await page.goto("/contacts?q=Passaggio");
     await expect(page.getByRole("link", { name: /Passaggio/ })).toHaveCount(0);
+
+    // Ugo is back at the counter: Giulia takes him over, and Rosa with him.
+    await page.goto("/contacts/new");
+    await page.getByLabel("Tipo").selectOption({ label: "Persona" });
+    await page.getByLabel("Nome", { exact: true }).fill("Ugo Passaggio");
+    await page.getByLabel("Telefono").fill("+39 02 0000 4141");
+    await page.keyboard.press("Enter");
+    const serve = page.getByRole("button", { name: "Servo io questo cliente" });
+    await serve.focus();
+    await page.keyboard.press("Enter");
+    const confirm = page.getByRole("button", { name: "Prendi in carico" });
+    await expect(confirm).toBeFocused();
+    await expectAccessible(page, "the confirmation of taking a contact over");
+    await page.keyboard.press("Shift+Tab");
+    await expect(page.getByLabel("Anche i familiari collegati (1)")).toBeFocused();
+    await page.keyboard.press("Space");
+    await page.keyboard.press("Tab");
+    await page.keyboard.press("Enter");
+    await expectAt(page, /\/contacts\/[0-9a-f-]+\?done=taken/);
+    await expect(page.getByText("Ora il contatto è in carico a te.")).toBeVisible();
+    await page.goto("/contacts?q=Passaggio");
+    await expect(page.getByRole("link", { name: /Passaggio/ })).toHaveCount(2);
     expectNoPageErrors(errors);
   } finally {
     await Promise.all([owner.close(), context.close()]);

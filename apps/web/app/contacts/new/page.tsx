@@ -21,7 +21,12 @@ import { Icon } from "../../../ui/icon";
 import { FormError, Input, Select } from "../../../ui/input";
 import { command } from "../../../ui/page-commands";
 import { Room } from "../../../ui/room";
-import { checkDuplicatesAction, createContactAction } from "../actions";
+import {
+  checkDuplicatesAction,
+  createContactAction,
+  offerTakeAction,
+  takeContactAction,
+} from "../actions";
 import { readNewContactFor, viewer } from "../read";
 import { NewContactForm } from "./form";
 
@@ -69,12 +74,17 @@ export default async function NewContactPage({
           <NewContactForm
             action={createContactAction}
             check={checkDuplicatesAction}
+            offer={offerTakeAction}
+            take={takeContactAction}
             texts={{
               submit: t("contacts.new.submit"),
               reference: CONTACT_CREATED_REF,
               confirm: t("contacts.duplicates.confirm"),
               title: t("contacts.duplicates.title"),
               seen: t("contacts.duplicates.seen"),
+              take: t("contacts.take"),
+              takeConfirm: t("contacts.take.confirm"),
+              takeFailed: t("contacts.take.denied"),
             }}
           >
             <FormError text={errorText} />

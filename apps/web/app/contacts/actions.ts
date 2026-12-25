@@ -34,11 +34,13 @@ import {
   pluginSettings,
   readContactPage,
   readContactSites,
+  readContactTake,
   removeContactFile,
   revokeContactFileCapability,
   runHostedPlugin,
   setContactRelation,
   setContactStatus,
+  takeContact,
   taskChangeInput,
   unmergeContacts,
 } from "@weft/core";
@@ -68,6 +70,8 @@ import {
   readNoteContact,
   readNoteForm,
   readRelationForm,
+  type TakeAnswer,
+  takeAnswer,
 } from "../../lib/contacts";
 import { businessPool, pluginHostPool } from "../../lib/database";
 import { contactFileError, fileId } from "../../lib/files";
@@ -299,22 +303,56 @@ export async function bulkStatusAction(form: FormData): Promise<void> {
  * assignee). Null when there is nothing to show; the form then adds the
  * contact. The check never stops the creation: the person may add it anyway,
  * and the server decides as for any other contact. Each check costs one unit
- * of the person's budget of checks (@weft/core duplicates.ts).
+ * of the person's budget of checks (@weft/core duplicates.ts). The same check says
+ * whether they may take over the contact of a colleague.
  */
 export async function checkDuplicatesAction(form: FormData): Promise<DuplicateWarning | null> {
   const who = await caller();
   if (who === undefined) return null;
   const t = await requestTranslator();
   const [check, places] = await Promise.all([
-    checkContactDuplicates(who.pool, who.companyId, who.actor, readDuplicateProbe(form)),
+    checkContactDuplicates(who.pool, who.companyId, who.actor, readDuplicateProbe(form), {
+      take: true,
+    }),
     // Only to say "at another site" or "at your site"; nothing to say without it.
     readContactSites(who.pool, who.companyId, who.actor).catch(() => []),
   ]);
-  return duplicateWarning(
+  const warning = duplicateWarning(
     t,
     check,
     places.map((place) => place.name),
   );
+  return warning && check.state === "checked" && check.take ? { ...warning, take: true } : warning;
+}
+
+/**
+ * What the person confirms before taking over the contact with the phone number
+ * or email address of the form: who loses it, and how many relatives come along.
+ */
+export async function offerTakeAction(form: FormData): Promise<TakeAnswer> {
+  const t = await requestTranslator();
+  const who = await caller();
+  if (who === undefined) return { refused: t("contacts.take.denied") };
+  return takeAnswer(
+    t,
+    await readContactTake(who.pool, who.companyId, who.actor, readDuplicateProbe(form)),
+  );
+}
+
+/**
+ * Takes over the contact of the form, from the person the offer named. It ends
+ * on the page of the contact, or answers why nothing changed.
+ */
+export async function takeContactAction(form: FormData): Promise<TakeAnswer> {
+  const t = await requestTranslator();
+  const who = await caller();
+  if (who === undefined) return { refused: t("contacts.take.denied") };
+  const result = await takeContact(who.pool, who.companyId, who.actor, readDuplicateProbe(form), {
+    seen: { contact: text(form, "takeContact"), family: text(form, "takeFamily") },
+    family: form.has("takeRelatives"),
+  });
+  if (result.state === "taken") return redirect(`${contactPath(result.id)}?done=taken`);
+  return takeAnswer(t, result);
 }
 
 /**

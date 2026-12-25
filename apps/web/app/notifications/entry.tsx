@@ -36,7 +36,16 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
     else if (entry.kind === "wa_waiting") text = t("wa.waiting");
     else if (entry.kind === "mail_blocked") text = t("mail.blocked");
     else if (entry.kind === "mail_expiring") text = t("mail.expiring");
-    else if (entry.kind === "contact_received" || entry.kind === "contact_lost")
+    else if (entry.kind === "contact_taken_team") {
+      const actor = actorLabel(t, entry, "notifications.someone");
+      text = entry.contactName
+        ? t("notifications.contact_taken_team", { actor, contact: entry.contactName })
+        : t("notifications.contact_taken_team.hidden", { actor });
+    } else if (
+      entry.kind === "contact_received" ||
+      entry.kind === "contact_lost" ||
+      entry.kind === "contact_taken"
+    )
       text = [
         t(`notifications.${entry.kind}`, { actor: actorLabel(t, entry, "notifications.someone") }),
         ...staysText(t, entry.stays),
