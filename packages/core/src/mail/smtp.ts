@@ -25,6 +25,9 @@
 // Every step has a deadline and honours the abort signal: opening the
 // connection, each reply, and the TLS handshake after STARTTLS. An abort
 // before the connection is open closes it before any command is written.
+//
+// An answer longer than the limits below closes the connection and counts as
+// no answer: the mail was not sent, or, after the final dot, nobody knows.
 import net from "node:net";
 import tls from "node:tls";
 import { type OutgoingMail, renderMail } from "./message.ts";
@@ -87,6 +90,14 @@ export interface DriverOptions {
   readonly clientName?: string;
 }
 
+/**
+ * The longest line of an answer, with its CRLF. RFC 5321 (4.5.3.1.5) allows
+ * 512 bytes: this leaves room for a server that writes eight times as much.
+ */
+const MAX_LINE_BYTES = 4096;
+/** The most lines of one answer. The longest honest one, to EHLO, has a line for each extension. */
+const MAX_REPLY_LINES = 100;
+
 interface Reply {
   code: number;
   lines: string[];
@@ -115,11 +126,17 @@ class Conversation {
   private readonly onData = (chunk: Buffer) => {
     this.buffer += chunk.toString("latin1");
     let at = this.buffer.indexOf("\r\n");
-    while (at >= 0) {
+    while (at >= 0 && at + 2 <= MAX_LINE_BYTES && this.lines.length < MAX_REPLY_LINES) {
       this.push(this.buffer.slice(0, at));
       this.buffer = this.buffer.slice(at + 2);
       at = this.buffer.indexOf("\r\n");
     }
+    if (at < 0 && this.buffer.length < MAX_LINE_BYTES) return;
+    // The lines that wait go too: they must not answer for a connection that is closed.
+    this.buffer = "";
+    this.lines.length = 0;
+    this.fail(new Error("the server answered too much"));
+    this.close();
   };
 
   private readonly onEnd = () => this.fail(new Error("the server closed the connection"));
@@ -186,6 +203,7 @@ class Conversation {
       if (code === null) throw new Error("the server answered something that is not SMTP");
       lines.push(line.slice(4));
       if (code[2] !== "-") return { code: Number(code[1]), lines };
+      if (lines.length >= MAX_REPLY_LINES) throw new Error("the server answered too much");
     }
   }
 
@@ -202,9 +220,16 @@ class Conversation {
   /**
    * Moves the conversation onto TLS over the same connection. The handshake has
    * the reply deadline, and a failure of the conversation (an abort) ends it.
+   *
+   * Nothing read in clear counts after it (RFC 3207, 4.2): a server that already
+   * went on, even with a part of a line, is refused before the handshake, and
+   * the caller asks again what the server offers.
    */
   async upgrade(options: tls.ConnectionOptions): Promise<void> {
     if (this.failure !== undefined) throw this.failure;
+    if (this.buffer !== "" || this.lines.length > 0) {
+      throw new Error("the server went on in clear before the TLS handshake");
+    }
     const plain = this.socket;
     this.detach(plain);
     // The TLS socket reports the errors of the connection from now on.

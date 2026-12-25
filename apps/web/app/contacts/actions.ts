@@ -28,11 +28,13 @@ import {
   ContactStatusInputError,
   canReadContact,
   changeContactAppointment,
+  changeContactDetails,
   changeContactTask,
   checkContactDuplicates,
   contactRelationCursor,
   createContact,
   createContactFileCapability,
+  type DuplicateProbe,
   handOverContact,
   handOverGroup,
   mergeContacts,
@@ -76,6 +78,8 @@ import {
   readBulkStatusForm,
   readContactFilters,
   readContactForm,
+  readDetailsForm,
+  readDetailsProbes,
   readDuplicateProbe,
   readGroupForm,
   readHandoverForm,
@@ -322,13 +326,15 @@ export async function bulkStatusAction(form: FormData): Promise<void> {
  * whether they may take over the contact of a colleague.
  */
 export async function checkDuplicatesAction(form: FormData): Promise<DuplicateWarning | null> {
+  return duplicatesOf(readDuplicateProbe(form), true);
+}
+
+async function duplicatesOf(probe: DuplicateProbe, take = false): Promise<DuplicateWarning | null> {
   const who = await caller();
   if (who === undefined) return null;
   const t = await requestTranslator();
   const [check, places] = await Promise.all([
-    checkContactDuplicates(who.pool, who.companyId, who.actor, readDuplicateProbe(form), {
-      take: true,
-    }),
+    checkContactDuplicates(who.pool, who.companyId, who.actor, probe, { take }),
     // Only to say "at another site" or "at your site"; nothing to say without it.
     readContactSites(who.pool, who.companyId, who.actor).catch(() => []),
   ]);
@@ -399,25 +405,72 @@ export async function handOverAction(form: FormData): Promise<void> {
   const who = await caller();
   const contact = readNoteContact(form);
   if (contact === undefined) return redirect(CONTACTS_PATH);
-  const answer = (result: { done: ContactDone } | { error: ContactError }) =>
-    backToContact(contact, result, "contact-channels", form);
-  if (who === undefined) return answer({ error: "unavailable" });
+  const refuse = (error: ContactError) =>
+    backToContact(contact, { error }, "contact-channels", form);
+  if (who === undefined) return refuse("unavailable");
   const input = readHandoverForm(form);
-  if (input === undefined) return answer({ error: "failed" });
+  if (input === undefined) return refuse("failed");
   let error: ContactError | undefined;
   try {
     await handOverContact(who.pool, who.companyId, who.actor, contact, input);
   } catch (caught) {
     error = refusal(caught);
   }
+  return leaveOrStay(who, contact, form, error === undefined ? { done: "handed_over" } : { error });
+}
+
+/** Back to the contact or, for a person who no longer reads it, to the list with who has it. */
+async function leaveOrStay(
+  who: Caller,
+  contact: string,
+  form: FormData,
+  answer: { done: ContactDone } | { error: ContactError },
+): Promise<void> {
   // A session that ended meanwhile reads nothing: the page asks to sign in.
   const readable = await canReadContact(who.pool, who.companyId, who.actor, contact).catch(
     () => true,
   );
-  if (readable) return answer(error === undefined ? { done: "handed_over" } : { error });
+  if (readable) return backToContact(contact, answer, "contact-channels", form);
   const back = contactListReturn(text(form, "return"));
-  const result = error === undefined ? "done=handed_over" : `moved=${contact}`;
+  const result = "done" in answer ? "done=handed_over" : `moved=${contact}`;
   redirect(`${back}${back.includes("?") ? "&" : "?"}${result}&n=${randomUUID()}`);
+}
+
+/**
+ * Corrects the data of the contact. Nothing is written when a colleague changed one of the same
+ * fields first, or when one value is not acceptable.
+ */
+export async function changeDetailsAction(form: FormData): Promise<void> {
+  const who = await caller();
+  const contact = readNoteContact(form);
+  if (contact === undefined) return redirect(CONTACTS_PATH);
+  if (who === undefined)
+    return backToContact(contact, { error: "unavailable" }, "contact-channels", form);
+  let error: ContactError | undefined;
+  try {
+    await changeContactDetails(who.pool, who.companyId, who.actor, contact, readDetailsForm(form));
+  } catch (caught) {
+    error = refusal(caught);
+  }
+  return leaveOrStay(who, contact, form, error === undefined ? { done: "corrected" } : { error });
+}
+
+/** The same warning as for a new contact, for the new values only and without the contact itself. */
+export async function checkDetailsAction(form: FormData): Promise<DuplicateWarning | null> {
+  const contact = contactPath(readNoteContact(form) ?? "");
+  const found: DuplicateWarning[] = [];
+  for (const probe of readDetailsProbes(form)) {
+    const warning = await duplicatesOf(probe);
+    if (warning) found.push(warning);
+  }
+  const seen = new Map(
+    found
+      .flatMap((warning) => warning.seen)
+      .filter(({ href }) => href !== contact)
+      .map((item) => [item.href, item]),
+  );
+  const notes = [...new Set(found.flatMap((warning) => warning.notes))];
+  return seen.size + notes.length === 0 ? null : { seen: [...seen.values()], notes };
 }
 
 /**

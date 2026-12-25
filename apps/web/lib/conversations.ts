@@ -20,7 +20,11 @@ export function channelLabelFor(
 }
 
 const INBOX_NOTICES = [
-  "mail_saved",
+  "verified",
+  "linked",
+  "cleared",
+  "restored",
+  "changed",
   "uncertain",
   "sent",
   "deduplicated",

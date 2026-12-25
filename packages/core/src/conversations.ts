@@ -37,6 +37,7 @@ import { failWebReminder, planWebReminders, sendWebReminder, sendWebReply } from
 import { sendWhatsApp, type TemplateInput, type WhatsAppTransport } from "./whatsapp.ts";
 
 export {
+  type ChannelKind,
   CONVERSATIONS_ID,
   computeStepDueAtLocal,
   DEFAULT_QUICK_REPLIES,
@@ -269,6 +270,275 @@ export async function listConversationThreads(
       })),
       hasNext: rows.length > PAGE_SIZE,
     };
+  });
+}
+
+/** What a person may read of one conversation in the list. */
+export interface ConversationQueueRow {
+  /** False: the person reads this customer but does not follow them, so nothing here opens. */
+  readonly opens: boolean;
+  readonly id?: string;
+  /** When the wait began; null when the conversation is not in the queue. */
+  readonly since: string | null;
+  readonly channelKind: ChannelKind;
+  readonly lineKey: string;
+  readonly channelLabel: string;
+  readonly contactId: string | null;
+  readonly contactName: string | null;
+  /** Who follows it, where the person may read that name. */
+  readonly follower: string | null;
+  readonly mine: boolean;
+  /** On a closed row: the page of the contact lets this person take it in charge. */
+  readonly canGive?: boolean;
+  readonly state?: ThreadState;
+  readonly customerWaits?: boolean;
+  /** The last message that did not leave, and why. */
+  readonly unsent?: {
+    readonly status: DeliveryStatus;
+    readonly reason: string | null;
+    readonly at: string;
+  } | null;
+  /** Weft may not write to this person any more. */
+  readonly opposed?: boolean;
+  readonly lastMessageAt?: string;
+  readonly lastDirection?: "inbound" | "outbound" | null;
+  readonly lastStatus?: DeliveryStatus | null;
+  readonly cleared?: { readonly at: string; readonly by: string | null } | null;
+  /** Only when the person asked for the text. */
+  readonly text?: string | null;
+  readonly reserved?: boolean;
+  readonly subject?: string | null;
+}
+
+export interface ConversationQueue {
+  /** False on a database without the queue: the rows have no wait, and nothing to choose. */
+  readonly ready: boolean;
+  /** The clock of the database, from which the waits count. */
+  readonly now: string;
+  readonly timeZone: string;
+  readonly showText: boolean;
+  /** All the conversations that wait and that this person sees, not only those of the page. */
+  readonly waiting: number;
+  readonly first: string | null;
+  readonly rows: readonly ConversationQueueRow[];
+  readonly hasNext: boolean;
+}
+
+/** The list of a person: who has waited longest first, then the others from the newest. */
+export async function readConversationQueue(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  filter: {
+    kind?: ChannelKind;
+    lineKey?: string;
+    search?: string;
+    archived?: boolean;
+    page?: number;
+  } = {},
+): Promise<ConversationQueue> {
+  const page = filter.page ?? 1;
+  if (!Number.isSafeInteger(page) || page < 1 || page > 9_999_999) {
+    throw new RangeError("Invalid conversations page");
+  }
+  const search = filter.search?.trim() || null;
+  if (search && search.length > 200) throw new RangeError("Invalid conversations search");
+  const read = asViewer(pool, company, actor, async (client) => {
+    const { rows } = await client.query<{
+      queue: Omit<ConversationQueue, "hasNext" | "ready"> | null;
+    }>("select weft.conversation_queue_list($1, $2, $3, $4, $5) as queue", [
+      filter.kind && isChannelKind(filter.kind) ? filter.kind : null,
+      filter.lineKey ? normalizeLineKey(filter.lineKey) : null,
+      search,
+      filter.archived ?? false,
+      (page - 1) * PAGE_SIZE,
+    ]);
+    const queue = rows[0]?.queue ?? {
+      now: new Date().toISOString(),
+      timeZone: "UTC",
+      showText: false,
+      waiting: 0,
+      first: null,
+      rows: [],
+    };
+    return {
+      ...queue,
+      ready: true,
+      rows: queue.rows.slice(0, PAGE_SIZE),
+      hasNext: queue.rows.length > PAGE_SIZE,
+    };
+  });
+  try {
+    return await read;
+  } catch (error) {
+    if ((error as { code?: string } | null)?.code !== "42883") throw error;
+  }
+  // A new process can meet a database that does not have the queue yet: the list of before.
+  const { rows, hasNext } = await listConversationThreads(pool, company, actor, {
+    ...(filter.kind ? { kind: filter.kind } : {}),
+    ...(filter.lineKey ? { lineKey: filter.lineKey } : {}),
+    state: filter.archived ? "archived" : "open",
+    page,
+  });
+  return {
+    ready: false,
+    now: new Date().toISOString(),
+    timeZone: "UTC",
+    showText: false,
+    waiting: 0,
+    first: null,
+    rows: rows.map((row) => ({
+      opens: true,
+      id: row.id,
+      since: null,
+      channelKind: row.channelKind,
+      lineKey: row.lineKey,
+      channelLabel: row.channelLabel,
+      contactId: row.contactId,
+      contactName: row.contactName,
+      follower: null,
+      mine: true,
+      state: row.state,
+      lastMessageAt: row.lastMessageAt,
+      lastDirection: row.lastDirection,
+      lastStatus: row.lastDeliveryStatus,
+    })),
+    hasNext,
+  };
+}
+
+/** What a person may do in a conversation that they open. */
+export interface ConversationState {
+  /** The customer waits, or a message did not leave. */
+  readonly waits: boolean;
+  readonly mayAnswer: boolean;
+  /** The contact does not have the number or the address of this conversation any more. */
+  readonly left?: boolean;
+  /** Weft may not write to this person any more. */
+  readonly opposed: boolean;
+  /** "No reply needed", while it can go back. */
+  readonly cleared: { readonly at: string; readonly by: string | null } | null;
+  /** The contacts to choose from when the conversation has none. */
+  readonly contacts: readonly { readonly id: string; readonly name: string }[];
+  /** The other open conversations of the same number, to join to this one. */
+  readonly others: readonly { readonly id: string; readonly lastMessageAt: string }[];
+}
+
+/**
+ * Null for a conversation that the person does not open, and on a database without the queue.
+ * `phone` is the number that the person typed, for a line that does not give it.
+ */
+export async function readConversationState(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  threadId: string,
+  phone?: string,
+): Promise<ConversationState | null> {
+  const thread = optionalUuid(threadId, "threadId");
+  try {
+    return await asViewer(pool, company, actor, async (client) => {
+      const { rows } = await client.query<{ state: ConversationState | null }>(
+        "select weft.conversation_thread_state($1,$2) as state",
+        [thread, phone?.slice(0, 40) ?? null],
+      );
+      return rows[0]?.state ?? null;
+    });
+  } catch (error) {
+    if ((error as { code?: string } | null)?.code !== "42883") throw error;
+    return null;
+  }
+}
+
+/** Why a person cannot write first on a channel. */
+export type StartReason =
+  "off" | "line" | "follow" | "phone" | "opposed" | "consent" | "mail" | "web";
+
+/** The channels for writing first to a contact. */
+export interface ConversationStart {
+  readonly contactId: string;
+  readonly contactName: string | null;
+  readonly channels: readonly {
+    readonly channelId: string;
+    readonly channelKind: ChannelKind;
+    readonly lineKey: string;
+    readonly channelLabel: string;
+    /** The number that the first message goes to, when the channel is open. */
+    readonly phone: string | null;
+    readonly reason: StartReason | null;
+    /** The conversation of this contact that is already open there. */
+    readonly thread: string | null;
+  }[];
+}
+
+/** Null for a contact that the person does not read, and on a database without this function. */
+export async function readConversationStart(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  contactId: string,
+): Promise<ConversationStart | null> {
+  const contact = optionalUuid(contactId, "contactId");
+  try {
+    return await asViewer(pool, company, actor, async (client) => {
+      const { rows } = await client.query<{ start: ConversationStart | null }>(
+        "select weft.conversation_start_for($1) as start",
+        [contact],
+      );
+      return rows[0]?.start ?? null;
+    });
+  } catch (error) {
+    if ((error as { code?: string } | null)?.code !== "42883") throw error;
+    return null;
+  }
+}
+
+/** Opens the conversation for a first message, or gives the one that is already open. */
+export async function startConversation(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  input: { readonly contactId: string; readonly channelId: string },
+): Promise<string> {
+  return asViewer(pool, company, actor, async (client) => {
+    const { rows } = await client.query<{ thread: string }>(
+      "select weft.conversation_start($1,$2) as thread",
+      [optionalUuid(input.contactId, "contactId"), optionalUuid(input.channelId, "channelId")],
+    );
+    const thread = rows[0]?.thread;
+    if (!thread) throw new Error("Missing conversation");
+    return thread;
+  });
+}
+
+/** Shows or hides the text of the last message in the list of this person only. */
+export async function setConversationText(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  show: boolean,
+): Promise<void> {
+  await asViewer(pool, company, actor, (client) =>
+    client.query("select weft.conversation_text_set($1)", [show]),
+  );
+}
+
+/** "No reply needed", and back. False when there was nothing to change. */
+export async function clearConversationQueue(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  threadId: string,
+  undo = false,
+): Promise<boolean> {
+  const id = optionalUuid(threadId, "threadId");
+  if (!id) throw new RangeError("Invalid threadId");
+  return asViewer(pool, company, actor, async (client) => {
+    const { rows } = await client.query<{ done: boolean }>(
+      "select weft.conversation_queue_clear($1, $2) as done",
+      [id, undo],
+    );
+    return rows[0]?.done === true;
   });
 }
 

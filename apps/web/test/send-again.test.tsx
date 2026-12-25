@@ -53,9 +53,21 @@ function inbox(messages: ConversationMessageRow[], line = queue, locale: "en" | 
   return renderToStaticMarkup(
     <ConversationsInbox
       t={translator(locale)}
-      threads={[]}
+      locale={locale}
+      queue={{
+        now: "2026-01-01T09:00:00Z",
+        ready: true,
+        timeZone: "Europe/Rome",
+        showText: false,
+        waiting: 0,
+        first: null,
+        rows: [],
+        hasNext: false,
+      }}
+      me="giulia"
+      channels={[]}
+      filters={{ search: "", channel: "all", archived: false, page: 1 }}
       alerts={[]}
-      activeChannel="all"
       selected={{
         id: "thread",
         queue: line,
@@ -78,7 +90,8 @@ function inbox(messages: ConversationMessageRow[], line = queue, locale: "en" | 
 
 it("says that the reply did not leave, and offers to send it again", () => {
   const english = inbox([stopped]);
-  expect(english).toContain("Not sent: the contact passed to another person first.");
+  expect(english).toContain("Did not leave");
+  expect(english).toContain("The contact passed to another person before it was sent.");
   expect(english).toContain("Send again");
   const italian = inbox([stopped], queue, "it");
   expect(italian).toContain("Invia di nuovo");

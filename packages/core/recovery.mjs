@@ -14,7 +14,13 @@ import {
   reopenSetup,
   setPhase,
 } from "./src/recovery-review.ts";
-import { applyState, currentState, openReviews } from "./src/recovery-state.ts";
+import {
+  applyRefused,
+  applyState,
+  currentRefused,
+  currentState,
+  openReviews,
+} from "./src/recovery-state.ts";
 import { replayRights, replicateRights } from "./src/restore.ts";
 import { coreStores } from "./src/rights.ts";
 
@@ -36,10 +42,13 @@ try {
   if (command === "bootstrap") {
     await loadFixture(pool, company, readFileSync(0, "utf8"));
   } else if (command === "snapshot") {
-    const state = await within(currentState);
+    const [state, refused] = await within(async (client) => [
+      await currentState(client),
+      await currentRefused(client),
+    ]);
     await replicateRights(pool, company, {
       async replicate(company, entries, declarations) {
-        print({ company, head: entries.length, entries, declarations, state });
+        print({ company, head: entries.length, entries, declarations, state, refused });
       },
     });
   } else if (command === "review") {
@@ -77,7 +86,10 @@ try {
       {
         keepReviews: true,
         async settle(client) {
-          notices = await applyState(client, snapshot.state);
+          notices = [
+            ...(await applyState(client, snapshot.state)),
+            ...(await applyRefused(client, snapshot.refused)),
+          ];
           await setPhase(client, "review");
         },
       },

@@ -278,7 +278,7 @@ export const ordinary = [
   write(
     "contact.phone_change",
     "core.contact.phone_changed@1",
-    "changePhoneAction",
+    "changeDetailsAction",
     "changeContactPhone",
     "contact_change_phone",
     "contact, channel, number",
@@ -749,8 +749,8 @@ export const exclusions = [
   ),
   exclude(
     "Manage plugins and their bindings in Settings. Only signed, owner-enabled record bindings offer dynamic writes.",
-    "sms.test conversations.queue.assign conversations.queue.claim conversations.queue.join conversations.queue.link conversations.queue.merge_review conversations.queue.oppose conversations.queue.release conversations.queue.save conversations.reminder.outcome conversations.mailbox.saved conversations.mail.linked conversations.mail.verified conversations.mail.opposed conversations.channel.saved conversations.channel.toggled conversations.message.received conversations.message.sent conversations.sequence.changed conversations.sequence.enrolled conversations.sequence.enrolled@2 conversations.sequence.recalculated conversations.sequence.saved conversations.sequence.stopped conversations.template.saved conversations.wait_rule.saved plugin.after_sales.changed plugin.after_sales.created plugin.anchor.changed plugin.automation_changed plugin.bound plugin.calendar.settings plugin.company_record.created plugin.company_record.updated plugin.connector_changed plugin.data.created plugin.document.created plugin.document.link_close plugin.document.link_make plugin.document.link_renew plugin.document.printed plugin.disabled plugin.enabled plugin.installed plugin.integrity_mismatch plugin.number.assigned plugin.number.initialized plugin.purged plugin.read_disabled plugin.read_enabled plugin.write_enabled plugin.write_disabled plugin.record.reversed plugin.record.created plugin.record.reverted plugin.record.updated plugin.restored plugin.settings_imported plugin.suspended plugin.uninstalled",
-    "api/connectors api/connectors/mail api/connectors/meta api/connectors/sms api/connectors/whatsapp api/connectors/openwa saveWebLineAction saveWebReminderAction controlWebLineAction plugins/conversations/[thread]/files whatsappAction whatsappSettingsAction changeEnrollmentAction contacts/[id]/plugin-records contacts/[id]/documents/[document] contacts/[id]/screens/[pluginId]/[screen]/check contacts/[id]/screens/[pluginId]/[screen]/propose contacts/[id]/screens/[pluginId]/[screen]/second enrollSequenceAction installRegimeAction mailboxAction mailboxSettingsAction plugins/[pluginId]/actions plugins/[pluginId]/interactive plugins/[pluginId]/flow runSequencesAction saveConnector saveSequenceAction saveTemplateAction saveWaitRuleAction sendReplyAction settings/plugins/import settings/plugins/private simulateInboundAction submitPluginAction toggleChannelAction tryVendite vendite/action sendAgainAction",
+    "sms.test conversations.queue.assign conversations.queue.claim conversations.queue.cleared conversations.queue.join conversations.queue.link conversations.queue.merge_review conversations.queue.oppose conversations.queue.release conversations.queue.restored conversations.queue.save conversations.reminder.outcome conversations.mailbox.saved conversations.mail.linked conversations.mail.verified conversations.mail.opposed conversations.channel.saved conversations.channel.toggled conversations.message.received conversations.message.sent conversations.sequence.changed conversations.sequence.enrolled conversations.sequence.enrolled@2 conversations.sequence.recalculated conversations.sequence.saved conversations.sequence.stopped conversations.template.saved conversations.wait_rule.saved plugin.after_sales.changed plugin.after_sales.created plugin.anchor.changed plugin.automation_changed plugin.bound plugin.calendar.settings plugin.company_record.created plugin.company_record.updated plugin.connector_changed plugin.data.created plugin.document.created plugin.document.link_close plugin.document.link_make plugin.document.link_renew plugin.document.printed plugin.disabled plugin.enabled plugin.installed plugin.integrity_mismatch plugin.number.assigned plugin.number.initialized plugin.purged plugin.read_disabled plugin.read_enabled plugin.write_enabled plugin.write_disabled plugin.record.reversed plugin.record.created plugin.record.reverted plugin.record.updated plugin.restored plugin.settings_imported plugin.suspended plugin.uninstalled",
+    "api/connectors api/connectors/mail api/connectors/meta api/connectors/sms api/connectors/whatsapp api/connectors/openwa saveWebLineAction saveWebReminderAction controlWebLineAction plugins/conversations/[thread]/files whatsappAction whatsappSettingsAction changeEnrollmentAction contacts/[id]/plugin-records contacts/[id]/documents/[document] contacts/[id]/screens/[pluginId]/[screen]/check contacts/[id]/screens/[pluginId]/[screen]/propose contacts/[id]/screens/[pluginId]/[screen]/second enrollSequenceAction installRegimeAction mailboxAction mailboxSettingsAction startAction clearQueueAction showTextAction plugins/[pluginId]/actions plugins/[pluginId]/interactive plugins/[pluginId]/flow runSequencesAction saveConnector saveSequenceAction saveTemplateAction saveWaitRuleAction sendReplyAction settings/plugins/import settings/plugins/private simulateInboundAction submitPluginAction toggleChannelAction tryVendite vendite/action sendAgainAction",
   ),
   exclude(
     "Use the contact form for duplicate checks on unsaved details. Configure statuses, fields and indexes in Weft.",
@@ -778,6 +778,11 @@ export const exclusions = [
     "Take a contact over from a colleague in Weft.",
     "contact.taken",
     "offerTakeAction takeContactAction",
+  ),
+  exclude(
+    "Correct the name, kind, source, address and email addresses of a contact in Weft. An assistant changes a phone number with contact.phone_change.",
+    "contact.details_changed",
+    "checkDetailsAction",
   ),
   exclude(
     "Use Weft to change record definitions, records and record links.",

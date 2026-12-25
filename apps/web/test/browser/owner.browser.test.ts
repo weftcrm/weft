@@ -2304,9 +2304,9 @@ test.describe("contacts in a real browser", () => {
     await page.getByRole("link", { name: "Anna", exact: true }).click();
     const wrong = "+39 02 0000 0102";
     const original = "+39 02 0000 0000";
-    const editPhone = page.getByRole("button", { name: "Modifica telefono", exact: true });
-    const dialog = page.getByRole("dialog", { name: "Modifica telefono" });
-    const phone = dialog.getByLabel("Numero di telefono", { exact: true });
+    const editPhone = page.getByRole("button", { name: "Modifica i dati", exact: true });
+    const dialog = page.getByRole("dialog", { name: "Modifica i dati" });
+    const phone = dialog.getByLabel("Telefono", { exact: true });
     await expect(
       page.locator('[data-slot="contact.detail.tab"] > div:not([hidden])'),
     ).toBeAttached();
@@ -2319,23 +2319,23 @@ test.describe("contacts in a real browser", () => {
     );
     // The second failure redirects to the same URL. Both replies must be visible.
     for (const invalid of ["non valido", "ancora errato"]) {
-      await expect(phone).toBeFocused();
+      await expect(dialog.getByLabel("Nome", { exact: true })).toBeFocused();
       await phone.fill(invalid);
       const submitted = page.waitForResponse((response) => response.request().method() === "POST");
-      await dialog.getByRole("button", { name: "Salva telefono" }).click();
+      await dialog.getByRole("button", { name: "Salva", exact: true }).click();
       await submitted;
       await expect(dialog).toBeHidden();
-      await expect(page.getByText("Inserisci un numero di telefono valido.")).toBeVisible();
+      await expect(page.getByText(/^Scrivi un numero di telefono solo con cifre/)).toBeVisible();
       await editPhone.click();
     }
-    await page.getByLabel("Numero di telefono", { exact: true }).fill(wrong);
-    await page.getByRole("button", { name: "Salva telefono" }).click();
+    await phone.fill(wrong);
+    await dialog.getByRole("button", { name: "Salva", exact: true }).click();
     await expect(dialog).toBeHidden();
-    await expect(page.getByText("Numero di telefono salvato.")).toBeVisible();
+    await expect(page.getByText("I dati del contatto sono stati salvati.")).toBeVisible();
     await expect(page.getByRole("link", { name: wrong, exact: true })).toBeVisible();
     await page.getByRole("tab", { name: "Storico" }).click();
     const history = page.getByTestId("history-entries");
-    const entry = history.locator("li").filter({ hasText: "Numero di telefono modificato" });
+    const entry = history.locator("li").filter({ hasText: "Dati del contatto corretti" });
     await entry.getByRole("button", { name: "Annulla", exact: true }).click();
     await expect(page.getByText("Modifica annullata.", { exact: true })).toBeVisible();
     await page.getByRole("tab", { name: "Panoramica" }).click();
@@ -2357,9 +2357,9 @@ test.describe("contacts in a real browser", () => {
       await expect(settings.getByRole("alert")).toBeVisible();
       await settings.getByLabel("Motivo di sicurezza").fill("Verifica della scheda");
       await settings.getByRole("button", { name: "Cerca", exact: true }).click();
-      await expect(settings.getByText("core.contact.phone_changed@1", { exact: true })).toHaveCount(
-        2,
-      );
+      await expect(
+        settings.getByText("core.contact.details_changed@1", { exact: true }),
+      ).toHaveCount(2);
       await expect(settings.getByText(wrong, { exact: true })).toHaveCount(0);
     } finally {
       await marco.close();
@@ -5901,9 +5901,12 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await expectAt(page, /notice=received/);
 
     await page.goto(path);
-    const alerts = page.getByTestId("conversations-alerts");
-    await expect(alerts).not.toContainText("Segreto cliente email");
-    await alerts.getByRole("link").click();
+    // The list never sends a text that nobody asked for.
+    const list = page.getByTestId("conversations-thread-list");
+    const fresh = list.getByRole("listitem").filter({ hasText: "Nuovo" });
+    await expect(fresh).toHaveCount(1);
+    await expect(list).not.toContainText("Segreto cliente email");
+    await fresh.getByRole("link").click();
     await expectAt(page, /thread=/);
     const thread = new URL(page.url()).searchParams.get("thread");
     await expect(page.getByTestId("conversations-messages")).toContainText("Riservato");
@@ -5923,7 +5926,7 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await expectAt(page, /notice=received/);
 
     await page.goto(path);
-    await expect(alerts.getByRole("link")).toHaveCount(1);
+    await expect(fresh).toHaveCount(1);
     // 3) Simulated Support line message
     await page.goto(setup);
     await open(simForm, "Simula messaggio in arrivo");
@@ -5933,24 +5936,46 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await simForm.getByRole("button", { name: "Ricevi messaggio simulato" }).click();
     await expectAt(page, /notice=received/);
 
-    // Verify service alerts contain only count and link, never customer text.
+    // Who has waited longest is first. The text arrives when this person asks for it, and goes again.
     await page.goto(path);
-    await expect(alerts.getByRole("link")).toHaveCount(2);
-    await expect(alerts).not.toContainText("Segreto cliente email");
-    await expect(alerts).not.toContainText("Richiesta su linea Vendite");
-    await expect(alerts).not.toContainText("Richiesta su linea Assistenza");
+    await expect(fresh).toHaveCount(2);
+    const names = page.getByTestId("conversations-waiting").locator(".queue__name");
+    await expect(names).toHaveText([/./, /^Paolo Rossi/, /^Sara Neri/]);
+    expect(await page.content()).not.toContain("Richiesta su linea");
+    await page.getByRole("button", { name: "Mostra il testo dell’ultimo messaggio" }).click();
+    await expect(list).toContainText("Richiesta su linea Vendite.");
+    await page.reload();
+    await expect(list).toContainText("Richiesta su linea Assistenza.");
+    await page.getByRole("button", { name: "Nascondi il testo dell’ultimo messaggio" }).click();
+    await expect(list).not.toContainText("Richiesta su linea");
+    // By the person who writes, never by what they write.
+    const search = page.getByTestId("conversations-search");
+    await search.getByLabel("Cerca una persona").fill("paolo");
+    await search.getByRole("button", { name: "Cerca" }).click();
+    await expect(names).toHaveText([/^Paolo Rossi/]);
+    await page.getByRole("link", { name: "Togli i filtri" }).click();
+    await expect(names).toHaveCount(3);
 
     // Filter by Sales line and Support line separately.
-    await page.getByRole("link", { name: "Linea Vendite", exact: true }).click();
+    await search.getByLabel("Canale").selectOption("simulated:sales");
+    await search.getByRole("button", { name: "Cerca" }).click();
     await expect(page.getByTestId("conversations-thread-list")).toContainText("Paolo Rossi");
     await expect(page.getByTestId("conversations-thread-list")).not.toContainText("Sara Neri");
 
-    await page.getByRole("link", { name: "Linea Assistenza", exact: true }).click();
+    await search.getByLabel("Canale").selectOption("simulated:support");
+    await search.getByRole("button", { name: "Cerca" }).click();
     await expect(page.getByTestId("conversations-thread-list")).toContainText("Sara Neri");
     await expect(page.getByTestId("conversations-thread-list")).not.toContainText("Paolo Rossi");
 
     // Open thread and send a reply.
     await page.getByTestId("conversations-thread-list").getByRole("link").first().click();
+    // "No reply needed" takes it out of the queue, says who did it, and goes back.
+    const clear = page.getByTestId("conversations-clear");
+    await clear.getByRole("button", { name: "Non serve risposta" }).click();
+    await expectAt(page, /notice=cleared/);
+    await expect(clear).toContainText("Marco");
+    await clear.getByRole("button", { name: "Rimetti fra chi aspetta" }).click();
+    await expectAt(page, /notice=restored/);
     const replyForm = page.getByTestId("conversations-reply-form");
     await replyForm.getByLabel("Risposta").fill("Grazie, ti ricontattiamo subito.");
     await replyForm.getByRole("button", { name: "Invia risposta" }).click();
@@ -6176,7 +6201,8 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
       .getByRole("link")
       .filter({ hasText: "buyer@example.test" });
     await expect(mailThreads).toHaveCount(2);
-    await mailThreads.last().tap();
+    // The first message has waited longer than the second.
+    await mailThreads.first().tap();
     await expect(messages).toHaveCount(1);
     await expect(messages.first()).toContainText("Request one");
     await context.setOffline(true);
@@ -6187,6 +6213,9 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await page.reload();
     await expect(messages).toHaveCount(2);
     await expect(messages.last()).toContainText("Answer one");
+    // On a phone the conversation takes the place of the list.
+    await expect(mailThreads.first()).toBeHidden();
+    await page.getByRole("link", { name: "Torna all’elenco" }).tap();
     await mailThreads.first().tap();
     await expect(messages).toHaveCount(1);
     await expect(messages.first()).toContainText("Request two");
