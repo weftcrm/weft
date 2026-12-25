@@ -2,7 +2,12 @@
 import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { checkManifestJson, type PluginManifest, type PluginWork } from "@weft/plugin-manifest";
+import {
+  checkManifestJson,
+  type ManifestTouches,
+  type PluginManifest,
+  type PluginWork,
+} from "@weft/plugin-manifest";
 import {
   ArtefactMismatch,
   artefactPath,
@@ -21,8 +26,10 @@ type OfficialPlugin = {
   readonly work?: PluginWork;
   /** False when Settings has no button to install it. */
   readonly offered?: false;
-  /** True when its manifest declares only a part of what its code reads and writes. */
-  readonly partial?: true;
+  /** What its card says that it reads, writes and talks to. */
+  readonly touches?: ManifestTouches;
+  /** Its card without that part (`releaseCard`), to know whether an installed card is this one. */
+  readonly card: string;
   /** The capabilities that another plugin must provide first. */
   readonly needs?: readonly string[];
   readonly digest: string;

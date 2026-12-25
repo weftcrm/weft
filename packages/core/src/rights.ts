@@ -60,6 +60,8 @@ export interface ExportedPluginType {
   entry: PersonExportRecord | null;
   /** Something of this type is not here, and somebody has to look at it. */
   check: boolean;
+  /** The description that Weft keeps is not the signed one, so it says nothing. */
+  damaged?: boolean;
   /** Each value names its field by position, and `company` the withheld values to explain. */
   records: { groups: { f: number; v: string | number | boolean }[][]; company: number[] }[];
 }

@@ -190,14 +190,46 @@ describe("what a plugin may read and write", () => {
     for (const { id, folder } of listedOfficialPlugins()) {
       const text = say(cardOf(id), officialEntry(official(id)));
       expect(text, folder).not.toContain(en["settings.plugins.data.nothing"]);
+      expect(text, folder).not.toContain(en["settings.plugins.data.unlisted"]);
       const tax = folder.startsWith("tax-");
       if (tax) expect(text, folder).toBe(en["settings.plugins.data.tax"]);
-      else if (!cardOf(id).data.grants.length)
-        expect(text, folder).toContain(en["settings.plugins.data.unlisted"]);
+      else expect(text, folder).toMatch(/^Reads /);
     }
-    expect(say(cardOf(SALES), officialEntry(official(SALES)))).toContain(
-      en["settings.plugins.data.partial"],
+    expect(say(cardOf("com.weft.sms"), officialEntry(official("com.weft.sms")))).toBe(
+      "Reads contacts, requests to receive no more messages, messages with customers, and its own records. Writes messages with customers, requests to receive no more messages, and its own records. Exchanges data with gateway.seven.io.",
     );
+  });
+
+  it("shows the lists of the release only for an installed card of that release", () => {
+    const card = cardOf(SALES);
+    const entry = officialEntry(official(SALES));
+    const { touches: _touches, ...data } = card.data;
+    // The card from before the lists is the same release, so its code is the one of the lists.
+    expect(say({ ...card, data }, entry)).toBe(say(card, entry));
+    const older = say({ ...card, data: { ...data, grants: [] } }, entry);
+    expect(older).toContain(en["settings.plugins.data.partial"]);
+    expect(older).not.toContain("documents about people");
+    const sms = cardOf("com.weft.sms");
+    const { touches, ...rest } = sms.data;
+    const otherLists = { ...touches, reads: ["deals"] } as typeof touches;
+    const smsEntry = officialEntry(official("com.weft.sms"));
+    expect(say({ ...sms, version: "0.0.1", data: rest }, smsEntry)).toContain(
+      en["settings.plugins.data.unlisted"],
+    );
+    expect(
+      say({ ...sms, data: { ...rest, ...(otherLists && { touches: otherLists }) } }, smsEntry),
+    ).toBe(say(sms, smsEntry));
+  });
+
+  it("keeps what another author states apart from the rights", () => {
+    const touches = { reads: ["contacts"], writes: ["own"], outside: ["https://api.example.test"] };
+    const grants = [{ resource: "core.contact", op: "read", fields: ["name"] }];
+    const card = (more: object) =>
+      ({ ...EMPTY, data: { ...EMPTY.data, ...more } }) as unknown as PluginManifest;
+    const stated =
+      "Its author states, and Weft does not check it: “Reads contacts. Writes its own records. Exchanges data with api.example.test.”";
+    expect(say(card({ touches, grants }))).toBe(`Reads contacts. ${stated}`);
+    expect(say(card({ touches }))).toBe(`${en["settings.plugins.data.nothing"]} ${stated}`);
   });
 
   it("says nothing is asked only for a card with nothing in it", () => {

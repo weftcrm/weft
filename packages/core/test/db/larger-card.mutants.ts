@@ -4,7 +4,7 @@
 import type { RecordMutant } from "./record-permission.mutants.ts";
 
 const signed =
-  "weft.plugin_private_install(text,boolean,text,jsonb,text,text,text,text,jsonb,text)";
+  "weft.plugin_private_install(text,boolean,text,jsonb,text,text,text,text,jsonb,text,text)";
 const reload = "weft.plugin_cards_for_reload(text,text,text[])";
 
 const SAME = "has the same limit in the code and in the database";

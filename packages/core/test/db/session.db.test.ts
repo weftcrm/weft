@@ -257,6 +257,8 @@ describe("runtime connection check", () => {
         "plugin_import_record",
         "plugin_import_version",
         "plugin_imports",
+        "plugin_person_export",
+        "plugin_private_install",
         "plugin_record_series",
         "plugin_records_start",
         "post_historic_payment",
@@ -283,7 +285,7 @@ describe("runtime connection check", () => {
         "web_requests_for",
       ].map((name) => `function weft.${name}`),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+68$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+70$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);

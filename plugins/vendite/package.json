@@ -6,8 +6,7 @@
   "type": "module",
   "weft": {
     "work": "sell",
-    "offered": false,
-    "partial": true
+    "offered": false
   },
   "exports": {
     "./manifest.json": "./release/manifest.json"

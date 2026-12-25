@@ -60,7 +60,37 @@
       }
     ],
     "export": false,
-    "search": ["vendite.settings"]
+    "search": ["vendite.settings"],
+    "touches": {
+      "reads": [
+        "contacts",
+        "statuses",
+        "consents",
+        "products",
+        "prices",
+        "deals",
+        "quotes",
+        "orders",
+        "payments",
+        "messages",
+        "attachments",
+        "documents",
+        "own"
+      ],
+      "writes": [
+        "products",
+        "prices",
+        "deals",
+        "quotes",
+        "orders",
+        "payments",
+        "messages",
+        "attachments",
+        "documents",
+        "own"
+      ],
+      "outside": []
+    }
   },
   "actions": [
     {

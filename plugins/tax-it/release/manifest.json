@@ -6,6 +6,15 @@
   "engines": { "weft": ">=0.1.0 <1.0.0" },
   "requiresCapabilities": {},
   "providesCapabilities": { "tax.regime": "1" },
-  "data": { "grants": [], "export": false, "search": [] },
+  "data": {
+    "grants": [],
+    "export": false,
+    "search": [],
+    "touches": {
+      "reads": [],
+      "writes": [],
+      "outside": []
+    }
+  },
   "actions": []
 }

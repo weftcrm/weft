@@ -121,6 +121,16 @@ const answer = (plugins: ExportedPluginType[] | null, review = true, held: objec
 describe("the plugin records in the export of a person", () => {
   beforeEach(() => answer([fitting, unknown]));
 
+  it("says when the description that Weft keeps is damaged", async () => {
+    answer([{ ...unknown, damaged: true }]);
+    const text = await (await get("en", "&format=txt")).text();
+    const title = en["rights.copy.unnamed"]
+      .replace("{type}", unknown.type)
+      .replace("{plugin}", unknown.plugin);
+    expect(text).toContain(en["rights.copy.damaged"].replace("{title}", title));
+    expect(text).not.toContain(en["rights.copy.check"].replace("{title}", title));
+  });
+
   it("writes them in the words of the card and the language of the page", async () => {
     const response = await get("it", "&format=txt");
     expect(response.headers.get("content-type")).toBe("text/plain; charset=utf-8");

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { isDeepStrictEqual } from "node:util";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { asViewer } from "./contacts.ts";
 import { copyOfficialPlugin, INTEGRITY_REFUSAL, officialPlugin } from "./plugin-integrity/index.ts";
+import { sameRelease } from "./plugin-integrity/same-release.ts";
 import { RunnerError } from "./plugin-runner/errors.ts";
 import * as gate from "./plugin-runner/gate.ts";
 import * as runner from "./plugin-runner/index.ts";
@@ -232,7 +232,8 @@ async function reconcileVendite(
               ]);
             return verified.answer;
           }
-          if (!isDeepStrictEqual(candidate.manifest, verified.manifest)) return "release_mismatch";
+          if (!candidate.manifest || !sameRelease(candidate.manifest, verified.manifest))
+            return "release_mismatch";
           if (readiness !== "barrier_ready") return "denied";
           await client.query("select pg_catalog.set_config('weft.sales_auto_enable','yes',true)");
           const result = await client.query<{ answer: PluginAnswer }>(

@@ -1664,6 +1664,16 @@ The frame has no network, so the page fetches the font from Weft and passes the 
 
 Heavy images are left for later, as a separate signed pack. They can arrive through the same message channel, so nothing of this design has to change.
 
+## The lists of a plugin describe, and an installed card is never written again
+
+**2026-12-25.** `data.touches` says what a plugin reads, writes and talks to. It is a field of its own and not `grants`, because `grants` gives rights to the assistant and to the runner. For an official plugin the page states the lists of the release as a fact, and only when the installed card is that release. For a private plugin nobody compares them with the code, so the page and the consent give them as the statement of its author, apart from the rights that Weft enforces.
+
+The lists change 14 released cards. A card written again would forget the keys of its connectors, so an installed card stays as it is, and [`sameRelease`](../packages/core/src/plugin-integrity/same-release.ts) ignores that one key on both sides. Everything else is compared as before, and one more grant is still `release_mismatch`. The database makes the same comparison for the Sales tools of the assistant, and only for Sales.
+
+The description of an export can be a file of the signed package ([0163](../packages/core/migrations/0163_plugin_cards.sql)). The database keeps its text beside the package and compares its digest at each export, because the export also works for a plugin that is off or removed. A text that fails goes to a person with its reason. An update has two guards now, one on the card and one on the package. Each spends the acceptance of the owner once, so it covers that update and no other change.
+
+**Limits:** the test of the lists reads the text of the functions. It cannot see a query built while it runs, the work of a trigger, or whether a line ever runs.
+
 ## A correction of a contact is one save, and an opt-out follows the person
 
 **2026-12-25.** `weft.contact_change_details` ([0159](../packages/core/migrations/0159_contact_details.sql)) writes every change of one save, or none. Each change names the field, its old value and its new value. The action `core.contact.details_changed@1` keeps them for 365 days, and the undo is a new save by the same function with the two values exchanged.

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { lstat, readFile } from "node:fs/promises";
-import { isDeepStrictEqual } from "node:util";
 import {
   type CheckResult,
   checkManifestJson,
+  checkPersonExportFile,
   checkStoredManifest,
   isPluginId,
   MAX_MANIFEST_BYTES,
@@ -44,6 +44,7 @@ import {
   verifyStoredManifestBinding,
   verifyStoredPrivateApproval,
 } from "./plugin-integrity/private.ts";
+import { sameRelease } from "./plugin-integrity/same-release.ts";
 import { additiveUpgrade, supportsEngine } from "./plugin-integrity/upgrade.ts";
 import {
   ArtefactMismatch,
@@ -226,11 +227,11 @@ export async function installPlugin(
         const verified = await copyOfficialPlugin(official);
         if (verified.answer === INTEGRITY_UNAVAILABLE) return answer(verified.answer);
         if (verified.answer === INTEGRITY_REFUSAL) return refuseIntegrity(client, id, publisher);
-        if (!isDeepStrictEqual(checked.manifest, verified.manifest))
+        if (!sameRelease(checked.manifest, verified.manifest))
           return refuseIntegrity(client, id, publisher, false);
         if (hasPreviousOfficialCard(candidate.manifest, verified.manifest))
           return answer("release_mismatch");
-        return installCard(client, verified.manifest);
+        return installCard(client, candidate.manifest ?? verified.manifest);
       }
       return installCard(client, checked.manifest);
     }),
@@ -238,7 +239,7 @@ export async function installPlugin(
 }
 
 function hasPreviousOfficialCard(stored: PluginManifest | null, current: PluginManifest) {
-  return stored?.publisher === current.publisher && !isDeepStrictEqual(stored, current);
+  return stored?.publisher === current.publisher && !sameRelease(stored, current);
 }
 
 const STORED = new Set(["installed", "enabled", "restored", "unchanged"]);
@@ -248,6 +249,8 @@ async function installCard(client: pg.PoolClient, manifest: PluginManifest) {
   if (taxPackDeclaresCode(manifest)) return answer("content_refused");
   // A card alone has no signed files, so it cannot say what its pages would show.
   if (manifest.screens || manifest.personalDocuments) return answer("screens_unsigned");
+  // Nor can it bring the file of its description.
+  if (manifest.data.personExportFile) return answer("screens_unsigned");
   // Nor does it have the code that checks a file.
   if (manifest.imports) return answer("imports_unsigned");
   const official = officialPlugin(manifest.id, manifest.publisher);
@@ -501,6 +504,14 @@ export async function installPrivatePlugin(
         }
       }
 
+      // An older database would keep the card and lose the text.
+      const { personExport } = verified;
+      if (personExport !== null) {
+        const { rows } = await client.query<{ known: boolean }>(
+          "select to_regprocedure('weft.plugin_person_export(text)') is not null as known",
+        );
+        if (!rows[0]?.known) return answer("engine_mismatch");
+      }
       if (upgrading) {
         if (!enable && current.state === "enabled") return answer("denied");
         return client.query<{ answer: PluginAnswer }>(
@@ -519,12 +530,13 @@ export async function installPrivatePlugin(
               review_mode: verified.approval.approval.reviewMode,
               approval: verified.approval,
               consent_digest: verified.consentDigest,
+              person_export: personExport,
             }),
           ],
         );
       }
       return client.query<{ answer: PluginAnswer }>(
-        "select weft.plugin_private_install($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10) as answer",
+        `select weft.plugin_private_install($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9::jsonb, $10${personExport === null ? "" : ", $11"}) as answer`,
         [
           JSON.stringify(verified.manifest),
           enable,
@@ -536,6 +548,7 @@ export async function installPrivatePlugin(
           verified.approval.approval.reviewMode,
           JSON.stringify(verified.approval),
           verified.consentDigest,
+          ...(personExport === null ? [] : [personExport]),
         ],
       );
     }),
@@ -663,7 +676,8 @@ export async function installOfficialPlugin(
         return refuseIntegrity(client, id, official.publisher);
       if (hasPreviousOfficialCard(candidate.manifest, verified.manifest))
         return answer("release_mismatch");
-      return installCard(client, verified.manifest);
+      // The card that is installed stays, also when only its lists differ from the release.
+      return installCard(client, candidate.manifest ?? verified.manifest);
     }),
   );
 }
@@ -700,7 +714,7 @@ export async function changePlugin(
           if (verified.answer === INTEGRITY_UNAVAILABLE) return answer(verified.answer);
           if (verified.answer === INTEGRITY_REFUSAL)
             return refuseIntegrity(client, pluginId, official.publisher);
-          if (!isDeepStrictEqual(stored, verified.manifest)) return answer("release_mismatch");
+          if (!sameRelease(stored, verified.manifest)) return answer("release_mismatch");
         }
       } else if (operation === "enable") {
         const candidate = await integrityCandidate(client, pluginId);
@@ -811,10 +825,11 @@ export async function loadOfficialPlugin(
     );
     return { answer: INTEGRITY_REFUSAL } as const;
   }
-  if (!isDeepStrictEqual(live.manifest, verified.manifest)) {
+  if (!sameRelease(live.manifest, verified.manifest)) {
     return { answer: "release_mismatch" } as const;
   }
-  return verified;
+  // The runner compares this card with the installed one again, so it is the installed one.
+  return { ...verified, manifest: live.manifest };
 }
 
 interface LivePrivatePackageRow {
@@ -964,6 +979,19 @@ export async function loadPrivatePlugin(
   } as const;
 }
 
+/** The card with the description of its file in place, to compare an update with it. */
+async function storedDescription(client: pg.PoolClient, manifest: PluginManifest) {
+  if (!manifest.data.personExportFile) return manifest;
+  const { rows } = await client.query<{ text: string | null }>(
+    "select weft.plugin_person_export($1) as text",
+    [manifest.id],
+  );
+  const read = checkPersonExportFile(manifest, Buffer.from(rows[0]?.text ?? "", "utf8"));
+  // The table does not keep a text that is not the one of the card.
+  if (!read.ok) throw new Error("The stored description cannot be read");
+  return read.manifest;
+}
+
 /** Null means the proved person holds no plugin-management bundle. */
 export async function listPlugins(
   business: pg.Pool,
@@ -979,11 +1007,16 @@ export async function listPlugins(
       const privateRows = await client.query<StoredPrivatePackageRow & { previous: string | null }>(
         "select *, weft.plugin_previous(plugin_id)->>'version' as previous from weft.plugin_private_for(null)",
       );
+      const described = new Map<string, PluginManifest>();
+      for (const row of comparePermissions ? privateRows.rows : [])
+        described.set(row.plugin_id, await storedDescription(client, row.verified_manifest));
       const privateById = new Map<string, PrivatePluginInstallationInfo>(
         privateRows.rows.map((row) => [
           row.plugin_id,
           {
-            ...(comparePermissions ? { comparisonManifest: row.verified_manifest } : {}),
+            ...(described.has(row.plugin_id) && {
+              comparisonManifest: described.get(row.plugin_id) as PluginManifest,
+            }),
             ...(row.previous ? { previousVersion: row.previous } : {}),
             ...(row.verified_manifest.screens && {
               screens: row.verified_manifest.screens.map(({ id }) => id),
