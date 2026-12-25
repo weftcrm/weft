@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Mutants of handing a contact to a colleague (0144) and of taking one over (0145): one for each guard.
+// Mutants of handing a contact to a colleague (0144) and of taking one over (0146): one for each guard.
 // MUTANT_SUITE=contact-handover scripts/record-mutants.sh runs them.
 import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
 
@@ -440,7 +440,7 @@ export const HANDOVER_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "or not weft.contact_receiver_allowed((kept->>0)::uuid,c)",
     "",
   ),
-  // Taking a contact over (0145).
+  // Taking a contact over (0146).
   takeNamed: mutant(
     NAMED,
     "named",

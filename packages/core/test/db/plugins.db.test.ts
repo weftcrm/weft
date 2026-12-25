@@ -2726,7 +2726,8 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0142_merged_contacts.sql",
     "packages/core/migrations/0143_personal_documents.sql",
     "packages/core/migrations/0144_contact_handover.sql",
-    "packages/core/migrations/0145_contact_take.sql",
+    "packages/core/migrations/0145_personal_document_links.sql",
+    "packages/core/migrations/0146_contact_take.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6908,6 +6909,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.payment_events": "Quote export and contract review",
     "weft.person_appearance": "Staff accounts and authorization only",
     "weft.person_rights": "recovery references only",
+    "weft.personal_document_links":
+      "Digest and end of a link, deleted with its document, on a merge and after a restore",
     "weft.personal_document_templates":
       "Style, fonts and fixed drawings of a signed package, no person data",
     "weft.personal_documents":

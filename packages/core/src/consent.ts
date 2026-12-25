@@ -27,10 +27,11 @@ export type ConsentIssue = Target & {
     | { role: "parent" | "soleParent" | "guardian"; responder: string; birth: string }
   );
 
-function secret() {
+/** The secret of a link: it goes after the `#` of an address, and only its digest is kept. */
+export function linkSecret() {
   return randomBytes(32).toString("base64url");
 }
-function digest(token: string) {
+export function linkDigest(token: string) {
   return createHash("sha256").update(token).digest();
 }
 
@@ -105,7 +106,7 @@ export function issueConsent(
   actor: PersonActor,
   input: ConsentIssue,
 ) {
-  const token = input.channel === "message" ? undefined : secret();
+  const token = input.channel === "message" ? undefined : linkSecret();
   return asViewer(pool, company, actor, async (client) => {
     const { subject, plugin, purpose, role, channel } = input;
     const result = await client.query("select weft.consent_issue($1,$2,$3,$4,$5,$6,$7,$8,$9) ok", [
@@ -116,7 +117,7 @@ export function issueConsent(
       role,
       role === "self" ? subject : input.responder,
       role === "self" ? null : input.birth,
-      token && digest(token),
+      token && linkDigest(token),
       input.review,
     ]);
     const id: string | undefined = result.rows[0]?.ok;
@@ -150,10 +151,10 @@ async function exchange<T>(
     async (client) =>
       (
         await client.query<{ result: T | null }>("select weft.consent_answer($1,$2,$3,$4) result", [
-          token && digest(token),
+          token && linkDigest(token),
           answer,
           message,
-          next && digest(next),
+          next && linkDigest(next),
         ])
       ).rows[0]?.result ?? null,
   );
@@ -179,7 +180,7 @@ export async function answerConsent(
   )
     return null;
   const yes = message ? reply.reply === "SÌ" : reply.choice === "yes";
-  const review = !message && yes ? secret() : undefined;
+  const review = !message && yes ? linkSecret() : undefined;
   const result = await exchange<Confirmed & { reviewable?: boolean }>(
     pool,
     company,

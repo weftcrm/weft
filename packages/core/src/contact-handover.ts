@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Handing a contact to a colleague (migration 0144), or taking one over from a
-// colleague of the same site (0145). The database says who can
+// colleague of the same site (0146). The database says who can
 // receive it and what stops, and moves everything in one transaction. A
 // linked relative passes in the same transaction: all of them, or none.
 import { createHash } from "node:crypto";

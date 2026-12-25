@@ -46,7 +46,7 @@ export const QUOTE_UPLOAD_GRANTS = [
   "function weft.quote_sheet_store(p_upload uuid, p_quote uuid, p_person uuid, p_sha256 bytea, p_size bigint, p_type text): EXECUTE",
 ];
 
-/** 0144_contact_handover and 0145_contact_take for weft_business: who can receive a contact, who
+/** 0144_contact_handover and 0146_contact_take for weft_business: who can receive a contact, who
  * has it now, what a colleague may take, and the admitted calls of core.contact.handed_over@1 and
  * core.contact.taken@1. Earlier rollout tests exclude them. */
 export const HANDOVER_GRANTS: readonly string[] = [
@@ -357,6 +357,8 @@ const WEB_PLUGINS = [
   "function weft.interactive_runner_person(p_token bytea, p_plugin text, p_target uuid, p_digest text, p_publisher text, p_version text): EXECUTE",
   "function weft.personal_document_counts(): EXECUTE",
   "function weft.personal_document_export_live(p_subject uuid, p_documents uuid[]): EXECUTE",
+  "function weft.personal_document_link(p_document uuid, p_contact uuid, p_act text, p_digest bytea): EXECUTE",
+  "function weft.personal_document_linked(p_digest bytea): EXECUTE",
   "function weft.personal_document_read(p_document uuid): EXECUTE",
   "function weft.personal_document_remove(p_plugin text, p_accepted integer): EXECUTE",
   "function weft.personal_document_save(p_token bytea, p_plugin text, p_target uuid, p_id uuid, p_template text, p_lang text, p_content text): EXECUTE",
