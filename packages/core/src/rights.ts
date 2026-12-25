@@ -37,6 +37,8 @@ export const coreStores = [
   "purchaseChoices",
   "recordSeries",
   "personalDocuments",
+  // "orderConfirmations" (0146) is given when the database has it. It is not in this list, so an
+  // export also works on a database one version older.
 ] as const;
 
 export function rightsRegistry(required: readonly string[], handlers: readonly RightsHandler[]) {

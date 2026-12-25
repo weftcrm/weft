@@ -44,6 +44,8 @@ Before Weft adds the line, it shows a summary: the text, the quantity, the price
 
 If the plugin is off or damaged, Weft says so and does not accept the quote or make a new revision of it. You can still remove the line or cancel the quote. Quotes without these lines are not affected. A line written before its plugin was installed stays free text.
 
+Some plugins leave a part open for production: the customer signs now and chooses that detail later. The text of the line then says **to complete** for the part, and the quote can be accepted and signed. You [complete the part on the order](#complete-a-part-for-production).
+
 ## Plugin flows on saved lines
 
 Save the draft before opening a plugin on a line. A `sales.quote.line` flow uses that exact revision. Enter the requested values, review the text and confirm to save a numbered sheet. The flow leaves quantity, price, tax and totals unchanged. After acceptance, reopen the sheet in read-only mode.
@@ -119,6 +121,22 @@ For example, the signed chairs cost €216 after a 10% document discount. If the
 
 The amendment receipt records which line you added or removed, including its description and any saved price and tax category. Creating or revising an order requires a ready tax regime and Sales enabled. You can still read saved revisions when Sales is off or the selected pack is missing, disabled or unverified.
 
+### Complete a part for production
+
+When the customer signed with a part still to complete, the order shows **Parts to complete for production** with the line and the name of each missing part. The supplier document waits until the last one is complete.
+
+For each part, choose the missing values, write who confirmed them, how and on which day, and select **Complete this part**. The day is between the acceptance of the quote and today.
+
+- The confirmation is a note that you write, not a signature. The customer signs nothing again, and the signed document does not change.
+- Weft saves a new revision of the order with the new text for that part. The product, the size, the price, the quantity and the other parts stay as signed.
+- You complete one part at a time. If somebody else changed the order while your page was open, Weft saves nothing and shows the latest revision.
+- Whoever can change the order can complete a part. The plugin must be on, because its rules say which choices are allowed.
+- The order keeps the note: who confirmed, how, which day, and which person of the company wrote it and when. The history says that a part was completed, without the name of the person who confirmed it.
+
+A completed part cannot be edited. If you remove a line that waits from the order, nothing waits for it any more.
+
+The note stays with its order. A contact merge does not move it, because an accepted quote stays on its contact. The export of a person's data includes it. A contact with a quote keeps its data until a person decides about the documents, and the note follows them.
+
 ## Who can see a quote
 
 A quote follows the contact it belongs to. A quote that names a deal uses that deal's contact and that contact's site. A salesperson whose access is limited to one site cannot see quotes for contacts at another site. A site manager sees the quotes of their sites. Read only can read those quotes and cannot add a line. Warehouse has no quotes.
@@ -158,6 +176,8 @@ Only an owner can add or archive bank details. Open **Manage bank accounts** in 
 A quote can carry a cover letter. Saving, preparing, approving and sending need permission to update the quote, and Sales on. A person who can only read the quote can see and print an approved letter. Write the draft, or have the record assistant prepare one. The assistant shows what leaves, the destination and who pays, and sends only after that preview. Free text counts as possible health data, so it can go only to an OpenAI or Mistral company key in the EU with health data turned on, and only while the contact has both a valid health consent and a consent for that provider. Weft checks both again right before the call. Without them no destination is offered. The person sees the final text, approves it, then sends it by mail or prints it. Approval and send bind the revision and the hash of the text the page shows. An unsaved edit cannot be approved or sent. A later change of the text, of the title or lines of the quote, or a new revision expires the approval. After send the text stays as it was. A certain refusal before anything leaves returns the letter to approved. An uncertain send is not retried; only the owner can close it as sent or as not sent, and the closing is audited. A send that stops halfway becomes uncertain after five minutes. Send is by mail only: it replies in a conversation of a connected mailbox with that contact, and the page shows the mailbox and the address the mail goes to. If that address is not the one shown, send is refused. Each send is one attempt. When the reply is recorded, before the mail provider is called, Weft checks again that the attempt is still open, the address and the quote are the ones shown, and the conversation can still be answered. If not, nothing is recorded or sent and the page says why. What happens after the provider has been called cannot be proved by Weft: a mail reported as unknown may have left, so closing it as not sent and sending again can deliver it twice. A change to the quote during that last step cannot stop the mail. Without such a conversation, print still works. The letter is never sent on its own.
 
 ## Supplier document
+
+While a part of a signed or draft line is still to complete, Weft prepares no supplier document, and an open link or preview closes. [Complete the part on the order](#complete-a-part-for-production) first.
 
 A supplier link opens one already generated file, without a Weft account. The page shows only the sending company, the neutral file name `document.pdf` and the expiry. A missing, expired or revoked code shows the same page. The page is not indexed. The code stays in the fragment and is never logged.
 

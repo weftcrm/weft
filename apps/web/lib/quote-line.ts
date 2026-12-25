@@ -15,6 +15,10 @@ const NOTICES = {
   plugin_off: "line_plugin_off",
   plugin_damaged: "line_plugin_damaged",
   plugin_changed: "line_plugin_changed",
+  altered: "line_altered",
+  production: "line_production",
+  order_changed: "line_order_changed",
+  confirmation_date: "line_confirmation_date",
 } as const;
 const noticeOf = (problem: string) =>
   Object.hasOwn(NOTICES, problem) ? NOTICES[problem as keyof typeof NOTICES] : "line_refused";

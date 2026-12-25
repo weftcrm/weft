@@ -6,11 +6,13 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  acceptQuote,
   BUSINESS_ROLE,
   cancelQuote,
   changeQuoteRule,
   createContact,
   createCustomRole,
+  createOrder,
   createOwner,
   createPerson,
   createPriceList,
@@ -31,6 +33,7 @@ import {
   type PersonActor,
   parsePrivateTrustConfig,
   RUNTIME_ROLE,
+  readOrderProduction,
   readQuoteDocument,
   readRoles,
   selectRegime,
@@ -48,6 +51,8 @@ import { withShelf, workshopFiles } from "../../../../examples/workshop/package"
 import * as gate from "../../../../packages/core/src/plugin-runner/gate";
 import { POST as proposeRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/propose/route";
 import { GET as screenRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/route";
+import QuotePage from "../../app/vendite/quotes/[id]/page";
+import { completeOrderPartAction } from "../../app/vendite/quotes/actions";
 import { saveProposalAction, showProposalAction } from "../../app/vendite/quotes/new/actions";
 import NewQuotePage from "../../app/vendite/quotes/new/page";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
@@ -169,6 +174,25 @@ const saveOf = (request: BoxRequest, answer: BoxAnswer) => ({
 });
 const quotes = async () => (await listQuotes(business, company, seller, contact)).map((q) => q.id);
 
+/** Signs these files, reads what the owner approves, and installs them. */
+async function installPackage(files: Record<string, string>) {
+  const raw = JSON.stringify(
+    createPrivatePluginPackage({
+      companyId: company,
+      files,
+      publisherPrivateKey: publisher.privateKey,
+      reviewerPrivateKey: reviewer.privateKey,
+    }),
+  );
+  const trust = parsePrivateTrustConfig(trustText);
+  const seen = inspectPrivatePluginPackage(raw, company, trust, "en");
+  if (!seen.ok) throw new Error(seen.answer);
+  const { consentDigest, packageDigest: digest } = seen.preview;
+  const options = { store: folder, trust };
+  const answer = await installPrivatePlugin(business, company, owner, raw, consentDigest, options);
+  return { answer, digest };
+}
+
 beforeAll(async () => {
   folder = await mkdtemp(join(tmpdir(), "weft-proposal-"));
   await writeFile(join(folder, "trust.json"), trustText);
@@ -231,24 +255,9 @@ beforeAll(async () => {
     source: "walk_in",
   });
 
-  const raw = JSON.stringify(
-    createPrivatePluginPackage({
-      companyId: company,
-      files: withShelf(WORKSHOP, workshopFiles(WORKSHOP)),
-      publisherPrivateKey: publisher.privateKey,
-      reviewerPrivateKey: reviewer.privateKey,
-    }),
-  );
-  const trust = parsePrivateTrustConfig(trustText);
-  const preview = inspectPrivatePluginPackage(raw, company, trust, "en");
-  if (!preview.ok) throw new Error(preview.answer);
-  packageDigest = preview.preview.packageDigest;
-  expect(
-    await installPrivatePlugin(business, company, owner, raw, preview.preview.consentDigest, {
-      store: folder,
-      trust,
-    }),
-  ).toEqual({ answer: "installed" });
+  const installed = await installPackage(withShelf(WORKSHOP, workshopFiles(WORKSHOP)));
+  expect(installed.answer).toEqual({ answer: "installed" });
+  packageDigest = installed.digest;
 
   const product = await createProduct(business, company, owner, "Shelf");
   list = await createPriceList(business, company, owner, "Showroom prices", "EUR", true);
@@ -612,4 +621,99 @@ it("refuses a key in any other form, and says that it cannot answer without its 
       "alter function weft.quote_proposal_away(uuid,uuid,uuid[],jsonb) rename to quote_proposal_key",
     );
   }
+});
+
+it("shows a part open for production before the signature, and completes it on the order", async () => {
+  // The owner approves a signed update: "to choose" does not stop the signature any more.
+  const files = withShelf(WORKSHOP, workshopFiles(WORKSHOP));
+  const manifest = JSON.parse(files["manifest.json"]);
+  manifest.version = "9.0.0";
+  manifest.data.adds.lineKinds[0].check.rows[1].is = "production";
+  const update = await installPackage({ ...files, "manifest.json": JSON.stringify(manifest) });
+  expect(update.answer).toEqual({ answer: "upgraded" });
+  const page = async (quote: string, query: Record<string, string> = {}, person = seller) => {
+    as(person);
+    return renderToStaticMarkup(
+      await QuotePage({
+        params: Promise.resolve({ id: quote }),
+        searchParams: Promise.resolve(query),
+      }),
+    );
+  };
+  const { href = "" } = await propose([shelf({}, "later")], { digest: update.digest });
+  const request = boxOf(href);
+  as(seller);
+  const shown = await showProposalAction(request);
+  expect(viewOf(shown).lines[0]).toMatchObject({ open: false, waiting: ["Right"] });
+  await sentTo(saveProposalAction(saveOf(request, shown)));
+  const quote = request.id;
+  const draft = await page(quote);
+  expect(draft).toContain("Right: To choose · to complete");
+  expect(draft, "notice").toContain('data-production-notice=""');
+  const name = "s";
+  await acceptQuote(
+    db.pool(RUNTIME_ROLE),
+    business,
+    company,
+    seller,
+    quote,
+    (async function* () {
+      yield Buffer.from(
+        `--${name}\r\nContent-Disposition: form-data; name="file"; filename="s.pdf"\r\nContent-Type: application/pdf\r\n\r\n%PDF-1.4\n%%EOF\r\n--${name}--\r\n`,
+      );
+    })(),
+    `multipart/form-data; boundary=${name}`,
+    folder,
+  );
+  const order = await createOrder(business, company, seller, quote);
+  const open = await page(quote, { order });
+  expect(open).toContain('data-production-part="right"');
+  expect(open, "not a signature").toContain("not a signature");
+  // Only the choices that the card allows, and not the open one.
+  const form = open.slice(open.indexOf('data-production-part="right"'));
+  expect(form).toContain('<option value="raw">');
+  expect(form).not.toContain('<option value="later">');
+  // Who only reads the order sees what is missing, and no form.
+  const read = await readOrderProduction(business, company, seller, quote);
+  const fields = {
+    quote,
+    order,
+    line: read?.waiting[0]?.line ?? "",
+    part: "right",
+    "field.finish": "oil",
+    confirmedBy: "Zelda Conferma",
+    via: "phone",
+    on: read?.window?.to ?? "",
+  };
+  const send = async (change: Record<string, string> = {}, person = seller) => {
+    as(person);
+    const data = new FormData();
+    for (const [key, value] of Object.entries({ ...fields, ...change })) data.set(key, value);
+    const to = await completeOrderPartAction(data).then(
+      () => "",
+      (error) => String(error.digest).split(";")[2],
+    );
+    return new URL(to ?? "", BASE).searchParams;
+  };
+  expect((await send({ "field.finish": "later" })).get("code"), "open").toBe("part_refused");
+  expect((await send({ on: "2020-01-01" })).get("code"), "date").toBe("line_confirmation_date");
+  expect((await send({ confirmedBy: "" })).get("code"), "name").toBe("order_invalid");
+  expect((await send({}, reader)).get("code"), "reader").toBe("order_denied");
+  const done = await send();
+  expect(done.get("code")).toBe("part_completed");
+  const next = done.get("order") as string;
+  // The second person had the first page, and goes on from the order of now.
+  const late = await send({ "field.finish": "raw" });
+  expect(Object.fromEntries(late), "late").toMatchObject({
+    code: "line_order_changed",
+    order: next,
+  });
+  const filled = await page(quote, { order: next, code: "part_completed" });
+  expect(filled).toContain("Right: Oil");
+  expect(filled).toContain("Confirmed by Zelda Conferma · By phone");
+  expect(filled, "no form").not.toContain("data-production-part");
+  // The signed quote has the words that the customer signed.
+  expect(await page(quote), "signed").toContain("Right: To choose · to complete");
+  const older = await page(quote, { order });
+  expect(older, "the older revision").toContain("Right: To choose · to complete");
 });

@@ -772,6 +772,11 @@ export const exclusions = [
     ["quote.create.discounted", "quote.line_add.discounted", "order.revise.discounted"],
   ),
   exclude(
+    "Only a person can note that a customer confirmed a part of a signed order. Complete the part on the order in Weft.",
+    "order.completed",
+    "completeOrderPartAction",
+  ),
+  exclude(
     "Only the customer can sign a quote, on the device a salesperson hands over, with a code sent by SMS to the customer's phone.",
     "quote.signature_started quote.signed",
     "sign vendite/quotes/[id]/sign",

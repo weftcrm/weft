@@ -86,6 +86,8 @@ export interface OfferedLine {
   readonly list?: string;
   /** Something is still to choose: the line can be saved in a draft and not accepted. */
   readonly open?: boolean;
+  /** The parts open for production: the line can be signed, and they are filled on the order. */
+  readonly waiting?: readonly { readonly part: string; readonly name: LineLabel }[];
   readonly refusal?: { problem: string; part?: LineLabel; field?: LineLabel };
 }
 

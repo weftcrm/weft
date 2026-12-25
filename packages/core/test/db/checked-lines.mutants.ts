@@ -16,7 +16,8 @@ const sum = "weft.line_offer(jsonb,integer,text,jsonb,integer,text,integer,text)
 const box = "weft.quote_proposal(uuid,uuid,integer,text,jsonb)";
 const home = "weft.quote_proposal_home(uuid[])";
 const keyed = "weft.quote_proposal_key(uuid,uuid,uuid[],jsonb)";
-const form = "weft.proposal_line(text,jsonb)";
+const form = "weft.proposal_line(text,jsonb,jsonb)";
+const equal = "weft.proposal_equal(jsonb,jsonb)";
 const start = "weft.quote_proposal_start(uuid,uuid,uuid)";
 const held = "weft.quote_with_customer(weft.quotes)";
 const choices = "weft.line_choices(jsonb,jsonb)";
@@ -51,6 +52,23 @@ const LINKS = "links a price to one article once";
 const NAMES = "names the articles of a price in the words of the card, to who may read prices";
 const SEEN = "changes a price only while it is the one that the person saw";
 const UPDATES = "follows a signed update and refuses to add or drop the check of a kind";
+
+const SIGNS = "lets a customer sign with a part open for production, and says it in the text";
+const ORDER = "puts a withdrawn row and an open row before one that is open for production";
+const TODAY = "refuses a text that says another thing than the card of today";
+const CLOSED = "keeps the supplier document closed until the last part is completed";
+const ISSUED = "issues no supplier link when a part starts to wait while the file is made";
+const WORDS = "sends the supplier the words of the completed part";
+const ADDS = "adds a completion with its own date and changes nothing that was signed";
+const SECOND =
+  "takes one completion for each part, and says that the order changed to the second person";
+const NOTE = "refuses a completion that the card or the note does not allow";
+const RIGHT = "lets only who may work on the order complete it";
+const LOST = "waits for no line that the order lost, and gives the notes in the export of a person";
+const WHATEVER = "finds the quote of a key whatever completed its open part";
+const complete = "weft.order_complete(uuid,uuid,uuid,uuid,text,jsonb,text,text,date)";
+const production = "weft.order_production(uuid)";
+const now = "weft.quote_lines_now(uuid)";
 
 const mutant = (test: string, fails: string, fn: string, from: string, to: string) =>
   ({ test, fails, fn, from, to }) satisfies RecordMutant;
@@ -491,13 +509,13 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "where q.id=any(p_ids)",
     "where false",
   ),
-  key_parts: mutant(COMPARES, "another order", form, "jsonb_agg(x order by x)", "jsonb_agg(x)"),
+  key_parts: mutant(COMPARES, "another order", form, "jsonb_agg(y order by y)", "jsonb_agg(y)"),
   key_lines: mutant(
     COMPARES,
-    "a line less",
-    keyed,
-    "when saved=asked then",
-    "when saved@>asked then",
+    "a line more",
+    equal,
+    "jsonb_array_length(p_saved)=jsonb_array_length(p_asked)",
+    "true",
   ),
   key_by_hand: mutant(COMPARES, "lines by hand", keyed, "and o.id=any(p_lines)", ""),
   key_deleted: mutant(
@@ -616,4 +634,159 @@ export const LINE_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "l->>'category' desc,c.ordinality",
     "l->>'category' desc,c.ordinality desc",
   ),
+  production_text: mutant(SIGNS, "text", check, "bits_it:=bits_it||'da completare'::text;", ""),
+  production_text_en: mutant(SIGNS, "text", check, "bits_en:=bits_en||'to complete'::text;", ""),
+  production_mark: mutant(SIGNS, "add", lineClass, "->'waiting' end", "->'none' end"),
+  production_exact: mutant(
+    ORDER,
+    "one field more",
+    check,
+    "hit and exact and state='production'",
+    "hit and state='production'",
+  ),
+  production_open: mutant(
+    ORDER,
+    "open waits",
+    check,
+    "if later and is_open is not true then",
+    "if later then",
+  ),
+  production_altered: mutant(
+    TODAY,
+    "now allowed",
+    problem,
+    "l.waiting is distinct from verdict->'waiting' or",
+    "",
+  ),
+  production_words: mutant(
+    TODAY,
+    "a copy",
+    problem,
+    "strpos(l.body,w#>>'{text,it}')=0 and",
+    "false and",
+  ),
+  production_source: mutant(
+    CLOSED,
+    "draft",
+    "weft.quote_share_source(uuid)",
+    "perform weft.production_ready(q.id);",
+    "",
+  ),
+  production_live: mutant(
+    CLOSED,
+    "waiting",
+    "weft.quote_share_live(weft.quote_shares)",
+    "if weft.production_waits(q.id,p_share.line_id) then return false; end if;",
+    "",
+  ),
+  production_issue: mutant(
+    ISSUED,
+    "issued",
+    "weft.quote_share_issue(uuid,uuid,bytea,bytea,integer,jsonb,bytea)",
+    "perform weft.production_ready(q.id,line_key);",
+    "",
+  ),
+  production_last: mutant(
+    CLOSED,
+    "none left",
+    now,
+    "order by r.revision desc limit 1) c",
+    "order by r.revision limit 1) c",
+  ),
+  production_left: mutant(
+    CLOSED,
+    "one left",
+    complete,
+    "where w->>'part'<>p_part;",
+    "where false;",
+  ),
+  production_document: mutant(
+    WORDS,
+    "document",
+    "weft.quote_share_document(weft.quotes,jsonb)",
+    "from weft.quote_lines_now(q.id) l",
+    "from (select * from weft.quote_lines where quote_id=q.id) l",
+  ),
+  completion_name: mutant(ADDS, "no name", complete, "'completed',p_part]", "'completed',p_by]"),
+  completion_seen: mutant(SECOND, "together", complete, "or latest.id is distinct from p_seen", ""),
+  completion_open: mutant(
+    NOTE,
+    "still open",
+    complete,
+    "or verdict->'waiting' @> jsonb_build_array(jsonb_build_object('part',p_part))",
+    "",
+  ),
+  completion_part: mutant(NOTE, "another part", complete, "or p_values ? 'part'", ""),
+  completion_early: mutant(
+    NOTE,
+    "2020-01-01",
+    complete,
+    "between weft.tax_company_date(q.accepted_at) and",
+    "between '-infinity' and",
+  ),
+  completion_late: mutant(
+    NOTE,
+    "2199-01-01",
+    complete,
+    "and weft.tax_company_date(clock_timestamp())",
+    "and 'infinity'",
+  ),
+  completion_card: mutant(
+    NOTE,
+    "nothing",
+    complete,
+    "if verdict ? 'problem' then",
+    "if false then",
+  ),
+  completion_choices: mutant(
+    NOTE,
+    "only allowed choices",
+    "weft.part_fields(jsonb,jsonb)",
+    "r->>'is'='withdrawn'",
+    "false",
+  ),
+  completion_rights: mutant(
+    RIGHT,
+    "reader",
+    production,
+    "and weft.quote_accept_allowed(p_quote)",
+    "",
+  ),
+  completion_reader: mutant(RIGHT, "titles", production, "'{title,lines}'", "'{title}'"),
+  completion_lost_line: mutant(
+    LOST,
+    "removed",
+    now,
+    "l.waiting is null or coalesce",
+    "true or coalesce",
+  ),
+  completion_one_line: mutant(
+    LOST,
+    "one line",
+    "weft.order_completed(jsonb,uuid)",
+    "x.l->>'id'=c.line_id::text",
+    "true",
+  ),
+  completion_export: mutant(
+    LOST,
+    "export",
+    "weft.person_request(uuid,text)",
+    "and c.quote_id=any(quote_ids) order by o.number",
+    "order by o.number",
+  ),
+  key_open_part: mutant(
+    WHATEVER,
+    "raw",
+    form,
+    "p_open @> jsonb_build_array(jsonb_build_object('part',x->'part'))",
+    "false",
+  ),
+  key_signed_part: mutant(
+    WHATEVER,
+    "a signed part",
+    form,
+    "p_open @> jsonb_build_array(jsonb_build_object('part',x->'part'))",
+    "p_open is not null",
+  ),
+  key_one_for_two: mutant(WHATEVER, "one line for two", equal, "where f.used&(1<<p.a)=0", ""),
 };
