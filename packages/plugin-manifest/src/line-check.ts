@@ -26,8 +26,11 @@ export type LineWhen = Readonly<
 
 export interface LineRow {
   readonly when: LineWhen;
-  /** open: kept in a draft only. withdrawn: refused, before any other row. */
-  readonly is?: "open" | "withdrawn";
+  /**
+   * open: kept in a draft only. withdrawn: refused, before any other row. production: the customer
+   * can sign, the text says "to complete" for the part, and the supplier document waits.
+   */
+  readonly is?: "open" | "withdrawn" | "production";
 }
 
 export interface LineCheck {
@@ -145,7 +148,7 @@ export const LINE_CHECK_SCHEMA = {
         type: "object",
         additionalProperties: false,
         required: ["when"],
-        properties: { when, is: { enum: ["open", "withdrawn"] } },
+        properties: { when, is: { enum: ["open", "withdrawn", "production"] } },
       },
     },
   },
@@ -153,6 +156,9 @@ export const LINE_CHECK_SCHEMA = {
 
 /** The longest text a quote line keeps. */
 const MAX_TEXT = 500;
+
+/** What the text of a line says for a part that is open for production. As in weft.line_check. */
+export const TO_COMPLETE: LineName = { it: "da completare", en: "to complete" };
 
 /** The form in which a line's text is saved and compared: weft.quote_line_text in the database. */
 export const lineText = (text: string): string => text.replace(/^ +| +$/g, "");
@@ -215,6 +221,9 @@ export function checkLineRules(check: LineCheck, path: string): ManifestIssue | 
   )
     return refused("parts.layouts");
   if (!check.rows.every((row) => validWhen(row.when, all))) return refused("rows");
+  // Product, size and price belong to the line, and they are signed. Only a part can wait.
+  const production = check.rows.some((row) => row.is === "production");
+  if (production && !parts) return refused("rows");
   // The database composes this text: refuse here a card whose text could not be saved. This is
   // the whole sentence, with the longest value in every place, in the form that the save keeps.
   const size = (text: string) => [...text].length;
@@ -226,7 +235,10 @@ export function checkLineRules(check: LineCheck, path: string): ManifestIssue | 
         size(longest(Object.values(field?.values ?? {}).map((name) => name[locale]))) ||
           `${field?.max}`.length,
       );
-    const bits = parts?.fields.map(value).join(" · ");
+    const bits = [
+      ...(parts?.fields.map(value) ?? []),
+      ...(production ? [TO_COMPLETE[locale]] : []),
+    ].join(" · ");
     const tails = parts?.layouts.map((layout) =>
       layout.parts.map((part) => `; ${parts.names[part]?.[locale]}: ${bits}`).join(""),
     );

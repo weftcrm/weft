@@ -5,18 +5,24 @@ import {
   ActionDeniedError,
   addQuoteLine,
   cancelQuote,
+  completeOrderPart,
+  completeQuoteLinePart,
   createOrder,
   createQuote,
   listQuoteLineKinds,
+  type PartChoice,
   type PaymentInput,
   PrintGlyphError,
   postPayment,
   printQuote,
   QuoteDeniedError,
+  QuoteHeldError,
   QuoteInputError,
+  QuoteLineRefusedError,
   QuoteNumberTakenError,
   QuoteSalesOffError,
   QuoteTaxError,
+  readOrderProduction,
   removeQuoteLine,
   reviseOrder,
   reviseQuote,
@@ -28,6 +34,7 @@ import { instanceCompanyId } from "../../../lib/company";
 import { businessPool } from "../../../lib/database";
 import { logEvent } from "../../../lib/log";
 import { parseEuros } from "../../../lib/money";
+import { parseFill, productionHref } from "../../../lib/production-fill";
 import { lineNotice } from "../../../lib/quote-line";
 import { refuseRestricted, requirePerson } from "../../../lib/visitor";
 
@@ -280,6 +287,88 @@ export async function createOrderAction(form: FormData): Promise<void> {
     redirect(failPath(form, `order_${refused(error)}`));
   }
   redirect(`/vendite/quotes/${quote}?code=ordered&order=${order}`);
+}
+
+// The card refused what the person chose for the part. The rest of the line was never at stake.
+const PART = ["incomplete", "combination", "withdrawn", "value", "open"];
+const partRefused = (error: unknown) =>
+  error instanceof QuoteLineRefusedError && PART.includes(error.problem)
+    ? `part_refused&line=${error.line ?? ""}`
+    : undefined;
+
+/** Only the fields of the part: an empty one is a field that the choice does not have. */
+function partValues(form: FormData): Record<string, string | number> {
+  const values: Record<string, string | number> = {};
+  for (const [name, value] of form) {
+    const [, type, key] = /^(field|number)\.([a-z][a-z0-9_]{0,31})$/.exec(name) ?? [];
+    if (!key || typeof value !== "string" || value === "") continue;
+    if (type === "number" && !/^\d{1,7}$/.test(value)) throw new QuoteInputError("invalid number");
+    values[key] = type === "number" ? Number(value) : value;
+  }
+  return values;
+}
+
+/** The choices of a plugin screen without the one that this form saved. */
+const othersOf = (form: FormData, fill: readonly PartChoice[]) =>
+  fill.filter(({ line, part }) => line !== text(form, "line") || part !== text(form, "part"));
+
+/** Fills one part that the customer signed as open for production. */
+export async function completeOrderPartAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  let order = uuid(text(form, "order"));
+  if (!pool || !companyId || !quote || !order) redirect(failPath(form, "unavailable"));
+  let code = "part_completed";
+  let fill = parseFill(text(form, "fill"));
+  try {
+    order = await completeOrderPart(pool, companyId, person, {
+      quote,
+      order,
+      line: text(form, "line"),
+      part: text(form, "part"),
+      values: partValues(form),
+      confirmedBy: text(form, "confirmedBy"),
+      via: text(form, "via"),
+      on: text(form, "on"),
+    });
+    fill = othersOf(form, fill);
+  } catch (error) {
+    code = partRefused(error) ?? lineNotice(error) ?? `order_${refused(error)}`;
+    // Somebody else was first: the person goes on from the order as it is now.
+    if (error instanceof QuoteLineRefusedError && error.problem === "order_changed")
+      order =
+        (await readOrderProduction(pool, companyId, person, quote).catch(() => null))?.order ??
+        order;
+  }
+  redirect(productionHref(quote, order, fill, code));
+}
+
+/** Fills one part of a draft, as a person chose it on a plugin screen. */
+export async function completeDraftPartAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  if (!pool || !companyId || !quote) redirect(failPath(form, "unavailable"));
+  let code = "part_filled";
+  let fill = parseFill(text(form, "fill"));
+  try {
+    const choice = { line: text(form, "line"), part: text(form, "part"), values: partValues(form) };
+    await completeQuoteLinePart(pool, companyId, person, { quote, ...choice });
+    fill = othersOf(form, fill);
+  } catch (error) {
+    code =
+      error instanceof QuoteHeldError
+        ? "line_held"
+        : (partRefused(error) ?? lineNotice(error) ?? refused(error));
+  }
+  redirect(productionHref(quote, null, fill, code));
 }
 
 export async function paymentAction(form: FormData) {

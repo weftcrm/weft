@@ -40,6 +40,8 @@ export const coreStores = [
   "personalDocuments",
   "plugins",
   "holders",
+  // "orderConfirmations" (0153) is given when the database has it. It is not in this list, so an
+  // export also works on a database one version older.
 ] as const;
 
 /** A contact that passed to another person. A name that the reader may not see is null. */

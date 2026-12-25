@@ -160,6 +160,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0149_person_export.sql",
     "packages/core/migrations/0151_contact_handover_group.sql",
     "packages/core/migrations/0152_proposal_key.sql",
+    "packages/core/migrations/0153_production_parts.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",

@@ -225,6 +225,8 @@ describe("runtime connection check", () => {
         "interactive_record_write",
         "interactive_runner_person",
         "interactive_start",
+        "order_complete",
+        "order_production",
         "personal_document_counts",
         "personal_document_export_live",
         "personal_document_link",
@@ -244,6 +246,7 @@ describe("runtime connection check", () => {
         "price_seen",
         "price_withdraw",
         "quote_line_add_checked",
+        "quote_line_complete",
         "quote_line_offer",
         "quote_proposal",
         "quote_proposal_key",
@@ -252,7 +255,7 @@ describe("runtime connection check", () => {
         "remind_purpose_item",
       ].map((name) => `function weft.${name}`),
     );
-    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+37$/);
+    expect(late.functions.absent, "ten names and the rest").toMatch(/ \+40$/);
     expect(await startLog(database), "one line at 0129").toEqual([
       `weft: migrations not finished, missing ${late.functions.absent}; no grant: none`,
     ]);

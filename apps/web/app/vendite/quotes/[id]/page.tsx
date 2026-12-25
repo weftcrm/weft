@@ -15,6 +15,7 @@ import {
   quotePrintGlyphs,
   quotePrintRow,
   readOrder,
+  readOrderProduction,
   readPayments,
   readQuoteLetter,
   readQuoteShare,
@@ -30,6 +31,7 @@ import type { MessageKey } from "../../../../i18n/translate";
 import { instanceCompanyId } from "../../../../lib/company";
 import { businessPool, pluginHostPool } from "../../../../lib/database";
 import { historyFor } from "../../../../lib/history";
+import { parseFill } from "../../../../lib/production-fill";
 import { Icon } from "../../../../ui/icon";
 import { Room } from "../../../../ui/room";
 import { Submit } from "../../../../ui/submit";
@@ -45,6 +47,7 @@ import {
 } from "../actions";
 import { quoteDraftWhenReady } from "../available";
 import { Payments } from "../payments";
+import { ProductionNotice, ProductionParts } from "../production";
 import { QuoteLines, quoteLabel } from "../view";
 import { QuoteLetterShare } from "./letter-share";
 import { SignForm, type SignText } from "./sign";
@@ -101,6 +104,15 @@ const CODES = [
   "line_plugin_changed",
   "line_article",
   "line_refused",
+  "line_altered",
+  "line_production",
+  "line_order_changed",
+  "line_quote_changed",
+  "line_held",
+  "line_confirmation_date",
+  "part_completed",
+  "part_filled",
+  "part_refused",
 ] as const;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
@@ -251,6 +263,7 @@ export default async function QuoteEditorPage({
     document.tax
       ? await priced(pool, companyId, person)
       : [];
+  const production = await readOrderProduction(pool, companyId, person, quote.id);
   const history = await historyFor(person, "quote", quote.id, one(query?.historyAfter));
   const sheet =
     quote.status === "accepted" ? await signedSheet(pool, companyId, person, quote.id) : undefined;
@@ -290,6 +303,7 @@ export default async function QuoteEditorPage({
   const bad =
     code?.startsWith("order_") ||
     code?.startsWith("line_") ||
+    code === "part_refused" ||
     code === "tax_required" ||
     code === "number_taken" ||
     code === "sheet" ||
@@ -331,6 +345,17 @@ export default async function QuoteEditorPage({
           <a href={`/contacts/${quote.contactId}`}>{quote.contactName}</a>
           <span>{t("quotes.revision.label", { n: String(order.revision) })}</span>
         </p>
+        {production ? (
+          <ProductionParts
+            t={t}
+            locale={locale}
+            quote={id}
+            order={order.id}
+            production={production}
+            writable={writable}
+            fill={parseFill(one(query?.fill))}
+          />
+        ) : null}
         {documents ? (
           <Documents
             list={documents}
@@ -531,6 +556,16 @@ export default async function QuoteEditorPage({
         current={named?.id}
         printable={writable && quote.status !== "cancelled" && quote.status !== "accepted"}
       />
+      {production ? (
+        <ProductionNotice
+          t={t}
+          locale={locale}
+          production={production}
+          accepted={quote.status === "accepted"}
+          quote={id}
+          fill={quote.status === "draft" && writable ? parseFill(one(query?.fill)) : []}
+        />
+      ) : null}
       {documents &&
       letter?.canWrite &&
       (documents.bound || (documents.active && quote.status === "accepted")) ? (
@@ -545,6 +580,7 @@ export default async function QuoteEditorPage({
       ) : null}
       <QuoteLetterShare
         bound={documents?.bound ?? false}
+        waiting={(production?.waiting.length ?? 0) > 0}
         t={t}
         locale={locale}
         quoteId={quote.id}

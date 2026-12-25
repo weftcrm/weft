@@ -607,6 +607,34 @@ it("tells an open page when what it listed may no longer be opened", async () =>
   expect(await check(seller), "without the quote").toBe(false);
 });
 
+it("prepares no supplier PDF of a line with an open part, and closes the page that shows one", async () => {
+  const made = await production({ who: seller });
+  const held = await list(seller, made.quote);
+  expect(held.lines, "nothing waits").toEqual([made.line]);
+  const client = { pool: business, companyId: company, actor: seller };
+  const { id } = await preview(seller, made.quote, made.line);
+  await fixture(
+    `update weft.quote_lines set waiting='[{"part":"left","name":{"it":"Sinistra","en":"Left"},"text":{"it":"a","en":"a"}}]' where id=$1`,
+    [made.line],
+    false,
+  );
+  expect((await list(seller, made.quote)).lines, "list").toEqual([]);
+  expect(
+    await docs.documentsStillOpen(client, made.quote, { ...held, writes: true }),
+    "open page",
+  ).toBe(false);
+  const refusal = (work: Promise<unknown>) =>
+    work.then(
+      () => "made",
+      (error: Error) => String(error.cause ?? error),
+    );
+  const again = await refusal(preview(seller, made.quote, made.line));
+  expect(again, "prepare").toContain("quote line refused");
+  const link = await refusal(docs.confirmPluginDocument(client, made.quote, id, true));
+  expect(link, "issue").not.toBe("made");
+  for (const text of [again, link]) expect(text, "nobody is named").not.toContain("First");
+});
+
 // ---- Flows -----------------------------------------------------------------
 
 /** A signed package: a survey of the contact, and an open line that can read it. */

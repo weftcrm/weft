@@ -1240,7 +1240,7 @@ describe("signed quote", () => {
     for (const sql of [
       "update weft.order_revisions set number='changed'",
       "delete from weft.order_revisions",
-      "truncate weft.order_revisions, weft.order_document_checks",
+      "truncate weft.order_revisions, weft.order_document_checks, weft.order_completions",
     ])
       await expect(admin.query(sql)).rejects.toMatchObject({ code: "42501" });
     await reviseOrder(business, id, giulia, quote, revision, {

@@ -35,6 +35,9 @@ const TABLE = "gives the same answer in every reader for each right that is take
 const KEPT = "keeps the older rows of the owner out of an open flow";
 const COPY = "asks for the present access in the history of a restored copy";
 
+const WAITS =
+  "prepares no supplier PDF of a line with an open part, and closes the page that shows one";
+
 export const SHEET_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   file: mutant(
     FILES,
@@ -263,6 +266,20 @@ export const SHEET_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "lock order",
     "weft.accept_weaker_erasure(text)",
     "perform weft.lock_team(weft.require_company());",
+    "",
+  ),
+  production_prepare: mutant(
+    WAITS,
+    "prepare",
+    "weft.document_context(uuid,weft.quotes,jsonb)",
+    "perform weft.production_ready(q.id,(opts->>'line')::uuid);",
+    "",
+  ),
+  production_list: mutant(
+    WAITS,
+    "list",
+    api,
+    "and not weft.production_waits(q.id,(f.target->>'line')::uuid)",
     "",
   ),
 };

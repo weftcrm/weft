@@ -524,6 +524,71 @@ function orderAction(
   };
 }
 
+export const QUOTE_LINE_COMPLETED_REF = "core.quote_line.completed@1";
+interface PartInput {
+  readonly line: string;
+  readonly part: string;
+  readonly values: Readonly<Record<string, string | number>>;
+}
+// A part of a draft that the customer could have signed as open for production.
+const QUOTE_LINE_COMPLETED_ACTION: ActionDef<PartInput> = {
+  id: "core.quote_line.completed",
+  version: 1,
+  target: "quote",
+  allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+  undo: { kind: "none", reason: "Remove the line and add it again." },
+  content: KEEP,
+  statements: { complete: "select weft.quote_line_complete($1,$2,$3,$4,$5) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const { line, part, values } = call.input;
+    const saved = await data.run<{ previous: string[] | null }>("complete", [
+      call.callId,
+      call.target.id,
+      line,
+      part,
+      values,
+    ]);
+    return { content: { previous: saved.rows[0]?.previous ?? [] } };
+  },
+};
+
+export const ORDER_COMPLETED_REF = "core.order.completed@1";
+interface CompletionInput extends PartInput {
+  readonly order: string;
+  readonly confirmedBy: string;
+  readonly via: string;
+  readonly on: string;
+}
+// A part that the customer signed as open for production. The receipt names no person.
+const ORDER_COMPLETED_ACTION: ActionDef<CompletionInput, string> = {
+  id: "core.order.completed",
+  version: 1,
+  target: "quote",
+  allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+  undo: { kind: "none", reason: "A completed part creates a new order revision." },
+  content: KEEP,
+  statements: { complete: "select weft.order_complete($1,$2,$3,$4,$5,$6,$7,$8,$9) as receipt" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const { order, line, part, values, confirmedBy, via, on } = call.input;
+    const saved = await data.run<{ receipt: string[] }>("complete", [
+      call.callId,
+      call.target.id,
+      order,
+      line,
+      part,
+      values,
+      confirmedBy,
+      via,
+      on,
+    ]);
+    const receipt = saved.rows[0]?.receipt;
+    if (!receipt?.[0]) throw new Error("Missing order receipt");
+    return { output: receipt[0], content: { previous: receipt } };
+  },
+};
+
 export interface PaymentCall {
   item: string;
   request: string;
@@ -846,6 +911,8 @@ export const QUOTE_ACTIONS = Object.freeze([
   paymentAction("core.payment.recorded"),
   paymentAction("core.bank_account.added"),
   paymentAction("core.bank_account.archived"),
+  ORDER_COMPLETED_ACTION,
+  QUOTE_LINE_COMPLETED_ACTION,
   orderAction("core.order.created"),
   orderAction("core.order.revised"),
   QUOTE_ACCEPTED_ACTION,

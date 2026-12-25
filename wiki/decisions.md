@@ -1551,6 +1551,21 @@ Limits: private plugin packages are not in the archive, SMS, lead forms and cale
 
 `plugin.reserved` types cannot be imported: the functions of [0128](../packages/core/migrations/0128_record_permission.sql) refuse them to a job of the owner, and no plugin needs it yet. The card refuses the combination, so nobody meets it later.
 
+## A part open for production
+
+**2026-12-25.** A row of a card can say `"is": "production"`. The customer signs with that part marked "to complete", and a person completes it on the order ([0153](../packages/core/migrations/0153_production_parts.sql)).
+
+- **What was signed never changes.** The completion is a row of its own, `weft.order_completions`, and a new revision of the order. The quote, its lines, the signed file and the earlier revisions have no write. **Reason:** the signed text has to stay the one that the customer saw, and it says itself that the part was open.
+- **A note, not a signature.** The seller writes who confirmed, how and on which day. A new signature was not asked for, so the page and the guide say plainly what the note is.
+- **The mark is on the line.** `quote_lines.waiting` holds the open parts and the words that the line prints for them. **Reason:** the supplier has to wait also when the plugin is off, and then nobody can ask the card.
+- **Only the values of that part come from the page.** The database keeps the rest of the line, judges the whole line with the card of today and replaces only the words of that part. Product, size, price and the other parts cannot arrive in the request.
+- **One part at a time.** Each completion has its own revision and its own note. The revision that the person saw goes with the request, so the second of two people reads that the order has changed.
+- **The supplier waits everywhere.** The source, the preview, the issue, an open link and the list that an open page checks all ask `weft.production_waits`. The refusal has the position of the line and no name.
+- **The key of a proposal.** Only a part that the saved line left open counts as equal. A screen that now leaves open a part that was signed with a value still gets `different`, because that is another choice.
+- **The second choice.** A proposal with the same key that only fills open parts answers `completion` and opens the form of those parts, filled in. The choice travels in the address like the lines of a new proposal, so the page shows only what the card offers and the save checks it again. **Reason:** the plugin chooses, a person confirms, and the call itself writes nothing.
+- **A draft is completed in its own line.** `weft.quote_line_complete` is the one function that edits a saved line, and only the values and the words of one open part. **Reason:** a line that is removed and added again has another place and another history, so its key would find `different`. The line keeps its price also when the list has a new one, because it is not a new offer. A draft that the customer already has is refused, as for a new proposal.
+- **The name in the note** follows the order. A merge moves no order. The export of a person has it. The history has only the part. It is under `orderConfirmations` in the JSON file, beside the orders, and not in the readable copy, which leaves quotes and orders to that file. A contact with a quote stops the erasure of the whole person (`weft.person_blocked`, [0148](../packages/core/migrations/0148_person_erasure.sql)) before anything goes, so the note cannot stay behind alone.
+
 ## A plugin draws a full page in a frame that Weft does not trust
 
 **2026-12-24.** A signed private package can declare `screens` ([`screens.ts`](../packages/plugin-manifest/src/screens.ts)): up to four full page views for one contact, each with one script and one style sheet of the package. `/contacts/[id]/screens/[pluginId]/[screen]` is a standalone page of Weft with a low bar and one frame. The files go to the existing artefact store by SHA-256, as `.screen` files that the runner cannot open, and their digests are already signed and stored. It needs no dependency. One migration adds two functions and no table.

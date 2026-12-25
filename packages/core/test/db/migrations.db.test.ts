@@ -160,6 +160,7 @@ const SHIPPED = [
   "0150_rooms_reads",
   "0151_contact_handover_group",
   "0152_proposal_key",
+  "0153_production_parts",
 ];
 
 const databases: TestDatabase[] = [];
