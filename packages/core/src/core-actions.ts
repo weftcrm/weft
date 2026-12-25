@@ -2156,7 +2156,11 @@ const CORE = createActionRegistry([
         id: `core.contact.data_${event}`,
         version: 1,
         target: "contact",
-        allow: { system: [], grant: { resource: "contact", operation: "read", fields: ["name"] } },
+        allow: {
+          // The job of 0148 ends the erasure that the owner asked for.
+          system: event === "erased" ? ["purpose_erasures"] : [],
+          grant: { resource: "contact", operation: "read", fields: ["name"] },
+        },
         undo: { kind: "none", reason: "Personal data requests have no inverse." },
         async run() {
           throw new Error("Use the rights service");
