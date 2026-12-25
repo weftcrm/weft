@@ -229,6 +229,66 @@ describe("screens", () => {
       );
   });
 
+  it("asks only for consent questions of the same card, and names them to the owner", () => {
+    const words = {
+      question: "May we keep the notes?",
+      explanation: "We use them for the panels.",
+      decline: "Without them you can still order.",
+      detail: "You can change your mind.",
+      yes: "You said yes.",
+      no: "You said no.",
+    };
+    const data = {
+      adds: {
+        recordTypes: ["panels.answer"],
+        companyRecordTypes: ["panels.proof", "panels.state"],
+      },
+      companySchemas: {
+        "panels.proof": { immutable: true },
+        "panels.state": { publicFields: { use: "text", ref: "text", withdrawn: "boolean" } },
+      },
+      consentEvidence: {
+        proof: "panels.proof",
+        state: "panels.state",
+        // A purpose can have no question of Weft.
+        purposes: ["archive", "photos", "calls"],
+        fields: { purpose: "use", proofRef: "ref", revoked: "withdrawn" },
+      },
+      consentRequests: Object.fromEntries(
+        ["archive", "photos"].map((purpose) => [
+          purpose,
+          { version: "1", self: words, parent: words, soleParent: words },
+        ]),
+      ),
+      grants: [{ resource: "panels.answer", op: "read", fields: ["value"] }],
+      export: false,
+      search: [],
+    };
+    const asks = (consents: unknown, patch: Any = { data }) =>
+      card([{ ...screen, consents }], patch);
+    const good = asks(["archive", "photos"]);
+    expect(issue(good)).toBe("ok");
+    expect(validate(good)).toBe(true);
+    const { summary } = checkManifest(good) as { summary: { en: string; it: string } };
+    expect(summary.en).toContain(
+      'It can ask for: "panels.estimate@1". It can ask Weft to open the consent question for ' +
+        '"archive" and "photos": the person answers on their own phone. What a person types there',
+    );
+    expect(summary.it).toContain(
+      'Può chiedere a Weft di aprire la domanda di consenso per "archive" e "photos": la persona ' +
+        "risponde dal proprio telefono.",
+    );
+    expect(JSON.stringify(checkManifest(card([screen], { data })))).not.toContain(
+      "open the consent question",
+    );
+    expect(issue(asks(["archive", "calls"]))).toBe("reference manifest.screens[0].consents[1]");
+    expect(issue(asks(["archive"], {}))).toBe("reference manifest.screens[0].consents[0]");
+    for (const wrong of [[], ["archive", "archive"], ["a", "b", "c", "d", "e"], ["A"], "archive"]) {
+      expect(issue(asks(wrong)), JSON.stringify(wrong)).not.toBe("ok");
+      expect(validate(asks(wrong)), JSON.stringify(wrong)).toBe(false);
+    }
+  });
+
   it("finds text that could end or change the element around a file", () => {
     for (const text of ["</script>", "x</SCRIPT x", "<!--"])
       expect(screenFileProblem("script", text)).toBe(true);

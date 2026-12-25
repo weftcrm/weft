@@ -14,6 +14,7 @@ const SCRIPT = "apps/web/lib/plugin-screen/page-script.ts";
 const HOST = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/route.ts";
 const QUESTION = "apps/web/lib/plugin-screen/question.ts";
 const CHECK = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/check/route.ts";
+const CONSENT = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/consent/route.ts";
 const LIST = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/second/route.ts";
 const TABS = "apps/web/app/contacts/[id]/plugin-tabs/route.ts";
 const PRICES = "apps/web/app/vendite/price-lists/";
@@ -46,6 +47,7 @@ const paper = ["apps/web", "engines", "test/screens/personal-document.engines.te
 const fonts = ["apps/web", "db", "test/db/appearance.db.test.tsx"];
 const form = ["apps/web", "unit", "test/scene-form.test.ts"];
 const second = (title) => `second window in chromium\\W+${title}`;
+const asks = (title) => `consent question in chromium\\W+${title}`;
 const looks = (engine, title) => `look of a screen in ${engine}\\W+${title}`;
 const onPaper = (engine, title) => `document page in ${engine}\\W+${title}`;
 const inEngine = (engine, title) => `plugin screen in ${engine}\\W+${title}`;
@@ -1581,6 +1583,197 @@ const rows = {
     [[CARD + "screens.ts", " && sceneFields(rule).length > 0", ""]],
     card,
     "takes a scene only",
+  ],
+  "left-mark": [
+    [[SCRIPT, '  leftAt = Date.now();\n  mark("");\n', ""]],
+    web,
+    inEngine("firefox", "opens again in the same tab"),
+  ],
+  "slow-mark": [
+    [[SCRIPT, "now - leftAt > 30 * SECOND && !marked()", "!marked()"]],
+    web,
+    inEngine("firefox", "opens again in the same tab"),
+  ],
+  "stayed-mark": [
+    [[SCRIPT, "  if (now - leftAt > 30 * SECOND && !marked()) mark(location.pathname);\n", ""]],
+    web,
+    inEngine("chromium", "opens again in the same tab"),
+  ],
+  "consent-first": [
+    [
+      [
+        SCRIPT,
+        '  answer("opened");\n  question = { purpose, person };',
+        "  question = { purpose, person };",
+      ],
+      [
+        SCRIPT,
+        '  el("consent-title").focus();\n  readQuestion();',
+        '  el("consent-title").focus();\n  readQuestion().then(() => answer("opened"));',
+      ],
+    ],
+    web,
+    asks("opens Weft"),
+  ],
+  "consent-covers": [
+    [[SCRIPT, 'covered || choosing || question ? "hidden"', 'covered || choosing ? "hidden"']],
+    web,
+    asks("opens Weft"),
+  ],
+  "consent-one-card": [
+    [[SCRIPT, "if (question || choosing || proposing", "if (choosing || proposing"]],
+    web,
+    asks("opens Weft"),
+  ],
+  "consent-propose": [
+    [[SCRIPT, '  if (question) return answer("busy");\n', ""]],
+    web,
+    asks("opens Weft"),
+  ],
+  "consent-window": [
+    [
+      [
+        SCRIPT,
+        "asked !== undefined || question || declined > 2",
+        "asked !== undefined || declined > 2",
+      ],
+    ],
+    web,
+    asks("opens Weft"),
+  ],
+  "consent-empty": [
+    [[SCRIPT, "  question = undefined;\n  clearCard();", "  question = undefined;"]],
+    web,
+    asks("opens Weft"),
+  ],
+  "consent-which": [
+    [[CONSENT, '["yes", "no", "revoked"].includes(option.status)', 'option.status === "yes"']],
+    web,
+    asks("shows the same card"),
+  ],
+  "consent-change": [
+    [[SCRIPT, "  if (!reply.answered) return choose(refused);", "  return choose(refused);"]],
+    web,
+    asks("shows the same card"),
+  ],
+  "consent-insists": [
+    [
+      [
+        SCRIPT,
+        ' || closings >= most) return answer("unavailable")',
+        ') return answer("unavailable")',
+      ],
+    ],
+    web,
+    asks("closes three"),
+  ],
+  "consent-close": [
+    [[SCRIPT, '  if (type === "close" && question) return void (leaving = true);\n', ""]],
+    web,
+    asks("closes three"),
+  ],
+  "consent-offline": [
+    [[SCRIPT, 'proposing || el("status").textContent ||', "proposing ||"]],
+    web,
+    asks("closes three"),
+  ],
+  "consent-purpose": [
+    [[SCRIPT, '  if (!config.consents.includes(purpose)) return answer("invalid");\n', ""]],
+    web,
+    asks("asks the second contact"),
+  ],
+  "consent-no-second": [
+    [
+      [
+        SCRIPT,
+        '  if (person === "second" && !second) return answer("no_second");\n  // One card',
+        "  // One card",
+      ],
+    ],
+    web,
+    asks("asks the second contact"),
+  ],
+  "consent-second-lost": [
+    [[SCRIPT, '  if (question && question.person === "second") closeQuestion();\n', ""]],
+    web,
+    asks("asks the second contact"),
+  ],
+  "consent-forgets": [[[SCRIPT, "  hideRelatives();\n", ""]], web, asks("names a relative")],
+  "consent-guardian": [
+    [
+      [
+        SCRIPT,
+        "guardian.hidden = guardian.disabled = !reply.guardian;",
+        "guardian.hidden = guardian.disabled = false;",
+      ],
+    ],
+    web,
+    asks("names a relative"),
+  ],
+  "consent-choosing": [
+    [[SCRIPT, "if (question || choosing || proposing", "if (question || proposing"]],
+    web,
+    asks("waits for its turn"),
+  ],
+  "consent-proposing": [
+    [[SCRIPT, "if (question || choosing || proposing ||", "if (question || choosing ||"]],
+    web,
+    asks("waits for its turn"),
+  ],
+  "consent-late": [
+    [
+      [
+        SCRIPT,
+        "  if (over || turn !== mine) return;\n  if (reply && reply.status",
+        "  if (over) return;\n  if (reply && reply.status",
+      ],
+    ],
+    web,
+    asks("waits for its turn"),
+  ],
+  "consent-keyboard": [
+    [[SCRIPT, 'choosing || (question && !el("consent-minor").hidden)', "choosing"]],
+    web,
+    asks("ends when the script"),
+  ],
+  "consent-named": [
+    [[CONSENT, '    if (!live.consents.includes(purpose)) return reply("missing");\n', ""]],
+    web,
+    asks("answers only its own"),
+  ],
+  "consent-may-ask": [[[CONSENT, " && each.writable", ""]], web, asks("answers only its own")],
+  "consent-closed-form": [
+    [
+      [
+        CONSENT,
+        "(family !== undefined && family !== true) ||\n    Object.keys(rest).length",
+        "(family !== undefined && family !== true)",
+      ],
+    ],
+    web,
+    asks("answers only its own"),
+  ],
+  "consent-reference": [
+    [
+      [
+        CARD + "validate.ts",
+        "if (!Object.hasOwn(manifest.data.consentRequests ?? {}, purpose))",
+        "if (false)",
+      ],
+    ],
+    card,
+    "asks only for consent",
+  ],
+  "consent-summary": [
+    [
+      [
+        CARD + "summary.ts",
+        "It can ask for: ${operations}.${display}${consent} What",
+        "It can ask for: ${operations}.${display} What",
+      ],
+    ],
+    card,
+    "asks only for consent",
   ],
 };
 
