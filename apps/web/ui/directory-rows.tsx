@@ -2,6 +2,7 @@
 "use client";
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from "react";
 import { Avatar } from "./avatar";
+import { type GiveGroup, GiveGroupDialog } from "./directory-give";
 import { Icon } from "./icon";
 import { command } from "./page-commands";
 
@@ -66,6 +67,8 @@ export interface ContactBulk {
   confirm: string;
   choose: string;
   submit: string;
+  /** Giving the contacts of one colleague to another, for the person responsible. */
+  give?: GiveGroup;
 }
 
 function Status({ entry }: { entry: Entry }) {
@@ -101,6 +104,7 @@ export function DirectoryRows({
   const [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const dialog = useRef<HTMLDialogElement>(null);
   const change = useRef<HTMLDialogElement>(null);
+  const give = useRef<HTMLDialogElement>(null);
   const openLink = useRef<HTMLAnchorElement>(null);
   const list = useRef<HTMLElement | null>(null);
   const bindList = (node: HTMLElement | null) => {
@@ -404,6 +408,17 @@ export function DirectoryRows({
                   <kbd>S</kbd>
                 </span>
               </button>
+              {bulk.give ? (
+                <button
+                  type="button"
+                  className="button button--ghost"
+                  aria-haspopup="dialog"
+                  aria-label={bulk.give.title}
+                  onClick={() => give.current?.showModal()}
+                >
+                  {bulk.give.short}
+                </button>
+              ) : null}
               <button
                 className="button button--ghost"
                 type="button"
@@ -457,6 +472,15 @@ export function DirectoryRows({
       ) : (
         rows
       )}
+      {bulk?.give && picked.size > 0 ? (
+        <GiveGroupDialog
+          ref={give}
+          give={bulk.give}
+          contacts={[...picked]}
+          selected={selected}
+          close={labels.close}
+        />
+      ) : null}
       <dialog
         ref={dialog}
         className="dialog peek"

@@ -435,6 +435,16 @@ export const operations = [
     input: { absorbedId: a.absorbed },
   })),
   review(
+    "contact.hand_over",
+    "Give a contact to a colleague of its site.",
+    { contact: uuid, from: uuid, to: uuid },
+    (a) => ({
+      action: "core.contact.handed_over",
+      target: a.contact,
+      input: { from: a.from, to: a.to, reason: "given" },
+    }),
+  ),
+  review(
     "contact.status_bulk",
     "Change all listed statuses together.",
     { contacts: ids(1), status: uuid },

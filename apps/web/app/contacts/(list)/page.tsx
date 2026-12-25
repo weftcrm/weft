@@ -33,7 +33,7 @@ import { Icon } from "../../../ui/icon";
 import { Input, Select } from "../../../ui/input";
 import { command } from "../../../ui/page-commands";
 import { Room } from "../../../ui/room";
-import { bulkStatusAction } from "../actions";
+import { bulkStatusAction, giveGroupAction } from "../actions";
 import { contactCustomSettingsFor } from "../custom/read";
 import { ContactIndexSearchForm } from "../custom/search-form";
 import { FilterToggle } from "../filter-toggle";
@@ -53,12 +53,15 @@ function Filters({
   values,
   sites,
   statuses,
+  person,
   sortable,
 }: {
   t: Translate;
   values: FilterValues;
   sites: ContactList["sites"];
   statuses: ContactList["statuses"];
+  /** The name of the colleague of the filter, or null when it is not visible. */
+  person: string | null;
   sortable: boolean;
 }) {
   const status = statuses.find((item) => item.id === values.status);
@@ -82,6 +85,11 @@ function Filters({
       { source: "" },
     ]);
   if (values.mine && values.view !== "mine") chips.push([t("contacts.view.mine"), { mine: false }]);
+  if (values.person)
+    chips.push([
+      `${t("contacts.field.assignee")}: ${person ?? t("contacts.hidden")}`,
+      { person: undefined },
+    ]);
   const reverse = listPath({ ...values, descending: values.descending ? undefined : true });
 
   return (
@@ -116,6 +124,7 @@ function Filters({
           </span>
         </div>
         {values.descending ? <input type="hidden" name="sort" value="desc" /> : null}
+        {values.person ? <input type="hidden" name="person" value={values.person} /> : null}
         {chips.map(([label, change]) => (
           <a
             className="contacts__chip"
@@ -289,7 +298,7 @@ function ContactsList({
   const error = oneQuery(query.error);
   const listError = LIST_ERRORS.find((key) => key === error);
   const bulk = oneQuery(query.bulk);
-  const offer = bulkActionsFor({ status: list.canUpdateStatus });
+  const offer = bulkActionsFor({ status: list.canUpdateStatus, assign: !!list.group });
   const done = ["status", "handed_over"].find((key) => key === oneQuery(query.done));
   const notice =
     done !== undefined
@@ -385,6 +394,24 @@ function ContactsList({
                     confirm: t("contacts.bulk.confirm"),
                     choose: t("contacts.status.new"),
                     submit: t("contacts.status.submit"),
+                    ...(offer.assign && list.group && shown.person
+                      ? {
+                          give: {
+                            action: giveGroupAction,
+                            from: shown.person,
+                            people: list.group.people,
+                            // The page may be empty now: start from its first contact.
+                            list: listPath(shown),
+                            title: t("contacts.give"),
+                            short: t("contacts.give.confirm"),
+                            choose: t("contacts.field.assignee"),
+                            next: t("contacts.give.next"),
+                            nobody: t("contacts.group.nobody"),
+                            stayed: t("contacts.group.stayed"),
+                            failed: t("contacts.group.failed"),
+                          },
+                        }
+                      : {}),
                   },
                 }
               : {})}
@@ -541,6 +568,7 @@ export default async function ContactsPage({
               values={shown}
               sites={list.sites}
               statuses={list.statuses}
+              person={list.group?.person ?? list.rows[0]?.assigneeName ?? null}
               sortable={!!list.directory}
             />
           )}

@@ -106,6 +106,16 @@ export const confirmed = [
     "absorbed",
   ),
   write(
+    "contact.hand_over",
+    "core.contact.handed_over@1",
+    "handOverAction",
+    "handOverContact",
+    "contact_hand_over",
+    "contact, person in charge, colleague",
+    "Give a contact to a colleague of its site, with its open activities. Never to the person the assistant works for.",
+    "from to reason",
+  ),
+  write(
     "contact.status_bulk",
     batch,
     "bulkStatusAction",
@@ -754,7 +764,7 @@ export const exclusions = [
     "contact.file_added contact.file_removed contact.file_capability_created contact.file_capability_revoked",
     "contacts/[id]/files files/c/download files/model openAttachmentAction removeFileAction createFileLinkAction revokeFileCapabilityAction",
   ),
-  exclude("Give a contact to a colleague in Weft.", "contact.handed_over", "handOverAction"),
+  exclude("Give several contacts of a colleague at once in Weft.", "", "giveGroupAction"),
   exclude(
     "Take a contact over from a colleague in Weft.",
     "contact.taken",
