@@ -11092,9 +11092,23 @@ test("Giulia gives a contact and the whole family to Marco with the keyboard alo
   browser,
   baseURL,
 }) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
+  const owner = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
   const context = await browser.newContext({ baseURL: baseURL ?? ORIGIN, locale: "it-IT" });
   try {
+    // The journey of the appearance made Giulia an owner too. Here she only sells, in Milano:
+    // an owner would still see the contact after giving it away.
+    const team = await owner.newPage();
+    await signInMarco(team);
+    await team.goto("/settings");
+    const person = team.locator("li[data-person]").filter({ hasText: "Giulia" });
+    const owns = person.getByLabel("Titolare", { exact: true });
+    if (await owns.isChecked()) {
+      await owns.uncheck();
+      await person.getByRole("button", { name: "Salva i ruoli" }).click();
+      await expectAt(team, /\/settings\?done=roles(#team)?$/);
+    }
+
     const page = await context.newPage();
     const errors = pageErrors(page);
     await signInGiulia(page);
@@ -11160,6 +11174,6 @@ test("Giulia gives a contact and the whole family to Marco with the keyboard alo
     await expect(page.getByRole("link", { name: /Passaggio/ })).toHaveCount(0);
     expectNoPageErrors(errors);
   } finally {
-    await context.close();
+    await Promise.all([owner.close(), context.close()]);
   }
 });
