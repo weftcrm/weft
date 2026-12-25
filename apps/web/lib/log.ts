@@ -60,6 +60,7 @@ export const LOG_EVENTS = [
   "sign-in.unavailable",
   "sign-out.not-configured",
   "sign-out.unavailable",
+  "site-contact.failed",
   "sign.failed",
   "statuses.failed",
   "statuses.unavailable",

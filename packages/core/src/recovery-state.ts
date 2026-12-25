@@ -362,6 +362,7 @@ export const OUTSIDE = {
   meta_forms: "Meta",
   sms_settings: "SMS",
   wa_keys: "WhatsApp",
+  web_keys: "websites",
 };
 
 /**
@@ -411,6 +412,10 @@ export async function applyState(client: pg.ClientBase, state: unknown): Promise
     if (rows.length > 0) notices.push(`${rows.length} ${text}`);
   };
   // Before the plugins go off: that would ask a provider to revoke a permission.
+  // Counted before the deletion: each website is refused until it has a new key.
+  const websites = (
+    await client.query<{ id: string }>("select site_id as id from weft.web_keys where active")
+  ).rows;
   const forgotten = new Set<string>();
   for (const [table, name] of Object.entries(OUTSIDE))
     if ((await client.query(`delete from weft.${table}`)).rowCount) forgotten.add(name);
@@ -418,6 +423,10 @@ export async function applyState(client: pg.ClientBase, state: unknown): Promise
     notices.push(
       `This copy forgot the credentials for: ${[...forgotten].join(", ")}. No provider was told. When the source is lost, revoke the old ones on the page of each provider, then connect again.`,
     );
+  note(
+    websites,
+    "website(s) need a new key. The old keys do not work any more, and Weft refuses what these websites send until then. An owner makes each key in Settings, Team, Website, and puts it in the server of the website. Then send again the requests that the website kept.",
+  );
   for (const sql of CLOSE) await client.query(sql);
 
   // Nobody comes back by inheritance. The console admits the owners one by one

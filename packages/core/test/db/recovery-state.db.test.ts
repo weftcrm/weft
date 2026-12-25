@@ -67,6 +67,8 @@ const ARCHIVE = () => `
     values (gen_random_uuid(),'${id("anna")}',sha256('reset'),1,now()+interval '1 hour');
   insert into weft.install_codes(company_id,code_hash,expires_at) values ('${company}',sha256('code'),now()+interval '1 day');
   insert into weft.sites(company_id,id,name) values ('${company}','${id("north")}','North'),('${company}','${id("south")}','South');
+  insert into weft.web_keys(company_id,site_id,digest,author) values ('${company}','${id("north")}',sha256('w'),'${id("olga")}');
+  insert into weft.web_keys(company_id,site_id,digest,author,active) values ('${company}','${id("south")}',sha256('x'),'${id("olga")}',false);
   insert into weft.roles(company_id,id,name,assistants_allowed,second_factor_required)
     values ('${company}','${id("own")}','Own',true,false);
   insert into weft.role_grants(company_id,role_id,resource,operation,fields,scope) values
@@ -550,6 +552,8 @@ it("carries later decisions into an older copy without a name, a number or a not
   expect(text).toMatch(/6 person\(s\) need a new password and a new authenticator/);
   expect(text).toMatch(/2 row\(s\) of contacts have a holder this copy does not know/);
   for (const name of Object.values(OUTSIDE)) expect(text).toContain(name);
+  // The key that was switched off is gone too, but its website already did not send.
+  expect(text).toMatch(/^1 website\(s\) need a new key\..*Settings, Team, Website/m);
   expect(text).toContain("1 permission(s)");
   expect(text).toContain("1 contact(s) said STOP from a number this copy does not have");
   expect(text).toContain("2 contact(s) refused email from an address this copy does not have");
@@ -598,6 +602,7 @@ it("closes every session and link when the copy is as recent as the state", asyn
   expect(seen?.active).toEqual([]);
   expect(notices).toEqual([
     expect.stringMatching(/^This copy forgot the credentials for: /),
+    expect.stringMatching(/^1 website\(s\) need a new key\./),
     expect.stringMatching(/^6 person\(s\) need a new password and a new authenticator/),
   ]);
 });
@@ -743,7 +748,7 @@ const SECRETS: Record<string, string> = {
     private_assets.fingerprint quote_letters.approved_hash
     quote_letters.body_hash quote_letters.send_hash quote_prints.sha256 quote_share_texts.text_hash quote_shares.source_hash
     quote_signatures.document_digest quote_signatures.text_digest quote_signing_requests.document_digest
-    quote_signing_requests.text_digest quotes.signed_sha256`,
+    quote_signing_requests.text_digest quotes.signed_sha256 web_requests.content web_requests.number`,
   "is an address or an identity": `
     calendar_accounts.erased_events contacts.former_mail contacts.missing_phones mail_oppositions.address meta_requests.lead_key quote_signing_requests.phone_key sms_codes.phone_key
     sms_deliveries.phone_key sms_oppositions.phone_key wa_numbers.identity_key wa_numbers.phone wa_oppositions.identity_key
@@ -775,7 +780,7 @@ const NOT_HOLDERS: Record<string, string> = {
     record_ai_choices.person record_ai_events.person session_proofs.person`,
   "the restore deletes or ends the row": `
     assistant_confirmation_steps.claimed calendar_accounts.person consent_requests.operator meta_forms.agent meta_forms.author
-    meta_forms.authorized quote_signing_requests.salesperson`,
+    meta_forms.authorized quote_signing_requests.salesperson web_keys.agent web_keys.author`,
   "a fact of a signed or finished step": "meta_requests.authorized quote_signatures.salesperson",
   "carried as a list": "conversation_queues.operators",
 };

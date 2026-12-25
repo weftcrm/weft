@@ -1,0 +1,149 @@
+---
+title: Contact form of a website
+description: Send the requests of your website to Weft with the key of a site, with one complete request, its answers and what each field is for.
+---
+
+# Contact form of a website
+
+A website can send what a visitor writes in its form to one site of Weft. The request becomes a new contact, or goes on the contact that is already there, and the right person gets a notification.
+
+The key of the website can only send requests. It reads nothing, and no answer says whether a person was already in Weft.
+
+## Make the key
+
+Apply migration `0162_site_key` first. Then, in **Settings**, **Team**, **Website**, open the site and choose **Create the key**. Only a person who may change a site sees this part: with the ready roles, the owner.
+
+1. Copy the key at once and put it in the settings of the server of the website. Weft keeps only a fingerprint of it, so nobody can read it again.
+2. Under **Who follows the new contacts** choose a person of the site. When nobody is chosen, the owners and the managers of the site get the notification and give the contact to somebody.
+
+**The key is a secret of the server.** Never put it in a page, in an app or in JavaScript that runs in the browser: anybody could copy it and fill your contacts with invented people. The form sends to your server, and your server sends to Weft.
+
+| In Settings | What it does |
+| --- | --- |
+| **Replace the key** | Makes a new key. The old one stops at once, or after 1 or 24 hours if you choose so. |
+| **Switch the key off** | The website cannot send until you switch it on again. The end of an old key does not wait. |
+| Line under the site | The last use of this key, within a minute, and how many requests arrived today. After a replacement it says **never used** until the website sends with the new key. |
+
+After a [restore from a backup](/docs/self-hosting/dedicated) every key is gone, because the backup could hold one that you replaced. The restore says how many websites need a new key. Until you make it and put it in the server of the website, Weft answers `403` and stores nothing, so the website must keep its requests and send them again.
+
+## Send a request
+
+Send `POST` to `/api/site/contact` on the address of your Weft, with the key and a JSON body of at most 16 KB. The people and the numbers here are invented.
+
+```sh
+curl https://weft.example.com/api/site/contact \
+  -H "Authorization: Bearer $WEFT_SITE_KEY" \
+  -H "Content-Type: application/json" \
+  -d @request.json
+```
+
+```json title="request.json"
+{
+  "id": "4e0c1f0a-52a3-4b8e-9d5c-7a1b2c3d4e5f",
+  "name": "Lia Verdi",
+  "phone": "+39 333 0000001",
+  "email": "lia.verdi@example.com",
+  "message": "I would like to try a mattress on Saturday morning.",
+  "form": "contact",
+  "answers": [
+    { "label": "City", "text": "Milan" },
+    { "label": "What are you looking for?", "text": "A double bed" }
+  ],
+  "marketing": {
+    "text": "I agree to receive offers by email and SMS.",
+    "version": "2027-01",
+    "at": "2027-03-01T10:15:00+01:00"
+  },
+  "click": {
+    "gclid": "EXAMPLE-click-1",
+    "utm_source": "google",
+    "utm_campaign": "spring",
+    "at": "2027-03-01T10:02:00+01:00",
+    "landing": "https://www.example.com/beds?utm_source=google"
+  }
+}
+```
+
+```json title="202"
+{ "received": true }
+```
+
+| Field | What it is | Limit |
+| --- | --- | --- |
+| `id` | Required. The number of the request: a new UUID for each form that a visitor sends. Keep it, and use the same one when you try again. | UUID |
+| `name` | Required. The name of the person. | 200 characters |
+| `phone`, `email` | At least one of the two. Write the phone number with its country code, as in Weft. | |
+| `message` | What the visitor wrote. | 4,000 characters |
+| `form` | A short code of the form that was used, such as `contact` or `quiz`. Letters, digits, `-` and `_`. | 60 characters |
+| `answers` | The choices made in the form, as pairs of `label` and `text`. | 20 pairs, 200 and 1,000 characters |
+| `marketing` | Send it only when the visitor gave the consent: the exact `text` they accepted, its `version` and the time `at`. | 4,000 and 100 characters |
+| `click` | Where the visit came from. See [the advertising click](#the-advertising-click). | |
+
+A time needs its zone, such as `Z` or `+01:00`. Weft keeps the time when it received the request and shows the times of the website as said by the website. An unknown field is refused, so a spelling mistake does not lose data in silence. Weft shows every text as plain text and interprets nothing. It removes the characters that nobody sees and the ones that turn the direction of the text, except the two joiners that emoji and some languages need.
+
+## The answers
+
+| Answer | What it means | What to do |
+| --- | --- | --- |
+| `202` `{"received":true}` | Weft has stored the request. A repeat with the same `id` and the same content gets this answer too, and makes no second contact. | Nothing. |
+| `400` `{"error":"invalid","fields":["email"]}` | Fields that are missing, wrong or unknown, by name. `body` means that it is not a JSON object. | Correct the request. |
+| `409` `{"error":"different"}` | This `id` arrived before with other content. The first request stays as it was. | Use a new `id` for a new request. |
+| `413` `{"error":"too_big"}` | More than 16 KB. | Send less. |
+| `429` `{"error":"limit"}` | Too many requests. `Retry-After` gives the seconds to wait. | Try again later with the same `id`. |
+| `503` `{"error":"unavailable"}` | Weft cannot store it now. | Try again after a minute with the same `id`. |
+| `403` with a page | The key is wrong, replaced, switched off or gone after a restore. An address that does not exist answers in the same way. | Keep the request, warn a person, check the key in Settings and send again with the same `id`. |
+
+No answer, and no time to answer, depends on who is in Weft: the request is only stored, and its contact is found afterwards. So `202` does not say whether the contact is new, and `429` is the same for a number that Weft knows and for one that it does not.
+
+**Keep each request on your side until you get `202`.** Any other answer means that Weft does not have it. Tell a person when requests stay on your side, because Weft cannot know about them. After an error of the network send the same body with the same `id`: at worst Weft receives it twice and keeps it once.
+
+### Limits
+
+| For | Limit |
+| --- | --- |
+| One site | 20 requests in a minute and 300 in 24 hours |
+| One phone number or one email address at a site | 5 requests in 24 hours |
+
+Repeats do not count. A new key does not start the count again. When a limit refuses requests, the owners and the managers of the site get one notification a day, and Settings shows how many were refused. The requests already stored stay.
+
+Weft does not check whether a visitor is a person. Keep the check against robots on the form.
+
+## What happens in Weft
+
+The `work` process gives each request its contact, in order of arrival, usually in a few seconds. When it is stopped, the requests wait and none is lost. Settings says since when.
+
+Weft looks among the contacts of the same site for the phone number and the email address that they have now. One that somebody [corrected or removed](/docs/crm/contacts) finds nobody, because it can belong to another person today. A refusal given on it stays:
+
+- **No contact:** a new contact with the source **Website**, for the person chosen in Settings.
+- **One contact:** the request goes on it. Weft changes nothing that a person wrote there, not even when the name or the other address is different. The person who follows the contact gets the notification.
+- **More than one:** a new contact, and the owners get a notification to [check the duplicates](/docs/crm/contacts).
+
+The request appears in the activity of the contact, for the people who may read all of it.
+
+## The marketing consent
+
+Weft stores the consent with its text, version and time only when the website sends it. The contact shows that it was **given on the website on that day, and is not yet a permission to write from Weft**. No channel reads it: record the consent in Weft before you send offers. A person who said STOP stays stopped, whatever the website sends.
+
+## The advertising click
+
+`click` is a closed list. Each field is optional. Send what the address of the first page had, or what the cookie of the advertiser holds, and only if your visitor allowed it.
+
+| Field | What it is |
+| --- | --- |
+| `gclid` | The click on a Google ad. |
+| `gbraid` | The click on a Google ad that leads from an app to the website, on iOS. |
+| `wbraid` | The click on a Google ad on the web, on iOS, when Google does not give `gclid`. |
+| `fbclid` | The click on Facebook or Instagram, from the address. |
+| `fbc` | The same click as the Meta cookie `_fbc` keeps it. |
+| `fbp` | The browser, from the Meta cookie `_fbp`. |
+| `msclkid` | The click on a Microsoft ad. |
+| `ttclid` | The click on a TikTok ad. |
+| `utm_source`, `utm_medium`, `utm_campaign`, `utm_content`, `utm_term` | The source, kind, campaign, version and keyword that you wrote in the link. |
+| `at` | The time of the click. |
+| `landing` | The address of the first page that the visitor opened. |
+
+The click numbers have at most 512 characters: letters, digits, `.`, `_`, `~` and `-`. The `utm_` fields have at most 200, and `landing` 2,000. An address can carry personal data, so Weft removes from `landing` everything after the path except the names in this table. Weft only keeps these fields and sends them to nobody.
+
+## Export and erasure
+
+The [export of a person](/docs/crm/contacts) has their requests in `webRequests`. Erasing the person empties them, and also the ones of the same site that still wait with their phone number or email address. Only two fingerprints, the site and the time stay, so a late repeat of an old request gets `202` and brings nobody back. A new request, with a new `id`, is a new contact.

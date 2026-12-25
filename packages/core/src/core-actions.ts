@@ -92,6 +92,7 @@ import type { ResetCompletedInput, ResetRequestedInput } from "./password-reset.
 import { QUOTE_ACTIONS } from "./quote-actions.ts";
 import { salesBarrierReady } from "./quote-gate.ts";
 import { RECORD_ACTIONS } from "./record-actions.ts";
+import type { SiteKeyChange } from "./site-key.ts";
 import type { CustomRole } from "./team.ts";
 import type {
   CodeRefusedInput,
@@ -1022,6 +1023,32 @@ const SITE_HOURS_SET: ActionDef<SiteHoursInput> = {
       call.target.id,
       call.input.mark,
       JSON.stringify(call.input.data),
+    ]);
+    return { content: { previous: set.rows[0]?.previous ?? [] } };
+  },
+};
+
+/** A change of the key of a website (site-key.ts). A new key arrives as its hash. */
+export type SiteKeyInput = SiteKeyChange & {
+  readonly seen: string | null;
+  readonly digest?: string;
+};
+
+const SITE_KEY_SET: ActionDef<SiteKeyInput> = {
+  id: "core.site.key_set",
+  version: 1,
+  target: "site",
+  allow: { system: [], grant: { resource: "site", operation: "update", fields: ["name"] } },
+  undo: { kind: "none", reason: "A key that was replaced must not work again." },
+  content: { keepDays: 365 },
+  statements: {
+    set_key: "select weft.team_set_site_key($1, $2, $3::jsonb) as previous",
+  },
+  async run(data, call) {
+    const set = await data.run<{ previous: string[] }>("set_key", [
+      call.callId,
+      call.target.id,
+      JSON.stringify(call.input),
     ]);
     return { content: { previous: set.rows[0]?.previous ?? [] } };
   },
@@ -2320,6 +2347,7 @@ const CORE = createActionRegistry([
   LOCKOUT_SETTINGS_CHANGED,
   SITE_CREATED,
   SITE_HOURS_SET,
+  SITE_KEY_SET,
   PERSON_CREATED,
   PERSON_ROLES_SET,
   PERSON_SITES_SET,
@@ -2767,6 +2795,8 @@ export const PASSWORD_RESET_COMPLETED_REF = "core.password_reset.completed@1";
 export const SITE_CREATED_REF = "core.site.created@1";
 /** A person sets the opening hours of a site and who receives its bookings (site-hours.ts). */
 export const SITE_HOURS_SET_REF = "core.site.hours_set@1";
+/** A person makes, replaces, stops or directs the key of a website (site-key.ts). */
+export const SITE_KEY_SET_REF = "core.site.key_set@1";
 /** A person creates another person who can sign in (team.ts). */
 export const PERSON_CREATED_REF = "core.person.created@1";
 /** A person sets the roles of a person; the fact keeps the set it replaced. */

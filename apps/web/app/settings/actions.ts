@@ -40,6 +40,7 @@ import {
   authoriseDiskCap,
   type Bundle,
   ContactStatusInputError,
+  changeSiteKey,
   configureAgenda,
   createContactStatus,
   createCustomRole,
@@ -56,12 +57,15 @@ import {
   type SiteHours,
   SiteHoursInputError,
   SiteHoursStaleError,
+  type SiteKeyChange,
+  SiteKeyStaleError,
   setPersonRoles,
   setPersonSites,
   setRoleSecondFactor,
   setSiteHours,
 } from "@weft/core";
 import { hashPassword } from "better-auth/crypto";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type pg from "pg";
@@ -97,6 +101,7 @@ import {
 import { logEvent } from "../../lib/log";
 import { personOf, readSession, refuseRestricted, requirePerson } from "../../lib/visitor";
 import type { SiteHoursAnswer } from "./site-hours-texts";
+import type { SiteKeyAnswer } from "./site-key-form";
 
 const back = (field: "password" | "lockout" | "disk", value: string): never =>
   redirect(`${SETTINGS_PATH}?${field}=${value}`);
@@ -266,6 +271,26 @@ export async function saveSiteHoursAction(
     return "error.failed";
   }
   return backToTeam({ done: "hours" });
+}
+
+/** Changes the key of the website of a site. A new key comes back once, for the page only. */
+export async function siteKeyAction(
+  site: string,
+  seen: string | null,
+  change: SiteKeyChange,
+): Promise<SiteKeyAnswer> {
+  const { pool, companyId, actor } = await caller();
+  let key: string | null;
+  try {
+    key = await changeSiteKey(pool, companyId, actor, site, seen, change);
+  } catch (error) {
+    if (error instanceof SiteKeyStaleError) return { error: "changed" };
+    if (error instanceof ActionDeniedError) return { error: "denied" };
+    logEvent("team.failed", error);
+    return { error: "failed" };
+  }
+  revalidatePath(SETTINGS_PATH);
+  return { key };
 }
 
 export async function addPerson(form: FormData): Promise<void> {

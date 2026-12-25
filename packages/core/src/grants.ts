@@ -270,6 +270,14 @@ export const SITE_HOURS_GRANTS = [
   "function weft.team_set_site_hours(p_call uuid, p_site uuid, p_mark text, p_data jsonb): EXECUTE",
 ];
 
+/** The keys of the websites, what a website sends, and its requests on a contact. */
+export const SITE_KEY_GRANTS = [
+  "function weft.site_keys_for(): EXECUTE",
+  "function weft.team_set_site_key(p_call uuid, p_site uuid, p_data jsonb): EXECUTE",
+  "function weft.web_receive(p_key bytea, p_number uuid, p_content bytea, p_details jsonb): EXECUTE",
+  "function weft.web_requests_for(p_contact uuid): EXECUTE",
+];
+
 const READ_MIGRATIONS = [
   "table weft_meta.schema_migrations: SELECT",
   "function weft.current_company_id(): EXECUTE",
@@ -464,6 +472,7 @@ export const PLUGIN_GRANTS: Readonly<Record<string, readonly string[]>> = {
   [RUNTIME_ROLE]: [],
   [JOBS_ROLE]: [
     "function weft.meta_job(ticket uuid, result jsonb): EXECUTE",
+    "function weft.web_job(): EXECUTE",
     "function weft.calendar_job(v uuid, result jsonb): EXECUTE",
     "function weft.calendar_revoke_job(done uuid): EXECUTE",
     "function weft.mail_sweep(): EXECUTE",
@@ -727,6 +736,7 @@ const WEB_ONLY = new Set([
   ...ROOM_GRANTS,
   ...APPOINTMENT_GRANTS,
   ...SITE_HOURS_GRANTS,
+  ...SITE_KEY_GRANTS,
 ]);
 
 // These grants never accept a person proof.
@@ -981,6 +991,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     ...ROOM_GRANTS,
     ...APPOINTMENT_GRANTS,
     ...SITE_HOURS_GRANTS,
+    ...SITE_KEY_GRANTS,
     ...(PLUGIN_GRANTS[BUSINESS_ROLE] ?? []),
   ]),
 });
@@ -1106,6 +1117,8 @@ export const READ_DEPENDENCIES = {
     "weft.sales_print_settings",
     "weft.site_booking",
     "weft.site_hours",
+    "weft.web_keys",
+    "weft.web_requests",
     "weft.sites",
     "weft.task_changes",
     "weft.tax_regime_checks",

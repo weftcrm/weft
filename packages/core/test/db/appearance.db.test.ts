@@ -33,6 +33,7 @@ import {
   QUOTE_UPLOAD_GRANTS,
   ROOM_GRANTS,
   SITE_HOURS_GRANTS,
+  SITE_KEY_GRANTS,
 } from "../../src/grants.ts";
 import {
   AppearanceInputError,
@@ -262,7 +263,8 @@ describe("rollout", () => {
               grant !== DIRECTORY_GRANT &&
               !ROOM_GRANTS.includes(grant) &&
               !APPOINTMENT_GRANTS.includes(grant) &&
-              !SITE_HOURS_GRANTS.includes(grant),
+              !SITE_HOURS_GRANTS.includes(grant) &&
+              !SITE_KEY_GRANTS.includes(grant),
           )
           .sort(),
       );

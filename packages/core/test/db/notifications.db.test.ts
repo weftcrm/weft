@@ -38,6 +38,7 @@ import {
   QUOTE_UPLOAD_GRANTS,
   ROOM_GRANTS,
   SITE_HOURS_GRANTS,
+  SITE_KEY_GRANTS,
 } from "../../src/grants.ts";
 import {
   addContactActivity,
@@ -362,6 +363,7 @@ describe("rollout", () => {
         ...ROOM_GRANTS,
         ...APPOINTMENT_GRANTS,
         ...SITE_HOURS_GRANTS,
+        ...SITE_KEY_GRANTS,
         ...CATALOG_GRANTS,
         ...DEAL_GRANTS,
         ...QUOTE_GRANTS,

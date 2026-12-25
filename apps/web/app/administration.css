@@ -320,6 +320,34 @@
     margin-inline-start: 0;
   }
 }
+/* The key of a website: every control is large enough for a finger. */
+[data-site-key] > summary,
+.site-key :is(.button, .field__input) {
+  min-height: 44px;
+}
+.site-key .form--inline {
+  align-items: end;
+}
+.site-key__new {
+  display: grid;
+  gap: var(--space-2);
+  width: 100%;
+}
+.site-key__row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+.site-key__row .field__input {
+  flex: 1 1 16rem;
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+.site-key__switch {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+}
 .team__filter {
   display: flex;
   flex-wrap: wrap;

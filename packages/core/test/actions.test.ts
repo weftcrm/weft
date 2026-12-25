@@ -456,6 +456,7 @@ describe("action registry", () => {
       "core.site.created@1",
       "core.site.hours_set@1",
       "core.site.imported@1",
+      "core.site.key_set@1",
       "core.sms.test@1",
       "core.system.installed@1",
       "core.two_factor.code_refused@1",
