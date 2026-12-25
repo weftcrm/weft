@@ -51,23 +51,31 @@ export function parseBoundedJson(
                     stack[5]?.key === "fields" &&
                     stack[7]?.key === "values"
                   ? 9
-                  : // A flow condition lists its options inside the block:
-                    // ui[].content.flow.blocks[].when.in, or ui[].content.flow.blocks[].when[].in
+                  : // The words for a code: personExport.records[].fields[].values.code
                     manifest &&
-                      stack[0]?.key === "ui" &&
-                      stack[2]?.key === "content" &&
-                      stack[3]?.key === "flow" &&
-                      stack[4]?.key === "blocks" &&
-                      stack[6]?.key === "when"
-                    ? 10
-                    : // The rules of a line kind: check.parts.layouts[].when.field.in
+                      stack[0]?.key === "data" &&
+                      stack[1]?.key === "personExport" &&
+                      stack[2]?.key === "records" &&
+                      stack[4]?.key === "fields" &&
+                      stack[6]?.key === "values"
+                    ? 9
+                    : // A flow condition lists its options inside the block:
+                      // ui[].content.flow.blocks[].when.in, or ui[].content.flow.blocks[].when[].in
                       manifest &&
-                        stack[0]?.key === "data" &&
-                        stack[1]?.key === "adds" &&
-                        stack[2]?.key === "lineKinds" &&
-                        stack[4]?.key === "check"
-                      ? 12
-                      : MAX_MANIFEST_DEPTH;
+                        stack[0]?.key === "ui" &&
+                        stack[2]?.key === "content" &&
+                        stack[3]?.key === "flow" &&
+                        stack[4]?.key === "blocks" &&
+                        stack[6]?.key === "when"
+                      ? 10
+                      : // The rules of a line kind: check.parts.layouts[].when.field.in
+                        manifest &&
+                          stack[0]?.key === "data" &&
+                          stack[1]?.key === "adds" &&
+                          stack[2]?.key === "lineKinds" &&
+                          stack[4]?.key === "check"
+                        ? 12
+                        : MAX_MANIFEST_DEPTH;
         if (stack.length >= limit) return refused({ code: "depth", path });
         stack.push(token === "{" ? { keys: new Set() } : null);
       } else if (token === "}" || token === "]") {

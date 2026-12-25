@@ -44,10 +44,29 @@ const sameOwner = (
   right: { owner?: string; person?: string; file?: true },
 ) => left.owner === right.owner && left.person === right.person && left.file === right.file;
 
+/** Whether a value that the export of a person showed is not shown any more, or belongs to others. */
+function exportHides(before: PluginManifest, after: PluginManifest) {
+  const shown = (manifest: PluginManifest) =>
+    (manifest.data.personExport?.records ?? []).flatMap((record) =>
+      record.fields.map((field) =>
+        JSON.stringify([
+          record.resource,
+          field.path,
+          field.owner ?? record.owner,
+          field.when?.path,
+          field.when?.is,
+        ]),
+      ),
+    );
+  const next = new Set(shown(after));
+  return shown(before).some((field) => !next.has(field));
+}
+
 /**
  * Compare two purpose erasure declarations. An update may add types, entries and
  * parts, or erase more (none, then parts, then the whole record). Anything else is
- * weaker and needs the owner's review at the update.
+ * weaker and needs the owner's review at the update. So does a card that hides from the export
+ * of a person a value that it showed.
  */
 export function erasureUpgrade(
   before: PluginManifest,
@@ -56,6 +75,7 @@ export function erasureUpgrade(
   const old = before.data.purposeErasure?.records ?? [];
   const next = after.data.purposeErasure?.records ?? [];
   if (before.data.purposeErasure && !after.data.purposeErasure) return "weaker";
+  if (exportHides(before, after)) return "weaker";
   let changed = old.length !== next.length;
   for (const record of old) {
     const match = next.find((n) => n.resource === record.resource && n.purpose === record.purpose);

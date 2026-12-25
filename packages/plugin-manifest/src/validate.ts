@@ -24,6 +24,7 @@ import {
   RISKS,
   type Risk,
 } from "./names.ts";
+import { type PersonExport, personExportProblem } from "./person-export.ts";
 import type { ManifestPersonalDocument } from "./personal-documents.ts";
 import { readManifestShape, readViewShape } from "./plain.ts";
 import { freezeTree, MANIFEST_FORMAT_VERSION } from "./schema.ts";
@@ -222,6 +223,7 @@ export interface PluginManifest {
     >;
     readonly consentRequests?: Readonly<Record<string, ConsentRequest>>;
     readonly purposeErasure?: PurposeErasure;
+    readonly personExport?: PersonExport;
     readonly consentEvidence?: {
       readonly ai?: {
         readonly health: string;
@@ -1191,6 +1193,9 @@ function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
       }
     }
   }
+  const exported = personExportProblem(manifest, new Set(pluginRecordTypes(manifest)));
+  if (exported)
+    return { code: exported.endsWith(".kept") ? "required" : "reference", path: exported };
   for (const connector of manifest.connectors) {
     const actions = new Set<string>(),
       routes = new Set<string>();

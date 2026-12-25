@@ -483,6 +483,35 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
     );
   }
   for (const grant of manifest.data.grants) sentences.push(grantSentence(grant, lang));
+  for (const record of manifest.data.personExport?.records ?? []) {
+    const title = declared(record.title[lang]);
+    const quoted = (items: readonly { readonly name?: { en: string; it: string } }[]) =>
+      joinList(
+        items.flatMap(({ name }) => (name ? [declared(name[lang])] : [])),
+        lang,
+      );
+    const withheld = record.withheld ?? [];
+    const company = withheld.filter(({ as }) => as === "company");
+    const hidden = withheld.filter(({ as }) => as !== "company").map(({ path }) => declared(path));
+    if (record.fields.length > 0)
+      sentences.push(
+        lang === "it"
+          ? `Nella copia dei dati di una persona, ${title} mostra ${quoted(record.fields)}.`
+          : `In the export of a person's data, ${title} shows ${quoted(record.fields)}.`,
+      );
+    if (company.length > 0)
+      sentences.push(
+        lang === "it"
+          ? `La copia di ${title} dice alla persona che non contiene ${quoted(company)}, e perché.`
+          : `The export of ${title} tells the person that it leaves out ${quoted(company)}, and why.`,
+      );
+    if (hidden.length > 0)
+      sentences.push(
+        lang === "it"
+          ? `La copia di ${title} esclude come codici tecnici, dati del personale o di altre persone ${joinList(hidden, lang)}.`
+          : `The export of ${title} leaves out as technical codes, staff data or data of other people ${joinList(hidden, lang)}.`,
+      );
+  }
   if (manifest.data.export) {
     sentences.push(lang === "it" ? "Esporta dati." : "Exports data.");
   }

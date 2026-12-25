@@ -1727,6 +1727,42 @@ The state record of the withdrawal stays as its record, with the label `—` and
 
 While an erasure waits or runs, the person's declared records of that plugin and purpose cannot be read or written, and a new question, answer or declaration for that plugin and purpose waits. Other plugins, other purposes, the archive and sheets of the manual mode go on. A review stops nothing outside its own items: the person can answer a new Yes for new data. The owner of the company closes each item in review: erase now, or keep with a written reason. A merge that closes a historical declaration opens **Verifica necessaria** and erases only when the owner asks, because the person did not answer that card. Each plugin erases its own data: the owner's outcome names the other plugins that declare health purposes and hold data of that person. Any new card can add records or erase more. A card that erases less waits for the owner's acceptance at that moment and answers `erasure_review`. An acceptance is spent by the change it was given for and lasts one transaction. This covers a signed update, a return to the previous package, a reinstall from the catalogue of a retained plugin and a direct change in the database. The database checks every write of the installed card.
 
+### What a person receives of your records
+
+Declare in `data.personExport`, with `version: 1`, how the [export of a person](/docs/crm/contacts#personal-data-requests) shows each record type. Weft reads the card and runs none of your code, so the export also works while the plugin is off.
+
+```json
+"personExport": { "version": 1, "records": [{
+  "resource": "bottega.fitting",
+  "title": { "en": "Rug fitting", "it": "Prova del tappeto" },
+  "owner": "ownerId",
+  "fields": [
+    { "path": "at", "name": { "en": "Date", "it": "Data" }, "kind": "date" },
+    { "path": "room", "name": { "en": "Room", "it": "Stanza" },
+      "values": { "living": { "en": "Living room", "it": "Soggiorno" } } },
+    { "path": "width", "name": { "en": "Width", "it": "Larghezza" }, "unit": "cm" }
+  ],
+  "withheld": [
+    { "path": "ownerId", "as": "technical" },
+    { "path": "operatorId", "as": "staff" },
+    { "path": "partnerChoice", "as": "other" },
+    { "path": "score", "as": "company",
+      "name": { "en": "Internal score", "it": "Punteggio interno" },
+      "why": { "en": "It sorts the rugs in the shop. It does not describe the person.",
+               "it": "Ordina i tappeti in negozio. Non descrive la persona." } }
+  ]
+}] }
+```
+
+- **Paths and owners** are those of `purposeErasure`. The `owner` of the record counts for every field, and a field or a `company` value can name its own. The export shows only what belongs to the person. Without an owner, a record of one person belongs to that person, and a record of several people goes to a review.
+- **A condition.** `"when": { "path": "side", "is": "left" }` on a field says that the value is the person's only when the text at that path is this one. With another text the value belongs to somebody else and the export says nothing of it. Without a text the record goes to a review.
+- **Everything has a place.** Each value that a record holds must be in `fields` or in `withheld`. A path, a code of `values` or a form that the card does not describe leaves that record out, puts the request in review, and the file names the type to check. The same holds for a type that the card does not describe, for a sheet, for a value that is an ID, for a record of a person at a site that the owner cannot see, while an erasure waits, and for all of them above 1000 records.
+- **What stays out.** `technical` and `staff` are named in general words. For `other` the file says only that a record can concern several people. `company` needs a `name` and the reason in `why`: the person reads both, and the request goes to a review, because a person must confirm it. A value worked out about a person is usually their personal data, so show it.
+- **What stays after a withdrawal.** If no purpose erases a shown value for the same owner, the entry needs `kept`, the reason in both languages. The file prints it.
+- **Never in the file:** the key and the label of a record, because they can hold names.
+
+A new card that hides a value that the installed one shows, or changes its owner or its condition, waits for the owner like a card that erases less, with the same answer `erasure_review`. Records of the company (`scope: "company"`) cannot be named here. An older Weft refuses a card with this section, so name in `engines.weft` a version that knows it.
+
 Implement the SDK `RightsHandler` for each additional store. Handle a contact or a plugin person with a stable opaque ID. Include derived indexes and caches. On withdrawal, `eraseHealthData` distinguishes destructive cleanup from a purpose block. For `detach`, remove only the named person's participation and keep the shared record blocked until the adapter has safely separated it. Never return another person's fields. Register required stores with `rightsRegistry` and make each operation safe to replay. The adapter contract does not grant RPC or assistant access.
 
 ## Declarative 3D model viewer
