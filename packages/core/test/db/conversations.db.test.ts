@@ -55,11 +55,13 @@ import {
   importConversationSequence,
   installOfficialPlugin,
   installPlugin,
+  isConnectedLine,
   issueAssetLink,
   issueInstallCode,
   issuePluginContext,
   JOBS_ROLE,
   listConversationAlerts,
+  listConversationChannels,
   listConversationEnrollments,
   listConversationSequences,
   listConversationTemplates,
@@ -218,6 +220,12 @@ afterAll(async () => {
 });
 
 describe("conversations on PostgreSQL (S83)", () => {
+  /** The kinds of the lines that reach real people, as the page of the conversations sees them. */
+  const connectedKinds = async () =>
+    (await listConversationChannels(business, COMPANY, owner))
+      .filter(isConnectedLine)
+      .map((line) => line.kind);
+
   it("filters threads by channel, line, state and contact, and hides restricted text from non-assignees until reviewed", async () => {
     const contactId = await createContact(business, COMPANY, giulia, {
       kind: "person",
@@ -545,6 +553,13 @@ describe("conversations on PostgreSQL (S83)", () => {
 
     const applied = await importConversation(business, COMPANY, owner, session, row);
     expect(applied.outcome).toBe("applied");
+
+    // Old messages bring an active line with a plain name: nobody connected it.
+    const lines = await listConversationChannels(business, COMPANY, owner);
+    expect(lines).toContainEqual(
+      expect.objectContaining({ kind: "whatsapp_web", lineKey: "sales", active: true }),
+    );
+    expect(lines.filter(isConnectedLine)).toEqual([]);
 
     // Replaying exact same payload skips idempotently.
     const skipped = await importConversation(business, COMPANY, owner, session, row);
@@ -2787,6 +2802,7 @@ describe("conversations on PostgreSQL (S83)", () => {
         verify: randomUUID(),
         token: randomUUID(),
       });
+      expect(await connectedKinds()).toContain("whatsapp_business");
       const webhook = async (
         event: unknown,
         key: string = app,
@@ -3710,6 +3726,7 @@ describe("conversations on PostgreSQL (S83)", () => {
       for (const [i, config] of configs.entries())
         await saveWebLine(scope, config, { apiKey: randomUUID(), secret: secrets[i]! });
       expect(await webLines(scope)).toHaveLength(2);
+      expect((await connectedKinds()).filter((kind) => kind === "whatsapp_web")).toHaveLength(2);
       await expect(saveWebLine(scope, { ...configs[0]!, phone: "12025550199" })).rejects.toThrow();
       await expect(saveWebLine(scope, { ...configs[0]!, daily: 100 })).rejects.toThrow();
       await expect(saveWebLine(scope, { ...configs[0]!, minute: 0 })).rejects.toThrow();
@@ -5260,6 +5277,7 @@ describe("conversations on PostgreSQL (S83)", () => {
       await setPersonSites(business, COMPANY, owner, giulia.id, [milanoSiteId]);
       await expect(configureMailbox(scope, { ...config, consentPurpose: "" })).rejects.toThrow();
       await configureMailbox(scope, config);
+      expect(await connectedKinds()).toContain("email");
       const settings = await mailboxSettings(scope);
       expect(settings?.boxes[0]).toMatchObject({ ...config, days: 30 });
       expect(await mailboxSettings(operator)).toBeNull();

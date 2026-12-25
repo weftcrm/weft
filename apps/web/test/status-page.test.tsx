@@ -68,13 +68,9 @@ describe("status page", () => {
   }, 20_000);
 
   it("stays reachable through the proxy for a visitor with only the language cookie while the database is down", async () => {
-    // A port where nothing listens: the database is down. Sign-in is configured.
-    const server = createServer();
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const address = server.address();
-    const port = typeof address === "object" && address !== null ? address.port : 0;
-    await new Promise((resolve) => server.close(resolve));
-    process.env.WEFT_DATABASE_URL = `postgres://weft_runtime@127.0.0.1:${port}/weft`;
+    // The database is down. Port 1 is never the own port of a connection: one that gets the number
+    // it connects to reaches itself. Sign-in is configured.
+    process.env.WEFT_DATABASE_URL = "postgres://weft_runtime@127.0.0.1:1/weft";
     const auth = { secret: process.env.WEFT_AUTH_SECRET, base: process.env.WEFT_BASE_URL };
     process.env.WEFT_AUTH_SECRET = "s".repeat(64);
     process.env.WEFT_BASE_URL = "http://127.0.0.1:3100";
