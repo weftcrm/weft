@@ -217,9 +217,39 @@ The attribute `sandbox` of the frame repeats the header, and the tests also run 
 | `scene-same-form`     | The browser reads a scene as the server reads an operation.           | unit test     |
 | `scene-text`          | Every text of a scene comes from a list.                              | manifest      |
 | `scene-fields`        | A scene has at least one field.                                       | manifest      |
+| `left-mark`           | An ordinary leave takes the mark of the open screen away.             | Firefox       |
+| `slow-mark`           | The mark stays away while the next page is slow to come.              | Firefox       |
+| `stayed-mark`         | The mark comes back when the page stays after all.                    | Chromium      |
+| `consent-first`       | The script hears `opened` before Weft asks about the person.          | Chromium      |
+| `consent-covers`      | The frame is not drawn under the card.                                | Chromium      |
+| `consent-one-card`    | One card at a time.                                                   | Chromium      |
+| `consent-propose`     | A proposal does not take the page away under the card.                | Chromium      |
+| `consent-window`      | The window of the second contact does not open under the card.        | Chromium      |
+| `consent-empty`       | A closed card keeps neither the question nor the code.                | Chromium      |
+| `consent-which`       | The card is the same after a yes and after a no.                      | Chromium      |
+| `consent-change`      | Someone who has answered is asked again only after one more press.    | Chromium      |
+| `consent-insists`     | A script that insists does not keep the card in front of the person.  | Chromium      |
+| `consent-close`       | The script does not take the card away.                               | Chromium      |
+| `consent-offline`     | No card opens without the connection.                                 | Chromium      |
+| `consent-purpose`     | The page takes only a question that the card names.                   | Chromium      |
+| `consent-no-second`   | A question about nobody opens no card.                                | Chromium      |
+| `consent-second-lost` | The card goes with the second contact.                                | Chromium      |
+| `consent-forgets`     | The names of the relatives go at the next press.                      | Chromium      |
+| `consent-guardian`    | A guardian is a choice only for a person who may send it to one.      | Chromium      |
+| `consent-choosing`    | No card opens over the window of the second contact.                  | Chromium      |
+| `consent-proposing`   | No card opens while a proposal can open another page.                 | Chromium      |
+| `consent-late`        | A late answer finds no closed card to write in.                       | Chromium      |
+| `consent-keyboard`    | A script that takes the keyboard from a date ends the screen.         | Chromium      |
+| `consent-named`       | The server too takes only a question that the card names.             | Chromium      |
+| `consent-may-ask`     | Only a person who may ask from the contact sees the question.         | Chromium      |
+| `consent-closed-form` | The server takes a closed form.                                       | Chromium      |
+| `consent-reference`   | A screen names only questions of its own card.                        | manifest      |
+| `consent-summary`     | The owner reads which questions a screen can open.                    | manifest      |
 
 The rows that begin with `price-` belong to the page of the price lists and use the same script. All eight were caught on 2026-12-24.
 
 The rows that begin with `theme-` are about the look of the company in the screens and in the [personal documents](decisions.md#a-personal-document-is-a-checked-tree-that-never-changes). All fifteen were caught on 2026-12-25.
 
 The rows that begin with `scene-` are about the [second window](decisions.md#a-plugin-draws-a-full-page-in-a-frame-that-weft-does-not-trust). All 21 were caught on 2026-12-25. The 70 older rows that change the page, its script or the frame were run again with it. One survived the first time, `guard-history`: its test could read the length of the history after the attack. The test now reads it first.
+
+The rows that begin with `consent-`, and `left-mark`, `stayed-mark` and `slow-mark`, came with the card of a [consent question](decisions.md#a-plugin-draws-a-full-page-in-a-frame-that-weft-does-not-trust). All 28 were caught on 2026-12-25. `consent-may-ask` survived the first time: the person of its test could not see the question on the page of the contact either. That person now reads the notes, and sees it there.

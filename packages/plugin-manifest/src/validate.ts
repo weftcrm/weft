@@ -876,6 +876,9 @@ function checkScreens(manifest: PluginManifest): ManifestIssue | undefined {
       )
         return { code: "reference", path: `${path}.operations[${at}]` };
     if (screen.scene && !validScene(screen.scene)) return { code: "value", path: `${path}.scene` };
+    for (const [at, purpose] of (screen.consents ?? []).entries())
+      if (!Object.hasOwn(manifest.data.consentRequests ?? {}, purpose))
+        return { code: "reference", path: `${path}.consents[${at}]` };
     // The contact page opens a screen from the plugin's own tab.
     if (!manifest.ui.some((view) => view.slot === "contact.detail.tab" && view.content))
       return { code: "reference", path };

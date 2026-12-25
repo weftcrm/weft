@@ -644,10 +644,16 @@ function declarations(source: SummarySource, lang: SummaryLang): string[] {
       : lang === "it"
         ? ` Può mostrare in una seconda finestra, per esempio su un televisore, questi valori: ${fields}. Controlla che nessuno dica chi è la persona.`
         : ` It can show these values in a second window, for example on a television: ${fields}. Check that none of them says who the person is.`;
+    const purposes = screen.consents && joinList(screen.consents.map(declared), lang);
+    const consent = !purposes
+      ? ""
+      : lang === "it"
+        ? ` Può chiedere a Weft di aprire la domanda di consenso per ${purposes}: la persona risponde dal proprio telefono.`
+        : ` It can ask Weft to open the consent question for ${purposes}: the person answers on their own phone.`;
     sentences.push(
       lang === "it"
-        ? `Mostra una propria schermata a pagina intera, ${title}, ${it}. La disegna l'editore, non Weft. Può chiedere: ${operations}.${display} Quello che una persona vi scrive può essere salvato nei record del plugin. Installalo solo se ti fidi dell'editore.`
-        : `Shows its own full page screen, ${title}, ${en}. The publisher draws it, not Weft. It can ask for: ${operations}.${display} What a person types there can be saved in this plugin's records. Install it only if you trust the publisher.`,
+        ? `Mostra una propria schermata a pagina intera, ${title}, ${it}. La disegna l'editore, non Weft. Può chiedere: ${operations}.${display}${consent} Quello che una persona vi scrive può essere salvato nei record del plugin. Installalo solo se ti fidi dell'editore.`
+        : `Shows its own full page screen, ${title}, ${en}. The publisher draws it, not Weft. It can ask for: ${operations}.${display}${consent} What a person types there can be saved in this plugin's records. Install it only if you trust the publisher.`,
     );
   }
   for (const document of manifest.personalDocuments ?? []) {
