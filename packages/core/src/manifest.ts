@@ -793,4 +793,14 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
     name: "0156_opening_hours",
     checksum: "ef476ea58ad6415dc8f4ddfdda8c450b55d65a8d3de146d236c735e95b8fe4f6",
   },
+  {
+    version: 157,
+    name: "0157_conversation_queue",
+    checksum: "4adf61501fa13071b5c5e711d3c8d669911c2d1c912651f21f1c296d0a561646",
+  },
+  {
+    version: 158,
+    name: "0158_conversation_start",
+    checksum: "b2e7e5a335d02543aa821a8a401355db94100beed91b9033c64b7fd20fc376fc",
+  },
 ]);

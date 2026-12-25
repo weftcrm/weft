@@ -11,6 +11,7 @@ import "./theme.css";
 import "./administration.css";
 import "./catalog.css";
 import "./deals.css";
+import "./conversations.css";
 import { randomUUID } from "node:crypto";
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
