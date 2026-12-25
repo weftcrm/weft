@@ -124,6 +124,8 @@ export const BROKEN: readonly unknown[] = [
   '{"type":"propose","id":1,"lines":[],"options":{}}',
   '{"type":"proposeKey","id":1,"lines":[]}',
   '{"type":"proposeKey","id":1,"lines":[],"options":{"key":"x"}}',
+  '{"type":"proposeKey","id":1,"lines":[],"options":{"key":"0b5c1e6a-7a3d-4c1e-9f2b-6d8e4a1c3b57"},"scene":null}',
+  '{"type":"show","id":1,"scene":null,"lost":false,"options":{"key":"0b5c1e6a-7a3d-4c1e-9f2b-6d8e4a1c3b57"}}',
   `{"type":"call","id":1,"operation":"${OPERATION}","input":{}}`,
   `{"type":"call","id":1,"operation":"${OPERATION}","input":{},"person":"third"}`,
   '{"type":"askSecond","id":1,"name":"x"}',

@@ -64,6 +64,7 @@ import { POST as pluginAction } from "../../app/plugins/[pluginId]/actions/route
 import { POST as pluginFlow } from "../../app/plugins/[pluginId]/flow/route";
 import { POST as interactive } from "../../app/plugins/[pluginId]/interactive/route";
 import { GET as screenFrame } from "../../app/plugins/[pluginId]/screens/[screen]/route";
+import { GET as scenePage } from "../../app/plugins/[pluginId]/screens/[screen]/scene/route";
 import { readPluginsFor } from "../../app/settings/plugins";
 import { POST as importSettings } from "../../app/settings/plugins/import/route";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
@@ -207,6 +208,11 @@ const panels = {
       script: "./screens/guide.js",
       style: "./screens/guide.css",
       operations: ["panels.price@1"],
+      scene: {
+        type: "object",
+        additionalProperties: false,
+        properties: { pieces: { type: "integer", minimum: 1, maximum: 9 } },
+      },
     },
   ],
   ui: ["contact.detail.tab", "app.menu"].map((slot) => ({
@@ -636,6 +642,28 @@ const price = () =>
     params({ pluginId: PANELS }),
   );
 
+/** The digest of the package that is installed now. */
+const present = async () => {
+  const { rows } = await admin.query<{ digest: string }>(
+    `select k.package_digest as digest from weft.private_plugin_packages k
+     join weft.plugins p on p.company_id=k.company_id and p.id=k.plugin where p.plugin_id=$1`,
+    [PANELS],
+  );
+  return rows[0]?.digest;
+};
+/** The second window of the screen, without the numbers that change at each answer. */
+const sceneWindow = async ({ plugin = PANELS, id = "guide", digest = "", as = cookie } = {}) => {
+  const address = `/plugins/${plugin}/screens/${id}/scene?package=${digest || (await present())}`;
+  const request = ask(address);
+  request.headers.set("cookie", as);
+  const response = await scenePage(request, params({ pluginId: plugin, screen: id }));
+  const clean = (text: string) => text.replaceAll(/nonce[=-]"?[\w+/=]+"?/g, "nonce");
+  return {
+    status: response.status,
+    policy: clean(response.headers.get("content-security-policy") ?? ""),
+    body: clean(await response.text()),
+  };
+};
 /** What the frame of the screen gets. It runs in the browser, never in the runner. */
 const screen = async ({
   plugin = PANELS,
@@ -644,12 +672,7 @@ const screen = async ({
   as = cookie,
   headers = {},
 } = {}) => {
-  const { rows } = await admin.query<{ digest: string }>(
-    `select k.package_digest as digest from weft.private_plugin_packages k
-     join weft.plugins p on p.company_id=k.company_id and p.id=k.plugin where p.plugin_id=$1`,
-    [PANELS],
-  );
-  const request = ask(`/plugins/${plugin}/screens/${id}?package=${digest || rows[0]?.digest}`);
+  const request = ask(`/plugins/${plugin}/screens/${id}?package=${digest || (await present())}`);
   const all = {
     cookie: as,
     "sec-fetch-dest": "iframe",
@@ -930,8 +953,11 @@ it("gives a screen only to a person who may start its operations, and one answer
   use(published.app);
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   const answers: Record<string, unknown> = {};
+  const windows: Record<string, unknown> = {};
   const refused = async (name: string, request?: Parameters<typeof screen>[0]) => {
     answers[name] = await screen(request);
+    // The second window has an answer of its own, and it is one too.
+    if (!request?.headers && request?.as !== "") windows[name] = await sceneWindow(request);
   };
   const ada = { name: "Ada", email: "ada@example.test" };
   const id = await createPerson(business, company, owner, ada, () => hashPassword(PASSWORD));
@@ -955,6 +981,11 @@ it("gives a screen only to a person who may start its operations, and one answer
     await refused("a person without a branch", { as });
     await setPersonSites(business, company, owner, id, sites);
     expect(await shown({ as })).toBe(true);
+    const second = await sceneWindow({ as });
+    expect(second.status).toBe(200);
+    expect(second.policy).toContain(`frame-src ${BASE}/plugins/${PANELS}/screens/guide;`);
+    expect(second.body).toContain("Guide · Weft");
+    expect((await sceneWindow({ as: "" })).status).toBe(403);
 
     await refused("an absent plugin", { plugin: "com.x.absent" });
     await refused("a name that is no plugin", { plugin: "../x" });
@@ -995,12 +1026,16 @@ it("gives a screen only to a person who may start its operations, and one answer
     await setPersonRoles(business, company, owner, id, role("sales"));
     expect(await shown({ as })).toBe(true);
     await deactivatePerson(business, company, owner, id);
-    await refused("a person who was suspended", { as });
+    answers["a person who was suspended"] = await screen({ as });
   } finally {
     await phase(null);
     log.mockRestore();
   }
   for (const [name, answer] of Object.entries(answers)) expect(answer, name).toEqual(NO_SCREEN);
+  const [one, ...others] = Object.values(windows);
+  expect(one).toMatchObject({ status: 404, policy: expect.stringContaining("frame-src 'none'") });
+  expect(JSON.stringify(one)).toMatch(/Open it again from the screen/);
+  for (const other of others) expect(other).toEqual(one);
 });
 
 it("says in the log why an interactive operation is unavailable, for every setting", async () => {

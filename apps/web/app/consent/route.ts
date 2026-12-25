@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
 import { answerConsent, openConsent } from "@weft/core";
 import { color, companyTheme, FONT_NAMES, FONT_STACKS, FONTS, workspaceTokens } from "@weft/theme";
 import { capabilityDoor } from "../../lib/capability";
 import { instanceCompanyId } from "../../lib/company";
+import { companyFont } from "../../lib/company-font";
 import { businessPool } from "../../lib/database";
 import { edgeSecret, throughEdge } from "../../lib/edge";
 import { privateHeaders, screen } from "./screen";
@@ -22,10 +21,7 @@ export async function GET(request: Request) {
   if (font !== null) {
     const key = FONTS.find((item) => item === font);
     if (!key) return unavailable();
-    const data = await readFile(
-      join(process.cwd(), "app", "fonts", `${key}-latin-wght-normal.woff2`),
-    );
-    return new Response(new Uint8Array(data), {
+    return new Response(new Uint8Array(await companyFont(key)), {
       headers: { ...privateHeaders, "Content-Type": "font/woff2" },
     });
   }

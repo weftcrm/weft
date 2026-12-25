@@ -14,6 +14,7 @@ import {
   documentPage,
   documentRefusal,
 } from "../../../../../lib/personal-document/page";
+import { readThemes } from "../../../../../lib/plugin-screen/dress";
 import { localeOf, refusalPage } from "../../../../../lib/refusal";
 import { ForbiddenError, requirePerson } from "../../../../../lib/visitor";
 import { readBoundedText } from "../../../../plugins/read-body";
@@ -44,12 +45,14 @@ export async function GET(request: Request, { params }: Context): Promise<Respon
     if (!pool || !company) return refusalPage(request.headers, 503);
     const { id, document } = await params;
     const open = await personalDocumentLive(pool, company, person, id, document);
-    if (!open) return documentRefusal(localeOf(request.headers), id);
+    const locale = localeOf(request.headers);
+    const themes = await readThemes(pool, company, person);
+    if (!open) return documentRefusal(locale, id, themes);
     // Who only reads sees and prints. The controls of the link are for who works on the contact.
     const share = await personalDocumentLink(pool, company, person, id, document).catch(
       withoutLinks,
     );
-    return documentPage(localeOf(request.headers), id, share !== undefined);
+    return documentPage(locale, id, { themes, share: share !== undefined });
   } catch (error) {
     if (denied(error)) return refusalPage(request.headers, 403);
     logEvent("personal_document.unavailable", error);
@@ -82,9 +85,12 @@ export async function POST(request: Request, { params }: Context): Promise<Respo
         headers: DOCUMENT_HEADERS,
       });
     }
-    return answer(
-      (await personalDocumentLive(pool, company, person, id, document, op === "print")) ? 204 : 404,
-    );
+    if (!(await personalDocumentLive(pool, company, person, id, document, op === "print")))
+      return answer(404);
+    if (op === "print") return answer(204);
+    // An open page follows the theme from here. The document itself never changes.
+    const themes = await readThemes(pool, company, person);
+    return Response.json({ themes }, { headers: DOCUMENT_HEADERS });
   } catch (error) {
     if (denied(error)) return answer(403);
     logEvent("personal_document.unavailable", error);

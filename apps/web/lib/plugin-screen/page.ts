@@ -3,11 +3,11 @@
 // nothing of the app's shell. The frame says what it wants through one message port; every
 // decision is made here and, for each call, on the server.
 import { randomBytes } from "node:crypto";
-import type { LivePluginScreen, ScreenRefusal } from "@weft/core";
+import type { LivePluginScreen, PluginThemes, ScreenRefusal } from "@weft/core";
 import type { Locale } from "../../i18n/locale";
 import { translator } from "../../i18n/translate";
-import { STANDALONE_COLORS } from "../../ui/standalone";
 import { escapeHtml } from "../refusal";
+import { dress, WEFT_THEMES } from "./dress";
 import { framePath, SCREEN_HEADERS } from "./frame";
 import { PAGE_SCRIPT } from "./page-script";
 
@@ -44,19 +44,23 @@ const SECOND = [
 
 // A wide window keeps the bar in one row, with any font of the computer: there the names get
 // shorter, and never the notice about the password or a button.
-const STYLE = `${STANDALONE_COLORS}
+const STYLE = `
+:root{font-size:calc(100%*var(--text-scale))}
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
-body{display:flex;flex-direction:column;height:100dvh;background:var(--bg-surface);color:var(--text-primary);font:.875rem/1.3 system-ui,sans-serif}
+body{display:flex;flex-direction:column;height:100dvh;background:var(--bg-surface);color:var(--text-primary);font:.875rem/1.3 var(--letters)}
 header{display:flex;flex-wrap:wrap;align-items:center;gap:0 .875rem;min-height:48px;padding:0 max(.875rem,env(safe-area-inset-right)) 0 max(.875rem,env(safe-area-inset-left));padding-top:env(safe-area-inset-top);background:var(--bg-chrome);border-bottom:1px solid var(--line-default);color:var(--text-secondary)}
 header strong,h1{color:var(--text-primary);font-size:.875rem;font-weight:600;margin:0}
 h1,#by,#who,#other{overflow:hidden;max-width:16rem;text-overflow:ellipsis;white-space:nowrap}
 #who,#other{color:var(--text-primary)}
 h1:focus,h2:focus{outline:none}
-#name{margin-left:auto}
+header div{display:flex;gap:inherit;margin-left:auto}
 button,a{display:inline-flex;align-items:center;min-height:44px;padding:0 .75rem;border:1px solid transparent;border-radius:var(--corner);background:none;color:var(--text-primary);font:inherit;text-decoration:underline;text-underline-offset:.2em;cursor:pointer}
 :focus-visible{outline:3px solid var(--focus-ring);outline-offset:-3px}
-@media(min-width:64em){header{flex-wrap:nowrap;column-gap:.5rem}header>*{flex:none}h1,#by,#who,#other{flex:0 1 auto;min-width:2rem}header button,header a{padding-inline:.5rem}}
+@media(min-width:64em){header{flex-wrap:var(--bar-wrap);column-gap:.5rem}header>*{flex:none}h1,#by,#who,#other{flex:0 1 auto;min-width:2rem}header button,header a{padding-inline:.5rem}}
+#window{gap:.4rem}
+#window svg{flex:none;width:1.25rem;height:1.25rem;fill:none;stroke:currentColor;stroke-width:1.5}
+@media(min-width:64em) and (max-width:80em){#window span{display:none}}
 #status,#note{margin:0;background:var(--warning-soft);color:var(--warning-text);text-align:center}
 :is(#status,#note):not(:empty){padding:.5rem}
 main{display:flex;flex:1 0 60%;position:relative}
@@ -88,6 +92,46 @@ export interface ScreenPage {
   readonly live: LivePluginScreen;
   /** Whether this Weft can answer about the key of a proposal. */
   readonly proposalKeys: boolean;
+  /** The look of the company. Weft's own when it cannot be read. */
+  readonly themes?: PluginThemes | undefined;
+}
+
+/** A page of Weft with its own style, one script and at most one frame. */
+export function shell(
+  locale: Locale,
+  parts: {
+    title: string;
+    style: string;
+    body: string;
+    /** The script and what it needs to know. */
+    script?: { readonly code: string; readonly config: object } | undefined;
+    /** The one address that a frame may load. */
+    frame?: string | undefined;
+  },
+  status: number,
+  headers: Readonly<Record<string, string>> = {},
+): Response {
+  const nonce = randomBytes(20).toString("base64");
+  const { script } = parts;
+  const code = script
+    ? `<script type="application/json" id="config">${JSON.stringify(script.config).replace(/</g, "\\u003c")}</script><script nonce="${nonce}">${script.code}</script>`
+    : "";
+  return new Response(
+    `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"><title>${escapeHtml(parts.title)} · Weft</title><style nonce="${nonce}">${parts.style}</style></head><body>
+${parts.body}
+${code}</body></html>`,
+    {
+      status,
+      headers: {
+        ...SCREEN_HEADERS,
+        "Content-Type": "text/html; charset=utf-8",
+        "Cross-Origin-Opener-Policy": "same-origin",
+        "X-Frame-Options": "DENY",
+        "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-src ${parts.frame ?? "'none'"}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+        ...headers,
+      },
+    },
+  );
 }
 
 function html(
@@ -97,38 +141,36 @@ function html(
   parts: {
     title: string;
     bar: string;
+    /** Beside the way back, at the end of the bar. */
+    button?: string;
     window?: string;
     config?: object;
     frame?: string;
     ending?: Ending;
   },
   status: number,
+  themes: PluginThemes = WEFT_THEMES,
 ): Response {
   const t = translator(locale);
   const e = (key: Parameters<typeof t>[0]) => escapeHtml(t(key));
-  const nonce = randomBytes(20).toString("base64");
   const back = `/contacts/${encodeURIComponent(contactId)}`;
   const { config, ending } = parts;
-  const script = config
-    ? `<script type="application/json" id="config">${JSON.stringify(config).replace(/</g, "\\u003c")}</script><script nonce="${nonce}">${PAGE_SCRIPT}</script>`
-    : "";
-  const body = `<!doctype html><html lang="${locale}"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content"><title>${escapeHtml(parts.title)} · Weft</title><style nonce="${nonce}">${STYLE}</style></head><body>
-<header><strong>Weft</strong>${parts.bar}<a href="${back}">${e("plugins.screen.leave")}</a></header>
+  const body = `<header><strong>Weft</strong>${parts.bar}<div>${parts.button ?? ""}<a href="${back}">${e("plugins.screen.leave")}</a></div></header>
 <p id="status" role="status"></p><p id="note" role="status"></p>
 <main><section id="stage"${ending ? " hidden" : ""}><p id="cover">${e("plugins.screen.opening")}</p><noscript>${e("plugins.screen.noScript")}</noscript></section>${parts.window ?? ""}
 <section id="ended"${ending ? "" : " hidden"}><h2 id="reason" tabindex="-1">${ending ? e(`plugins.screen.ended.${ending}`) : ""}</h2>${config ? `<button id="again" type="button">${e("plugins.screen.again")}</button>` : ""}<a href="${back}">${e("plugins.screen.back")}</a></section></main>
-<a class="last" href="${back}">${e("plugins.screen.leave")}</a>
-${script}</body></html>`;
-  return new Response(body, {
-    status,
-    headers: {
-      ...SCREEN_HEADERS,
-      "Content-Type": "text/html; charset=utf-8",
-      "Cross-Origin-Opener-Policy": "same-origin",
-      "X-Frame-Options": "DENY",
-      "Content-Security-Policy": `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-src ${parts.frame ? origin + parts.frame : "'none'"}; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`,
+<a class="last" href="${back}">${e("plugins.screen.leave")}</a>`;
+  return shell(
+    locale,
+    {
+      title: parts.title,
+      style: dress(themes) + STYLE,
+      body,
+      script: config && { code: PAGE_SCRIPT, config },
+      frame: parts.frame && origin + parts.frame,
     },
-  });
+    status,
+  );
 }
 
 /** Weft's own window for the second contact of a screen for two. It holds no name. */
@@ -143,7 +185,7 @@ function secondWindow(t: ReturnType<typeof translator>): string {
 
 /** The open page. The script opens the frame. */
 export function screenPage(page: ScreenPage): Response {
-  const { locale, pluginId, contactId, live, origin, proposalKeys } = page;
+  const { locale, pluginId, contactId, live, origin, proposalKeys, themes = WEFT_THEMES } = page;
   const t = translator(locale);
   const title = live.screen.title[locale];
   const frame = framePath(pluginId, live.screen.id);
@@ -157,7 +199,13 @@ export function screenPage(page: ScreenPage): Response {
     (two
       ? `<bdi id="other" aria-live="polite" hidden></bdi><button id="add" type="button" hidden>${escapeHtml(t("plugins.screen.second.add"))}</button>`
       : "") +
-    `<span>${escapeHtml(t("plugins.screen.password"))}</span>` +
+    `<span>${escapeHtml(t("plugins.screen.password"))}</span>`;
+  const name = escapeHtml(t("plugins.screen.scene.open"));
+  const button =
+    (live.scene
+      ? // Between a tablet on its side and a wide display the bar has room for the picture only.
+        `<button id="window" type="button" aria-label="${name}" title="${escapeHtml(t("plugins.screen.scene.hint"))}" hidden><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M2 3.5h16v10H2zM7 17h6M10 13.5V17"/></svg><span>${name}</span></button>`
+      : "") +
     `<button id="name" type="button">${escapeHtml(t("plugins.screen.showName"))}</button>`;
   const config = {
     frame: `${frame}?package=${live.packageDigest}`,
@@ -172,6 +220,11 @@ export function screenPage(page: ScreenPage): Response {
     operations: live.operations,
     lines: live.lines,
     proposalKeys,
+    ...(live.scene && {
+      scene: live.scene,
+      sceneWindow: `${frame}/scene?package=${live.packageDigest}`,
+    }),
+    themes,
     text: {
       contact: t("plugins.screen.contact"),
       showName: t("plugins.screen.showName"),
@@ -179,6 +232,7 @@ export function screenPage(page: ScreenPage): Response {
       sharedHint: t("plugins.screen.sharedHint"),
       checking: t("plugins.screen.checking"),
       lost: t("plugins.screen.lost"),
+      blocked: t("plugins.screen.scene.blocked"),
       second: Object.fromEntries(SECOND.map((key) => [key, t(`plugins.screen.second.${key}`)])),
       ended: Object.fromEntries(ENDINGS.map((key) => [key, t(`plugins.screen.ended.${key}`)])),
     },
@@ -187,8 +241,9 @@ export function screenPage(page: ScreenPage): Response {
     locale,
     contactId,
     origin,
-    { title, bar, config, frame, ...(two && { window: secondWindow(t) }) },
+    { title, bar, button, config, frame, ...(two && { window: secondWindow(t) }) },
     200,
+    themes,
   );
 }
 
@@ -208,6 +263,7 @@ export function screenRefusal(
   contactId: string,
   origin: string,
   refusal: ScreenRefusal,
+  themes?: PluginThemes,
 ): Response {
   const label = translator(locale)("plugins.screen.label");
   return html(
@@ -220,5 +276,6 @@ export function screenRefusal(
       ending: refusal === "busy" ? "unavailable" : refusal,
     },
     STATUS[refusal],
+    themes,
   );
 }

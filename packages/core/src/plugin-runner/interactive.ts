@@ -8,10 +8,13 @@ import {
   isPluginId,
   MAX_INTERACTIVE_INPUT_BYTES,
   MAX_INTERACTIVE_OUTPUT_BYTES,
+  type PluginTheme,
   readInteractiveValue,
 } from "@weft/plugin-manifest";
+import type { FontKey } from "@weft/theme";
 import type pg from "pg";
 import type { PersonActor } from "../actions.ts";
+import { readAppearance } from "../appearance.ts";
 import { hasContact } from "../contacts.ts";
 import {
   checkInteractive,
@@ -25,9 +28,11 @@ import {
   pluginRecordJson,
   releasePluginContext,
 } from "../plugin-context.ts";
+import type { DocumentTemplate } from "../plugin-integrity/document.ts";
 import { integrityUnavailable } from "../plugin-integrity/index.ts";
 import { pluginSettings, pluginTrustConfig } from "../plugin-integrity/private.ts";
 import { isOtherContact } from "../plugin-screen.ts";
+import { pluginTheme } from "../plugin-theme.ts";
 import { loadPrivatePlugin, type PrivatePluginOptions } from "../plugins.ts";
 import { repositoryRoot } from "../repository-root.ts";
 import { type InteractiveWork, queueTicket, startTargetPluginRunner } from "./index.ts";
@@ -54,6 +59,11 @@ export interface InteractiveRequest {
   };
   /** Ends when the person leaves the page. */
   readonly signal: AbortSignal;
+}
+
+export interface InteractiveOptions extends PrivatePluginOptions {
+  /** One of the fonts that Weft carries, for a document whose style asks for it. */
+  readonly font?: (key: FontKey) => Promise<Uint8Array>;
 }
 
 export type InteractiveAnswer =
@@ -156,7 +166,7 @@ export async function runInteractiveOperation(
   companyId: string,
   actor: PersonActor,
   request: InteractiveRequest,
-  options: PrivatePluginOptions = {},
+  options: InteractiveOptions = {},
 ): Promise<InteractiveAnswer> {
   const { signal } = request;
   let started = false;
@@ -176,13 +186,31 @@ export async function runInteractiveOperation(
   }
 }
 
+/**
+ * The template of a document with the look of the company at this moment, read once: the plugin
+ * draws with the same values that the copy keeps. Paper is white, so they are the light ones.
+ */
+async function dressed(
+  business: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  template: DocumentTemplate,
+  font: InteractiveOptions["font"],
+): Promise<DocumentTemplate & { readonly theme: PluginTheme }> {
+  const theme = pluginTheme((await readAppearance(business, companyId, actor)).theme, "light");
+  if (!template.style.includes("--weft-font")) return { ...template, theme };
+  if (!font) throw new Error("The font of the company cannot be read here");
+  const themeFont = Buffer.from(await font(theme.font)).toString("base64");
+  return { ...template, theme, themeFont };
+}
+
 async function interactive(
   business: pg.Pool,
   jobs: pg.Pool,
   companyId: string,
   actor: PersonActor,
   request: InteractiveRequest,
-  options: PrivatePluginOptions,
+  options: InteractiveOptions,
   started: (sent: boolean) => void,
 ): Promise<InteractiveAnswer> {
   const { pluginId, contactId, operation, signal } = request;
@@ -302,6 +330,15 @@ async function interactive(
   )
     return refused("names_hidden");
 
+  let frozen: (DocumentTemplate & { readonly theme: PluginTheme }) | undefined;
+  try {
+    frozen = template && (await dressed(business, companyId, actor, template, options.font));
+  } catch (error) {
+    if ((error as { code?: string } | null)?.code === "42501") return lost();
+    console.error("weft plugin runner: the theme of a document cannot be read");
+    return refused("unavailable");
+  }
+
   let produced: { value: unknown } | undefined;
   const staged: PluginRecordWrite[] = [];
   const read = new Set<string>();
@@ -317,6 +354,7 @@ async function interactive(
     ...(card.purpose !== undefined && { purpose: card.purpose }),
     signal,
     document: template !== undefined,
+    ...(frozen && { theme: frozen.theme }),
     started: () => started(true),
     result(value) {
       produced = { value };
@@ -364,12 +402,12 @@ async function interactive(
   if (outcome !== "complete") return refused("failed");
   let document: FrozenDocument | undefined;
   let output: Readonly<Record<string, unknown>>;
-  if (template) {
+  if (template && frozen) {
     const made = checkPersonalDocument(produced?.value, template.drawings);
     if (!made.ok) return { status: "invalid_output", problem: made.problem };
     const id = randomUUID();
     const { lang } = made.value;
-    document = { id, template: JSON.stringify(template), lang, content: made.text };
+    document = { id, template: JSON.stringify(frozen), lang, content: made.text };
     // The page learns which document it is, and asks for it like anybody else.
     output = { document: id };
   } else {

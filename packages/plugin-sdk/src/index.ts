@@ -65,6 +65,9 @@ export interface PluginInteractiveInput<Values = Readonly<Record<string, unknown
   /** Only when the card asks for `names` beside `document`: how Weft shows the contact, its branch
    * and the person who asks, when the job starts. Put them in the document and nowhere else. */
   names?: { contact: string; site: string; operator: string };
+  /** Only when the action has a `document`: the look of the company, always with its light
+   * colours. The document keeps it. Missing on a Weft that does not give it yet. */
+  theme?: import("@weft/plugin-manifest").PluginTheme;
   /** Already checked against the declared `inputSchema`. */
   values: Values;
 }
@@ -80,7 +83,7 @@ interface PluginFlowRow {
   value: unknown;
 }
 
-export type { FlowOutput } from "@weft/plugin-manifest";
+export type { FlowOutput, PluginTheme } from "@weft/plugin-manifest";
 export type { RightsHandler, RightsRequest, RightsSubject } from "./client.ts";
 export {
   createPluginClient,

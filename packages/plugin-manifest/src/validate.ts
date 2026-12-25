@@ -28,7 +28,7 @@ import { type PersonExport, personExportProblem } from "./person-export.ts";
 import type { ManifestPersonalDocument } from "./personal-documents.ts";
 import { readManifestShape, readViewShape } from "./plain.ts";
 import { freezeTree, MANIFEST_FORMAT_VERSION } from "./schema.ts";
-import type { ManifestScreen } from "./screens.ts";
+import { type ManifestScreen, validScene } from "./screens.ts";
 /**
  * Checks a plugin manifest (format 2) and returns a plain copy.
  * Fail closed: an unknown property, a wildcard field, a second grant for the
@@ -873,6 +873,7 @@ function checkScreens(manifest: PluginManifest): ManifestIssue | undefined {
         )
       )
         return { code: "reference", path: `${path}.operations[${at}]` };
+    if (screen.scene && !validScene(screen.scene)) return { code: "value", path: `${path}.scene` };
     // The contact page opens a screen from the plugin's own tab.
     if (!manifest.ui.some((view) => view.slot === "contact.detail.tab" && view.content))
       return { code: "reference", path };

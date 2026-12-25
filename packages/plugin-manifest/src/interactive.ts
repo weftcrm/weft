@@ -109,14 +109,17 @@ const recordTypes = (maxItems: number) =>
     },
   }) as const;
 
+/** A closed object of declared values: one side of a call, or the scene of a screen. */
+export const interactiveObject = objectOf(level(1));
+
 /** An operation answers with values, or it hands over one personal document. Never both. */
 export const interactiveSchema = {
   type: "object",
   additionalProperties: false,
   required: ["inputSchema"],
   properties: {
-    inputSchema: objectOf(level(1)),
-    outputSchema: objectOf(level(1)),
+    inputSchema: interactiveObject,
+    outputSchema: interactiveObject,
     document: documentName,
     names: { const: true },
     purpose: {
