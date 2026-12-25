@@ -145,3 +145,12 @@ it("keeps what the person wrote when the data changed, and offers to reload", as
   await press("Tuesday: remove");
   expect(place.querySelectorAll("[data-weekday='2'] input[type=time]")).toHaveLength(0);
 });
+
+it("offers a visit by video only when the owner says so", async () => {
+  await show();
+  await press(texts.save);
+  expect(sent()?.data.video).toBe(false);
+  await tick(texts.video);
+  await press(texts.save);
+  expect(sent()?.data.video).toBe(true);
+});

@@ -299,6 +299,7 @@ describe("action registry", () => {
       "core.contact.activity_added@1",
       "core.contact.appointment_changed@1",
       "core.contact.became_customer@1",
+      "core.contact.booking_settled@1",
       "core.contact.call_cancelled@1",
       "core.contact.created@1",
       "core.contact.custom_value_changed@1",

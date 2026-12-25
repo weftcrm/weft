@@ -246,10 +246,10 @@ export const operations = [
   ),
   operation(
     "contact.appointment_change",
-    "Move a call or meeting to a new localTime, and optionally to another assignee of the shop, cancel it, or close it with an outcome code of contact.activities, at its current revision.",
+    "Move a call or meeting to a new localTime, and optionally to another assignee of the shop, cancel it, close it with an outcome code of contact.activities, or say that a meeting is by video or in the shop, at its current revision.",
     {
       contact: uuid,
-      operation: choice("move", "cancel", "close"),
+      operation: choice("move", "cancel", "close", "video", "shop"),
       appointment: uuid,
       revision: uuid,
     },

@@ -55,9 +55,11 @@ When the [contact form of a website](/docs/crm/website) sends a request:
 - "New request from the website" goes to the person who follows the contact.
 - "New request from the website: nobody follows it. Give the contact to a person." goes to the owners and the managers of the site. It leaves the bell when somebody gets the contact.
 - "A request from the website looks like more than one contact. Check the duplicates." goes to the owners of the site.
-- "The website sent too many requests and Weft refused some of them" goes to the owners and the managers of the site, once a day.
+- "The website sent too many requests and Weft refused some of them" goes to the owners and the managers of the site, once a day. The bookings over the limit of the day give it too.
+- "New appointment booked from the website." goes to the person who receives the visit. It follows their choices for assigned activities, email included, like an appointment that a colleague gives them.
+- "A visit booked from the website for 4 March 2031, 10:00 has no appointment. Decide what to do." goes to the owners and the managers of the site. It leaves the bell when somebody [decides](/docs/crm/website#what-happens-to-a-booking).
 
-**Open** goes to the contact. The notification names nobody. The bell keeps your last 50 of these, so a flood from a website does not push the others out. Weft sends no email for them.
+**Open** goes to the contact. The notification names nobody. The bell keeps your last 50 of these, so a flood from a website does not push the others out. Weft sends no email for them, except for a new appointment.
 
 ## Meta Lead Ads alerts
 

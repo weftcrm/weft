@@ -1,17 +1,19 @@
 ---
-title: Contact form of a website
-description: Send the requests of your website to Weft with the key of a site, with one complete request, its answers and what each field is for.
+title: Contact form and bookings of a website
+description: Send the requests of your website to Weft, show the free visits of a site and book one, with complete examples and what to show for each answer.
 ---
 
-# Contact form of a website
+# Contact form and bookings of a website
 
 A website can send what a visitor writes in its form to one site of Weft. The request becomes a new contact, or goes on the contact that is already there, and the right person gets a notification.
 
-The key of the website can only send requests. It reads nothing, and no answer says whether a person was already in Weft.
+It can also show the [free visits](#show-the-free-visits) of the site and [book one](#book-a-visit).
+
+The key of the website can only send requests, read the free hours and book one. It reads no contact, no agenda and no name, and no answer says whether a person was already in Weft.
 
 ## Make the key
 
-Apply migration `0162_site_key` first. Then, in **Settings**, **Team**, **Website**, open the site and choose **Create the key**. Only a person who may change a site sees this part: with the ready roles, the owner.
+Apply migration `0162_site_key` first, and `0165_site_booking` for the bookings. Then, in **Settings**, **Team**, **Website**, open the site and choose **Create the key**. Only a person who may change a site sees this part: with the ready roles, the owner.
 
 1. Copy the key at once and put it in the settings of the server of the website. Weft keeps only a fingerprint of it, so nobody can read it again.
 2. Under **Who follows the new contacts** choose a person of the site. When nobody is chosen, the owners and the managers of the site get the notification and give the contact to somebody.
@@ -22,7 +24,7 @@ Apply migration `0162_site_key` first. Then, in **Settings**, **Team**, **Websit
 | --- | --- |
 | **Replace the key** | Makes a new key. The old one stops at once, or after 1 or 24 hours if you choose so. |
 | **Switch the key off** | The website cannot send until you switch it on again. The end of an old key does not wait. |
-| Line under the site | The last use of this key, within a minute, and how many requests arrived today. After a replacement it says **never used** until the website sends with the new key. |
+| Line under the site | The last use of this key, within a minute, and how many requests and bookings arrived today. After a replacement it says **never used** until the website sends with the new key. |
 
 After a [restore from a backup](/docs/self-hosting/dedicated) every key is gone, because the backup could hold one that you replaced. The restore says how many websites need a new key. Until you make it and put it in the server of the website, Weft answers `403` and stores nothing, so the website must keep its requests and send them again.
 
@@ -108,7 +110,109 @@ Repeats do not count. A new key does not start the count again. When a limit ref
 
 Weft does not check whether a visitor is a person. Keep the check against robots on the form.
 
+## Show the free visits
+
+Set the [opening hours](/docs/team/sites-roles-permissions#opening-hours) of the site first, and who receives the bookings. Then ask from your server:
+
+```sh
+curl "https://weft.example.com/api/site/slots?from=2031-03-04&days=2" \
+  -H "Authorization: Bearer $WEFT_SITE_KEY"
+```
+
+```json title="200"
+{
+  "shop": "Milano",
+  "zone": "Europe/Rome",
+  "minutes": 60,
+  "places": ["shop", "video"],
+  "hours": ["2031-03-04T09:00:00+01:00", "2031-03-04T11:00:00+01:00", "2031-03-05T09:00:00+01:00"]
+}
+```
+
+| Part | What it is |
+| --- | --- |
+| `from` | The first day, as `YYYY-MM-DD`, in the zone of the site. Today when it is missing. |
+| `days` | How many days, from 1 to 31. 7 when it is missing. |
+| `shop`, `zone` | The name of the site and its time zone. |
+| `minutes` | The length of a visit, or `null` when no hour is free. |
+| `places` | `shop`, and `video` when the site also offers a visit by video. Empty when no hour is free. |
+| `hours` | The free hours in order. Each one is the start of a visit, with its distance from UTC. |
+
+An empty `hours` means that nothing is free in those days. Weft does not say why: a closed day, a full day and a site that is not set up look the same. Show "No free visits in these days", another period and your contact form.
+
+Ask again each time that a visitor opens the calendar, and keep an answer for one minute at most. An hour in the list is not held: only a booking holds it.
+
+## Book a visit
+
+Send `POST` to `/api/site/book`, with the key and the same body as the [contact form](#send-a-request), plus two required fields:
+
+| Field | What it is |
+| --- | --- |
+| `start` | One of the `hours` of the list, exactly as you received it. |
+| `place` | `shop` or `video`. |
+
+```json title="booking.json"
+{
+  "id": "7b1d5c7e-3f0a-4c1b-8e2d-9a4f6b7c8d9e",
+  "name": "Lia Verdi",
+  "phone": "+39 333 0000001",
+  "start": "2031-03-04T11:00:00+01:00",
+  "place": "shop"
+}
+```
+
+```json title="200"
+{
+  "booking": "c2a7e0f4-6d3b-4f5a-9b1c-0e8d7f6a5b4c",
+  "start": "2031-03-04T11:00:00+01:00",
+  "zone": "Europe/Rome",
+  "minutes": 60,
+  "shop": "Milano",
+  "place": "shop"
+}
+```
+
+`200` is certain: the hour is taken, and no person has to confirm it. **Weft sends nothing to the visitor for the booking.** Your website tells them, on the page and by email if you want, with the parts of this answer. The shop can have [automatic reminders](/docs/crm/conversations#appointment-reminders), which are apart.
+
+### What to show for each answer
+
+| Answer | What to show | What your server does |
+| --- | --- | --- |
+| `200` | "Your visit is booked": the day, the hour in the zone of the shop, the length, the shop, and whether it is in the shop or by video. | Keep `booking`. |
+| `409` `{"error":"taken"}` | "This hour was just taken. Choose another one." | Ask for the free hours again. Send the new choice with a new `id`. |
+| `409` `{"error":"different"}` | Nothing special: this `id` was already used for something else. | Use a new `id` for each choice. |
+| `400` `{"error":"invalid","fields":["place"]}` | The field to correct. `place` also means that the site does not offer video any more. | Ask for the free hours again. |
+| `429` `{"error":"bookings"}` | "You already have two visits booked. Call us to change one." | Do not try again. |
+| `429` `{"error":"limit"}` | "We cannot book online now. Call us." | Offer the contact form. `Retry-After` gives the seconds to wait. |
+| `413`, `503`, `403` or no answer | "We could not book. Try again, or call us." Never say that the visit is booked. | As for the [contact form](#the-answers). |
+
+After an error of the network send **the same body with the same `id`**. When the first one arrived, you get the same answer with the same `booking`, and the hour is taken once.
+
+**Count one conversion once.** `booking` is the number of the booking and never changes, not even when you repeat the request or the shop moves the visit. Give it to your measuring tool as the number of the conversion. Weft calls no advertiser.
+
+### A visit by video
+
+The owner chooses for each site whether the website offers it, under **Opening hours**. It is off at the start. Weft makes no link for a call and promises none. Say "We will send you the link before the visit" only if somebody in the shop does it.
+
+### When the clocks change
+
+Use `start` as it is. Show it in the `zone` of the answer, not in the one of the browser. Do not take away the distance from UTC and do not build an hour by yourself.
+
+- **In spring** an hour does not exist. In Italy, on the last Sunday of March the list goes from `01:00:00+01:00` to `03:00:00+02:00`.
+- **In autumn** an hour comes twice. On the last Sunday of October Weft offers it once, the first time: `02:00:00+02:00`. The second one, `02:00:00+01:00`, is answered with `taken`.
+
+### Limits of the bookings
+
+| For | Limit |
+| --- | --- |
+| One phone number or one email address at a site | 2 visits to come that were booked from the website |
+| One site | 30 bookings in 24 hours |
+| One site | 120 questions in a minute, free hours and bookings together |
+
+The [limits of the requests](#limits) count too. A visit that the shop cancelled, or that has an outcome, does not count among the two. The answer is the same for a person that Weft knows and for one that it does not. When a site reaches the limit of the day, the owners and the managers get a notification, and Settings shows how many bookings were refused.
+
 ## What happens in Weft
+
 
 The `work` process gives each request its contact, in order of arrival, usually in a few seconds. When it is stopped, the requests wait and none is lost. Settings says since when.
 
@@ -119,6 +223,16 @@ Weft looks among the contacts of the same site for the phone number and the emai
 - **More than one:** a new contact, and the owners get a notification to [check the duplicates](/docs/crm/contacts).
 
 The request appears in the activity of the contact, for the people who may read all of it.
+
+### What happens to a booking
+
+The hour is held at once. Then the `work` process makes the contact and the appointment together. When it is stopped, the hours stay held and no booking is lost.
+
+- **Who receives the visit:** the person who already follows the contact, if they receive the bookings and are free. Otherwise the person chosen for the new contacts, if free, and then the one with fewer appointments on that day. A new contact goes to the same person.
+- **The appointment** is in the agenda as **Visit booked from the website**, and says when it is by video. A person can [change it](/docs/crm/contacts#move-cancel-or-close-a-call-or-an-appointment) like any other. Weft does not tell the website or the visitor.
+- **The notification** "New appointment booked from the website" goes to who receives the visit.
+
+Sometimes the appointment cannot be made: the person left the site, the site closed that day, the hour passed while `work` was stopped, or the person may not see the contact. The website already told the visitor that the visit is booked, so Weft does not drop it. The owners and the managers of the site get a notification with the hour, and **the hour stays held until somebody decides**. On the contact they choose who receives the visit, or give the hour back and call the visitor.
 
 ## The marketing consent
 
@@ -146,4 +260,4 @@ The click numbers have at most 512 characters: letters, digits, `.`, `_`, `~` an
 
 ## Export and erasure
 
-The [export of a person](/docs/crm/contacts) has their requests in `webRequests`. Erasing the person empties them, and also the ones of the same site that still wait with their phone number or email address. Only two fingerprints, the site and the time stay, so a late repeat of an old request gets `202` and brings nobody back. A new request, with a new `id`, is a new contact.
+The [export of a person](/docs/crm/contacts) has their requests in `webRequests`. Erasing the person empties them, and also the ones of the same site that still wait with their phone number or email address. The hour of a visit that they booked is free again. Only two fingerprints, the site and the time stay, and for a booking also its number, its hour and its place, so a late repeat of an old request gets `202` and brings nobody back. A new request, with a new `id`, is a new contact.

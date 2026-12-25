@@ -50,3 +50,12 @@ it("says since when requests wait, how many were refused, and until when the old
   expect(html).toContain("too many: 4.");
   expect(html).toMatch(/previous key also works, until [^.]*1:00/);
 });
+
+it("counts the bookings, the ones refused by the limit, and the ones that wait for a decision", () => {
+  const quiet = say(view({ bookings: { today: 3, refused: 0, stuck: 0 } }, {}));
+  expect(quiet).toContain("requests today: 0 · bookings today: 3");
+  expect(quiet).not.toContain("form__notice");
+  const html = say(view({ bookings: { today: 30, refused: 5, stuck: 2 } }, {}));
+  expect(html).toContain("Bookings refused today: 5.");
+  expect(html).toContain("Bookings that wait for a decision: 2.");
+});

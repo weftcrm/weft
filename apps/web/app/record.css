@@ -1266,6 +1266,19 @@
 .record-assistant button {
   justify-self: start;
 }
+/* A visit booked from the website that waits for a decision. */
+.stuck-booking {
+  display: grid;
+  gap: var(--space-3);
+}
+.stuck-booking h2,
+.stuck-booking p {
+  margin: 0;
+}
+.stuck-booking > div {
+  display: grid;
+  gap: var(--space-2);
+}
 /* What a visitor sent from the website: its lines stay as they were written. */
 .site-request {
   display: grid;

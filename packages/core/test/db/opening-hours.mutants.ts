@@ -3,7 +3,7 @@
 // MUTANT_SUITE=opening-hours scripts/record-mutants.sh runs them.
 import { mutant, type RecordMutant } from "./record-permission.mutants.ts";
 
-const free = "weft.site_free_hours(uuid,date,integer,timestamptz)";
+const free = "weft.site_free_visits(uuid,date,integer,timestamptz)";
 const view = "weft.site_hours_for()";
 const people = "weft.site_people(uuid)";
 const set = "weft.team_set_site_hours(uuid,uuid,text,jsonb)";

@@ -273,7 +273,7 @@ export const ordinary = [
     "changeContactAppointment",
     "contact_change_appointment",
     "contact, appointment, revision, change, assignee",
-    "Move a call or a meeting, also to another assignee, cancel it, or close it with an outcome.",
+    "Move a call or a meeting, also to another assignee, cancel it, close it with an outcome, or change a meeting to one by video or in the shop.",
   ),
   write(
     "contact.phone_change",
@@ -739,7 +739,7 @@ export const exclusions = [
   exclude(
     "Create people and sites, set the opening hours of a site and the key of its website, change account state, reset verification and manage role policies in Settings. Changes to your own roles or sites require the web app.",
     "site.created site.hours_set site.key_set role.created person.created person.deactivated person.reactivated person.second_factor_reset role.second_factor_set assistant.revoked",
-    "addPerson addRole addSite saveSiteHoursAction siteKeyAction api/site/contact deactivateAction reactivateAction resetSecondFactorAction setRequirementAction",
+    "addPerson addRole addSite saveSiteHoursAction siteKeyAction api/site/contact api/site/slots api/site/book deactivateAction reactivateAction resetSecondFactorAction setRequirementAction",
     ["person.roles_set.self", "person.sites_set.self"],
   ),
   exclude(
@@ -785,6 +785,11 @@ export const exclusions = [
     "checkDetailsAction",
   ),
   exclude("Choose a suggested address in the contact forms in Weft.", "", "contacts/address"),
+  exclude(
+    "Decide in Weft on a visit booked from the website that has no appointment: give it to a person or free its hour.",
+    "contact.booking_settled",
+    "settleBookingAction",
+  ),
   exclude(
     "Use Weft to change record definitions, records and record links.",
     "record.changed record.created record.deleted record.link_added record.link_removed record_type.defined record_type.versioned",

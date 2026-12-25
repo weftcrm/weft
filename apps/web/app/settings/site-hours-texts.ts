@@ -20,6 +20,8 @@ export const SITE_HOURS_TEXTS = [
   "receivers",
   "receivers.hint",
   "receivers.none",
+  "video",
+  "video.hint",
   "hidden",
   "save",
   "reload",

@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// The address of the contact form of a website: without a key that opens it cannot be told
-// from an address that does not exist.
+// The addresses for a website: without a key that opens they cannot be told from an address
+// that does not exist.
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 const receive = vi.hoisted(() => vi.fn());
+const slots = vi.hoisted(() => vi.fn());
+const book = vi.hoisted(() => vi.fn());
 const visitor = vi.hoisted(() => vi.fn());
 vi.mock("@weft/core", async (original) => ({
   ...(await original<typeof import("@weft/core")>()),
   receiveSiteContact: receive,
+  readSiteSlots: slots,
+  bookSiteVisit: book,
 }));
 vi.mock("../lib/database", async (original) => ({
   ...(await original<typeof import("../lib/database")>()),
@@ -19,7 +23,9 @@ vi.mock("../lib/visitor", async (original) => ({
   readVisitor: visitor,
 }));
 
+import * as booking from "../app/api/site/book/route";
 import * as route from "../app/api/site/contact/route";
+import * as hours from "../app/api/site/slots/route";
 import { config, proxy } from "../proxy";
 
 const EDGE = "0123456789abcdef0123456789abcdef";
@@ -40,7 +46,7 @@ beforeEach(() => {
   vi.stubEnv("WEFT_EDGE_SECRET", EDGE);
   vi.stubEnv("WEFT_COMPANY_ID", "5b0c5b50-6f3a-4a0e-9b63-0f6c7f2a1d11");
   vi.stubEnv("WEFT_BASE_URL", "https://weft.example.test");
-  receive.mockReset().mockResolvedValue(null);
+  for (const one of [receive, slots, book]) one.mockReset().mockResolvedValue(null);
   visitor.mockReset().mockResolvedValue("anonymous");
 });
 afterEach(() => vi.unstubAllEnvs());
@@ -72,9 +78,31 @@ it("says that it is not available, and nothing else, when the database fails", a
   expect(answer.headers.get("retry-after")).toBe("60");
 });
 
-it("is the only new address that the proxy leaves to its route", () => {
+it.each([
+  ["/api/site/slots", hours, slots, "GET"],
+  ["/api/site/book", booking, book, "POST"],
+] as const)("answers %s like the contact form", async (path, address, ask, takes) => {
+  for (const method of METHODS) {
+    ask.mockClear();
+    const here = await seen(await address[method](request(path, method)));
+    expect(here, method).toEqual(await seen(await proxy(request("/api/site/nothing", method))));
+    expect(ask, method).toHaveBeenCalledTimes(method === takes ? 1 : 0);
+  }
+  ask.mockResolvedValue(Response.json({}, { status: 200 }));
+  expect((await address[takes](request(path, takes))).status).toBe(200);
+  const outside = request(path, takes, { "x-weft-edge-secret": "x" });
+  expect((await address[takes](outside)).status).toBe(403);
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  ask.mockRejectedValue(new Error("lia@example.test"));
+  const answer = await address[takes](request(path, takes));
+  expect([answer.status, await answer.json()]).toEqual([503, { error: "unavailable" }]);
+  expect(JSON.stringify(log.mock.calls)).not.toContain("lia@");
+});
+
+it("leaves only the three addresses of a website to their routes", () => {
   const passes = (path: string) => !new RegExp(`^${config.matcher[0]}$`).test(path);
-  expect(passes("/api/site/contact")).toBe(true);
-  for (const path of ["/api/site", "/api/site/contact/x", "/api/site/slots"])
+  for (const path of ["contact", "slots", "book"])
+    expect(passes(`/api/site/${path}`), path).toBe(true);
+  for (const path of ["/api/site", "/api/site/contact/x", "/api/site/slots/x"])
     expect(passes(path), path).toBe(false);
 });

@@ -62,6 +62,12 @@ export type NotificationEntry = BellEntry &
     | { readonly kind: "ai_limit" }
     | { readonly kind: "meta_review" | "meta_request" | "meta_queue" }
     | { readonly kind: "web_request" | "web_queue" | "web_review" | "web_limit" }
+    | {
+        readonly kind: "web_booking";
+        /** The hour that waits for a decision, and the zone of the site. */
+        readonly at: string;
+        readonly zone: string;
+      }
     | { readonly kind: "meta_expiring" | "meta_blocked"; readonly days: number }
     | { readonly kind: "wa_waiting" }
     | {
@@ -87,6 +93,8 @@ export type NotificationEntry = BellEntry &
         readonly actorName: string | null;
         /** What passed to the person. Absent on a database without 0155: a task. */
         readonly activity?: ActivityKind | null;
+        /** A visitor booked it from the website: nobody gave it to the person. */
+        readonly website?: boolean;
       }
   );
 
@@ -194,6 +202,7 @@ interface LegacyTaskEntry extends BellEntry {
   readonly kind: NotificationKind;
   readonly actorName: string | null;
   readonly activity?: ActivityKind | null;
+  readonly website?: boolean;
   /** The title of the task. */
   readonly title: string;
   readonly contactId: string;
@@ -204,7 +213,8 @@ interface LegacyTaskEntry extends BellEntry {
 /** Also redact responses from a server still on the previous migration. */
 export function bellEntry(entry: NotificationEntry | LegacyTaskEntry): NotificationEntry {
   if (entry.kind !== "task_assigned") return entry;
-  const { kind, id, createdAt, read, actorName, activity, assistantKind, assistantLabel } = entry;
+  const { kind, id, createdAt, read, actorName, activity, website, assistantKind, assistantLabel } =
+    entry;
   return {
     kind,
     id,
@@ -212,6 +222,7 @@ export function bellEntry(entry: NotificationEntry | LegacyTaskEntry): Notificat
     read,
     actorName,
     ...(activity ? { activity } : {}),
+    ...(website ? { website } : {}),
     ...(assistantKind ? { assistantKind } : {}),
     ...(assistantLabel ? { assistantLabel } : {}),
   };

@@ -67,8 +67,8 @@
 	request_body @webhook {
 		max_size 1048576
 	}
-	# No size limit here: without a key this address must answer as one that does not exist.
-	@website path /api/site/contact
+	# No size limit here: without a key these addresses must answer as one that does not exist.
+	@website path /api/site/contact /api/site/slots /api/site/book
 	timeouts @website {
 		read_timeout 10s
 	}

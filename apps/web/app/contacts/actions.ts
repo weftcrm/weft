@@ -48,8 +48,10 @@ import {
   removeContactFile,
   revokeContactFileCapability,
   runHostedPlugin,
+  SiteBookingError,
   setContactRelation,
   setContactStatus,
+  settleSiteBooking,
   takeContact,
   taskChangeInput,
   unmergeContacts,
@@ -678,6 +680,32 @@ export async function changeAppointmentAction(
     return refuse(error instanceof ActivityInputError ? error.problem : refusal(error));
   }
   return back(answer);
+}
+
+/** Decides about a booking of the website that has no appointment: a colleague receives it, or its hour is free. */
+export async function settleBookingAction(form: FormData): Promise<void> {
+  const contact = readNoteContact(form);
+  if (contact === undefined) return redirect(CONTACTS_PATH);
+  const back = (answer: string): never =>
+    redirect(`${contactPath(contact)}?${answer}#website-bookings`);
+  const who = await caller();
+  const booking = contactRelationCursor(form.get("booking"));
+  const given = form.get("assignee");
+  const assignee = contactRelationCursor(given);
+  if (who === undefined || booking === null) return back("bookingError=failed");
+  if (given !== null && assignee === null) return back("bookingError=person");
+  try {
+    await settleSiteBooking(who.pool, who.companyId, who.actor, contact, booking, assignee);
+  } catch (error) {
+    const reason =
+      error instanceof SiteBookingError
+        ? error.problem
+        : refusal(error) === "denied"
+          ? "denied"
+          : "failed";
+    return back(`bookingError=${reason}`);
+  }
+  return back(`bookingDone=${assignee === null ? "freed" : "given"}`);
 }
 
 /**

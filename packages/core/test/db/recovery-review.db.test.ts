@@ -70,7 +70,9 @@ const RESTORED = `
   insert into weft.plugin_jobs(company_id,plugin,job_key) values ('${company}',gen_random_uuid(),'nightly');
   insert into weft.wa_events(company_id,fingerprint,account,phone_id,external_id,payload) values ('${company}',sha256('e'),'one','two','three','{}');
   insert into weft.meta_requests(company_id,lead_key,lead,page,form) values ('${company}',sha256('l'),'4','1','2');
-  insert into weft.web_requests(company_id,site_id,number,content,details) values ('${company}',gen_random_uuid(),sha256('n'),sha256('c'),'{"name":"Sample"}');`;
+  insert into weft.web_requests(company_id,site_id,number,content,details) values ('${company}',gen_random_uuid(),sha256('n'),sha256('c'),'{"name":"Sample"}');
+  insert into weft.web_bookings(company_id,request,site_id,made,starts,local,zone,minutes,video,person)
+    select company_id,id,site_id,now(),now(),now()::timestamp,'UTC',60,false,'${olga}' from weft.web_requests;`;
 
 const LEFT = `select 'job' as what,kind||' '||state as v from weft.jobs
   union all select 'outbox',kind||' '||(dispatched_at is null) from weft.outbox
@@ -83,7 +85,8 @@ const LEFT = `select 'job' as what,kind||' '||state as v from weft.jobs
   union all select 'plugin',state from weft.plugin_jobs
   union all select 'received',(payload is not null)::text from weft.wa_events
   union all select 'lead',(lead is not null)::text from weft.meta_requests
-  union all select 'website',(details is not null)::text from weft.web_requests order by 1,2`;
+  union all select 'website',(details is not null)::text from weft.web_requests
+  union all select 'booking',state from weft.web_bookings order by 1,2`;
 
 const undo = new Error("undo");
 /** Runs as the migrator inside a transaction that never commits. */
@@ -342,6 +345,7 @@ const left = async (client: pg.ClientBase) =>
   (await client.query<{ what: string; v: string }>(LEFT)).rows.map((row) => `${row.what} ${row.v}`);
 const DONE = [
   "attachment {67108865}",
+  "booking freed",
   "effect mail.one failed",
   "effect mail.three failed",
   "effect mail.two failed",
