@@ -58,6 +58,8 @@ begin
     ('notification_open(uuid)',lost,bell),
     ('contact_holder_for(uuid)','='||handed,' '||either),
     ('record_history_for(text,uuid,uuid)','='||handed,' '||either),
+    ('record_history_for(text,uuid,uuid)','(a.body->''previous''->>1)::uuid))','(a.body->''previous''->>1)::uuid),
+          ''left'',(select weft.contact_giver_left(viewer,f) from weft.audit_facts f where f.company_id=a.company_id and f.id=a.fact_id))'),
     -- The undo of both is to give the contact back.
     ('history_inverse(uuid,weft.audit_facts)','if f.action_id is distinct from '||handed||' then',
       'if coalesce(f.action_id,'''') not '||either||' then'),
@@ -79,6 +81,27 @@ begin
   end loop;
 end $$;
 
+-- A person who is not active can lose a contact and never receive one, so the
+-- undo of that hand-over is closed. Who could have chosen it reads why.
+create function weft.contact_giver_left(p_person uuid,f weft.audit_facts) returns boolean
+language plpgsql stable set search_path='' as $$
+begin
+  if not exists(select from weft.audit_content a
+      join weft.contacts c on c.company_id=a.company_id and c.id=f.target_id and c.assignee=(a.body->'previous'->>1)::uuid
+      join weft_auth.users u on u.id=(a.body->'previous'->>0)::uuid and u.deactivated_at is not null
+    where a.company_id=f.company_id and a.fact_id=f.id and f.outcome='succeeded'
+      and f.action_id in('core.contact.handed_over','core.contact.taken')) then return false; end if;
+  perform weft.audit_admitted('user',p_person::text,'core.contact.handed_over',1,'contact',f.target_id);
+  return true;
+exception when insufficient_privilege then return false;
+end $$;
+create or replace function weft.history_undo_target(p_kind text,p_anchor uuid,p_fact uuid) returns jsonb
+language sql stable security definer set search_path='' as $$
+  select coalesce(weft.history_inverse(v.person,f)-'input',
+    case when weft.contact_giver_left(v.person,f) then '{"left":true}'::jsonb end)
+  from (select weft.require_full_person() person) v,weft.history_anchor_fact(p_kind,p_anchor,p_fact) f
+$$;
+
 -- The contact with exactly this phone number or email address, compared whole
 -- by the keys of the duplicate check (0017). When more contacts have it, the one
 -- that also has this name, or none. None for a person whose role does not tell
@@ -97,10 +120,11 @@ language sql stable set search_path='' as $$
   select id from sure where n=1 and weft.grant_covers(p_person,'contact_duplicate','read','{exists,site,assignee}',null,null,null)
 $$;
 
--- Ten in 24 hours. Relatives that pass together are one: the same transaction.
+-- Ten contacts in 24 hours, relatives included. weft.contact_take asks before the
+-- contact and not for its relatives, so the last one may bring its family over ten.
 create function weft.contact_takes_spent(p_person uuid) returns boolean
 language sql stable set search_path='' as $$
-  select count(distinct occurred_at)>=10 from weft.audit_facts where company_id=weft.require_company()
+  select count(*)>=10 from weft.audit_facts where company_id=weft.require_company()
     and actor_kind='user' and actor_name=p_person::text and action_id='core.contact.taken' and outcome='succeeded'
     and occurred_at>statement_timestamp()-interval '24 hours'
 $$;
@@ -164,7 +188,7 @@ begin
 end $$;
 
 revoke all on function weft.contact_hand_over(uuid,uuid,uuid,uuid,text,text[]),weft.contact_take_match(uuid,text,text,text),
-  weft.contact_takes_spent(uuid),weft.contact_take_for(text,text,text),
+  weft.contact_takes_spent(uuid),weft.contact_giver_left(uuid,weft.audit_facts),weft.contact_take_for(text,text,text),
   weft.contact_take(uuid,uuid,uuid,text,text,text,text[],uuid) from public;
 grant execute on function weft.contact_hand_over(uuid,uuid,uuid,uuid,text,text[]),weft.contact_take_for(text,text,text),
   weft.contact_take(uuid,uuid,uuid,text,text,text,text[],uuid) to weft_business;

@@ -48,11 +48,14 @@ function Take({
   values,
   offer,
   take,
+  onStep,
   texts,
 }: {
   values: () => FormData;
   offer: (form: FormData) => Promise<TakeAnswer>;
   take: (form: FormData) => Promise<TakeAnswer>;
+  /** Tells the form whether the confirmation is open. */
+  onStep: (confirming: boolean) => void;
   texts: NewContactFormTexts;
 }) {
   const [answer, setAnswer] = useState<TakeAnswer | null>(null);
@@ -65,6 +68,12 @@ function Take({
   useEffect(() => {
     if (answer !== null && !pending) (confirm.current ?? refusal.current)?.focus();
   }, [answer, pending]);
+
+  const confirming = answer !== null && "seen" in answer;
+  useEffect(() => {
+    onStep(confirming);
+    return () => onStep(false);
+  }, [confirming, onStep]);
 
   const ask = (action: (form: FormData) => Promise<TakeAnswer>, more: [string, string][] = []) =>
     startTransition(async () => {
@@ -161,6 +170,8 @@ export function NewContactForm({
   // goes to the server.
   const checked = useRef(false);
   const [warning, setWarning] = useState<DuplicateWarning | null>(null);
+  // One full button at a time: that of the open confirmation, or the submit.
+  const [confirming, setConfirming] = useState(false);
   const [pending, startTransition] = useTransition();
 
   useEffect(() => {
@@ -241,13 +252,14 @@ export function NewContactForm({
               values={() => new FormData(form.current ?? undefined)}
               offer={offer}
               take={take}
+              onStep={setConfirming}
               texts={texts}
             />
           ) : null}
         </div>
       )}
       <Submit
-        primary
+        primary={!confirming}
         disabled={pending}
         reference={texts.reference}
         quick

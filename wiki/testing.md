@@ -753,7 +753,7 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 
 ## Taking a contact over (0145_contact_take)
 
-- The [hand-over suite](../packages/core/test/db/contact-handover.db.test.ts) covers taking too, on PostgreSQL 18 and 19: the exact number or email address, the name when a number is shared, who is offered a contact and who is not, the price in checks, ten in a day with a family as one, two people at one moment, a session that ends and a person who leaves while the call waits, relatives all or none, an open personal data request, the notices, the trace, both undos and a merged contact. Its [mutants](../packages/core/test/db/contact-handover.mutants.ts) cover each guard.
+- The [hand-over suite](../packages/core/test/db/contact-handover.db.test.ts) covers taking too, on PostgreSQL 18 and 19: the exact number or email address, the name when a number is shared, who is offered a contact and who is not, the price in checks, ten contacts in a day and a last family that goes over, a colleague who has left, two people at one moment, a session that ends and a person who leaves while the call waits, relatives all or none, an open personal data request, the notices, the trace, both undos and a merged contact. Its [mutants](../packages/core/test/db/contact-handover.mutants.ts) cover each guard.
 - [Web tests](../apps/web/test/contacts.test.ts) check that the confirmation holds no id and no name of a contact, and [the database test of the pages](../apps/web/test/db/contacts.db.test.tsx) runs the three steps.
 
 ## Orbio Incognito provider (0104_ai_provider_consent)

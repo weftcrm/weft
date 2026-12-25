@@ -879,6 +879,7 @@ export {
   type ActorHistory,
   AUDIT_REASON_LIMIT,
   changeContactPhone,
+  GiverLeftError,
   HistoryInputError,
   type HistoryKind,
   historyKind,

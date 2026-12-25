@@ -31,6 +31,7 @@ import {
   createQuote,
   createSite,
   deactivatePerson,
+  GiverLeftError,
   handOverContact,
   issueInstallCode,
   issuePluginContext,
@@ -2015,7 +2016,7 @@ describe("taking a contact over", () => {
     expect(await check(anna, { take: true })).toEqual({ state: "limited" });
   });
 
-  it("stops at ten in a day, and counts a family as one", async () => {
+  it("stops at ten contacts in a day, and lets the last take bring its family", async () => {
     const [anna, bruno] = [await customer(who.giulia, "Anna"), await customer(who.giulia, "Bruno")];
     await relate(who.paolo, anna.id, bruno.id, "family");
     expect(await take(who.marco, anna, true)).toMatchObject({ state: "taken" });
@@ -2023,9 +2024,10 @@ describe("taking a contact over", () => {
       const { id, phone } = await customer(who.giulia);
       return { id, phone, call: () => direct(who.marco, id, { probe: { phone } }) };
     };
-    for (let taken = 1; taken < 9; taken += 1) await (await byPhone()).call();
+    // The two of the family and these seven.
+    for (let taken = 2; taken < 9; taken += 1) await (await byPhone()).call();
     const tenth = await byPhone();
-    expect(await offer(who.marco, tenth), "nine and a family").toMatchObject({ state: "ready" });
+    expect(await offer(who.marco, tenth), "nine").toMatchObject({ state: "ready" });
     const more = await byPhone();
     // Two calls at one moment: the tenth passes and the next does not.
     const answers = await queued([tenth.call, more.call]);
@@ -2038,6 +2040,53 @@ describe("taking a contact over", () => {
       "update weft.audit_facts set occurred_at=occurred_at-interval '25 hours' where action_id='core.contact.taken'",
     );
     expect(await offer(who.marco, left), "next day").toMatchObject({ state: "ready" });
+    for (let taken = 0; taken < 9; taken += 1) await (await byPhone()).call();
+    // Two relatives: the second one is asked for after the fact of the first.
+    const carlo = await customer(who.giulia, "Carlo");
+    const relatives = [await customer(who.giulia, "Dora"), await customer(who.giulia, "Ezio")];
+    for (const { id } of relatives) await relate(who.paolo, carlo.id, id, "family");
+    expect(await take(who.marco, carlo, true), "last family").toMatchObject({ state: "taken" });
+    for (const { id } of relatives) expect(await assignee(id)).toBe(who.marco.id);
+    expect(await offer(who.marco, left), "twelve").toEqual({ state: "spent" });
+  });
+
+  it("takes the contact of a colleague who has left, and says why it cannot go back", async () => {
+    const leaving = await newPerson("Elio", "sales", site.milano);
+    const anna = await customer(leaving, "Elio's customer");
+    const taken = async (person: WebActor) =>
+      (await readRecordHistory(business, COMPANY, person, "contact", anna.id))?.rows.find(
+        ({ action }) => action === "core.contact.taken",
+      );
+    const undo = (person: WebActor, fact?: string) =>
+      undoHistory(business, COMPANY, person, "contact", anna.id, fact as string);
+    await deactivatePerson(business, COMPANY, who.paolo, leaving.id);
+    expect(await offer(who.marco, anna)).toMatchObject({ state: "ready", person: "Elio" });
+    expect(await take(who.marco, anna)).toEqual({ state: "taken", id: anna.id });
+    expect(await assignee(anna.id)).toBe(who.marco.id);
+    for (const person of [who.sara, who.paolo])
+      expect((await bell(person, anna.id))[0], "responsible").toMatchObject({
+        kind: "contact_taken_team",
+        actorName: "Marco",
+        contactName: "Elio's customer",
+      });
+    for (const person of [who.marco, who.sara]) {
+      const row = await taken(person);
+      expect(row, "trace").toMatchObject({
+        actorName: "Marco",
+        handover: { from: "Elio", to: "Marco", left: true },
+        canUndo: false,
+      });
+      await expect(undo(person, row?.id), "undo").rejects.toBeInstanceOf(GiverLeftError);
+    }
+    // Who could not undo it anyway does not read that the colleague has left.
+    const read = await taken(who.carla);
+    expect(read?.handover?.left, "reader").toBe(false);
+    const answer = await undo(who.carla, read?.id).catch((error: unknown) => error);
+    expect(answer).toBeInstanceOf(ActionDeniedError);
+    expect(answer).not.toBeInstanceOf(GiverLeftError);
+    expect(await assignee(anna.id)).toBe(who.marco.id);
+    await give(who.marco, anna.id, who.marco, who.luca);
+    expect((await taken(who.sara))?.handover?.left, "passed on").toBe(false);
   });
 
   it("lets one of two people win and tells the other who has the contact", async () => {
@@ -2192,7 +2241,7 @@ describe("taking a contact over", () => {
       const row = await history(person);
       expect(row, "trace").toMatchObject({
         actorName: "Marco",
-        handover: { from: "Giulia", to: "Marco" },
+        handover: { from: "Giulia", to: "Marco", left: false },
         canUndo: true,
       });
       expect((await history(who.carla))?.canUndo, "reader").toBe(false);

@@ -8,6 +8,7 @@ const give = "weft.contact_handover_move(uuid,uuid,uuid,uuid,text,text[])";
 const door = "weft.contact_hand_over(uuid,uuid,uuid,uuid,text,text[])";
 const match = "weft.contact_take_match(uuid,text,text,text)";
 const offer = "weft.contact_take_for(text,text,text)";
+const left = "weft.contact_giver_left(uuid,weft.audit_facts)";
 const spent = "weft.contact_takes_spent(uuid)";
 const take = "weft.contact_take(uuid,uuid,uuid,text,text,text,text[],uuid)";
 const ahead = "weft.activity_ahead(weft.activities)";
@@ -62,7 +63,9 @@ const CHANGED = "still refuses to undo a merge whose activities someone changed"
 const NAMED = "asks also for the name when more people have the number";
 const COLLEAGUE = "offers it to a colleague of the site who may receive it, and to nobody else";
 const PRICE = "says in the check on duplicates that it can be taken, for the price of that check";
-const TEN = "stops at ten in a day, and counts a family as one";
+const TEN = "stops at ten contacts in a day, and lets the last take bring its family";
+const TRACED = "keeps the trace, and lets the new person or the responsible give it back";
+const LEAVER = "takes the contact of a colleague who has left, and says why it cannot go back";
 const TOGETHER = "takes all the relatives or none, and counts them without a name";
 const NAMES = "offers only the colleagues the person may name";
 const ERASED = "forgets an erased contact";
@@ -489,7 +492,14 @@ export const HANDOVER_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "if weft.contact_takes_spent(viewer) then",
     "if false then",
   ),
-  takeCouple: mutant(TEN, "nine and a family", spent, "count(distinct occurred_at)", "count(*)"),
+  takeCouple: mutant(TEN, "tenth", spent, "count(*)", "count(distinct occurred_at)"),
+  takeLastFamily: mutant(
+    TEN,
+    "last family",
+    take,
+    "if p_via is null and weft.contact_takes_spent(person)",
+    "if weft.contact_takes_spent(person)",
+  ),
   takeDay: mutant(
     TEN,
     "next day",
@@ -505,4 +515,19 @@ export const HANDOVER_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "(false and not exists(",
   ),
   takeEnded: mutant(TOGETHER, "ended call", take, "and not e.recorded", ""),
+  leftActive: mutant(TRACED, "trace", left, "and u.deactivated_at is not null", ""),
+  leftReader: mutant(
+    LEAVER,
+    "reader",
+    left,
+    "perform weft.audit_admitted('user',p_person::text,'core.contact.handed_over',1,'contact',f.target_id);",
+    "",
+  ),
+  leftPassed: mutant(
+    LEAVER,
+    "passed on",
+    left,
+    "and c.assignee=(a.body->'previous'->>1)::uuid",
+    "",
+  ),
 };

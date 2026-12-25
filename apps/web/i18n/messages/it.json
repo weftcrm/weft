@@ -372,6 +372,7 @@
   "history.undo": "Annulla",
   "history.undone": "Modifica annullata.",
   "history.denied": "Questa modifica non può essere annullata.",
+  "history.left": "Annullamento non disponibile: la persona di prima non è più attiva e il contatto non può tornare a lei. Passalo a un altro collega.",
   "history.sales_off": "Vendite è spento, quindi questa modifica del preventivo ora non si può annullare.",
   "history.failed": "Non riuscita",
   "history.importedBadge": "Importato",

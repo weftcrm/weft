@@ -1600,6 +1600,29 @@ describe("taking a contact over on the web", () => {
     expectHolds(mine, "The contact is now yours.");
     expectHolds(mine, "From Giulia to Nora");
     expectHolds(mine, "Taken over");
+
+    // Giulia leaves while the page is open: its Undo says why nothing goes back.
+    const fact = await admin.query<{ id: string }>(
+      "select id from weft.audit_facts where target_id=$1 and action_id='core.contact.taken'",
+      [id],
+    );
+    const undo = form({ kind: "contact", record: id, fact: fact.rows[0]?.id as string });
+    const why = "Undo is not available: the former person is no longer active";
+    expectHolds(mine, fact.rows[0]?.id as string);
+    expectLacks(mine, why);
+    const active = (value: string) =>
+      admin.query(`update weft_auth.users set deactivated_at=${value} where id=$1`, [giulia]);
+    await active("now()");
+    try {
+      await expectEnds(undoHistoryAction(undo), {
+        redirect: `/contacts/${id}?historyAnswer=left#record-history`,
+      });
+      const after = await page(full.nora, id, { historyAnswer: "left" });
+      expect(after.split(why), "in the answer and in the history").toHaveLength(3);
+      expectLacks(after, `value="${fact.rows[0]?.id}"`);
+    } finally {
+      await active("null");
+    }
   });
 });
 

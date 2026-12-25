@@ -1612,12 +1612,13 @@ Heavy images are left for later, as a separate signed pack. They can arrive thro
 
 ## A colleague takes a contact with what the customer says
 
-**2026-12-24.** The owner decided that a salesperson takes the customer of a colleague of the same site alone, at once, with a notice to the colleague and to the people responsible. `weft.contact_take` ([0145](../packages/core/migrations/0145_contact_take.sql)) proves that right and calls the move of 0136 with the reason `taken`. There is one road for the rows.
+**2026-12-24.** The owner decided that a salesperson takes the customer of a colleague of the same site alone, at once, with a notice to the colleague and to the people responsible. `weft.contact_take` ([0145](../packages/core/migrations/0145_contact_take.sql)) proves that right and calls the move of 0144 with the reason `taken`. There is one road for the rows.
 
 - The proof is the whole phone number or email address of the customer, compared by the keys of the check on duplicates (0017), and the name when more contacts share it. The save asks for it again, so an id of a contact is never enough.
 - The right is that of adding a contact with a role that hears of possible duplicates. The person does not read the contact yet, so no right on the row can be asked before.
 - The browser never holds an id of the contact, of its relatives or of a person: it holds two digests of what the person read, and the server compares them with a new answer.
 - The check on duplicates answers "can be taken" in its own transaction, for the unit it has already spent. The offer and the confirmation spend one each, so a guess of a number costs what it cost before.
-- The limit of ten in 24 hours counts the recorded facts, after the team lock. Relatives have the time of their transaction, so a family is one.
+- The limit of ten in 24 hours counts the recorded facts, after the team lock: one for each contact, relatives included. It is asked before the contact and not before its relatives, so the last take may go over ten and a large family is never impossible.
+- A contact of a person who is not active can be taken: the customer who comes back must find somebody who serves them. That person can lose a contact and never receive one, so `weft.contact_giver_left` gives the reason to who could have chosen the undo, in the history and in the answer to an older page.
 - `weft.contact_take` and the offer ask for a web session. The assistant role has neither function, and the tool catalogue excludes both.
 - The undo is `core.contact.handed_over@1`: a contact is given back, never taken back.

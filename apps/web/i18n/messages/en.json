@@ -372,6 +372,7 @@
   "history.undo": "Undo",
   "history.undone": "Change undone.",
   "history.denied": "This change can no longer be undone.",
+  "history.left": "Undo is not available: the former person is no longer active, and a contact cannot go back to them. Give it to another colleague instead.",
   "history.sales_off": "Sales is off, so this quote change cannot be undone now.",
   "history.failed": "Failed",
   "history.importedBadge": "Imported",
