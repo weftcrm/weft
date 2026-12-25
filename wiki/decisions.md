@@ -1166,6 +1166,10 @@ The [queue form](../apps/web/app/plugins/after-sales.tsx) sends the case history
 
 **Reason:** Dispatch must respect the latest reply and access checks. Retrying a request or editing a sequence must not duplicate or change a pending delivery.
 
+**2026-12-25.** [Settings → Channels](../apps/web/app/settings/channels/page.tsx) hides the sequences until the company has an active line that a person connected, unless an enrollment is active or paused: this page is the only place where a person can stop it. `isConnectedLine` tells it from the key of the line: `mail_`, `wa_` or `web_` with 32 hexadecimal digits, which the functions that connect a line generate. The kind is not enough, because the simulator has an email line and an imported archive has active lines of any kind. Only the page changes: the actions, the enrollments and the worker are the same, so everything is as before when the first real line is there.
+
+**Reason:** a person who creates a sequence on a simulated line sees "sent" and no customer receives anything.
+
 ## Automatic sequence enrollment and local send times
 
 **2026-12-21.** [Migration 0094_sequence_temporal_triggers](../packages/core/migrations/0094_sequence_temporal_triggers.sql) automatically enrolls each appointment once per `before_appointment` sequence. Delays must be zero or negative (down to -525600 minutes). For `after_activity`, delays are non-negative and each contact can have one active or paused enrollment per sequence. Contact merges keep the most advanced enrollment to prevent duplicate sends.
