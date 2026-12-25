@@ -102,7 +102,8 @@ begin
   end if;
   person:=weft.require_full_person(); receiver:=(p_input->>'to')::uuid;
   select * into strict c from weft.contacts where company_id=weft.require_company() and id=p_target for update;
-  if p_input is distinct from jsonb_build_object('from',c.assignee,'to',receiver,'reason','given')
+  if c.erased_at is not null
+    or p_input is distinct from jsonb_build_object('from',c.assignee,'to',receiver,'reason','given')
     or receiver=person or not weft.contact_receiver_allowed(receiver,c)
     or not weft.grant_covers(person,'contact','read','{name,status}',c.id,array[c.site_id],c.assignee) then
     raise exception 'invalid hand-over' using errcode='42501';

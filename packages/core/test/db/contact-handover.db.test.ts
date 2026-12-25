@@ -29,7 +29,6 @@ import {
   createContactFileCapability,
   createOwner,
   createPerson,
-  createQuote,
   createSite,
   deactivatePerson,
   GiverLeftError,
@@ -163,6 +162,11 @@ const waiting = async () =>
  * Two calls on two connections, the second behind the first: both really wait
  * for the team lock, in this order, before either changes anything.
  */
+/** The owner erases a contact of theirs, as from its page. */
+const erase = async (contact: string) => {
+  const done = await personRights(business, COMPANY, who.paolo, contact, "erase");
+  if (!done) throw new ContactInputError("contact");
+};
 async function inOrder(first: () => Promise<unknown>, second: () => Promise<unknown>) {
   const holder = await database.connect("admin");
   try {
@@ -1267,19 +1271,21 @@ describe("while another call works on the contact", () => {
   });
 
   it("answers one of a hand-over and the erasure of the contact", async () => {
-    const erase = (contact: string) => async () => {
-      const done = await personRights(business, COMPANY, who.paolo, contact, "erase");
-      if (!done) throw new ContactInputError("contact");
-    };
     const gone = await newContact(who.paolo);
     expect(
-      await inOrder(erase(gone), () => give(who.sara, gone, who.paolo, who.marco)),
+      await inOrder(
+        () => erase(gone),
+        () => give(who.sara, gone, who.paolo, who.marco),
+      ),
       "erased first",
     ).toEqual(["done", "denied"]);
     expect(await assignee(gone)).toBe(who.paolo.id);
     const kept = await newContact(who.paolo, "Kept");
     expect(
-      await inOrder(() => give(who.sara, kept, who.paolo, who.marco), erase(kept)),
+      await inOrder(
+        () => give(who.sara, kept, who.paolo, who.marco),
+        () => erase(kept),
+      ),
       "given first",
     ).toEqual(["done", "contact"]);
     expect(await count("contacts", "id=$1 and erased_at is null", [kept])).toBe(1);
@@ -1873,6 +1879,25 @@ describe("taking a contact over", () => {
     );
   });
 
+  it("takes nothing when the contact is erased after the page was opened", async () => {
+    const anna = await customer(who.paolo);
+    const found = await offer(who.marco, anna);
+    if (found?.state !== "ready") throw new Error("the offer is not ready");
+    const probe = { name: "", phone: anna.phone };
+    const press = { from: who.paolo.id, ...probe };
+    expect(
+      await inOrder(
+        () => erase(anna.id),
+        () => direct(who.marco, anna.id, press),
+      ),
+    ).toEqual(["done", "denied"]);
+    const seen = { seen: takeMarks(found), family: false };
+    const answer = await takeContact(business, COMPANY, who.marco, probe, seen);
+    expect(answer?.state, "from the page").not.toBe("taken");
+    expect(await assignee(anna.id)).toBe(who.paolo.id);
+    expect(await bell(who.sara, anna.id), "no notice").toEqual([]);
+  });
+
   it("takes the contact with the exact number at once, and tells who must know", async () => {
     const anna = await customer(who.giulia, "Unmistakable Name", { email: "anna@example.test" });
     const task = await activity(anna.id, "task", who.giulia, "1 day");
@@ -2337,6 +2362,27 @@ describe("the contacts of a colleague who leaves", () => {
     for (const task of tasks) expect(await holderOf("activities", task)).toBe(who.marco.id);
   });
 
+  it("leaves out a contact erased after the page was opened, and passes the others", async () => {
+    const [gone, kept] = [await newContact(who.paolo), await newContact(who.paolo, "Kept")];
+    const contacts = [gone, kept];
+    const shown = async () =>
+      (await group(who.sara, who.paolo, who.marco, contacts)).contacts.map(({ id }) => id);
+    expect((await shown()).sort()).toEqual([...contacts].sort());
+    await erase(gone);
+    const answer = await giveAll(who.sara, who.paolo, who.marco, contacts);
+    expect(answer).toMatchObject({ passed: 1, gone: 1 });
+    expect(await assignee(gone)).toBe(who.paolo.id);
+    expect(await assignee(kept)).toBe(who.marco.id);
+    // The call itself, for a page that asked before the erasure.
+    const late = handOverContact(business, COMPANY, who.sara, gone, {
+      from: who.paolo.id,
+      to: who.marco.id,
+      reason: "given",
+      batch: randomUUID(),
+    });
+    expect(await refused(late), "the call").toBe("denied");
+  });
+
   it("tells each person once for the whole group, and opens none of the contacts", async () => {
     const receiver = await newPerson("Piero", "sales", site.milano);
     const giver = await newPerson("Quinto", "sales", site.milano);
@@ -2540,14 +2586,17 @@ describe("the proposal of an assistant", () => {
       set search_path='' as $$select weft.review_plan('core.contact.handed_over',$1,$2,null)$$;
       grant execute on function weft.sample_plan(uuid,jsonb) to ${BUSINESS_ROLE}`);
     const anna = await newContact(who.giulia);
-    const plan = (person: WebActor, input: object) =>
+    const plan = (person: WebActor, input: object, contact = anna) =>
       asViewer(business, COMPANY, person, async (client) => {
         const all = { from: who.giulia.id, to: who.marco.id, reason: "given", ...input };
-        const { rows } = await client.query("select weft.sample_plan($1,$2) as plan", [anna, all]);
+        const { rows } = await client.query("select weft.sample_plan($1,$2) as plan", [
+          contact,
+          all,
+        ]);
         return rows[0].plan.snapshot.view.handover;
       });
-    const answer = (person: WebActor, input: object) =>
-      plan(person, input).catch((error: { code?: string }) => error.code);
+    const answer = (person: WebActor, input: object, contact?: string) =>
+      plan(person, input, contact).catch((error: { code?: string }) => error.code);
     await quoteLinks(anna, who.giulia);
     expect(await answer(who.giulia, {})).toEqual({
       from: "Giulia",
@@ -2563,5 +2612,11 @@ describe("the proposal of an assistant", () => {
     expect(await answer(who.marco, { to: who.luca.id })).toBe("42501");
     // May give the contact, but not read what the review would show.
     expect(await answer(await blindGiver("Tina"), {}), "reader").toBe("42501");
+    // Erased between the reading of the assistant and its proposal, or before the confirmation.
+    const gone = await newContact(who.paolo);
+    const mine = { from: who.paolo.id };
+    expect(await answer(who.paolo, mine, gone)).toMatchObject({ from: "Paolo", to: "Marco" });
+    await erase(gone);
+    expect(await answer(who.paolo, mine, gone), "erased").toBe("42501");
   });
 });

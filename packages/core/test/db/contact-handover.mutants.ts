@@ -622,6 +622,7 @@ export const HANDOVER_MUTANTS: Readonly<Record<string, RecordMutant>> = {
   groupVisible: mutant(GROUP, "visible", visible, "p_notification.contacts>1", "false"),
   // The proposal of an assistant (0147).
   planOwn: mutant(PROPOSAL, "own person", plan, "receiver=person or ", ""),
+  planErased: mutant(PROPOSAL, "erased", plan, "c.erased_at is not null", "false"),
   planExact: mutant(
     PROPOSAL,
     "exact",
