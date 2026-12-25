@@ -1248,6 +1248,8 @@ export {
 export {
   decidePurposeErasure,
   decidePurposeItem,
+  type ExportedHolder,
+  type ExportedPluginType,
   openPurposeErasures,
   openRights,
   type PurposeDecided,

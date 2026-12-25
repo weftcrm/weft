@@ -3723,6 +3723,7 @@ describe("a personal document", () => {
       bytes: string;
       title: string;
       history: { event: string; at: string }[];
+      linkExpires?: string;
     }[];
     return {
       review: given.review,
@@ -4404,7 +4405,22 @@ describe("a personal document", () => {
 
     it("tells the person in the export when it was made, renewed and closed", async () => {
       const { id, document } = await mine();
-      for (const what of ["make", "renew", "close"] as const) await act(id, document, what, owner);
+      const until = async () => (await exported(id)).documents[0]?.linkExpires;
+      expect(await until(), "no link").toBeUndefined();
+      await act(id, document, "make", owner);
+      const { expires } = (await act(id, document, "renew", owner)) ?? {};
+      expect(new Date((await until()) as string)).toEqual(new Date(expires as never));
+      const move = (by: string) =>
+        admin.query(
+          `update weft.personal_document_links set expires_at=expires_at${by} where document=$1`,
+          [document],
+        );
+      await move("-interval '31 days'");
+      expect(await until(), "ended").toBeUndefined();
+      await move("+interval '31 days'");
+      expect(await until(), "open").toBeDefined();
+      await act(id, document, "close", owner);
+      expect(await until(), "closed").toBeUndefined();
       const { documents } = await exported(id);
       expect(documents[0]?.history.map(({ event }) => event)).toEqual([
         "created",

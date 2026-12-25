@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import type { PersonExportRecord } from "@weft/plugin-manifest";
 import type { RightsHandler, RightsRequest } from "@weft/plugin-sdk";
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
@@ -37,7 +38,29 @@ export const coreStores = [
   "purchaseChoices",
   "recordSeries",
   "personalDocuments",
+  "plugins",
+  "holders",
 ] as const;
+
+/** A contact that passed to another person. A name that the reader may not see is null. */
+export interface ExportedHolder {
+  at: string;
+  taken: boolean;
+  from: string | null;
+  to: string | null;
+}
+
+/** The records of one plugin type in an export, without anything of other people. */
+export interface ExportedPluginType {
+  plugin: string;
+  type: string;
+  /** What the card says of the type. Null when it says nothing. */
+  entry: PersonExportRecord | null;
+  /** Something of this type is not here, and somebody has to look at it. */
+  check: boolean;
+  /** Each value names its field by position, and `company` the withheld values to explain. */
+  records: { groups: { f: number; v: string | number | boolean }[][]; company: number[] }[];
+}
 
 export function rightsRegistry(required: readonly string[], handlers: readonly RightsHandler[]) {
   const byName = new Map(handlers.map((handler) => [handler.module, handler]));
@@ -99,6 +122,10 @@ export async function personRights(
         ...(row.progress === true ? { progress: true } : {}),
       };
     }
+    // A database one version older gives no records of plugins. It still asks for a review when it
+    // finds some, and null lets the file say that they are missing.
+    if (!("plugins" in row)) row.plugins = null;
+    if (!("holders" in row)) row.holders = null;
     const run = rightsRegistry(
       coreStores,
       Object.keys(row)

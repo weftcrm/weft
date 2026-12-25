@@ -132,7 +132,7 @@ export type ExportedDocument = { readonly id: string } & (
       readonly content: string;
       readonly template: string;
     } & (
-      | { readonly events: readonly { event: string; at: string }[] }
+      | { readonly events: readonly { event: string; at: string }[]; readonly link?: string | null }
       // A database without the links of the documents gives the times of the prints alone.
       | { readonly events?: undefined; readonly printed: readonly string[] }
     ))
@@ -161,6 +161,8 @@ export function exportedDocuments(rows: readonly ExportedDocument[]) {
       ).toString("base64"),
       title: title[lang],
       created,
+      // Until when the link that is open now works.
+      ...(row.events && row.link && { linkExpires: row.link }),
       history: [
         { event: "created", at: created },
         ...events.map(({ event, at }) => ({ event: EVENTS[event] ?? event, at })),

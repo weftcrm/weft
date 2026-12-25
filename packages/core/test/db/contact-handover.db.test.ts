@@ -2272,4 +2272,45 @@ describe("taking a contact over", () => {
     expect(await holderOf("activities", task), "returns").toBe(who.giulia.id);
     expect(await assignee(absorbed.id)).toBe(who.giulia.id);
   });
+
+  it("tells the person in the export who had the contact, with the names the reader may see", async () => {
+    const holders = async (contact: string) => {
+      const given = await personRights(business, COMPANY, who.paolo, contact, "export");
+      if (!given || !("data" in given)) throw new Error("No export");
+      return (given.data as { holders: object[] }).holders;
+    };
+    const main = await customer(who.giulia, "Main");
+    const absorbed = await customer(who.luca, "Absorbed");
+    const other = await customer(who.giulia, "Other");
+    await give(who.paolo, absorbed.id, who.luca, who.sara);
+    await give(who.paolo, other.id, who.giulia, who.luca);
+    await mergeContacts(business, COMPANY, who.paolo, main.id, absorbed.id);
+    expect(await take(who.marco, main)).toMatchObject({ state: "taken" });
+    // An export is for the owner in charge of every contact of the person.
+    await give(who.paolo, main.id, who.marco, who.paolo);
+    await sql("update weft.contacts set assignee=$2 where id=$1", [absorbed.id, who.paolo.id]);
+    const at = expect.any(String);
+    const all = [
+      { at, taken: false, from: "Luca", to: "Sara" },
+      { at, taken: true, from: "Giulia", to: "Marco" },
+      { at, taken: false, from: "Marco", to: "Paolo" },
+    ];
+    expect(await holders(main.id)).toEqual(all);
+    const grants = await sql(
+      "delete from weft.role_grants where resource='user' and operation='read' returning *",
+    );
+    expect(grants.length).toBeGreaterThan(0);
+    try {
+      const seen = await holders(main.id);
+      expect(seen).toHaveLength(3);
+      expect(JSON.stringify(seen)).not.toMatch(/Luca|Sara|Giulia|Marco/);
+    } finally {
+      for (const row of grants)
+        await sql(
+          "insert into weft.role_grants select * from jsonb_populate_record(null::weft.role_grants,$1)",
+          [JSON.stringify(row)],
+        );
+    }
+    expect(await holders(main.id)).toEqual(all);
+  });
 });

@@ -16,6 +16,23 @@ The receipt ID binds the proof to the recorded session. The format and SHA-256 d
 
 **Reason:** The core cannot erase purpose data it cannot name. Existing plugins may install without a declaration. Erase-promising cards stay refused until the declaration is complete.
 
+## The export of a person shows the records of the plugins (0149_person_export)
+
+**2026-12-25.** [Migration 0149](../packages/core/migrations/0149_person_export.sql) puts the records of the plugins in the export of a person, in readable words. Before, the export left them all out, and every contact with one plugin record went to a review that told the owner nothing.
+
+- **The card says it, and no code of the plugin runs.** `data.personExport` gives each type a title, a name for each value and a place for each value that stays out. **Reason:** the export must work with the plugin off or removed, and code of a publisher must not see the records of a person for this.
+- **The database cuts, the web app writes.** `weft.export_record` removes what belongs to other people, with the ownership rules of the erasure ([0124](../packages/core/migrations/0124_purpose_erasure.sql)), so a value of somebody else never leaves the database. The web app only puts names, units and dates in the language of the page.
+- **Everything has a place, or the record waits.** One path, code, date or form that the card does not describe leaves the whole record out. The request goes to a review and the file names the type. It does not say how many records or why, because the reason could tell something of another person. **Rejected:** showing the parts that are described and leaving the rest out in silence.
+- **Nothing says that there is somebody else.** Groups of a list have no original position. A record in which all belongs to others is not counted. The sentence about records of several people is the same for each record of the type.
+- **An update that hides a value waits for the owner.** `weft.person_export_hides` compares the two cards, and the rule is that of a card that erases less: the same answer `erasure_review`, and the same trigger against a direct change. **Reason:** otherwise a publisher could take a value out of the answer to a person without anybody at the company who decides it.
+- **Two files.** The JSON stays for whoever needs all the data. The text file is for the person. It has the plugin records, the links of the personal documents and who had the contact. The rest stays in the JSON, and the file says so.
+- **The link of a document** ([0145](../packages/core/migrations/0145_personal_document_links.sql)) shows when it was made, renewed and closed, and until when it opens the document. The address is not there: the database holds only its digest.
+- **Who had the contact** (0144, 0146) comes from the audit facts, so it goes back one year and the file says so. `weft.person_name_for` gives a name only when the owner may read it. Otherwise the file says "a person of the staff".
+- **The rights are those of before.** The same function, the same owner and the same facts. The migration grants nothing new to `weft_business`.
+- **The limit of 1000 records.** Above it no record goes in the file and each type is named. **Reason:** a cut at 1000 would look like a complete answer.
+
+**Known limit:** Weft reads whose a value is, not what a text says. A name of somebody else in a note of the person stays in the file, so the guide asks the owner to read it first.
+
 ## The erasure of a whole person (0148_person_erasure)
 
 **2026-12-25.** [Migration 0148](../packages/core/migrations/0148_person_erasure.sql) makes the erasure of a person take the data of the plugins too. Before, any plugin record stopped the request, and the owner had no way to end it.

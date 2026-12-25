@@ -81,6 +81,12 @@
   gap: var(--space-2);
   flex-wrap: wrap;
 }
+/* The two files of a person, one below the other on a phone. */
+.rights-files {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
 /* Note changes from light text on an accent to dark text on a light tile
    at phone width. Interpolating both colours would erase the contrast. */
 .contact__actions > .button--primary {
