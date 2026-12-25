@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 "use server";
 import {
+  checkOrder,
   confirmPluginDocument,
   documentList,
   documentSettings,
   originalDocument,
   previewPluginDocument,
+  previewProductionSheet,
   revokeQuoteShare,
   saveDocumentSettings,
   verifyDocumentCase,
+  withdrawOrderCheck,
 } from "@weft/core";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
@@ -89,6 +92,27 @@ export async function documentAction(_: DocumentState, data: FormData): Promise<
       revalidatePath("/vendite/quotes/" + quote);
       return { message: it ? "Verifica registrata." : "Review saved." };
     }
+    if (mode === "check") {
+      const { production } = await documentList(client, quote);
+      if (!production || !data.has("approve")) throw Error();
+      await checkOrder(client, quote, {
+        order: String(data.get("order")),
+        after: String(data.get("after") ?? "") || null,
+        notes: production.parts.flatMap(({ line, part }, i) => {
+          const text = String(data.get("note" + i) ?? "")
+            .replace(/\s+/g, " ")
+            .trim();
+          return text ? [{ line, part, text }] : [];
+        }),
+      });
+      revalidatePath("/vendite/quotes/" + quote);
+      return { message: it ? "Verifica del negozio registrata." : "Check of the shop saved." };
+    }
+    if (mode === "uncheck") {
+      await withdrawOrderCheck(client, quote, id);
+      revalidatePath("/vendite/quotes/" + quote);
+      return { message: it ? "Verifica ritirata." : "Check withdrawn." };
+    }
     if (mode === "original")
       return originalDocument(client, quote, id).then(
         (original) => ({ ...original, id }),
@@ -106,6 +130,14 @@ export async function documentAction(_: DocumentState, data: FormData): Promise<
       return { message: it ? "Link revocati." : "Links revoked." };
     }
     const jobs = pluginHostPool();
+    if (jobs && mode === "production")
+      return {
+        ...(await previewProductionSheet(client, jobs, quote, lang, {
+          orderId: String(data.get("order")),
+          check: id,
+        })),
+        pendingIssue: true,
+      };
     if (!jobs || mode !== "preview") throw Error();
     return {
       ...(await previewPluginDocument(
@@ -134,8 +166,27 @@ export async function documentAction(_: DocumentState, data: FormData): Promise<
           ? "Verifica il caso fiscale prima di emettere il documento."
           : "Verify the tax case before issue.",
       };
+    const code = (error as { code?: string } | null)?.code;
+    if (code === "P3941" && ["check", "production", "confirm"].includes(String(mode)))
+      return {
+        message: it
+          ? "Completa prima le parti aperte per la produzione."
+          : "Complete the parts that are open for production first.",
+      };
+    if (reason === "the check changed" || (code === "23505" && mode === "confirm"))
+      return {
+        message: it
+          ? "L’ordine o la verifica è cambiato nel frattempo. Ricarica la pagina."
+          : "The order or the check changed in the meantime. Load the page again.",
+      };
+    if (reason === "invalid note" || reason === "unprintable note")
+      return {
+        message: it
+          ? "Una nota è troppo lunga o ha un carattere che non si può stampare. La verifica non è registrata."
+          : "A note is too long or has a character that cannot be printed. The check is not saved.",
+      };
     // The page of the order names the parts. This message says only why nothing was made.
-    if ((error as { code?: string } | null)?.code === "P3941")
+    if (code === "P3941")
       return {
         message: it
           ? "Il documento per il fornitore aspetta: una parte della riga è ancora da completare sull’ordine."

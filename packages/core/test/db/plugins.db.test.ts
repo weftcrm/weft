@@ -2746,6 +2746,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0163_plugin_cards.sql",
     "packages/core/migrations/0164_address_suggestions.sql",
     "packages/core/migrations/0165_site_booking.sql",
+    "packages/core/migrations/0166_order_sheets.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6938,6 +6939,8 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.order_completions":
       "orderConfirmations exports the note of each completed part; its order holds the erasure for a contract review",
     "weft.order_revisions": "Quote export and contract review",
+    "weft.order_shop_checks":
+      "shopChecks exports each check with its notes; its order holds the erasure for a contract review",
     "weft.outbox": "Job scheduling and operational references",
     "weft.payment_events": "Quote export and contract review",
     "weft.person_appearance": "Staff accounts and authorization only",

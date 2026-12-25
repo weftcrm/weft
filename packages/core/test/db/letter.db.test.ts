@@ -96,6 +96,7 @@ import {
 import { type RightsReplica, replayRights, replicateRights } from "../../src/restore.ts";
 import { coreStores } from "../../src/rights.ts";
 import { createTestDatabase, openFullSession, type TestDatabase } from "../../src/testing.ts";
+import { beforeOrderSheets } from "./before-order-sheets.ts";
 import { mutateDocument } from "./document.mutants.ts";
 
 const passwordHash = async () => "hash-of-a-fixture-password";
@@ -3551,6 +3552,31 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
         "update weft.plugin_documents set created_at=now()-interval '16 minutes' where id=$1",
         [id],
       );
+    // Migration 0166 reads the checked lines too. This order has none: the source, what the plugin
+    // reads, the list of the page and the PDF are the ones of before, for the supplier too.
+    if (!process.env.WEFT_DOCUMENT_MUTANT) {
+      const made = async () => {
+        run.mockClear();
+        const { pdf } = await orderPreview();
+        await docs.previewPluginDocument(client, business, quote, "en", {
+          line: lines[0]!,
+          supplier: "Joinery",
+        });
+        const read = run.mock.calls.map(([, , work]) => "interaction" in work && work.interaction);
+        const { production, ...list } = await docs.documentList(client, quote);
+        expect(production ?? null, "nothing to check").toBeNull();
+        return {
+          pdf,
+          source: (await source({})).rows,
+          supplier: (await source({ ...lineSource, orderId: undefined })).rows,
+          read: read.map((one) => one && one.context),
+          list,
+        };
+      };
+      const after = await made();
+      expect(after.read, "both documents").toHaveLength(2);
+      expect(await beforeOrderSheets(admin, made), "as before 0166").toEqual(after);
+    }
     const oldOrder = await orderPreview();
     expect((await docs.documentList(client, quote)).originals).not.toContain(oldOrder.id);
     await expire(oldOrder.id);
@@ -3652,9 +3678,20 @@ it("freezes purchase choices and issues one preview per supplier line, bound to 
     await restrict(false);
     await assign(first.giulia.id);
     await refused(restricted.id);
-    await expect(
-      docs.verifyDocumentCase(seller, quote, orderId, { "Buyer code": "ABC" }),
-    ).rejects.toThrow();
+    // Who may update the order records the case. The right to read it is not enough.
+    const verify = () => docs.verifyDocumentCase(seller, quote, orderId, { "Buyer code": "ABC" });
+    const update = await fixture(
+      "delete from weft.role_grants where resource='quote' and operation='update' and role_id in (select role_id from weft.user_roles where user_id=$1) returning *",
+      [first.giulia.id],
+    );
+    await expect(verify(), "without the right to update").rejects.toThrow();
+    expect((await docs.documentList(seller, quote)).fiscal).toBeNull();
+    await fixture(
+      "insert into weft.role_grants select * from jsonb_populate_record(null::weft.role_grants,$1)",
+      [update],
+    );
+    await verify();
+    expect((await docs.documentList(seller, quote)).fiscal?.checked).toBe(true);
     expect(
       (
         await admin.query("select id from weft.private_assets where id=$1 or original=$2", [

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { randomUUID } from "node:crypto";
-import { checkStoredManifest } from "@weft/plugin-manifest";
+import { checkStoredManifest, type PluginManifest } from "@weft/plugin-manifest";
 import {
+  type CheckedLineData,
   MAX_RPC_BYTES,
   type OrderDocumentInput,
   type PurchaseSheet,
@@ -15,11 +16,19 @@ import { newCapabilityToken } from "./files.ts";
 import { pdfBytes } from "./letter.ts";
 import { runHostedPlugin } from "./plugin-runner/index.ts";
 import { loadPrivatePlugin, type PrivatePluginOptions } from "./plugins.ts";
-import { loadPrintTemplate, printContent } from "./print.ts";
+import { loadPrintFonts, loadPrintTemplate, printContent, printCoverage } from "./print.ts";
+import {
+  type ProductionSource,
+  productionGroups,
+  productionInput,
+  productionPdf,
+  type ShopNote,
+  UNSAFE_TEXT,
+} from "./production-sheet.ts";
 import { SHARE_ISSUED_REF } from "./quote-actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
 import { signedPrintInput } from "./quote-print.ts";
-import { quoteDocumentOf } from "./quotes.ts";
+import { type LineLabel, quoteDocumentOf } from "./quotes.ts";
 
 type Client = { pool: pg.Pool; companyId: string; actor: PersonActor };
 interface Source {
@@ -34,8 +43,36 @@ interface Source {
   sheets: (PurchaseSheet & { excluded: string[] })[];
   seconds: number;
   suppliers: string[];
+  /** Only when the order has checked lines of this plugin. */
+  checked?: (CheckedLineData & { line: string })[];
+}
+export interface ShopCheck {
+  id: string;
+  revision: number;
+  /** The check that stands now, for the order as it is. */
+  current: boolean;
+  by: string | null;
+  /** YYYY-MM-DD HH:MM, in the time of the company, as every moment here. */
+  at: string;
+  notes: ShopNote[];
+  withdrawnBy: string | null;
+  withdrawnAt: string | null;
+  sheet: { id: string; at: string; version: number } | null;
 }
 export interface DocumentList {
+  /** The checks of the shop, the last one first. Null for a person who may not update the order, and
+   * missing on a database without them. */
+  production?: {
+    order: string;
+    /** Whether this person may check the order and make its sheet now. */
+    open: boolean;
+    /** The order was cancelled, or it has no line any more. */
+    ended: boolean;
+    /** A part is still open for production. */
+    waits: boolean;
+    parts: { line: string; position: number; part: string | null; name: LineLabel | null }[];
+    checks: ShopCheck[];
+  } | null;
   fiscal: {
     revision: string;
     pack: string;
@@ -147,9 +184,7 @@ export function documentPages(output: unknown, allowed?: ReadonlySet<string>): s
       if (
         typeof line !== "string" ||
         !line.trim() ||
-        /[<>\p{Cc}\p{Cf}\p{Zl}\p{Zp}]|(?:[a-z][\w+.-]*:\/\/|www\.|mailto:|data:|javascript:)/iu.test(
-          line,
-        ) ||
+        UNSAFE_TEXT.test(line) ||
         (allowed && !allowed.has(line))
       )
         throw Error("invalid document");
@@ -158,6 +193,7 @@ export function documentPages(output: unknown, allowed?: ReadonlySet<string>): s
   }
   return output.pages;
 }
+const checkedData = ({ kind, values, parts }: CheckedLineData) => ({ kind, values, parts });
 async function orderInput(
   src: Source,
   quote: string,
@@ -177,14 +213,18 @@ async function orderInput(
   )
     throw Error("incomplete document");
   if (doc.lines.length > 100) throw Error("document limit");
-  const lines = content.lines.map((line, i) => ({
-    text: Object.values(line)
-      .filter((v) => v !== null)
-      .join(" · "),
-    technical:
-      sheets.find((s) => s.binding.lineId === doc.lines[i]?.id)?.binding ??
-      ("not_applicable" as const),
-  }));
+  const lines = content.lines.map((line, i) => {
+    const checked = src.checked?.find((one) => one.line === doc.lines[i]?.id);
+    return {
+      text: Object.values(line)
+        .filter((v) => v !== null)
+        .join(" · "),
+      technical:
+        sheets.find((s) => s.binding.lineId === doc.lines[i]?.id)?.binding ??
+        ("not_applicable" as const),
+      ...(checked ? { checked: checkedData(checked) } : {}),
+    };
+  });
   return {
     lang,
     order: {
@@ -205,37 +245,22 @@ async function orderInput(
     sheets,
   };
 }
-export async function previewPluginDocument(
-  client: Client,
+/** Runs the operation that the verified card of the source names, and gives its answer. */
+async function runDocument(
+  { pool, companyId, actor }: Client,
   jobs: pg.Pool,
-  quote: string,
-  lang: "en" | "it",
-  selection: { line: string; supplier: string } | { orderId: string },
-  options: PrivatePluginOptions = {},
+  source: { plugin: string; generation: string },
+  pick: (documents: NonNullable<PluginManifest["documents"]>) => string | undefined,
+  input: () => unknown,
+  options: PrivatePluginOptions,
 ) {
-  await requireSalesBarrier();
-  const supplier = "line" in selection;
-  const reference = randomUUID();
-  const opts = { ...selection, lang, reference };
-  const source = await request<Source>(client, "source", quote, opts);
-  if (!supplier && selection.orderId !== source.orderId) throw Error("stale document");
-  const { companyId, actor, pool } = client;
   const pkg = await loadPrivatePlugin(jobs, companyId, source.plugin, null, options);
   if (pkg?.answer !== "verified" || pkg.revision !== source.generation) throw Error("unavailable");
   const checked = checkStoredManifest(pkg.manifest);
   const policy = checked.ok ? checked.manifest.documents : undefined;
-  const operation = supplier ? policy?.supplierDocument : policy?.orderDocument;
+  const operation = policy && pick(policy);
   if (!operation) throw Error("unavailable");
-  const sheets = source.sheets.map(({ binding, payload }) => ({ binding, payload }));
-  const context: SupplierDocumentInput | OrderDocumentInput = supplier
-    ? {
-        lang,
-        selection: sheets[0]!.binding,
-        sheet: sheets[0]!,
-        supplierId: selection.supplier,
-        settings: { supplierIds: source.suppliers, durationSeconds: source.seconds },
-      }
-    : await orderInput(source, quote, lang, sheets);
+  const context = await input();
   documentBudget({ operation, values: {}, context });
   let output: unknown;
   const outcome = await runHostedPlugin(
@@ -258,7 +283,41 @@ export async function previewPluginDocument(
     options,
   );
   if (outcome !== "complete") throw Error("unavailable");
-  const pages = documentPages(output, supplier ? new Set(policy?.supplierRows) : undefined);
+  return { output, policy };
+}
+export async function previewPluginDocument(
+  client: Client,
+  jobs: pg.Pool,
+  quote: string,
+  lang: "en" | "it",
+  selection: { line: string; supplier: string } | { orderId: string },
+  options: PrivatePluginOptions = {},
+) {
+  await requireSalesBarrier();
+  const supplier = "line" in selection;
+  const reference = randomUUID();
+  const opts = { ...selection, lang, reference };
+  const source = await request<Source>(client, "source", quote, opts);
+  if (!supplier && selection.orderId !== source.orderId) throw Error("stale document");
+  const sheets = source.sheets.map(({ binding, payload }) => ({ binding, payload }));
+  const { output, policy } = await runDocument(
+    client,
+    jobs,
+    source,
+    (documents) => (supplier ? documents.supplierDocument : documents.orderDocument),
+    (): SupplierDocumentInput | Promise<OrderDocumentInput> =>
+      supplier
+        ? {
+            lang,
+            selection: sheets[0]!.binding,
+            sheet: sheets[0]!,
+            supplierId: selection.supplier,
+            settings: { supplierIds: source.suppliers, durationSeconds: source.seconds },
+          }
+        : orderInput(source, quote, lang, sheets),
+    options,
+  );
+  const pages = documentPages(output, supplier ? new Set(policy.supplierRows) : undefined);
   const bytes = await pdfBytes(supplier ? reference : "", [], pages);
   const saved = await request<{ id: string }>(
     client,
@@ -273,6 +332,57 @@ export async function previewPluginDocument(
     excluded: source.sheets.flatMap((s) => s.excluded),
     ...(supplier ? { reference } : {}),
   };
+}
+
+/** The shop checked the order: what the person saw, and a note for each side that needs one. */
+export async function checkOrder(
+  client: Client,
+  quote: string,
+  seen: { order: string; after: string | null; notes: ShopNote[] },
+) {
+  await requireSalesBarrier();
+  const covers = printCoverage(await loadPrintFonts());
+  if (seen.notes.some((note) => covers(note.text).length)) throw Error("unprintable note");
+  await request(client, "check", quote, {
+    revision: seen.order,
+    after: seen.after,
+    notes: seen.notes,
+  });
+}
+export async function withdrawOrderCheck(client: Client, quote: string, id: string) {
+  await requireSalesBarrier();
+  await request(client, "uncheck", quote, { id });
+}
+export async function previewProductionSheet(
+  client: Client,
+  jobs: pg.Pool,
+  quote: string,
+  lang: "en" | "it",
+  selection: { orderId: string; check: string },
+  options: PrivatePluginOptions = {},
+) {
+  await requireSalesBarrier();
+  const opts = { ...selection, lang, reference: randomUUID() };
+  const source = await request<ProductionSource>(client, "source", quote, opts);
+  const { shop } = source;
+  const { output } = await runDocument(
+    client,
+    jobs,
+    source,
+    (documents) => documents.productionDocument,
+    () => productionInput(shop, lang),
+    options,
+  );
+  const answer = productionGroups(output, shop);
+  const bytes = await productionPdf(shop, answer, lang);
+  const saved = await request<{ id: string }>(
+    client,
+    "preview",
+    quote,
+    { ...opts, digest: source.digest, answer },
+    bytes,
+  );
+  return { ...saved, pdf: bytes.toString("base64") };
 }
 export async function confirmPluginDocument(
   client: Client,

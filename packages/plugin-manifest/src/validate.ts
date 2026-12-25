@@ -197,6 +197,8 @@ export interface PluginManifest {
   readonly fiscalIdentifiers?: readonly string[];
   readonly documents?: {
     readonly orderDocument?: string;
+    /** The rows of the production sheet, from the checked lines of an order. For the staff only. */
+    readonly productionDocument?: string;
     readonly supplierDocument?: string;
     readonly technicalKinds?: readonly string[];
     readonly purchaseFields?: readonly string[];
@@ -1359,9 +1361,9 @@ export function checkStoredManifest(
   const docs = manifest.documents;
   if (
     docs &&
-    ((!docs.orderDocument && !docs.supplierDocument) ||
+    ((!docs.orderDocument && !docs.supplierDocument && !docs.productionDocument) ||
       (docs.supplierDocument && (!docs.supplierRows?.length || !docs.purchaseFields?.length)) ||
-      [docs.orderDocument, docs.supplierDocument].some(
+      [docs.orderDocument, docs.supplierDocument, docs.productionDocument].some(
         (ref) =>
           ref &&
           !manifest.actions.some(

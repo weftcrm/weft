@@ -106,6 +106,18 @@ export function workshopFiles(directory: string, executable = true) {
   };
 }
 
+/** The files of a package with `shelf.json` that also makes the two sheets of an order. */
+export function withSheets<T extends { "manifest.json": string }>(files: T) {
+  const manifest = JSON.parse(files["manifest.json"]);
+  for (const id of ["workshop.order", "workshop.production"])
+    manifest.actions.push({ id, version: 1, risk: "read", effects: [] });
+  manifest.documents = {
+    orderDocument: "workshop.order@1",
+    productionDocument: "workshop.production@1",
+  };
+  return { ...files, "manifest.json": JSON.stringify(manifest) };
+}
+
 /** The files of a package that also makes one personal document, the plan of the panels. */
 export function withDocument<T extends { "manifest.json": string }>(files: T, directory: string) {
   const manifest = JSON.parse(files["manifest.json"]);

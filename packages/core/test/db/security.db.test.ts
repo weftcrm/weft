@@ -321,6 +321,7 @@ describe("row-level security", () => {
       "order_completions",
       "order_document_checks",
       "order_revisions",
+      "order_shop_checks",
       "outbox",
       "payment_events",
       "person_appearance",
