@@ -3,13 +3,18 @@
 import {
   ACTIVE_CUSTOMERS,
   AFTER_SALES,
+  type ChannelKind,
   CONVERSATIONS_ID,
   listApproved,
   listConversationAlerts,
-  listConversationThreads,
+  listConversationChannels,
   mailStatus,
   readCallsToday,
   readContactFiles,
+  readContacts,
+  readConversationQueue,
+  readConversationStart,
+  readConversationState,
   readConversationThread,
   readTeam,
   webReviews,
@@ -19,7 +24,7 @@ import { notFound } from "next/navigation";
 import { requestLocale } from "../../../i18n/request";
 import { translator } from "../../../i18n/translate";
 import { instanceCompanyId } from "../../../lib/company";
-import { CHANNELS_PATH, inboxNotice } from "../../../lib/conversations";
+import { CHANNELS_PATH, INBOX_PATH, inboxNotice } from "../../../lib/conversations";
 import { businessPool } from "../../../lib/database";
 import { readPluginMenuView } from "../../../lib/plugins-menu";
 import { reminderText } from "../../contacts/[id]/activities";
@@ -29,6 +34,7 @@ import { Queue } from "../after-sales";
 import { ConversationsInbox } from "../conversations/inbox";
 
 export const dynamic = "force-dynamic";
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export async function generateMetadata({
   params,
@@ -55,6 +61,10 @@ export default async function PluginMenuPage({
     focus?: string;
     page?: string | string[];
     channel?: string | string[];
+    view?: string | string[];
+    phone?: string | string[];
+    write?: string | string[];
+    who?: string | string[];
     thread?: string | string[];
     notice?: string | string[];
   }>;
@@ -73,7 +83,7 @@ export default async function PluginMenuPage({
   const company = instanceCompanyId();
   if ((active || conversations) && (!pool || !company)) notFound();
   const query = await searchParams;
-  const rawPage = active || pluginId === AFTER_SALES ? query.page : undefined;
+  const rawPage = active || conversations || pluginId === AFTER_SALES ? query.page : undefined;
   if (rawPage !== undefined && (typeof rawPage !== "string" || !/^[1-9]\d{0,6}$/.test(rawPage)))
     notFound();
   const page = Number(rawPage ?? 1);
@@ -82,30 +92,58 @@ export default async function PluginMenuPage({
   let inbox: Omit<Parameters<typeof ConversationsInbox>[0], "t"> | null = null;
   if (conversations && pool && company) {
     const channelParam = typeof query.channel === "string" ? query.channel : "all";
-    const [kindRaw, lineKeyRaw] = channelParam.includes(":") ? channelParam.split(":") : [];
-    const kind =
-      kindRaw === "email" ||
-      kindRaw === "simulated" ||
-      kindRaw === "whatsapp_business" ||
-      kindRaw === "whatsapp_web"
-        ? kindRaw
-        : undefined;
+    const [, kind, lineKey] =
+      /^(email|simulated|whatsapp_business|whatsapp_web):([a-z][a-z0-9_-]{0,63})$/.exec(
+        channelParam,
+      ) ?? [];
+    const filters = {
+      search: typeof query.q === "string" ? query.q.trim().slice(0, 200) : "",
+      channel: kind ? channelParam : "all",
+      archived: query.view === "archived",
+      page,
+    };
     const threadParam = typeof query.thread === "string" ? query.thread : undefined;
     const scope = { business: pool, companyId: company, actor: person };
-    const [threadsPage, selected, alerts, mailPending, reviews] = await Promise.all([
-      listConversationThreads(pool, company, person, {
-        ...(kind ? { kind } : {}),
-        ...(lineKeyRaw ? { lineKey: lineKeyRaw } : {}),
+    const phone = typeof query.phone === "string" ? query.phone.trim().slice(0, 40) : "";
+    const [queueRows, channels, selected, state, alerts, mailPending, reviews] = await Promise.all([
+      readConversationQueue(pool, company, person, {
+        ...(kind && lineKey ? { kind: kind as ChannelKind, lineKey } : {}),
+        search: filters.search,
+        archived: filters.archived,
+        page,
       }),
+      listConversationChannels(pool, company, person),
       threadParam ? readConversationThread(pool, company, person, threadParam) : null,
+      threadParam ? readConversationState(pool, company, person, threadParam, phone) : null,
       listConversationAlerts(pool, company, person),
       mailStatus(scope),
       webReviews(scope),
     ]);
     const queue = selected?.queue;
+    const wanted = !selected && typeof query.write === "string" ? query.write : "";
+    const who = typeof query.who === "string" ? query.who.trim().slice(0, 200) : "";
+    const start = UUID.test(wanted)
+      ? await readConversationStart(pool, company, person, wanted)
+      : null;
     inbox = {
-      threads: threadsPage.rows,
+      locale,
+      me: person.id,
+      queue: queueRows,
+      channels,
+      filters,
       selected,
+      state,
+      phone,
+      write: wanted
+        ? {
+            search: who,
+            start,
+            contacts:
+              who && !start
+                ? await readContacts(pool, company, person, { search: who, limit: 20 })
+                : [],
+          }
+        : null,
       alerts,
       reviews,
       mailPending: mailPending ?? 0,
@@ -125,7 +163,6 @@ export default async function PluginMenuPage({
               ({ id, displayName }) => ({ id, displayName }),
             )
           : [],
-      activeChannel: kind && lineKeyRaw ? `${kind}:${lineKeyRaw}` : "all",
       notice: inboxNotice(query.notice),
     };
   }
@@ -147,9 +184,14 @@ export default async function PluginMenuPage({
           )}
         </div>
         {conversations ? (
-          <a className="button" href={CHANNELS_PATH}>
-            {t("channels.title")}
-          </a>
+          <div className="page__actions">
+            <a className="button button--primary" href={`${INBOX_PATH}?write=1#conversation`}>
+              {t("conversations.write.title")}
+            </a>
+            <a className="button" href={CHANNELS_PATH}>
+              {t("channels.title")}
+            </a>
+          </div>
         ) : null}
       </header>
       <section className="card">

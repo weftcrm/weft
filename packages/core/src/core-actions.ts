@@ -2196,10 +2196,12 @@ const CORE = createActionRegistry([
   ...[
     "queue.assign",
     "queue.claim",
+    "queue.cleared",
     "queue.join",
     "queue.link",
     "queue.oppose",
     "queue.release",
+    "queue.restored",
     "queue.save",
     "mailbox.saved",
     "mail.linked",

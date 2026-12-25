@@ -1,9 +1,62 @@
 ---
 title: Conversations
-description: Multi-channel threads, shared templates and quick replies, text-free alerts, and historical archive imports.
+description: The queue of conversations with who has waited longest first, shared templates and quick replies, text-free alerts, and historical archive imports.
 ---
 
 Install **Conversations** (`com.weft.conversations`) independently in **Settings → Plugins**. Its bilingual menu opens `/plugins/com.weft.conversations`, and its contact tab links to the latest visible threads, including merged history.
+
+## The queue
+
+The page starts with who is waiting. The person who has waited longest is on top, and the line above the list says how many conversations wait and since when. The others follow, from the newest message.
+
+A conversation waits from the first message of the customer that nobody answered:
+
+- A reply takes it out of the queue when it left, or when nobody can tell whether it arrived. In that second case the row says so and asks you to look at the phone.
+- A reply that did not leave answers nobody. The conversation stays in the queue, and the row says what happened and what to do.
+- An appointment reminder or a step of a sequence is not a reply. The customer still waits.
+- After a STOP nobody owes a reply, so the conversation leaves the queue. If the person writes again, it comes back and says that Weft may not write to them. A person can call.
+- Imported history never waits.
+
+A person who writes on two channels appears twice, once for each conversation. **New** marks a conversation with an alert that you have not opened yet.
+
+Search by name, phone number or email address. The search covers every conversation you may see, not only the 50 on the page. It never searches inside messages. You can also choose one channel, or see the archived conversations.
+
+### The text of the last message
+
+The list shows no text at first, and the text does not reach the browser. **Show the text of the last message**, above the list, turns it on for you alone. Your choice stays after you sign out and on your other devices. A message that you may not open shows as **Restricted message**. The subject of an email appears only if you may open every message of that conversation.
+
+### The customers of a colleague
+
+You may read the page and the notes of a customer that a colleague follows. In that case the queue tells you that the customer is waiting, on which channel, for how long and who follows them. It does not show the text or say that one exists, and the conversation does not open, whatever you chose for the text. You can open the contact. If you may give the contacts of that site, you can take charge of the customer from there.
+
+You see nothing of a customer that you may not read, and the number of waiting conversations does not count them.
+
+### The open conversation
+
+A conversation opens beside the queue, or in its place on a phone. Each message says who wrote it, when, and what happened to it: **Leaving**, **Sent**, **Delivered**, **Read**, **Did not leave** or **We do not know if it arrived**. The last two say what to do. When you cannot reply, one line gives the reason in place of the reply form.
+
+After a reply, **Next** opens the customer who has waited longest among the others.
+
+**No reply needed** takes the conversation out of the queue until the customer writes again. The conversation says who did it and when, and **Put back in the queue** undoes it. Whoever may reply may do both.
+
+Under **Who is it?** you choose the contact of an unknown sender by name. The choice holds only contacts that you follow with the same number or address. If the line does not give the number, enter the one that the person told you.
+
+Under **Other actions** you find the rest of what you may do: release the conversation, choose who follows it, record that the person wants no more messages, or join another open conversation with the same number.
+
+### Write to a contact first
+
+**Write to a contact** starts from a search by name, number or address. Choose the contact, and the page lists the channels. An open channel shows the number and a **Write** button. A closed channel says why in one line:
+
+- The line is off, or it may not send.
+- You are not one of the people of that line, or a colleague follows the contact.
+- The contact has no phone number with a country code.
+- The contact asked not to receive messages. You can call.
+- There is no consent to receive messages on that line.
+- The channel can only answer. This is always so for a mailbox and for WhatsApp Web.
+
+**Write** opens the conversation, or the one that is already open. Nothing leaves until you choose an approved template and send it, with the checks in [Replies and consent](#replies-and-consent). A conversation without a message does not appear in the list.
+
+This needs migration `0158_conversation_start`. Before it, choosing a contact opens nothing.
 
 ## Set up the channels
 
@@ -28,14 +81,14 @@ Out of the box, Conversations includes a simulated channel adapter with an email
 
 Every message is classified locally from its origin and label without calling an external model. Inbound messages and replies default to restricted. Explicitly operational messages follow contact visibility. Only owners and site managers can simulate deliveries or manage shared templates and lines. Unlinked threads are assigned to the receiving operator. Messages with health or uncertain labels are marked restricted and linked through `weft.record_subjects`:
 
-- List views never show message body previews.
+- The list shows the text of the last message only to a person who turned it on, and only where that person may open the message. See [The text of the last message](#the-text-of-the-last-message).
 - Restricted message bodies are readable only by the current assignee of the linked contact(s), even for owners, until an authorized assignee reclassifies the message with a recorded reason via `weft.review_record`.
 - Service alerts (`weft.conversation_alerts`) store only the recipient, thread reference, and unread count — never customer text or excerpts — and re-check live contact visibility on every read. Moving a contact to another site immediately hides both the alert and the thread from the previous site.
 - Unlinked inbound messages run the company-wide duplicate check and show only the minimal cross-site notice (site name and assignee name) when a match exists in another site.
 
 ## Replies stopped by a hand-over
 
-A reply is saved first and handed to its channel after. When its contact is [given to a colleague](/docs/crm/contacts#give-a-contact-to-a-colleague) between the two, the reply does not leave. The thread shows it as failed, with "Not sent: the contact passed to another person first." The person in charge now, on a line they use, can choose **Send again** while the line accepts a reply. Weft sends the same text and file once, as a new message in their name.
+A reply is saved first and handed to its channel after. When its contact is [given to a colleague](/docs/crm/contacts#give-a-contact-to-a-colleague) between the two, the reply does not leave. The conversation shows **Did not leave**, with "The contact passed to another person before it was sent." The person in charge now, on a line they use, can choose **Send again** while the line accepts a reply. Weft sends the same text and file once, as a new message in their name.
 
 A reply that was already handed to its channel stays as it is, also when its outcome is uncertain. **Send again** is not offered for a quote letter, an appointment reminder or an approved WhatsApp template: send those again from their own place.
 
@@ -90,7 +143,7 @@ Apply migration `0102_conversation_mail` and install **Conversation email** (`co
 
 The owner sees a bell notification once per mailbox blockage and a count in Conversations and in **Settings → Channels**. The quarantine defaults to 30 days, configurable per mailbox. The worker warns the owner at least 24 hours before erasing pending mail. Delivery immediately clears the inbox payload and preserves the event key for deduplication. No sender, subject or message appears in that warning. Correct the operator assignment or site access and save the mailbox again to process held arrivals. This does not transfer previously delivered threads. The operator can link an unlinked thread to an assigned contact at that site with the same email address.
 
-The gateway sends signed JSON events to the dedicated `/api/connectors/mail` endpoint, using connector `conversation_mail` and action `receive`. Configure its HTTPS origin and token in Settings. A message carries `kind: "message"`, `to` (the mailbox), `from`, `messageId` in angle brackets, `body`, and a required boolean `authenticated`. Set it to true only for an aligned DMARC pass. Missing or false values create a separate unverified thread even with valid references. The operator must verify the sender independently and confirm in the thread or explicitly link a matching contact before replying. An objection still blocks replies even without authentication.
+The gateway sends signed JSON events to the dedicated `/api/connectors/mail` endpoint, using connector `conversation_mail` and action `receive`. Configure its HTTPS origin and token in Settings. A message carries `kind: "message"`, `to` (the mailbox), `from`, `messageId` in angle brackets, `body`, and a required boolean `authenticated`. Set it to true only for an aligned DMARC pass. Missing or false values create a separate unverified thread even with valid references. The operator must verify the sender independently, then confirm in the conversation or choose the matching contact, before replying. An objection still blocks replies even without authentication.
 
 Optional fields include `subject`, `inReplyTo`, `references` (oldest first) and `attachments`, an array of objects with filename `name` and base64 bytes `data`. A single legacy `attachment` also works. A file can accompany an empty body. Long bodies end in `[…]` at 10,000 characters. Incoming originals use private file storage and the configured original import limit (64 MiB by default). A larger file leaves a size notice in the thread. Download access follows the live thread and subject checks. The gateway accepts up to 40 MiB of JSON per event. Larger bodies return 413. Two mail requests can run per process. Retry 503 responses after the indicated delay. Invalid JSON or an invalid mailbox returns 422. Both increment the owner’s text-free failure count. Retry a corrected event with the same event ID. A missing or malformed Message-ID gets a stable internal ID from the signed event and starts an independent thread. Subject controls become spaces, body NULs are removed and international domains use ASCII encoding. Unusable senders or malformed files keep the signed envelope in quarantine.
 
@@ -108,7 +161,7 @@ Subscribe to messages at `https://example.test/api/connectors/whatsapp?account=1
 
 ### Working a line
 
-Each line has its own queue. Operators need the site, contact name and phone read access, and permission to update notes. A single eligible assignee receives a known contact's messages. If several people share a number and have the same eligible assignee, that operator chooses the contact before linking. Otherwise an operator claims the unknown sender. Only one claim can succeed. Release returns an unlinked thread to the queue. The owner and site manager can reassign it. Linked history follows the contact's assignee. After linking a separate thread to the same contact, use its thread ID to join the histories explicitly.
+Each line has its own queue. Operators need the site, contact name and phone read access, and permission to update notes. A single eligible assignee receives a known contact's messages. If several people share a number and have the same eligible assignee, that operator chooses the contact before linking. Otherwise an operator claims the unknown sender. Only one claim can succeed. Release returns an unlinked thread to the queue. The owner and site manager can reassign it. Linked history follows the contact's assignee. Two open conversations with the same number stay apart until a person joins them under **Other actions**. A conversation with a message that is still leaving, or whose outcome is unknown, cannot join.
 
 A line with no eligible operator holds arrivals and alerts the owner without an excerpt. Restoring access lets the worker retry. Saving the line also retries a batch. Locations, shared contacts, reactions and unsupported message types appear in the thread. An edit replaces the old text. A deletion leaves a marker, erases the text and private attachment, and invalidates outstanding download links. It also clears quarantined bytes and blocks late downloads. The owner can download malformed entries as newline-delimited JSON from the account settings. Keep the download private. Unknown statuses and unrelated updates increment a counter without storing their text. Delivery clears the event payload. Quarantine defaults to 30 days, with an owner notice at least one day before removal.
 
@@ -120,7 +173,7 @@ Upload files on the linked contact's private files page, then select them in the
 
 Delegation starts off. Enable replies per line and enter the consent purpose used by the consent provider. The owner can revoke delegation independently of the current operators. Within 24 hours of the last customer message, the assigned operator may reply unless the sender has opted out. Outside that window choose an approved template and language. The picker follows all provider pages and excludes paused, pending and rejected translations. Review the contact values, correct header, body and button parameters and check the preview. Fill every field. For a document header select a PDF. If the approved definition changes, reload before sending. The server checks approval with the provider and requires a linked contact, matching number and active consent evidence for the configured purpose. Record an opt-out on the thread to stop further sends. Subscribe to `user_preferences` for customer marketing preferences. A signed marketing stop or delivery error 131050 blocks the associated phone and business-scoped ID. Only a newer explicit customer request to resume clears the provider stop. A manual opt-out remains in force. Resuming does not grant consent.
 
-An opaque business-scoped user ID (BSUID, up to 256 characters) is scoped to a business portfolio. The provider assigns distinct IDs across portfolios. All lines and accounts in the same portfolio recognize the same ID for suppression within one company. Parent identifiers and phone associations are retained as tenant-specific digests. Replies to a BSUID use `recipient`, while phone numbers use `to`. Without a phone number the sender starts unlinked. Enter a caller-supplied number as international digits when linking. Opt-outs follow all associated numbers and identifiers in both directions. As a precaution, a stop also covers the parent BSUID. A customer resume applies only to the sender and the phone number in that event. A phone-less identity alone cannot initiate a new conversation. A reply context is available to consent handlers. The channel never interprets the text as consent.
+An opaque business-scoped user ID (BSUID, up to 256 characters) is scoped to a business portfolio. The provider assigns distinct IDs across portfolios. All lines and accounts in the same portfolio recognize the same ID for suppression within one company. Parent identifiers and phone associations are retained as tenant-specific digests. Replies to a BSUID use `recipient`, while phone numbers use `to`. Without a phone number the sender starts unlinked. When linking, enter the number that the person told you, with its country code. Opt-outs follow all associated numbers and identifiers in both directions. As a precaution, a stop also covers the parent BSUID. A customer resume applies only to the sender and the phone number in that event. A phone-less identity alone cannot initiate a new conversation. See [Write to a contact first](#write-to-a-contact-first). A reply context is available to consent handlers. The channel never interprets the text as consent.
 
 Check the thread after reconnecting. An uncertain result means the provider might have accepted the send. Do not send it again. A receipt can arrive before the send response. Later lower delivery states cannot replace a read receipt.
 

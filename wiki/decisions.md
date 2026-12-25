@@ -1787,6 +1787,21 @@ Heavy images are left for later, as a separate signed pack. They can arrive thro
 - The functions of before keep their signature and call the new ones. **Rejected:** a changed signature, because the process checks its grants at each connection and a new process would not start on a database without 0155.
 - The day reads the entries in order and checks the rights only until the page is full, and the marks check each contact once. The measure is in [Testing](./testing.md#the-agenda-of-the-shop-0155_shop_agenda).
 
+## The conversations are a queue by waiting time
+
+**2026-12-25.** The page of Conversations starts from who has waited longest, and a message that did not leave waits like a customer ([0157](../packages/core/migrations/0157_conversation_queue.sql)).
+
+- **The times come from the messages.** `weft.conversation_queue_times` computes both waits of a conversation, and a trigger on the messages stores them. The upgrade uses the same function for the conversations from before. `awaiting_reply` stays as it is, for the alert after some minutes: it does not know a failed reply, a reminder or a change of a message.
+- **An uncertain reply counts as an answer.** Writing again could send it twice. The row says that nobody knows whether it arrived.
+- **Old failures stay out on the day of the upgrade.** A failure older than a week that nobody waits for would jump to the top. The upgrade draws a line under it, without a person's name.
+- **"No reply needed" belongs to who may answer.** It moves the line under the messages of today. A new message is after the line, so the customer comes back without any other rule.
+- **The text stays in the database until a person asks.** The choice belongs to the person and not to the session. When it is off, the function returns neither the text nor the fact that a message is restricted.
+- **The customer of a colleague is a smaller row.** The owner chose to show who reads the name and the notes of a customer that this customer waits, and who follows them. `weft.conversation_row_access` decides it once, for the rows and for the numbers. The row says nothing of a text or of a message that did not leave, and it has no id of the conversation. **Rejected:** counting the hidden conversations. A number would tell that a customer exists to a person who may not read them.
+- **The search asks only what the person reads.** A hidden phone number never decides whether a row is there.
+- **An open conversation never asks for an ID.** `weft.conversation_thread_state` gives the contacts and the other conversations that the person may choose today, from the same rules that check the choice. A number that the line hides is still typed by the person, because offering a contact for it would tell whose number it is.
+- **Writing first adds a door, not a right.** `weft.conversation_start` ([0158](../packages/core/migrations/0158_conversation_start.sql)) asks `weft.wa_allowed`, the rule of an approved template in an old conversation, about the conversation as it would be. The message then leaves by the same path, with the same checks. **Rejected:** an own rule for the first message. Two rules would part one day.
+- **A mailbox and WhatsApp Web stay closed for a first message.** They only answer since 0102 and 0118. The page says so in place of a button that fails.
+
 ## Settings says what each plugin does
 
 **2026-12-25.** Settings, Plugins shows one sentence for each plugin, grouped by the work of the shop. What needs a repair comes before every group. The technical name is only in the details.
