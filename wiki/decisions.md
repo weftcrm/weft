@@ -314,7 +314,7 @@ The runtime pool checks every new connection. It refuses an unexpected or switch
 **Limits:**
 
 - Every contact change of a company waits for the team lock, as team changes do. That is enough for one company of a few people; a finer lock can come when the load asks for it.
-- A contact cannot be changed, reassigned, shared or deleted yet, and neither action has an inverse (S19 brings undo for the actions that declare one). A note is never edited: a later note corrects it.
+- A contact cannot be changed, shared or deleted yet, and neither action has an inverse (S19 brings undo for the actions that declare one). Giving it to a colleague came with 0136 (see [A contact passes to a colleague in one transaction](#a-contact-passes-to-a-colleague-in-one-transaction)). A note is never edited: a later note corrects it.
 - The search reads every contact of the company the person may see, with no text index, for each page. A page goes on by name and id, so a contact added or renamed between two pages can be met twice or not at all, as in any list that goes on by key.
 - Moving a person to another site does not close their sessions: the next read or change answers with the sites they have then.
 - An email address is kept in ASCII: a domain written with accents is stored and shown in its IDNA form (`xn--...`), converted by Node's `domainToASCII()` label by label. Local parts beyond ASCII (SMTPUTF8) and quoted local parts are refused; they can come when a mail path that sends to them does. The check of `weft.contact_channels` is of shape only: the database has no IDNA, so it keeps an `xn--` label that does not decode, which core, the one path that writes an address, refuses. A search that is a whole address is converted the same way before it reaches the database.
@@ -1559,6 +1559,33 @@ The address of a proposal is not signed. It is a form that is already filled in,
 The opening message carries `view: "full"`. A second window with the scene alone is not built. It needs a page that opens the same screen with another `view`, without calls, proposals or a name, its own check of the rights, and a small message of state that Weft passes between two windows of one person.
 
 Heavy images are left for later, as a separate signed pack. They can arrive through the same message channel, so nothing of this design has to change.
+
+## A contact passes to a colleague in one transaction
+
+**2026-12-24.** The person in charge of a contact, the owner or the site manager gives it to a colleague of its site. `weft.contact_hand_over` ([0144](../packages/core/migrations/0144_contact_handover.sql)) is the only function that does it. It changes the assignee and moves the open tasks, the future calls and meetings, the open after-sales cases and the sequences of the former person. It ends that person's quote links, signing requests and record shares, stops their replies that have not left, takes the contact out of the Meta queue and writes one notification for each of the two people. The action `core.contact.handed_over@1` keeps from whom, to whom, the reason and the ids of what moved for 365 days.
+
+**Reason:** access follows the assignee, so a change of the assignee alone would leave work on an agenda that nobody reads any more. One function for every movement means that a later way to pass a contact cannot forget one. Its reason is `given`. Taking a contact will add a second reason to the same function.
+
+- The right is an update field of its own, `assignee`, as the relations are. Adding it changes no rule that asks for every field of a contact, and no visibility.
+- `weft.contact_receiver_allowed` decides who can receive: active, at the site of the contact, with a role that reads and updates its notes and activities. A contact with an open personal data request goes to an owner only, because the owner in charge closes that request.
+- An owner or a site manager may give a contact to themselves, and so read its restricted text. The former person gets the notification in any case.
+- The call names the person in charge that the page showed. If the contact passed to someone else first, the function refuses with 55006 and the page says who has it now. A person who can no longer read the contact learns that name only if they had the contact themselves in the last hour.
+- Relatives are follow-up calls of the same action, each with its own fact, in the same transaction. They pass all or none. The call carries the list the page showed, and the function reads the links again under the lock: a different list refuses everything (55006, constraint `family`). When the giver cannot give one relative, the page gets no list at all and does not say who or why.
+- No movement asks a function that filters what somebody reads. `weft.contact_handover_left` counts the rows still in the name of the former person at the end, and one row refuses the whole hand-over (55006, constraint `stays`). The rights on a case come from `weft.after_access_rights`, which does not look at the state of the plugin: work moves also while a plugin is off.
+- The confirmation and the save ask the same question about a line, `weft.contact_line_open`, also for a sequence without a thread.
+- A reply still `queued` becomes `failed` with `web_failure` `handed_over`. The sender claims only a queued reply, under the same team lock, so a reply leaves or stops and never both. Sending again is a new message whose key names the stopped one, so it goes once.
+- Only who has every contact named by a restricted activity reads it (0097). An open one that also names a contact outside the hand-over would be lost to everybody, so `weft.contact_shared_work` finds it before the move: it goes to the first of the other contacts, by id, with the former person, and its links to the contacts that pass get an `ended_at`. The fact of the hand-over keeps `stays:` with the id of the activity. An activity that nobody read before is not touched and not counted. When a merge is undone after a hand-over, an open activity that names both contacts keeps only the link to the one it goes with.
+- A change of the person in charge closes every open consent request of the contact, whoever made it (0109). The hand-over keeps that rule.
+- The triggers that a hand-over passes (a restricted activity, one notification instead of many) recognise it by its own row in `weft.team_effects`, which only `weft.team_effect` writes. A setting of the session would be a door for any other call.
+- The undo of a merge compares the rows the merge moved. A hand-over refreshes that mark on the rows that were intact, so its own change does not block the undo, and a change made by a person still does. When the merge is undone, open activities and cases that go back also return to the person of that contact.
+- The undo is the same action the other way. It is offered on the latest hand-over only, and it asks the same questions about the person who gets the contact back.
+
+**Limits:**
+
+- The mailbox of the former person stays closed to the new one.
+- A restricted activity that also names a contact of another person stays closed to the new one.
+- Contacts pass one at a time with their relatives, up to 10. There is no list for a colleague who leaves.
+- External assistants cannot call the action.
 
 ## A personal document is a checked tree that never changes
 

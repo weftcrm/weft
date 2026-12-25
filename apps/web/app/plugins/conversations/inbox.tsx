@@ -9,6 +9,7 @@ import {
   type ConversationSequenceRow,
   type ConversationThreadDetail,
   type ConversationWaitRule,
+  canSendAgain,
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
   type MailSettingsView,
@@ -31,6 +32,7 @@ import {
   saveWaitRuleAction,
   saveWebLineAction,
   saveWebReminderAction,
+  sendAgainAction,
   sendReplyAction,
   simulateInboundAction,
   toggleChannelAction,
@@ -169,6 +171,10 @@ export function ConversationsInbox({
     </form>
   );
   const clientKey = `reply-${randomUUID()}`;
+  const canReply =
+    !selected?.queue ||
+    (selected.queue.mine &&
+      !(selected.channelKind === "whatsapp_web" && selected.state === "archived"));
   const allTemplates = templates.length > 0 ? templates : DEFAULT_QUICK_REPLIES;
 
   return (
@@ -733,8 +739,22 @@ export function ConversationsInbox({
                 ) : null}
                 {msg.webFailure ? (
                   <p role="alert">
-                    {msg.webFailure === "limit" ? t("webLine.limit") : t("webLine.blocked")}
+                    {msg.webFailure === "limit"
+                      ? t("webLine.limit")
+                      : msg.webFailure === "handed_over"
+                        ? t("conversations.message.handed_over")
+                        : t("webLine.blocked")}
                   </p>
+                ) : null}
+                {canReply &&
+                (!selected.queue || selected.queue.withinWindow) &&
+                canSendAgain(msg) &&
+                !selected.messages.some((other) => other.clientKey === `again:${msg.id}`) ? (
+                  <form action={sendAgainAction}>
+                    <input type="hidden" name="threadId" value={selected.id} />
+                    <input type="hidden" name="messageId" value={msg.id} />
+                    <button type="submit">{t("conversations.message.again")}</button>
+                  </form>
                 ) : null}
                 {msg.skipped?.length ? (
                   <p role="alert">
@@ -880,9 +900,7 @@ export function ConversationsInbox({
               <button type="submit">{t("conversations.reply.submit")}</button>
             </form>
           ) : null}
-          {!selected.queue ||
-          (selected.queue.mine &&
-            !(selected.channelKind === "whatsapp_web" && selected.state === "archived")) ? (
+          {canReply ? (
             <form className="form" action={sendReplyAction} data-testid="conversations-reply-form">
               <input type="hidden" name="threadId" value={selected.id} />
               {selected.lineKey.startsWith("mail_") ? (

@@ -215,6 +215,8 @@ it("gives the technical holder no new work", async () => {
   const { rows } = await own(
     `select jsonb_build_object(
        'activity_assignee_allowed',weft.activity_assignee_allowed($2,$1),
+       'contact_receiver_allowed',weft.contact_receiver_allowed($1,jsonb_populate_record(null::weft.contacts,
+         jsonb_build_object('company_id',$3::uuid,'id',gen_random_uuid(),'site_id',$4::uuid,'assignee',$2::uuid))),
        'import_person_in_company',weft.import_person_in_company($3,$1,null),
        'mail_operator',weft.mail_operator($1,$4),
        'meta_agent',weft.meta_agent($1,$4),
@@ -236,6 +238,7 @@ it("gives the technical holder no new work", async () => {
     "calendar_job", // the person of the calendar
     "calendar_web", // the person of the session
     "contact_create", // the person of the session
+    "contact_unmerge_work", // the person of the contact that returns to them
     "conversation_sequences_prepare", // the author, who must be active
     "record_contract_write_base", // the person of the session
     "web_restart", // the same holder, in the thread that replaces the old one
@@ -262,6 +265,7 @@ const READERS: Record<string, string> = {
   "shows the name beside the work it holds":
     "contact_duplicate_check contact_duplicates_for person_name_for",
   "says who may see a fact about a person": "record_scope",
+  "asks contact_receiver_allowed for each person": "contact_handover_for",
 };
 it("knows every function that reads or changes people", async () => {
   const { rows } = await own(

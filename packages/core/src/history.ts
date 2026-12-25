@@ -46,6 +46,8 @@ export interface RecordHistory {
     readonly originalOccurredAt?: string | null;
     readonly canUndo: boolean;
     readonly custom?: { readonly label: string; readonly value: string | null };
+    /** Who gave up the contact and who received it, as the viewer may name them. */
+    readonly handover?: { readonly from: string | null; readonly to: string | null };
   })[];
   readonly next: string | null;
   readonly timeZone: string;

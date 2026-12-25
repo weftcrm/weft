@@ -97,6 +97,14 @@ export function HistorySection({
                       </bdi>
                     </div>
                   ) : null}
+                  {fact.handover === undefined ? null : (
+                    <div>
+                      {t("history.handover", {
+                        from: fact.handover.from ?? t("contacts.hidden"),
+                        to: fact.handover.to ?? t("contacts.hidden"),
+                      })}
+                    </div>
+                  )}
                   {fact.custom === undefined ? null : (
                     <>
                       {" "}
