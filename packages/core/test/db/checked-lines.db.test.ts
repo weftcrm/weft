@@ -57,6 +57,7 @@ import {
   previewCheckedQuoteLine,
   previewQuoteProposal,
   previewQuoteShareDocument,
+  priceQuoteLine,
   proposalOfKey,
   proposalPlace,
   QuoteLineRefusedError,
@@ -64,6 +65,7 @@ import {
   readOrder,
   readOrderProduction,
   readQuoteDocument,
+  readQuoteLinePrices,
   readRoles,
   removeQuoteLine,
   restorePlugin,
@@ -480,6 +482,26 @@ it("saves a checked line with the text of the card and the price of the list", a
   expect(third).toMatchObject({ body: "Consegna", data: null });
   expect(await outcome(accept(quote))).toBe("saved");
   expect(await status(quote)).toBe("accepted");
+});
+
+it("keeps the list price on a line that a plugin checks", async () => {
+  const quote = await draft();
+  const id = await add(quote, shelf("oak", 80, whole("raw")));
+  const own = { minor: 15_000n };
+  const set = (line: string, seenMinor: string) =>
+    priceQuoteLine(business, company, seller, quote, { id: line, seenMinor, own });
+  expect(await outcome(set(id, "20000")), "checked").toBe("list_price 1");
+  expect(await readQuoteLinePrices(business, company, seller, quote), "the page says why").toEqual({
+    [id]: { list: null, own: false, checked: true },
+  });
+  // The table keeps it too, whoever writes there.
+  expect(
+    await outcome(admin.query("update weft.quote_lines set list_minor=1 where id=$1", [id])),
+    "table",
+  ).toBe("error");
+  // An ordinary line of the same quote takes a price.
+  const delivery = await plain(quote);
+  expect(await outcome(set(delivery, "3000")), "ordinary").toBe("saved");
 });
 
 it("refuses a line that is not allowed and says why", async () => {
@@ -1604,6 +1626,7 @@ it("knows every function that writes a line, a price or a line kind", async () =
     "quote_line_complete",
     "quote_line_insert",
     "quote_line_kinds_seed",
+    "quote_line_price",
     "quote_line_remove",
     "quote_revise",
   ]);

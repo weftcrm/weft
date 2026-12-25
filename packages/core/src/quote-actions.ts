@@ -18,6 +18,7 @@ export const QUOTE_CANCELLED = "core.quote.cancelled";
 
 export const QUOTE_CREATED_REF = `${QUOTE_CREATED}@1`;
 export const QUOTE_LINE_ADDED_REF = `${QUOTE_LINE_ADDED}@1`;
+export const QUOTE_LINE_PRICED_REF = "core.quote_line.priced@1";
 export const QUOTE_LINE_REMOVED_REF = `${QUOTE_LINE_REMOVED}@1`;
 export const QUOTE_LINE_KIND_REGISTERED_REF = `${QUOTE_LINE_KIND_REGISTERED}@1`;
 export const QUOTE_REVISED_REF = `${QUOTE_REVISED}@1`;
@@ -33,6 +34,10 @@ export interface QuoteLineAddInput {
   readonly quantity: number;
   readonly category: string | null;
   readonly discountBps: number;
+  /** The price a person set, in minor units: of a free line, or for this customer only. */
+  readonly unitMinor?: string;
+  /** Free line only: a line of the price list has the tax of its list. */
+  readonly vatIncluded?: boolean;
   /** A line of a kind with declared rules: what weft.quote_line_offer takes, then the summary seen. */
   readonly checked?: readonly unknown[];
 }
@@ -126,6 +131,8 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<
   content: KEEP,
   statements: {
     add_line: "select weft.quote_line_add($1, $2, $3, $4, $5, $6, $7, $8, $9) as previous",
+    add_priced:
+      "select weft.quote_line_add_priced($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) as previous",
     add_checked:
       "select weft.quote_line_add_checked($1, $2, $3, $4, $5::jsonb, $6, $7, $8, $9, $10::jsonb) as previous",
     start_proposal: PROPOSAL_START,
@@ -142,16 +149,50 @@ const QUOTE_LINE_ADDED_ACTION: ActionDef<
         ...linesOf(call.target.id, call.input.more),
       };
     }
-    const written = await data.run<{ previous: string[] | null }>("add_line", [
+    const { unitMinor, vatIncluded } = call.input;
+    const own = unitMinor === undefined ? [] : [unitMinor, vatIncluded ?? null];
+    const written = await data.run<{ previous: string[] | null }>(
+      own[0] ? "add_priced" : "add_line",
+      [
+        call.callId,
+        call.input.lineId,
+        call.target.id,
+        call.input.kind,
+        call.input.priceId,
+        call.input.body,
+        call.input.quantity,
+        call.input.category ?? null,
+        call.input.discountBps ?? 0,
+        ...own,
+      ],
+    );
+    return { content: { previous: written.rows[0]?.previous ?? [] } };
+  },
+};
+
+/** A null price goes back to the list price that the line keeps. */
+export interface QuoteLinePriceInput {
+  readonly lineId: string;
+  readonly unitMinor: string | null;
+  readonly seenMinor: string;
+}
+
+const QUOTE_LINE_PRICED_ACTION: ActionDef<QuoteLinePriceInput> = {
+  id: "core.quote_line.priced",
+  version: 1,
+  target: "quote",
+  allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
+  undo: { kind: "inverse", action: QUOTE_LINE_PRICED_REF },
+  content: KEEP,
+  statements: { price_line: "select weft.quote_line_price($1, $2, $3, $4, $5) as previous" },
+  async run(data, call) {
+    await requireSalesBarrier();
+    const written = await data.run<{ previous: string[] | null }>("price_line", [
       call.callId,
-      call.input.lineId,
       call.target.id,
-      call.input.kind,
-      call.input.priceId,
-      call.input.body,
-      call.input.quantity,
-      call.input.category ?? null,
-      call.input.discountBps ?? 0,
+      call.input.lineId,
+      call.input.unitMinor,
+      call.input.seenMinor,
     ]);
     return { content: { previous: written.rows[0]?.previous ?? [] } };
   },
@@ -487,9 +528,16 @@ function orderAction(
     allow: { system: [], grant: { resource: "quote", operation: "update", fields: ["lines"] } },
     undo: { kind: "none", reason: "An amendment creates a new order revision." },
     content: KEEP,
-    statements: { save_order: "select weft.order_write($1,$2,$3,$4) as receipt" },
+    statements: {
+      own_price: "select weft.quote_line_prices($1)",
+      save_order: "select weft.order_write($1,$2,$3,$4) as receipt",
+    },
     async run(data, call) {
       await requireSalesBarrier();
+      // Before its migration order_write ignores a price that a person sets and takes the one of the
+      // list. This function comes with the same migration, so without it nothing is saved.
+      if (call.input.change && "unitMinor" in call.input.change)
+        await data.run("own_price", [call.target.id]);
       const saved = await data.run<{ receipt: string[] }>("save_order", [
         call.callId,
         call.target.id,
@@ -922,6 +970,7 @@ export const QUOTE_ACTIONS = Object.freeze([
   paymentAction("core.bank_account.archived"),
   ORDER_COMPLETED_ACTION,
   QUOTE_LINE_COMPLETED_ACTION,
+  QUOTE_LINE_PRICED_ACTION,
   orderAction("core.order.created"),
   orderAction("core.order.revised"),
   QUOTE_ACCEPTED_ACTION,

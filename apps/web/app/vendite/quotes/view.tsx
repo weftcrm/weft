@@ -3,6 +3,8 @@ import {
   type Quote,
   type QuoteDocument,
   type QuoteLineKind,
+  type QuoteLinePrices,
+  VENDITE_NOTE_KIND,
   VENDITE_PRODUCT_KIND,
 } from "@weft/core";
 import type { Locale } from "../../../i18n/locale";
@@ -11,12 +13,10 @@ import { formatMinor } from "../../../lib/money";
 import { quoteLabel } from "../../../lib/quote-label";
 import { Submit } from "../../../ui/submit";
 import { FlowDialog } from "../../plugins/flow-dialog";
-import { removeQuoteLineAction } from "./actions";
-import { QuoteLineForm } from "./line-form";
+import { priceQuoteLineAction, removeQuoteLineAction } from "./actions";
+import { OwnPriceFields, QuoteLineForm } from "./line-form";
 
 export { quoteLabel };
-
-const VENDITE_NOTE_KIND = "vendite.note";
 
 function kindLabel(t: Translate, key: string): string {
   if (key === VENDITE_PRODUCT_KIND) return t("quotes.kind.product");
@@ -91,6 +91,7 @@ export function QuoteLines({
   locale,
   kinds,
   prices,
+  linePrices = {},
 }: {
   t: Translate;
   quote: Quote;
@@ -100,14 +101,19 @@ export function QuoteLines({
   document: QuoteDocument;
   locale: Locale;
   kinds: readonly QuoteLineKind[];
-  prices: readonly { value: string; label: string }[];
+  prices: readonly { value: string; label: string; vatIncluded?: boolean }[];
+  linePrices?: QuoteLinePrices;
 }) {
   const { lines, tax, totals, discountBps } = document;
   const percent = (bps: number) => `${formatMinor(BigInt(bps), locale).replace(/[.,]00$/, "")}%`;
   const amount = (minor: bigint | string) =>
     `${formatMinor(BigInt(minor), locale)} ${tax?.currency}`;
+  const rates = categories ?? tax?.categories ?? [];
   const options = [
     ...kinds.map((kind) => ({ value: kind.key, label: kindLabel(t, kind.key) })),
+    ...(rates.length > 0 && kinds.some((kind) => kind.key === VENDITE_NOTE_KIND)
+      ? [{ value: "free", label: t("quotes.kind.free") }]
+      : []),
     { value: "text", label: t("quotes.kind.text") },
   ];
   return (
@@ -135,7 +141,7 @@ export function QuoteLines({
                 tabIndex={-1}
               >
                 <td>
-                  {line.text}
+                  <bdi>{line.text}</bdi>
                   {flows
                     .filter((f) => !f.lineKind || f.lineKind === line.kind)
                     .map((f) => (
@@ -157,7 +163,13 @@ export function QuoteLines({
                     ))}
                   {line.money ? (
                     <div className="quote-price">
-                      {amount(line.money.unitMinor)} ·{" "}
+                      {linePrices[line.id]?.list
+                        ? `${t("quotes.price.list", { amount: amount(linePrices[line.id]?.list ?? 0n) })} · `
+                        : null}
+                      {linePrices[line.id]?.own
+                        ? t("quotes.price.customer", { amount: amount(line.money.unitMinor) })
+                        : amount(line.money.unitMinor)}{" "}
+                      ·{" "}
                       {line.money.vatIncluded
                         ? t("catalog.priceLists.vatIncluded")
                         : t("catalog.priceLists.vatExcluded")}{" "}
@@ -172,13 +184,45 @@ export function QuoteLines({
                       <strong>{amount(line.money.grossMinor)}</strong>
                     </div>
                   ) : null}
+                  {line.money && quote.canEdit && linePrices[line.id]?.checked ? (
+                    <p className="field__hint">{t("quotes.price.checked")}</p>
+                  ) : null}
+                  {line.money && quote.canEdit && !orderId && !linePrices[line.id]?.checked ? (
+                    <details>
+                      <summary>{t("quotes.price.change")}</summary>
+                      <form className="form" action={priceQuoteLineAction}>
+                        <input type="hidden" name="quote" value={quote.id} />
+                        <input type="hidden" name="line" value={line.id} />
+                        <input type="hidden" name="seen" value={line.money.unitMinor} />
+                        <OwnPriceFields
+                          label={t(line.priceId ? "quotes.price.own" : "quotes.price.free")}
+                          zero={t("quotes.price.zero")}
+                          required
+                        />
+                        <Submit label={t("quotes.price.save")} />
+                      </form>
+                      {linePrices[line.id]?.list ? (
+                        <form action={priceQuoteLineAction}>
+                          <input type="hidden" name="quote" value={quote.id} />
+                          <input type="hidden" name="line" value={line.id} />
+                          <input type="hidden" name="seen" value={line.money.unitMinor} />
+                          <input type="hidden" name="back" value="list" />
+                          <Submit label={t("quotes.price.back")} />
+                        </form>
+                      ) : null}
+                    </details>
+                  ) : null}
                 </td>
                 <td>
                   <span className="quote-quantity">{t("quotes.column.quantity")} </span>
                   {line.quantity}
                 </td>
                 <td>
-                  {line.known ? kindLabel(t, line.kind) : t("quotes.line.asText")}
+                  {line.money && !line.priceId
+                    ? t("quotes.kind.free")
+                    : line.known
+                      ? kindLabel(t, line.kind)
+                      : t("quotes.line.asText")}
                   {line.known ? null : ` · ${line.kind}`}
                 </td>
                 <td>
@@ -228,11 +272,14 @@ export function QuoteLines({
       )}
       {quote.canEdit ? (
         <QuoteLineForm
-          categories={
-            (categories ?? tax?.categories)?.map((c) => ({
-              value: c.id,
-              label: `${c.label[locale]} · ${percent(c.rate_bps)}`,
-            })) ?? []
+          categories={rates.map((c) => ({
+            value: c.id,
+            label: `${c.label[locale]} · ${percent(c.rate_bps)}`,
+          }))}
+          taxIncluded={
+            // As the price list of the quote has it, so that nobody has to think of it.
+            (lines.findLast((line) => line.money && line.priceId)?.money ?? prices[0])
+              ?.vatIncluded ?? true
           }
           orderId={orderId}
           quoteId={quote.id}
@@ -245,6 +292,13 @@ export function QuoteLines({
             price: t("quotes.line.price"),
             category: t("quotes.category"),
             discount: t("quotes.discount.line"),
+            own: t("quotes.price.own"),
+            ownHint: t("quotes.price.own.hint"),
+            free: t("quotes.price.free"),
+            tax: t("quotes.price.tax"),
+            included: t("catalog.priceLists.vatIncluded"),
+            excluded: t("catalog.priceLists.vatExcluded"),
+            zero: t("quotes.price.zero"),
             text: t("quotes.line.text"),
             quantity: t("quotes.line.quantity"),
             add: t(orderId ? "orders.add" : "quotes.line.add"),

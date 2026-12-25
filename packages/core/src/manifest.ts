@@ -848,4 +848,9 @@ export const MIGRATIONS: readonly MigrationEntry[] = Object.freeze([
     name: "0167_supplier_sheets",
     checksum: "8e3c18e467d6f886d42a8559a1c5e5f8f555161aa59feaaac5f4e0efa1268ecd",
   },
+  {
+    version: 168,
+    name: "0168_line_price",
+    checksum: "fef4e1357cccdefe8225cff540f5d5e99e9942f8cae1c99840b4adf61be54c5f",
+  },
 ]);

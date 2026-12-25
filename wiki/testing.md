@@ -879,6 +879,14 @@ The S60 scenario in [`owner.browser.test.ts`](../apps/web/test/browser/owner.bro
 - The runner fingerprint and its fixtures include the migration of the order sheets.
 - The same suite issues the supplier document of a line with the real program of the example. It covers the words that must not be in the input, in the evidence and on the paper, the order of the steps, each right, the link before and after a change, the same content, a changed card or setting after the preview, two people at once, the export and the erasure. The [unit tests](../packages/core/test/supplier-sheet.test.ts) refuse each wrong row and number.
 - The letter suite undoes this migration too, and compares the older supplier link when it is issued, opened, replaced and closed.
+- An order with [a free line and a price for one customer](#the-price-of-a-line) gives the staff its words without money, and gives the supplier neither. One more free line asks for a new check, and the next supplier document says that its content is the same.
+
+## The price of a line
+
+- The [suite](../packages/core/test/db/line-price.db.test.ts) makes quotes and an order before the migration and compares every amount after it. For each discount rule, with mixed rates and with prices with and without tax, it checks that the document, the revision, the print, the order, a change of the order, the balance and **To collect** give the same amount, and that this is the amount worked out apart in the test. It follows a free line through each of them, through the public page, the export for the person and production. It also covers the rights, the history and its undo, zero, negative and invisible values, a quote that the customer has, and the list price that no customer sees, and no person without the right to read the catalogue.
+- `MUTANT_SUITE=line-price scripts/record-mutants.sh` runs [one mutant for each guard](../packages/core/test/db/line-price.mutants.ts) in the way described above.
+- The [form test](../apps/web/test/line-price.test.tsx) checks the fields of each choice, the VAT mode that the form starts with, the confirmation of zero, the three amounts on the staff page and the reason on a checked line.
+- The [runner fingerprint](../packages/core/src/plugin-runner/gate.ts), [plugin database](../packages/core/test/db/plugins.db.test.ts), [barrier](../packages/core/test/plugin-barrier.test.ts), [private runner](../packages/core/test/plugin-private-runner.test.ts) and [browser release](../apps/web/test/browser/release-root.ts) fixtures include that migration.
 
 ## Orbio Incognito provider (0104_ai_provider_consent)
 

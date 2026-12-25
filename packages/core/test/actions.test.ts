@@ -441,6 +441,7 @@ describe("action registry", () => {
       "core.quote.signed@1",
       "core.quote_line.added@1",
       "core.quote_line.completed@1",
+      "core.quote_line.priced@1",
       "core.quote_line.removed@1",
       "core.quote_line_kind.registered@1",
       "core.record.changed@1",

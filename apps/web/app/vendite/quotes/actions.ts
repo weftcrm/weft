@@ -11,18 +11,21 @@ import {
   createQuote,
   type HistoricPaymentInput,
   listQuoteLineKinds,
+  type OwnPrice,
   PAYMENT_MEANS,
   type PartChoice,
   type PaymentInput,
   PrintGlyphError,
   postHistoricPayment,
   postPayment,
+  priceQuoteLine,
   printQuote,
   QuoteDeniedError,
   QuoteHeldError,
   QuoteInputError,
   QuoteLineRefusedError,
   QuoteNumberTakenError,
+  QuotePriceError,
   QuoteSalesOffError,
   QuoteTaxError,
   REVERSAL_REASONS,
@@ -30,6 +33,7 @@ import {
   removeQuoteLine,
   reviseOrder,
   reviseQuote,
+  VENDITE_NOTE_KIND,
 } from "@weft/core";
 import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
@@ -64,6 +68,15 @@ function percentage(form: FormData): number {
   return Number(bps);
 }
 
+/** The price a person typed. Undefined when the field is empty or not in the form. */
+function ownPrice(form: FormData): OwnPrice | undefined {
+  const raw = text(form, "own").trim();
+  if (!raw) return undefined;
+  const minor = parseEuros(raw);
+  if (minor === null) throw new QuoteInputError("invalid price");
+  return { minor, zeroConfirmed: text(form, "zero") === "on" };
+}
+
 function count(form: FormData): number {
   const raw = text(form, "quantity").trim();
   if (raw === "") return 1;
@@ -88,9 +101,11 @@ function failPath(form: FormData, code: string): string {
 function refused(error: unknown): string {
   const line = lineNotice(error);
   if (line) return line;
+  if (error instanceof QuoteHeldError) return "price_held";
   if (error instanceof QuoteSalesOffError) return "sales_off";
   if (error instanceof QuoteTaxError) return "tax_required";
   if (error instanceof QuoteNumberTakenError) return "number_taken";
+  if (error instanceof QuotePriceError) return `price_${error.problem}`;
   if (error instanceof QuoteInputError) return "invalid";
   if (error instanceof QuoteDeniedError || error instanceof ActionDeniedError) return "denied";
   logEvent("quote.failed", error);
@@ -139,7 +154,9 @@ export async function addQuoteLineAction(form: FormData): Promise<void> {
   if (pool === undefined || companyId === undefined || quote === undefined) code = "unavailable";
   else {
     const chosen = text(form, "kind");
-    let textKind = chosen === "text";
+    // A note with a price of its own.
+    const free = chosen === "free";
+    let textKind = chosen === "text" || free;
     if (!textKind) {
       try {
         const kinds = await listQuoteLineKinds(pool, companyId, person);
@@ -148,13 +165,21 @@ export async function addQuoteLineAction(form: FormData): Promise<void> {
         textKind = false;
       }
     }
-    const kind = chosen === "text" ? text(form, "kindKey").trim() : chosen;
+    const kind = free
+      ? VENDITE_NOTE_KIND
+      : chosen === "text"
+        ? text(form, "kindKey").trim()
+        : chosen;
     const price = textKind ? "" : text(form, "price");
     try {
+      const own = textKind && !free ? undefined : ownPrice(form);
+      if (free && !own) throw new QuoteInputError("a free line has a price");
       const line = {
+        own,
+        ...(free ? { vatIncluded: text(form, "tax") === "included" } : {}),
         kind,
         priceId: price,
-        category: textKind ? null : text(form, "category"),
+        category: textKind && !free ? null : text(form, "category"),
         discountBps: textKind ? 0 : percentage(form),
         body: text(form, "body"),
         quantity: count(form),
@@ -170,6 +195,27 @@ export async function addQuoteLineAction(form: FormData): Promise<void> {
   }
   if (quote) redirect(`/vendite/quotes/${quote}?code=${code}`);
   redirect(failPath(form, code === "added" ? "unavailable" : code));
+}
+
+/** Sets the price of a line for this customer only, or goes back to the list price. */
+export async function priceQuoteLineAction(form: FormData): Promise<void> {
+  const requestHeaders = await headers();
+  await refuseRestricted(requestHeaders);
+  const person = await requirePerson(requestHeaders);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const quote = uuid(text(form, "quote"));
+  if (!pool || !companyId || !quote) redirect(failPath(form, "unavailable"));
+  let code = "priced";
+  try {
+    const own = text(form, "back") === "list" ? null : ownPrice(form);
+    if (own === undefined) throw new QuoteInputError("a price is required");
+    const line = { id: text(form, "line"), seenMinor: text(form, "seen"), own };
+    await priceQuoteLine(pool, companyId, person, quote, line);
+  } catch (error) {
+    code = refused(error);
+  }
+  redirect(`/vendite/quotes/${quote}?code=${code}`);
 }
 
 /** Removes one line. Adding it again is a new line. */
@@ -274,7 +320,8 @@ export async function printQuoteAction(form: FormData): Promise<void> {
 function orderFailure(form: FormData, error: unknown) {
   const order = uuid(text(form, "order"));
   if (!order) return refused(error);
-  return `order_${lineNotice(error) ? "invalid" : refused(error)}&order=${order}`;
+  const code = lineNotice(error) ? "invalid" : refused(error);
+  return `${code.startsWith("price_") ? "" : "order_"}${code}&order=${order}`;
 }
 
 export async function createOrderAction(form: FormData): Promise<void> {
