@@ -21,7 +21,7 @@
     "@weft/plugin-saluti": "workspace:*",
     "@weft/plugin-ui": "workspace:*",
     "@weft/theme": "workspace:*",
-    "better-auth": "1.7.31",
+    "better-auth": "1.7.32",
     "better-call": "1.4.9",
     "fontkit": "3.1.1",
     "kysely": "0.29.10",
