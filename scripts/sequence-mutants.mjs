@@ -14,6 +14,7 @@ const db = ["packages/core", "db", "test/db/conversations.db.test.ts"];
 
 const HIDDEN = "hides the sequences while no active line";
 const SHOWN = "shows the sequences again with the first real line";
+const ENROLLED = "keeps the sequences while an enrollment runs";
 const REMINDERS = "keeps the reminders of the appointments";
 const KEY = "(?:mail|wa|web)_[0-9a-f]{32}$/";
 
@@ -40,6 +41,21 @@ runMutants({
     ],
     page,
     REMINDERS,
+  ],
+  "still-active": [
+    [[PAGE, 'state === "active" || state === "paused"', 'state === "paused"']],
+    page,
+    ENROLLED,
+  ],
+  "still-paused": [
+    [[PAGE, 'state === "active" || state === "paused"', 'state === "active"']],
+    page,
+    ENROLLED,
+  ],
+  "already-stopped": [
+    [[PAGE, 'state === "active" || state === "paused"', "state"]],
+    page,
+    ENROLLED,
   ],
   "other-key-mail": [
     [[CORE, KEY, KEY.replace("mail", "box")]],

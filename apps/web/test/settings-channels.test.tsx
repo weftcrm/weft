@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   installed: true,
   publisher: "weft",
   channels: [] as import("@weft/core").ConversationChannelRow[],
+  enrollments: [] as object[],
 }));
 const line = (
   kind: "email" | "simulated" | "whatsapp_business" | "whatsapp_web",
@@ -60,7 +61,7 @@ vi.mock("@weft/core", async (original) => ({
       stepCount: 1,
     },
   ],
-  listConversationEnrollments: async () => [],
+  listConversationEnrollments: async () => state.enrollments,
   readConversationWaitRule: async () => ({ unansweredMinutes: 10, enabled: true }),
   mailboxSettings: async () => ({ pending: 2, failed: 0, boxes: [] }),
   webLines: async () => [],
@@ -85,6 +86,7 @@ beforeEach(() => {
     installed: true,
     publisher: "weft",
     channels: [...SIMULATED, line("email", `mail_${KEY}`)],
+    enrollments: [],
   });
 });
 
@@ -156,6 +158,36 @@ it("shows the sequences again with the first real line of any kind", async () =>
     const html = await page();
     expect(shown(html), real.lineKey).toEqual(expect.arrayContaining(SEQUENCES));
     expect(html, real.lineKey).toContain("Visit");
+  }
+});
+
+it("keeps the sequences while an enrollment runs or is paused, with the real line off", async () => {
+  state.channels = [...SIMULATED, { ...line("email", `mail_${KEY}`), active: false }];
+  const enrolled = (now: string) => ({
+    id: "enrollment",
+    sequenceName: "Visit",
+    contactName: "Anna",
+    state: now,
+    currentStep: 1,
+    totalSteps: 2,
+    lastError: null,
+    revision: "1",
+  });
+  for (const owner of [true, false]) {
+    state.owner = owner;
+    for (const [now, op] of [
+      ["active", "pause"],
+      ["paused", "resume"],
+    ] as const) {
+      state.enrollments = [enrolled("completed"), enrolled(now)];
+      const html = await page();
+      expect(html, now).toContain('data-testid="enrollment-enrollment"');
+      expect(html, now).toContain(`name="op" value="${op}"`);
+    }
+    for (const now of ["completed", "stopped_reply", "stopped_manual", "stopped_channel"]) {
+      state.enrollments = [enrolled(now)];
+      expect(await page(), now).not.toContain("conversations-sequences");
+    }
   }
 });
 
