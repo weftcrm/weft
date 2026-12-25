@@ -77,7 +77,9 @@ describe("the removal of a plugin that holds documents", () => {
       expect(await remove({ ...(documents !== undefined && { documents }) }), documents).toContain(
         "pluginAnswer=documents",
       );
+    expect(await remove()).toContain(`pluginOpen=${PLUGIN}`);
     expect(await remove({ documents: "3" })).toContain("pluginAnswer=uninstalled");
+    expect(mocks.redirect.mock.lastCall?.[0]).not.toContain("pluginOpen");
   });
 
   it("gives the number beside the button, and one form with a box to tick", () => {

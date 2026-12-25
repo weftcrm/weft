@@ -67,6 +67,11 @@ the same card, not immutable and not `plugin.reserved`, and the card grants read
 (`value`, `version`), create (`record_key`, `label`, `value`) and update (`value`)
 on it. A checker that does not know `imports` refuses the card.
 
+`about` is what the author says of the plugin: a `name` (60 characters at most) and
+a `description` (200 at most), each in English and Italian, and an optional `work`,
+one of `PLUGIN_WORKS`. The host shows them as plain text and says who wrote them. The
+summary quotes them. A checker that does not know `about` refuses the card.
+
 ## Explain a card
 
 From the repository root:

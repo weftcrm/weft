@@ -33,6 +33,21 @@ A card is a JSON file. It says:
 - its actions, each with a risk and its effects, and the actions it calls, written `id@version`, for example `core.contact.read@1` (an illustration of the form: the core has no such action yet, and the check verifies only the form);
 - the events it emits and subscribes to, its declarative views, its connectors, its schedules and its declarative migrations.
 
+It can also say what the plugin does, in the words of its author, with the optional `about`:
+
+```json
+"about": {
+  "name": { "en": "Workshop board", "it": "Lavagna del laboratorio" },
+  "description": {
+    "en": "Shows what is on the bench today.",
+    "it": "Mostra che cosa c'è oggi sul banco."
+  },
+  "work": "organise"
+}
+```
+
+`name` has at most 60 characters and `description` at most 200, both in English and Italian. Write the description as one sentence that says what the plugin does for the shop. `work` puts the plugin in a group of **Settings → Plugins**: `reply`, `sell`, `after_sales`, `organise`, `assistant` or `other`, which is the default. Both texts are plain text on one line: the check refuses control characters and characters that hide or change the direction of the text. Settings always shows the publisher beside the name, so a plugin with the name of an official one is still recognised. Without `about`, Settings shows the plugin ID and says that the author gave no name and no description. A Weft that does not know `about` refuses the card as an unknown property, so set `engines.weft` to the release that has it.
+
 A small valid card, for an example plugin of Bottega Esempio:
 
 ```json

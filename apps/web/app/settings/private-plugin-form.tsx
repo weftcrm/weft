@@ -139,7 +139,7 @@ export function PrivatePluginForm({ locale }: { locale: Locale }) {
 
   return (
     <div className="private-plugin">
-      <h3>{t("settings.plugins.private.heading")}</h3>
+      <h5>{t("settings.plugins.private.heading")}</h5>
       <FormError text={errorText} />
       <form className="form form--inline" onSubmit={handleInspect}>
         <label>

@@ -2026,7 +2026,7 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
     });
   };
   const lookup = lookupPluginTabs;
-  await operation("saluti", "installed");
+  await operation("official", "installed");
   const visible = await lookup(full.giulia);
   expect(visible.status).toBe(200);
   expect(visible.headers.get("cache-control")).toBe("private, no-store");
@@ -2126,12 +2126,12 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
 
     await write({ ...card, unknown: true });
     const english = await settings(full.marco);
-    expectHolds(english, "The installed manifest is invalid");
+    expectHolds(english, "Weft cannot read its card, so it does not load it.");
     expectHolds(english, "[unknown_property] manifest: Unknown property.");
     as(full.marco);
     fakeRequest.cookies.set("weft_locale", "it");
     const italian = renderToStaticMarkup(await SettingsPage({ searchParams: Promise.resolve({}) }));
-    expectHolds(italian, "Il manifesto installato non è valido");
+    expectHolds(italian, "Weft non riesce a leggere la sua scheda e per questo non lo carica.");
     expectHolds(italian, "[unknown_property] manifest: Proprietà sconosciuta.");
   } finally {
     log.mockRestore();
@@ -2148,7 +2148,7 @@ it("reads only live validated tabs on a contact the viewer may see", async () =>
     expect(inactive.status).toBe(200);
     expect(await inactive.json()).toEqual([]);
   }
-  await operation("saluti", "restored");
+  await operation("official", "restored");
   expect(
     isDeepStrictEqual(await (await lookup(full.giulia)).json(), [salutiTab]),
     "exact restored Saluti projection",

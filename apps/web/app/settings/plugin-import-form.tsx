@@ -114,14 +114,14 @@ export function PluginImportForm({
 
   return (
     <section aria-labelledby={`${id}heading`}>
-      <h3 id={`${id}heading`} ref={heading} tabIndex={-1}>
+      <h5 id={`${id}heading`} ref={heading} tabIndex={-1}>
         {t("settings.plugins.import.heading")}
-      </h3>
+      </h5>
       <p role="status" className={done ? "form__notice" : undefined}>
         {busy ? t("settings.plugins.import.working") : done ? message : null}
       </p>
       <FormError text={done ? undefined : message} />
-      <h4>{t("settings.plugins.import.step1")}</h4>
+      <h6>{t("settings.plugins.import.step1")}</h6>
       {kinds.length > 1 ? null : <p>{kind.title[locale]}</p>}
       <form
         className="form form--inline"
@@ -170,9 +170,9 @@ export function PluginImportForm({
       </form>
       {explained ? (
         <section className="room__section" aria-labelledby={`${id}explanation`}>
-          <h4 id={`${id}explanation`} ref={explanation} tabIndex={-1}>
+          <h6 id={`${id}explanation`} ref={explanation} tabIndex={-1}>
             {t("settings.plugins.import.step2")}
-          </h4>
+          </h6>
           <p>
             {t("settings.plugins.import.version", {
               kind: kind.title[locale],
@@ -183,7 +183,9 @@ export function PluginImportForm({
           {(["new", "changed", "refused"] as const).map((list) =>
             explained.findings[list].length ? (
               <div key={list}>
-                <h5>{t(`settings.plugins.import.${list}`)}</h5>
+                <p>
+                  <strong>{t(`settings.plugins.import.${list}`)}</strong>
+                </p>
                 <ul>
                   {explained.findings[list].map((finding) => (
                     <li key={JSON.stringify(finding)}>{words(finding)}</li>
@@ -199,7 +201,7 @@ export function PluginImportForm({
               {explained.findings.new.length + explained.findings.changed.length ? null : (
                 <p>{t("settings.plugins.import.same")}</p>
               )}
-              <h4>{t("settings.plugins.import.step3")}</h4>
+              <h6>{t("settings.plugins.import.step3")}</h6>
               <div className="form form--inline">
                 <button
                   type="button"
@@ -228,7 +230,7 @@ export function PluginImportForm({
       ) : null}
       {past.length ? (
         <>
-          <h4>{t("settings.plugins.import.history")}</h4>
+          <h6>{t("settings.plugins.import.history")}</h6>
           <ul>
             {past.map((row) => (
               <li key={`${row.kind} ${row.version} ${row.importedAt}`}>

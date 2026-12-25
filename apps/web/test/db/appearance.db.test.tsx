@@ -531,9 +531,17 @@ it("installs, disables, removes and restores Saluti in bilingual Settings", asyn
   expectHolds(await page("it"), "Installa Saluti");
   expectLacks(await page("en", undefined, full.luca), "Install Saluti");
   request("en", full.luca);
-  await expectEnds(submitPluginAction(form([["operation", "saluti"]])), {
-    redirect: "/settings?pluginAnswer=denied#settings-plugins",
-  });
+  await expectEnds(
+    submitPluginAction(
+      form([
+        ["operation", "official"],
+        ["plugin", "com.example.saluti"],
+      ]),
+    ),
+    {
+      redirect: "/settings?pluginAnswer=denied#settings-plugins",
+    },
+  );
 
   await expectEnds(
     submitPluginAction(
@@ -551,11 +559,11 @@ it("installs, disables, removes and restores Saluti in bilingual Settings", asyn
   expectHolds(await page("it", "read_owner_required", full.luca), "Solo un titolare");
   expectHolds(await page("en", "read_owner_required", full.luca), "Only an owner signed in");
   for (const [operation, answer, locale, expected] of [
-    ["saluti", "installed", "it", "Plugin installato e attivato."],
+    ["official", "installed", "it", "Plugin installato e attivato."],
     ["disable", "disabled", "en", "Plugin disabled. Queued jobs were cancelled."],
     ["enable", "enabled", "it", "Plugin attivato."],
     ["uninstall", "uninstalled", "it", "Plugin rimosso. Puoi ripristinarne i dati per 30 giorni."],
-    ["saluti", "restored", "en", "Plugin and retained data restored."],
+    ["official", "restored", "en", "Plugin and retained data restored."],
   ] as const) {
     request(locale);
     await expectEnds(
@@ -570,7 +578,21 @@ it("installs, disables, removes and restores Saluti in bilingual Settings", asyn
     const markup = await page(locale, answer);
     expectHolds(markup, expected);
     if (answer === "disabled") expectHolds(markup, `value="enable"`);
-    if (answer === "uninstalled") expectHolds(markup, "Ripristina Saluti");
+    if (answer === "uninstalled") {
+      expectHolds(markup, "Ripristina Saluti");
+      // A person who cannot manage plugins cannot put one back either.
+      expectLacks(await page(locale, undefined, full.luca), "Ripristina Saluti");
+      request(locale, full.luca);
+      await expectEnds(
+        submitPluginAction(
+          form([
+            ["operation", "official"],
+            ["plugin", "com.example.saluti"],
+          ]),
+        ),
+        { redirect: "/settings?pluginAnswer=denied#settings-plugins" },
+      );
+    }
   }
 
   const actor = await idOf(MARCO.email);

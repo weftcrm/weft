@@ -446,6 +446,7 @@ export default async function SettingsPage({
               barrier={plugins.barrier}
               answer={query.pluginAnswer}
               issue={query.pluginIssue}
+              opened={query.pluginOpen}
             />
           )}
           {overview === undefined ? null : (

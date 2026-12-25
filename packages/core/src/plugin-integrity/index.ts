@@ -2,7 +2,7 @@
 import { lstat, mkdir, mkdtemp, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
-import { checkManifestJson, type PluginManifest } from "@weft/plugin-manifest";
+import { checkManifestJson, type PluginManifest, type PluginWork } from "@weft/plugin-manifest";
 import {
   ArtefactMismatch,
   artefactPath,
@@ -17,6 +17,14 @@ type OfficialPlugin = {
   readonly publisher: string;
   readonly version: string;
   readonly folder: string;
+  /** The work of a shop it helps with: Settings groups the plugins by it. */
+  readonly work?: PluginWork;
+  /** False when Settings has no button to install it. */
+  readonly offered?: false;
+  /** True when its manifest declares only a part of what its code reads and writes. */
+  readonly partial?: true;
+  /** The capabilities that another plugin must provide first. */
+  readonly needs?: readonly string[];
   readonly digest: string;
   readonly files: Readonly<Record<string, string>>;
 };
@@ -85,12 +93,10 @@ export function officialPlugin(id: string, publisher?: string): OfficialPlugin |
   );
 }
 
-export function listedOfficialPlugins(): readonly {
-  readonly id: string;
-  readonly folder: string;
-  readonly publisher: string;
-}[] {
-  return release.map(({ id, folder, publisher }) => ({ id, folder, publisher }));
+export type OfficialPluginEntry = Omit<OfficialPlugin, "digest" | "files" | "version">;
+
+export function listedOfficialPlugins(): readonly OfficialPluginEntry[] {
+  return release.map(({ digest: _digest, files: _files, version: _version, ...entry }) => entry);
 }
 
 /** A path inside an official plugin folder. Content lives beside `release/`. */

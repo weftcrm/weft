@@ -530,6 +530,7 @@ export {
   undoPluginRecord,
   writePluginRecord,
 } from "./plugin-context.ts";
+export { listedOfficialPlugins, type OfficialPluginEntry } from "./plugin-integrity/index.ts";
 export {
   computeConsentDigest,
   computePackageDigest,

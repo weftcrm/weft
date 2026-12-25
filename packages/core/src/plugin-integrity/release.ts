@@ -7,6 +7,7 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "active-customers",
+    "work": "organise",
     "digest": "a7978e9828f8499517a209e0e96513aee3f92a4f4b6b2c14d2fee7a3462deec4",
     "files": {
       "manifest.json": "01808ed22cfb624aa4dcb9edd082cdb1bde3ba5ce3fb77764c27eb0335a0ff16"
@@ -17,6 +18,7 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "after-sales",
+    "work": "after_sales",
     "digest": "52949024258c7a5172f0b9ba7189ff13469e5a2f4b5d366f9d8170ad049173ec",
     "files": {
       "manifest.json": "4478e2a0cb6ab7f7d067ca0e0412ce30609804ae206e9403a94c849ca21edc59"
@@ -27,6 +29,7 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "conversations",
+    "work": "reply",
     "digest": "67444f625c4fbfb0eb0a1526d4dbc99fc76cdf9c7dd21317de66034d024bc5f9",
     "files": {
       "manifest.json": "6c56ce90adf2fde7c14cd0ffa485b40b71f2a08f96110c3dc787211c81814068"
@@ -37,6 +40,10 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "email",
+    "work": "reply",
+    "needs": [
+      "conversations.channel"
+    ],
     "digest": "f2ba0dfbaefa6c20e58f1d2accfe6bea719af01b17cff02976fe0d6a56184844",
     "files": {
       "manifest.json": "6932a6414f14c87e71ecc6625b737cd82e8a91a91f0353498f1d9f18ac31f78b"
@@ -47,6 +54,7 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "google-calendar",
+    "work": "organise",
     "digest": "4a6233c0ff9bfd1b8d1263b4d431e1f9f82a9727532fd74c4ba5648ade3faaf3",
     "files": {
       "manifest.json": "ad2d5cafd07691043b821bb46cc13bf6eed683fb97a9dd2c6aabca0b5e6b53bf"
@@ -57,6 +65,7 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "meta",
+    "work": "sell",
     "digest": "41484c24313fe5f0fb0bbecabb7cf2c92f1a7e7ec6ff4d53b027921ef96727f8",
     "files": {
       "manifest.json": "a7891cbc67a3757a21788eb1e88cd77644a705b8f0d9c229688c40f73a3b0db0"
@@ -67,6 +76,7 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "orbio",
+    "work": "assistant",
     "digest": "b58705e82bb0604c4008bdf22f300a7c2bb6785c1c72fb9311c150a6c7b5b256",
     "files": {
       "manifest.json": "69f861025361dd9f560fa9509aac73c47b058f4bafa5c6949c41d58ac07ae597"
@@ -77,6 +87,7 @@ export const OFFICIAL_RELEASE = [
     "publisher": "example",
     "version": "1.3.0",
     "folder": "saluti",
+    "work": "other",
     "digest": "523a42ab35662b5398a147384c0abef83a36990bd8967b78a36439210a0c3249",
     "files": {
       "manifest.json": "7685eeeda9521ee8f8c27b42616d9245b26e8c7ca060abaad0db4e53b7d73917"
@@ -87,6 +98,7 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "sms",
+    "work": "reply",
     "digest": "65102dd6d9a4f98243f056bb51946d1969a5b01847963672ed78fba5a54ed81a",
     "files": {
       "manifest.json": "55855b979be68e12a5cce02f219a6f76b080d2859ceb6c38dcc75a6dea71bc05"
@@ -97,6 +109,7 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "surplus",
+    "work": "assistant",
     "digest": "62e4bd5d30da5dcaca05504680215a23a648aee53608d6ff55a392146a468be2",
     "files": {
       "manifest.json": "4d602bdbb5a16f6344a54a9f8aec56ddfcc8331d9eebb98735488d6963037a8c"
@@ -107,6 +120,8 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "tax-it",
+    "work": "sell",
+    "offered": false,
     "digest": "1904f919d2bac076b44b85c59042fbb63749d040d60a1666bcf4a36ac27c06c8",
     "files": {
       "manifest.json": "695847ad64d386453146b6f492dcd1c72f240f26140a96a1a7ca42c37cb9fe61"
@@ -117,6 +132,8 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "tax-sm",
+    "work": "sell",
+    "offered": false,
     "digest": "1061c201d894f580f966b814811f2f4cac124859fed5f1ca459a4ee68c74c17f",
     "files": {
       "manifest.json": "2c474d9f8c98938941e8a84fdb77c71c1442306e200a054c50355e20daba96cf"
@@ -127,6 +144,12 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.3.0",
     "folder": "vendite",
+    "work": "sell",
+    "offered": false,
+    "partial": true,
+    "needs": [
+      "tax.regime"
+    ],
     "digest": "055dd7924ce507afa3cefb1ec0932587fad9ef56183919b93b90e36663d49b6b",
     "files": {
       "manifest.json": "e0edb3aa80c63eeb431b04382d551e3c22f13f4c4519fd99f6d4f91c34362197",
@@ -138,6 +161,10 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "whatsapp-business",
+    "work": "reply",
+    "needs": [
+      "conversations.channel"
+    ],
     "digest": "883f25de3cd6c62efa28b909fefe94921492e4133e28355016f6b553a1f45fba",
     "files": {
       "manifest.json": "1664877f037bd7d1e15ad715beecc3915691a2ba25dca9315b673dab6089ebba"
@@ -148,6 +175,10 @@ export const OFFICIAL_RELEASE = [
     "publisher": "weft",
     "version": "0.1.0",
     "folder": "whatsapp-web",
+    "work": "reply",
+    "needs": [
+      "conversations.channel"
+    ],
     "digest": "b0fd77c36d4d3fe3453250833851d8a949ae9579792f24cfa1055ae3b0872ed5",
     "files": {
       "manifest.json": "5bf07d61d57c5e9ba0890b104739d92f561959d270bacca4d53e0a2978edda4d"

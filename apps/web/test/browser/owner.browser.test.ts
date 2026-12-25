@@ -4548,7 +4548,10 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     });
     await plugins.getByRole("button", { name: "Installa plugin" }).click();
     await expectAt(manager, /pluginAnswer=installed/);
-    await expect(plugins.getByText("com.example.static-preview", { exact: true })).toBeVisible();
+    // This card has no words of its own, so its technical name stands for it.
+    await expect(
+      plugins.getByRole("heading", { name: "com.example.static-preview", exact: true }),
+    ).toBeVisible();
     await manager.setViewportSize({ width: 390, height: 844 });
     const vault = manager.getByRole("region", { name: "Connettori" });
     const token = vault.getByLabel("Token Bearer");
@@ -5057,7 +5060,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     });
     await page.locator(".shell__menu").getByRole("link", { name: "Impostazioni" }).click();
     await expectAt(page, /\/settings$/);
-    const salutiRow = plugins.locator("li").filter({ hasText: "Saluti" });
+    const salutiRow = plugins.locator("li").filter({ hasText: saluti.id });
     await salutiRow.getByRole("button", { name: "Disattiva", exact: true }).click();
     await expectAt(manager, /pluginAnswer=disabled/);
     const afterDisable = await context.request.get(`${contact}/plugin-tabs`);
@@ -5078,6 +5081,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expect(tab).toHaveCount(0);
     await expect(page.getByText("Ciao da Saluti!", { exact: true })).toHaveCount(0);
 
+    await pluginDetails(salutiRow);
     await salutiRow.getByRole("button", { name: "Rimuovi", exact: true }).click();
     await expectAt(manager, /pluginAnswer=uninstalled/);
     await page.reload();
@@ -5135,14 +5139,14 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
       ]);
       await manager.goto("/settings");
       const englishPlugins = manager.getByRole("region", { name: "Plugins", exact: true });
-      const englishRow = englishPlugins.locator("li").filter({ hasText: "Saluti" });
+      const englishRow = englishPlugins.locator("li").filter({ hasText: saluti.id });
       await expect(englishRow.getByText("Disabled", { exact: true })).toBeVisible();
-      await expect(
-        englishRow.getByText(
-          "The official plugin files do not match this Weft release. The plugin is disabled. Your data is safe.",
-          { exact: true },
-        ),
-      ).toBeVisible();
+      // The fault is the first thing of the list, with what stops and one action.
+      const toFix = englishPlugins.getByRole("region", { name: "To fix", exact: true });
+      await expect(toFix.getByRole("heading", { name: "Saluti has stopped" })).toBeVisible();
+      await expect(toFix.getByText("The greeting does not appear on contacts.")).toBeVisible();
+      await expect(toFix.getByRole("button", { name: "Check and turn on again" })).toBeVisible();
+      await expectAccessible(manager, "plugins with a fault in English");
     } finally {
       await rm(added, { force: true });
     }
@@ -5153,7 +5157,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     await expect(manager.locator("html")).toHaveAttribute("lang", "it");
     try {
       await writeFile(source, altered);
-      await salutiRow.getByRole("button", { name: "Attiva", exact: true }).click();
+      await salutiRow.getByRole("button", { name: "Controlla e riattiva", exact: true }).click();
       await expectAt(manager, /pluginAnswer=integrity_mismatch/);
       await expect(
         plugins.getByText(
@@ -5165,7 +5169,7 @@ test("renders bilingual contact tabs with keyboard access and drops Saluti on ca
     } finally {
       await writeFile(source, original);
     }
-    await salutiRow.getByRole("button", { name: "Attiva", exact: true }).click();
+    await salutiRow.getByRole("button", { name: "Controlla e riattiva", exact: true }).click();
     await expectAt(manager, /pluginAnswer=enabled/);
     await page.goto(contact);
     await expect(page.getByRole("tab", { name: "Saluti", exact: true })).toBeVisible();
@@ -5426,9 +5430,9 @@ test("submits interactive plugin forms and menu views with keyboard, error handl
         await expect(manager.locator("html")).toHaveAttribute("lang", "it");
       }
       const row = manager.locator("li").filter({ hasText: pluginId });
-      const remove = row.getByRole("button", { name: /Rimuovi|Remove/ });
-      if ((await remove.count()) > 0) {
-        await remove.click();
+      if ((await row.locator("button[value=uninstall]").count()) > 0) {
+        await pluginDetails(row);
+        await row.getByRole("button", { name: /Rimuovi|Remove/ }).click();
         await expectAt(manager, /pluginAnswer=uninstalled/);
       }
     } catch (error) {
@@ -6132,7 +6136,7 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
 
     // Same sender and subject, independent roots. Respond to the older one.
     await page.goto("/settings");
-    await page.getByRole("button", { name: "Installa posta conversazioni" }).tap();
+    await page.getByRole("button", { name: "Installa Email del negozio" }).tap();
     await expectAt(page, /pluginAnswer=installed/);
     await page.goto(setup);
     await page.getByText("Configura casella", { exact: true }).tap();
@@ -8309,6 +8313,13 @@ async function createSalesTeam(
     await expect(roles.filter({ hasText: role })).toHaveCount(1);
 }
 
+/** Opens the details of one plugin in Settings: the technical name, the settings and the removal. */
+async function pluginDetails(row: Locator) {
+  const details = row.locator(".plugin-item__more");
+  if ((await details.getAttribute("open")) === null) await details.locator("> summary").click();
+  await expect(details.locator("dl")).toBeVisible();
+}
+
 async function preparePriceList(page: Page, products: readonly string[]) {
   await page.goto("/vendite/tax");
   await page
@@ -8420,8 +8431,12 @@ async function holdAnswer(page: Page) {
   };
 }
 
-/** Imports a settings file of the sample with the keyboard, and has a wrong one refused. */
+/**
+ * Imports a settings file of the sample with the keyboard, and has a wrong one
+ * refused. The import is in the details of the plugin, which start closed.
+ */
 async function importRates(page: Page): Promise<void> {
+  await pluginDetails(page.locator(".plugin-item").filter({ hasText: "Importa un file" }));
   const part = page.getByRole("region", { name: "Importa un file" });
   const explanation = part.getByRole("heading", { name: "2. Spiegazione" });
   const exam = async (rates: object) => {
@@ -10018,6 +10033,7 @@ test("shows publisher and permissions for a signed private package and refuses a
 
     const row = plugins.locator("li").filter({ hasText: pluginId });
     await expect(row).toBeVisible();
+    await pluginDetails(row);
     await expect(row.getByText("Version 1.0.0 · Publisher bottega")).toBeVisible();
     await expect(row.getByText(/Private review \(manual\)/)).toBeVisible();
     await expect(row.getByText("Disabled", { exact: true })).toBeVisible();
@@ -10075,22 +10091,16 @@ test("shows publisher and permissions for a signed private package and refuses a
       }
       await review.locator("input[name=consent]").check();
       await review.getByRole("button", { name: "Install private plugin" }).click();
-      await expect(
-        plugins
-          .locator("li")
-          .filter({ hasText: updateId })
-          .getByText(`Version ${version} · Publisher bottega`),
-      ).toBeVisible();
+      const updated = plugins.locator("li").filter({ hasText: updateId });
+      await expect(updated).toContainText(`Version ${version} · Publisher bottega`);
+      await pluginDetails(updated);
     }
     await page.setViewportSize({ width: 390, height: 844 });
     await plugins.getByRole("button", { name: "Restore version 1.0.0" }).press("Enter");
     await expectAt(page, /pluginAnswer=restored/);
-    await expect(
-      plugins
-        .locator("li")
-        .filter({ hasText: updateId })
-        .getByText("Version 1.0.0 · Publisher bottega"),
-    ).toBeVisible();
+    await expect(plugins.locator("li").filter({ hasText: updateId })).toContainText(
+      "Version 1.0.0 · Publisher bottega",
+    );
 
     for (const viewport of [
       { width: 1440, height: 1000 },
@@ -10141,6 +10151,7 @@ test("shows publisher and permissions for a signed private package and refuses a
         [company, pluginId],
       );
       await page.reload();
+      await pluginDetails(row);
       await allowWrite.press("Enter");
       await expect(
         row.getByRole("button", { name: "Turn off MCP writes for plugin_saluti_greeting_create" }),
@@ -10503,6 +10514,7 @@ test("renders declarative 3D model viewer with rotation, accessible static view,
         .locator("li")
         .filter({ hasText: pluginId });
       if ((await pluginRow.count()) > 0) {
+        await pluginDetails(pluginRow);
         await pluginRow.getByRole("button", { name: /Rimuovi|Remove/ }).click();
         await expectAt(manager, /pluginAnswer=uninstalled/);
       }

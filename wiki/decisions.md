@@ -1780,3 +1780,15 @@ Heavy images are left for later, as a separate signed pack. They can arrive thro
 - The notification uses the choice that exists for tasks. A second choice would ask each person the same question twice.
 - The functions of before keep their signature and call the new ones. **Rejected:** a changed signature, because the process checks its grants at each connection and a new process would not start on a database without 0155.
 - The day reads the entries in order and checks the rights only until the page is full, and the marks check each contact once. The measure is in [Testing](./testing.md#the-agenda-of-the-shop-0155_shop_agenda).
+
+## Settings says what each plugin does
+
+**2026-12-25.** Settings, Plugins shows one sentence for each plugin, grouped by the work of the shop. What needs a repair comes before every group. The technical name is only in the details.
+
+**Reason:** the owner of a shop did not recognise `com.weft.conversations`, and a stopped plugin was one more row in a long list.
+
+- The group is data. An official plugin has it in the `weft` part of its `package.json`, and the core build writes it into [`release.ts`](../packages/core/src/plugin-integrity/release.ts). Any other plugin has it in the optional `about.work` of its card. The page walks the groups and has no list of plugins, so a new one has a place.
+- The name and the sentences of an official plugin are in the messages of the web app, not in its manifest: a changed manifest changes the digest, and every installation would have to remove the plugin and put it back.
+- The words of Weft go only to a plugin with the ID and the publisher of this release and without a private package ([`plugin-words.ts`](../apps/web/app/settings/plugin-words.ts)). Another plugin shows the words of its card as plain text, with its publisher on the first line, also when it takes the name of an official one. Without them the page shows the ID and says that there are none.
+- What a plugin reads and writes comes only from its installed card. Of the 15 official manifests, 13 declare an empty list although their code in the core works on data, and Sales declares only the reads of its assistant tools. An empty list of an official plugin therefore reads "does not list what it reads and writes", never "asks for no data". The two tax packs are the exception: the core refuses one with code, so they are only their rates and texts. Filling the lists is work of its own, because it makes a new release of each plugin.
+- One form operation, `official`, installs a plugin of the release or puts it back. The rights are those of `installOfficialPlugin`, as before.
