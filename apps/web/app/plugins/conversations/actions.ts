@@ -2,16 +2,20 @@
 "use server";
 
 import {
+  clearConversationQueue,
   issueAssetLink,
   linkMail,
   readConversationThread,
   renderTemplate,
   sendConversationReply,
   sendConversationReplyAgain,
+  setConversationText,
+  startConversation,
   verifyMail,
   whatsappManage,
   whatsappMedia,
 } from "@weft/core";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { instanceCompanyId } from "../../../lib/company";
@@ -124,6 +128,62 @@ export async function sendAgainAction(form: FormData): Promise<void> {
   redirect(`${INBOX_PATH}?thread=${encodeURIComponent(threadId)}&notice=${notice}`);
 }
 
+/** Shows or hides the text in the list of this person, and goes back to the same list. */
+export async function showTextAction(form: FormData): Promise<void> {
+  const request = await headers();
+  await refuseRestricted(request);
+  const person = await requirePerson(request);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  if (!pool || !companyId) redirect(`${INBOX_PATH}?notice=unavailable`);
+  await setConversationText(pool, companyId, person, field(form, "show") === "1");
+  const back = field(form, "back");
+  redirect(back.startsWith(`${INBOX_PATH}?`) ? back : INBOX_PATH);
+}
+
+/** Opens the conversation for a first message. The message is chosen there. */
+export async function startAction(form: FormData): Promise<void> {
+  const request = await headers();
+  await refuseRestricted(request);
+  const person = await requirePerson(request);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  if (!pool || !companyId) redirect(`${INBOX_PATH}?notice=unavailable`);
+  const contactId = field(form, "contact");
+  let thread: string;
+  try {
+    thread = await startConversation(pool, companyId, person, {
+      contactId,
+      channelId: field(form, "channel"),
+    });
+  } catch (error) {
+    logEvent("plugins.unavailable", error);
+    redirect(`${INBOX_PATH}?write=${encodeURIComponent(contactId)}&notice=changed`);
+  }
+  redirect(`${INBOX_PATH}?thread=${encodeURIComponent(thread)}#conversation`);
+}
+
+/** "No reply needed", and back. */
+export async function clearQueueAction(form: FormData): Promise<void> {
+  const request = await headers();
+  await refuseRestricted(request);
+  const person = await requirePerson(request);
+  const pool = businessPool();
+  const companyId = instanceCompanyId();
+  const threadId = field(form, "threadId");
+  if (!pool || !companyId || !threadId) redirect(`${INBOX_PATH}?notice=unavailable`);
+  const undo = field(form, "undo") === "1";
+  let notice: "cleared" | "restored" | "changed" | "error";
+  try {
+    const done = await clearConversationQueue(pool, companyId, person, threadId, undo);
+    notice = done ? (undo ? "restored" : "cleared") : "changed";
+  } catch (error) {
+    logEvent("plugins.unavailable", error);
+    notice = "error";
+  }
+  redirect(`${INBOX_PATH}?thread=${encodeURIComponent(threadId)}&notice=${notice}`);
+}
+
 export async function mailboxAction(form: FormData) {
   const request = await headers();
   await refuseRestricted(request);
@@ -133,15 +193,16 @@ export async function mailboxAction(form: FormData) {
   if (!business || !companyId) redirect(INBOX_PATH);
   const scope = { business, companyId, actor };
   const operation = field(form, "operation");
+  const thread = field(form, "threadId");
+  const back = `${INBOX_PATH}?thread=${encodeURIComponent(thread)}`;
   try {
-    if (operation === "verify") await verifyMail(scope, field(form, "threadId"));
-    else if (operation === "link")
-      await linkMail(scope, field(form, "threadId"), field(form, "contactId"));
+    if (operation === "verify") await verifyMail(scope, thread);
+    else if (operation === "link") await linkMail(scope, thread, field(form, "contactId"));
     else throw new Error();
   } catch {
-    redirect(INBOX_PATH + "?notice=error");
+    redirect(`${back}&notice=error`);
   }
-  redirect(INBOX_PATH + "?notice=mail_saved");
+  redirect(`${back}&notice=${operation === "link" ? "linked" : "verified"}`);
 }
 
 export async function openAttachmentAction(form: FormData): Promise<void> {
@@ -180,7 +241,14 @@ export async function whatsappAction(form: FormData) {
       if (op === "resolve" && typeof result === "string") thread = result;
     }
   } catch {
-    redirect(INBOX_PATH + "?notice=error");
+    redirect(
+      thread
+        ? `${INBOX_PATH}?thread=${encodeURIComponent(thread)}&notice=error`
+        : `${INBOX_PATH}?notice=error`,
+    );
   }
+  // A row opens this address with #conversation. When only the hash changes, the router keeps
+  // the page of before: who takes a conversation would not get the reply form.
+  revalidatePath(INBOX_PATH);
   redirect(thread ? INBOX_PATH + "?thread=" + encodeURIComponent(thread) : INBOX_PATH);
 }

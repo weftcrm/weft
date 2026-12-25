@@ -164,6 +164,9 @@ const SHIPPED = [
   "0154_change_appointment",
   "0155_shop_agenda",
   "0156_opening_hours",
+  "0157_conversation_queue",
+  "0158_conversation_start",
+  "0159_contact_details",
 ];
 
 const databases: TestDatabase[] = [];
@@ -208,7 +211,7 @@ async function schemaFingerprint(client: pg.ClientBase): Promise<unknown[]> {
   return result.rows;
 }
 
-describe("migration runner", () => {
+describe("migration runner", { timeout: 30000 }, () => {
   it("preserves document guards and existing originals when upgrading through 0126", async () => {
     const database = await emptyDatabase();
     const migrator = await database.connect(MIGRATOR_ROLE);

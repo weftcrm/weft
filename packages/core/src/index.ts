@@ -12,19 +12,25 @@ export {
 export { type RecordPolicy, recordPolicy, restrictedText } from "./authorize.ts";
 export { calendarAction, calendarComplete, calendarConsent, calendarView } from "./calendar.ts";
 export {
+  type ChannelKind,
   CONVERSATIONS_ID,
   type ConversationAlertRow,
   type ConversationChannelRow,
   type ConversationEnrollmentChangeResult,
   type ConversationEnrollmentRow,
   type ConversationMessageRow,
+  type ConversationQueue,
+  type ConversationQueueRow,
   type ConversationSequenceRow,
   type ConversationSequenceRunSummary,
+  type ConversationStart,
+  type ConversationState,
   type ConversationThreadDetail,
   type ConversationWaitRule,
   type CrossSiteDuplicateNotice,
   canSendAgain,
   changeConversationEnrollment,
+  clearConversationQueue,
   DEFAULT_QUICK_REPLIES,
   DEFAULT_SIMULATED_CHANNELS,
   DEFAULT_UNANSWERED_MINUTES,
@@ -39,6 +45,9 @@ export {
   listConversationThreads,
   type ReceiveMessageInput,
   type ReceiveMessageResult,
+  readConversationQueue,
+  readConversationStart,
+  readConversationState,
   readConversationThread,
   readConversationWaitRule,
   receiveConversationMessage,
@@ -46,6 +55,7 @@ export {
   runConversationSequences,
   runConversationSequencesNow,
   type SendMessageResult,
+  type StartReason,
   saveConversationSequence,
   saveConversationTemplate,
   saveConversationWaitRule,
@@ -53,6 +63,8 @@ export {
   sendConversationReplyAgain,
   sequenceStepClientKey,
   setConversationChannelActive,
+  setConversationText,
+  startConversation,
 } from "./conversations.ts";
 export { type AgendaImport, importAgenda } from "./import/agenda.ts";
 export { type AssetImport, importAsset, setAssetImportLimit } from "./import/assets.ts";
@@ -108,6 +120,14 @@ export {
 } from "./audit.ts";
 export type { AuthorizationContext, Decision, DenialReason } from "./authorize.ts";
 export { readAppOrigin } from "./base-url.ts";
+export {
+  type ContactDetailChange,
+  type ContactDetailField,
+  type ContactDetailsOpen,
+  changeContactDetails,
+  contactDetailChanges,
+  readContactDetailsOpen,
+} from "./contact-details.ts";
 export {
   type ContactHandover,
   type GroupResult,
@@ -229,6 +249,7 @@ export {
   authorize,
   CONTACT_BECAME_CUSTOMER_REF,
   CONTACT_CREATED_REF,
+  CONTACT_DETAILS_CHANGED_REF,
   CONTACT_HANDED_OVER_REF,
   CONTACT_IMPORT_CONFLICT_REF,
   CONTACT_IMPORTED_REF,

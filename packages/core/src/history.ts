@@ -2,6 +2,7 @@
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
 import { ActionDeniedError, ActionFailedError } from "./audit.ts";
+import { type ContactDetailChange, contactDetailsRefusal } from "./contact-details.ts";
 import { contactRelationCursor } from "./contact-relations.ts";
 import { asViewer, normalizeContactPhone } from "./contacts.ts";
 import {
@@ -46,6 +47,8 @@ export interface RecordHistory {
     readonly originalOccurredAt?: string | null;
     readonly canUndo: boolean;
     readonly custom?: { readonly label: string; readonly value: string | null };
+    /** The corrected fields the viewer may read, old value and new one. */
+    readonly details?: readonly ContactDetailChange[];
     /** Who gave up the contact and who received it, as the viewer may name them. */
     readonly handover?: {
       readonly from: string | null;
@@ -196,7 +199,7 @@ export async function undoHistory(
       undo: { kind, id, fact: old },
     });
   } catch (error) {
-    historyRefusal("undo", error);
+    throw contactDetailsRefusal(error) ?? historyRefusal("undo", error);
   }
 }
 

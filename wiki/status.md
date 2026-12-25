@@ -16,6 +16,10 @@ As of 2026-12-24, the public install pages name the upgrade span through S47. [N
 
 Weft can run on one dedicated Linux machine with the [operator commands](../docs/site/content/docs/self-hosting/dedicated.mdx) in [`deploy/production`](../deploy/production/server.py): encrypted backups of the database with its files, a separate rights journal, restore drills, and a restored copy that opens in two steps. Apply [0129](../packages/core/migrations/0129_technical_holder.sql) and refresh the Linux barrier report. Containers run without spare privileges. The reasons are in [Decisions](./decisions.md#dedicated-machine-recovery) and the CI jobs in [Testing](./testing.md#ci). Not tried yet: a real deployment, an update between two production releases, and a server with the optional plugin launcher.
 
+## Correcting the data of a contact
+
+Apply [0159](../packages/core/migrations/0159_contact_details.sql) and refresh the Linux barrier report. A person [corrects the name, person or company, the source, the address, the email addresses and the phone numbers](../docs/site/content/docs/crm/contacts.mdx#correct-the-data-of-a-contact) of a contact in one save, with undo. The site stays out. An assistant still changes only an existing phone number. The reasons are in [Decisions](./decisions.md#a-correction-of-a-contact-is-one-save-and-an-opt-out-follows-the-person).
+
 ## Opening hours and free hours
 
 Apply the migration of the opening hours and refresh the Linux barrier report. Settings, Team holds the [opening hours of each site](../docs/site/content/docs/team/sites-roles-permissions.mdx#opening-hours) and who receives its bookings, and shows the first free visit or why there is none. `weft.site_free_hours` answers only hours and has no grant: nothing outside the database can call it yet. The reasons are in [Decisions](./decisions.md#opening-hours-and-free-hours). Still to do: the key of the website and the contact form, then the booking. The time zone of a site still has no page.
@@ -353,7 +357,7 @@ The UI refresh foundation is on `main` (pull request 61): a side menu that follo
 
 ## Next
 
-The public install pages name upgrades through S47. Pending migrations now run through `0155_shop_agenda`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
+The public install pages name upgrades through S47. Pending migrations now run through `0159_contact_details`. `0064` replaces `weft.contact_directory_for` so one directory query resolves contact read grants once and then matches those scopes on each row. `0065` adds `weft.companies.grant_generation`. The counter moves when a tenant permission or a record's visibility changes. A company name change and an ordinary contact edit do not move it. `0066` adds `weft.assistant_plugin_installation` and `weft.assistant_plugin_sales_rows`. The catalogue describes permissions and confirmation classes. A delegated write that needs confirmation is issued by `weft.assistant_request`. `weft.request_confirmation` is no longer granted to `weft_assistant`. `weft.team_effect` still checks the reserved step. Migrations 0055, 0056 and 0058 still have no slice number in the code or in a merged pull request title. Assistants start disabled on a new installation.
 
 - **MCP reads** are on `main`. [`packages/mcp`](../packages/mcp) is a separate process. [`0059_assistant_reads.sql`](../packages/core/migrations/0059_assistant_reads.sql) admits a request when the person has fewer than 240 hits in one minute and the connection has fewer than 120 hits in one minute and fewer than 2,000 hits in one hour. `tools/list` returns twenty core read tools plus `confirmation_result` while Sales is off. A write credential also lists twelve ordinary changes and six confirmation requests. Compose runs the process as `weft_assistant` and the edge proxies `POST /mcp`. See [Decisions](./decisions.md#mcp-reads) and [Testing](./testing.md#mcp-reads).
 - **MCP writes** are on `main`. [`0060_assistant_writes.sql`](../packages/core/migrations/0060_assistant_writes.sql) grants `weft.assistant_write` only to `weft_assistant`. One person shares 30 writes in one minute and 10 of one bucket in ten minutes. [`operations.ts`](../packages/mcp/src/operations.ts) runs the twelve core ordinary tools at once. The six core confirmation tools return a review link. An echoed `requestState` only polls `weft.confirmation_result`. See [Decisions](./decisions.md#mcp-writes).
@@ -429,7 +433,16 @@ Migration [0090](../packages/core/migrations/0090_conversations.sql) adds tenant
 threads, messages, shared templates and quick replies, and text-free service alerts, extends `weft.record_subjects`
 with `conversation_message`, and adds the S60 `conversations` historical archive import (`weft.import_conversation`).
 
-List views omit message body previews. Uncertain and health text is classified locally as restricted and visible
+Apply [0157](../packages/core/migrations/0157_conversation_queue.sql) and refresh the Linux barrier report. The page is a
+[queue](../docs/site/content/docs/crm/conversations.mdx#the-queue): who has waited longest is first, with the messages
+that did not leave. The list shows the text of the last message only to a person who turned it on, where that person may
+open the message. The reasons are in [Decisions](./decisions.md#the-conversations-are-a-queue-by-waiting-time).
+
+Apply [0158](../packages/core/migrations/0158_conversation_start.sql) and refresh the Linux barrier report. A person
+[writes first](../docs/site/content/docs/crm/conversations.mdx#write-to-a-contact-first) to a contact on a WhatsApp Business
+line where an approved template could leave today. A closed channel says why.
+
+Uncertain and health text is classified locally as restricted and visible
 only to the assignee until reclassified with a recorded reason via `weft.review_record`. Service alerts carry only
 unread counts and thread links, rechecking live contact visibility on read so site moves hide alerts immediately.
 Unlinked inbound messages surface only the minimal cross-site duplicate notice (site and assignee). Outbound replies

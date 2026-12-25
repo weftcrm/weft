@@ -59,6 +59,27 @@ export const HANDOVER_GRANTS: readonly string[] = [
   "function weft.contact_take_for(p_name text, p_email text, p_phone text): EXECUTE",
 ];
 
+/** 0157_conversation_queue for weft_business: the list of the conversations, the choice of its
+ * text, and "no reply needed". Earlier rollout tests exclude them. */
+export const CONVERSATION_QUEUE_GRANTS: readonly string[] = [
+  "function weft.conversation_queue_clear(p_thread uuid, p_undo boolean): EXECUTE",
+  "function weft.conversation_queue_list(p_kind text, p_line_key text, p_search text, p_archived boolean, p_offset integer): EXECUTE",
+  "function weft.conversation_start(p_contact uuid, p_channel uuid): EXECUTE",
+  "function weft.conversation_start_for(p_contact uuid): EXECUTE",
+  "function weft.conversation_text_set(p_show boolean): EXECUTE",
+  "function weft.conversation_thread_state(p_thread uuid, p_phone text): EXECUTE",
+];
+
+/** 0159_contact_details for weft_business: what a person may correct, the admitted call of
+ * core.contact.details_changed@1, and the SMS opt-outs of the numbers a contact had. Earlier
+ * rollout tests exclude them. */
+export const DETAILS_GRANTS: readonly string[] = [
+  "function weft.contact_change_details(p_call uuid, p_contact uuid, p_changes jsonb): EXECUTE",
+  "function weft.contact_details_for(p_contact uuid): EXECUTE",
+  "function weft.sms_former_phones(p_contact uuid, p_site uuid): EXECUTE",
+  "function weft.sms_opposed(p_keys bytea[]): EXECUTE",
+];
+
 /** Controlled historical import grants (0068, 0071) for weft_business. Earlier rollout tests exclude them. */
 export const IMPORT_GRANTS: readonly string[] = [
   "function weft.team_create_role(p_call uuid, p_id uuid, p_row jsonb): EXECUTE",
@@ -662,6 +683,8 @@ const WEB_CORE = [
   "function weft.contact_merge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
   "function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
   ...HANDOVER_GRANTS,
+  ...CONVERSATION_QUEUE_GRANTS,
+  ...DETAILS_GRANTS,
   "function weft.contact_custom_publish(p_call uuid, p_target uuid, p_input jsonb): EXECUTE",
   "function weft.contact_custom_settings(): EXECUTE",
   // 0024_files: a person reads and changes files only through these
@@ -1009,6 +1032,8 @@ export const READ_DEPENDENCIES = {
     "weft.calendar_accounts",
     "weft.calendar_history",
     "weft.company_themes",
+    "weft.consent_declarations",
+    "weft.consent_refusals",
     "weft.consent_receipts",
     "weft.consent_requests",
     "weft.contact_channels",
@@ -1049,6 +1074,7 @@ export const READ_DEPENDENCIES = {
     "weft.order_revisions",
     "weft.person_appearance",
     "weft.person_rights",
+    "weft.personal_documents",
     "weft.plugin_company_records",
     "weft.plugin_contexts",
     "weft.plugin_sheets",
@@ -1082,6 +1108,7 @@ export const READ_DEPENDENCIES = {
     "weft.tax_regime_checks",
     "weft.tax_regime_documents",
     "weft.tax_regime_selection",
+    "weft.web_reminder_numbers",
     "weft_auth.account_locks",
     "weft_auth.lockout_settings",
     "weft_index_data.keys",

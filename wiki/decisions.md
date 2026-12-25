@@ -1664,6 +1664,24 @@ The frame has no network, so the page fetches the font from Weft and passes the 
 
 Heavy images are left for later, as a separate signed pack. They can arrive through the same message channel, so nothing of this design has to change.
 
+## A correction of a contact is one save, and an opt-out follows the person
+
+**2026-12-25.** `weft.contact_change_details` ([0159](../packages/core/migrations/0159_contact_details.sql)) writes every change of one save, or none. Each change names the field, its old value and its new value. The action `core.contact.details_changed@1` keeps them for 365 days, and the undo is a new save by the same function with the two values exchanged.
+
+**Reason:** until now a person could change only an existing phone number. An address with a wrong letter stayed wrong from the first day. A number that changes is more than a text: an opt-out, a link and a conversation hang on it.
+
+- **One action, not one for each field.** A person corrects a card, not a column, and undoes what they saved. `core.contact.phone_changed` stays for the assistants and for the old history.
+- **The old value travels with the save.** Comparing it under the lock of the contact finds the change of a colleague on the same field, and lets two people correct different fields. A version of the whole contact would refuse the second one without a reason.
+- **The rights are asked field by field.** The registry of actions knows one list of fields for each action, so `weft.audit_admitted` accepts any of the five and the function asks for each changed one. The history shows a value only to a person who reads its field.
+- **Person or company.** Nothing in quotes, orders or deals depends on it. A family relation, a consent, a refusal, a signature, a personal document and a sheet of a plugin need a person, so with one of these the contact stays one. The undo meets the same rule.
+- **An opt-out is of the person.** It stays on the old number and holds for the new one. `weft.web_reminder_numbers` has kept every number of a contact since 0127. Of an email address only the key of the opt-outs is kept, in `weft.contacts.former_mail`, and an erasure empties it. A newer resume from the number in use lifts a STOP and never an objection, as on one number.
+- **An opt-out survives an older copy.** The [journal of a restore](../packages/core/src/recovery-state.ts) carries two lists, one for email and one for SMS, each with a contact and the fingerprint of an address or a number. For email it is an address that refused, and the copy adds it to `former_mail`. For SMS the key of the opt-outs comes from `WEFT_VAULT_KEY`. Only the web app and `work` have it. Neither command of the restore has it, the one that writes the journal or the one that reads it, and neither gets it. So the journal names each number a contact got after it was created, only when an SMS opt-out exists, and the copy keeps the ones it misses in `weft.contacts.missing_phones`. While one is missing, no notice leaves. When the contact has the number again, the web app computes its key and knows. A contact that refused nothing waits too: the copy cannot tell, so it does not send.
+- **The two lists travel beside the state, not in it.** The release before refuses a state with a section it does not know. Going back to the archive that `update` made would then stop after the machine was emptied. That release ignores the lists, as it ignored the case before.
+- **Nothing goes to a number that is gone.** The functions that let a message leave ask whether the contact still has the number or the address. They ask again when the channel takes a message that waits. The conversation stays readable, because it is of the contact. Its page has no reply box, and writing first ([0158](../packages/core/migrations/0158_conversation_start.sql)) opens another one with the number of today. The queue still lets a person say that the old one needs no reply. A message that arrives from the old address or number later opens a conversation of nobody.
+- **Links close at the end of the transaction.** An import removes each value and writes it again, so a deferred trigger looks at what is left at the commit. It covers a save, an undo, an assistant and an import with one rule. A request made at the desk stays, because nobody sent it. An undo opens nothing again.
+- **The same number in another writing** is the same number. Only a request to sign a quote closes even then, because the number is part of its text ([0122](../packages/core/migrations/0122_quote_signature.sql)).
+- **The warning of duplicates** is the one of the new contact, from the same function and with the same budget. It says of a contact that the person does not see only what it says there.
+
 ## A contact passes to a colleague in one transaction
 
 **2026-12-24.** The person in charge of a contact, the owner or the site manager gives it to a colleague of its site. `weft.contact_hand_over` ([0144](../packages/core/migrations/0144_contact_handover.sql)) is the only function that does it. It changes the assignee and moves the open tasks, the future calls and meetings, the open after-sales cases and the sequences of the former person. It ends that person's quote links, signing requests and record shares, stops their replies that have not left, takes the contact out of the Meta queue and writes one notification for each of the two people. The action `core.contact.handed_over@1` keeps from whom, to whom, the reason and the ids of what moved for 365 days.
@@ -1780,6 +1798,21 @@ Heavy images are left for later, as a separate signed pack. They can arrive thro
 - The notification uses the choice that exists for tasks. A second choice would ask each person the same question twice.
 - The functions of before keep their signature and call the new ones. **Rejected:** a changed signature, because the process checks its grants at each connection and a new process would not start on a database without 0155.
 - The day reads the entries in order and checks the rights only until the page is full, and the marks check each contact once. The measure is in [Testing](./testing.md#the-agenda-of-the-shop-0155_shop_agenda).
+
+## The conversations are a queue by waiting time
+
+**2026-12-25.** The page of Conversations starts from who has waited longest, and a message that did not leave waits like a customer ([0157](../packages/core/migrations/0157_conversation_queue.sql)).
+
+- **The times come from the messages.** `weft.conversation_queue_times` computes both waits of a conversation, and a trigger on the messages stores them. The upgrade uses the same function for the conversations from before. `awaiting_reply` stays as it is, for the alert after some minutes: it does not know a failed reply, a reminder or a change of a message.
+- **An uncertain reply counts as an answer.** Writing again could send it twice. The row says that nobody knows whether it arrived.
+- **Old failures stay out on the day of the upgrade.** A failure older than a week that nobody waits for would jump to the top. The upgrade draws a line under it, without a person's name.
+- **"No reply needed" belongs to who may answer.** It moves the line under the messages of today. A new message is after the line, so the customer comes back without any other rule.
+- **The text stays in the database until a person asks.** The choice belongs to the person and not to the session. When it is off, the function returns neither the text nor the fact that a message is restricted.
+- **The customer of a colleague is a smaller row.** The owner chose to show who reads the name and the notes of a customer that this customer waits, and who follows them. `weft.conversation_row_access` decides it once, for the rows and for the numbers. The row says nothing of a text or of a message that did not leave, and it has no id of the conversation. **Rejected:** counting the hidden conversations. A number would tell that a customer exists to a person who may not read them.
+- **The search asks only what the person reads.** A hidden phone number never decides whether a row is there.
+- **An open conversation never asks for an ID.** `weft.conversation_thread_state` gives the contacts and the other conversations that the person may choose today, from the same rules that check the choice. A number that the line hides is still typed by the person, because offering a contact for it would tell whose number it is.
+- **Writing first adds a door, not a right.** `weft.conversation_start` ([0158](../packages/core/migrations/0158_conversation_start.sql)) asks `weft.wa_allowed`, the rule of an approved template in an old conversation, about the conversation as it would be. The message then leaves by the same path, with the same checks. **Rejected:** an own rule for the first message. Two rules would part one day.
+- **A mailbox and WhatsApp Web stay closed for a first message.** They only answer since 0102 and 0118. The page says so in place of a button that fails.
 
 ## Settings says what each plugin does
 

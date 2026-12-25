@@ -1,0 +1,456 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+/* The buttons beside the title of Conversations. */
+.page__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  margin-block: var(--space-2) var(--space-6);
+}
+/* The set-up of the channels has the same targets as the page they serve. */
+:is(.page__actions, .room:has([id^="channels-"]))
+  :is(.back, .button, summary, input.field__input, select) {
+  min-height: 44px;
+}
+
+/* Conversations: the queue, from the longest wait. */
+.queue {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+}
+.queue > * {
+  margin: 0;
+}
+.queue__list {
+  display: grid;
+  gap: var(--space-6);
+  min-width: 0;
+}
+.queue__summary {
+  color: var(--text-secondary);
+}
+.queue__summary strong {
+  color: var(--text-primary);
+  font-weight: var(--type-heading-weight);
+}
+
+/* The scale of the waits, by the hand of the scale of the day in Home. */
+.wait-scale {
+  position: relative;
+  height: 44px;
+  max-width: 560px;
+  margin-inline-end: 3.5em;
+  border-top: 1px solid var(--line-control);
+}
+.wait-scale span {
+  position: absolute;
+  top: 26px;
+  font: var(--type-mono-size) / 1 var(--font-mono);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+.wait-scale span::before {
+  content: "";
+  position: absolute;
+  top: -26px;
+  left: 0;
+  width: 1px;
+  height: 7px;
+  background: var(--line-control);
+}
+.wait-scale i {
+  position: absolute;
+  top: -1px;
+  width: 4px;
+  height: 20px;
+  background: var(--hue-blue-text);
+  border-radius: 0 0 var(--radius-xs) var(--radius-xs);
+}
+.wait-scale [data-kind="email"] {
+  background: var(--hue-violet-text);
+}
+.wait-scale [data-kind^="whatsapp"] {
+  background: var(--hue-green-text);
+}
+
+.queue__filters {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) auto auto;
+  align-items: end;
+  gap: var(--space-3);
+}
+.queue__choice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+:is(.queue__filters, .queue__choice, .queue__pages) :is(.button, .field__input) {
+  min-height: 44px;
+}
+
+.queue__group h2 {
+  margin: 0;
+  padding-bottom: var(--space-2);
+  font-size: var(--type-heading-size);
+  line-height: var(--type-heading-line);
+  font-weight: var(--type-heading-weight);
+  border-bottom: 1px solid var(--line-default);
+}
+.queue__rows {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.queue__row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 6.5em minmax(0, 1fr);
+  gap: var(--space-3);
+  min-height: 56px;
+  padding: var(--space-3) var(--space-2);
+  border-bottom: 1px solid var(--line-default);
+}
+.queue__row:hover {
+  background: var(--bg-subtle);
+}
+.queue__row:has([aria-current="true"]) {
+  background: var(--bg-active);
+  box-shadow: inset 3px 0 0 var(--desk-mark);
+}
+.queue__time {
+  color: var(--text-secondary);
+  font-size: var(--type-small-size);
+  line-height: var(--type-body-line);
+  font-variant-numeric: tabular-nums;
+}
+[data-testid="conversations-waiting"] .queue__time {
+  color: var(--text-primary);
+  font-size: var(--type-body-size);
+  font-weight: var(--type-heading-weight);
+}
+.queue__body {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  align-content: start;
+  gap: var(--space-0_5) var(--space-2);
+  min-width: 0;
+}
+.queue__name {
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-primary);
+  font-weight: var(--type-heading-weight);
+  text-decoration: none;
+  text-overflow: ellipsis;
+}
+/* The whole row opens the conversation; the link keeps the name for a screen reader. */
+.queue__name::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+}
+.queue__name:focus-visible {
+  box-shadow: none;
+  outline: none;
+}
+.queue__name:focus-visible::after {
+  border-radius: var(--radius-sm);
+  box-shadow: inset 0 0 0 2px var(--focus-ring);
+}
+.queue__meta {
+  color: var(--text-secondary);
+  font-size: var(--type-small-size);
+}
+:is(.queue__alert, .queue__note, .queue__text) {
+  flex-basis: 100%;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+.queue__alert {
+  color: var(--danger-text);
+  font-weight: var(--type-body-strong-weight);
+}
+:is(.queue__alert, .queue__note) .icon {
+  vertical-align: -2px;
+}
+.queue__text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.queue__text strong {
+  margin-inline-end: var(--space-2);
+  color: var(--text-primary);
+  font-weight: var(--type-body-strong-weight);
+}
+/* A second link of the row stays above the first. */
+.queue__take {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  width: fit-content;
+  min-height: 44px;
+}
+.queue__pages {
+  display: flex;
+  gap: var(--space-3);
+}
+.queue__archive {
+  display: inline-flex;
+  align-items: center;
+  justify-self: start;
+  min-height: 44px;
+}
+@media (max-width: 600px) {
+  .queue__filters {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .queue__filters > :first-child {
+    grid-column: 1 / -1;
+  }
+  .queue__row {
+    grid-template-columns: 4.5em minmax(0, 1fr);
+    gap: var(--space-2);
+    padding-inline: 0;
+  }
+}
+
+/* The list and the open conversation: side by side where there is room, one at a time on a phone. */
+.talk {
+  display: grid;
+  grid-template-columns: minmax(300px, 2fr) minmax(0, 3fr);
+  align-items: start;
+  gap: var(--space-6);
+  min-width: 0;
+}
+.talk > * {
+  margin: 0;
+}
+/* Beside a conversation the list is narrow: the search on its own line, as on a phone. */
+.talk .queue__filters {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.talk .queue__filters > :first-child {
+  grid-column: 1 / -1;
+}
+.talk__thread {
+  display: grid;
+  gap: var(--space-4);
+  min-width: 0;
+  padding-inline-start: var(--space-6);
+  border-inline-start: 1px solid var(--line-default);
+  scroll-margin-top: var(--space-4);
+}
+.talk__thread:focus {
+  outline: none;
+}
+.talk__thread > *,
+.talk__head > *,
+.talk__reply > *,
+.talk__part > * {
+  margin: 0;
+}
+.talk__thread form + form,
+.talk__thread form + details {
+  margin-top: 0;
+}
+.talk__head {
+  display: grid;
+  gap: var(--space-1);
+}
+.talk__head h2 {
+  overflow-wrap: anywhere;
+  font-size: var(--type-title-size);
+  line-height: var(--type-title-line);
+}
+.talk__back {
+  display: none;
+}
+:is(.talk__back, .talk__links a) {
+  align-items: center;
+  min-height: 44px;
+}
+.talk__links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-4);
+}
+.talk__links a {
+  display: inline-flex;
+}
+.talk__meta {
+  color: var(--text-secondary);
+  font-size: var(--type-small-size);
+}
+/* Turned over, so that it opens on the newest message without a script. */
+.talk__scroll {
+  display: flex;
+  flex-direction: column-reverse;
+  max-height: 56dvh;
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-1);
+  border-block: 1px solid var(--line-default);
+}
+.talk__scroll:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+.talk__messages {
+  display: grid;
+  gap: var(--space-4);
+  margin: 0;
+  padding: var(--space-3) 0;
+  list-style: none;
+}
+.talk__message {
+  display: grid;
+  gap: var(--space-1);
+  justify-items: start;
+  justify-self: start;
+  max-width: min(88%, 34rem);
+}
+.talk__message > * {
+  margin: 0;
+}
+.talk__message[data-direction="outbound"] {
+  justify-items: end;
+  justify-self: end;
+}
+.talk__body {
+  padding: var(--space-2) var(--space-3);
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+  background: var(--bg-subtle);
+  border-radius: var(--radius-xs) var(--radius-lg) var(--radius-lg) var(--radius-lg);
+}
+[data-direction="outbound"] > .talk__body {
+  background: var(--bg-active);
+  border-radius: var(--radius-lg) var(--radius-xs) var(--radius-lg) var(--radius-lg);
+}
+.talk__failed,
+.talk__advice {
+  color: var(--danger-text);
+}
+[data-state="uncertain"],
+.talk__message:has([data-state="uncertain"]) .talk__advice {
+  color: var(--warning-text);
+}
+.talk__advice .icon {
+  vertical-align: -2px;
+}
+.talk__file {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+:is(.talk__reply, .talk__part, .talk__actions) {
+  display: grid;
+  gap: var(--space-4);
+  justify-items: start;
+}
+.talk__part {
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-subtle);
+  border-radius: var(--radius-sm);
+}
+.talk__part h3 {
+  font-size: var(--type-heading-size);
+  line-height: var(--type-heading-line);
+}
+.talk__reply > form,
+.talk__part > form,
+.talk__actions > form {
+  width: 100%;
+}
+.talk__write {
+  width: 100%;
+}
+.talk__line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-2) var(--space-3);
+}
+.talk__line > :is(span, .field__hint) {
+  align-self: center;
+}
+.talk__line .field {
+  flex: 1 1 14rem;
+  min-width: 0;
+}
+.talk__reason {
+  color: var(--text-secondary);
+}
+.talk__files {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.talk__files legend {
+  padding: 0;
+}
+.talk__files :is(label, a) {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 44px;
+}
+.talk__more > summary {
+  min-height: 44px;
+}
+.talk :is(.button, select.field__input, input.field__input, input[type="file"]) {
+  min-height: 44px;
+}
+.talk__empty {
+  align-self: start;
+}
+.talk__channels {
+  padding: 0;
+  list-style: none;
+}
+.talk__channels li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-4);
+  min-height: 56px;
+  padding-block: var(--space-2);
+  border-bottom: 1px solid var(--line-default);
+}
+.talk__channels li > div {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+.talk__channels p {
+  margin: 0;
+}
+.talk__channels li > a:not(.button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+@media (max-width: 960px) {
+  .talk {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .talk[data-open] > .queue,
+  .talk__empty {
+    display: none;
+  }
+  .talk__thread {
+    padding-inline-start: 0;
+    border-inline-start: 0;
+  }
+  .talk__back {
+    display: inline-flex;
+    gap: var(--space-2);
+    justify-self: start;
+  }
+}

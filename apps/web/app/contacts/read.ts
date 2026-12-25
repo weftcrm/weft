@@ -11,6 +11,7 @@ import {
   type Bundle,
   bundlesOffer,
   type ContactDetail,
+  type ContactDetailsOpen,
   type ContactDirectory,
   type ContactDuplicates,
   type ContactField,
@@ -32,6 +33,7 @@ import {
   readBundles,
   readContact,
   readContactActivities,
+  readContactDetailsOpen,
   readContactDirectory,
   readContactDuplicates,
   readContactFileCapabilities,
@@ -333,6 +335,24 @@ export async function readContactHandoverFor(
   } catch (error) {
     // Before 0144 the page of a contact has no hand-over.
     if (absent(error, "contact_handover_for")) return null;
+    throw error;
+  }
+}
+
+/** What this person may correct of the contact, or null. */
+export async function readContactDetailsFor(
+  person: PersonActor,
+  id: string,
+): Promise<ContactDetailsOpen | null> {
+  try {
+    return (
+      (await asPerson((pool, companyId) => readContactDetailsOpen(pool, companyId, person, id))) ??
+      null
+    );
+  } catch (error) {
+    // Before 0159 the page of a contact has no correction.
+    const { code, message } = error as { code?: unknown; message?: string };
+    if (code === "42883" && message?.includes("weft.contact_details_for(")) return null;
     throw error;
   }
 }

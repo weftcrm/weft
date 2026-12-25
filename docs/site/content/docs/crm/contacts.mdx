@@ -66,7 +66,7 @@ For a [Meta Lead Ads](/docs/crm/meta-leads) contact in the queue, select **Await
 
 The header shows the available actions. **Call** (**C**) opens your phone app. **Email** (**M**) starts a message in your mail app. **Activities** (**T**) opens scheduling. **Note** (**N**) focuses the composer. Open the status badge to see changes. Press **S** to change the status if your role allows it.
 
-On a wide screen, **Upcoming** lists open work beside **Details** and **Relations**. Choose **Complete** on a task you can change. On a phone, upcoming work and the contact channels come first. Choose **Edit** beside **Details** or press **E** to update a phone number when you have permission.
+On a wide screen, **Upcoming** lists open work beside **Details** and **Relations**. Choose **Complete** on a task you can change. On a phone, upcoming work and the contact channels come first. Choose **Edit** beside **Details** or press **E** to [correct the data of the contact](#correct-the-data-of-a-contact) when you have permission.
 
 **Overview** also shows **Record assistant** under upcoming work. Expand it to look up a source, request a draft or log an undoable follow-up call. See [Record assistant](/docs/team/record-assistant).
 
@@ -210,6 +210,40 @@ For example, at Bottega Esempio, Giulia works in sales at the Milano site and Lu
 
 A salesperson's contacts follow the sites they work in. When the owner moves Giulia from Milano to Torino, or takes her off every site, Giulia no longer sees Anna or writes notes on her, although Anna is still assigned to her. The site manager of Milano and the owner still see Anna, and so does Giulia again if she goes back to Milano. A contact shared with Giulia stays visible to her wherever she works.
 
+## Correct the data of a contact
+
+1. Open the contact and choose **Edit** beside **Details**, or press **E**.
+2. Change what is wrong. Leave an email address or a phone number empty to remove it. Use **Add an email** or **Add a phone number** for another one.
+3. Choose **Save**. Weft writes all the changes together, or none.
+
+You can correct the name, **person** or **company**, the source, the address, the email addresses and the phone numbers. The window shows only the fields that your role reads and changes, and the server checks the same again. A contact needs a name. Everything else can be empty, as when you add a contact. The site stays as it is.
+
+**Possible duplicates.** When a new name, address or number belongs to another contact, the window shows the same warning as [the form of a new contact](#when-you-add-a-contact). You can save anyway.
+
+**Two people at once.** The save compares each field you changed with the value that you had in front of you. If a colleague changed one of them first, nothing is saved, and the page says so and shows the present data. Two people who correct different fields both succeed. If the contact passed to a colleague in the meantime, nothing is saved and the list tells you who has it now.
+
+**Person or company.** A company can always become a person. A person can become a company only while nothing needs a person: a **Family** relation, a consent or a refusal, an open or finished signature of a quote, a personal document or a saved sheet of a plugin. Otherwise the window says why the choice is not there.
+
+### When a phone number or an email address changes
+
+The same rules hold when you remove one, when you undo a correction, and when an assistant changes a phone number.
+
+- **Conversations** stay on the contact, and you can read them. You cannot answer to the old number or address. To write to the new number, [write to the contact first](/docs/crm/conversations#write-to-a-contact-first). A message that arrives from it later opens a conversation that belongs to no contact.
+- **Refusals of messages stay.** An opt-out that the person gave from the old number or address holds for the new one too. It also stays on the old one. It holds even when the server is [restored from a backup](/docs/self-hosting/dedicated#open-a-restored-copy) older than the correction. Someone who wrote STOP on WhatsApp can lift it themselves from the new number, and an objection that you recorded by hand stays.
+- **Consents and refusals** that the person gave stay as they are.
+- **Sequences and planned messages** do not go to the old number or address. A sequence stops at its next step.
+- **Links close.** The link of a [personal document](/docs/team/plugins#give-the-document-to-the-person), every open consent request sent by link or by message, and an open request to sign a quote stop working. Make new ones. A consent request on a tablet of the shop stays open.
+
+The same number written in another way, for example with `00` in place of `+`, is not a change for conversations, refusals and links. A request to sign a quote closes even then.
+
+### History and undo of a correction
+
+**History** shows each old and new value for 365 days, to people whose role reads that field. **Undo** takes back the whole save. It is offered while none of those fields changed after it, and it follows the rules of a new correction: a company that became a person stays one if something needs a person now. An old number that comes back brings its refusal of messages back. A link that closed never opens again.
+
+**When the save is refused.** A merged or erased contact has no **Edit**. While an erasure of the contact waits for a decision, nothing can be corrected.
+
+**Assistants.** An assistant can change an existing phone number, as before. It cannot correct the other data.
+
 ## Give a contact to a colleague
 
 A contact has one person in charge. That person, the owner or the site manager can give it to a colleague of its site. It takes effect at once.
@@ -307,7 +341,7 @@ The contact moves by the same rules as one that is [given](#give-a-contact-to-a-
 
 ## Not there yet
 
-In this version a contact cannot be edited in other ways, shared or deleted, and there is no import. You can change the status of one contact, or of the contacts you select on the list, when your role allows that change. A status cannot be removed. Open value is not in this version. [Deals](/docs/sales/deals) are on the contact page. Possible duplicates are found by an exact name, email address or phone number only: there is no "similar" match.
+In this version the site of a contact cannot be changed, a contact cannot be shared or deleted from its page, and there is no import. You can change the status of one contact, or of the contacts you select on the list, when your role allows that change. A status cannot be removed. Open value is not in this version. [Deals](/docs/sales/deals) are on the contact page. Possible duplicates are found by an exact name, email address or phone number only: there is no "similar" match.
 
 ## Activities and tasks
 
@@ -367,7 +401,7 @@ Open the **History** tab on a contact to see its recorded changes. Entries about
 
 A contact brought in by a [controlled historical import](/docs/self-hosting/historical-import) shows **Contact imported** with an **Imported** badge. When a changed record is imported again for a contact edited after an earlier import, the entry reads **Import conflict (reconciliation required)** with a **Conflict** badge, and nothing is overwritten. The actor reads **Historical import**, followed by the import source in brackets when one is recorded. When the source provided them, the entry also shows the original author and the original date. Imported entries offer no **Undo**.
 
-To try undo, open a contact with a phone number. Choose **Edit** in **Details**, change the number and save. In **History**, find **Phone number changed** and choose **Undo**. The previous number returns. The new history entry can reverse that undo. An undo requires current read and write access and matching saved contents. Changes that no longer match receive the same refusal as a missing change. Restoring those contents can make the original undo available again.
+To try undo, open a contact with a phone number. Choose **Edit** in **Details**, change the number and save. In **History**, find **Contact data corrected** and choose **Undo**. The previous number returns. The new history entry can reverse that undo. An undo requires current read and write access and matching saved contents. Changes that no longer match receive the same refusal as a missing change. Restoring those contents can make the original undo available again.
 
 After undoing a merge, changing either contact's current status prevents reapplying that merge from history. Restoring the status makes that undo available again if the other saved contents still match.
 

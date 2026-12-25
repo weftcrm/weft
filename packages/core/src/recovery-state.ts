@@ -247,6 +247,98 @@ export async function currentState(client: pg.ClientBase): Promise<RecoveryState
   return state;
 }
 
+/**
+ * An email or SMS opt-out from an address or a number that the person got after
+ * the backup, one list for each channel. It travels beside the state and not in
+ * it: the release before this one refuses a state with a section it does not
+ * know, and nobody could go back to its archive.
+ */
+export type Refused = Record<"mail" | "sms", { contact: string; key: string }[]>;
+const REFUSED = row({
+  mail: list(row({ contact: id, key: hash })),
+  sms: list(row({ contact: id, key: hash })),
+});
+export function checkRefused(refused: unknown): asserts refused is Refused {
+  if (!REFUSED(refused)) throw new Error("Missing or malformed list of refusals");
+}
+
+// The contacts that are one person, each with the contact they were merged into.
+const MERGED = `with recursive one(id,top) as (
+    select id,id from weft.contacts where merged_into is null
+    union all select c.id,o.top from weft.contacts c join one o on c.merged_into=o.id)`;
+
+// Whose is each address that refused, now or before.
+const MAIL_PEOPLE = `${MERGED}, had(top,key) as (
+    select o.top,weft.mail_suppression_key(a.company_id,a.value) from weft.contact_channels a join one o on o.id=a.contact_id where a.kind='email'
+    union select o.top,unnest(c.former_mail) from weft.contacts c join one o on o.id=c.id)
+  select c.id as contact,h.key from weft.contacts c join one o on o.id=c.id join had h on h.top=o.top
+    join weft.mail_oppositions m on m.company_id=c.company_id and m.address=h.key where c.erased_at is null`;
+
+// Only the web server has the key that says which number refused SMS, and no
+// recovery command ever gets it. So every number that a copy may not know
+// travels with its contact, and the copy sends nothing while it misses one.
+const SMS_PEOPLE = `${MERGED}, had(top,contact,key,added) as (
+    select o.top,n.contact_id,weft.wa_key(n.company_id,'p:'||weft.phone_digits(n.phone)),n.added_at
+      from weft.web_reminder_numbers n join one o on o.id=n.contact_id
+    union all select o.top,null,unnest(c.missing_phones),null from weft.contacts c join one o on o.id=c.id)
+  select distinct c.id as contact,h.key from weft.contacts c join one o on o.id=c.id join had h on h.top=o.top
+    where c.erased_at is null and (h.contact is distinct from c.id or h.added>c.created_at)
+      and exists(select from weft.sms_oppositions)`;
+
+export async function currentRefused(client: pg.ClientBase): Promise<Refused> {
+  const people = async (sql: string) =>
+    (
+      await client.query<{ contact: string; key: string }>(
+        `select contact,encode(key,'hex') as key from (${sql}) p`,
+      )
+    ).rows;
+  const refused = { mail: await people(MAIL_PEOPLE), sms: await people(SMS_PEOPLE) };
+  checkRefused(refused);
+  return refused;
+}
+
+/**
+ * In the same transaction as {@link applyState}. A refusal stays with the
+ * person, whose older address or number this copy has.
+ */
+export async function applyRefused(client: pg.ClientBase, refused: unknown): Promise<string[]> {
+  checkRefused(refused);
+  const notices: string[] = [];
+  const run = async (sql: string, given: unknown) => {
+    const { rowCount } = await client.query(sql, [JSON.stringify(given)]);
+    return rowCount ?? 0;
+  };
+  const note = (count: number, text: string) => {
+    if (count > 0) notices.push(`${count} ${text}`);
+  };
+  const missing = (column: string, known: string) =>
+    `with p as (select contact,decode(key,'hex') as key from jsonb_to_recordset($1::jsonb) p(contact uuid,key text))
+       update weft.contacts c set ${column}=array(select distinct unnest(c.${column}||n.keys))
+       from (select contact,array_agg(key) as keys from p where not exists(select from ${known}) group by contact) n
+       where c.id=n.contact`;
+  note(
+    await run(
+      missing(
+        "former_mail",
+        "weft.contact_channels a where a.kind='email' and a.contact_id in (select weft.consent_merge_tree(p.contact)) and weft.mail_suppression_key(a.company_id,a.value)=p.key",
+      ),
+      refused.mail,
+    ),
+    "contact(s) refused email from an address this copy does not have. No email leaves for them until they have that address again. Ask them.",
+  );
+  note(
+    await run(
+      missing(
+        "missing_phones",
+        "weft.web_reminder_numbers a where a.contact_id in (select weft.consent_merge_tree(p.contact)) and weft.wa_key(a.company_id,'p:'||weft.phone_digits(a.phone))=p.key",
+      ),
+      refused.sms,
+    ),
+    "contact(s) had a phone number this copy does not have, and it may have refused SMS. No SMS notice leaves for them until they have that number again. Ask them.",
+  );
+  return notices;
+}
+
 /** Requests a person must still decide. They hold data, never a recovery. */
 export async function openReviews(client: pg.ClientBase): Promise<number> {
   const { rows } = await client.query<{ open: number }>(

@@ -40,7 +40,7 @@ Defaults are 30 seconds between sends to a number, 10 messages per staff member 
 - **Single active code, bounded attempts, expiry**: issuing a new code for the same purpose and target supersedes the previous active code. Verification checks expiry, attempt budget, recipient and target atomically in PostgreSQL and consumes the code on first match.
 - **Uncertain outcomes never auto-retry**: a network error, timeout or 5xx response marks the delivery `uncertain` and keeps its reserved cost counted toward the daily spend cap. A signed webhook can later resolve `uncertain` to `delivered` or `failed`.
 - **Duplicate and out-of-order webhooks**: verified nonces are deduplicated and delivery states advance monotonically; terminal states (`delivered`, `failed`) never regress.
-- **Channel oppositions**: phone oppositions are stored as keyed HMAC digests and block all service notices and unrequested codes. Only a verification code explicitly requested by the customer bypasses a channel opposition.
+- **Channel oppositions**: phone oppositions are stored as keyed HMAC digests and block all service notices and unrequested codes. Only a verification code explicitly requested by the customer bypasses a channel opposition. In a [restored copy](/docs/self-hosting/dedicated#open-a-restored-copy), service notices also stop for a contact whose newer phone number is missing, until the contact has that number again.
 
 ## Personal data
 
