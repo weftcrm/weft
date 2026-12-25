@@ -8,12 +8,15 @@
  * Exit 0 when the card is valid, 1 when it is not, 2 when the command is wrong.
  * The file is not loaded as code.
  */
+import { createHash } from "node:crypto";
 import { closeSync, constants, fstatSync, lstatSync, openSync, readSync } from "node:fs";
-import { resolve, sep } from "node:path";
+import { dirname, join, resolve, sep } from "node:path";
 import { formatManifestIssue, type ManifestErrorCode } from "./errors.ts";
 import { checkManifestJson } from "./json.ts";
 import { MAX_MANIFEST_BYTES } from "./names.ts";
-import { type CheckResult, refused } from "./validate.ts";
+import { MAX_PERSON_EXPORT_BYTES, PERSON_EXPORT_FILE } from "./person-export.ts";
+import { checkPersonExportFile } from "./person-export-file.ts";
+import { type CheckResult, checkManifest, refused } from "./validate.ts";
 
 const USAGE = "weft plugin check <manifest.json> [--lang it|en]\n";
 
@@ -79,8 +82,9 @@ function openManifest(absolute: string): number {
   }
 }
 
-function readManifest(file: string): CheckResult {
-  const path = "manifest";
+type Refusal = Extract<CheckResult, { ok: false }>;
+
+function readBytes(file: string, path: string, max: number): Uint8Array | Refusal {
   if (file.split(sep).includes("..")) return refused({ code: "file_path", path });
   const absolute = resolve(file);
   let descriptor: number | undefined;
@@ -88,29 +92,48 @@ function readManifest(file: string): CheckResult {
     descriptor = openManifest(absolute);
     const opened = fstatSync(descriptor, { bigint: true });
     if (!opened.isFile()) return refused({ code: "file_type", path });
-    if (opened.size > MAX_MANIFEST_BYTES) return refused({ code: "size", path });
+    if (opened.size > max) return refused({ code: "size", path });
 
     // Keep the bound if the file grows between fstat and read.
-    const bytes = Buffer.alloc(MAX_MANIFEST_BYTES + 1);
+    const bytes = Buffer.alloc(max + 1);
     let used = 0;
     while (used < bytes.length) {
       const count = readSync(descriptor, bytes, used, bytes.length - used, null);
       if (count === 0) break;
       used += count;
     }
-    if (used > MAX_MANIFEST_BYTES) return refused({ code: "size", path });
-    try {
-      return checkManifestJson(
-        new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes.subarray(0, used)),
-      );
-    } catch {
-      return refused({ code: "json", path });
-    }
+    return used > max ? refused({ code: "size", path }) : bytes.subarray(0, used);
   } catch (error) {
     return refused({ code: fileError(error), path });
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
   }
+}
+
+function readManifest(file: string): CheckResult {
+  const path = "manifest";
+  const bytes = readBytes(file, path, MAX_MANIFEST_BYTES);
+  if (!(bytes instanceof Uint8Array)) return bytes;
+  let text: string;
+  try {
+    text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
+  } catch {
+    return refused({ code: "json", path });
+  }
+  const card = checkManifestJson(text);
+  const named = card.ok && card.manifest.data.personExportFile;
+  if (!card.ok || !named) return card;
+  // The description of the export is beside the card, and the card says which one it is.
+  const said = readBytes(
+    join(dirname(file), PERSON_EXPORT_FILE),
+    "personExport",
+    MAX_PERSON_EXPORT_BYTES,
+  );
+  if (!(said instanceof Uint8Array)) return said;
+  if (createHash("sha256").update(said).digest("hex") !== named.digest)
+    return refused({ code: "export_file", path: "personExport" });
+  const read = checkPersonExportFile(card.manifest, said);
+  return read.ok ? checkManifest(read.manifest) : read;
 }
 
 export function runCli(argv: readonly string[]): number {

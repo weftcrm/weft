@@ -107,13 +107,16 @@ export {
   RISKS,
   type Risk,
 } from "./names.ts";
-export type {
-  ExportText,
-  PersonExport,
-  PersonExportField,
-  PersonExportRecord,
-  PersonExportWithheld,
+export {
+  type ExportText,
+  MAX_PERSON_EXPORT_BYTES,
+  PERSON_EXPORT_FILE,
+  type PersonExport,
+  type PersonExportField,
+  type PersonExportRecord,
+  type PersonExportWithheld,
 } from "./person-export.ts";
+export { checkPersonExportFile } from "./person-export-file.ts";
 export {
   type DocumentFont,
   MAX_FONT_BYTES,
@@ -134,6 +137,7 @@ export {
   type TemporalTrigger,
 } from "./sequence.ts";
 export { SUMMARY_LANGS, type SummaryLang, summarize } from "./summary.ts";
+export { type ManifestTouches, TOUCHED_DATA, TOUCHED_LABELS, type TouchedData } from "./touches.ts";
 export {
   type CheckResult,
   type ConsentCopy,

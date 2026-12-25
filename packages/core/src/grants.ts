@@ -80,6 +80,13 @@ export const DETAILS_GRANTS: readonly string[] = [
   "function weft.sms_opposed(p_keys bytea[]): EXECUTE",
 ];
 
+/** 0163_plugin_cards for weft_business: a private package with the file that describes its export,
+ * and that text for who manages the plugins. Earlier rollout tests exclude them. */
+export const PLUGIN_CARD_GRANTS: readonly string[] = [
+  "function weft.plugin_person_export(p_id text): EXECUTE",
+  "function weft.plugin_private_install(p_card text, p_enable boolean, p_manifest_text text, p_digests jsonb, p_publisher_key text, p_package_digest text, p_code_digest text, p_review_mode text, p_approval jsonb, p_consent_digest text, p_person_export text): EXECUTE",
+];
+
 /** Controlled historical import grants (0068, 0071) for weft_business. Earlier rollout tests exclude them. */
 export const IMPORT_GRANTS: readonly string[] = [
   "function weft.team_create_role(p_call uuid, p_id uuid, p_row jsonb): EXECUTE",
@@ -697,6 +704,7 @@ const WEB_CORE = [
   ...HANDOVER_GRANTS,
   ...CONVERSATION_QUEUE_GRANTS,
   ...DETAILS_GRANTS,
+  ...PLUGIN_CARD_GRANTS,
   "function weft.contact_custom_publish(p_call uuid, p_target uuid, p_input jsonb): EXECUTE",
   "function weft.contact_custom_settings(): EXECUTE",
   // 0024_files: a person reads and changes files only through these

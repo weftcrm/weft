@@ -552,12 +552,12 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   // transaction, on every path that writes it.
   weaker_guard: m(
     "weft.purpose_keep_erasure()",
-    "if weft.purpose_erasure_weaker(old.manifest, new.manifest)\n    and not",
-    "if false\n    and not",
+    "if (weft.purpose_erasure_weaker(old.manifest, new.manifest)",
+    "if (false",
   ),
   weaker_accept: m(
     "weft.purpose_keep_erasure()",
-    "and not weft.purpose_weaker_spend(new.company_id, new.plugin_id) then",
+    "and not weft.purpose_weaker_spend(new.company_id, new.plugin_id, 'card') then",
     "and true then",
   ),
   weaker_rank: m(
@@ -567,9 +567,9 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   weaker_xact: {
     ...m(
-      "weft.purpose_weaker_spend(uuid,text)",
-      "\n    and a.plugin_id=p_plugin and a.xact=pg_current_xact_id();",
-      "\n    and a.plugin_id=p_plugin;",
+      "weft.purpose_weaker_spend(uuid,text,text)",
+      "\n    and a.xact=pg_current_xact_id() and (",
+      "\n    and (",
     ),
     suite: PLUGINS_TEST,
   },
@@ -936,7 +936,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "        where coalesce(s.payload->'values','{}') ? k or false and exists(",
   ),
   weaker_spend: m(
-    "weft.purpose_weaker_spend(uuid,text)",
+    "weft.purpose_weaker_spend(uuid,text,text)",
     "  delete from weft.purpose_weaker_accepts a",
     "  perform from weft.purpose_weaker_accepts a",
   ),

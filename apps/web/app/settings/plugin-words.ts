@@ -4,8 +4,14 @@ import {
   type OfficialPluginEntry,
   type PluginInstallation,
   pluginNeedsReleaseRestore,
+  releaseCard,
 } from "@weft/core";
-import type { PluginManifest, PluginWork } from "@weft/plugin-manifest";
+import {
+  type ManifestTouches,
+  type PluginManifest,
+  type PluginWork,
+  TOUCHED_LABELS,
+} from "@weft/plugin-manifest";
 import type { Locale } from "../../i18n/locale";
 import type { MessageKey, Translate } from "../../i18n/translate";
 
@@ -81,10 +87,33 @@ const KNOWN = {
 type Data =
   (typeof KNOWN)[keyof typeof KNOWN] | "prices" | "consents" | "documents" | "own" | "others";
 
+/** The lists of `data.touches`, in short sentences. */
+function touchedSentences(touches: ManifestTouches, locale: Locale, t: Translate): string[] {
+  const list = (items: readonly string[]) => new Intl.ListFormat(locale).format(items);
+  const { outside } = touches;
+  const places = outside.map((at) =>
+    at === "chosen" ? t("settings.plugins.data.at.chosen") : new URL(at).host,
+  );
+  return [
+    ...(["reads", "writes"] as const).flatMap((op) =>
+      touches[op].length
+        ? t(`settings.plugins.data.${op}`, {
+            list: list(touches[op].map((data) => TOUCHED_LABELS[data][locale])),
+          })
+        : [],
+    ),
+    ...(places.length ? [t("settings.plugins.data.outside", { list: list(places) })] : []),
+  ];
+}
+
 /**
  * What a card declares, in short sentences. It says only what the card says. Data it has no word
  * for is "other data", and a card that asks for something else never reads as one that asks for
  * nothing.
+ *
+ * The lists of an official plugin come from the release, whose code runs, and only for an
+ * installed card of that same release. Those of another author are only their statement, so they
+ * come after the rights, which Weft enforces.
  */
 export function dataSentences(
   card: PluginManifest | undefined,
@@ -97,6 +126,8 @@ export function dataSentences(
   if (official && Object.hasOwn(card.providesCapabilities, "tax.regime") && !card.actions.length)
     return [t("settings.plugins.data.tax")];
   const { data, actions, events, connectors } = card;
+  const current = official && releaseCard(card) === official.card;
+  const touches = current ? official.touches : undefined;
   const own = [...data.adds.recordTypes, ...(data.adds.companyRecordTypes ?? [])];
   const reads = new Set<Data>();
   const writes = new Set<Data>();
@@ -149,17 +180,27 @@ export function dataSentences(
   const named = (items: ReadonlySet<Data>) =>
     list([...items].map((item) => t(`settings.plugins.data.of.${item}`)));
   const sentences: string[] = [];
-  if (reads.size) sentences.push(t("settings.plugins.data.reads", { list: named(reads) }));
-  if (writes.size) sentences.push(t("settings.plugins.data.writes", { list: named(writes) }));
-  // The code of an official plugin runs in Weft, whatever its card lists.
-  if (official && !reads.size && !writes.size) sentences.push(t("settings.plugins.data.unlisted"));
-  else if (official?.partial) sentences.push(t("settings.plugins.data.partial"));
+  if (touches) sentences.push(...touchedSentences(touches, locale, t));
+  else {
+    if (reads.size) sentences.push(t("settings.plugins.data.reads", { list: named(reads) }));
+    if (writes.size) sentences.push(t("settings.plugins.data.writes", { list: named(writes) }));
+    // The code of an official plugin runs in Weft, whatever a card of another release lists.
+    if (official && !current)
+      sentences.push(
+        t(`settings.plugins.data.${reads.size || writes.size ? "partial" : "unlisted"}`),
+      );
+  }
   if (effects.has("messaging.send")) sentences.push(t("settings.plugins.data.messages"));
   if (effects.has("payments.charge") || effects.has("payments.refund"))
     sentences.push(t("settings.plugins.data.money"));
   if (data.export) sentences.push(t("settings.plugins.data.export"));
-  if (outside.size) sentences.push(t("settings.plugins.data.outside", { list: list(outside) }));
-  if (sentences.length) return sentences;
+  if (outside.size && !touches)
+    sentences.push(t("settings.plugins.data.outside", { list: list(outside) }));
+  const stated = !official && data.touches ? touchedSentences(data.touches, locale, t) : [];
+  const statement = stated.length
+    ? [t("settings.plugins.data.stated", { list: stated.join(" ") })]
+    : [];
+  if (sentences.length) return [...sentences, ...statement];
   const more =
     actions.length +
     events.emits.length +
@@ -168,5 +209,8 @@ export function dataSentences(
     data.adds.lineKinds.length +
     (card.screens?.length ?? 0) +
     (card.imports?.length ?? 0);
-  return [t(more ? "settings.plugins.data.details" : "settings.plugins.data.nothing")];
+  return [
+    t(more ? "settings.plugins.data.details" : "settings.plugins.data.nothing"),
+    ...statement,
+  ];
 }

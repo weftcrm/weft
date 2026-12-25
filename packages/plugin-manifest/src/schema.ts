@@ -29,11 +29,12 @@ import {
  * as one grant per resource and operation) is checked after the JSON shape.
  * Nothing fetches this document or follows any of the paths it admits.
  */
-import { personExportSchema } from "./person-export.ts";
+import { personExportFileSchema, personExportSchema } from "./person-export.ts";
 import { personalDocumentsSchema } from "./personal-documents.ts";
 import { screensSchema } from "./screens.ts";
 import { ANCHOR_KINDS } from "./sequence.ts";
 import { MANIFEST_TIME_ZONES, TZDATA_VERSION } from "./time-zones.ts";
+import { TOUCHES_SCHEMA } from "./touches.ts";
 
 export const MANIFEST_FORMAT_VERSION = 2 as const;
 
@@ -229,6 +230,16 @@ export const MANIFEST_SCHEMA = freezeTree({
           },
         },
         personExport: personExportSchema(pluginDotted, erasurePath),
+        personExportFile: {
+          type: "object",
+          additionalProperties: false,
+          required: ["file", "digest"],
+          properties: {
+            file: { const: "./person-export.json" },
+            digest: text("^[0-9a-f]{64}$", 64, 64),
+          },
+        },
+        touches: TOUCHES_SCHEMA,
         purposeErasure: {
           type: "object",
           additionalProperties: false,
@@ -632,6 +643,10 @@ export const MANIFEST_SCHEMA = freezeTree({
   },
   $defs: { fieldList, ...interactiveDefs },
 } as const);
+
+export const PERSON_EXPORT_FILE_SCHEMA = freezeTree(
+  personExportFileSchema(pluginDotted, erasurePath),
+);
 
 export function freezeTree<T>(value: T): T {
   if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {

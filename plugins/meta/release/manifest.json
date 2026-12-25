@@ -11,7 +11,12 @@
   "data": {
     "grants": [],
     "export": false,
-    "search": []
+    "search": [],
+    "touches": {
+      "reads": ["contacts", "notifications", "own"],
+      "writes": ["contacts", "notifications", "own"],
+      "outside": ["https://graph.facebook.com"]
+    }
   },
   "actions": [],
   "ui": [],
