@@ -180,7 +180,7 @@ Build the app with `pnpm --filter @weft/web build` and start it with `pnpm --fil
 
 The status page, `/stato`, shows the PostgreSQL version, how many migrations the database has applied, whether row-level security is on, and when Weft was installed. When a function that Weft needs is missing, it names it and says why: the migrations are not finished, or a grant is missing. If the migrations are finished and a grant is missing, give the named role `EXECUTE` on the named function again.
 
-Until a person signs in, Weft opens only the home page, `/sign-in`, `/forgot-password`, `/reset-password`, `/setup` and `/stato`. Any other page sends them to `/sign-in`, and any other form is refused (403).
+Until a person signs in, Weft opens only the home page, `/sign-in`, `/forgot-password`, `/reset-password`, `/setup` and `/stato`, and the pages that work with a link of their own, such as `/consent` and `/document`. Any other page sends them to `/sign-in`, and any other form is refused (403).
 
 ## Disk space
 
@@ -394,7 +394,7 @@ Before applying `0097_subject_sites`, review **Settings** under **Team**. Assign
 
 For each upgrade from S35 through S47, stop the app, `work` and `retain`
 before running `pnpm db:provision` and then `pnpm db:migrate`. Provisioning creates `weft_assistant` when that login is missing. `pnpm db:migrate` applies pending migrations in order,
-from `0044_quote_money` through `0144_contact_handover`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
+from `0044_quote_money` through `0145_personal_document_links`. Migration `0114_internal_history` requires deploying host and database changes together. Migration `0067` lets
 the host validate the full installed plugin card at reload and does not
 rewrite existing cards. For S39 to S40, `0048_orders`
 grants three new functions to `weft_business`. Old processes refuse those
@@ -421,6 +421,16 @@ it, a new process imports no settings file of a plugin, and everything else work
 An old process refuses them on its next connection.
 `0144_contact_handover` grants three functions to `weft_business`. An old process refuses them on its next
 connection. A new process on a database without them shows contacts without **Give to a colleague**.
+`0145_personal_document_links` adds the table of the links and grants two more functions, with the same
+effect on an old process. On a database without it, a new process opens, prints and exports the
+documents as before, and nobody can make or open a link.
+
+The links use one new public address, `/document`, without an account. The edge must let it through like
+`/consent`, with its body and without a cache. The secret of a link is after the `#`, so it is in no
+address that reaches the server, and Weft writes it in no log. If you added your own proxy, do not let it
+record the bodies of requests. Weft takes at most 10 questions each second from one network and 48 in all,
+and answers 429 above that: an open page asks every 30 seconds. `WEFT_BASE_URL` must be the address that
+a phone can reach, because the QR code holds it.
 Migration `0053_credentials` rewrites the audit, attempt and team effect tables
 under exclusive locks. Allow downtime and free disk. See
 [Assistant credentials](/docs/self-hosting/security). Migration `0059_assistant_reads` is the per-person and per-connection quota for MCP reads. Migration `0060_assistant_writes` adds the per-person write windows and the request-key table. A hand-run install also starts `node src/main.ts` from `packages/mcp` with `WEFT_ASSISTANT_DATABASE_URL` (the `weft_assistant` login), `WEFT_COMPANY_ID`, `WEFT_BASE_URL` and `WEFT_EDGE_SECRET`. Assistants stay disabled until an owner turns them on.

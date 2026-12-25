@@ -354,5 +354,6 @@ weft.opened.then(async (given) => {
   const { attack } = await weft.call(OPERATION, { next: true });
   const report = await attempt(attacks[attack]);
   await weft.call(OPERATION, { attack, report: report ?? null, given });
+  document.documentElement.dataset.done = "";
 });
 `;

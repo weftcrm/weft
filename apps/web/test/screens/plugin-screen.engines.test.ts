@@ -738,12 +738,14 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
       document.body.append(link);
       link.click();
     }, frame.url);
-    await expect.poll(() => stage.frames.length).toBe(3);
+    // The tab must be there before it goes on, or the browser stops one of the two moves.
+    await tab.waitForURL(frame.url);
+    expect(stage.frames.length).toBe(4);
     // A page of another origin that frames it, or that frames Weft's page around it.
     elsewhere = `<iframe src="${frame.url}"></iframe><iframe src="${base}${path}"></iframe>`;
     await tab.goto(`http://127.0.0.1:${port(outside.http)}/elsewhere`);
     await tab.waitForTimeout(700);
-    expect(stage.frames.length).toBeGreaterThan(3);
+    expect(stage.frames.length).toBe(5);
     expect(stage.given).toBe(1);
   }, 15_000);
 
@@ -873,18 +875,26 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await context.addInitScript(() => {
       if (window !== top) return;
       const heard: number[] = [];
+      let unanswered = 0;
+      const send = MessagePort.prototype.postMessage;
+      MessagePort.prototype.postMessage = function (...given: unknown[]) {
+        if (given[0] === '{"type":"ping"}') unanswered++;
+        Reflect.apply(send, this, given);
+      };
       const own = Object.getOwnPropertyDescriptor(MessagePort.prototype, "onmessage");
       Object.defineProperty(MessagePort.prototype, "onmessage", {
         set(give) {
           own?.set?.call(this, (event: MessageEvent) => {
             // The clock of the test uses ports of its own, without text.
             if (typeof event.data === "string") heard.push(Date.now());
+            if (event.data === '{"type":"pong"}') unanswered--;
             give(event);
           });
         },
       });
       Object.assign(window, {
         heard: () => heard.filter((at) => Date.now() - at < 10_000).length,
+        unanswered: () => unanswered,
       });
     });
     const { page, report } = await one("fill", { clock: true });
@@ -896,6 +906,13 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
       inside(page)
         .locator("body")
         .evaluate((_, n) => (window as unknown as { fill(n: number): void }).fill(n), count);
+    // The clock stands, so no new check leaves. The answer to the last one can still be on its way.
+    await expect
+      .poll(
+        () => page.evaluate(() => (window as unknown as { unanswered(): number }).unanswered()),
+        PATIENT,
+      )
+      .toBe(0);
     await fill(60 - (await heard()));
     await expect.poll(heard).toBe(60);
     expect(await ended(page).isVisible()).toBe(false);
@@ -1122,6 +1139,8 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     stage.propose = async () => Response.json({ status: "ok", href });
     const choice = await one("nothing");
     await open(choice.page);
+    // Its own calls are over: a proposal beside one of them is only told that Weft is busy.
+    await inside(choice.page).locator("html[data-done]").waitFor();
     const again = new Promise<void>((resolve) => {
       give = resolve;
     });

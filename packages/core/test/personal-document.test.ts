@@ -122,12 +122,12 @@ describe("a frozen document", () => {
       created: "2026-01-02T03:04:05Z",
       content: JSON.stringify({ lang: "it", body: [["h1", "Schema"]] }),
       template: template(),
-      printed: ["2026-01-03T03:04:05Z"],
+      events: [{ event: "printed", at: "2026-01-03T03:04:05Z" }],
     };
     expect(
       exportedDocuments([
         { ...row, lang: "it" as const },
-        { ...row, lang: "en" as const, printed: [] },
+        { ...row, lang: "en" as const, events: [] },
         { id: "3" },
       ]).map(({ given }) => ({ ...given, bytes: undefined })),
     ).toEqual([
@@ -138,7 +138,7 @@ describe("a frozen document", () => {
         created: row.created,
         history: [
           { event: "created", at: row.created },
-          { event: "print_asked", at: row.printed[0] },
+          { event: "print_asked", at: row.events[0]?.at },
         ],
       },
       {
