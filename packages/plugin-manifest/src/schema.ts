@@ -28,6 +28,7 @@ import {
  * as one grant per resource and operation) is checked after the JSON shape.
  * Nothing fetches this document or follows any of the paths it admits.
  */
+import { personExportSchema } from "./person-export.ts";
 import { personalDocumentsSchema } from "./personal-documents.ts";
 import { screensSchema } from "./screens.ts";
 import { ANCHOR_KINDS } from "./sequence.ts";
@@ -225,6 +226,7 @@ export const MANIFEST_SCHEMA = freezeTree({
             },
           },
         },
+        personExport: personExportSchema(pluginDotted, erasurePath),
         purposeErasure: {
           type: "object",
           additionalProperties: false,

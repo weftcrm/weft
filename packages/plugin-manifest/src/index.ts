@@ -106,6 +106,13 @@ export {
   RISKS,
   type Risk,
 } from "./names.ts";
+export type {
+  ExportText,
+  PersonExport,
+  PersonExportField,
+  PersonExportRecord,
+  PersonExportWithheld,
+} from "./person-export.ts";
 export {
   type DocumentFont,
   MAX_FONT_BYTES,

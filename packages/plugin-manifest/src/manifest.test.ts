@@ -374,6 +374,81 @@ describe("checkManifest", () => {
       ).toBe(false);
   });
 
+  it("says what the export of a person shows, and refuses a card that contradicts itself", () => {
+    const type = "bottega.fitting";
+    const said = (en: string, it: string) => ({ en, it });
+    const name = said("Name", "Nome");
+    const check = (record: object, erase: object = { erase: "record", owner: "client" }) =>
+      checkManifestJson(
+        JSON.stringify(
+          card({
+            data: {
+              adds: { recordTypes: [type] },
+              search: [],
+              export: false,
+              grants: [],
+              purposeErasure: {
+                version: 1,
+                records: [{ resource: type, purpose: "care", ...erase }],
+              },
+              personExport: {
+                version: 1,
+                records: [
+                  { resource: type, title: said("Fitting", "Prova"), owner: "client", ...record },
+                ],
+              },
+            },
+          }),
+        ),
+      );
+    const width = { path: "width", name: said("Width", "Larghezza"), unit: "cm" };
+    const score = {
+      path: "score",
+      as: "company",
+      name: said("Score", "Punteggio"),
+      why: said("It sorts the rugs.", "Ordina i tappeti."),
+    };
+    const good = check({ fields: [width], withheld: [{ path: "client", as: "technical" }, score] });
+    if (!good.ok) throw Error(JSON.stringify(good));
+    expect(good.summary.en).toContain('"Fitting" shows "Width".');
+    expect(good.summary.en).toContain('it leaves out "Score", and why.');
+    expect(good.summary.it).toContain("codici tecnici, dati del personale o di altre persone");
+    expect(good.summary.it).toContain('"client"');
+    // Shown after a withdrawal only with the reason, when no purpose erases it for the same owner.
+    const kept = said("The law asks for it.", "Lo chiede la legge.");
+    for (const erase of [
+      { erase: "none" },
+      { erase: "record", owner: "partner" },
+      { erase: "parts", parts: [{ path: "widthInner", owner: "client" }] },
+    ]) {
+      expect(check({ fields: [width] }, erase)).toMatchObject({
+        ok: false,
+        issues: [{ code: "required" }],
+      });
+      expect(check({ fields: [width], kept }, erase).ok).toBe(true);
+    }
+    // The words for a code are the deepest part of a card that an owner installs as text.
+    const room = { path: "room", name, values: { living: said("Living room", "Salotto") } };
+    expect(check({ fields: [room] }).ok).toBe(true);
+    const deeper = { ...room, values: { living: { en: { x: 1 } } } };
+    expect(check({ fields: [deeper] })).toMatchObject({ issues: [{ code: "depth" }] });
+    const inner = { path: "size.width", name };
+    expect(
+      check({ fields: [inner] }, { erase: "parts", parts: [{ path: "size", owner: "client" }] }).ok,
+    ).toBe(true);
+    for (const bad of [
+      { resource: "bottega.other", fields: [width] },
+      { fields: [width, width] },
+      { fields: [inner], withheld: [{ path: "size", as: "staff" }] },
+      { fields: [{ ...width, kind: "date", values: { a: name } }] },
+      { fields: [width], withheld: [{ path: "score", as: "company" }] },
+      { fields: [width], withheld: [{ ...score, as: "technical" }] },
+      { fields: [width], withheld: [{ path: "x", as: "secret" }] },
+      { fields: [{ ...width, name: said("Name\nForged", "Nome") }] },
+    ])
+      expect(check(bad).ok, JSON.stringify(bad)).toBe(false);
+  });
+
   it("names the person of each part, nested lists included, and stays complete", () => {
     const visits = "clinic.visits",
       notes = "clinic.notes";

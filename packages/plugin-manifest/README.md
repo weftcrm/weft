@@ -14,6 +14,10 @@ for format-2 cards. The core never reads that file. Unknown slots and
 components report `unknown_slot` and `unknown_component`, respectively.
 `checkStoredManifest(parsed)` applies the same shape and semantic rules to a
 parsed card, such as a JSONB value, without rendering summaries.
+Optional `data.personExport` (`version: 1`) says how the export of one
+person shows each record type: a `title`, an `owner`, the `fields` with their
+names and the values that are `withheld`. A shown value that no purpose
+erases for the same owner needs `kept`, the reason that it stays.
 Optional `data.purposeErasure` (`version: 1`) lists, for each record type
 and purpose, `erase`: `record` (the whole record), `parts` (only the listed
 `parts`) or `none` (the type is not part of the purpose). A part has a

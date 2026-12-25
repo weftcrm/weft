@@ -402,7 +402,7 @@ To reprint, select the frozen sheet in the contact archive. You need the contact
 
 On a person's contact page, open **Personal data**. The assigned owner must have a verified web session and belong to the site. Assistants cannot perform either operation.
 
-**Export personal data** downloads JSON in one click. It includes readable contact details, notes, activities and task history, records, conversations and sequence enrollments, deals, quotes, order documents, after-sales history, payment amounts and originals and attachments (base64), including historical originals that the contact page hides after a refusal. Links of sales documents that you may not open are left out. The file then has a `notice` that says that some documents are not included, without a number or a name. [Complete the export](#complete-an-export-with-missing-documents) before you answer. Keep the download private. Check the `review` flag before responding to the person. The file omits shared content, third-party details and records requiring a separate plugin handler. Under `recordSeries` it counts the numbers that Weft still keeps from lost plugin records of this person.
+**Export personal data** downloads JSON in one click. It includes readable contact details, notes, activities and task history, records, conversations and sequence enrollments, deals, quotes, order documents, after-sales history, payment amounts and originals and attachments (base64), including historical originals that the contact page hides after a refusal. Links of sales documents that you may not open are left out. The file then has a `notice` that says that some documents are not included, without a number or a name. [Complete the export](#complete-an-export-with-missing-documents) before you answer. Keep the download private. Check the `review` flag before responding to the person. The file omits shared content and third-party details. The records of the plugins are in it [as each plugin describes them](#the-records-of-the-plugins). Under `recordSeries` it counts the numbers that Weft still keeps from lost plugin records of this person.
 
 The export includes personal consent receipts as base64-encoded JSON bytes with SHA-256 checksums. It excludes bearer secrets. Shared evidence, such as a receipt involving a parent and child, requires review before disclosure or erasure. A privacy hold invalidates pending consent requests. Erasure removes personal receipts and their proof and state records. It redacts the historical declaration reason and retains closed declaration history and the minimal refusal data needed to suppress further prompts.
 
@@ -416,6 +416,29 @@ The `metaRequests` section includes linked Meta Lead Ads requests allowed by you
 
 Calendar exports include visible appointments, cancellation status, linked times and change history. Staff credentials, provider IDs and unrelated private events stay private. Erasure removes local links and appointment history even on disconnected accounts. A per-account digest prevents the next sync from importing the same event again. If any Google Calendar copies remained at the last sync, the erasure confirmation, result and **Open privacy reviews** show the count. It excludes linked private events and known deletions. Remove the copies manually from staff calendars.
 
+### The records of the plugins
+
+**Download readable copy** gives the same request in a second form: `personal-data.txt`, a file that a person can read without a program. It holds three things, and says that contact details, notes and the content of the documents are in the JSON file:
+
+- the records that the plugins keep of this person, under `plugins` in the JSON file
+- the [personal documents](/docs/team/plugins#personal-documents-from-a-plugin), with the days on which each link was made, renewed or closed by hand, and until when an open link works. The link itself is never in a file: Weft does not keep it.
+- who had the contact: each time that somebody gave it to a colleague or took it over, under `holders` in the JSON file. Weft keeps these changes for one year. The files give the name of a colleague only if you may read it.
+
+Both files use the names and the units that each plugin declares, in the language of your page. Codes and IDs never appear. The records of a plugin that is off, or removed with its data still kept, are there too.
+
+Times in the text file are in the time zone of your company, and each one names it. Invisible characters that can change how a text reads, such as those that turn its direction, are not in the text file. The file says so when it had to take some out, and the JSON file keeps the exact values.
+
+A record can concern several people. The file then holds only the part of the person who asked. It never says who the others are, or how many.
+
+For each type of record, the file says what is not in it and why:
+
+- technical codes and data of the staff, in general words
+- a value that your company keeps for itself, by name and with the reason that the plugin declares. The request goes to a review, because you must decide whether that reason holds.
+- a type to check. Weft leaves out a record when it cannot tell what it holds or whose it is, and names its type. The request goes to a review. Open the record in the plugin, and add by hand what belongs to the person.
+- what stays after a withdrawal of the consent, with the reason
+
+Weft reads the declaration of the plugin, not the meaning of a text. If the staff wrote the name of somebody else in a note that belongs to this person, the name is in the file. Read the file before you give it.
+
 ### Complete an export with missing documents
 
 A supplier document can be about several people. An owner exports its link only when they may open all of them. The person who asks may have a right to know who received their data, so do not send an answer while the file has the `notice`.
@@ -426,4 +449,4 @@ A supplier document can be about several people. An owner exports its link only 
 4. That owner opens the contact of the person who asked and chooses **Export personal data** again. The file is complete when the `notice` is gone. Links that were closed in the meantime are in the file too.
 5. Take away the site again if the owner needed it only for this.
 
-Weft has no page that assigns an existing contact to another person. If one of those contacts is assigned to a colleague, these steps do not remove the `notice`. Read the recipients in the orders sent to your suppliers and add them to the answer by hand.
+If one of those contacts is assigned to a colleague, these steps alone do not remove the `notice`. The owner who exports can first [give the contact to themselves](#give-a-contact-to-a-colleague), and give it back after the export. That stops some open links and requests, so read the dialog. Otherwise read the recipients in the orders sent to your suppliers and add them to the answer by hand.
