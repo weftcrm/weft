@@ -11,6 +11,7 @@ import type { Locale } from "../../../i18n/locale";
 import { translator } from "../../../i18n/translate";
 import { loggedNote } from "../../../lib/contact-log";
 import { badgeClass, statusName } from "../../../lib/contact-statuses";
+import { activityEnd } from "../../../ui/activity-list";
 import { ACTIVITY_ICON, Icon, type IconName } from "../../../ui/icon";
 import { ModifierKey } from "../../../ui/modifier-key";
 import { Submit } from "../../../ui/submit";
@@ -58,6 +59,7 @@ function recordDates(locale: Locale, now: Date, timeZone: string) {
 }
 
 function upcoming(entry: Activity, now: Date) {
+  if (entry.cancelled || entry.outcome) return false;
   return entry.kind === "task" ? !entry.completed : Date.parse(entry.startsAt) >= now.valueOf();
 }
 
@@ -246,7 +248,13 @@ export function ActivityFeed({
     const at = new Date(row.startsAt);
     const inZone = zones.get(row.timeZone) ?? recordDates(locale, now, row.timeZone);
     zones.set(row.timeZone, inZone);
-    const title = row.kind === "task" ? `${t("contacts.timeline.task")} · ${row.title}` : row.title;
+    const title = [
+      row.kind === "task" ? t("contacts.timeline.task") : null,
+      row.title,
+      activityEnd(row, t, locale),
+    ]
+      .filter(Boolean)
+      .join(" · ");
     entry(
       row.id,
       row.kind === "call" ? "call" : "other",

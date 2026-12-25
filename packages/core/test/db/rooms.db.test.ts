@@ -388,7 +388,10 @@ it("gives the reads of the rooms to the business role only, each with a fixed se
        from pg_proc p where p.pronamespace = 'weft'::regnamespace and p.proname = any($1)`,
     [names],
   );
-  expect(found.rows.map(({ name }) => name).sort()).toEqual([...names].sort());
+  // 0155 gives the first two a second form, for one shop.
+  expect(found.rows.map(({ name }) => name).sort()).toEqual(
+    [...names, "agenda_overdue", "agenda_days"].sort(),
+  );
   for (const row of found.rows) {
     expect(row.config, row.name).toContain('search_path=""');
     expect(row.grantees, row.name).toEqual([BUSINESS_ROLE]);

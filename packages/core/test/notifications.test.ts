@@ -121,14 +121,14 @@ describe("the notification email", () => {
     expect(notificationLink("https://weft.example.test", "../admin")).toBeUndefined();
   });
 
-  it("says in the recipient's language that a task was assigned, with the link only", () => {
+  it("says in the recipient's language that a task or an appointment was given, with the link only", () => {
     const link = `https://weft.example.test/notifications/${id}`;
     const italian = notificationMail("luca@example.test", "it", link);
-    expect(italian.subject).toBe("Ti è stato assegnato un compito · Weft");
+    expect(italian.subject).toBe("Ti è stato affidato un compito o un appuntamento · Weft");
     expect(italian.text).toContain(`\n${link}\n`);
     expect(italian.text).toContain("Notifiche");
     const english = notificationMail("luca@example.test", "en", link);
-    expect(english.subject).toBe("A task was assigned to you · Weft");
+    expect(english.subject).toBe("A task or an appointment was given to you · Weft");
     expect(english.text).toContain(`\n${link}\n`);
     expect(english.text).toContain("Notifications");
     const { data } = renderMail(italian, "noreply@example.test", new Date("2030-05-08T10:00Z"));

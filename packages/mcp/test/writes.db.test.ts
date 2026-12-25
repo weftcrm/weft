@@ -12,6 +12,7 @@ import {
   attachContactFile,
   BUSINESS_ROLE,
   changeQuoteRule,
+  configureAgenda,
   createContact,
   createDeal,
   createPerson,
@@ -511,6 +512,117 @@ it("attributes every ordinary contact edit and only undoes eligible changes", as
       confirmation: null,
     }),
   );
+});
+
+it("moves, cancels and closes a call as a person with the same rights does", async () => {
+  const { contact, admin } = f;
+  await configureAgenda(...web(), {
+    revision: null,
+    code: "reached",
+    it: "Sentito",
+    en: "Reached",
+    active: true,
+  });
+  await plain("contact_activity_add", {
+    contact,
+    kind: "call",
+    title: "Follow up",
+    localTime: "2030-01-03T11:00",
+  });
+  const read = async () => (await call("contact_activities", { contact })).data;
+  const seen = await read();
+  expect(JSON.stringify(seen)).toContain('"code":"reached"');
+  const {
+    rows: [open],
+  } = await admin.query(
+    "select id,(select weft.appointment_revision(a)) as revision from weft.activities a where contact_id=$1",
+    [contact],
+  );
+  expect(JSON.stringify(seen)).toContain(open.revision);
+  const change = { contact, appointment: open.id, revision: open.revision };
+  // A person undoes on the page; an assistant uses history_undo, as for a task.
+  for (const wrong of [
+    { ...change, operation: "undo" },
+    { ...change, operation: "close", outcome: "unknown" },
+    { ...change, operation: "move", localTime: "tomorrow" },
+  ])
+    expect((await call("contact_appointment_change", wrong)).data?.error ?? true).toBeTruthy();
+  await plain("contact_appointment_change", {
+    ...change,
+    operation: "move",
+    localTime: "2030-01-04T12:00",
+  });
+  expect(
+    (await call("contact_appointment_change", { ...change, operation: "cancel" })).data.error,
+  ).toBeTruthy();
+  const state = async () =>
+    (
+      await admin.query(
+        "select weft.appointment_revision(a) as revision,scheduled_local::text as at,calendar_cancelled as cancelled,outcome_code as outcome from weft.activities a where id=$1",
+        [open.id],
+      )
+    ).rows[0];
+  expect(await state()).toMatchObject({ at: "2030-01-04 12:00:00", cancelled: false });
+  const { revision } = await state();
+  await plain("contact_appointment_change", { ...change, revision, operation: "cancel" });
+  expect((await state()).cancelled).toBe(true);
+  const last = await admin.query(
+    "select id from weft.audit_facts where action_id='core.contact.appointment_changed' order by occurred_at desc limit 1",
+  );
+  await plain("history_undo", { kind: "contact", record: contact, fact: last.rows[0].id });
+  expect((await state()).cancelled).toBe(false);
+  await plain("contact_appointment_change", {
+    ...change,
+    revision: (await state()).revision,
+    operation: "close",
+    outcome: "reached",
+  });
+  expect((await state()).outcome).toBe("reached");
+});
+
+it("gives a call to a colleague at its creation and with a move, only to who may see the contact", async () => {
+  const { contact, admin } = f;
+  const manager = (await readRoles(...web())).find((r) => r.readyKey === "site_manager")?.id ?? "";
+  const join = async (name: string, inside: boolean) => {
+    const id = await createPerson(
+      ...web(),
+      { name, email: `${name.toLowerCase()}@example.test` },
+      async () => "fixture",
+    );
+    await setPersonRoles(...web(), id, [manager]);
+    if (inside) await setPersonSites(...web(), id, [f.siteId]);
+    return id;
+  };
+  const sara = await join("Sara", true);
+  const outside = await join("Bruno", false);
+  const add = { contact, kind: "call", title: "Ring back", localTime: "2030-01-03T11:00" };
+  const state = async () =>
+    (
+      await admin.query(
+        "select id,assignee,weft.appointment_revision(a) as revision from weft.activities a where contact_id=$1",
+        [contact],
+      )
+    ).rows;
+  expect(
+    (await call("contact_activity_add", { ...add, assignee: outside })).data?.error,
+  ).toBeTruthy();
+  expect(await state()).toEqual([]);
+  await plain("contact_activity_add", { ...add, assignee: sara });
+  const [mine] = await state();
+  expect(mine.assignee).toBe(sara);
+  const pass = {
+    contact,
+    appointment: mine.id,
+    revision: mine.revision,
+    operation: "move",
+    localTime: "2030-01-03T11:00",
+  };
+  expect(
+    (await call("contact_appointment_change", { ...pass, assignee: outside })).data?.error,
+  ).toBeTruthy();
+  expect(await state()).toEqual([mine]);
+  await plain("contact_appointment_change", { ...pass, assignee: f.web.id });
+  expect((await state())[0].assignee).toBe(f.web.id);
 });
 
 it("shares sliding write limits across connections and never admits a read token", async () => {

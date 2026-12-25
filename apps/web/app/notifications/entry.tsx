@@ -66,7 +66,11 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
     }
     return { text, time, name: ` – ${text} – ${time}` };
   }
-  const text = t("notifications.taskAssigned", {
+  const passed =
+    entry.activity === "meeting" || entry.activity === "call"
+      ? (`notifications.taskAssigned.${entry.activity}` as const)
+      : "notifications.taskAssigned";
+  const text = t(passed, {
     actor: actorLabel(t, entry, "notifications.someone"),
   });
   const time = when.format(new Date(entry.createdAt));

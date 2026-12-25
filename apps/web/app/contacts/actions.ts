@@ -12,20 +12,25 @@
 // one single bundle of that person's roles covers it on its target, places a
 // new contact at one of the person's sites, assigned to them, and leaves the
 // fact. A refused form comes back to its page with the reason only, never with
-// what was typed.
+// what was typed; the forms of the activities and of an appointment answer
+// outside the address and keep it.
 import { randomUUID } from "node:crypto";
 import {
+  ACTIVITY_TITLE_LIMIT,
   ActionDeniedError,
   ActionFailedError,
   ActivityInputError,
   activityInput,
   addContactActivity,
   addContactNote,
+  appointmentChangeInput,
   ContactInputError,
   ContactStatusInputError,
   canReadContact,
+  changeContactAppointment,
   changeContactTask,
   checkContactDuplicates,
+  contactRelationCursor,
   createContact,
   createContactFileCapability,
   handOverContact,
@@ -33,6 +38,7 @@ import {
   mergeContacts,
   type PersonActor,
   pluginSettings,
+  readAppointments,
   readContactPage,
   readContactSites,
   readContactTake,
@@ -46,6 +52,7 @@ import {
   taskChangeInput,
   unmergeContacts,
 } from "@weft/core";
+import { revalidatePath } from "next/cache";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { after } from "next/server";
@@ -80,10 +87,11 @@ import {
   takeAnswer,
 } from "../../lib/contacts";
 import { businessPool, pluginHostPool } from "../../lib/database";
-import { deskReturn, LATE_TASKS } from "../../lib/desk";
+import { DAY_LIST, deskReturn, LATE_TASKS } from "../../lib/desk";
 import { contactFileError, fileId } from "../../lib/files";
 import { logEvent } from "../../lib/log";
 import { refuseRestricted, requirePerson } from "../../lib/visitor";
+import type { KeptAnswer } from "../../ui/kept-forms";
 
 interface Caller {
   pool: pg.Pool;
@@ -479,13 +487,21 @@ export async function setRelationAction(form: FormData): Promise<void> {
   );
 }
 
-/** Schedules a call, meeting or task from the contact page. */
-export async function addActivityAction(form: FormData): Promise<void> {
+/** Schedules a call, meeting or task from the contact page. A refusal gives back what was typed. */
+export async function addActivityAction(previous: KeptAnswer, form: FormData): Promise<KeptAnswer> {
   const who = await caller();
   const contact = readNoteContact(form);
   if (contact === undefined) return redirect(CONTACTS_PATH);
-  const back = (answer: string): never => redirect(`${contactPath(contact)}?${answer}#activities`);
-  if (who === undefined) return back("activity=unavailable");
+  const refuse = (problem: string): KeptAnswer => {
+    revalidatePath(contactPath(contact));
+    const values: Record<string, string> = {};
+    for (const name of ["kind", "outcome", "title", "localTime", "assignee"]) {
+      const value = form.get(name);
+      if (typeof value === "string") values[name] = value.slice(0, 2 * ACTIVITY_TITLE_LIMIT);
+    }
+    return { attempt: previous.attempt + 1, problem, values };
+  };
+  if (who === undefined) return refuse("unavailable");
   try {
     const input = activityInput({
       outcome: form.get("outcome"),
@@ -496,10 +512,9 @@ export async function addActivityAction(form: FormData): Promise<void> {
     });
     await addContactActivity(who.pool, who.companyId, who.actor, contact, input);
   } catch (error) {
-    const reason = error instanceof ActivityInputError ? error.problem : refusal(error);
-    return back(`activity=${reason}`);
+    return refuse(error instanceof ActivityInputError ? error.problem : refusal(error));
   }
-  return back("done=activity");
+  return redirect(`${contactPath(contact)}?done=activity#activities`);
 }
 
 /** Changes one visible task, or reverses its latest change. */
@@ -530,6 +545,86 @@ export async function changeTaskAction(form: FormData): Promise<void> {
     return back(`activity=${error instanceof ActivityInputError ? error.problem : refusal(error)}`);
   }
   return back(`done=task&taskUndo=${revision}`);
+}
+
+/** The last refusal of a change to an appointment, with what the person typed. */
+export interface AppointmentAnswer {
+  readonly attempt: number;
+  readonly problem?: string;
+  /** The row that was sent; absent for the undo above the list. */
+  readonly row?: string;
+  readonly contact?: string;
+  readonly typed?: string;
+  readonly colleague?: string;
+}
+
+/**
+ * Moves, cancels or closes a call or an appointment, or undoes its last change. A saved change
+ * leads to its page. A refused one answers with the typed time, and the page is read again, so
+ * that it shows the appointment as it is now.
+ */
+export async function changeAppointmentAction(
+  previous: AppointmentAnswer,
+  form: FormData,
+): Promise<AppointmentAnswer> {
+  const who = await caller();
+  const contact = readNoteContact(form);
+  if (contact === undefined) return redirect(CONTACTS_PATH);
+  const desk = deskReturn(form.get("desk"));
+  const back = (answer: string): never =>
+    redirect(
+      desk
+        ? `${desk}${desk.includes("?") ? "&" : "?"}${answer}#${DAY_LIST}`
+        : `${contactPath(contact)}?${answer}${listContext(form)}#activities`,
+    );
+  const refuse = (problem: string): AppointmentAnswer => {
+    const row = contactRelationCursor(form.get("row"));
+    const typed = form.get("localTime");
+    const colleague = contactRelationCursor(form.get("assignee"));
+    revalidatePath("/agenda");
+    revalidatePath(contactPath(contact));
+    return {
+      attempt: previous.attempt + 1,
+      problem,
+      contact,
+      ...(row ? { row } : {}),
+      ...(typeof typed === "string" ? { typed: typed.slice(0, 40) } : {}),
+      ...(colleague ? { colleague } : {}),
+    };
+  };
+  if (who === undefined) return refuse("unavailable");
+  let answer: string;
+  try {
+    const input = appointmentChangeInput({
+      operation: form.get("operation"),
+      appointment: form.get("appointment"),
+      revision: form.get("revision"),
+      localTime: localActivityTime(form.get("localTime")),
+      outcome: form.get("outcome"),
+      assignee: form.get("assignee"),
+    });
+    const change = await changeContactAppointment(
+      who.pool,
+      who.companyId,
+      who.actor,
+      contact,
+      input,
+    );
+    answer = `done=appointment&change=${input.operation}&of=${contact}&appointmentUndo=${change}`;
+    if (input.operation === "move") answer += `&to=${input.localTime.slice(0, 10)}`;
+    if (desk && input.operation !== "undo") {
+      // The row may have left this day, so the notice says what nobody can call back.
+      // The change is saved: a read that fails must not say otherwise.
+      const states = await readAppointments(who.pool, who.companyId, who.actor, [
+        input.appointment,
+      ]).catch(() => ({}) as Awaited<ReturnType<typeof readAppointments>>);
+      if (states[input.appointment]?.reminded) answer += "&reminded=1";
+      if (states[input.appointment]?.kept) answer += "&kept=1";
+    }
+  } catch (error) {
+    return refuse(error instanceof ActivityInputError ? error.problem : refusal(error));
+  }
+  return back(answer);
 }
 
 /**

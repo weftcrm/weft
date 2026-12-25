@@ -1631,7 +1631,7 @@ input[type="radio"] {
 .segmented__option:hover {
   box-shadow: inset 0 0 0 1px var(--desk-mark);
 }
-.segmented__option:has(input:checked) {
+.segmented__option:is(:has(input:checked), [aria-current]) {
   background: var(--bg-chrome);
   color: var(--text-primary);
   font-weight: 580;
@@ -1642,7 +1642,7 @@ input[type="radio"] {
 .segmented__option:where(:has(input:checked)) .icon {
   color: var(--desk-mark);
 }
-.segmented__option:has(input:focus-visible) {
+.segmented__option:is(:has(input:focus-visible), :focus-visible) {
   outline: 3px solid var(--focus-ring);
   outline-offset: 1px;
 }
@@ -1650,7 +1650,7 @@ input[type="radio"] {
 /* Forced colours drop the shadows: the chosen option takes the system's
    selection colours, and focus its outline. */
 @media (forced-colors: active) {
-  .segmented__option:has(input:checked) {
+  .segmented__option:is(:has(input:checked), [aria-current]) {
     forced-color-adjust: none;
     background: Highlight;
     color: HighlightText;

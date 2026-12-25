@@ -221,7 +221,7 @@ export const operations = [
   ),
   operation(
     "contact.activity_add",
-    "Schedule a call, meeting or task at company local time (YYYY-MM-DDTHH:mm). Only tasks require an assignee.",
+    "Schedule a call, meeting or task at company local time (YYYY-MM-DDTHH:mm). A task requires an assignee. A call or meeting is yours unless you name an assignee.",
     { contact: uuid, kind: choice(...core.ACTIVITY_KINDS), title: text(200), localTime },
     { assignee: uuid },
     (a) =>
@@ -242,6 +242,25 @@ export const operations = [
     (a) =>
       write(async (ctx) => ({
         revision: await core.changeContactTask(...ctx, a.contact, core.taskChangeInput(a)),
+      })),
+  ),
+  operation(
+    "contact.appointment_change",
+    "Move a call or meeting to a new localTime, and optionally to another assignee of the shop, cancel it, or close it with an outcome code of contact.activities, at its current revision.",
+    {
+      contact: uuid,
+      operation: choice("move", "cancel", "close"),
+      appointment: uuid,
+      revision: uuid,
+    },
+    { localTime, outcome: text(64), assignee: uuid },
+    (a) =>
+      write(async (ctx) => ({
+        revision: await core.changeContactAppointment(
+          ...ctx,
+          a.contact,
+          core.appointmentChangeInput(a),
+        ),
       })),
   ),
   operation(

@@ -3,7 +3,7 @@ import { ACTIVITY_TITLE_LIMIT, contactRelationCursor, type OverdueTasks } from "
 import { ACTIVITY_ERRORS, TaskFields } from "../app/contacts/[id]/activities";
 import { changeTaskAction } from "../app/contacts/actions";
 import type { Translate } from "../i18n/translate";
-import { type Desk, LATE_TASKS } from "../lib/desk";
+import { type Desk, deskShop, LATE_TASKS } from "../lib/desk";
 import { errorKey } from "../lib/forms";
 import { ActivityList } from "./activity-list";
 import { Icon } from "./icon";
@@ -65,6 +65,7 @@ export function LateTasks({
           t={t}
           locale={locale}
           late
+          shop={deskShop(desk) !== null}
           controls={(entry) =>
             editable.get(entry.id) && entry.revision !== undefined ? (
               <form action={changeTaskAction}>

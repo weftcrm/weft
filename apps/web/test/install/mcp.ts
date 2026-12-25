@@ -182,6 +182,7 @@ export async function checkMcp(
               .sort(),
             [
               "contact_activity_add",
+              "contact_appointment_change",
               "contact_create",
               "contact_custom_set",
               "contact_file_restore",

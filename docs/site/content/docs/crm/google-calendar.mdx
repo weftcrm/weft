@@ -20,9 +20,11 @@ Google setup checked on 22 December 2026.
 
 Every 15 minutes Weft exports your future calls, meetings, scheduled service visits and deliveries, including appointments beyond 90 days. The default title is Weft. The owner can enable appointment type, contact name and site name independently. Each change is recorded. Notes, addresses and conversation text stay in Weft.
 
+When someone [moves, cancels or closes](/docs/crm/contacts#move-cancel-or-close-a-call-or-an-appointment) a future call or meeting in Weft, the calendar syncs at the next pass of the worker instead of waiting for the 15 minutes. A cancellation or an outcome removes the event that Weft wrote, and the undo writes it again. When it [passes to a colleague](/docs/crm/contacts#book-for-a-colleague), the event leaves the calendar of the first person and is written in the calendar of the second, if they connected one.
+
 Calls default to 30 minutes. Other appointments default to 60 minutes. The owner can change these defaults. Changing a duration in Google replaces the default for that appointment.
 
-Google events from the next 90 days appear privately. The window refreshes daily. Choose an assigned contact at one of your sites to create a neutral meeting. For an all-day event, choose a local time and duration first. The external text stays private.
+Google events from the next 90 days appear privately. The window refreshes daily. Choose an assigned contact at one of your sites to create a neutral meeting. For an all-day event, choose a local time and duration first. The external text stays private. A new time in Weft also moves the Google event. A cancellation or an outcome in Weft leaves the event in Google, because it was born there, and the page says so. The undo makes Weft follow it again. If the meeting passes to a colleague, the event stays in the calendar where it was born and the colleague gets a new one.
 
 ## Review and disconnect
 

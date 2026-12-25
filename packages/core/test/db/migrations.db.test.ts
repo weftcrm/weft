@@ -161,6 +161,8 @@ const SHIPPED = [
   "0151_contact_handover_group",
   "0152_proposal_key",
   "0153_production_parts",
+  "0154_change_appointment",
+  "0155_shop_agenda",
 ];
 
 const databases: TestDatabase[] = [];

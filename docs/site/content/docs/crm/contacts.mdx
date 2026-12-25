@@ -311,9 +311,9 @@ In this version a contact cannot be edited in other ways, shared or deleted, and
 
 ## Activities and tasks
 
-In the **Activities** tab, choose **Schedule activity**, select Call or Meeting, enter a title and set a date and time. Use the format shown in the field. The activity appears in your **Agenda**. Choose **Assign task** to set a due date and assign the task to yourself or search for a teammate by the start of their name.
+In the **Activities** tab, choose **Schedule activity**, select Call or Meeting, enter a title and set a date and time. The time is in the zone shown under the field. **Who follows it** is you, unless you choose [a colleague](#book-for-a-colleague). The activity appears in the **Agenda** of that person. If Weft refuses the form, it stays open with what you typed and says why. Choose **Assign task** to set a due date and assign the task to yourself or search for a teammate by the start of their name.
 
-Open **Agenda** and choose a weekday, use the previous and next day buttons or enter an **Agenda date** and select **Show day**. Choose **Today** to return. On wider screens, a month, **Choose a day this month**, replaces the week strip. It links every date of the month, and its arrow buttons open the previous and next month. Each date is a plain link, so the month works without JavaScript. With JavaScript, press Tab once to reach the selected date, then use the arrow keys to move by a day or a week, **Home** and **End** to reach the start and end of the week, and **Enter** to open that day. On a phone or a narrow window, the week strip replaces the month: use it, the day buttons or the date field, which sit above the day's timeline. The timeline groups your own calls, meetings and assigned tasks by their scheduled time. Each activity links back to the contact. The name of the time zone is shown only when your device uses another one. The agenda groups entries by their saved local dates and sorts each day by when they occur. **Today** uses your site time zone if your sites all share one clock. It uses the company time zone if you have no sites or your sites use different clocks.
+Open **Agenda** and choose a weekday, use the previous and next day buttons or enter an **Agenda date** and select **Show day**. Choose **Today** to return. On wider screens, a month, **Choose a day this month**, replaces the week strip. It links every date of the month, and its arrow buttons open the previous and next month. Each date is a plain link, so the month works without JavaScript. With JavaScript, press Tab once to reach the selected date, then use the arrow keys to move by a day or a week, **Home** and **End** to reach the start and end of the week, and **Enter** to open that day. On a phone or a narrow window, the week strip replaces the month: use it, the day buttons or the date field, which sit above the day's timeline. The timeline groups your own calls, meetings and assigned tasks by their scheduled time, or [those of the whole shop](#the-agenda-of-the-shop). Each activity links back to the contact. The name of the time zone is shown only when your device uses another one. The agenda groups entries by their saved local dates and sorts each day by when they occur. **Today** uses your site time zone if your sites all share one clock. It uses the company time zone if you have no sites or your sites use different clocks.
 
 Days that have something carry a dot under the number, in the month and in the week strip. A screen reader says it after the date.
 
@@ -326,6 +326,40 @@ The date and time on the form use the contact's site time zone, or the company t
 Assignment does not share a contact. If the assignee cannot read the contact's activities, their agenda shows no entry for the task. Merging contacts moves their activities and tasks to the surviving contact. Reading a moved item requires access to activities on both contacts. Merge and merge undo both require permission to read and update activities on both contacts. You can undo the merge while its moved items still match what it moved. If you undo a task edit and restore its previous values, the merge can be undone again.
 
 On the contact, open **Manage task** to mark it complete, change its title or due time, reassign it, or delete it. Use the same assignee search for new tasks and reassignment. **Undo task change** reverses the latest change within 365 days if you still have permission. Completed tasks stay visible with a **Completed** label. Deleted tasks disappear from the contact and the agenda.
+
+### Book for a colleague
+
+**Who follows it** lists the active people of the contact's site who may see the activities of that contact, with you first. If some colleagues of the site may not, a line says so without names or numbers. Only a person who may know the people of the site sees that line. The list is the same when you [move](#move-cancel-or-close-a-call-or-an-appointment) a call or an appointment. A task keeps its own search for the assignee.
+
+The colleague gets [a notification](/docs/accounts/notifications), and the contact page shows who follows each call and appointment. If the colleague later loses the right to see the contact, the entry is not lost: it stays on the contact and in **Whole shop**, for the people who may read it.
+
+### The Agenda of the shop
+
+In **Agenda**, choose **Mine** or **Whole shop**. **Whole shop** shows the calls, appointments and tasks on the contacts of one site, whoever follows them, with the name of the colleague on each row. After-sales visits that you may open are there too. **Late** and the marks of the days follow the same choice.
+
+You see only what you may already read: a contact that is hidden from you is not in the list, and no mark or count shows that something is there. If you may read the activities of one site, there is nothing else to choose. With more sites, choose one in the menu and select **Show**. The choice stays while you change day. When you open **Agenda** from the main menu, it starts from **Mine**.
+
+The outcomes and **Manage** stand in the row of a colleague only if you may change that entry.
+
+### Move, cancel or close a call or an appointment
+
+Each of your calls and appointments has these actions in **Agenda**, and every one that you can change has them in the **Activities** tab of its contact. You need permission to update the activities of that contact. After-sales visits keep their own actions in After-sales.
+
+- **Give an outcome.** From the start time, up to three active [outcomes](#outcomes-and-deadlines) stand in the row, in the order of their codes. One tap closes the appointment. The others, and all of them before the start time, are under **Manage**. If your company has no active outcome, **Manage** says where the owner adds them.
+- **Move.** Open **Manage**, enter the new date and time and choose **Move**. The time is in the zone of the appointment. A time that a clock change skips is refused. After a refusal the row stays open and keeps the time that you typed. If a colleague changed the appointment in the meantime, the row says when it is now.
+- **Pass to a colleague.** Open **Manage**, choose the person in **Who follows it** and then **Move**. The time may stay the same.
+- **Cancel.** Open **Manage** and choose **Cancel appointment** or **Cancel call**.
+- **Undo last change** takes back the latest of these changes within 365 days, if you still have permission. You can also undo it from **History**.
+
+A closed appointment stays in its day of the Agenda with its outcome. A cancelled one leaves the Agenda and stays in the activities of the contact as **Cancelled**. Both leave **Upcoming**. The appointment is always the same entry: nothing is deleted and written again.
+
+If somebody else changed the appointment after you opened the page, nothing is saved and the page shows how it is now. Sending the same form twice changes nothing twice. While a merge stands, a change made before it cannot be undone, and a change made after it must be undone before the merge can be.
+
+**The reminder to the customer.** A new time stops [the WhatsApp reminder](/docs/crm/conversations#appointment-reminders) of the old time and plans one for the new time. A cancellation or an outcome stops it, and the undo plans it again if the time is still ahead. A reminder that was already handed to WhatsApp cannot be called back. The page says so: tell the customer yourself. When only the colleague changes, the reminder stays as it is: the customer gets one.
+
+**Google Calendar.** [A future appointment that Weft wrote there](/docs/crm/google-calendar#what-syncs) follows each change at the next sync. For one that was born in Google, a new time also goes to Google, while a cancellation or an outcome stays in Weft and the event remains in Google. The page says it.
+
+When an appointment passes to a colleague, the future event leaves the calendar of the first person and reaches the calendar of the second, if they connected one. An event that was born in Google stays in the calendar of the first person, because Weft did not write it, and the colleague gets a new one. The page says so before and after.
 
 ## Record history and undo
 
@@ -371,7 +405,7 @@ Choose **Create a download link**. The link appears once. Copy it then: it is no
 
 In Settings, open Contact statuses and expand **Activity outcomes and status deadlines**. Owners can set a default number of days for each status or sub-status. Leave it empty for no default. Days are 24-hour periods. A manual UTC deadline on a status change takes precedence. Later edits to the default leave existing dates intact.
 
-Give each outcome a stable lowercase code and English and Italian labels. Select an active outcome when scheduling an activity or task. Clear **Active** to retire a code while keeping earlier entries readable. After editing a setting, choose **Restore previous setting** to restore its preceding revision. Reload before retrying if someone else changed it first. Task due dates remain independent.
+Give each outcome a stable lowercase code and English and Italian labels. The same outcome serves visits, calls and tasks, so choose words that fit all of them, for example "Done" or "Did not happen". Select an active outcome when scheduling an activity or task. Clear **Active** to retire a code while keeping earlier entries readable. After editing a setting, choose **Restore previous setting** to restore its preceding revision. Reload before retrying if someone else changed it first. Task due dates remain independent.
 
 ## Private originals
 

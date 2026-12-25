@@ -46,7 +46,7 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 | `contact_relations` | contact, search | contact relations read | List relationships and candidates. |
 | `contact_custom` | contact | contact field read | Read permitted custom fields. |
 | `contact_custom_search` | field, value | contact field read | Search an indexed field. |
-| `agenda_list` | day | contact activities read | Read the agenda for one day. |
+| `agenda_list` | day | contact activities read | Read your own agenda for one day. |
 | `history_list` | record type, record | record read | List visible events. |
 | `file_list` | contact | contact files read | List attachment metadata. |
 | `file_get` | contact, file | contact files read | Read metadata and the contact page link. |
@@ -76,8 +76,9 @@ The page size defaults to 25 records and has a maximum of 100. A page may contai
 | --- | --- | --- | --- |
 | `contact_create` | kind, name, site, contact details | create contact (name) | Add a contact. |
 | `contact_note_add` | contact, text | update contact (notes) | Add a note. |
-| `contact_activity_add` | contact, kind, title, time, assignee | update contact (activities) | Add an activity or task. |
+| `contact_activity_add` | contact, kind, title, time, assignee | update contact (activities) | Add an activity or task. A call or a meeting without an assignee is yours. |
 | `contact_task_change` | contact, task, revision, change | update contact (activities) | Edit, complete or reassign a task. |
+| `contact_appointment_change` | contact, appointment, revision, change, assignee | update contact (activities) | Move a call or a meeting, also to another assignee, cancel it, or close it with an outcome. |
 | `contact_phone_change` | contact, channel, number | update contact (phone) | Replace an existing phone number. |
 | `contact_status_set` | contact, status | update contact (status) | Change one status. |
 | `contact_mark_customer` | contact | update contact (status) | Move one contact to customer status. |

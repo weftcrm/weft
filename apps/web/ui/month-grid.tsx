@@ -15,7 +15,7 @@ export function MonthGrid({
   month: string;
   weekdays: string[];
   offset: number;
-  days: { iso: string; label: string; busy: boolean }[];
+  days: { href: string; label: string; busy: boolean }[];
   selected: number;
 }) {
   const [stop, setStop] = useState<number>();
@@ -62,7 +62,7 @@ export function MonthGrid({
                   <td key={name}>
                     {day ? (
                       <a
-                        href={`/agenda?day=${day.iso}`}
+                        href={day.href}
                         aria-label={day.label}
                         data-busy={day.busy || undefined}
                         aria-current={index === selected ? "date" : undefined}

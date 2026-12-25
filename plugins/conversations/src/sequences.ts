@@ -38,6 +38,7 @@ export const STOP_REASONS = Object.freeze([
   "appointment_cancelled",
   "appointment_unscheduled",
   "activity_completed",
+  "activity_reopened",
   "contact_not_visible",
   "contact_merged",
   "filter_mismatch",

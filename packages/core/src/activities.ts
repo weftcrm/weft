@@ -8,6 +8,7 @@ import { contactRelationCursor, contactRelationSearch } from "./contact-relation
 import { asViewer } from "./contacts.ts";
 import {
   CONTACT_ACTIVITY_ADDED_REF,
+  CONTACT_APPOINTMENT_CHANGED_REF,
   CONTACT_TASK_CHANGED_REF,
   performAction,
 } from "./core-actions.ts";
@@ -69,12 +70,18 @@ export interface ActivityInput {
   readonly assignee: string | null;
 }
 
+export interface ActivityOutcome {
+  readonly code: string;
+  readonly it: string;
+  readonly en: string;
+}
+
 export interface Activity {
   readonly cancelled?: boolean;
   readonly imported?: boolean;
   readonly originalAuthorName?: string | null;
   readonly originalOccurredAt?: string;
-  readonly outcome?: { code: string; it: string; en: string };
+  readonly outcome?: ActivityOutcome;
   readonly id: string;
   readonly contactId: string;
   readonly contactName: string | null;
@@ -91,7 +98,34 @@ export interface Activity {
   readonly completed?: boolean;
 }
 
+/** A call or an appointment that the reader may change, and what Weft cannot take back. */
+export interface AppointmentState {
+  /** The change that cancelled or closed it, when it can still be undone. */
+  readonly undo?: string;
+  /** Born in Google Calendar: the event stays there after a cancellation or an outcome. */
+  readonly google?: boolean;
+  /** Born in the Google Calendar of who followed it before: the event stays there. */
+  readonly kept?: boolean;
+  /** The customer already has a reminder with a time that is not true any more. */
+  readonly reminded?: boolean;
+  /** Who can follow it, the reader first. Absent on a database without 0155, or once it is over. */
+  readonly people?: readonly Colleague[];
+  /** Whether a colleague whose name the reader knows is not among them. */
+  readonly left?: boolean;
+  /** Who follows it now, when they are among them. */
+  readonly follower?: string;
+}
+
+export interface Colleague {
+  readonly id: string;
+  readonly name?: string | null;
+}
+
 interface ActivityPage {
+  /** By id. Absent on a database without 0154: nothing can change there. */
+  readonly appointments?: Readonly<Record<string, AppointmentState>>;
+  /** The outcomes that can close a call or an appointment. */
+  readonly outcomes?: readonly ActivityOutcome[] | null;
   readonly rows: readonly Activity[];
   readonly next: string | null;
 }
@@ -102,6 +136,8 @@ export interface ContactActivities extends ActivityPage {
   readonly editableTasks: readonly string[];
   readonly timeZone: string | null;
   readonly assignees: readonly { readonly id: string; readonly name: string | null }[];
+  /** Who can follow a new call or appointment. Absent on a database without 0155. */
+  readonly colleagues?: { readonly people: readonly Colleague[]; readonly left: boolean } | null;
 }
 
 export interface Agenda extends ActivityPage {
@@ -119,10 +155,12 @@ export interface OverdueTasks {
   readonly more: boolean;
 }
 
-export class ActivityInputError extends Error {
-  readonly problem: "choice" | "title" | "time";
+type ActivityProblem = "choice" | "title" | "time" | "outcome" | "stale" | "assignee";
 
-  constructor(problem: "choice" | "title" | "time") {
+export class ActivityInputError extends Error {
+  readonly problem: ActivityProblem;
+
+  constructor(problem: ActivityProblem) {
     super(`invalid activity ${problem}`);
     this.name = "ActivityInputError";
     this.problem = problem;
@@ -163,15 +201,15 @@ export function activityInput(values: {
     throw new ActivityInputError("choice");
   }
   const assignee = contactRelationCursor(values.assignee);
-  if (kind === "task" ? assignee === null : values.assignee !== null) {
+  // A call or an appointment without a name belongs to who writes it.
+  if (
+    assignee === null &&
+    (kind === "task" || (values.assignee != null && values.assignee !== ""))
+  ) {
     throw new ActivityInputError("choice");
   }
   const outcome = values.outcome;
-  if (
-    outcome != null &&
-    outcome !== "" &&
-    (typeof outcome !== "string" || !/^[a-z][a-z0-9_.-]{0,63}$/.test(outcome))
-  )
+  if (outcome != null && outcome !== "" && !isOutcomeCode(outcome))
     throw new ActivityInputError("choice");
   return {
     ...(outcome ? { outcome } : {}),
@@ -180,6 +218,10 @@ export function activityInput(values: {
     localTime: activityTime(localTime),
     assignee,
   };
+}
+
+function isOutcomeCode(value: unknown): value is string {
+  return typeof value === "string" && /^[a-z][a-z0-9_.-]{0,63}$/.test(value);
 }
 
 function activityTitle(value: unknown): string {
@@ -297,6 +339,11 @@ function activityRefusal(action: string, error: unknown): never {
     const code = (error.cause as { code?: string } | undefined)?.code;
     if (code === "42501") throw new ActionDeniedError(action, "database");
     if (code === "22007" || code === "22008") throw new ActivityInputError("time");
+    if (code === "55006") throw new ActivityInputError("assignee");
+    if (action === CONTACT_APPOINTMENT_CHANGED_REF) {
+      if (code === "55000") throw new ActivityInputError("stale");
+      if (code === "22023") throw new ActivityInputError("outcome");
+    }
   }
   throw error;
 }
@@ -325,6 +372,132 @@ export async function changeContactTask(
   }
 }
 
+export type AppointmentChange =
+  | { readonly operation: "undo"; readonly revision: string }
+  | { readonly operation: "cancel"; readonly appointment: string; readonly revision: string }
+  | {
+      readonly operation: "move";
+      readonly appointment: string;
+      readonly revision: string;
+      readonly localTime: string;
+      /** Who follows it from now on. Absent: nobody else. */
+      readonly assignee?: string;
+    }
+  | {
+      readonly operation: "close";
+      readonly appointment: string;
+      readonly revision: string;
+      readonly outcome: string;
+    };
+
+export function appointmentChangeInput(values: {
+  operation: unknown;
+  appointment?: unknown;
+  revision: unknown;
+  localTime?: unknown;
+  outcome?: unknown;
+  assignee?: unknown;
+}): AppointmentChange {
+  const { operation } = values;
+  const revision = contactRelationCursor(values.revision);
+  if (
+    revision === null ||
+    (operation !== "move" && (values.localTime != null || values.assignee != null)) ||
+    (operation !== "close" && values.outcome != null)
+  )
+    throw new ActivityInputError("choice");
+  if (operation === "undo" && values.appointment == null) return { operation, revision };
+  const appointment = contactRelationCursor(values.appointment);
+  if (appointment === null) throw new ActivityInputError("choice");
+  switch (operation) {
+    case "cancel":
+      return { operation, appointment, revision };
+    case "move": {
+      const assignee = contactRelationCursor(values.assignee);
+      if (assignee === null && values.assignee != null && values.assignee !== "")
+        throw new ActivityInputError("choice");
+      return {
+        operation,
+        appointment,
+        revision,
+        localTime: activityTime(values.localTime),
+        ...(assignee ? { assignee } : {}),
+      };
+    }
+    case "close":
+      if (!isOutcomeCode(values.outcome)) throw new ActivityInputError("outcome");
+      return { operation, appointment, revision, outcome: values.outcome };
+    default:
+      throw new ActivityInputError("choice");
+  }
+}
+
+/** Moves, cancels or closes a call or an appointment, or undoes its last change. */
+export async function changeContactAppointment(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  contactId: string,
+  values: AppointmentChange,
+): Promise<string> {
+  const contact = contactRelationCursor(contactId);
+  if (contact === null) throw new ActionDeniedError(CONTACT_APPOINTMENT_CHANGED_REF, "database");
+  const input = appointmentChangeInput(values);
+  try {
+    return await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: CONTACT_APPOINTMENT_CHANGED_REF,
+      target: { kind: "contact", id: contact },
+      input,
+    });
+  } catch (error) {
+    return activityRefusal(CONTACT_APPOINTMENT_CHANGED_REF, error);
+  }
+}
+
+/** Adds what the reader may change. A database without 0154 changes nothing on the page. */
+async function withAppointments<T extends ActivityPage>(client: pg.PoolClient, page: T) {
+  const ids = page.rows.filter((row) => row.kind !== "task").map((row) => row.id);
+  const states = ids.length ? await appointmentStates(client, ids) : null;
+  return states ? { ...page, ...states } : page;
+}
+
+async function appointmentStates(client: pg.PoolClient, ids: readonly string[]) {
+  const { available } = (
+    await client.query(
+      "select pg_catalog.to_regprocedure('weft.appointment_changes_for(uuid[])') is not null as available",
+    )
+  ).rows[0];
+  if (!available) return null;
+  const { rows } = await client.query<{
+    appointments: Record<string, AppointmentState>;
+    outcomes: ActivityOutcome[];
+  }>(
+    `select weft.appointment_changes_for($1) as appointments,
+      (select coalesce(jsonb_agg(jsonb_build_object('code',o->'code','it',o->'it','en',o->'en') order by o->>'code'),'[]')
+        from jsonb_array_elements(weft.agenda_options()) o where o->>'code' is not null and (o->>'active')::boolean) as outcomes`,
+    [ids],
+  );
+  return rows[0] ?? null;
+}
+
+/** What `viewer` may change now on these calls and appointments. */
+export async function readAppointments(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  ids: readonly string[],
+): Promise<Readonly<Record<string, AppointmentState>>> {
+  return asViewer(
+    pool,
+    companyId,
+    viewer,
+    async (client) => (await appointmentStates(client, ids))?.appointments ?? {},
+  );
+}
+
 export async function readContactActivities(
   pool: pg.Pool,
   companyId: string,
@@ -345,7 +518,7 @@ export async function readContactActivities(
     const view = result.rows[0]?.view;
     if (!view) return null;
     const { options, ...page } = view;
-    return options?.length ? view : page;
+    return withAppointments(client, options?.length ? view : page);
   });
 }
 
@@ -355,27 +528,44 @@ export async function readAgenda(
   viewer: PersonActor,
   day?: string | null,
   after?: string | null,
+  shop: string | null = null,
 ): Promise<Agenda> {
   return asViewer(pool, companyId, viewer, async (client) => {
-    const result = await client.query<{ view: Agenda }>("select weft.agenda_for($1, $2) as view", [
-      agendaDay(day),
-      contactRelationCursor(after),
-    ]);
+    const result = await client.query<{ view: Agenda }>(
+      `select weft.agenda_for($1, $2${shop ? ", $3" : ""}) as view`,
+      [agendaDay(day), contactRelationCursor(after), ...(shop ? [shop] : [])],
+    );
     const row = result.rows[0];
     if (row === undefined) throw new Error("the agenda query returned no result");
-    return row.view;
+    return withAppointments(client, row.view);
   });
 }
 
-/** The late tasks of `viewer`, oldest first. */
+/** The shops whose Agenda `viewer` may open, by name. A name that they do not read is null. */
+export async function readAgendaShops(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+): Promise<{ id: string; name: string | null }[]> {
+  return asViewer(
+    pool,
+    companyId,
+    viewer,
+    async (client) => (await client.query("select weft.agenda_shops() as shops")).rows[0].shops,
+  );
+}
+
+/** The late tasks of `viewer`, or of everybody in one shop, oldest first. */
 export async function readOverdueTasks(
   pool: pg.Pool,
   companyId: string,
   viewer: PersonActor,
+  shop: string | null = null,
 ): Promise<OverdueTasks> {
   return asViewer(pool, companyId, viewer, async (client) => {
     const result = await client.query<{ view: OverdueTasks }>(
-      "select weft.agenda_overdue() as view",
+      `select weft.agenda_overdue(${shop ? "$1" : ""}) as view`,
+      shop ? [shop] : [],
     );
     const row = result.rows[0];
     if (row === undefined) throw new Error("the query of the late tasks returned no result");
@@ -383,7 +573,7 @@ export async function readOverdueTasks(
   });
 }
 
-/** The days from `from` to `to`, at most 42, that hold something for `viewer`. */
+/** The days from `from` to `to`, at most 42, that hold something for `viewer`, or for a shop. */
 export async function readAgendaDays(
   pool: pg.Pool,
   companyId: string,
@@ -391,11 +581,12 @@ export async function readAgendaDays(
   from: string,
   to: string,
   visits: boolean,
+  shop: string | null = null,
 ): Promise<string[]> {
   return asViewer(pool, companyId, viewer, async (client) => {
     const result = await client.query<{ days: string[] }>(
-      "select weft.agenda_days($1, $2, $3)::text[] as days",
-      [from, to, visits],
+      `select weft.agenda_days($1, $2, $3${shop ? ", $4" : ""})::text[] as days`,
+      [from, to, visits, ...(shop ? [shop] : [])],
     );
     return result.rows[0]?.days ?? [];
   });

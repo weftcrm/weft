@@ -9,7 +9,9 @@ import type { Translate } from "../../../i18n/translate";
 import { errorKey } from "../../../lib/forms";
 import { zoneName } from "../../../lib/zone";
 import { ActivityList } from "../../../ui/activity-list";
+import { Appointment, Appointments, colleagueOptions } from "../../../ui/appointment";
 import { FormError, Input, Select } from "../../../ui/input";
+import { KeptDetails, KeptForm, KeptInput, KeptSelect } from "../../../ui/kept-forms";
 import { command } from "../../../ui/page-commands";
 import { Submit } from "../../../ui/submit";
 import { addActivityAction, changeTaskAction } from "../actions";
@@ -18,6 +20,7 @@ export const ACTIVITY_ERRORS = [
   "choice",
   "title",
   "time",
+  "assignee",
   "denied",
   "failed",
   "unavailable",
@@ -36,6 +39,8 @@ export function Activities({
   peoplePrefix,
   undo,
   callback,
+  query,
+  now,
 }: {
   t: Translate;
   locale: string;
@@ -47,8 +52,16 @@ export function Activities({
   peoplePrefix: string;
   callback?: boolean;
   undo: string | null;
+  query: Record<string, string | string[] | undefined>;
+  now: Date;
 }) {
   const reason = errorKey(ACTIVITY_ERRORS, error);
+  const texts = Object.fromEntries(
+    ACTIVITY_ERRORS.map((key) => [
+      key,
+      t(`activities.error.${key}`, { max: ACTIVITY_TITLE_LIMIT }),
+    ]),
+  );
   const base = `/contacts/${contact}`;
   return (
     <section
@@ -65,57 +78,59 @@ export function Activities({
           {t(done === "activity" ? "activities.saved" : "activities.taskSaved")}
         </p>
       ) : null}
-      <FormError
-        text={
-          reason === undefined
-            ? undefined
-            : t(`activities.error.${reason}`, {
-                max: ACTIVITY_TITLE_LIMIT,
-              })
-        }
-      />
+      <FormError text={reason && texts[reason]} />
       {done === "task" && view.canAdd && undo !== null ? (
         <form className="form form--inline" action={changeTaskAction}>
           <TaskFields contact={contact} operation="undo" revision={undo} />
           <Submit label={t("activities.undoTask")} undo />
         </form>
       ) : null}
-      <ActivityList
-        rows={view.rows}
-        t={t}
-        locale={locale}
-        controls={(entry) => (
-          <>
-            {reminders[entry.id] ? (
-              <Reminder state={reminders[entry.id]!} t={t} locale={locale} />
-            ) : null}
-            {entry.revision !== undefined && view.editableTasks.includes(entry.id) ? (
-              <TaskEditor
+      <Appointments states={view.appointments} query={query} t={t} locale={locale}>
+        <ActivityList
+          rows={view.rows}
+          t={t}
+          locale={locale}
+          controls={(entry) => (
+            <>
+              {reminders[entry.id] && !entry.cancelled ? (
+                <Reminder state={reminders[entry.id]!} t={t} locale={locale} />
+              ) : null}
+              <Appointment
                 entry={entry}
-                revision={entry.revision}
+                state={view.appointments?.[entry.id]}
+                outcomes={view.outcomes}
+                now={now}
                 t={t}
                 locale={locale}
-                assignees={view.assignees}
               />
-            ) : null}
-          </>
-        )}
-      />
+              {entry.revision !== undefined && view.editableTasks.includes(entry.id) ? (
+                <TaskEditor
+                  entry={entry}
+                  revision={entry.revision}
+                  t={t}
+                  locale={locale}
+                  assignees={view.assignees}
+                />
+              ) : null}
+            </>
+          )}
+        />
+      </Appointments>
       {view.next === null ? null : (
         <a href={`${base}?activityAfter=${view.next}#activities`}>{t("activities.more")}</a>
       )}
       {view.canAdd ? (
         <>
-          <details id="register-call" open={callback || reason !== undefined || undefined}>
+          <KeptDetails id="register-call" action={addActivityAction} open={callback}>
             <summary>{t("activities.schedule")}</summary>
-            <form
+            <KeptForm
+              texts={texts}
               className="form schedule"
-              action={addActivityAction}
               aria-label={t("activities.schedule")}
               data-quick-submit=""
             >
               <input type="hidden" name="contact" value={contact} />
-              <Select
+              <KeptSelect
                 name="kind"
                 label={t("activities.kind")}
                 options={[
@@ -124,7 +139,7 @@ export function Activities({
                 ]}
               />
               {view.options?.some((o) => o.active) ? (
-                <Select
+                <KeptSelect
                   name="outcome"
                   required={false}
                   label={t("agenda.outcome")}
@@ -144,10 +159,18 @@ export function Activities({
                 />
               ) : null}
               <ActivityFields t={t} locale={locale} zone={view.timeZone} />
+              {view.colleagues ? (
+                <KeptSelect
+                  name="assignee"
+                  label={t("activities.follower")}
+                  hint={view.colleagues.left ? t("activities.follower.left") : undefined}
+                  options={colleagueOptions(view.colleagues.people, t)}
+                />
+              ) : null}
               <Submit label={t("activities.schedule")} />
-            </form>
-          </details>
-          <details open={peoplePrefix !== "" || undefined}>
+            </KeptForm>
+          </KeptDetails>
+          <KeptDetails action={addActivityAction} open={peoplePrefix !== ""}>
             <summary>{t("activities.task")}</summary>
             <form className="form form--inline" method="get" action={`${base}#activities`}>
               <Input
@@ -162,16 +185,16 @@ export function Activities({
                 {t("activities.search")}
               </button>
             </form>
-            <form
+            <KeptForm
+              texts={texts}
               className="form schedule"
-              action={addActivityAction}
               aria-label={t("activities.task")}
               data-quick-submit=""
               {...command("task", t("activities.task"))}
             >
               <input type="hidden" name="contact" value={contact} />
               <input type="hidden" name="kind" value="task" />
-              <Select
+              <KeptSelect
                 name="assignee"
                 label={t("activities.assignee")}
                 options={view.assignees.map((person) => ({
@@ -180,7 +203,7 @@ export function Activities({
                 }))}
               />
               {view.options?.some((o) => o.active) ? (
-                <Select
+                <KeptSelect
                   name="outcome"
                   required={false}
                   label={t("agenda.outcome")}
@@ -201,8 +224,8 @@ export function Activities({
               ) : null}
               <ActivityFields t={t} locale={locale} zone={view.timeZone} task />
               <Submit label={t("activities.task")} />
-            </form>
-          </details>
+            </KeptForm>
+          </KeptDetails>
         </>
       ) : null}
     </section>
@@ -224,20 +247,20 @@ function ActivityFields({
 }) {
   return (
     <>
-      <Input
+      <KeptInput
         name="title"
         label={t("activities.title")}
         autoComplete="off"
         maxLength={ACTIVITY_TITLE_LIMIT}
         {...(entry === undefined ? {} : { defaultValue: entry.title })}
       />
-      <Input
+      <KeptInput
         name="localTime"
         label={t(task ? "activities.due" : "activities.when")}
         hint={zone ? zoneName(zone, locale) : undefined}
-        placeholder={t("contacts.record.time")}
+        type="datetime-local"
         autoComplete="off"
-        {...(entry === undefined ? {} : { defaultValue: entry.localTime.replace("T", " ") })}
+        {...(entry === undefined ? {} : { defaultValue: entry.localTime })}
       />
     </>
   );

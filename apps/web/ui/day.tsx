@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { type Activity, agendaDay } from "@weft/core";
-import { useId } from "react";
+import { type ReactNode, useId } from "react";
 import type { Translate } from "../i18n/translate";
+import { agendaPath } from "../lib/desk";
 import { ActivityList, type Visit } from "./activity-list";
 import { Icon } from "./icon";
 import { MonthGrid } from "./month-grid";
@@ -79,9 +80,11 @@ type CalendarProps = {
   t: Translate;
   /** The days with something. Null when the database cannot tell. */
   busy?: ReadonlySet<string> | null;
+  /** The Agenda of this shop. Absent: of the reader. */
+  shop?: string | null;
 };
 
-export function Week({ day, locale, t, busy }: CalendarProps) {
+export function Week({ day, locale, t, busy, shop }: CalendarProps) {
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
   const label = longDay(locale);
   return (
@@ -90,7 +93,7 @@ export function Week({ day, locale, t, busy }: CalendarProps) {
         value ? (
           <a
             key={value}
-            href={`/agenda?day=${value}`}
+            href={agendaPath(value, shop)}
             aria-label={dayLabel(label.format(date), busy?.has(value) === true, t)}
             data-busy={busy?.has(value) || undefined}
             aria-current={day === value ? "date" : undefined}
@@ -114,7 +117,7 @@ export function adjacentMonth(day: string, offset: -1 | 1) {
   return agendaDay(last.toISOString().slice(0, 10));
 }
 
-export function Month({ day, locale, t, busy }: CalendarProps) {
+export function Month({ day, locale, t, busy, shop }: CalendarProps) {
   const current = new Date(day);
   const first = new Date(day);
   first.setUTCDate(1);
@@ -131,7 +134,11 @@ export function Month({ day, locale, t, busy }: CalendarProps) {
     date.setUTCDate(i + 1);
     const iso = date.toISOString().slice(0, 10);
     const marked = busy?.has(iso) === true;
-    return { iso, label: dayLabel(label.format(date), marked, t), busy: marked };
+    return {
+      href: agendaPath(iso, shop),
+      label: dayLabel(label.format(date), marked, t),
+      busy: marked,
+    };
   });
   const previous = adjacentMonth(day, -1);
   const next = adjacentMonth(day, 1);
@@ -143,14 +150,14 @@ export function Month({ day, locale, t, busy }: CalendarProps) {
           {previous ? (
             <a
               className="button"
-              href={`/agenda?day=${previous}`}
+              href={agendaPath(previous, shop)}
               aria-label={t("agenda.previousMonth")}
             >
               <Icon name="chevron-left" />
             </a>
           ) : null}
           {next ? (
-            <a className="button" href={`/agenda?day=${next}`} aria-label={t("agenda.nextMonth")}>
+            <a className="button" href={agendaPath(next, shop)} aria-label={t("agenda.nextMonth")}>
               <Icon name="chevron-right" />
             </a>
           ) : null}
@@ -173,11 +180,15 @@ export function DayPlan({
   t,
   locale,
   limit,
+  shop = false,
+  controls,
 }: {
   rows: readonly (Activity | Visit)[];
   t: Translate;
   locale: string;
   limit?: number;
+  shop?: boolean;
+  controls?: (entry: Activity) => ReactNode;
 }) {
   // A visit has the clock of its site and no zone of its own.
   const zones = new Set(rows.flatMap((row) => (row.kind === "visit" ? [] : row.timeZone)));
@@ -197,7 +208,9 @@ export function DayPlan({
         t={t}
         locale={locale}
         agenda
+        shop={shop}
         sharedZoneId={shared ? zoneId : undefined}
+        {...(controls ? { controls } : {})}
       />
     </>
   );

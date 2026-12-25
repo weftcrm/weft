@@ -13,7 +13,16 @@ export interface Visit {
   readonly localTime: string;
   readonly title: string;
   readonly contactName: string | null;
+  /** Who makes it, in the Agenda of a shop. */
+  readonly colleague?: string | null;
   readonly href: string;
+}
+
+/** How a call or an appointment ended: cancelled, or its outcome. */
+export function activityEnd(entry: Activity, t: Translate, locale: string): string | null {
+  if (entry.cancelled) return t("appointment.cancelled");
+  if (!entry.outcome) return null;
+  return locale.startsWith("it") ? entry.outcome.it : entry.outcome.en;
 }
 
 export function ActivityList({
@@ -22,6 +31,7 @@ export function ActivityList({
   locale,
   agenda = false,
   late = false,
+  shop = false,
   sharedZoneId,
   controls,
 }: {
@@ -31,6 +41,8 @@ export function ActivityList({
   agenda?: boolean;
   /** Tasks of earlier days: the list says the date and the contact of each. */
   late?: boolean;
+  /** The work of several colleagues: each row says whose it is. */
+  shop?: boolean;
   sharedZoneId?: string | undefined;
   controls?: (entry: Activity) => ReactNode;
 }) {
@@ -65,6 +77,9 @@ export function ActivityList({
                 <a data-row="" href={entry.href}>
                   {entry.contactName ?? t("contacts.hidden")}
                 </a>
+                {shop ? (
+                  <span data-testid="colleague">{entry.colleague ?? t("agenda.nobody")}</span>
+                ) : null}
                 <span className="timeline__kind">{t("agenda.visit")}</span>
               </div>
             </div>
@@ -80,10 +95,8 @@ export function ActivityList({
             </span>
             <div className="timeline__body">
               <strong>{entry.title}</strong>
-              {entry.cancelled ? (
-                <span> · {locale.startsWith("it") ? "Annullato" : "Cancelled"}</span>
-              ) : entry.outcome ? (
-                <span> · {locale.startsWith("it") ? entry.outcome.it : entry.outcome.en}</span>
+              {activityEnd(entry, t, locale) ? (
+                <span> · {activityEnd(entry, t, locale)}</span>
               ) : null}
               <div className="timeline__meta">
                 {entry.imported ? (
@@ -95,8 +108,17 @@ export function ActivityList({
                   <a data-row="" href={`/contacts/${entry.contactId}#activities`}>
                     {entry.contactName ?? t("contacts.hidden")}
                   </a>
-                ) : entry.kind === "task" ? (
-                  <span data-testid="task-assignee">
+                ) : null}
+                {(agenda || late ? shop : !entry.imported || entry.kind === "task") ? (
+                  <span
+                    data-testid={
+                      agenda || late
+                        ? "colleague"
+                        : entry.kind === "task"
+                          ? "task-assignee"
+                          : "follower"
+                    }
+                  >
                     {entry.assigneeName ?? t("contacts.hidden")}
                   </span>
                 ) : null}
@@ -108,7 +130,7 @@ export function ActivityList({
                   <span className="badge badge--green">{t("activities.completed")}</span>
                 ) : null}
               </div>
-              {!entry.cancelled && controls?.(entry)}
+              {controls?.(entry)}
             </div>
           </li>
         ),

@@ -140,17 +140,29 @@ export function importAfterSales(
   });
 }
 
-export function afterSalesDay(pool: pg.Pool, company: string, actor: PersonActor, day: string) {
+/** The visits of one day: of the reader, or of everybody in one shop with the colleague's name. */
+export function afterSalesDay(
+  pool: pg.Pool,
+  company: string,
+  actor: PersonActor,
+  day: string,
+  shop: string | null = null,
+) {
   return asViewer(
     pool,
     company,
     actor,
     async (client) =>
       (
-        await client.query<{ id: string; name: string; local_time: string }>(
-          "select * from weft.after_sales_day($1)",
-          [day],
-        )
+        await client.query<{
+          id: string;
+          name: string;
+          local_time: string;
+          colleague?: string | null;
+        }>(`select * from weft.after_sales_day($1${shop ? ", $2" : ""})`, [
+          day,
+          ...(shop ? [shop] : []),
+        ])
       ).rows,
   );
 }

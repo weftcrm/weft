@@ -255,7 +255,7 @@ export const ordinary = [
     "addContactActivity",
     "contact_add_activity",
     "contact, kind, title, time, assignee",
-    "Add an activity or task.",
+    "Add an activity or task. A call or a meeting without an assignee is yours.",
   ),
   write(
     "contact.task_change",
@@ -265,6 +265,15 @@ export const ordinary = [
     "contact_change_task",
     "contact, task, revision, change",
     "Edit, complete or reassign a task.",
+  ),
+  write(
+    "contact.appointment_change",
+    "core.contact.appointment_changed@1",
+    "changeAppointmentAction",
+    "changeContactAppointment",
+    "contact_change_appointment",
+    "contact, appointment, revision, change, assignee",
+    "Move a call or a meeting, also to another assignee, cancel it, or close it with an outcome.",
   ),
   write(
     "contact.phone_change",
@@ -495,7 +504,7 @@ export const reads = [
     "readAgenda",
     "agenda_for",
     "day",
-    "Read the agenda for one day.",
+    "Read your own agenda for one day.",
     "contact activities read",
   ),
   read(
