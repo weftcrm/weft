@@ -1139,6 +1139,8 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     stage.propose = async () => Response.json({ status: "ok", href });
     const choice = await one("nothing");
     await open(choice.page);
+    // Its own calls are over: a proposal beside one of them is only told that Weft is busy.
+    await inside(choice.page).locator("html[data-done]").waitFor();
     const again = new Promise<void>((resolve) => {
       give = resolve;
     });
