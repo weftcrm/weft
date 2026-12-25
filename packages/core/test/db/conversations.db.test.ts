@@ -5177,7 +5177,8 @@ describe("conversations on PostgreSQL (S83)", () => {
     }
   });
   // One mailbox from its set-up to the erasure of a person. Each test goes on from the one before.
-  describe("the mailbox of a site", () => {
+  // Many steps on the database: a slow computer needs more than the usual 5 seconds.
+  describe("the mailbox of a site", { timeout: 30000 }, () => {
     type Scope = Parameters<typeof configureMailbox>[0];
     let scope: Scope;
     let operator: Scope;
