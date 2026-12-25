@@ -1577,8 +1577,12 @@ describe("taking a contact over on the web", () => {
     const offer = await offerTakeAction(form(probe));
     if (!("seen" in offer)) throw new Error(offer.refused);
     expect(offer.text).toContain("Giulia loses this contact at once.");
-    for (const secret of [id, giulia, "Zeno"])
+    for (const secret of [id, giulia, zeno.name])
       expect(JSON.stringify([warning, offer])).not.toContain(secret);
+    // Four letters may be in a digest by chance.
+    const { seen, ...words } = offer;
+    for (const mark of Object.values(seen)) expect(mark).toMatch(/^[\w-]{43}$/);
+    expect(JSON.stringify([warning, words])).not.toContain("Zeno");
 
     // Without what the page showed, or without a session, nothing changes.
     expect(await takeContactAction(form(probe))).toEqual({

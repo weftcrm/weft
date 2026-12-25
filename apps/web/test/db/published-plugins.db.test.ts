@@ -1207,7 +1207,8 @@ it("imports a settings file for the owner with the second factor, and for nobody
     );
     expect(response.headers.get("cache-control")).toBe("no-store");
     const body = await response.text();
-    expect(body).not.toMatch(/918273|secret-name/);
+    // The digest of an exam may hold these six digits by chance.
+    expect(body.replace(/"digest":"[0-9a-f]{64}"/, "")).not.toMatch(/918273|secret-name/);
     return [response.status, body && JSON.parse(body)];
   };
   const marco = await signIn("marco@example.test");

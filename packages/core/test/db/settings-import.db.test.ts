@@ -782,7 +782,12 @@ describe("import of a settings file", () => {
       "unavailable",
     ]);
     const { rows } = await admin.query("select body::text from weft.audit_content");
-    expect(JSON.stringify([answers, lines, rows])).not.toContain("91827");
+    // A digest or an id may hold these five digits by chance: only whole ones are left out.
+    const said = JSON.stringify([answers, lines, rows]).replace(
+      /(?<![0-9a-f])(?:[0-9a-f]{64}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})(?![0-9a-f])/g,
+      "",
+    );
+    expect(said).not.toContain("91827");
   });
 
   it("refuses a file that is too large, or that is not one JSON object with a version", async () => {
