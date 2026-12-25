@@ -42,6 +42,28 @@ export function decodeCatalog(payload: unknown): Pair[] {
   });
 }
 
+/** Room for 1,000 models with 4 KB each. Weft reads three short fields of each one. */
+const CATALOG_BYTES = 4 * 1024 * 1024;
+/** The JSON of an answer, counted as it comes out of its compression. A longer one is refused. */
+async function read(response: Response, limit: number): Promise<unknown> {
+  const reader = response.body?.getReader();
+  if (!reader) return invalid();
+  const chunks: Uint8Array[] = [];
+  let left = limit;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) return JSON.parse(Buffer.concat(chunks).toString());
+      left -= value.byteLength;
+      if (left < 0) return invalid();
+      chunks.push(value);
+    }
+  } finally {
+    // Without this the rest would go on arriving.
+    void reader.cancel().catch(() => {});
+  }
+}
+
 export async function catalog(apiKey: string, transport = fetch, signal?: AbortSignal) {
   try {
     const response = await transport(baseURL + "/incognito/models", {
@@ -53,7 +75,7 @@ export async function catalog(apiKey: string, transport = fetch, signal?: AbortS
         : AbortSignal.timeout(10000),
     });
     if (!response.ok) return invalid();
-    return decodeCatalog(await response.json());
+    return decodeCatalog(await read(response, CATALOG_BYTES));
   } catch {
     return invalid();
   }

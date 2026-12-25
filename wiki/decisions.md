@@ -1238,6 +1238,8 @@ The host requires agreement between extension, MIME type and file signature or p
 
 **Reason:** Consent is personal. Keeping links separate lets the same account reconnect without creating duplicate appointments.
 
+**2026-12-25.** Every answer of Google has a limit, written beside the code that reads it. An answer over the limit counts as no answer: the saved events, links and cursor stay, and the account tries again later. **Reason:** a calendar cut in half would delete appointments and offer busy hours as free.
+
 ## The host confirms plugin sheets
 
 **2026-12-23.** The [flow host](../packages/core/src/plugin-runner/flow.ts) gives the runner read-only quote data and rejects catalog or source reads above 500 records or 2 MiB each. Only a signed-in web user can confirm a sheet. The [tool catalogue](../packages/core/src/tools/catalogue.ts) excludes the flow endpoint from delegation.
