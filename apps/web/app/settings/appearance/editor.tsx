@@ -130,7 +130,7 @@ function Preview({
             <p className="preview__title">{t(`nav.${screen}`)}</p>
             <span className="button button--primary">
               <Icon name={screen === "contacts" ? "plus" : "calendar"} size={15} />
-              {t(screen === "contacts" ? "contacts.add" : "agenda.today")}
+              {t(screen === "contacts" ? "contacts.create" : "agenda.today")}
             </span>
           </div>
           {screen === "contacts" ? (

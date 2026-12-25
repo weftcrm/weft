@@ -250,7 +250,11 @@ function Views({
             >
               {t(`contacts.view.${view}`)}
               <span id={`count-${view}`} aria-hidden="true">
-                {format.format(directory.counts[view])}
+                {format.format(
+                  view === "callback"
+                    ? (directory.counts.due ?? directory.counts.callback)
+                    : directory.counts[view],
+                )}
               </span>
             </a>
           </li>
@@ -517,7 +521,7 @@ export default async function ContactsPage({
           <span className="contacts__count">{format.format(list.directory.counts.all)}</span>
         ) : null
       }
-      actions={list?.canAdd ? <AddContact t={t} directory /> : null}
+      actions={list?.canAdd ? <AddContact t={t} /> : null}
     >
       {!list ? (
         <Blocks

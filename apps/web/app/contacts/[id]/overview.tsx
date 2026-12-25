@@ -11,7 +11,7 @@ import type { Locale } from "../../../i18n/locale";
 import { translator } from "../../../i18n/translate";
 import { loggedNote } from "../../../lib/contact-log";
 import { badgeClass, statusName } from "../../../lib/contact-statuses";
-import { Icon, type IconName } from "../../../ui/icon";
+import { ACTIVITY_ICON, Icon, type IconName } from "../../../ui/icon";
 import { ModifierKey } from "../../../ui/modifier-key";
 import { Submit } from "../../../ui/submit";
 import { addNoteAction, changeTaskAction } from "../actions";
@@ -103,16 +103,7 @@ export function Upcoming({
                 {editable ? (
                   <span className="upcoming__check" aria-hidden="true" />
                 ) : (
-                  <Icon
-                    name={
-                      entry.kind === "call"
-                        ? "phone"
-                        : entry.kind === "task"
-                          ? "check-circle"
-                          : "meeting"
-                    }
-                    size={16}
-                  />
+                  <Icon name={ACTIVITY_ICON[entry.kind]} size={16} />
                 )}
                 <div className="upcoming__title">
                   <strong>{entry.title}</strong>
@@ -260,7 +251,7 @@ export function ActivityFeed({
       row.id,
       row.kind === "call" ? "call" : "other",
       at,
-      row.kind === "call" ? "phone" : row.kind === "task" ? "check-circle" : "meeting",
+      ACTIVITY_ICON[row.kind],
       title,
       row.assigneeName ?? t("contacts.hidden"),
       undefined,

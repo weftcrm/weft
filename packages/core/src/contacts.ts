@@ -523,7 +523,14 @@ function contactQuery(filters: ContactFilters) {
 
 /** One bounded page and counters, or the neighbours of a contact in the same order. */
 export interface ContactDirectory extends ContactPage {
-  readonly counts: { all: number; mine: number; callback: number; customers: number };
+  readonly counts: {
+    all: number;
+    mine: number;
+    callback: number;
+    customers: number;
+    /** The contacts to call back. Only when the read asked about them. */
+    due?: number;
+  };
   readonly total: number;
   readonly skipped: number;
   readonly previous: string | null;
@@ -532,6 +539,17 @@ export interface ContactDirectory extends ContactPage {
   readonly after: string | null;
 }
 
+type DirectoryRow = Omit<ContactRow, "createdAt"> & { createdAt: string };
+const directoryRow = (row: DirectoryRow): ContactRow => ({
+  ...row,
+  createdAt: new Date(row.createdAt),
+});
+
+/**
+ * With `due` the answer also counts the contacts to call back: an open task
+ * whose day has come, or a call planned for today without an outcome. True
+ * keeps only those contacts.
+ */
 export async function readContactDirectory(
   pool: pg.Pool,
   companyId: string,
@@ -539,27 +557,44 @@ export async function readContactDirectory(
   filters: ContactFilters,
   descending: boolean,
   contact?: string,
+  due?: boolean,
 ): Promise<ContactDirectory> {
   const values = [
     ...contactQuery(filters),
     listSize(filters.limit),
     descending,
     contact === undefined ? null : requireUuid(contact, "contact"),
+    ...(due === undefined ? [] : [due]),
   ];
   return asViewer(pool, companyId, viewer, async (client) => {
     type Directory = Omit<ContactDirectory, "rows"> & {
-      rows: (Omit<ContactRow, "createdAt"> & { createdAt: string })[];
+      rows: DirectoryRow[];
     };
     const result = await client.query<{ directory: Directory }>(
-      "select weft.contact_directory_for($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as directory",
+      due === undefined
+        ? "select weft.contact_directory_for($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) as directory"
+        : "select weft.contact_directory_due($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) as directory",
       values,
     );
     const directory = result.rows[0]?.directory;
     if (!directory) throw new Error("Missing contact directory");
-    return {
-      ...directory,
-      rows: directory.rows.map((row) => ({ ...row, createdAt: new Date(row.createdAt) })),
-    };
+    return { ...directory, rows: directory.rows.map(directoryRow) };
+  });
+}
+
+/** The contacts `viewer` worked on last, among those that they may see today. */
+export async function readRecentContacts(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  limit: number,
+): Promise<ContactRow[]> {
+  return asViewer(pool, companyId, viewer, async (client) => {
+    const result = await client.query<{ rows: DirectoryRow[] }>(
+      "select weft.contacts_recent($1) as rows",
+      [limit],
+    );
+    return (result.rows[0]?.rows ?? []).map(directoryRow);
   });
 }
 

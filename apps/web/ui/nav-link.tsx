@@ -2,7 +2,7 @@
 "use client";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { type ReactNode, useEffect, useRef } from "react";
 
 /** A menu entry. It is marked as the current page in its section and below. */
 export function NavLink({
@@ -16,8 +16,14 @@ export function NavLink({
 }) {
   const pathname = usePathname();
   const current = pathname === href || pathname?.startsWith(`${href}/`) === true;
+  const link = useRef<HTMLAnchorElement>(null);
+  // On a phone the bar can be longer than the screen.
+  useEffect(() => {
+    if (current) link.current?.scrollIntoView?.({ block: "nearest", inline: "center" });
+  }, [current]);
   return (
     <Link
+      ref={link}
       href={href}
       className="shell__link"
       aria-current={current ? "page" : undefined}

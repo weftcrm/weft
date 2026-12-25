@@ -25,9 +25,13 @@
   display: flex;
   flex-direction: column;
 }
+/* The title stands at the height of the titles of the other rooms. */
+.room--directory {
+  --gutter: var(--page-gutter);
+}
 .room--directory .room__header {
-  min-height: 64px;
-  padding-block: 10px;
+  align-items: flex-start;
+  padding-block: clamp(24px, 3.2vw, 56px) 10px;
 }
 .contacts__count,
 .contact-tabs__count,
@@ -637,6 +641,8 @@
 @media (max-width: 900px) {
   :is(.room--directory, .room--record) {
     --rail: 0px;
+  }
+  .room--record {
     --gutter: var(--space-4);
   }
   .shell__content:has(:is(.room--directory, .room--record)) {
@@ -651,9 +657,8 @@
 }
 @media (max-width: 740px) {
   .room--directory .room__header {
-    min-height: 58px;
     flex-wrap: nowrap;
-    padding-block: var(--space-2);
+    padding-block: var(--space-6) var(--space-2);
   }
   .room--directory .room__identity {
     flex: 1;

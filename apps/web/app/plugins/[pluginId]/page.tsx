@@ -242,7 +242,11 @@ export default async function PluginMenuPage({
           <h1>
             <bdi>{view.content.title[locale]}</bdi>
           </h1>
-          <p className="slot__empty">{t("contacts.slot.attribution", { plugin: view.pluginId })}</p>
+          <p className="slot__empty">
+            {t("contacts.slot.attribution", {
+              plugin: view.content.title[locale],
+            })}
+          </p>
         </div>
       </header>
       <section className="card">

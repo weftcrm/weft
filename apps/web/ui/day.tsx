@@ -2,9 +2,15 @@
 import { type Activity, agendaDay } from "@weft/core";
 import { useId } from "react";
 import type { Translate } from "../i18n/translate";
-import { ActivityList } from "./activity-list";
+import { ActivityList, type Visit } from "./activity-list";
 import { Icon } from "./icon";
 import { MonthGrid } from "./month-grid";
+import { ZoneNote } from "./zone-note";
+
+/** A day of the calendar, with the word that a screen reader adds to a day with something. */
+function dayLabel(name: string, busy: boolean, t: Translate) {
+  return busy ? t("agenda.busy", { day: name }) : name;
+}
 
 /** A civil day in the agenda is independent of the browser and server zones. */
 function longDay(locale: string) {
@@ -55,7 +61,27 @@ export function weekOf(day: string) {
   });
 }
 
-export function Week({ day, locale, t }: { day: string; locale: string; t: Translate }) {
+/** The days that the month and the week of `day` show. */
+export function calendarRange(day: string): { from: string; to: string } {
+  const week = weekOf(day).map(({ date }) => date.toISOString().slice(0, 10));
+  const last = new Date(`${day.slice(0, 7)}-01`);
+  last.setUTCMonth(last.getUTCMonth() + 1, 0);
+  const [from = day, to = day] = [
+    [`${day.slice(0, 7)}-01`, week[0] ?? day].sort()[0],
+    [last.toISOString().slice(0, 10), week[6] ?? day].sort()[1],
+  ];
+  return { from, to };
+}
+
+type CalendarProps = {
+  day: string;
+  locale: string;
+  t: Translate;
+  /** The days with something. Null when the database cannot tell. */
+  busy?: ReadonlySet<string> | null;
+};
+
+export function Week({ day, locale, t, busy }: CalendarProps) {
   const weekday = new Intl.DateTimeFormat(locale, { weekday: "short", timeZone: "UTC" });
   const label = longDay(locale);
   return (
@@ -65,7 +91,8 @@ export function Week({ day, locale, t }: { day: string; locale: string; t: Trans
           <a
             key={value}
             href={`/agenda?day=${value}`}
-            aria-label={label.format(date)}
+            aria-label={dayLabel(label.format(date), busy?.has(value) === true, t)}
+            data-busy={busy?.has(value) || undefined}
             aria-current={day === value ? "date" : undefined}
           >
             <span>{weekday.format(date)}</span>
@@ -87,7 +114,7 @@ export function adjacentMonth(day: string, offset: -1 | 1) {
   return agendaDay(last.toISOString().slice(0, 10));
 }
 
-export function Month({ day, locale, t }: { day: string; locale: string; t: Translate }) {
+export function Month({ day, locale, t, busy }: CalendarProps) {
   const current = new Date(day);
   const first = new Date(day);
   first.setUTCDate(1);
@@ -103,7 +130,8 @@ export function Month({ day, locale, t }: { day: string; locale: string; t: Tran
     const date = new Date(first);
     date.setUTCDate(i + 1);
     const iso = date.toISOString().slice(0, 10);
-    return { iso, label: label.format(date) };
+    const marked = busy?.has(iso) === true;
+    return { iso, label: dayLabel(label.format(date), marked, t), busy: marked };
   });
   const previous = adjacentMonth(day, -1);
   const next = adjacentMonth(day, 1);
@@ -146,23 +174,22 @@ export function DayPlan({
   locale,
   limit,
 }: {
-  rows: readonly Activity[];
+  rows: readonly (Activity | Visit)[];
   t: Translate;
   locale: string;
   limit?: number;
 }) {
-  const zone = rows[0]?.timeZone;
-  const shared = zone !== undefined && rows.every((row) => row.timeZone === zone);
+  // A visit has the clock of its site and no zone of its own.
+  const zones = new Set(rows.flatMap((row) => (row.kind === "visit" ? [] : row.timeZone)));
+  const [zone] = zones;
+  const shared = zones.size === 1;
   const zoneId = useId();
   return (
     <>
       <div className="day-overview">
         <DayScale rows={rows} />
-        {shared ? (
-          <span className="day-zone" id={zoneId} aria-hidden="true">
-            <Icon name="clock" size={14} />
-            {zone}
-          </span>
+        {zone && shared ? (
+          <ZoneNote zone={zone} locale={locale} id={zoneId} className="day-zone" />
         ) : null}
       </div>
       <ActivityList
@@ -177,7 +204,7 @@ export function DayPlan({
 }
 
 /** An overview of the times in the list. Repeated in full by the accessible timeline. */
-export function DayScale({ rows }: { rows: readonly Activity[] }) {
+export function DayScale({ rows }: { rows: readonly (Activity | Visit)[] }) {
   return (
     <div className="day-scale" aria-hidden="true">
       {Array.from({ length: 24 }, (_, i) => String(i).padStart(2, "0")).map((hour) => (

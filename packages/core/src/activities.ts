@@ -108,6 +108,17 @@ export interface Agenda extends ActivityPage {
   readonly day: string;
 }
 
+/** An open task whose day is over, and whether its reader may complete it. */
+export interface OverdueTask extends Activity {
+  readonly editable: boolean;
+}
+
+export interface OverdueTasks {
+  readonly rows: readonly OverdueTask[];
+  /** Whether there are more than the rows. */
+  readonly more: boolean;
+}
+
 export class ActivityInputError extends Error {
   readonly problem: "choice" | "title" | "time";
 
@@ -353,5 +364,39 @@ export async function readAgenda(
     const row = result.rows[0];
     if (row === undefined) throw new Error("the agenda query returned no result");
     return row.view;
+  });
+}
+
+/** The late tasks of `viewer`, oldest first. */
+export async function readOverdueTasks(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+): Promise<OverdueTasks> {
+  return asViewer(pool, companyId, viewer, async (client) => {
+    const result = await client.query<{ view: OverdueTasks }>(
+      "select weft.agenda_overdue() as view",
+    );
+    const row = result.rows[0];
+    if (row === undefined) throw new Error("the query of the late tasks returned no result");
+    return row.view;
+  });
+}
+
+/** The days from `from` to `to`, at most 42, that hold something for `viewer`. */
+export async function readAgendaDays(
+  pool: pg.Pool,
+  companyId: string,
+  viewer: PersonActor,
+  from: string,
+  to: string,
+  visits: boolean,
+): Promise<string[]> {
+  return asViewer(pool, companyId, viewer, async (client) => {
+    const result = await client.query<{ days: string[] }>(
+      "select weft.agenda_days($1, $2, $3)::text[] as days",
+      [from, to, visits],
+    );
+    return result.rows[0]?.days ?? [];
   });
 }

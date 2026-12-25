@@ -73,7 +73,10 @@ test.describe("home page in a real browser", () => {
       await page.setViewportSize({ width, height });
       await expect(weave).toBeHidden();
       await expect(page.getByRole("navigation")).toBeInViewport();
-      await expect(page.locator(".shell__help")).toBeInViewport();
+      // A phone has no keyboard: the button of the shortcuts is not there.
+      const help = page.locator(".shell__help");
+      if (width === 390) await expect(help).toBeHidden();
+      else await expect(help).toBeInViewport();
     }
     await page.setViewportSize({ width: 1280, height: 900 });
     await expect(weave).toBeVisible();
