@@ -60,8 +60,10 @@ host puts it in. The approval summary says that the publisher draws the page and
 lists its operations. With `people: 2` a screen can also work on a second contact,
 which a person chooses in the host's own window, and the summary says so. `scene` is
 the closed form of what the screen may show in a second window: the schema of an
-operation, where every text has an `enum`. The summary lists its fields. A checker
-that does not know `screens`, `people` or `scene` refuses the card.
+operation, where every text has an `enum`. The summary lists its fields. `consents`
+names up to four purposes of `data.consentRequests` whose question the screen can
+ask the host to open, and the summary lists them. A checker that does not know
+`screens`, `people`, `scene` or `consents` refuses the card.
 
 `imports` declares up to eight kinds of settings file that the owner imports from the
 browser. A kind has an `id`, a `title` in English and Italian, the company record it

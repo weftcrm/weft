@@ -27,6 +27,8 @@ export interface LivePluginScreen {
   readonly people: 1 | 2;
   /** The closed form of what the screen may show in a second window. Absent when it has none. */
   readonly scene?: InteractiveObject;
+  /** The purposes whose consent question the screen may ask Weft to open. */
+  readonly consents: readonly string[];
 }
 /** Every field a line can have, with its closed list of values or the ends of its range. */
 type LineRules = Readonly<
@@ -191,6 +193,7 @@ export async function readPluginScreen(
     lines: linesOf(pkg.manifest),
     people: declared.people ?? 1,
     ...(declared.scene && { scene: declared.scene }),
+    consents: declared.consents ?? [],
   };
 }
 

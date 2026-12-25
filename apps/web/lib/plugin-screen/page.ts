@@ -42,6 +42,21 @@ const SECOND = [
   "failed",
 ] as const;
 
+/** What the script writes about a consent question. */
+const CONSENT = [
+  "forFirst",
+  "forSecond",
+  "loading",
+  "nobody",
+  "answered",
+  "change",
+  "renew",
+  "cannot",
+  "refused",
+  "failed",
+  "retry",
+] as const;
+
 // A wide window keeps the bar in one row, with any font of the computer: there the names get
 // shorter, and never the notice about the password or a button.
 const STYLE = `
@@ -68,20 +83,26 @@ main{display:flex;flex:1 0 60%;position:relative}
 #cover{position:absolute;inset:0;display:grid;place-content:center;margin:0;background:var(--bg-surface);font-size:1.125rem}
 iframe{flex:1;width:100%;border:0;background:var(--bg-surface)}
 #cover{z-index:1}
-#choose{position:absolute;inset:0;overflow:auto;padding:1.5rem max(1.5rem,calc(50% - 17rem));background:var(--bg-surface);font-size:1rem}
-#choose p{margin:0 0 1rem}
+:is(#choose,#consent){position:absolute;inset:0;overflow:auto;padding:1.5rem max(1.5rem,calc(50% - 17rem));background:var(--bg-surface);font-size:1rem}
+:is(#choose,#consent) p{margin:0 0 1rem}
 #find label{display:flex;flex-wrap:wrap;align-items:center;gap:0 .5rem;min-height:44px}
 #find input:not([type=search]){width:1.25rem;height:1.25rem;margin:0}
 #people{margin:1rem 0;padding:0;border:0}
 #search{flex:1 1 12rem;min-height:44px;padding:0 .75rem;border:1px solid var(--line-default);border-radius:var(--corner);background:var(--bg-surface);color:inherit;font:inherit}
+#consent-form{display:grid;justify-items:start;gap:1rem;margin:0 0 1rem}
+#consent-minor{display:grid;gap:1rem}
+#consent label{display:grid;gap:.25rem}
+#consent :is(select,input){max-width:100%;min-height:44px;padding:0 .75rem;border:1px solid var(--line-default);border-radius:var(--corner);background:var(--bg-surface);color:inherit;font:inherit}
+#consent-code{margin:0 0 1rem}
+#consent-code svg{display:block;width:min(18rem,100%,55vh);margin-bottom:.75rem;background:#fff}
 small{color:var(--text-secondary)}
 #ended{margin:auto;padding:1.5rem;max-width:34rem}
 h2{margin:0 0 1.25rem;font-size:1.5rem;line-height:1.25;font-weight:600}
-#ended button,#show,#take{background:var(--accent-default);color:var(--accent-on);text-decoration:none}
+#ended button,#show,#take,#consent-show{background:var(--accent-default);color:var(--accent-on);text-decoration:none}
 .last{position:absolute;left:-999rem}
 .last:focus{position:fixed;left:.5rem;bottom:.5rem;background:var(--bg-surface)}
 [hidden]{display:none!important}
-@media print{#who,#other,#choose{display:none}}
+@media print{#who,#other,#choose,#consent{display:none}}
 `;
 
 export interface ScreenPage {
@@ -183,6 +204,20 @@ function secondWindow(t: ReturnType<typeof translator>): string {
 <button id="cancel" type="button">${e("plugins.screen.second.cancel")}</button></section>`;
 }
 
+/** Weft's own card for a consent question. Its words come later, and the frame gets none of them. */
+function consentCard(t: ReturnType<typeof translator>): string {
+  const e = (key: Parameters<typeof t>[0]) => escapeHtml(t(key));
+  const role = (value: string, key: Parameters<typeof t>[0]) =>
+    `<option value="${value}">${e(key)}</option>`;
+  return `<section id="consent" hidden aria-labelledby="consent-title"><h2 id="consent-title" tabindex="-1">${e("plugins.screen.consent.title")}</h2>
+<p id="consent-for"></p><p id="consent-question"></p><p id="consent-say" role="status"></p>
+<form id="consent-form" hidden autocomplete="off"><label>${e("plugins.screen.consent.role")} <select id="consent-role" required>${role("", "plugins.screen.consent.choose")}${role("self", "plugins.screen.consent.self")}${role("parent", "plugins.screen.consent.parent")}${role("soleParent", "plugins.screen.consent.soleParent")}${role("guardian", "plugins.screen.consent.guardian")}</select></label>
+<div id="consent-minor" hidden><label>${e("plugins.screen.consent.responder")} <select id="consent-responder"></select></label><label>${e("plugins.screen.consent.birth")} <input id="consent-birth" type="date"></label></div>
+<button id="consent-show">${e("plugins.screen.consent.show")}</button></form>
+<figure id="consent-code" hidden><svg role="img" aria-label="${e("plugins.screen.consent.alt")}"><path/></svg><figcaption>${e("plugins.screen.consent.code")}</figcaption></figure>
+<button id="consent-more" type="button" hidden></button><button id="consent-close" type="button">${e("plugins.screen.consent.close")}</button></section>`;
+}
+
 /** The open page. The script opens the frame. */
 export function screenPage(page: ScreenPage): Response {
   const { locale, pluginId, contactId, live, origin, proposalKeys, themes = WEFT_THEMES } = page;
@@ -213,6 +248,8 @@ export function screenPage(page: ScreenPage): Response {
     check: `${here}/check`,
     propose: `${here}/propose`,
     contacts: `${here}/second`,
+    consent: `${here}/consent`,
+    consents: live.consents,
     call: `/plugins/${encodeURIComponent(pluginId)}/interactive`,
     contactId,
     locale,
@@ -234,6 +271,7 @@ export function screenPage(page: ScreenPage): Response {
       lost: t("plugins.screen.lost"),
       blocked: t("plugins.screen.scene.blocked"),
       second: Object.fromEntries(SECOND.map((key) => [key, t(`plugins.screen.second.${key}`)])),
+      consent: Object.fromEntries(CONSENT.map((key) => [key, t(`plugins.screen.consent.${key}`)])),
       ended: Object.fromEntries(ENDINGS.map((key) => [key, t(`plugins.screen.ended.${key}`)])),
     },
   };
@@ -241,7 +279,14 @@ export function screenPage(page: ScreenPage): Response {
     locale,
     contactId,
     origin,
-    { title, bar, button, config, frame, ...(two && { window: secondWindow(t) }) },
+    {
+      title,
+      bar,
+      button,
+      config,
+      frame,
+      window: (two ? secondWindow(t) : "") + (live.consents.length ? consentCard(t) : ""),
+    },
     200,
     themes,
   );

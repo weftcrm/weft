@@ -2,7 +2,14 @@
 // S08: the settings of the one mail driver, its allow-list, the reset mail and
 // its link, and the SMTP driver against the local stub. No mail leaves this
 // computer: the stub listens on 127.0.0.1 and keeps what it receives in memory.
+import { execFileSync } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import net from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import tls from "node:tls";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   type ClaimedEffect,
@@ -390,6 +397,234 @@ describe("SMTP driver", () => {
     expect(Date.now() - abortedAt < 1_000, "settled on abort").toBe(true);
     await waitFor(() => stub.stalled() === 0);
     expect(stub.received.length, "messages").toBe(0);
+  });
+});
+
+describe("SMTP answers that are too long", () => {
+  const mail = { to: GIULIA, subject: "Example", text: "Hello" };
+  // The steps in their order, each with the code that lets the driver go on.
+  const steps = {
+    greeting: "220",
+    ehlo: "250",
+    auth: "235",
+    mail: "250",
+    rcpt: "250",
+    data: "354",
+    message: "250",
+  } as const;
+  type Step = keyof typeof steps;
+  const ordinary = (code: string) => `${code}-example\r\n${code} AUTH PLAIN\r\n`;
+  /** Sends one mail to a server that gives `answer` at `step` and an ordinary answer elsewhere. */
+  async function send(step: Step, answer: { text: string; again?: boolean }) {
+    let messages = 0;
+    let closed: Promise<unknown> = Promise.resolve();
+    const server = net.createServer((socket) => {
+      const rest = Object.entries(steps);
+      let input = "";
+      closed = new Promise((resolve) => socket.on("close", resolve));
+      socket.on("error", () => {});
+      const say = () => {
+        const [name, code] = rest.shift() ?? [];
+        if (name !== step) {
+          if (code) socket.write(ordinary(code));
+          return;
+        }
+        const more = () => {
+          while (!socket.destroyed && socket.write(answer.text));
+        };
+        if (answer.again) socket.on("drain", more);
+        if (answer.again) more();
+        else socket.write(answer.text);
+      };
+      socket.on("data", (chunk) => {
+        input += chunk.toString("latin1");
+        const message = rest[0]?.[0] === "message";
+        if (!input.endsWith(message ? "\r\n.\r\n" : "\r\n")) return;
+        input = "";
+        if (message) messages++;
+        say();
+      });
+      say();
+    });
+    await once(server.listen(0, "127.0.0.1"), "listening");
+    const { port } = server.address() as net.AddressInfo;
+    try {
+      const result = await smtpDriver({
+        host: "127.0.0.1",
+        port,
+        user: "example",
+        password: randomUUID(),
+        from: "noreply@example.test",
+        allowList: [GIULIA],
+        security: "local",
+      })
+        .send(mail)
+        .catch((error: unknown) => error);
+      await closed;
+      return { result, messages };
+    } finally {
+      server.close();
+    }
+  }
+
+  // The driver waits 30 seconds for a silent server: these tests end long before.
+  it.each(Object.keys(steps) as Step[])("end the conversation at once: %s", async (step) => {
+    const code = steps[step];
+    for (const [name, text] of [
+      ["a line without an end", `${code} ${"x".repeat(65_536)}`],
+      ["an answer without an end", `${code}-x\r\n`.repeat(8192)],
+    ] as const) {
+      const { result, messages } = await send(step, { text, again: true });
+      if (step === "message") {
+        // The server has the message and may have accepted it.
+        expect(result, name).toBeInstanceOf(MailOutcomeUnknownError);
+        expect(messages, name).toBe(1);
+      } else {
+        expect(result, name).toBeInstanceOf(MailNotSentError);
+        expect(result, name).toMatchObject({ stage: step, replyCode: undefined });
+        expect(messages, name).toBe(0);
+      }
+    }
+  });
+
+  it("are longer than 4,096 bytes in a line or 100 lines", async () => {
+    const line = (bytes: number) => `250-${"x".repeat(bytes - 6)}\r\n`;
+    const answer = (lines: number, bytes: number) =>
+      `${line(bytes)}${"250-x\r\n".repeat(lines - 2)}250 AUTH PLAIN\r\n`;
+    const sent = await send("ehlo", { text: answer(100, 4096) });
+    expect(sent.result, "the longest answer").toMatch(/^<.+@example\.test>$/);
+    expect(sent.messages).toBe(1);
+    for (const text of [answer(101, 4096), answer(100, 4097)]) {
+      const { result } = await send("ehlo", { text });
+      expect(result).toBeInstanceOf(MailNotSentError);
+      expect(result).toMatchObject({ stage: "ehlo", replyCode: undefined });
+    }
+  });
+
+  it("never count as sent because of the lines that came before", async () => {
+    const codes = Object.values(steps).map(ordinary);
+    const flood = "250 ok\r\n".repeat(200);
+    const early = await send("greeting", { text: codes.join("") + flood });
+    expect(early.result).toBeInstanceOf(MailNotSentError);
+    expect(early.messages).toBe(0);
+    const late = await send("message", { text: `250-one\r\n250 two\r\n${flood}` });
+    expect(late.result).toBeInstanceOf(MailOutcomeUnknownError);
+    expect(late.messages).toBe(1);
+  });
+});
+
+describe("SMTP with STARTTLS", () => {
+  let key: Buffer;
+  let cert: Buffer;
+  beforeAll(() => {
+    // A certificate for this run only: no key is in the repository.
+    const folder = mkdtempSync(join(tmpdir(), "weft-mail-"));
+    try {
+      const [keyout, out] = [join(folder, "key.pem"), join(folder, "cert.pem")];
+      execFileSync(
+        "openssl",
+        [
+          ..."req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -days 1".split(" "),
+          ..."-subj /CN=localhost -addext subjectAltName=IP:127.0.0.1".split(" "),
+          ...["-keyout", keyout, "-out", out],
+        ],
+        { stdio: "ignore" },
+      );
+      key = readFileSync(keyout);
+      cert = readFileSync(out);
+    } finally {
+      rmSync(folder, { recursive: true });
+    }
+  });
+
+  /**
+   * Sends one mail to a server that offers `clear` before TLS and `secure` inside it, and writes
+   * `early` in clear after its answer to STARTTLS, together with it or a moment later.
+   */
+  async function send({ clear = "AUTH PLAIN", secure = "AUTH PLAIN", early = "", later = false }) {
+    const heard = { clear: "", secure: "" };
+    const server = net.createServer((socket) => {
+      socket.on("error", () => {});
+      socket.write("220 example\r\n");
+      const inClear = (chunk: Buffer) => {
+        heard.clear += chunk;
+        if (!heard.clear.endsWith("STARTTLS\r\n")) {
+          socket.write(`250-example\r\n250-${clear}\r\n250 STARTTLS\r\n`);
+          return;
+        }
+        socket.off("data", inClear);
+        socket.write(`220 go on\r\n${later ? "" : early}`);
+        if (later) {
+          // This server never starts TLS: Node cannot write in clear under a TLS socket.
+          setTimeout(() => socket.write(early), 20);
+          return;
+        }
+        const inside = new tls.TLSSocket(socket, { isServer: true, key, cert });
+        inside.on("error", () => {});
+        let message = false;
+        inside.on("data", (part: Buffer) => {
+          heard.secure += part;
+          if (message && !heard.secure.endsWith("\r\n.\r\n")) return;
+          const command = message ? "" : `${part}`.slice(0, 4);
+          message = command === "DATA";
+          if (command === "EHLO") inside.write(`250-example\r\n250 ${secure}\r\n`);
+          else if (command === "AUTH") inside.write("235 ok\r\n");
+          else inside.write(message ? "354 ok\r\n" : "250 ok\r\n");
+        });
+      };
+      socket.on("data", inClear);
+    });
+    await once(server.listen(0, "127.0.0.1"), "listening");
+    const { port } = server.address() as net.AddressInfo;
+    try {
+      const result = await smtpDriver(
+        {
+          host: "127.0.0.1",
+          port,
+          user: "example",
+          password: randomUUID(),
+          from: "noreply@example.test",
+          allowList: [GIULIA],
+          security: "starttls",
+        },
+        { ca: cert, replyTimeoutMs: 3000 },
+      )
+        .send({ to: GIULIA, subject: "Example", text: "Hello" })
+        .catch((error: unknown) => error);
+      return { result, heard };
+    } finally {
+      server.close();
+    }
+  }
+
+  it("sends the credentials and the mail inside TLS only", async () => {
+    const { result, heard } = await send({});
+    expect(result).toMatch(/^<.+@example\.test>$/);
+    expect(heard.clear).toBe("EHLO example.test\r\nSTARTTLS\r\n");
+    expect(heard.secure).toMatch(/^EHLO example\.test\r\nAUTH PLAIN /);
+    expect(heard.secure).toContain(`Message-ID: ${result}`);
+  });
+
+  it("refuses a server that goes on in clear before the handshake", async () => {
+    for (const [name, early, later] of [
+      ["a line", "250 ok\r\n", false],
+      ["a part of a line", "25", false],
+      ["the end of a line", "\r", false],
+      ["a line that comes later", "250 ok\r\n", true],
+    ] as const) {
+      const { result, heard } = await send({ early, later });
+      expect(result, name).toBeInstanceOf(MailNotSentError);
+      expect(result, name).toMatchObject({ stage: "starttls", replyCode: undefined });
+      expect(heard.secure, name).toBe("");
+    }
+  });
+
+  it("believes only what the server offers inside TLS", async () => {
+    const lost = await send({ secure: "8BITMIME" });
+    expect(lost.result).toBeInstanceOf(MailNotSentError);
+    expect(lost.result).toMatchObject({ stage: "auth", replyCode: undefined });
+    expect(lost.heard.secure).toBe("EHLO example.test\r\n");
+    expect((await send({ clear: "8BITMIME" })).result).toMatch(/^<.+@example\.test>$/);
   });
 });
 

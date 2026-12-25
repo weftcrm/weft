@@ -10,8 +10,8 @@ import { SUITS } from "./suits";
  *
  * Nothing from the frame is trusted. It can only send short JSON text through the port this
  * page gave it, name one of its own operations, propose lines for a quote in the closed fields
- * of its signed card, ask for the second contact, show a scene in the second window, and ask to
- * close.
+ * of its signed card, ask for the second contact or for a consent question, show a scene in the
+ * second window, and ask to close.
  *
  * The contacts of a screen for two sit in places called first and second. Their ids and names stay
  * here. A person chooses the second one in this page's own window, once for each opening.
@@ -40,6 +40,7 @@ function next() {
   who();
   other();
   hideList();
+  hideRelatives();
   tellWindow();
 }
 // The person is back: nothing is in sight and nothing leaves until a good check.
@@ -64,6 +65,7 @@ function other(name) {
 const mark = (value) => {
   try { value ? sessionStorage.setItem(MOUNTED, value) : sessionStorage.removeItem(MOUNTED); } catch {}
 };
+let leftAt = 0;
 const marked = () => {
   try { return sessionStorage.getItem(MOUNTED) === location.pathname; } catch { return false; }
 };
@@ -81,11 +83,15 @@ function paint() {
   el("cover").textContent = covered;
   el("cover").hidden = !covered;
   if (frame) {
-    frame.style.visibility = covered || choosing ? "hidden" : "visible";
+    frame.style.visibility = covered || choosing || question ? "hidden" : "visible";
   }
   if (el("choose")) {
     el("choose").hidden = !choosing;
     el("choose").inert = !!covered;
+  }
+  if (el("consent")) {
+    el("consent").hidden = !question;
+    el("consent").inert = !!covered;
   }
 }
 function cover(text) {
@@ -103,7 +109,7 @@ function end(reason) {
   mark("");
   say("");
   note("");
-  for (const id of ["who", "name", "other", "add", "choose", "window"]) if (el(id)) el(id).remove();
+  for (const id of ["who", "name", "other", "add", "choose", "consent", "window"]) if (el(id)) el(id).remove();
   el("stage").hidden = true;
   el("reason").textContent = config.text.ended[reason];
   el("ended").hidden = false;
@@ -207,7 +213,7 @@ function take() {
   });
 }
 function openWindow() {
-  if (choosing) return;
+  if (choosing || question) return;
   choosing = true;
   hideList();
   paint();
@@ -226,6 +232,7 @@ function closeWindow(status) {
 function loseSecond() {
   second = undefined;
   put(null);
+  if (question && question.person === "second") closeQuestion();
   next();
   post({ type: "second", status: "second_lost" });
   check();
@@ -235,18 +242,19 @@ function askSecond(id) {
   if (!el("choose")) return answer("invalid");
   if (second) return answer("chosen");
   // A script that insists does not keep the window in front of the person.
-  if (taken || asked !== undefined || declined > 2) return answer("cancelled");
+  if (taken || asked !== undefined || question || declined > 2) return answer("cancelled");
   asked = id;
   openWindow();
 }
-// A person writes a name in the window. In Chromium and WebKit a script can take the keyboard back
-// from there, also in a frame that is inert or not drawn, and would read the next letters. Nothing
-// prevents it, so the first try ends the screen.
+// A person writes a name in the window, or a date of birth in the card. In Chromium and WebKit a
+// script can take the keyboard back from there, also in a frame that is inert or not drawn, and
+// would read the next letters. Nothing prevents it, so the first try ends the screen.
 function guardKeys() {
-  if (choosing && frame && document.activeElement === frame) end("failed");
+  const writes = choosing || (question && !el("consent-minor").hidden);
+  if (writes && frame && document.activeElement === frame) end("failed");
 }
+addEventListener("blur", () => { guardKeys(); setTimeout(guardKeys); });
 if (el("choose")) {
-  addEventListener("blur", () => { guardKeys(); setTimeout(guardKeys); });
   el("add").onclick = openWindow;
   el("show").onclick = showList;
   el("take").onclick = take;
@@ -257,6 +265,125 @@ if (el("choose")) {
   el("find").onsubmit = (event) => {
     event.preventDefault();
     list(el("search").value);
+  };
+}
+
+// The card for a consent question, between Weft and the staff. The person answers on their own
+// phone. The screen hears "opened" before Weft asks anything about the person, so neither the words
+// nor the time of the answer can tell what the person said. A refusal does not go out either.
+let question, closings = 0, turn = 0, proposing = false, leaving = false;
+const words = config.text.consent;
+const tell = (text) => { el("consent-say").textContent = text; };
+function more(text, act) {
+  el("consent-more").hidden = !text;
+  el("consent-more").textContent = text;
+  el("consent-more").onclick = act;
+}
+function askConsent({ id, purpose, person }) {
+  const answer = (status) => post({ type: "answer", id, answer: { status } });
+  if (!config.consents.includes(purpose)) return answer("invalid");
+  if (person === "second" && !second) return answer("no_second");
+  // One card at a time. A script that insists does not keep it in front of the person: each question
+  // of the screen has its turn, and two more.
+  const most = config.consents.length * (el("choose") ? 2 : 1) + 2;
+  if (question || choosing || proposing || el("status").textContent || closings >= most) return answer("unavailable");
+  answer("opened");
+  question = { purpose, person };
+  el("consent-for").textContent = person === "second" ? words.forSecond : words.forFirst;
+  paint();
+  el("consent-title").focus();
+  readQuestion();
+}
+function closeQuestion() {
+  closings++;
+  turn++;
+  question = undefined;
+  clearCard();
+  paint();
+  if (leaving) return end("closed");
+  el("title").focus();
+}
+// Nothing about a person stays in the document when the card closes or starts again.
+function clearCard() {
+  el("consent-form").reset();
+  el("consent-form").hidden = el("consent-minor").hidden = el("consent-code").hidden = true;
+  el("consent-responder").replaceChildren();
+  el("consent-code").querySelector("path").removeAttribute("d");
+  el("consent-question").textContent = "";
+  tell("");
+  more("");
+}
+// The code stays for the person who is reading it. A choice that was not finished starts again.
+function hideRelatives() {
+  if (!over && question && el("consent-code").hidden) readQuestion();
+}
+// It gives nothing back when a newer question or the end of the card came first.
+async function inquire(extra) {
+  const mine = ++turn, { purpose, person } = question;
+  const { reply } = await leave(config.consent, () => person === "second" && !second ? undefined : JSON.stringify({ package: config.screen.packageDigest, purpose, person, ...(second && { second }), ...extra }), Date.now() + 20 * SECOND);
+  if (over || turn !== mine) return;
+  if (reply && reply.status === "ok") return reply;
+  tell(words.failed);
+  more(words.retry, () => readQuestion());
+  el("consent-form").hidden = true;
+  check();
+}
+async function readQuestion(refused = "") {
+  clearCard();
+  tell(words.loading);
+  const reply = await inquire({});
+  if (!reply) return;
+  if (!reply.question) return tell(words.cannot);
+  el("consent-question").textContent = reply.question;
+  question.review = reply.answered;
+  // Safari shows a hidden choice, so it is off too.
+  const guardian = el("consent-role").querySelector("[value=guardian]");
+  guardian.hidden = guardian.disabled = !reply.guardian;
+  // Nobody asks again by mistake: the form is one press further.
+  if (!reply.answered) return choose(refused);
+  tell(words.answered);
+  more(words.change, () => choose(""));
+}
+function choose(text) {
+  tell(text);
+  more("");
+  el("consent-code").hidden = true;
+  el("consent-form").hidden = false;
+}
+async function relatives() {
+  const minor = !["", "self"].includes(el("consent-role").value);
+  el("consent-minor").hidden = !minor;
+  el("consent-responder").required = el("consent-birth").required = minor;
+  if (!minor || el("consent-responder").childElementCount) return;
+  const reply = await inquire({ family: true });
+  if (!reply) return;
+  const { family = [] } = reply;
+  el("consent-responder").replaceChildren(new Option("", ""), ...family.map(({ id, name }) => new Option(name, id)));
+  if (!family.length) tell(words.nobody);
+}
+async function showCode() {
+  const role = el("consent-role").value, minor = role !== "self";
+  const issue = { role, review: question.review, ...(minor && { responder: el("consent-responder").value, birth: el("consent-birth").value }) };
+  el("consent-form").hidden = true;
+  tell(words.loading);
+  const reply = await inquire({ issue });
+  if (!reply) return;
+  // The person may have answered meanwhile, so the card looks again.
+  if (!reply.code) return readQuestion(words.refused);
+  const { size, path } = reply.code, svg = el("consent-code").querySelector("svg");
+  clearCard();
+  // The white margin is part of a code.
+  svg.setAttribute("viewBox", [-4, -4, size + 8, size + 8].join(" "));
+  svg.querySelector("path").setAttribute("d", path);
+  el("consent-code").hidden = false;
+  more(words.renew, () => readQuestion());
+}
+if (el("consent")) {
+  el("consent-close").onclick = closeQuestion;
+  el("consent-role").onchange = relatives;
+  el("consent-form").onsubmit = (event) => {
+    event.preventDefault();
+    showCode();
   };
 }
 
@@ -324,6 +451,7 @@ function tick() {
   }
   if (age >= CONFIRM_WITHIN && now >= grace) return end("offline");
   if (now >= nextCheck) check();
+  if (now - leftAt > 30 * SECOND && !marked()) mark(location.pathname);
   if (!ready) {
     if (loadedAt ? now - loadedAt > 10 * SECOND : now - startedAt > 60 * SECOND) end("failed");
     return;
@@ -341,6 +469,7 @@ const MESSAGES = {
   close: {},
   call: { id: Number.isSafeInteger, operation: (value) => typeof value === "string", input: plain, person: (value) => value === "first" || value === "second" },
   askSecond: { id: Number.isSafeInteger },
+  askConsent: { id: Number.isSafeInteger, purpose: (value) => typeof value === "string", person: (value) => value === "first" || value === "second" },
   propose: { id: Number.isSafeInteger, lines: Array.isArray },
   proposeKey: { id: Number.isSafeInteger, lines: Array.isArray, options: keyed },
   show: { id: Number.isSafeInteger, scene: (value) => value === null || plain(value), lost: (value) => typeof value === "boolean" },
@@ -372,11 +501,14 @@ function receive({ data }) {
     if (good) cover("");
     for (const id of ["add", "window"]) if (el(id)) el(id).hidden = false;
   }
+  // A script does not take Weft's card away from the person: the screen ends after it.
+  if (type === "close" && question) return void (leaving = true);
   if (type === "close") return end("closed");
   if (!ready) return;
   if (type === "call") call(message);
   if (type === "propose" || type === "proposeKey") propose(message);
   if (type === "askSecond") askSecond(message.id);
+  if (type === "askConsent") askConsent(message);
   if (type === "show") showScene(message);
 }
 
@@ -475,14 +607,17 @@ function refused() {
 async function propose({ id, lines, options }) {
   const answer = (status) => post({ type: "answer", id, answer: { status } });
   if (!proposed(lines)) return answer("invalid");
+  // Its answer can open another page, and Weft's card stays until a person closes it.
+  if (question) return answer("busy");
   const no = refused();
   if (no) return answer(no.status);
+  proposing = true;
   note("");
   const mine = period;
   const body = JSON.stringify({ package: config.screen.packageDigest, ...(options && { key: options.key, open: !!options.open }), lines });
   let { reply, code } = await leave(config.propose, () => body, Date.now() + 30 * SECOND);
   if (over) return;
-  calling = false;
+  calling = proposing = false;
   // That page shows the name. After "Shared screen" or a return, only a new press may open it.
   if (period !== mine) reply = undefined, code = 0;
   const { status, text, href } = reply || { status: code === 403 ? "session" : "unavailable", text: config.text.lost };
@@ -571,6 +706,12 @@ function start() {
   nextCheck = Date.now() + CHECK_EVERY;
 }
 
+// Firefox gives the next page the storage as it was before "pagehide", so the mark goes earlier. The
+// next page can be slow, so the mark comes back only after 30 seconds, when this page stayed after all.
+addEventListener("beforeunload", () => {
+  leftAt = Date.now();
+  mark("");
+});
 addEventListener("pagehide", () => {
   over = true;
   next();

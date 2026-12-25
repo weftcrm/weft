@@ -30,11 +30,43 @@ class Retry extends Error {
     this.seconds = seconds;
   }
 }
+/**
+ * One page of events, or one event. Google puts 250 events in a page when nobody asks for more,
+ * and states no longest title: this leaves 32 KB for each, and a title of 1,024 characters takes
+ * 12 KB at worst. A single event comes whole, with its description and its guests, and fits too.
+ */
+const PAGE_BYTES = 8 * 1024 * 1024;
+/** Tokens, of which the longest that Google documents has 2 KB, who the person is, and refusals. */
+const REPLY_BYTES = 64 * 1024;
+/**
+ * The JSON text of an answer, counted as it comes out of its compression. A longer one throws,
+ * like a service that does not answer. Never return what arrived until then: a calendar cut in
+ * half would delete appointments and show busy hours as free.
+ */
+async function read(response: Response, limit: number) {
+  const reader = response.body?.getReader();
+  const chunks: Uint8Array[] = [];
+  let left = limit;
+  try {
+    for (;;) {
+      const part = await reader?.read();
+      if (!part || part.done) return Buffer.concat(chunks).toString();
+      left -= part.value.byteLength;
+      if (left < 0) throw new RangeError("The answer is too long");
+      chunks.push(part.value);
+    }
+  } finally {
+    // Without this the rest would go on arriving.
+    void reader?.cancel().catch(() => {});
+  }
+}
 async function checkResponse(response: Response) {
   if (response.ok) return;
   const rate =
     response.status === 403 &&
-    /"reason"\s*:\s*"(?:userRateLimitExceeded|rateLimitExceeded)"/.test(await response.text());
+    /"reason"\s*:\s*"(?:userRateLimitExceeded|rateLimitExceeded)"/.test(
+      await read(response, REPLY_BYTES),
+    );
   if (rate || response.status === 429 || response.status >= 500) {
     const after = response.headers.get("retry-after") ?? "";
     const seconds = /^\d+$/.test(after) ? Number(after) : (Date.parse(after) - Date.now()) / 1000;
@@ -81,7 +113,7 @@ async function exchange(fields: Record<string, string>, send: typeof fetch) {
     signal: AbortSignal.timeout(10000),
   });
   if (response.status !== 400) await checkResponse(response);
-  const body = (await response.json()) as {
+  const body = JSON.parse(await read(response, REPLY_BYTES)) as {
     access_token: string;
     refresh_token?: string;
     error?: string;
@@ -212,7 +244,7 @@ export async function calendarComplete(
     signal: AbortSignal.timeout(10000),
   });
   if (!res.ok) return false;
-  const { sub } = (await res.json()) as { sub: string };
+  const { sub } = JSON.parse(await read(res, REPLY_BYTES)) as { sub: string };
   if (typeof sub !== "string" || !sub) return false;
   const identity = digest(`${context.companyId}:${sub}`);
   const aad = digest(binding(context.companyId, context.actor.id, identity));
@@ -295,7 +327,7 @@ export async function calendarTick(pool: pg.Pool, company: string, send = fetch)
         return { status: "cancelled", etag: "deleted" };
       if (response.status === 409 && method === "POST") return null;
       await checkResponse(response);
-      return response.status === 204 ? {} : await response.json();
+      return response.status === 204 ? {} : JSON.parse(await read(response, PAGE_BYTES));
     };
     const path = (id: string) => {
       if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Invalid event");
