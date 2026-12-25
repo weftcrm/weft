@@ -1326,6 +1326,14 @@ STOP and a manual objection always win. A refusal or withdrawal is checked for e
 
 **Reason:** The boundary keeps the owner's rule that a reminder always goes, without attributing a stranger's messages to the contact. It needs one column and one predicate, read by each place that already decided whose a message is.
 
+## The start of a plugin operation asks its questions once (0171_plugin_start_order)
+
+**2026-12-25.** [Migration 0171](../packages/core/migrations/0171_plugin_start_order.sql) replaces the bodies of `weft.interactive_start` and `weft.merged_from`. The rules and the answers are those of 0143 and 0142.
+
+- **The cause.** Both put an expensive question inside a join, and the planner chose when to ask it. With some statistics it asked `weft.consent_live` again for every proof of the company, or `weft.context_reads` for every record, and with others it read the card of the plugin again for every proof that it compared. The time grew with the company, not with the contact, until the statement passed the 500 ms of the runner. The moment of an automatic `ANALYZE` decided the plan, so the same test passed or failed.
+- **The change.** The consent, the state of the contact and its proof are three materialized steps. The key of the proof is a plain value, so the unique index finds it: row security keeps a condition with a `jsonb` operator out of an index, because that operator is not leakproof. The list of the merged contacts finds the records of each contact first, and then asks for the right on them.
+- **The limit stays at 500 ms.** **Rejected:** a higher limit, because the time grew with the company. **Rejected:** `jit = off`, because the cost of the statement is far below `jit_above_cost` and JIT never ran.
+
 ## Interactive plugin operations and a queue in front of one runner
 
 **2026-12-24.** An action can declare `interactive` ([`interactive.ts`](../packages/plugin-manifest/src/interactive.ts)): a page calls it for one contact through `POST /plugins/[pluginId]/interactive` and a person waits for the result. [`runInteractiveOperation`](../packages/core/src/plugin-runner/interactive.ts) uses a `core.plugin.records@1` context that carries the name of the operation. Input and output have closed schemas and at most 64 KiB each.

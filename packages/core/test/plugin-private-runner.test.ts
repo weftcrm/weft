@@ -177,6 +177,7 @@ async function createReadyBarrierRoot() {
     "packages/core/migrations/0167_supplier_sheets.sql",
     "packages/core/migrations/0168_line_price.sql",
     "packages/core/migrations/0169_quote_discounts.sql",
+    "packages/core/migrations/0171_plugin_start_order.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
