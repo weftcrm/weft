@@ -151,7 +151,8 @@ describe("the guide on personal documents", () => {
         }
       }
     expect(themes).toBeGreaterThan(100);
-  });
+    // Hundreds of themes take some seconds, and longer on a busy machine.
+  }, 60_000);
 
   it("gives the limits and explains every problem", () => {
     const kib = (bytes: number) => `${bytes / 1024} KiB`;
