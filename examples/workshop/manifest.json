@@ -164,7 +164,16 @@
       },
       "script": "./screens/guide.js",
       "style": "./screens/guide.css",
-      "operations": ["workshop.estimate@1", "workshop.latest@1"]
+      "operations": ["workshop.estimate@1", "workshop.latest@1"],
+      "scene": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["width", "pieces"],
+        "properties": {
+          "width": { "type": "integer", "minimum": 10, "maximum": 200 },
+          "pieces": { "type": "integer", "minimum": 1, "maximum": 6 }
+        }
+      }
     }
   ],
   "ui": [

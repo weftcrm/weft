@@ -101,6 +101,20 @@ input:focus-visible {
   gap: 1rem;
   align-items: center;
 }
+main.scene {
+  grid-template-columns: 1fr;
+  gap: 2vh;
+  height: 100vh;
+  align-content: center;
+}
+.scene svg {
+  height: 70vh;
+}
+.scene .words {
+  min-height: 0;
+  font-size: clamp(1.75rem, 4vw, 5rem);
+  text-align: center;
+}
 @media (orientation: portrait) {
   main {
     grid-template-columns: 1fr;
