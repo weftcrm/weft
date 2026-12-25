@@ -164,6 +164,8 @@ const SHIPPED = [
   "0154_change_appointment",
   "0155_shop_agenda",
   "0156_opening_hours",
+  "0157_conversation_queue",
+  "0158_conversation_start",
 ];
 
 const databases: TestDatabase[] = [];

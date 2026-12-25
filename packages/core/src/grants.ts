@@ -59,6 +59,17 @@ export const HANDOVER_GRANTS: readonly string[] = [
   "function weft.contact_take_for(p_name text, p_email text, p_phone text): EXECUTE",
 ];
 
+/** 0157_conversation_queue for weft_business: the list of the conversations, the choice of its
+ * text, and "no reply needed". Earlier rollout tests exclude them. */
+export const CONVERSATION_QUEUE_GRANTS: readonly string[] = [
+  "function weft.conversation_queue_clear(p_thread uuid, p_undo boolean): EXECUTE",
+  "function weft.conversation_queue_list(p_kind text, p_line_key text, p_search text, p_archived boolean, p_offset integer): EXECUTE",
+  "function weft.conversation_start(p_contact uuid, p_channel uuid): EXECUTE",
+  "function weft.conversation_start_for(p_contact uuid): EXECUTE",
+  "function weft.conversation_text_set(p_show boolean): EXECUTE",
+  "function weft.conversation_thread_state(p_thread uuid, p_phone text): EXECUTE",
+];
+
 /** Controlled historical import grants (0068, 0071) for weft_business. Earlier rollout tests exclude them. */
 export const IMPORT_GRANTS: readonly string[] = [
   "function weft.team_create_role(p_call uuid, p_id uuid, p_row jsonb): EXECUTE",
@@ -662,6 +673,7 @@ const WEB_CORE = [
   "function weft.contact_merge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
   "function weft.contact_unmerge(p_call uuid, p_survivor uuid, p_absorbed uuid): EXECUTE",
   ...HANDOVER_GRANTS,
+  ...CONVERSATION_QUEUE_GRANTS,
   "function weft.contact_custom_publish(p_call uuid, p_target uuid, p_input jsonb): EXECUTE",
   "function weft.contact_custom_settings(): EXECUTE",
   // 0024_files: a person reads and changes files only through these
@@ -1021,6 +1033,7 @@ export const READ_DEPENDENCIES = {
     "weft.contact_status_changes",
     "weft.contact_statuses",
     "weft.conversation_channels",
+    "weft.conversation_choices",
     "weft.conversation_messages",
     "weft.conversation_sequence_enrollments",
     "weft.conversation_sequences",
