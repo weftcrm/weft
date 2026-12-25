@@ -46,11 +46,13 @@ export const QUOTE_UPLOAD_GRANTS = [
   "function weft.quote_sheet_store(p_upload uuid, p_quote uuid, p_person uuid, p_sha256 bytea, p_size bigint, p_type text): EXECUTE",
 ];
 
-/** 0144_contact_handover and 0146_contact_take for weft_business: who can receive a contact, who
- * has it now, what a colleague may take, and the admitted calls of core.contact.handed_over@1 and
- * core.contact.taken@1. Earlier rollout tests exclude them. */
+/** 0144_contact_handover to 0151_contact_handover_group for weft_business: who can receive a contact
+ * or a group, who has it now, what a colleague may take, and the admitted calls of
+ * core.contact.handed_over@1 and core.contact.taken@1. Earlier rollout tests exclude them. */
 export const HANDOVER_GRANTS: readonly string[] = [
+  "function weft.contact_group_for(p_from uuid, p_to uuid, p_contacts uuid[]): EXECUTE",
   "function weft.contact_hand_over(p_call uuid, p_contact uuid, p_from uuid, p_to uuid, p_reason text, p_family text[]): EXECUTE",
+  "function weft.contact_hand_over_group(p_call uuid, p_contact uuid, p_from uuid, p_to uuid, p_family text[], p_batch uuid): EXECUTE",
   "function weft.contact_handover_for(p_contact uuid, p_to uuid): EXECUTE",
   "function weft.contact_holder_for(p_contact uuid): EXECUTE",
   "function weft.contact_take(p_call uuid, p_contact uuid, p_from uuid, p_name text, p_email text, p_phone text, p_family text[], p_via uuid): EXECUTE",

@@ -5,6 +5,7 @@ import { join, relative } from "node:path";
 import type pg from "pg";
 import { expect, it, vi } from "vitest";
 import { selectRegime, setPrice } from "../src/catalog.ts";
+import { handOverContact } from "../src/contact-handover.ts";
 import { setContactStatuses } from "../src/contact-statuses.ts";
 import { CORE_ACTIONS } from "../src/core-actions.ts";
 import { moveDeal } from "../src/deals.ts";
@@ -162,6 +163,11 @@ it("sends only reviewed values to every checked writer, including ordered and ne
   const cases: [string, () => Promise<unknown>, unknown[]][] = [
     ["contact.merge", () => mergeContacts(...ctx, a, b), [a, b]],
     ["contact.unmerge", () => unmergeContacts(...ctx, a, b), [a, b]],
+    [
+      "contact.hand_over",
+      () => handOverContact(...ctx, a, { from: b, to: c, reason: "given", family: [] }),
+      [a, b, c, "given", null],
+    ],
     ["contact.status_bulk", () => setContactStatuses(...ctx, [a, b], c), [[a, b], c]],
     ["person.roles_set", () => setPersonRoles(...ctx, a, [b]), [a, [b]]],
     ["person.sites_set", () => setPersonSites(...ctx, a, [c]), [a, [c]]],

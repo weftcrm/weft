@@ -2,6 +2,7 @@
 
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
+import type { HandoverStop } from "./contact-handover.ts";
 import type { ContactStatus } from "./contact-statuses.ts";
 import { asViewer } from "./contacts.ts";
 import { performAction } from "./core-actions.ts";
@@ -53,6 +54,11 @@ export type ReviewRequest =
       input: { absorbedId: string };
     }
   | {
+      action: "core.contact.handed_over";
+      target: string;
+      input: { from: string; to: string; reason: "given" };
+    }
+  | {
       action: "core.contact.status_changed_many";
       target: string;
       input: { contacts: string[]; status: string };
@@ -101,6 +107,7 @@ export interface ConfirmationView {
   moved?: Partial<
     Record<"note" | "channel" | "status_change" | "activity" | "deal" | "quote", number>
   >;
+  handover?: { from: string | null; to: string | null; stops: HandoverStop[] };
   timeZone: string;
 }
 

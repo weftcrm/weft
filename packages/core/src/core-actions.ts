@@ -1739,24 +1739,24 @@ const CONTACT_HANDED_OVER: ActionDef<HandoverInput> = {
   allow: { system: [], grant: { resource: "contact", operation: "update", fields: ["assignee"] } },
   undo: { kind: "inverse", action: "core.contact.handed_over@1" },
   content: { keepDays: 365 },
-  statements: { hand_over: "select weft.contact_hand_over($1, $2, $3, $4, $5, $6) as previous" },
+  statements: {
+    hand_over: "select weft.contact_hand_over($1, $2, $3, $4, $5, $6) as previous",
+    hand_over_group: "select weft.contact_hand_over_group($1, $2, $3, $4, $5, $6) as previous",
+  },
   async run(data, call) {
-    const { from, to, reason, family = [] } = call.input;
+    const { from, to, reason, family = [], batch } = call.input;
     if (family.length > HANDOVER_FAMILY_LIMIT) throw new TypeError("too many relatives");
-    const result = await data.run<{ previous: string[] }>("hand_over", [
-      call.callId,
-      call.target.id,
-      from,
-      to,
-      reason,
-      family.length ? family.map((member) => `${member.id}:${member.from}`) : null,
-    ]);
+    const relatives = family.length ? family.map((member) => `${member.id}:${member.from}`) : null;
+    const start = [call.callId, call.target.id, from, to];
+    const result = await (batch === undefined
+      ? data.run<{ previous: string[] }>("hand_over", [...start, reason, relatives])
+      : data.run<{ previous: string[] }>("hand_over_group", [...start, relatives, batch]));
     return {
       content: { previous: result.rows[0]?.previous },
       follow: family.map((member) => ({
         action: "core.contact.handed_over@1",
         target: { kind: "contact", id: member.id },
-        input: { from: member.from, to, reason },
+        input: { from: member.from, to, reason, ...(batch === undefined ? {} : { batch }) },
       })),
     };
   },

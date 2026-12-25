@@ -11,7 +11,7 @@
 import type { NotificationEntry } from "@weft/core";
 import type { Translate } from "../../i18n/translate";
 import { actorLabel } from "../../lib/actor-label";
-import { staysText } from "../../lib/contacts";
+import { CONTACTS_PATH, staysText } from "../../lib/contacts";
 import { Avatar } from "../../ui/avatar";
 import { Icon } from "../../ui/icon";
 import { markReadAction, openAction } from "./actions";
@@ -47,7 +47,12 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
       entry.kind === "contact_taken"
     )
       text = [
-        t(`notifications.${entry.kind}`, { actor: actorLabel(t, entry, "notifications.someone") }),
+        t(
+          entry.contacts > 1 && entry.kind !== "contact_taken"
+            ? `notifications.${entry.kind}.many`
+            : `notifications.${entry.kind}`,
+          { actor: actorLabel(t, entry, "notifications.someone"), count: entry.contacts },
+        ),
         ...staysText(t, entry.stays),
       ].join(" ");
     else if (entry.kind === "assistant_connected") {
@@ -165,6 +170,11 @@ export function NotificationItem({
           ) : entry.kind === "assistant_connected" ? (
             <a className="button" href="/settings#settings-assistants">
               {t("assist.heading")}
+            </a>
+          ) : entry.kind === "contact_received" && entry.contacts > 1 ? (
+            <a className="button button--primary" href={`${CONTACTS_PATH}?view=mine`} data-row="">
+              {t("notifications.open")}
+              {named}
             </a>
           ) : entry.kind === "assistant_reuse" || ("canOpen" in entry && !entry.canOpen) ? null : (
             <form action={openAction}>

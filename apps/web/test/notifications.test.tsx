@@ -69,7 +69,12 @@ const ID = "0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d";
 
 describe("a contact given to another person", () => {
   it("names who gave it, and opens only what the person still reads", () => {
-    const row = (kind: "contact_received" | "contact_lost", canOpen: boolean, stays = 0) =>
+    const row = (
+      kind: "contact_received" | "contact_lost",
+      canOpen: boolean,
+      stays = 0,
+      contacts = 1,
+    ) =>
       renderToStaticMarkup(
         NotificationItem({
           entry: {
@@ -79,6 +84,7 @@ describe("a contact given to another person", () => {
             kind,
             canOpen,
             stays,
+            contacts,
             actorName: "Sara",
           },
           t: translator("en"),
@@ -99,6 +105,13 @@ describe("a contact given to another person", () => {
     expect(row("contact_lost", false, 3)).toContain(
       "3 restricted activities that also concern other contacts stay with you.",
     );
+    // A group: one notice for all of it, which leads to the list and to no contact.
+    const received = row("contact_received", false, 0, 12);
+    expect(received).toContain("Sara gave you 12 contacts.");
+    expect(received).toContain('href="/contacts?view=mine"');
+    const lost = row("contact_lost", false, 1, 12);
+    expect(lost).toContain("Sara gave 12 of your contacts to another person. A restricted");
+    expect(lost).not.toContain("href");
   });
 });
 
@@ -115,6 +128,7 @@ describe("a contact taken over", () => {
             canOpen: false,
             actorName: "Marco",
             stays,
+            contacts: 1,
             ...(contactName && { contactName }),
           },
           t: translator("en"),

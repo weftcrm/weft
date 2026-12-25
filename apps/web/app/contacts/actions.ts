@@ -29,12 +29,14 @@ import {
   createContact,
   createContactFileCapability,
   handOverContact,
+  handOverGroup,
   mergeContacts,
   type PersonActor,
   pluginSettings,
   readContactPage,
   readContactSites,
   readContactTake,
+  readHandoverGroup,
   removeContactFile,
   revokeContactFileCapability,
   runHostedPlugin,
@@ -60,11 +62,15 @@ import {
   contactPath,
   type DuplicateWarning,
   duplicateWarning,
+  type GroupAnswer,
+  groupOffer,
+  groupResult,
   NEW_CONTACT_PATH,
   readBulkStatusForm,
   readContactFilters,
   readContactForm,
   readDuplicateProbe,
+  readGroupForm,
   readHandoverForm,
   readMergeForm,
   readNoteContact,
@@ -354,6 +360,26 @@ export async function takeContactAction(form: FormData): Promise<TakeAnswer> {
   });
   if (result.state === "taken") return redirect(`${contactPath(result.id)}?done=taken`);
   return takeAnswer(t, result);
+}
+
+/**
+ * The contacts of one colleague, chosen in the list, for another: first what
+ * stops and which ones stay, then, once confirmed, each in a call of its own.
+ */
+export async function giveGroupAction(form: FormData): Promise<GroupAnswer> {
+  const t = await requestTranslator();
+  const who = await caller();
+  const input = readGroupForm(form);
+  if (who === undefined || input === undefined) {
+    return { heading: t("contacts.error.failed"), lines: [], stayed: [] };
+  }
+  const { pool, companyId, actor } = who;
+  if (form.get("confirm") !== "1") {
+    const view = await readHandoverGroup(pool, companyId, actor, input);
+    return groupOffer(t, view, input.to, input.contacts.length);
+  }
+  const report = (error: unknown) => logEvent("contacts.failed", error);
+  return groupResult(t, await handOverGroup(pool, companyId, actor, input, report));
 }
 
 /**

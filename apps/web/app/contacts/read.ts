@@ -25,6 +25,8 @@ import {
   type ContactStatusView,
   canReadContact,
   contactFilesAvailable,
+  HANDOVER_GROUP_LIMIT,
+  type HandoverGroup,
   type PersonActor,
   readAgenda,
   readBundles,
@@ -42,6 +44,7 @@ import {
   readContactSites,
   readContactStatus,
   readContactStatuses,
+  readHandoverGroup,
   readRecentContacts,
   readSites,
   type Site,
@@ -54,6 +57,7 @@ import {
   contactListReturn,
   creatableFields,
   type FilterValues,
+  givesContacts,
   readContactFilters,
   savedViewStatus,
 } from "../../lib/contacts";
@@ -91,6 +95,12 @@ export async function asPerson<T>(
 // During an in-place upgrade this web process can serve the previous schema.
 // Fall back only when this specific new function is absent. Permission failures
 // and errors inside the function still follow the normal read handling.
+const absent = (error: unknown, name: string) =>
+  error instanceof Error &&
+  "code" in error &&
+  error.code === "42883" &&
+  error.message.includes(`weft.${name}(`);
+
 export async function whenAvailable<T>(
   name: string,
   read: () => Promise<T>,
@@ -98,13 +108,7 @@ export async function whenAvailable<T>(
   try {
     return await read();
   } catch (error) {
-    if (
-      error instanceof Error &&
-      "code" in error &&
-      error.code === "42883" &&
-      error.message.includes(`weft.${name}(`)
-    )
-      return undefined;
+    if (absent(error, name)) return undefined;
     throw error;
   }
 }
@@ -129,7 +133,12 @@ export interface ContactList {
   /** The saved view, with its ready status filled in when the company has one. */
   readonly values?: FilterValues;
   readonly directory?: ContactDirectory;
+  /** Who can receive the contacts of the colleague of the filter, for the person responsible. */
+  readonly group?: HandoverGroup;
 }
+
+/** The contacts of one colleague stand on one page, in every view, so that they can pass together. */
+const directoryLimit = (values: FilterValues) => (values.person ? HANDOVER_GROUP_LIMIT : 15);
 
 /** Resolve the same status, cursor and page size for the list and its record links. */
 function directoryQuery(
@@ -139,7 +148,10 @@ function directoryQuery(
   statuses: readonly ContactStatus[],
 ) {
   const applied = applySavedView(values, statuses);
-  const query = { ...contactFiltersFrom(applied, person.id, filters.after), limit: 15 };
+  const query = {
+    ...contactFiltersFrom(applied, person.id, filters.after),
+    limit: directoryLimit(applied),
+  };
   return { applied, query };
 }
 
@@ -158,7 +170,10 @@ async function directoryFor(
   const withDue = (query: ContactFilters, due: boolean) =>
     whenAvailable("contact_directory_due", () => read(query, due));
   if (values.view === "callback") {
-    const query = { ...contactFiltersFrom(values, person.id, filters.after), limit: 15 };
+    const query = {
+      ...contactFiltersFrom(values, person.id, filters.after),
+      limit: directoryLimit(values),
+    };
     const directory = await withDue(query, true);
     if (directory) return { applied: values, query, directory };
   }
@@ -196,7 +211,17 @@ export function readListFor(
       (recent
         ? { rows: recent, next: null }
         : await readContactPage(pool, companyId, person, query));
+    const from = applied?.person;
+    const asked = { from: from ?? "", to: null, contacts: page.rows.map((row) => row.id) };
+    const group =
+      from && givesContacts(bundles)
+        ? await readHandoverGroup(pool, companyId, person, asked).catch((error: unknown) => {
+            if (absent(error, "contact_group_for")) return undefined;
+            throw error;
+          })
+        : undefined;
     return {
+      ...(group ? { group } : {}),
       ...(directory ? { directory } : {}),
       rows: page.rows,
       next: page.next,
@@ -307,8 +332,7 @@ export async function readContactHandoverFor(
     );
   } catch (error) {
     // Before 0144 the page of a contact has no hand-over.
-    const { code, message } = error as { code?: unknown; message?: string };
-    if (code === "42883" && message?.includes("weft.contact_handover_for(")) return null;
+    if (absent(error, "contact_handover_for")) return null;
     throw error;
   }
 }

@@ -247,14 +247,38 @@ A salesperson who gives a contact away no longer sees it, not even if someone ha
 
 **Limits:**
 
-- You give one contact at a time, with its relatives. There is no bulk change.
-- Give away the contacts of a person before you take them off a site. Weft does not move them for you.
+- On the page of a contact you give that contact, with its relatives. For more of them at once, see [When a colleague leaves](#when-a-colleague-leaves).
+- Weft does not move the contacts of a person when you deactivate them or take them off a site. You choose who gets them.
 - An absorbed contact follows the main contact. If the merge is undone, also after a hand-over, it goes back to its own person with the open work it brought.
 - A task that was deleted earlier and is restored later returns to the person it had then.
 - A finished or past activity marked as restricted that names two contacts stays where it is. Nobody reads it while the two contacts have different people in charge.
 - An open one that already named a contact of somebody else was hidden before the hand-over. It stays exactly as it is.
-- Assistants cannot give or take contacts.
+- An assistant can [propose to give](/docs/agents/confirmations#giving-a-contact) one contact, without its relatives and never to the person it works for. That person confirms in Weft. Assistants cannot take contacts.
 - Custom roles created before `0144_contact_handover` cannot give contacts. Create a role with the **Assignee** field to allow it.
+
+## When a colleague leaves
+
+The owner and the site manager can give the contacts of one person to others, up to 100 at a time. It works before and after you [deactivate](/docs/team/sites-roles-permissions#access-two-step-sign-in-and-deactivation) the person.
+
+1. In **Settings**, under **Team**, find the person and select **Give their contacts to a colleague**. The list opens with the contacts of that person that you can see, up to 100 for each page. Narrow it with the other filters if you like.
+2. Tick the contacts, or all of the page, and select **Give** in the bar.
+3. Choose who receives them under **Assigned to** and select **Continue**.
+4. Read what stops or stays closed for at least one of them, and which contacts stay where they are. Select **Give**.
+
+Each contact passes by the same rules as one that you [give](#give-a-contact-to-a-colleague) from its page, with the same open work and its own entry in **History**. You can undo it there, contact by contact, but not back to a person who is no longer active.
+
+**If some cannot pass, the others do.** At the end Weft says how many passed. It names those that stayed and says why: somebody else has the contact meanwhile, the colleague cannot receive it, open work cannot pass, or the linked relatives changed. Of a contact that you can no longer give, you read only that there is one. If you cannot read the name of a contact, neither does this page show it.
+
+**Relatives.** Two relatives that you ticked together pass together, with the restricted activities about both. Weft does not add a relative that you did not tick.
+
+**Who learns about it.** The new person and the former person get [one notification each](/docs/accounts/notifications#contacts-given-to-another-person) for the whole group.
+
+**Limits:**
+
+- The contacts go to one person at a time. To divide them, repeat the steps.
+- The button needs a role that changes the status and the person in charge of the contacts of a site or of the company.
+- If the window closes or the connection drops while Weft works, the contacts that passed stay with the new person. Open the list again to see the others.
+- Emails in the former person's mailbox stay closed.
 
 ## Take a contact over
 

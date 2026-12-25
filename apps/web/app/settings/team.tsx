@@ -36,6 +36,7 @@ import type { Connection } from "@weft/core/assistants";
 import { useId } from "react";
 import type { MessageKey, Translate } from "../../i18n/translate";
 import { instanceCompanyId } from "../../lib/company";
+import { CONTACTS_PATH, givesContacts } from "../../lib/contacts";
 import { businessPool } from "../../lib/database";
 import type { TeamDone, TeamError } from "../../lib/forms";
 import { PASSWORD_LENGTH } from "../../lib/password";
@@ -295,6 +296,8 @@ export function TeamSection({
   const canSetSites = offers("user", "update", ["sites"]);
   const canReset = offers("user", "update", ["second_factor"]);
   const canActivate = offers("user", "update", ["active"]);
+  // The list bar needs both: it changes the status and gives the contacts.
+  const canGive = givesContacts(bundles) && offers("contact", "update", ["status"]);
   const canSetRequirement = offers("role", "update", ["second_factor"]);
   const accessOf = new Map(access.map((item) => [item.id, item]));
   const role = (item: Role) => roleLabel(t, item);
@@ -427,6 +430,12 @@ export function TeamSection({
                       }`}
                     </p>
                   </div>
+                  {canGive && member.id !== me && member.siteIds !== null ? (
+                    <a className="team__audit" href={`${CONTACTS_PATH}?person=${member.id}`}>
+                      <Icon name="users" size={15} />
+                      {t("settings.team.contacts")}
+                    </a>
+                  ) : null}
                   {audit ? (
                     <a className="team__audit" href={`/settings/audit?actor=${member.id}`}>
                       <Icon name="history" size={15} />

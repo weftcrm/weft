@@ -68,6 +68,8 @@ export type NotificationEntry = BellEntry &
         readonly canOpen: boolean;
         /** Restricted activities that stay with who lost the contact, on another one. */
         readonly stays: number;
+        /** How many contacts the notice is about: more than one for a group. */
+        readonly contacts: number;
         readonly actorName: string | null;
         /** Only for the people responsible, when they read the name (contact_taken_team). */
         readonly contactName?: string | null;
