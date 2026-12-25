@@ -203,6 +203,11 @@ export interface PluginManifest {
     readonly technicalKinds?: readonly string[];
     readonly purchaseFields?: readonly string[];
     readonly supplierRows?: readonly string[];
+    /** The rows for the supplier of one checked line. The operation of the production sheet can
+     * answer here too: the context then has a supplier. */
+    readonly supplierSheet?: string;
+    /** The numbers that a supplier may read: each label with its unit, "" for none. */
+    readonly supplierNumbers?: Readonly<Record<string, string>>;
   };
   readonly sequenceTriggers?: readonly TemporalTrigger[];
   readonly format: 2;
@@ -1363,7 +1368,12 @@ export function checkStoredManifest(
     docs &&
     ((!docs.orderDocument && !docs.supplierDocument && !docs.productionDocument) ||
       (docs.supplierDocument && (!docs.supplierRows?.length || !docs.purchaseFields?.length)) ||
-      [docs.orderDocument, docs.supplierDocument, docs.productionDocument].some(
+      // The check of the shop, where a supplier sheet starts, comes with the production sheet.
+      (docs.supplierSheet
+        ? !docs.productionDocument ||
+          !(docs.supplierRows?.length || Object.keys(docs.supplierNumbers ?? {}).length)
+        : docs.supplierNumbers) ||
+      [docs.orderDocument, docs.supplierDocument, docs.productionDocument, docs.supplierSheet].some(
         (ref) =>
           ref &&
           !manifest.actions.some(

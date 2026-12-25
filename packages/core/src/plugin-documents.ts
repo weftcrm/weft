@@ -29,6 +29,12 @@ import { SHARE_ISSUED_REF } from "./quote-actions.ts";
 import { requireSalesBarrier } from "./quote-gate.ts";
 import { signedPrintInput } from "./quote-print.ts";
 import { type LineLabel, quoteDocumentOf } from "./quotes.ts";
+import {
+  type SupplierSource,
+  supplierAnswer,
+  supplierInput,
+  supplierPdf,
+} from "./supplier-sheet.ts";
 
 type Client = { pool: pg.Pool; companyId: string; actor: PersonActor };
 interface Source {
@@ -58,6 +64,26 @@ export interface ShopCheck {
   withdrawnBy: string | null;
   withdrawnAt: string | null;
   sheet: { id: string; at: string; version: number } | null;
+  /** Something was issued from it, so it cannot be withdrawn any more. */
+  used?: boolean;
+}
+/** An issued supplier document of one checked line. */
+export interface SupplierSheet {
+  id: string;
+  line: string;
+  position: number;
+  supplier: string;
+  reference: string;
+  version: number;
+  /** The version before this one, when it has the same content. */
+  same: number | null;
+  at: string;
+  /** Whether it still says what to make. */
+  current: boolean;
+  /** Whether a link can be given now. */
+  open: boolean;
+  /** When the link that opens it now expires. */
+  until: string | null;
 }
 export interface DocumentList {
   /** The checks of the shop, the last one first. Null for a person who may not update the order, and
@@ -72,6 +98,9 @@ export interface DocumentList {
     waits: boolean;
     parts: { line: string; position: number; part: string | null; name: LineLabel | null }[];
     checks: ShopCheck[];
+    /** Missing on a database without the supplier documents. The approved codes are null when the
+     * plugin makes no such document. */
+    supplier?: { suppliers: string[] | null; documents: SupplierSheet[] };
   } | null;
   fiscal: {
     revision: string;
@@ -117,7 +146,13 @@ export function documentList(client: Client, quote: string) {
 }
 export function documentSettings(client: Client) {
   return request<{
-    available: { plugin: string; version: string; generation: string; rows: string[] | null }[];
+    available: {
+      plugin: string;
+      version: string;
+      generation: string;
+      rows: string[] | null;
+      numbers?: Record<string, string> | null;
+    }[];
     plugin?: string;
     generation?: string;
     suppliers?: string[];
@@ -384,6 +419,44 @@ export async function previewProductionSheet(
   );
   return { ...saved, pdf: bytes.toString("base64") };
 }
+/** The document for the supplier of one line of an order that the shop has checked. */
+export async function previewSupplierSheet(
+  client: Client,
+  jobs: pg.Pool,
+  quote: string,
+  lang: "en" | "it",
+  selection: { orderId: string; shopCheck: string; shopLine: string; supplier: string },
+  options: PrivatePluginOptions = {},
+) {
+  await requireSalesBarrier();
+  const reference = randomUUID();
+  const opts = { ...selection, lang, reference };
+  const source = await request<SupplierSource>(client, "source", quote, opts);
+  const { shop } = source;
+  const { output, policy } = await runDocument(
+    client,
+    jobs,
+    source,
+    (documents) => documents.supplierSheet,
+    () => supplierInput(shop, selection.supplier, lang),
+    options,
+  );
+  const answer = supplierAnswer(output, shop, policy, lang);
+  const bytes = await supplierPdf(shop, answer, reference, lang);
+  const saved = await request<{ id: string }>(
+    client,
+    "preview",
+    quote,
+    { ...opts, digest: source.digest, answer },
+    bytes,
+  );
+  return { ...saved, pdf: bytes.toString("base64"), reference };
+}
+/** A new link to an issued supplier document. It closes the link given before for the same one. */
+export async function shareSupplierSheet(client: Client, quote: string, id: string) {
+  await requireSalesBarrier();
+  return shareDocument(client, quote, { document: id });
+}
 export async function confirmPluginDocument(
   client: Client,
   quote: string,
@@ -392,6 +465,9 @@ export async function confirmPluginDocument(
 ) {
   await requireSalesBarrier();
   if (!supplier) return request<{ id: string }>(client, "issue", quote, { id });
+  return shareDocument(client, quote, { preview: id });
+}
+async function shareDocument(client: Client, quote: string, fields: object) {
   const { token, hash } = newCapabilityToken();
   const issued = await performAction<{ asset: string }>(client.pool, {
     companyId: client.companyId,
@@ -399,10 +475,7 @@ export async function confirmPluginDocument(
     via: "web",
     action: SHARE_ISSUED_REF,
     target: { kind: "quote", id: quote },
-    input: {
-      fields: { preview: id },
-      hash,
-    },
+    input: { fields, hash },
   });
   return { url: `/files/s?file=${issued.asset}#${token}` };
 }

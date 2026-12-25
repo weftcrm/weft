@@ -12,6 +12,11 @@ const card = "weft.shop_card()";
 const fixed = "weft.shop_check_fixed()";
 const api = "weft.plugin_document(text,uuid,jsonb,bytea)";
 const customer = "weft.document_context(uuid,weft.quotes,jsonb)";
+const supplied = "weft.supplier_context(weft.quotes,jsonb)";
+const current = "weft.supplier_current(weft.plugin_documents)";
+const open = "weft.supplier_open(weft.plugin_documents)";
+const linkPage = "weft.quote_share_preview(uuid,bytea)";
+const issueLink = "weft.quote_share_issue(uuid,uuid,bytea,bytea,integer,jsonb,bytea)";
 const readable = "weft.document_readable(uuid,uuid,weft.plugin_documents)";
 
 const CUSTOMER =
@@ -32,6 +37,19 @@ const NOTES = "refuses a note that no sheet can hold";
 const OFF = "offers nothing while Sales or the plugin is off, and still opens what was issued";
 const OTHER = "refuses a sheet when the plugin chosen after the check has none of the lines";
 const FIXED = "never changes a check after its sheet, not even by hand";
+const MADE =
+  "makes a supplier document only from a standing check, for an approved supplier and a checked line";
+const GIVEN =
+  "gives an issued document to a supplier with the link of today, and only the last link works";
+const OLD = "says that an old document is no longer current, also through a link that was given";
+const KEPT =
+  "replaces the document of a line for the same supplier, and a new check for production keeps it";
+const APPROVED =
+  "issues no preview made before a change of the approval, and keeps what was issued";
+const USED = "keeps a check with an issued supplier document, and lets the shop check again";
+const SHOWN = "shows and gives a supplier document only to who may update the order";
+const SUPPLIED =
+  "exports the supplier documents of a person, and removes their links with the rights of that person";
 const EXPORT = "exports the checks of a person, and the order stops the erasure of that person";
 
 export const ORDER_SHEET_MUTANTS: Readonly<Record<string, RecordMutant>> = {
@@ -58,7 +76,7 @@ export const ORDER_SHEET_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     RIGHTS,
     "colleague",
     readable,
-    "case when d.options ? 'check'",
+    "case when d.options ?| array['check','shopLine']",
     "case when false",
   ),
   writeRight: mutant(RIGHTS, "no check", allowed, "weft.completion_allowed(q.id) is true", "true"),
@@ -140,5 +158,123 @@ export const ORDER_SHEET_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "weft.person_request(uuid,text)",
     "c.quote_id=any(quote_ids) order by c.checked_at",
     "true order by c.checked_at",
+  ),
+  // The supplier document of a checked line (0167).
+  supplierCode: mutant(
+    MADE,
+    "code",
+    supplied,
+    "((weft.quote_share_settings_row()).document_settings->'suppliers' ? (opts->>'supplier')) is not true",
+    "false",
+  ),
+  supplierRight: mutant(MADE, "reader", supplied, "not weft.shop_allowed(q)", "false"),
+  supplierCheck: mutant(
+    MADE,
+    "other check",
+    supplied,
+    "c.id::text is distinct from opts->>'shopCheck'",
+    "false",
+  ),
+  supplierLine: mutant(MADE, "line without data", supplied, "if l is null then", "if false then"),
+  oneLink: mutant(GIVEN, "both", issueLink, "and document_id is not distinct from doc", ""),
+  outdated: mutant(OLD, "old link", current, "c.revision_id=(o.r).id", "true"),
+  otherCode: mutant(
+    OLD,
+    "another code",
+    linkPage,
+    "and a.link_hash=p_hash\n        and a.revoked_at is null and a.expires_at>clock_timestamp()",
+    "and a.revoked_at is null and a.expires_at>clock_timestamp()",
+  ),
+  expiredLink: mutant(
+    OLD,
+    "expired",
+    linkPage,
+    "and a.expires_at>clock_timestamp() and not weft.supplier_current(d)",
+    "and not weft.supplier_current(d)",
+  ),
+  closedLink: mutant(
+    OLD,
+    "old link",
+    "weft.document_close()",
+    "and document_id is null returning",
+    "returning",
+  ),
+  newer: mutant(
+    KEPT,
+    "a newer one",
+    "weft.supplier_issued(uuid,text,text)",
+    "order by d.issued_at desc",
+    "order by d.issued_at",
+  ),
+  ownSupplier: mutant(
+    KEPT,
+    "another supplier",
+    "weft.supplier_issued(uuid,text,text)",
+    "and d.options->>'supplier'=p_supplier",
+    "",
+  ),
+  version: mutant(
+    APPROVED,
+    "issued",
+    open,
+    "(weft.shop_card()).context_revision::text=d.evidence->>'generation'",
+    "true",
+  ),
+  codeWithdrawn: mutant(
+    APPROVED,
+    "code not approved",
+    open,
+    "(weft.quote_share_settings_row()).document_settings->'suppliers' ? (d.options->>'supplier')",
+    "true",
+  ),
+  usedCheck: mutant(
+    USED,
+    "kept",
+    write,
+    "if weft.shop_used(standing.id) then",
+    "if (weft.shop_sheet(standing.id)).id is not null then",
+  ),
+  usedByHand: mutant(USED, "by hand", fixed, "or weft.shop_used(old.id)", ""),
+  closedPreview: mutant(
+    USED,
+    "preview",
+    write,
+    "in (options->>'check',options->>'shopCheck')",
+    "in (options->>'check')",
+  ),
+  supplierReader: mutant(
+    SHOWN,
+    "colleague",
+    readable,
+    "d.options ?| array['check','shopLine']",
+    "d.options ? 'check'",
+  ),
+  linkReader: mutant(
+    SHOWN,
+    "file of the link",
+    "weft.share_open(uuid,weft.quote_shares)",
+    "weft.quote_accept_allowed(s.quote_id)",
+    "true",
+  ),
+  onlyOpen: mutant(
+    SHOWN,
+    "production sheet",
+    issueLink,
+    "weft.supplier_open(d) is not true",
+    "false",
+  ),
+  supplierExport: mutant(
+    SUPPLIED,
+    "documents",
+    "weft.person_request(uuid,text)",
+    "d.quote_id=any(quote_ids) and d.issued_at is not null and d.options ? 'shopLine'",
+    "d.issued_at is not null and d.options ? 'shopLine'",
+  ),
+  waitingRights: mutant(
+    SUPPLIED,
+    "a request on a merged contact",
+    open,
+    "where weft.rights_pending(t))",
+    "where false)",
   ),
 };

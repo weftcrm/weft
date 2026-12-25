@@ -2957,6 +2957,7 @@
   "quotes.share.public.title": "Document",
   "quotes.share.public.intro": "This link opens one file, for a limited time.",
   "quotes.share.public.unavailable": "This link is not available.",
+  "quotes.share.public.outdated": "This document is no longer current. Do not use it: ask the shop that sent it for the new one.",
   "quotes.share.public.download": "Download",
   "quotes.share.public.company": "Company",
   "quotes.share.public.file": "File",

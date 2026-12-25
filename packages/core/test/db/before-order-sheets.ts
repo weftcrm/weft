@@ -2,24 +2,31 @@
 import { readFileSync } from "node:fs";
 import type pg from "pg";
 
-/**
- * Runs the work with the document functions as they were before migration 0166, and puts the new
- * ones back. The old text comes from the migration itself: each of its changes is undone.
- */
-export async function beforeOrderSheets<T>(admin: pg.Pool, work: () => Promise<T>): Promise<T> {
-  const sql = readFileSync(
-    new URL("../../migrations/0166_order_sheets.sql", import.meta.url),
-    "utf8",
-  );
-  const changes = [
+/** The changes that a migration makes to functions of before, in its order. */
+const changes = (migration: string, name: string, least: number) => {
+  const sql = readFileSync(new URL(`../../migrations/${migration}.sql`, import.meta.url), "utf8");
+  const found = [
     ...sql.matchAll(
-      /\('((?:document_|plugin_document)[^']*)',\$x\$(.*?)\$x\$,\s*\$x\$(.*?)\$x\$\)/gs,
+      new RegExp(String.raw`\('(${name}[^']*)',\$x\$(.*?)\$x\$,\s*\$x\$(.*?)\$x\$\)`, "gs"),
     ),
   ];
-  if (changes.length < 11) throw Error("the changes of 0166 were not found");
+  if (found.length < least) throw Error(`the changes of ${migration} were not found`);
+  return found;
+};
+
+/**
+ * Runs the work with the functions of documents and links as they were before migration 0166, and
+ * puts the new ones back. The old text comes from the migrations: each of their changes is undone,
+ * the last one first.
+ */
+export async function beforeOrderSheets<T>(admin: pg.Pool, work: () => Promise<T>): Promise<T> {
+  const undone = [
+    ...changes("0166_order_sheets", "(?:document_|plugin_document)", 11),
+    ...changes("0167_supplier_sheets", "", 19),
+  ].reverse();
   const now = new Map<string, string>();
   const old = new Map<string, string>();
-  for (const [, name = "", before = "", after = ""] of changes) {
+  for (const [, name = "", before = "", after = ""] of undone) {
     if (!now.has(name)) {
       const { rows } = await admin.query<{ body: string }>(
         "select pg_get_functiondef($1::regprocedure) body",

@@ -1925,7 +1925,19 @@ The description of an export can be a file of the signed package ([0163](../pack
 - **The checked data and the answer stay together** beside the issued sheet, so a wrong version of a plugin can be found later.
 - **The notes are free words, so a name can be there by mistake.** The form warns. No plugin and no supplier document reads them, a check without a sheet loses them with the next check, and the export of the person has them.
 - **An order cannot be cancelled today.** If the quote of an order stops being accepted, or the order has no lines, the sheets stay readable and no new one is issued.
-- **The supplier PDF of one line still reads the older sheets only.** A checked line goes to a supplier with the link of the quote.
+- **The older supplier PDF of one line reads the older sheets only.** A checked line has [its own supplier document](#a-supplier-gets-one-checked-line-and-nothing-else).
+
+## A supplier gets one checked line and nothing else
+
+**2026-12-25.** The shop issues a supplier document for one line of an order that it has checked ([migration](../packages/core/migrations/0167_supplier_sheets.sql)).
+
+- **Only approved words and typed numbers leave.** A number has an approved label, the unit declared for it and a limit of digits. One wrong row stops the document. **Rejected:** free text with a filter, because a name or a health datum can pass a filter. **Rejected:** rounding, because the supplier would make another measure.
+- **The document is kept beside the production sheet** and names its check, line and supplier with keys of its own, so no path of the older supplier file takes it and the other way round.
+- **An old link says that it is old.** For other links a closed code answers like one that never existed. Here the supplier may have the paper in hand, so silence would be worse. The page tells it only to who has the secret of the link, until it expires, and names no line, customer or order.
+- **The paper says when nothing changed.** Every change of the order takes the check away, so another line can force a new version. **Same content as version N** keeps the supplier from starting again. The comparison has the rows, the quantity, the names of the sides and the language.
+- **The reference is random.** A number that grows would tell a supplier how many orders the shop has. The page of the order shows it. A search by reference does not exist yet.
+- **A new check of the same order keeps the document current.** Only the notes for production can differ, and no supplier reads them.
+- **A link needs the version of the plugin that wrote the document.** The owner may withdraw a version because it writes wrong measures. The issued document stays readable for the shop.
 
 ## The key of a website only leaves requests
 

@@ -42,6 +42,7 @@ export default async function ShareDownloadPage({
         file={one(query.file)}
         locale={locale}
         unavailable={t("quotes.share.public.unavailable")}
+        outdated={t("quotes.share.public.outdated")}
         download={t("quotes.share.public.download")}
         company={t("quotes.share.public.company")}
         fileName={t("quotes.share.public.file")}

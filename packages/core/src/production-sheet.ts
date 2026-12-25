@@ -22,6 +22,11 @@ export interface ShopNote {
   part: string | null;
   text: string;
 }
+export type CheckedLine = CheckedLineData & {
+  line: string;
+  /** The names of the sides, from the declaration of the kind. */
+  names: Record<string, LineLabel> | null;
+};
 interface ShopOrder {
   number: string;
   revision: number;
@@ -30,7 +35,7 @@ interface ShopOrder {
   /** YYYY-MM-DD HH:MM, in the time of the company. */
   at: string;
   notes: ShopNote[];
-  checked: (CheckedLineData & { line: string; names: Record<string, LineLabel> | null })[];
+  checked: CheckedLine[];
   /** Every line of the order, with its description and quantity only. */
   lines: { line: string; quantity: number; text: string }[];
 }
@@ -41,7 +46,7 @@ export interface ProductionSource {
   shop: ShopOrder;
 }
 type Groups = ProductionDocumentOutput["groups"];
-type Language = "en" | "it";
+export type Language = "en" | "it";
 
 export function productionInput(shop: ShopOrder, lang: Language): ProductionDocumentInput {
   return {
@@ -54,12 +59,12 @@ export function productionInput(shop: ShopOrder, lang: Language): ProductionDocu
   };
 }
 
-const only = (value: unknown, keys: readonly string[]): value is Record<string, unknown> =>
+export const only = (value: unknown, keys: readonly string[]): value is Record<string, unknown> =>
   value !== null &&
   typeof value === "object" &&
   !Array.isArray(value) &&
   Object.keys(value).every((key) => keys.includes(key));
-const words = (value: unknown, limit: number): value is string =>
+export const words = (value: unknown, limit: number): value is string =>
   typeof value === "string" &&
   value.trim() !== "" &&
   value.length <= limit &&
@@ -77,20 +82,28 @@ function productionRow(row: unknown): row is ProductionRow {
   );
 }
 
+export const productionGroups = (output: unknown, { checked }: ShopOrder): Groups =>
+  sheetGroups(output, checked, productionRow);
+
 /** The answer of the plugin, in the order of the lines. Every side of every line must be there. */
-export function productionGroups(output: unknown, { checked }: ShopOrder): Groups {
+export function sheetGroups<Row>(
+  output: unknown,
+  checked: readonly CheckedLine[],
+  isRow: (row: unknown) => row is Row,
+) {
+  type Group = { line: string; part: string | null; rows: Row[] };
   const refuse = () => Error("invalid document");
   if (!only(output, ["groups"]) || !Array.isArray(output.groups)) throw refuse();
   if (output.groups.length > 256) throw Error("document limit");
-  const found = new Map<string, Groups[number]>();
+  const found = new Map<string, Group>();
   const key = (line: unknown, part: unknown) => JSON.stringify([line, part]);
   for (const group of output.groups) {
     if (!only(group, ["line", "part", "rows"]) || !Array.isArray(group.rows)) throw refuse();
     if (group.rows.length > 60) throw Error("document limit");
-    if (!group.rows.length || !group.rows.every(productionRow)) throw refuse();
+    if (!group.rows.length || !group.rows.every(isRow)) throw refuse();
     const { line, part, rows } = group;
     if (found.has(key(line, part))) throw refuse();
-    found.set(key(line, part), { line, part, rows } as Groups[number]);
+    found.set(key(line, part), { line, part, rows } as Group);
   }
   const groups = checked.flatMap(({ line, parts }) => {
     const whole = found.get(key(line, null));
@@ -190,21 +203,28 @@ const VALUE_AT = 250;
 
 export function productionPdf(shop: ShopOrder, groups: Groups, lang: Language): Promise<Buffer> {
   const t = WORDS[lang];
-  const title = `${t.title} · ${t.order} ${shop.number}`;
-  const blocks = productionBlocks(shop, groups, lang);
+  return sheetPdf(
+    `${t.title} · ${t.order} ${shop.number}`,
+    t.page,
+    productionBlocks(shop, groups, lang),
+  );
+}
+
+/** A sheet of rows on paper. Every page repeats the title. */
+export function sheetPdf(title: string, pageWord: string, blocks: SheetBlock[]): Promise<Buffer> {
   const texts = blocks.flatMap((block) =>
     block.kind === "row" ? [block.label, block.value, block.note ?? ""] : [block.text],
   );
-  return pdfOf(title, [title, t.page, ...texts], (doc) => {
+  return pdfOf(title, [title, pageWord, ...texts], (doc) => {
     const { left } = doc.page.margins;
     const width = doc.page.width - left * 2;
     let page = 1;
-    // Every page says which order it belongs to: the sheets of paper can part.
+    // Every page says which document it belongs to: the sheets of paper can part.
     const room = (height: number) => {
       if (doc.y + height <= doc.page.height - doc.page.margins.bottom) return;
       doc.addPage();
       page += 1;
-      doc.font("regular").fontSize(9).text(`${title} · ${t.page} ${page}`, left).moveDown();
+      doc.font("regular").fontSize(9).text(`${title} · ${pageWord} ${page}`, left).moveDown();
     };
     doc.font("bold").fontSize(16).text(title, left).moveDown(0.3);
     for (const block of blocks) {

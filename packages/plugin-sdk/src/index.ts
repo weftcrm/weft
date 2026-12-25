@@ -196,6 +196,20 @@ export interface ProductionRow {
 export interface ProductionDocumentOutput {
   groups: { line: string; part: string | null; rows: ProductionRow[] }[];
 }
+/** The document for the supplier of one line reads that line and nothing else of the order: no
+ * number, no description, no note. The input has one line. */
+export interface SupplierSheetInput {
+  lang: "it" | "en";
+  supplierId: string;
+  lines: [{ id: string; quantity: number } & CheckedLineData];
+}
+/** A row of `supplierRows`, word for word, or a number with a label of `supplierNumbers` and the unit
+ * declared for it. A number has at most 6 digits before the decimal sign and 3 after it. */
+export type SupplierRow = string | { label: string; value: number; unit?: string };
+/** The groups of the production sheet, for the one line: every side must be there. */
+export interface SupplierSheetOutput {
+  groups: { line: string; part: string | null; rows: SupplierRow[] }[];
+}
 export interface DocumentPages {
   pages: string[][];
 }

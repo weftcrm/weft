@@ -193,10 +193,12 @@ try it: a combination without a price is refused.
 
 ## Make the sheets of an order
 
-`withSheets` in `package.ts` adds two documents to the package with the shelf. `workshop.order@1` reads
+`withSheets` in `package.ts` adds three documents to the package with the shelf. `workshop.order@1` reads
 the checked data of each line for the PDF of the customer. `workshop.production@1` answers with the
 [rows of the production sheet](../../docs/site/content/docs/developers/plugins.mdx#checked-lines-and-the-production-sheet),
-one group for the shelf and one for each side. Weft prints them for the shop.
+one group for the shelf and one for each side. Weft prints them for the shop. The same operation answers for the
+[supplier of one line](../../docs/site/content/docs/developers/plugins.mdx#supplier-document-of-a-checked-line), with the
+approved words of `supplierRows` and the width as a number of `supplierNumbers`.
 
 ## Import a settings file
 

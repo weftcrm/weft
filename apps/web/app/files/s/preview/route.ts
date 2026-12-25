@@ -61,6 +61,7 @@ export async function POST(request: NextRequest): Promise<Response> {
       form.get("token") ?? "",
     );
     if (!preview) return missing();
+    if ("outdated" in preview) return Response.json({ outdated: true }, { headers: HEADERS });
     return Response.json(
       {
         company: preview.company,
