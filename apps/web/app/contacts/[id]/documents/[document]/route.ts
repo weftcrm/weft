@@ -24,6 +24,17 @@ type Context = { params: Promise<{ id: string; document: string }> };
 const denied = (error: unknown) =>
   error instanceof ForbiddenError || (error as { code?: string } | null)?.code === "42501";
 const answer = (status: number) => new Response(null, { status, headers: DOCUMENT_HEADERS });
+/** During an update the database may not have the links yet. The documents open without them. */
+const withoutLinks = (error: unknown) => {
+  if (
+    error instanceof Error &&
+    "code" in error &&
+    error.code === "42883" &&
+    error.message.includes("weft.personal_document_link(")
+  )
+    return undefined;
+  throw error;
+};
 
 export async function GET(request: Request, { params }: Context): Promise<Response> {
   try {
@@ -35,7 +46,9 @@ export async function GET(request: Request, { params }: Context): Promise<Respon
     const open = await personalDocumentLive(pool, company, person, id, document);
     if (!open) return documentRefusal(localeOf(request.headers), id);
     // Who only reads sees and prints. The controls of the link are for who works on the contact.
-    const share = await personalDocumentLink(pool, company, person, id, document);
+    const share = await personalDocumentLink(pool, company, person, id, document).catch(
+      withoutLinks,
+    );
     return documentPage(localeOf(request.headers), id, share !== undefined);
   } catch (error) {
     if (denied(error)) return refusalPage(request.headers, 403);

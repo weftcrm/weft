@@ -420,8 +420,8 @@ it, a new process imports no settings file of a plugin, and everything else work
 `0143_personal_documents` adds the tables of the personal documents and grants seven functions to `weft_business`.
 An old process refuses them on its next connection.
 `0144_personal_document_links` adds the table of the links and grants two more functions, with the same
-effect on an old process. On a database without it, a new process opens and prints the documents as
-before, and nobody can make or open a link.
+effect on an old process. On a database without it, a new process opens, prints and exports the
+documents as before, and nobody can make or open a link.
 
 The links use one new public address, `/document`, without an account. The edge must let it through like
 `/consent`, with its body and without a cache. The secret of a link is after the `#`, so it is in no

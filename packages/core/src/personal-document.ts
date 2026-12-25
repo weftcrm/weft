@@ -125,14 +125,17 @@ export const DOCUMENT_TITLE = Object.freeze({ en: "Your document", it: "Il tuo d
 /** One document as `weft.personal_document_export` gives it. While it waits it has only its id. */
 export type ExportedDocument = { readonly id: string } & (
   | { readonly content?: undefined }
-  | {
+  | ({
       readonly title: { en: string; it: string };
       readonly lang: "en" | "it";
       readonly created: string;
       readonly content: string;
       readonly template: string;
-      readonly events: { event: string; at: string }[];
-    }
+    } & (
+      | { readonly events: readonly { event: string; at: string }[] }
+      // A database without the links of the documents gives the times of the prints alone.
+      | { readonly events?: undefined; readonly printed: readonly string[] }
+    ))
 );
 /** The words of an export for what happened to a document. A print is only known to be asked. */
 const EVENTS: Readonly<Record<string, string>> = {
@@ -148,7 +151,8 @@ const BEING_CHECKED = Object.freeze({ status: "being_checked" });
 export function exportedDocuments(rows: readonly ExportedDocument[]) {
   return rows.map((row, index) => {
     if (row.content === undefined) return { id: row.id, given: BEING_CHECKED };
-    const { id, title, lang, created, content, template, events } = row;
+    const { id, title, lang, created, content, template } = row;
+    const events = row.events ?? row.printed.map((at) => ({ event: "printed", at }));
     const given = {
       name: `${lang === "it" ? "documento" : "document"}-${index + 1}.html`,
       mediaType: "text/html",
