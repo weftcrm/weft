@@ -350,6 +350,7 @@ export async function readTool(
     Object.assign(context, { contact: first.contact, channels: first.channels ?? [] });
   if (tool === "contact.relations" && page)
     Object.assign(context, { candidates: page.candidates, moreCandidates: page.moreCandidates });
+  if (tool === "contact.activities" && page?.outcomes) context.outcomes = page.outcomes;
   if (types && first) context.selected = first.selected;
   if (tool === "quote.print_page" && first)
     context.url = `${scope.issuer}/vendite/quotes/${first.id}#prints`;

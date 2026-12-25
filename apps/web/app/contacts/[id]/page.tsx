@@ -1059,6 +1059,8 @@ export default async function ContactPage({
           error={query.activity}
           peoplePrefix={peoplePrefix}
           undo={contactRelationCursor(query.taskUndo)}
+          query={query}
+          now={now}
         />
       ),
     });
@@ -1162,6 +1164,7 @@ export default async function ContactPage({
         : query.callback === "1" ||
             query.done === "activity" ||
             query.done === "task" ||
+            query.done === "appointment" ||
             query.activity ||
             query.activityAfter ||
             query.assigneePrefix

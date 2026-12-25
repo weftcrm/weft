@@ -65,7 +65,8 @@
   align-items: center;
   gap: 0 var(--space-4);
 }
-.late .timeline > li:last-child {
+.late .timeline > li:last-child,
+.late .timeline > li:last-child .timeline__body {
   padding-bottom: 0;
 }
 @media (min-width: 741px) {
@@ -291,6 +292,25 @@
 }
 .agenda {
   grid-template-columns: minmax(330px, 0.9fr) minmax(0, 1.55fr);
+}
+.agenda__whose {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: var(--space-3);
+  margin-bottom: var(--space-4);
+}
+.agenda__whose .form--inline {
+  flex: 0 1 22rem;
+  align-items: end;
+}
+/* As tall as the menu beside it. */
+.agenda__whose .button {
+  min-height: max(42px, var(--control-height));
+}
+.agenda__whose .segmented__option {
+  min-height: 36px;
+  text-decoration: none;
 }
 .agenda__dates {
   padding: var(--space-5);
@@ -578,6 +598,65 @@
 }
 .timeline__body summary {
   font-size: var(--type-small-size);
+}
+.appointment {
+  display: grid;
+  gap: var(--space-2);
+  /* Above the link that covers the whole row of a day. */
+  position: relative;
+  z-index: 1;
+  width: fit-content;
+  max-width: 100%;
+  margin-top: var(--space-2);
+}
+.appointment__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: start;
+  gap: var(--space-2);
+}
+.appointment__row > details[open] {
+  flex-basis: 100%;
+}
+.appointment summary {
+  font-size: inherit;
+}
+.appointment__panel {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  padding-top: var(--space-3);
+}
+/* One line of labels and one of fields, also when only one field has a hint. */
+.appointment__panel .form--inline {
+  align-items: start;
+}
+.appointment__panel .form--inline .button {
+  margin-top: calc(var(--type-small-line) + var(--space-1));
+}
+.appointment__panel fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.appointment__panel legend {
+  padding: 0 0 var(--space-1);
+}
+.appointment__note {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--type-small-size);
+}
+@media (max-width: 640px), (pointer: coarse) {
+  .appointment .button,
+  .agenda__whose :is(.button, .segmented__option) {
+    min-height: 44px;
+  }
+}
+@media (max-width: 640px) {
+  .appointment__panel .form--inline .button {
+    margin-top: 0;
+  }
 }
 .timeline--day > li {
   position: relative;

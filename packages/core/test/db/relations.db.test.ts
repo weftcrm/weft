@@ -6,6 +6,7 @@ import { afterAll, beforeAll, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { CONTACT_RELATION_CHANGED_REF } from "../../src/core-actions.ts";
 import {
+  APPOINTMENT_GRANTS,
   BULK_STATUS_GRANT,
   CATALOG_GRANTS,
   CONFIRMATION_GRANTS,
@@ -579,6 +580,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       BULK_STATUS_GRANT,
       DIRECTORY_GRANT,
       ...ROOM_GRANTS,
+      ...APPOINTMENT_GRANTS,
       ...CATALOG_GRANTS,
       ...CONFIRMATION_GRANTS,
       ...DEAL_GRANTS,

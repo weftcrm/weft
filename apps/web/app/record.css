@@ -779,6 +779,9 @@
 .schedule .field {
   min-width: 0;
 }
+.schedule > .form__error {
+  grid-column: 1 / -1;
+}
 .schedule .submit {
   align-self: center;
   justify-self: end;

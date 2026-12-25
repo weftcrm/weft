@@ -7,6 +7,8 @@ export {
   ACTIVITY_KINDS,
   ActivityInputError,
   addContactActivity,
+  appointmentChangeInput,
+  changeContactAppointment,
   changeContactTask,
   taskChangeInput,
 } from "./activities.ts";

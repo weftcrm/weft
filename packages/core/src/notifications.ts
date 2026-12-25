@@ -13,6 +13,7 @@
 // the email it queues through the S04 outbox.
 import type pg from "pg";
 import type { PersonActor } from "./actions.ts";
+import type { ActivityKind } from "./activities.ts";
 import { asViewer } from "./contacts.ts";
 import { withCompany } from "./context.ts";
 import type { EffectGate } from "./jobs.ts";
@@ -83,6 +84,8 @@ export type NotificationEntry = BellEntry &
         readonly kind: NotificationKind;
         /** Who made the change, or null when the person does not read that name. */
         readonly actorName: string | null;
+        /** What passed to the person. Absent on a database without 0155: a task. */
+        readonly activity?: ActivityKind | null;
       }
   );
 
@@ -189,6 +192,7 @@ export async function notificationsAvailable(pool: pg.Pool, companyId: string): 
 interface LegacyTaskEntry extends BellEntry {
   readonly kind: NotificationKind;
   readonly actorName: string | null;
+  readonly activity?: ActivityKind | null;
   /** The title of the task. */
   readonly title: string;
   readonly contactId: string;
@@ -199,13 +203,14 @@ interface LegacyTaskEntry extends BellEntry {
 /** Also redact responses from a server still on the previous migration. */
 export function bellEntry(entry: NotificationEntry | LegacyTaskEntry): NotificationEntry {
   if (entry.kind !== "task_assigned") return entry;
-  const { kind, id, createdAt, read, actorName, assistantKind, assistantLabel } = entry;
+  const { kind, id, createdAt, read, actorName, activity, assistantKind, assistantLabel } = entry;
   return {
     kind,
     id,
     createdAt,
     read,
     actorName,
+    ...(activity ? { activity } : {}),
     ...(assistantKind ? { assistantKind } : {}),
     ...(assistantLabel ? { assistantLabel } : {}),
   };

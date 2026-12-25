@@ -429,6 +429,11 @@ export function readContactActivitiesFor(
   );
 }
 
-export function readAgendaFor(person: PersonActor, day: string | null, after: string | null) {
-  return asPerson((pool, companyId) => readAgenda(pool, companyId, person, day, after));
+export function readAgendaFor(
+  person: PersonActor,
+  day: string | null,
+  after: string | null,
+  shop: string | null = null,
+) {
+  return asPerson((pool, companyId) => readAgenda(pool, companyId, person, day, after, shop));
 }

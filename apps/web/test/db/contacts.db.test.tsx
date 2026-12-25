@@ -29,6 +29,7 @@ import { isDeepStrictEqual } from "node:util";
 import {
   addContactActivity,
   BUSINESS_ROLE,
+  configureAgenda,
   createOwner,
   createPool,
   createPrivatePluginPackage,
@@ -39,6 +40,7 @@ import {
   JOBS_ROLE,
   parsePrivateTrustConfig,
   RUNTIME_ROLE,
+  readContactActivities,
   recordInstallation,
   totpCode,
   withCompany,
@@ -56,8 +58,10 @@ import ContactsPage from "../../app/contacts/(list)/page";
 import ContactPage from "../../app/contacts/[id]/page";
 import { GET as pluginTabs } from "../../app/contacts/[id]/plugin-tabs/route";
 import {
+  addActivityAction,
   addNoteAction,
   bulkStatusAction,
+  changeAppointmentAction,
   changeTaskAction,
   checkDuplicatesAction,
   createContactAction,
@@ -101,6 +105,7 @@ import { fakeRequest, resetFakeRequest } from "../fake-request";
 import { expectEnds, expectHolds, expectLacks } from "../secret-matchers";
 
 vi.mock("next/headers", () => import("../fake-request"));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
 const BASE = "http://127.0.0.1:3100";
 const MARCO = { email: "marco@example.test", password: "una password lunga per Marco" };
@@ -1420,11 +1425,167 @@ describe("bulk status and saved views on the list", () => {
     expectHolds(await desk(full.giulia), title);
   });
 
+  it("let Giulia move, close and cancel a visit from Agenda and from the page of Anna", async () => {
+    const title = "Fitting at the shop";
+    const pool = businessPool();
+    if (!pool) throw new Error("the database is missing");
+    const actorOf = async (cookie: string | undefined) => {
+      as(cookie);
+      const who = await viewer();
+      if (!who) throw new Error("nobody is signed in");
+      return who;
+    };
+    const actor = await actorOf(full.giulia);
+    const agenda = async (query: Record<string, string>) => {
+      as(full.giulia);
+      return renderToStaticMarkup(await AgendaPage({ searchParams: Promise.resolve(query) }));
+    };
+    const visit = async () => {
+      const row = (await readContactActivities(pool, company, actor, anna))?.rows.find(
+        (entry) => entry.title === title,
+      );
+      if (!row) throw new Error("the visit is missing");
+      return row;
+    };
+    const send = async (entries: Record<string, string>) =>
+      changeAppointmentAction({ attempt: 0 }, form({ contact: anna, ...entries })).then(
+        (answer) => answer.problem ?? "",
+        (error: { digest?: string }) => error.digest ?? "",
+      );
+    await configureAgenda(pool, company, await actorOf(full.marco), {
+      revision: null,
+      code: "came",
+      it: "Presentato",
+      en: "Came",
+      active: true,
+    });
+    await addContactActivity(pool, company, actor, anna, {
+      kind: "meeting",
+      title,
+      localTime: "2027-05-18T10:00",
+      assignee: null,
+    });
+    const first = await visit();
+    const change = { appointment: first.id, revision: first.revision ?? "" };
+    const day = { day: "2027-05-18" };
+    const planned = await agenda(day);
+    expectHolds(planned, title);
+    expectHolds(planned, "Manage");
+    // Somebody without the right, and an address that is not a page of the program.
+    as(full.luca);
+    expect(await send({ ...change, operation: "cancel" })).toBe("denied");
+    as(full.giulia);
+    const moved = await send({
+      ...change,
+      operation: "move",
+      localTime: "2027-05-20 11:30",
+      desk: "/agenda?day=2027-05-18",
+    });
+    expect(
+      moved.includes(`/agenda?day=2027-05-18&done=appointment&change=move&of=${anna}`),
+      "back to the same day",
+    ).toBe(true);
+    expect(moved.includes("&to=2027-05-20#day-list"), "names the new day").toBe(true);
+    const undo = /appointmentUndo=([0-9a-f-]+)/.exec(moved)?.[1] ?? "";
+    const left = await agenda({
+      ...day,
+      done: "appointment",
+      change: "move",
+      of: anna,
+      appointmentUndo: undo,
+      to: "2027-05-20",
+    });
+    expectHolds(left, "Change saved.");
+    expectHolds(left, 'href="/agenda?day=2027-05-20"');
+    expectLacks(left, title);
+    // The page of before the move saves nothing.
+    as(full.giulia);
+    const again = await send({ ...change, operation: "cancel" });
+    expect(again).toBe("stale");
+    // The hour that the change of clock skips does not exist, whatever the browser accepts.
+    as(full.giulia);
+    const skipped = { operation: "move", localTime: "2027-03-28T02:30" };
+    expect(await send({ ...change, revision: (await visit()).revision ?? "", ...skipped })).toBe(
+      "time",
+    );
+    as(full.giulia);
+    await send({
+      ...change,
+      revision: (await visit()).revision ?? "",
+      operation: "close",
+      outcome: "came",
+    });
+    const closed = await agenda({ day: "2027-05-20" });
+    expectHolds(closed, title);
+    expectHolds(closed, "Came");
+    expectHolds(closed, "Undo last change");
+    expectLacks(closed, "Manage");
+    as(full.giulia);
+    const overview = await page(full.giulia, anna);
+    expect(overview.split(title).length > 1, "in the history of the contact").toBe(true);
+    as(full.giulia);
+    const { appointments } = (await readContactActivities(pool, company, actor, anna))!;
+    await send({ operation: "undo", revision: appointments?.[first.id]?.undo ?? "" });
+    as(full.giulia);
+    await send({ ...change, revision: (await visit()).revision ?? "", operation: "cancel" });
+    expectLacks(await agenda({ day: "2027-05-20" }), title);
+    const cancelled = await page(full.giulia, anna, { done: "appointment", change: "cancel" });
+    expectHolds(cancelled, "Cancelled. It stays in the activities of the contact.");
+    expectHolds(cancelled, title);
+  });
+
+  it("let Giulia book for a colleague and open the Agenda of a shop that she may read", async () => {
+    const title = "Measures at the shop";
+    const day = "2027-06-08";
+    const carla = await idOf(CARLA.email);
+    const luca = await idOf(LUCA.email);
+    const open = async (cookie: string | undefined, query: Record<string, string> = {}) => {
+      as(cookie);
+      return renderToStaticMarkup(
+        await AgendaPage({ searchParams: Promise.resolve({ day, ...query }) }),
+      );
+    };
+    const shown = await page(full.giulia, anna);
+    expectHolds(shown, "Who follows it");
+    expectHolds(shown, `<option value="${carla}">Carla</option>`);
+    expectLacks(shown, luca);
+    const entries = { contact: anna, kind: "meeting", title, localTime: `${day}T10:00` };
+    // Luca works at the other shop: the refusal gives back what was typed, outside the address.
+    as(full.giulia);
+    const refused = await addActivityAction({ attempt: 0 }, form({ ...entries, assignee: luca }));
+    expect(refused).toMatchObject({ attempt: 1, problem: "assignee", values: { title } });
+    as(full.giulia);
+    await expectEnds(addActivityAction({ attempt: 1 }, form({ ...entries, assignee: carla })), {
+      redirect: `/contacts/${anna}?done=activity#activities`,
+    });
+    const own = await open(full.giulia);
+    expectLacks(own, title);
+    expectHolds(own, "Whole shop");
+    const milano = sites.Milano as string;
+    const shop = await open(full.giulia, { shop: milano });
+    expectHolds(shop, title);
+    expectHolds(shop, "Carla");
+    expectHolds(shop, `shop=${milano}`);
+    // One shop: no menu. A shop out of reach opens hers and names nothing of the other.
+    expect(/<select[^>]*name="shop"/.test(shop), "no menu").toBe(false);
+    const other = await open(full.giulia, { shop: sites.Torino as string });
+    expectHolds(other, title);
+    expectLacks(other, sites.Torino as string);
+    expectLacks(other, "Torino");
+    expectLacks(await open(full.luca, { shop: milano }), title);
+    // The owner reads both, and chooses.
+    const both = await open(full.marco, { shop: milano });
+    expect(/<select[^>]*name="shop"/.test(both), "a menu").toBe(true);
+    expectHolds(both, "Torino");
+    expectHolds(both, title);
+  });
+
   it("show Home, Agenda and the list as before on a database that does not have the new reads", async () => {
     const names = [
       "agenda_overdue()",
       "agenda_days(date,date,boolean)",
       "contacts_recent(integer)",
+      "agenda_shops()",
     ];
     const rename = async (away: boolean) => {
       for (const name of names) {
@@ -1446,6 +1607,7 @@ describe("bulk status and saved views on the list", () => {
       const agenda = renderToStaticMarkup(await AgendaPage({ searchParams: Promise.resolve({}) }));
       expectHolds(agenda, "month");
       expectLacks(agenda, "data-busy");
+      expectLacks(agenda, "Whole shop");
     } finally {
       await rename(false);
     }

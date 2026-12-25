@@ -220,6 +220,18 @@ export const DEAL_GRANTS: readonly string[] = [
 export const DIRECTORY_GRANT =
   "function weft.contact_directory_for(p_search text, p_email text, p_kind text, p_source text, p_site uuid, p_assignee uuid, p_status uuid, p_after uuid, p_limit integer, p_desc boolean, p_contact uuid): EXECUTE";
 
+/** 0154_change_appointment, and 0155_shop_agenda. Earlier rollout tests exclude them. */
+export const APPOINTMENT_GRANTS: readonly string[] = [
+  "function weft.appointment_changes_for(p_ids uuid[]): EXECUTE",
+  "function weft.agenda_shops(): EXECUTE",
+  "function weft.agenda_for(p_day date, p_after uuid, p_site uuid): EXECUTE",
+  "function weft.agenda_overdue(p_site uuid): EXECUTE",
+  "function weft.agenda_days(p_from date, p_to date, p_visits boolean, p_site uuid): EXECUTE",
+  "function weft.after_sales_day(p_day date, p_site uuid): EXECUTE",
+  "function weft.contact_change_appointment(p_call uuid, p_contact uuid, p_operation text, p_activity uuid, p_revision uuid, p_local text, p_outcome text): EXECUTE",
+  "function weft.contact_change_appointment(p_call uuid, p_contact uuid, p_operation text, p_activity uuid, p_revision uuid, p_local text, p_outcome text, p_assignee uuid): EXECUTE",
+];
+
 /** 0150: the late tasks, the busy days, the contacts to call back and the ones worked on last. */
 export const ROOM_GRANTS = [
   "function weft.agenda_overdue(): EXECUTE",
@@ -533,6 +545,8 @@ const ASSISTANT_WRITE = [
   "function weft.contact_add_activity(p_call uuid, p_contact uuid, p_kind text, p_title text, p_local text, p_assignee uuid): EXECUTE",
   "function weft.contact_add_note(p_call uuid, p_contact uuid, p_body text): EXECUTE",
   "function weft.contact_become_customer(p_call uuid, p_contact uuid): EXECUTE",
+  "function weft.contact_change_appointment(p_call uuid, p_contact uuid, p_operation text, p_activity uuid, p_revision uuid, p_local text, p_outcome text): EXECUTE",
+  "function weft.contact_change_appointment(p_call uuid, p_contact uuid, p_operation text, p_activity uuid, p_revision uuid, p_local text, p_outcome text, p_assignee uuid): EXECUTE",
   "function weft.contact_change_phone(p_call uuid, p_contact uuid, p_channel uuid, p_phone text): EXECUTE",
   "function weft.contact_change_task(p_call uuid, p_contact uuid, p_operation text, p_task uuid, p_revision uuid, p_title text, p_local text, p_assignee uuid): EXECUTE",
   "function weft.contact_create(p_call uuid, p_contact uuid, p_seed uuid, p_kind text, p_name text, p_source text, p_address text, p_site uuid, p_email text, p_phone text): EXECUTE",
@@ -679,6 +693,7 @@ const WEB_ONLY = new Set([
   ...WEB_QUOTE,
   ...WEB_PLUGINS,
   ...ROOM_GRANTS,
+  ...APPOINTMENT_GRANTS,
 ]);
 
 // These grants never accept a person proof.
@@ -931,6 +946,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     ...QUOTE_GRANTS,
     DIRECTORY_GRANT,
     ...ROOM_GRANTS,
+    ...APPOINTMENT_GRANTS,
     ...(PLUGIN_GRANTS[BUSINESS_ROLE] ?? []),
   ]),
 });
@@ -981,6 +997,7 @@ export const READ_DEPENDENCIES = {
     "weft.agenda_settings",
     "weft.audit_content",
     "weft.audit_facts",
+    "weft.calendar_accounts",
     "weft.company_themes",
     "weft.consent_receipts",
     "weft.consent_requests",

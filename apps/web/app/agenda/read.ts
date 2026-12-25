@@ -9,6 +9,7 @@ import {
   type OverdueTasks,
   type PersonActor,
   readAgendaDays,
+  readAgendaShops,
   readOverdueTasks,
 } from "@weft/core";
 import type { Locale } from "../../i18n/locale";
@@ -48,15 +49,29 @@ export function withVisits(
   return [...day, ...waiting];
 }
 
+export interface Shop {
+  readonly id: string;
+  readonly name: string | null;
+}
+
+/** The shops whose Agenda the person may open: none on a database that cannot tell. */
+export async function readShops(person: PersonActor): Promise<readonly Shop[]> {
+  const shops = await asPerson((pool, company) =>
+    whenAvailable("agenda_shops", () => readAgendaShops(pool, company, person)),
+  );
+  return shops ?? [];
+}
+
 export async function readDayFor(
   person: PersonActor,
   locale: Locale,
   day: string | null,
   after: string | null = null,
   from: string | null = null,
+  shop: string | null = null,
 ): Promise<Day | undefined> {
   const [agenda, plugin] = await Promise.all([
-    readAgendaFor(person, day, after),
+    readAgendaFor(person, day, after, shop),
     readPluginMenuView(person, AFTER_SALES),
   ]);
   if (!agenda) return undefined;
@@ -64,10 +79,10 @@ export async function readDayFor(
   const range = calendarRange(agenda.day);
   return asPerson(async (pool, company) => {
     const [cases, late, busy] = await Promise.all([
-      visiting ? afterSalesDay(pool, company, person, agenda.day) : [],
-      whenAvailable("agenda_overdue", () => readOverdueTasks(pool, company, person)),
+      visiting ? afterSalesDay(pool, company, person, agenda.day, shop) : [],
+      whenAvailable("agenda_overdue", () => readOverdueTasks(pool, company, person, shop)),
       whenAvailable("agenda_days", () =>
-        readAgendaDays(pool, company, person, range.from, range.to, visiting),
+        readAgendaDays(pool, company, person, range.from, range.to, visiting, shop),
       ),
     ]);
     const visits = cases.map(
@@ -77,6 +92,7 @@ export async function readDayFor(
         localTime: `${agenda.day}T${row.local_time}`,
         title: plugin?.content.title[locale] ?? "",
         contactName: row.name,
+        colleague: row.colleague ?? null,
         href: `/plugins/${AFTER_SALES}?focus=${row.id}#case-${row.id}`,
       }),
     );

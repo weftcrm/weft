@@ -18,6 +18,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
+  APPOINTMENT_GRANTS,
   BULK_STATUS_GRANT,
   CATALOG_GRANTS,
   CONFIRMATION_GRANTS,
@@ -356,6 +357,7 @@ describe("rollout", () => {
         BULK_STATUS_GRANT,
         DIRECTORY_GRANT,
         ...ROOM_GRANTS,
+        ...APPOINTMENT_GRANTS,
         ...CATALOG_GRANTS,
         ...DEAL_GRANTS,
         ...QUOTE_GRANTS,
@@ -435,6 +437,7 @@ describe("an assignment", () => {
           createdAt: page.rows[0]?.createdAt,
           read: false,
           actorName: "Marco",
+          activity: "task",
         },
       ],
       next: null,

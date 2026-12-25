@@ -11,7 +11,8 @@
 #     scripts/record-mutants.sh [name ...]
 #
 # MUTANT_SUITE is record-permission (the default), checked-lines, larger-card, record-series,
-# sheet-access, linked-records, older-entries or contact-handover.
+# sheet-access, linked-records, older-entries, contact-handover, appointment or
+# shop-agenda.
 
 set -uo pipefail
 
@@ -55,7 +56,7 @@ fi
 results="$(cd "$CORE" && node -e '
   import(`./test/db/${process.env.SUITE}.mutants.ts`).then((suite) => {
     const mutants =
-      suite.HANDOVER_MUTANTS ?? suite.SHEET_MUTANTS ?? suite.CARD_MUTANTS ??
+      suite.SHOP_AGENDA_MUTANTS ?? suite.APPOINTMENT_MUTANTS ?? suite.HANDOVER_MUTANTS ?? suite.SHEET_MUTANTS ?? suite.CARD_MUTANTS ??
       suite.LINE_MUTANTS ?? suite.RECORD_MUTANTS;
     const wanted = process.argv.slice(1);
     for (const name of wanted) if (!mutants[name]) throw Error(`unknown mutant ${name}`);

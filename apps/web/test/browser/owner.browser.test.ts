@@ -2846,7 +2846,7 @@ test.describe("contacts in a real browser", () => {
       const mails = await mailTextsFromWorker(LUCA);
       expect(mails.length, "one email through the outbox").toBe(1);
       const text = mails[0] ?? "";
-      expect(text).toContain("In Weft ti è stato assegnato un compito.");
+      expect(text).toContain("In Weft ti è stato affidato un compito o un appuntamento.");
       for (const value of ["Chiamare", "fornitore", "Paolo", "Marco"]) {
         expect(text.includes(value), `the email holds no ${value}`).toBe(false);
       }

@@ -1740,3 +1740,28 @@ Heavy images are left for later, as a separate signed pack. They can arrive thro
 - The notices of the group join in one row for each person, with the number of contacts. `weft.contact_handover_notice` leaves that row alone when one contact passes on later, and it opens no contact. The erasure of one contact (0148) leaves it too: it says how many contacts passed and names none. The notice of a single contact goes with its contact.
 - An assistant may propose one contact, alone, and never to the person it works for: a contact opens restricted text to who has it. `weft.review_plan` accepts only the exact input that the person reads, so the proposal has no relatives and no group. Taking a contact stays out of the catalogue.
 - Emails in the former person's mailbox stay closed. The owner has not decided yet who may read them.
+
+## A change to an appointment stays on its row
+
+**2026-12-25.** A call or an appointment is moved, cancelled or closed with an outcome, and each change can be undone ([0154](../packages/core/migrations/0154_change_appointment.sql)).
+
+- One action, `core.contact.appointment_changed@1`, and the table of the task changes. Its history, its 365 days, its erasure, its export and its undo already existed. The action of the tasks stays as it was: a task has other operations and an assistant already uses it.
+- The page sends back a fingerprint of what it showed. It follows the content of the row, because Google Calendar, a hand-over and a merge change the row without this action, and the last change, so that a time that comes back is not the same page. **Rejected:** a revision column that each of those writers must remember to change.
+- The worker claims a reminder under the team lock, and a change takes the same lock. So a message is either still in the queue, and the change stops it, or already handed over, and the page says that nobody can call it back.
+- What the customer heard last decides the next reminder. If the time returns to it, nothing goes. If the customer heard another time after it, the first time is sent again.
+- An undone outcome stops the messages it started that have not left. They resume with a new outcome instead of starting again, so the customer never receives the first one twice.
+- An outcome stands in the row only from the start time. Before it, a wrong tap would stop the reminder to the customer.
+- An event born in Google stays there after a cancellation or an outcome: Weft did not write it. The page says so.
+
+## The Agenda of the shop shows what the reader may already read
+
+**2026-12-25.** A person books a call or an appointment for a colleague, passes one that exists, and opens the Agenda of a whole shop ([0155](../packages/core/migrations/0155_shop_agenda.sql)).
+
+- "Whole shop" is what belongs to the contacts of that shop, whoever follows it. It has no right of its own: each row passes the check of the contact page. **Rejected:** a list by colleague, because an appointment whose person lost the right, or left, would be in no list.
+- Who may follow it is an active person of the shop of the contact who may read its activities, and the writer. The database refuses the others too, so an assistant cannot pass this rule. The page tells that some colleagues are missing only to a person who may know the people of the shop, without a name or a number.
+- The marks of the days and the late tasks come from the same rows as the list, so they reveal no hidden contact. A shop in the address that the person may not read opens the first one that they may, without an error that would say that it exists.
+- The choice is in the address and not in the preferences, so a day of the shop can be opened again from the browser history, and the main menu always starts from the own work.
+- A passed appointment is the same row, changed by the action of 0154. The time that the customer heard decides the reminder, not the colleague, so the customer gets one.
+- The notification uses the choice that exists for tasks. A second choice would ask each person the same question twice.
+- The functions of before keep their signature and call the new ones. **Rejected:** a changed signature, because the process checks its grants at each connection and a new process would not start on a database without 0155.
+- The day reads the entries in order and checks the rights only until the page is full, and the marks check each contact once. The measure is in [Testing](./testing.md#the-agenda-of-the-shop-0155_shop_agenda).

@@ -627,6 +627,7 @@ it("hides activities and assigned tasks from a reader at the other site", async 
   };
   const expectedCall = {
     id: rows[1]?.id,
+    revision: rows[1]?.revision,
     contactId: anna,
     contactName: "Anna Bianchi",
     kind: "call",
@@ -636,9 +637,17 @@ it("hides activities and assigned tasks from a reader at the other site", async 
     startsAt: `${DAY}T08:00:00Z`,
     timeZone: "Europe/Rome",
   };
+  const hers = { people: [{ id: giulia.id, name: "Giulia" }], follower: giulia.id };
+  expect(rows[1]?.revision).toBeTruthy();
   expect(rows).toEqual([task, expectedCall]);
   expect(await activities(luca, anna)).toBeNull();
-  expect(await agenda(giulia)).toEqual({ day: DAY, rows: [expectedCall], next: null });
+  expect(await agenda(giulia)).toEqual({
+    day: DAY,
+    rows: [expectedCall],
+    next: null,
+    appointments: { [expectedCall.id ?? ""]: hers },
+    outcomes: [],
+  });
   expect(await agenda(luca)).toEqual({ day: DAY, rows: [], next: null });
   expect(await agenda(owner)).toEqual({ day: DAY, rows: [], next: null });
 
@@ -703,9 +712,17 @@ it("rejects a DST gap and resolves a repeated local time to its first instant", 
   expect(view).toEqual({
     day: fall,
     next: null,
+    appointments: {
+      [view.rows[0]?.id ?? ""]: {
+        people: [{ id: giulia.id, name: "Giulia" }],
+        follower: giulia.id,
+      },
+    },
+    outcomes: [],
     rows: [
       {
         id: view.rows[0]?.id,
+        revision: expect.any(String),
         contactId: anna,
         contactName: "Anna Bianchi",
         title: "Prima occorrenza",
@@ -732,6 +749,7 @@ it("rejects a DST gap and resolves a repeated local time to its first instant", 
     expect(torinoAgenda.rows).toEqual([
       {
         id: torinoAgenda.rows[0]?.id,
+        revision: expect.any(String),
         contactId: paolo,
         contactName: "Paolo Bianchi",
         title: "Incontro",
@@ -787,7 +805,13 @@ it("moves activities and tasks on merge and restores exactly the moved rows on u
   expect((await agenda(luca, day)).rows).toEqual(survivor);
   expect((await activities(owner, survivorId))?.rows).toEqual([
     ...survivor,
-    ...original.map((row) => ({ ...row, contactId: survivorId, contactName: "Paolo Esempio" })),
+    // What a page saw before the merge is not true any more for the call.
+    ...original.map((row) => ({
+      ...row,
+      contactId: survivorId,
+      contactName: "Paolo Esempio",
+      ...(row.kind === "call" ? { revision: expect.not.stringContaining(row.revision ?? "") } : {}),
+    })),
   ]);
   await addContactActivity(business, company, owner, survivorId, {
     ...call,
@@ -996,8 +1020,9 @@ it("bounds exact grant checks for 20000 hidden agenda and contact rows", async (
     title: "Richiamo di Paolo",
     localTime: "2034-02-01T10:00",
   });
-  const expected = await activities(luca, survivor);
-  expect(expected?.rows.map(({ title }) => title)).toEqual(["Richiamo di Paolo"]);
+  const { appointments, ...expected } = (await activities(luca, survivor)) ?? { rows: [] };
+  expect(Object.keys(appointments ?? {})).toEqual(expected.rows.map(({ id }) => id));
+  expect(expected.rows.map(({ title }) => title)).toEqual(["Richiamo di Paolo"]);
   const ago = performance.now();
   await admin.query(
     `insert into weft.activities
@@ -1041,7 +1066,8 @@ it("bounds exact grant checks for 20000 hidden agenda and contact rows", async (
         counts: counts.rows,
         fixtureMs: start - ago,
       });
-      expect(counts.rows).toEqual([{ name: "visible_fields", calls: 3 }]);
+      // One for each name in the choice of who follows a call, and none for a row.
+      expect(counts.rows).toEqual([{ name: "visible_fields", calls: 6 }]);
     });
   } finally {
     await pool.end();

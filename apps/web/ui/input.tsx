@@ -79,7 +79,7 @@ export function Select({
 }: {
   name: string;
   label: string;
-  hint?: string;
+  hint?: string | undefined;
   options: readonly { value: string; label: string }[];
   defaultValue?: string;
   required?: boolean;

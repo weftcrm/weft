@@ -13,6 +13,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { loadShippedMigrations, migrate } from "../../src/admin.ts";
 import { asViewer } from "../../src/contacts.ts";
 import {
+  APPOINTMENT_GRANTS,
   BULK_STATUS_GRANT,
   CATALOG_GRANTS,
   CONFIRMATION_GRANTS,
@@ -254,7 +255,8 @@ describe("rollout", () => {
               !HANDOVER_GRANTS.includes(grant) &&
               grant !== BULK_STATUS_GRANT &&
               grant !== DIRECTORY_GRANT &&
-              !ROOM_GRANTS.includes(grant),
+              !ROOM_GRANTS.includes(grant) &&
+              !APPOINTMENT_GRANTS.includes(grant),
           )
           .sort(),
       );

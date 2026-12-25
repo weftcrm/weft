@@ -85,35 +85,35 @@ const NOTIFICATION_TEXTS: Record<
   { subject: string; body: (link: string) => string }
 > = {
   en: {
-    subject: "A task was assigned to you · Weft",
+    subject: "A task or an appointment was given to you · Weft",
     body: (link) =>
       [
-        "A task in Weft was assigned to you.",
+        "A task or an appointment in Weft was given to you.",
         "",
         "Open it in Weft. You may be asked to sign in first:",
         "",
         link,
         "",
-        "This email carries no details of the task: Weft shows them only to people who may see them.",
+        "This email carries no details: Weft shows them only to people who may see them.",
         "",
-        "You receive it because you turned on email for assigned tasks. You can turn it off in Weft, under Notifications.",
+        "You receive it because you turned on email for the tasks and appointments given to you. You can turn it off in Weft, under Notifications.",
         "",
         "Weft",
       ].join("\n"),
   },
   it: {
-    subject: "Ti è stato assegnato un compito · Weft",
+    subject: "Ti è stato affidato un compito o un appuntamento · Weft",
     body: (link) =>
       [
-        "In Weft ti è stato assegnato un compito.",
+        "In Weft ti è stato affidato un compito o un appuntamento.",
         "",
         "Aprilo in Weft. Potrebbe esserti chiesto di entrare prima:",
         "",
         link,
         "",
-        "Questa email non contiene dettagli del compito: Weft li mostra solo a chi può vederli.",
+        "Questa email non contiene dettagli: Weft li mostra solo a chi può vederli.",
         "",
-        "La ricevi perché hai attivato le email per i compiti assegnati. Puoi disattivarle in Weft, in Notifiche.",
+        "La ricevi perché hai attivato le email per i compiti e gli appuntamenti che ti vengono affidati. Puoi disattivarle in Weft, in Notifiche.",
         "",
         "Weft",
       ].join("\n"),
