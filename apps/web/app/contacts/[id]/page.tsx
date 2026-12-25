@@ -36,6 +36,7 @@ import {
   personalDocuments,
   personRights,
   type ReminderState,
+  readSiteRequests,
   webReminderStatuses,
 } from "@weft/core";
 import type { Metadata } from "next";
@@ -99,6 +100,7 @@ import {
   readContactStatusFor,
   readNeighbours,
   viewer,
+  whenAvailable,
 } from "../read";
 import { Activities } from "./activities";
 import { ConsentControls } from "./consent";
@@ -754,6 +756,7 @@ export default async function ContactPage({
     handover,
     details,
     documents,
+    siteRequests,
   ] = await Promise.all([
     readContactStatusFor(person, contact.id),
     readContactDuplicatesFor(person, contact.id),
@@ -771,6 +774,11 @@ export default async function ContactPage({
     readContactHandoverFor(person, contact.id, giveTo),
     readContactDetailsFor(person, contact.id),
     pool && companyId ? personalDocuments(pool, companyId, person, contact.id).catch(() => []) : [],
+    pool && companyId
+      ? whenAvailable("web_requests_for", () =>
+          readSiteRequests(pool, companyId, person, contact.id),
+        )
+      : undefined,
   ]);
   const dealBundle = loadedDeals;
   const quoteBundle = loadedQuotes;
@@ -903,6 +911,7 @@ export default async function ContactPage({
                 activities={firstActivities ?? null}
                 status={status}
                 files={files ?? null}
+                requests={siteRequests ?? []}
                 now={now}
               />
               <PersonalDocuments

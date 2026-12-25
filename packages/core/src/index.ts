@@ -294,6 +294,7 @@ export {
   SIGN_IN_PASSWORD_REFUSED_REF,
   SITE_CREATED_REF,
   SITE_HOURS_SET_REF,
+  SITE_KEY_SET_REF,
   TWO_FACTOR_CODE_REFUSED_REF,
   TWO_FACTOR_ENROLLED_REF,
   TWO_FACTOR_ENROLMENT_REFUSED_REF,
@@ -1344,6 +1345,20 @@ export {
   setSiteHours,
   siteHours,
 } from "./site-hours.ts";
+export {
+  changeSiteKey,
+  readSiteKeys,
+  readSiteRequests,
+  receiveSiteContact,
+  SITE_KEY_GRACE,
+  type SiteKeyChange,
+  SiteKeyStaleError,
+  type SiteKeyView,
+  type SiteRequest,
+  type SiteRequestDetails,
+  siteRequest,
+  webTick,
+} from "./site-key.ts";
 export {
   addSmsOpposition,
   disconnectSms,

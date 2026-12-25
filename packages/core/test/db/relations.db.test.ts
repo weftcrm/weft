@@ -19,6 +19,7 @@ import {
   QUOTE_GRANTS,
   ROOM_GRANTS,
   SITE_HOURS_GRANTS,
+  SITE_KEY_GRANTS,
 } from "../../src/grants.ts";
 import {
   ActionDeniedError,
@@ -585,6 +586,7 @@ it("keeps the S16 SQL contract and undoes a populated merge after upgrading from
       ...ROOM_GRANTS,
       ...APPOINTMENT_GRANTS,
       ...SITE_HOURS_GRANTS,
+      ...SITE_KEY_GRANTS,
       ...CATALOG_GRANTS,
       ...CONFIRMATION_GRANTS,
       ...DEAL_GRANTS,

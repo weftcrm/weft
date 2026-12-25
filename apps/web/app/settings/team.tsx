@@ -26,16 +26,19 @@ import {
   readRoles,
   readRoleTemplates,
   readSiteHours,
+  readSiteKeys,
   readSites,
   readTeam,
   readTeamAccess,
   SITE_CREATED_REF,
   type Site,
   type SiteHoursView,
+  type SiteKeyView,
   type TeamMember,
 } from "@weft/core";
 import type { Connection } from "@weft/core/assistants";
 import { useId } from "react";
+import type { Locale } from "../../i18n/locale";
 import type { MessageKey, Translate } from "../../i18n/translate";
 import { instanceCompanyId } from "../../lib/company";
 import { CONTACTS_PATH, givesContacts } from "../../lib/contacts";
@@ -61,6 +64,7 @@ import {
 import { Connections } from "./assistants";
 import { People } from "./people";
 import { SiteHoursPart } from "./site-hours";
+import { SiteKeyPart } from "./site-key";
 
 interface Team {
   bundles: Bundle[];
@@ -72,6 +76,8 @@ interface Team {
   templates: Omit<Bundle, "scope">[];
   /** The opening hours of the sites that the person may change. */
   hours: readonly SiteHoursView[];
+  /** The keys of their websites. */
+  keys: readonly SiteKeyView[];
 }
 
 /**
@@ -86,7 +92,7 @@ export async function readTeamFor(person: PersonActor): Promise<Team | undefined
   const companyId = instanceCompanyId();
   if (pool === undefined || companyId === undefined) return undefined;
   try {
-    const [bundles, members, sites, roles, access, requirements, templates, hours] =
+    const [bundles, members, sites, roles, access, requirements, templates, hours, keys] =
       await Promise.all([
         readBundles(pool, companyId, person),
         readTeam(pool, companyId, person),
@@ -96,8 +102,19 @@ export async function readTeamFor(person: PersonActor): Promise<Team | undefined
         readRoleRequirements(pool, companyId, person),
         readRoleTemplates(pool, companyId, person),
         whenAvailable("site_hours_for", () => readSiteHours(pool, companyId, person)),
+        whenAvailable("site_keys_for", () => readSiteKeys(pool, companyId, person)),
       ]);
-    return { bundles, members, sites, roles, access, requirements, templates, hours: hours ?? [] };
+    return {
+      bundles,
+      members,
+      sites,
+      roles,
+      access,
+      requirements,
+      templates,
+      hours: hours ?? [],
+      keys: keys ?? [],
+    };
   } catch (error) {
     if ((error as { code?: unknown } | null)?.code === "42501") return undefined;
     throw error;
@@ -291,7 +308,7 @@ export function TeamSection({
   team: Team;
   audit?: boolean;
   connections?: Connection[];
-  locale?: string;
+  locale?: Locale;
   done: TeamDone | undefined;
   error: TeamError | undefined;
 }) {
@@ -354,6 +371,11 @@ export function TeamSection({
         t={t}
         locale={locale}
         views={team.hours}
+        names={new Map(sites.map((item) => [item.id, item.name]))}
+      />
+      <SiteKeyPart
+        locale={locale}
+        views={team.keys}
         names={new Map(sites.map((item) => [item.id, item.name]))}
       />
 

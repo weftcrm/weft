@@ -556,6 +556,7 @@ describe("auth acceptance gate on the web", () => {
       "/api/connectors/openwa",
       "/api/connectors/sms",
       "/api/connectors/whatsapp",
+      "/api/site/contact",
       "/appearance",
       "/appearance/font",
       "/consent",

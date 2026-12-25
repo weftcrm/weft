@@ -737,9 +737,9 @@ export const exclusions = [
     "signIn setUpOwner requestReset resetPassword changeOwnPasswordAction changeThresholdsAction unlockAction sign-out two-factor/enrol two-factor/recover two-factor/verify api/auth/[...all]",
   ),
   exclude(
-    "Create people and sites, set the opening hours of a site, change account state, reset verification and manage role policies in Settings. Changes to your own roles or sites require the web app.",
-    "site.created site.hours_set role.created person.created person.deactivated person.reactivated person.second_factor_reset role.second_factor_set assistant.revoked",
-    "addPerson addRole addSite saveSiteHoursAction deactivateAction reactivateAction resetSecondFactorAction setRequirementAction",
+    "Create people and sites, set the opening hours of a site and the key of its website, change account state, reset verification and manage role policies in Settings. Changes to your own roles or sites require the web app.",
+    "site.created site.hours_set site.key_set role.created person.created person.deactivated person.reactivated person.second_factor_reset role.second_factor_set assistant.revoked",
+    "addPerson addRole addSite saveSiteHoursAction siteKeyAction api/site/contact deactivateAction reactivateAction resetSecondFactorAction setRequirementAction",
     ["person.roles_set.self", "person.sites_set.self"],
   ),
   exclude(

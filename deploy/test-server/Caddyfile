@@ -67,6 +67,11 @@
 	request_body @webhook {
 		max_size 1048576
 	}
+	# No size limit here: without a key this address must answer as one that does not exist.
+	@website path /api/site/contact
+	timeouts @website {
+		read_timeout 10s
+	}
 	@limited path /mcp /oauth/* /confirm/*
 	timeouts @limited {
 		read_timeout 30s
