@@ -1,0 +1,38 @@
+#!/usr/bin/env node
+// SPDX-License-Identifier: AGPL-3.0-only
+// Takes away one guard of the payment forms at a time and checks that a test notices
+// (wiki/testing.md). It changes files of this checkout and puts them back, so run it where nobody
+// else works. It needs no database.
+//
+//   node scripts/payment-form-mutants.mjs [row...]
+import { runMutants } from "./run-mutants.mjs";
+
+const FORM = "apps/web/app/vendite/quotes/payment-form.tsx";
+const ACTIONS = "apps/web/app/vendite/quotes/actions.ts";
+const PAGE = "apps/web/app/vendite/quotes/payments.tsx";
+const test = ["apps/web", "unit", "test/payment-form.test.tsx"];
+
+const IMPORTED = "keeps a refused payment of an imported order";
+const REVERSAL = "keeps a refused reversal";
+const NATIVE = "keeps a refused payment of a quote of Weft";
+const REQUEST = "sends the same request again";
+const GONE = "when a colleague paid the rest";
+const KEPT = "values[name] ?? defaultValue";
+const CHOSEN = "defaultValue={values[name]}";
+const LIST = '"operation amount paidOn means account movement reason count details"';
+
+runMutants({
+  "typed-imported": [[[FORM, KEPT, "defaultValue"]], test, IMPORTED],
+  "typed-native": [[[FORM, KEPT, "defaultValue"]], test, NATIVE],
+  "chosen-imported": [[[FORM, CHOSEN, ""]], test, REVERSAL],
+  "chosen-native": [[[FORM, CHOSEN, ""]], test, NATIVE],
+  "operation-native": [[[ACTIONS, LIST, LIST.replace("operation ", "")]], test, NATIVE],
+  "reason-imported": [[[ACTIONS, LIST, LIST.replace(" reason", "")]], test, REVERSAL],
+  open: [[[FORM, "forms.includes(refused)}", "false}"]], test, REVERSAL],
+  focus: [[[FORM, "notice.current?.focus()", "undefined"]], test, IMPORTED],
+  place: [[[FORM, "!forms.includes(state.refused)", "true"]], test, IMPORTED],
+  gone: [[[FORM, "!forms.includes(state.refused)", "false"]], test, GONE],
+  listed: [[[PAGE, '? ["receipt"]', "? []"]], test, IMPORTED],
+  request: [[[FORM, "(mine && state.request) || request", "request"]], test, REQUEST],
+  conflict: [[[ACTIONS, "request: taken ? undefined : ", "request: "]], test, REQUEST],
+});

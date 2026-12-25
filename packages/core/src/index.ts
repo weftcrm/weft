@@ -1126,12 +1126,17 @@ export {
   type WaitingPart,
 } from "./order-production.ts";
 export {
+  type HistoricPaymentInput,
   instalments,
+  PAYMENT_MEANS,
   type PaymentInput,
   type PaymentView,
   paymentBalance,
+  postHistoricPayment,
   postPayment,
+  REVERSAL_REASONS,
   readPayments,
+  reversiblePayments,
 } from "./payments.ts";
 export {
   confirmPluginDocument,

@@ -9134,9 +9134,15 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       const receive = async (amount: string) => {
         const form = section.locator("[data-movement]");
         await form.locator('input[name="amount"]').fill(amount);
+        await form.locator('select[name="means"]').selectOption({ label: "Carta" });
         await form.getByRole("checkbox").check();
         await form.getByRole("button").tap();
       };
+      await receive("180,01");
+      const taken = section.locator("[data-movement]");
+      await expect(taken.getByRole("alert")).toBeFocused();
+      await expect(taken.locator('input[name="amount"]')).toHaveValue("180,01");
+      await expect(taken.locator('select[name="means"]')).toHaveValue("card");
       await receive("16,00");
       await expect(section).toContainText("Residuo 164,00 EUR");
       await page.setViewportSize({ width: 768, height: 1024 });
@@ -9152,6 +9158,100 @@ test("S42 accepts a sale across two sites on a fresh install", async ({ browser 
       await expect(section).toContainText("Residuo 0,00 EUR");
       if (viewport) await page.setViewportSize(viewport);
       await expect(page.locator("[data-quote-print]")).toHaveCount(0);
+    });
+    await test.step("payment on an imported order and its reversal", async () => {
+      const token = decodeURIComponent((await sessionToken(admin)) ?? "").split(".")[0];
+      if (!token) throw new Error("Missing session");
+      const runtime = createPool(database);
+      const business = createPool(acceptanceDatabase("WEFT_BUSINESS_DATABASE_URL"), {
+        role: BUSINESS_ROLE,
+      });
+      try {
+        const id = await withCompany(runtime, company, async (client) => {
+          const found = await client.query<{ id: string }>(
+            "select id from weft_auth.users where email=$1",
+            [ownerEmail],
+          );
+          return found.rows[0]?.id ?? "";
+        });
+        const actor: PersonActor = {
+          kind: "user",
+          id,
+          credential: { kind: "web", session: token },
+        };
+        const session = await openImportSession(business, company, actor, {
+          source: "old_shop",
+          adapterKind: "sales",
+          batchKey: "orders",
+        });
+        await importSalesRevision(business, company, actor, session, {
+          ...sampleSalesRevision(id, [contact.split("/").at(-1) ?? ""]),
+          sourceTable: "orders",
+          sourceKey: "1",
+        });
+        await closeImportSession(business, company, actor, session, "completed");
+      } finally {
+        await business.end();
+        await runtime.end();
+      }
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.goto("/vendite/quotes?number=ORD-2019/0031");
+      await page.locator('a[href*="history="]').first().tap();
+      const section = page.locator("#payments");
+      await expect(section).toContainText("Totale 11,02 EUR · Incassato 0,00 EUR");
+      const address = page.url();
+      const collect = section.locator("[data-movement]");
+      await collect.getByLabel(/Importo/).fill("10,00");
+      await collect.getByLabel("Data del pagamento").fill("2024-02-29");
+      await collect.getByLabel("Mezzo di pagamento").selectOption({ label: "Assegno" });
+      await collect.getByRole("checkbox").check();
+      await collect.getByRole("button", { name: "Registra incasso" }).tap();
+      await expect(section.getByRole("status")).toHaveText("Modifica salvata.");
+      await expect(section).toContainText("Residuo 1,02 EUR");
+      await expect(section.getByRole("listitem")).toContainText(
+        /29\/02\/2024 .* 10,00 EUR .* Assegno/,
+      );
+      // The reversal, with the keyboard alone on a computer.
+      await page.setViewportSize({ width: 1440, height: 900 });
+      const undo = section.locator("[data-reverse]");
+      await undo.locator("summary").press("Enter");
+      await undo.getByLabel("Incasso da stornare").selectOption({ index: 1 });
+      await undo.getByLabel(/Importo/).fill("4");
+      await undo.getByLabel("Mezzo di pagamento").selectOption({ label: "Contanti" });
+      await undo.getByLabel("Motivo").selectOption({ label: "Denaro restituito al cliente" });
+      await undo.getByRole("checkbox").press("Space");
+      await undo.getByRole("button", { name: "Storna un incasso" }).press("Enter");
+      await expect(section).toContainText("Residuo 5,02 EUR");
+      await expect(section).toContainText("storna l'incasso del 29/02/2024, 10,00 EUR");
+      // Above the balance nothing is saved, and the order stays open with the reason.
+      await collect.getByLabel(/Importo/).fill("5,03");
+      await collect.getByLabel("Mezzo di pagamento").selectOption({ label: "Carta" });
+      await collect.getByRole("checkbox").check();
+      await collect.getByRole("button").click();
+      await expect(collect.getByRole("alert")).toContainText("Non è stato registrato nulla.");
+      await expect(collect.getByRole("alert")).toBeFocused();
+      await expect(collect.getByLabel(/Importo/)).toHaveValue("5,03");
+      await expect(collect.getByLabel("Mezzo di pagamento")).toHaveValue("card");
+      // So does a reversal, in the part that was open. No value is in the address.
+      if (!(await undo.evaluate((part) => (part as HTMLDetailsElement).open)))
+        await undo.locator("summary").press("Enter");
+      await undo.getByLabel("Incasso da stornare").selectOption({ index: 1 });
+      await undo.getByLabel(/Importo/).fill("6,01");
+      await undo.getByLabel("Data del pagamento").fill("2024-03-01");
+      await undo.getByLabel("Mezzo di pagamento").selectOption({ label: "Contanti" });
+      await undo.getByLabel("Motivo").selectOption({ label: "Pagamento non andato a buon fine" });
+      await undo.getByRole("checkbox").check();
+      await undo.getByRole("button").click();
+      await expect(undo.getByRole("alert")).toBeFocused();
+      await expect(undo.getByLabel(/Importo/)).toHaveValue("6,01");
+      await expect(undo.getByLabel("Data del pagamento")).toHaveValue("2024-03-01");
+      await expect(undo.getByLabel("Motivo")).toHaveValue("uncleared");
+      await expect(undo.getByRole("checkbox")).not.toBeChecked();
+      expect(page.url()).toBe(address);
+      await expect(section).toContainText("Residuo 5,02 EUR");
+      if (viewport) await page.setViewportSize(viewport);
+      await page.goto(quote);
     });
     const { pdf, signed } =
       await test.step("5. Giulia prints and accepts with the signed sheet", async () => {

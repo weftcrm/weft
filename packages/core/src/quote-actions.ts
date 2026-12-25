@@ -596,10 +596,18 @@ export interface PaymentCall {
 }
 
 function paymentAction(
-  id: "core.payment.recorded" | "core.bank_account.added" | "core.bank_account.archived",
+  id:
+    | "core.payment.recorded"
+    | "core.payment.historic_recorded"
+    | "core.bank_account.added"
+    | "core.bank_account.archived",
 ): ActionDef<PaymentCall, string> {
-  const movement = id === "core.payment.recorded";
-  const target = movement ? "quote" : "company";
+  const [target, field, post] =
+    id === "core.payment.recorded"
+      ? (["quote", "lines", "post_payment"] as const)
+      : id === "core.payment.historic_recorded"
+        ? (["contact", "activities", "post_historic_payment"] as const)
+        : (["company", "bank_accounts", "post_payment"] as const);
   return {
     id,
     version: 1,
@@ -609,7 +617,7 @@ function paymentAction(
       grant: {
         resource: target,
         operation: "update",
-        fields: [movement ? "lines" : "bank_accounts"],
+        fields: [field],
       },
     },
     undo: {
@@ -617,7 +625,7 @@ function paymentAction(
       reason: "Payments require explicit reversals and bank accounts are archived.",
     },
     content: KEEP,
-    statements: { post: "select weft.post_payment($1,$2,$3,$4) as receipt" },
+    statements: { post: `select weft.${post}($1,$2,$3,$4) as receipt` },
     async run(data, call) {
       await requireSalesBarrier();
       const { item, request, data: entry } = call.input;
@@ -909,6 +917,7 @@ const SHARE_TEXT_DECIDED_ACTION: ActionDef<{
 
 export const QUOTE_ACTIONS = Object.freeze([
   paymentAction("core.payment.recorded"),
+  paymentAction("core.payment.historic_recorded"),
   paymentAction("core.bank_account.added"),
   paymentAction("core.bank_account.archived"),
   ORDER_COMPLETED_ACTION,

@@ -66,7 +66,7 @@ Additional imported owners must enroll their second factor on first sign-in. As 
 
 ## Private originals
 
-Stop the app before upgrading from `0077_private_assets` through `0159_contact_details`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
+Stop the app before upgrading from `0077_private_assets` through `0160_collect_imported`. Restart with the updated business grants and refresh the runner report. Assign every linked site to the reader, including owners. A private download checks membership again on each chunk.
 
 Open a version 1 `private_assets` session and call `importAsset` in `packages/core/src/import/assets.ts`. Supply the source table and key, original author and timestamp, subject IDs, purpose (`operational` or `consent`), display name, bytes and SHA-256 digest. The adapter verifies the digest. The company limit defaults to 64 MiB. An owner with import rights and two-factor authentication can call `setAssetImportLimit(pool, company, owner, bytes)`. Over-limit rows fail with `file_too_big` without truncation. Lowering the limit leaves existing downloads available and identical replays return `skipped`. Each limit change records the old and new byte counts in the company audit. Ordinary contact uploads retain their 8 MiB cap.
 
@@ -111,13 +111,15 @@ An order can stand alone. To link it to an imported quote revision, supply its `
 
 A new revision returns `applied`. Replaying identical input for the same source, table and key returns `skipped`. Changed input returns `conflict` and leaves the original intact. For reconciliation, both applied and skipped receipts report `lineGrossGapMinor`, the sum of line gross amounts minus the document gross, or `null` without document prices. Keep the original totals even when rounding leaves a gap.
 
-Historical records are read-only. After a contact merge, look up history on the surviving contact. Lists, previews and copies require access to every subject and permission to read the title and lines. Consent-dependent records stay closed pending proof. PDF copies render on demand from the selected revision without storing a print action. No MCP tools expose this import or history.
+Historical documents are read-only. After a contact merge, look up history on the surviving contact. Lists, previews and copies require access to every subject and permission to read the title and lines. Consent-dependent records stay closed pending proof. PDF copies render on demand from the selected revision without storing a print action. No MCP tools expose this import or history.
 
 ## Payments
 
 After migration `0088_payments`, open a version 1 `payments` session. Use `importPayment` with the original `authorId`, `createdAt`, `sourceTable` and `sourceKey`. Import each `account` with its printable `details` and optional `archived` flag. Keep the returned target ID.
 
-Import `receipt`, `void`, `plan` and `reversal` entries against the target `revision` from the sales import. Supply positive integer minor units as an `amount` string. Plans also take a `count`. Movements can reference an `account` target ID. Import receipts before reversals. Voided payments contribute zero. Replaying a source key returns the existing receipt or a conflict if the input changed. Historical orders remain read-only.
+Import `receipt`, `void`, `plan` and `reversal` entries against the target `revision` from the sales import. Supply positive integer minor units as an `amount` string. Plans also take a `count`. Movements can reference an `account` target ID. Import receipts before reversals. Voided payments contribute zero. Replaying a source key returns the existing receipt or a conflict if the input changed. Imported entries carry no means of payment, and Weft shows **means not recorded**.
+
+After the migration `collect_imported`, people [record new payments on an imported order](/docs/sales/quotes#payments-on-an-imported-order) in the web app. They go on the row that holds the imported ones, so import the payments of an order before the shop starts to collect on it. The document and the imported entries do not change.
 
 ## After-sales cases
 

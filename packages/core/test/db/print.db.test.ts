@@ -1034,6 +1034,8 @@ describe("signed quote", () => {
     const deposit = {
       kind: "receipt",
       amount: "2000",
+      means: "card",
+      paidOn: "2024-02-29",
       account: null,
       revision: quote,
       confirmed: true,

@@ -710,13 +710,18 @@ export function createActionRegistry(definitions: readonly ActionDef[]): ActionR
             if (
               [
                 "core.payment.recorded",
+                "core.payment.historic_recorded",
                 "core.bank_account.added",
                 "core.bank_account.archived",
               ].includes(checked.info.id)
             ) {
               const entry = input as PaymentCall;
+              const claim =
+                checked.info.id === "core.payment.historic_recorded"
+                  ? "claim_historic_payment"
+                  : "claim_payment";
               const result = await client.query<{ saved: string | null }>(
-                "select weft.claim_payment($1,$2,$3,$4) as saved",
+                `select weft.${claim}($1,$2,$3,$4) as saved`,
                 [call.id, entry.item, entry.request, entry.data],
               );
               const saved = result.rows[0]?.saved;
