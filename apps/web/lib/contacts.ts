@@ -9,6 +9,8 @@ import {
   CONTACT_FIELDS,
   CONTACT_LIMITS,
   type ContactChannel,
+  type ContactDetailChange,
+  type ContactDetailField,
   type ContactField,
   type ContactFilters,
   ContactInputError,
@@ -74,6 +76,7 @@ export const CONTACT_DONE = [
   "revoked",
   "handed_over",
   "taken",
+  "corrected",
 ] as const;
 export type ContactDone = (typeof CONTACT_DONE)[number];
 
@@ -98,6 +101,9 @@ export const CONTACT_ERRORS = [
   "passed",
   "family",
   "stays",
+  "changed",
+  "held",
+  "kind_closed",
   "failed",
   "disk_full",
   "disk_stale",
@@ -206,6 +212,38 @@ export function readHandoverForm(form: FormData): HandoverInput | undefined {
   const ids = [from, to, ...family.flatMap((member) => [member.id, member.from])];
   if (family.length > HANDOVER_FAMILY_LIMIT || !ids.every((id) => UUID.test(id))) return undefined;
   return { from, to, reason: "given", family };
+}
+
+const WAS = /^was:((name|kind|source|address|email|phone)(?::([0-9a-f-]{36}))?)$/;
+
+/** Every field of the form of a correction, with the value the person read ("was:" and its name). */
+export function readDetailsForm(form: FormData): ContactDetailChange[] {
+  return [...form].flatMap(([key, was]) => {
+    const [, name, field, id] = WAS.exec(key) ?? [];
+    if (name === undefined || typeof was !== "string" || !form.has(name)) return [];
+    return [
+      {
+        field: field as ContactDetailField,
+        ...(id === undefined ? {} : { id }),
+        from: was || null,
+        to: text(form, name),
+      },
+    ];
+  });
+}
+
+/** The probes of a correction: only what is new, one for each address or number. */
+export function readDetailsProbes(form: FormData): DuplicateProbe[] {
+  const fresh = (kind: ContactDetailField) =>
+    readDetailsForm(form)
+      .filter(({ field, from, to }) => field === kind && to && to !== from)
+      .map(({ to }) => to as string);
+  const [names, emails, phones] = [fresh("name"), fresh("email"), fresh("phone")];
+  return Array.from({ length: Math.max(names.length, emails.length, phones.length) }, (_, at) => ({
+    name: names[at] ?? "",
+    email: emails[at] ?? "",
+    phone: phones[at] ?? "",
+  }));
 }
 
 /** A note for a contact from its form; or the problem. */

@@ -68,7 +68,6 @@ import { command } from "../../../ui/page-commands";
 import { RecordAssistant } from "../../../ui/record-assistant";
 import { Room } from "../../../ui/room";
 import { Submit } from "../../../ui/submit";
-import { changePhoneAction } from "../../history/actions";
 import { HistorySection } from "../../history/section";
 import { FlowDialog } from "../../plugins/flow-dialog";
 import { erasePersonAction } from "../../records/actions";
@@ -91,6 +90,7 @@ import {
   type ContactFilesPart,
   type ContactStatusPart,
   readContactActivitiesFor,
+  readContactDetailsFor,
   readContactDuplicatesFor,
   readContactFilesFor,
   readContactFor,
@@ -102,6 +102,7 @@ import {
 } from "../read";
 import { Activities } from "./activities";
 import { ConsentControls } from "./consent";
+import { EditContact } from "./edit";
 import { FileLinkOnce } from "./files/link";
 import { Give } from "./give";
 import { ActivityFeed, NoteForm, Upcoming } from "./overview";
@@ -128,15 +129,15 @@ function Details({
   t,
   contact,
   time,
-  canEditPhone,
   query,
+  edit,
   give,
 }: {
   t: Translate;
   contact: ContactDetail;
   time: Intl.DateTimeFormat;
-  canEditPhone: boolean;
   query: Query;
+  edit: ReactNode;
   give: ReactNode;
 }) {
   const hidden = t("contacts.hidden");
@@ -154,10 +155,8 @@ function Details({
     [t("contacts.field.createdBy"), contact.createdByName ?? hidden],
     [t("contacts.field.createdAt"), time.format(contact.createdAt)],
   ];
-  const result = errorKey(["saved", "denied", "phone"], query.phoneAnswer);
+  const done = errorKey(CONTACT_DONE, query.done);
   const refused = errorKey(CONTACT_ERRORS, query.handover);
-  const moved = errorKey(CONTACT_DONE, query.done);
-  const phones = contact.channels.filter((channel) => channel.kind === "phone");
   const bothHidden = contact.hidden.includes("email") && contact.hidden.includes("phone");
   return (
     <section
@@ -169,61 +168,12 @@ function Details({
         <h2 className="room__heading" id="contact-details">
           <DataHeading label={t("contacts.data")} />
         </h2>
-        {canEditPhone && phones.length ? (
-          <RecordDialog
-            id="edit"
-            label={t("history.phone.edit")}
-            close={t("shell.shortcuts.close")}
-            trigger={
-              <>
-                {t("contacts.edit")}
-                <span className="keys" aria-hidden="true">
-                  <kbd>E</kbd>
-                </span>
-              </>
-            }
-          >
-            <h2 className="room__heading">{t("history.phone.edit")}</h2>
-            {phones.map((channel) => (
-              <form
-                key={channel.id}
-                className="form"
-                action={changePhoneAction}
-                data-quick-submit=""
-              >
-                <input type="hidden" name="record" value={contact.id} />
-                <input type="hidden" name="channel" value={channel.id} />
-                <Input
-                  name="phone"
-                  label={t("history.phone.number")}
-                  type="tel"
-                  autoComplete="off"
-                  defaultValue={channel.value}
-                  maxLength={CONTACT_LIMITS.phone}
-                />
-                <Submit label={t("history.phone.save")} primary />
-              </form>
-            ))}
-          </RecordDialog>
-        ) : null}
+        {edit}
       </div>
-      {result ? (
-        <p
-          className={result === "saved" ? "form__notice" : "form__error"}
-          role={result === "saved" ? "status" : "alert"}
-        >
-          {t(`history.phone.${result}`)}
-          {result === "saved" ? (
-            <>
-              {" "}
-              <a href="#record-history">{t("contacts.history")}</a>
-            </>
-          ) : null}
-        </p>
-      ) : null}
-      {moved === "handed_over" || moved === "taken" ? (
+      {done === "handed_over" || done === "taken" || done === "corrected" ? (
         <p className="form__notice" role="status">
-          {t(`contacts.done.${moved}`)}
+          {t(`contacts.done.${done}`)}{" "}
+          {done === "corrected" ? <a href="#record-history">{t("contacts.history")}</a> : null}
         </p>
       ) : null}
       <FormError
@@ -802,6 +752,7 @@ export default async function ContactPage({
     loadedQuotes,
     consents,
     handover,
+    details,
     documents,
   ] = await Promise.all([
     readContactStatusFor(person, contact.id),
@@ -818,6 +769,7 @@ export default async function ContactPage({
     quoteRead,
     pool && companyId ? consentOptions(pool, companyId, person, contact.id).catch(() => []) : [],
     readContactHandoverFor(person, contact.id, giveTo),
+    readContactDetailsFor(person, contact.id),
     pool && companyId ? personalDocuments(pool, companyId, person, contact.id).catch(() => []) : [],
   ]);
   const dealBundle = loadedDeals;
@@ -847,7 +799,6 @@ export default async function ContactPage({
     status === null ? undefined : status.statuses.find((item) => item.id === status.view.statusId);
   const email = contact.channels.find((channel) => channel.kind === "email");
   const phone = contact.channels.find((channel) => channel.kind === "phone");
-  const editable = !!(history?.canEditPhone && phone);
   const done = errorKey(CONTACT_DONE, query.done);
   const back = neighbours?.back ?? CONTACTS_PATH;
   const now = new Date();
@@ -995,8 +946,12 @@ export default async function ContactPage({
                 t={t}
                 contact={contact}
                 time={time}
-                canEditPhone={editable}
                 query={query}
+                edit={
+                  details ? (
+                    <EditContact t={t} contact={contact} open={details} back={back} />
+                  ) : null
+                }
                 give={
                   handover ? (
                     <Give t={t} contact={contact.id} back={back} view={handover} to={giveTo} />
@@ -1284,7 +1239,7 @@ export default async function ContactPage({
               ),
             }}
             status={status?.view.canSet ? t("contacts.status.submit") : null}
-            edit={editable ? t("history.phone.edit") : null}
+            edit={details ? t("contacts.edit.title") : null}
             give={handover ? t("contacts.give") : null}
           />
         </div>

@@ -3,10 +3,9 @@
 
 import {
   ActionDeniedError,
-  changeContactPhone,
+  ContactInputError,
   contactRelationCursor,
   GiverLeftError,
-  HistoryInputError,
   historyKind,
   QuoteSalesOffError,
   undoHistory,
@@ -35,6 +34,7 @@ export async function undoHistoryAction(form: FormData): Promise<void> {
     } catch (error) {
       if (error instanceof QuoteSalesOffError) answer = "sales_off";
       else if (error instanceof GiverLeftError) answer = "left";
+      else if (error instanceof ContactInputError) answer = error.problem;
       else if (!(error instanceof ActionDeniedError)) throw error;
     }
   }
@@ -45,30 +45,4 @@ export async function undoHistoryAction(form: FormData): Promise<void> {
     return redirect("/contacts?done=handed_over");
   }
   redirect(`${base}historyAnswer=${answer}#record-history`);
-}
-
-export async function changePhoneAction(form: FormData): Promise<void> {
-  const person = await requirePerson(await headers());
-  const id = contactRelationCursor(form.get("record"));
-  const channel = contactRelationCursor(form.get("channel"));
-  if (id === null) return redirect("/contacts");
-  const context = historyContext();
-  let answer = "denied";
-  if (context !== undefined && channel !== null) {
-    try {
-      await changeContactPhone(
-        context.pool,
-        context.companyId,
-        person,
-        id,
-        channel,
-        form.get("phone"),
-      );
-      answer = "saved";
-    } catch (error) {
-      if (error instanceof HistoryInputError) answer = "phone";
-      else if (!(error instanceof ActionDeniedError)) throw error;
-    }
-  }
-  redirect(`/contacts/${id}?phoneAnswer=${answer}#contact-channels`);
 }

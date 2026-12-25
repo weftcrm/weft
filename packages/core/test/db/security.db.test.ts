@@ -268,6 +268,7 @@ describe("row-level security", () => {
       "conversation_alerts",
       "conversation_attachments",
       "conversation_channels",
+      "conversation_choices",
       "conversation_messages",
       "conversation_queues",
       "conversation_sequence_enrollments",

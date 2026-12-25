@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { HistoryKind, RecordHistory } from "@weft/core";
+import {
+  type ContactDetailField,
+  type HistoryKind,
+  isContactKind,
+  isContactSource,
+  type RecordHistory,
+} from "@weft/core";
 import type { Translate } from "../../i18n/translate";
 import { actorLabel } from "../../lib/actor-label";
 import { errorKey } from "../../lib/forms";
@@ -8,6 +14,14 @@ import { Submit } from "../../ui/submit";
 import { undoHistoryAction } from "./actions";
 import { historyActionLabel } from "./labels";
 import { historyPath } from "./path";
+
+/** An old or new value of a corrected field, in the words of the page. */
+function detailValue(t: Translate, field: ContactDetailField, value: string | null): string {
+  if (value === null) return t("contacts.value.none");
+  if (field === "kind" && isContactKind(value)) return t(`contacts.kind.${value}`);
+  if (field === "source" && isContactSource(value)) return t(`contacts.source.${value}`);
+  return value;
+}
 
 export function HistorySection({
   t,
@@ -25,7 +39,9 @@ export function HistorySection({
   answer: unknown;
 }) {
   const result = errorKey(["denied", "undone", "sales_off", "left"], answer);
-  const refused = result !== undefined && result !== "undone";
+  // The undo of a correction is refused for the reasons of a new one.
+  const reason = errorKey(["changed", "held", "kind_closed"], answer);
+  const refused = result !== "undone";
   const time = new Intl.DateTimeFormat(locale, {
     dateStyle: "medium",
     timeStyle: "short",
@@ -44,9 +60,9 @@ export function HistorySection({
         <Icon name="history" size={19} />
         {t("history.heading")}
       </h2>
-      {result ? (
+      {result || reason ? (
         <p className={refused ? "form__error" : "form__notice"} role={refused ? "alert" : "status"}>
-          {t(`history.${result}`)}
+          {reason ? t(`contacts.error.${reason}`) : t(`history.${result ?? "denied"}`)}
         </p>
       ) : null}
       {history.rows.length === 0 ? (
@@ -106,6 +122,17 @@ export function HistorySection({
                     </div>
                   )}
                   {fact.handover?.left ? <div>{t("history.left")}</div> : null}
+                  {fact.details?.map((item) => (
+                    <div key={`${item.field}:${item.from}:${item.to}`}>
+                      <bdi>
+                        {t("history.detail", {
+                          field: t(`contacts.field.${item.field}`),
+                          from: detailValue(t, item.field, item.from),
+                          to: detailValue(t, item.field, item.to),
+                        })}
+                      </bdi>
+                    </div>
+                  ))}
                   {fact.custom === undefined ? null : (
                     <>
                       {" "}
