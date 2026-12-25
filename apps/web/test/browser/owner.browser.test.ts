@@ -6145,6 +6145,8 @@ test("runs simulated email and two messaging lines with text-free alerts in Conv
     await config.getByRole("button").tap();
     await expectAt(page, /notice=mail_saved/);
     for (const id of ["one", "two"]) {
+      // A fresh page: the notice of the first message must not answer for the second.
+      await page.goto(setup);
       const simulate = page.getByTestId("mail-simulate");
       if (!(await simulate.isVisible()))
         await page.locator("summary").filter({ hasText: "Simula posta .test" }).tap();
