@@ -28,6 +28,10 @@ export interface ContactHandover {
   readonly from: string;
   readonly people: readonly { readonly id: string; readonly name: string }[];
   readonly stops: readonly HandoverStop[];
+  /** Restricted activities of the viewer that also concern another contact, and stay with them. */
+  readonly stays: number;
+  /** The same count when the relatives pass too. */
+  readonly familyStays: number;
   /** All the relatives that pass with the contact, or null when one of them cannot. */
   readonly family:
     | readonly {

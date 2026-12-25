@@ -4,6 +4,7 @@
 // too with one box: all of them or none. The database checks everything again.
 import { type ContactHandover, HANDOVER_STOPS, type HandoverStop } from "@weft/core";
 import type { Translate } from "../../../i18n/translate";
+import { staysText } from "../../../lib/contacts";
 import { Select } from "../../../ui/input";
 import { Submit } from "../../../ui/submit";
 import { handOverAction } from "../actions";
@@ -25,6 +26,15 @@ function Stops({
       ))}
     </ul>
   ) : null;
+}
+
+/** What stays with the person who gives: `when` says for which state of the relatives' box. */
+function Stays({ t, count, when }: { t: Translate; count: number; when: "alone" | "together" }) {
+  return staysText(t, count).map((text) => (
+    <p className="field__hint" data-stays={when} key={when}>
+      {text}
+    </p>
+  ));
 }
 
 /** One box for all the relatives; unavailable, and silent on the reason, when one cannot pass. */
@@ -97,7 +107,9 @@ export function Give({
           <input type="hidden" name="to" value={receiver.id} />
           {view.stops.length ? null : <p className="room__text">{t("contacts.give.nothing")}</p>}
           <Stops t={t} stops={view.stops} person={receiver.name} />
+          <Stays t={t} count={view.stays} when="alone" />
           <Family t={t} family={view.family} person={receiver.name} />
+          {view.family?.length ? <Stays t={t} count={view.familyStays} when="together" /> : null}
           <Submit label={t("contacts.give.confirm")} primary />
         </form>
       ) : view.people.length ? (

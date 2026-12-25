@@ -1449,6 +1449,27 @@ describe("handing a contact over on the web", () => {
     expectHolds(second, `value="${wife}:${giulia},${son}:${giulia}"`);
     expectHolds(second, "Linked relatives too: Bruna, Bruno junior");
     expect(second.split('name="family"').length, "one box").toBe(2);
+    expectLacks(second, "restricted activit");
+    // A restricted task about Bruno and his wife stays when only one of them passes.
+    const task = randomUUID();
+    await admin.query("set session_replication_role=replica");
+    await admin.query(
+      `insert into weft.activities(company_id,id,contact_id,origin_id,kind,title,assignee,created_by,scheduled_at,scheduled_local,time_zone)
+       values($1,$2,$3,$3,'task','Private words',$4,$4,now()+interval '1 day','2030-01-01','UTC')`,
+      [company, task, bruno, giulia],
+    );
+    for (const named of [bruno, wife])
+      await admin.query(
+        "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'activity',$2,$3,'manual','health',true)",
+        [company, task, named],
+      );
+    await admin.query("reset session_replication_role");
+    const stays = await page(full.giulia, bruno, { giveTo: id });
+    expectHolds(
+      stays,
+      'data-stays="alone">A restricted activity that also concerns another contact stays with you.</p>',
+    );
+    expectLacks(stays, 'data-stays="together"');
 
     const entries = { contact: bruno, from: giulia, to: id, return: "/contacts?view=mine" };
     // An older page knew only one of the two relatives.

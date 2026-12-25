@@ -7,7 +7,7 @@ const receiver = "weft.contact_receiver_allowed(uuid,weft.contacts)";
 const give = "weft.contact_hand_over(uuid,uuid,uuid,uuid,text,text[])";
 const ahead = "weft.activity_ahead(weft.activities)";
 const page = "weft.contact_handover_for(uuid,uuid)";
-const notice = "weft.contact_handover_notice(uuid,text,uuid,uuid)";
+const notice = "weft.contact_handover_notice(uuid,text,uuid,uuid,integer)";
 const open = "weft.notification_open(uuid)";
 const holder = "weft.contact_holder_for(uuid)";
 const family = "weft.contact_handover_family(uuid,uuid,uuid)";
@@ -15,6 +15,7 @@ const line = "weft.contact_line_open(uuid,weft.contacts,uuid,uuid)";
 const running = "weft.contact_handover_running(uuid)";
 const waiting = "weft.reply_waiting(weft.conversation_messages)";
 const returns = "weft.contact_unmerge_work(uuid,uuid,uuid)";
+const shared = "weft.contact_shared_work(uuid[],uuid[])";
 const inverse = "weft.history_inverse(uuid,weft.audit_facts)";
 
 const GIVE = "lets the owner and the person responsible give, also to themselves, and nobody else";
@@ -35,6 +36,14 @@ const OFF = "moves the open cases also while the plugin is off";
 const LEFT = "refuses the whole hand-over when one open case would stay behind";
 const SHARES = "ends the shares of the old person on the contact and its records";
 const RESTRICTED = "moves an activity that only the person in charge reads, whoever gives";
+const KEEPS = "keeps an open restricted activity about another contact with the old person";
+const HIDDEN = "leaves as it is an activity that was hidden before, and does not count it";
+const FIRST = "chooses the first of several other contacts, and says how many stay";
+const RELATIVES =
+  "passes a restricted activity about two relatives with both, and keeps one about a third";
+const TELLS = "tells the person who gives what stays, alone and with the relatives";
+const STAYED = "undoes a merge whose activity stayed with the old person, and leaves it there";
+const DIVIDES = "divides the restricted work of two merged contacts between their persons";
 const REPLY = "stops a reply that has not left, and lets the new person send it once";
 const LINE = "checks the line of a sequence that has no thread yet";
 const FAMILY = "offers all the relatives together, and passes them all or none";
@@ -157,7 +166,7 @@ export const HANDOVER_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     LEFT,
     "left behind",
     give,
-    "if weft.contact_handover_left(p_contact,p_from)<>'{}' then",
+    "if weft.contact_handover_left(p_contact,p_from,hidden)<>'{}' then",
     "if false then",
   ),
   shareOwner: mutant(SHARES, "other person", give, "and s.user_id=p_from", ""),
@@ -167,6 +176,103 @@ export const HANDOVER_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "weft.check_task_subjects()",
     "and weft.contact_handover_running(new.contact_id)",
     "and false",
+  ),
+  shared: mutant(
+    KEEPS,
+    "announced",
+    shared,
+    "having bool_or(c.id<>all(p_passing))",
+    "having false",
+  ),
+  sharedOpen: mutant(KEEPS, "announced", shared, "where weft.activity_ahead(a)", "where true"),
+  sharedReader: mutant(
+    KEEPS,
+    "manager told",
+    page,
+    "where reader=viewer),\n    'familyStays'",
+    "),\n    'familyStays'",
+  ),
+  sharedLinks: mutant(
+    KEEPS,
+    "place",
+    give,
+    "where company_id=company and id=any(e.links)",
+    "where false",
+  ),
+  sharedOrigin: mutant(KEEPS, "place", give, ",origin_id=e.main", ""),
+  sharedTrace: mutant(KEEPS, "trace", give, "kept:=kept||('stays:'||e.activity);", ""),
+  sharedEnded: mutant(
+    KEEPS,
+    "second transfer",
+    shared,
+    "and s.kind='activity' and s.ended_at is null",
+    "and s.kind='activity'",
+  ),
+  sharedEndedFirst: mutant(
+    KEEPS,
+    "given back",
+    shared,
+    "and o.restricted and o.ended_at is null",
+    "and o.restricted",
+  ),
+  sharedRestricted: mutant(FIRST, "not restricted", shared, "and o.restricted ", ""),
+  sharedPlace: mutant(FIRST, "own place", shared, "c.id<>a.contact_id,", ""),
+  sharedFirst: mutant(
+    FIRST,
+    "first",
+    shared,
+    "c.id<>a.contact_id,c.id)",
+    "c.id<>a.contact_id,c.id desc)",
+  ),
+  sharedTold: mutant(FIRST, "told", give, "stays:=stays+1;", ""),
+  sharedHidden: mutant(HIDDEN, "hidden", give, "if e.reader is null then", "if false then"),
+  sharedHeld: mutant(HIDDEN, "hidden", shared, "count(distinct c.assignee)=1", "true"),
+  sharedLeft: mutant(
+    HIDDEN,
+    "hidden",
+    "weft.contact_handover_left(uuid,uuid,uuid[])",
+    " and a.id<>all(p_hidden)",
+    "",
+  ),
+  sharedMoved: mutant(HIDDEN, "hidden", give, "and a.id<>all(hidden)", ""),
+  sharedWith: mutant(RELATIVES, "both links", give, "where w like 'with:%'", "where false"),
+  sharedBefore: mutant(RELATIVES, "passes", give, "(select x.target_id id", "(select p_contact id"),
+  sharedFamilyReader: mutant(
+    RELATIVES,
+    "manager",
+    page,
+    "contact_shared_work(together,together) where reader=viewer",
+    "contact_shared_work(together,together)",
+  ),
+  sharedFamily: mutant(
+    TELLS,
+    "only the relative",
+    page,
+    "contact_shared_work(together,together)",
+    "contact_shared_work(together,array[c.id])",
+  ),
+  sharedFamilyAll: mutant(
+    TELLS,
+    "with a third",
+    page,
+    "contact_shared_work(together,together)",
+    "contact_shared_work(array[c.id],together)",
+  ),
+  sharedMerge: mutant(STAYED, "undo", give, "if found then", "if false then"),
+  divides: mutant(DIVIDES, "own", returns, "l.back<>exists(", "l.back=exists("),
+  dividesOpen: mutant(
+    DIVIDES,
+    "past",
+    returns,
+    "and a.contact_id=p_survivor and weft.activity_ahead(a)\n",
+    "and a.contact_id=p_survivor\n",
+  ),
+  dividesOnly: mutant(
+    DIVIDES,
+    "only link",
+    returns,
+    "and exists(select from links o where o.record_id=l.record_id and o.back<>l.back)",
+    "",
   ),
   recorded: mutant(RESTRICTED, "outside a hand-over", running, "and not e.recorded", ""),
   replyAuthor: mutant(
@@ -274,7 +380,7 @@ export const HANDOVER_MUTANTS: Readonly<Record<string, RecordMutant>> = {
     "",
   ),
   returns: mutant(UNDO, "returns", returns, "if holder=back or", "if true or"),
-  returnsMoved: mutant(UNDO, "stays", returns, "and v.row_id=a.id", ""),
+  returnsMoved: mutant(UNDO, "stays", returns, " and v.row_id=a.id);", ");"),
   returnsOwner: mutant(
     UNDO,
     "colleague work",

@@ -368,6 +368,21 @@ const restrict = (id: string, contact: string) =>
     "insert into weft.record_subjects(company_id,kind,record_id,subject_id,origin,label,restricted) values($1,'activity',$2,$3,'manual','health',true)",
     [COMPANY, id, contact],
   );
+/** Where an activity is: its contact, its person and the contacts it still names. */
+const placeOf = async (id: string) =>
+  (
+    await sql<{ contact: string; origin: string; assignee: string; names: string[] }>(
+      `select a.contact_id contact,a.origin_id origin,a.assignee,array(select s.subject_id from weft.record_subjects s
+         where s.kind='activity' and s.record_id=a.id and s.ended_at is null order by s.subject_id)::text[] names
+       from weft.activities a where a.id=$1`,
+      [id],
+    )
+  )[0];
+const titlesOf = async (person: WebActor, contact: string) =>
+  (await readContactActivities(business, COMPANY, person, contact))?.rows.map(({ id }) => id);
+/** Whether a person reads an activity, on whichever contact it is. */
+const seesActivity = async (person: WebActor, id: string) =>
+  (await titlesOf(person, (await placeOf(id))?.contact as string))?.includes(id) ?? false;
 const count = async (table: string, where: string, values: unknown[]) =>
   (await sql<{ n: number }>(`select count(*)::int n from weft.${table} where ${where}`, values))[0]
     ?.n;
@@ -685,6 +700,98 @@ describe("what moves", () => {
     // Outside a hand-over the rule of the restricted task is the same as before.
     const change = sql("update weft.activities set assignee=$2 where id=$1", [task, who.luca.id]);
     expect(await refused(change), "outside a hand-over").not.toBe("done");
+  });
+
+  it("keeps an open restricted activity about another contact with the old person", async () => {
+    const anna = await newContact(who.giulia, "Anna");
+    const bruno = await newContact(who.giulia, "Bruno");
+    const secret = await activity(anna, "task", who.giulia, "1 day");
+    const theirs = await activity(bruno, "task", who.giulia, "1 day");
+    const past = await activity(anna, "call", who.giulia, "-1 day");
+    for (const id of [secret, theirs, past])
+      for (const contact of [anna, bruno]) await restrict(id, contact);
+    expect(await seesActivity(who.giulia, secret), "before").toBe(true);
+    const view = await readContactHandover(business, COMPANY, who.giulia, anna, who.marco.id);
+    expect(view?.stays, "announced").toBe(2);
+    expect(
+      (await readContactHandover(business, COMPANY, who.sara, anna, who.marco.id))?.stays,
+      "manager told",
+    ).toBe(0);
+    await give(who.giulia, anna, who.giulia, who.marco);
+    for (const id of [secret, theirs]) {
+      expect(await placeOf(id), "place").toEqual({
+        contact: bruno,
+        origin: bruno,
+        assignee: who.giulia.id,
+        names: [bruno],
+      });
+      expect(await seesActivity(who.giulia, id), "old person").toBe(true);
+      expect(await seesActivity(who.marco, id), "new person").toBe(false);
+    }
+    expect(await titlesOf(who.marco, anna), "nothing told").toEqual([]);
+    expect(await placeOf(past), "past work").toMatchObject({ contact: anna });
+    expect((await facts(anna))[0]?.previous, "trace").toEqual(
+      expect.arrayContaining([`stays:${secret}`, `stays:${theirs}`]),
+    );
+    // Its author can still finish it.
+    await changeContactTask(business, COMPANY, who.giulia, bruno, {
+      operation: "complete",
+      task: secret,
+      revision: secret,
+    } as never);
+    // Later the other contact passes too, and what is open passes with it.
+    await give(who.giulia, bruno, who.giulia, who.luca);
+    expect(await placeOf(theirs), "second transfer").toMatchObject({
+      contact: bruno,
+      assignee: who.luca.id,
+    });
+    expect(await seesActivity(who.luca, theirs)).toBe(true);
+    // Giving the first one back moves nothing again.
+    await give(who.marco, anna, who.marco, who.giulia);
+    expect(await placeOf(theirs), "given back").toMatchObject({ contact: bruno, names: [bruno] });
+    expect((await facts(anna))[1]?.previous?.join(), "given back").not.toContain("stays:");
+  });
+
+  it("leaves as it is an activity that was hidden before, and does not count it", async () => {
+    const anna = await newContact(who.giulia, "Anna");
+    const [mine, theirs] = [await newContact(who.giulia, "Mine"), await newContact(who.luca)];
+    const hidden = await activity(anna, "task", who.giulia, "1 day");
+    for (const contact of [anna, mine, theirs]) await restrict(hidden, contact);
+    const before = await placeOf(hidden);
+    const view = await readContactHandover(business, COMPANY, who.giulia, anna, who.marco.id);
+    expect(view?.stays, "hidden").toBe(0);
+    expect(await refused(give(who.sara, anna, who.giulia, who.marco)), "hidden").toBe("done");
+    expect(await placeOf(hidden), "hidden").toEqual(before);
+    expect((await bell(who.giulia, anna))[0], "hidden").toMatchObject({ stays: 0 });
+  });
+
+  it("chooses the first of several other contacts, and says how many stay", async () => {
+    const anna = await newContact(who.giulia, "Anna");
+    const others = [await newContact(who.giulia), await newContact(who.giulia)].sort();
+    const first = await activity(anna, "task", who.giulia, "1 day");
+    const second = await activity(anna, "meeting", who.giulia, "1 day");
+    for (const contact of [others[1] as string, anna, others[0] as string])
+      for (const id of [first, second]) await restrict(id, contact);
+    // One that is already on another contact stays on it.
+    const placed = await activity(others[1] as string, "task", who.giulia, "1 day");
+    for (const contact of [anna, ...others]) await restrict(placed, contact);
+    // What the whole branch reads passes, also when it names two contacts.
+    const plain = await activity(anna, "task", who.giulia, "1 day");
+    for (const contact of [anna, ...others]) await restrict(plain, contact);
+    await sql("update weft.record_subjects set restricted=false where record_id=$1", [plain]);
+    await give(who.sara, anna, who.giulia, who.marco);
+    expect(await placeOf(plain), "not restricted").toMatchObject({
+      contact: anna,
+      assignee: who.marco.id,
+    });
+    expect((await placeOf(placed))?.contact, "own place").toBe(others[1]);
+    for (const id of [first, second])
+      expect(await placeOf(id), "first").toMatchObject({ contact: others[0], names: others });
+    // Only the person who had the contact is told, without a name.
+    const [lost] = await bell(who.giulia, anna);
+    expect(lost, "told").toMatchObject({ kind: "contact_lost", stays: 3, canOpen: false });
+    expect(JSON.stringify(lost)).not.toContain("Anna");
+    expect((await bell(who.marco, anna))[0], "new person").toMatchObject({ stays: 0 });
   });
 
   it("stops a reply that has not left, and lets the new person send it once", async () => {
@@ -1029,6 +1136,56 @@ describe("while another call works on the contact", () => {
     });
   });
 
+  it("reads again a restricted activity that changes meanwhile", async () => {
+    const shared = async () => {
+      const [anna, bruno] = [await newContact(who.giulia), await newContact(who.giulia, "Bruno")];
+      const id = await activity(anna, "task", who.giulia, "1 day");
+      for (const contact of [anna, bruno]) await restrict(id, contact);
+      const finish = () =>
+        changeContactTask(business, COMPANY, who.giulia, anna, {
+          operation: "complete",
+          task: id,
+          revision: id,
+        } as never);
+      return { anna, bruno, id, finish };
+    };
+    const one = await shared();
+    const passes = (contact: string) => () => give(who.sara, contact, who.giulia, who.marco);
+    expect(await inOrder(one.finish, passes(one.anna)), "finished first").toEqual(["done", "done"]);
+    expect(await placeOf(one.id), "finished").toMatchObject({ contact: one.anna });
+    const two = await shared();
+    expect(await inOrder(passes(two.anna), two.finish), "passed first").toEqual(["done", "denied"]);
+    expect(await placeOf(two.id), "open").toMatchObject({ contact: two.bruno });
+    // The calendar cancels a meeting: its write takes the lock of the team too.
+    const three = await shared();
+    const calendar = await database.connect("admin");
+    try {
+      await calendar.query("begin");
+      await calendar.query("select set_config('weft.company_id',$1,true)", [COMPANY]);
+      await calendar.query("update weft.activities set calendar_cancelled=true where id=$1", [
+        three.id,
+      ]);
+      const call = refused(passes(three.anna)());
+      await expect
+        .poll(
+          async () =>
+            (
+              await sql<{ n: number }>(
+                "select count(*)::int n from pg_stat_activity where datname=current_database() and wait_event_type='Lock'",
+              )
+            )[0]?.n,
+          { timeout: 20_000 },
+        )
+        .toBeGreaterThan(0);
+      await calendar.query("commit");
+      expect(await call).toBe("done");
+    } finally {
+      await calendar.end();
+    }
+    expect((await placeOf(three.id))?.contact, "cancelled").toBe(three.anna);
+    expect((await placeOf(three.id))?.names, "cancelled").toHaveLength(2);
+  });
+
   it("does not record a reply of the old person after the hand-over", async () => {
     const anna = await newContact(who.giulia);
     const line = await thread(anna, "whatsapp_business", [who.giulia, who.marco]);
@@ -1260,6 +1417,72 @@ describe("the family", () => {
     for (const id of [anna, bruno, carlo]) expect(await assignee(id)).toBe(who.marco.id);
     expect(await assignee(friend)).toBe(who.giulia.id);
     expect((await facts(bruno)).map(({ outcome }) => outcome)).toEqual(["succeeded"]);
+  });
+
+  it("passes a restricted activity about two relatives with both, and keeps one about a third", async () => {
+    const [anna, bruno, carlo, third] = [
+      await newContact(who.giulia, "Anna"),
+      await newContact(who.giulia, "Bruno"),
+      await newContact(who.luca, "Carlo"),
+      await newContact(who.giulia, "Third"),
+    ];
+    await relate(who.paolo, anna, bruno, "family");
+    await relate(who.paolo, anna, carlo, "family");
+    const naming = async (on: string, ...contacts: string[]) => {
+      const id = await activity(on, "task", who.giulia, "1 day");
+      for (const contact of contacts) await restrict(id, contact);
+      return id;
+    };
+    const both = await naming(bruno, anna, bruno);
+    const mixed = await naming(anna, anna, carlo);
+    const brothers = await naming(bruno, bruno, carlo);
+    const outside = await naming(bruno, bruno, third);
+    const all = await naming(anna, anna, bruno, third);
+    const page = await readContactHandover(business, COMPANY, who.giulia, anna, who.marco.id);
+    expect(page, "alone").toMatchObject({ stays: 2, family: null });
+    const seen = await readContactHandover(business, COMPANY, who.paolo, anna, who.marco.id);
+    expect(seen, "manager").toMatchObject({ stays: 0, familyStays: 0 });
+    await give(who.paolo, anna, who.giulia, who.marco, ids(seen?.family));
+    for (const [id, contact] of [
+      [both, bruno],
+      [mixed, anna],
+      [brothers, bruno],
+    ] as const) {
+      expect(await placeOf(id), "passes").toMatchObject({ contact, assignee: who.marco.id });
+      expect((await placeOf(id))?.names, "both links").toHaveLength(2);
+      expect(await seesActivity(who.marco, id), "read").toBe(true);
+    }
+    for (const id of [outside, all]) {
+      expect(await placeOf(id), "third").toEqual({
+        contact: third,
+        origin: third,
+        assignee: who.giulia.id,
+        names: [third],
+      });
+      expect(await seesActivity(who.giulia, id)).toBe(true);
+    }
+  });
+
+  it("tells the person who gives what stays, alone and with the relatives", async () => {
+    const [anna, bruno, third] = [
+      await newContact(who.giulia, "Anna"),
+      await newContact(who.giulia, "Bruno"),
+      await newContact(who.giulia, "Third"),
+    ];
+    await relate(who.giulia, anna, bruno, "family");
+    const named = async (...contacts: string[]) => {
+      const id = await activity(contacts[0] as string, "task", who.giulia, "1 day");
+      for (const contact of contacts) await restrict(id, contact);
+    };
+    await named(anna, bruno);
+    const told = async () => {
+      const view = await readContactHandover(business, COMPANY, who.giulia, anna, who.marco.id);
+      return [view?.stays, view?.familyStays];
+    };
+    expect(await told(), "only the relative").toEqual([1, 0]);
+    await named(bruno, third);
+    await named(third, bruno);
+    expect(await told(), "with a third").toEqual([1, 2]);
   });
 
   it("refuses everything when a link or a person changed since the page", async () => {
@@ -1497,6 +1720,57 @@ describe("merged contacts", () => {
       expect(await holderOf("activities", id), "returns").toBe(who.giulia.id);
     expect(await holderOf("activities", colleague), "colleague work").toBe(who.sara.id);
     expect(await holderOf("after_sales", open), "case returns").toBe(who.giulia.id);
+  });
+
+  it("undoes a merge whose activity stayed with the old person, and leaves it there", async () => {
+    const main = await newContact(who.giulia, "Main");
+    const absorbed = await newContact(who.giulia, "Absorbed");
+    const other = await newContact(who.giulia, "Other");
+    const secret = await activity(absorbed, "task", who.giulia, "1 day");
+    for (const contact of [absorbed, other]) await restrict(secret, contact);
+    await mergeContacts(business, COMPANY, who.giulia, main, absorbed);
+    await give(who.sara, main, who.giulia, who.marco);
+    const place = { contact: other, origin: other, assignee: who.giulia.id, names: [other] };
+    expect(await placeOf(secret), "stays").toEqual(place);
+    // Its person works on it: this is no more a change to what the merge moved.
+    await changeContactTask(business, COMPANY, who.giulia, other, {
+      operation: "edit",
+      task: secret,
+      revision: secret,
+      title: "Later",
+      localTime: "2030-01-02T10:00",
+    } as never);
+    expect(
+      await refused(unmergeContacts(business, COMPANY, who.sara, main, absorbed)),
+      "undo",
+    ).toBe("done");
+    expect(await placeOf(secret), "left there").toEqual(place);
+  });
+
+  it("divides the restricted work of two merged contacts between their persons", async () => {
+    const main = await newContact(who.giulia, "Main");
+    const absorbed = await newContact(who.giulia, "Absorbed");
+    const [own, came, past] = [
+      await activity(main, "task", who.giulia, "1 day"),
+      await activity(absorbed, "task", who.giulia, "1 day"),
+      await activity(main, "call", who.giulia, "-1 day"),
+    ];
+    for (const id of [own, came, past])
+      for (const contact of [main, absorbed]) await restrict(id, contact);
+    await mergeContacts(business, COMPANY, who.giulia, main, absorbed);
+    await give(who.sara, main, who.giulia, who.marco);
+    for (const id of [own, came])
+      expect(await placeOf(id), "one contact").toMatchObject({ assignee: who.marco.id });
+    // Its only link never ends: without one everybody would read it.
+    const odd = await activity(main, "task", who.marco, "1 day");
+    await restrict(odd, absorbed);
+    await unmergeContacts(business, COMPANY, who.sara, main, absorbed);
+    expect(await placeOf(own), "own").toMatchObject({ contact: main, names: [main] });
+    expect(await seesActivity(who.marco, own), "new person").toBe(true);
+    expect(await placeOf(came), "came").toMatchObject({ contact: absorbed, names: [absorbed] });
+    expect(await seesActivity(who.giulia, came), "old person").toBe(true);
+    expect((await placeOf(past))?.names, "past").toHaveLength(2);
+    expect((await placeOf(odd))?.names, "only link").toEqual([absorbed]);
   });
 
   it("leaves every activity with its person when no hand-over came after the merge", async () => {

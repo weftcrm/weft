@@ -471,6 +471,12 @@ export function readDuplicateProbe(form: FormData): DuplicateProbe {
   return { name: text(form, "name"), email: text(form, "email"), phone: text(form, "phone") };
 }
 
+/** The line on the restricted activities that stay with who had the contact; none when there are none. */
+export function staysText(t: Translate, count: number): string[] {
+  if (count === 0) return [];
+  return [t(count === 1 ? "contacts.give.stays.one" : "contacts.give.stays.many", { count })];
+}
+
 /** What the form of a new contact shows before it adds one that may exist already. */
 export interface DuplicateWarning {
   /** The contacts the person sees, each a link to its page. */

@@ -992,6 +992,8 @@
   "contacts.give.nothing": "Nothing stops.",
   "contacts.give.family": "Linked relatives too",
   "contacts.give.family.unavailable": "The linked relatives cannot pass to {person} with this contact.",
+  "contacts.give.stays.one": "A restricted activity that also concerns another contact stays with you.",
+  "contacts.give.stays.many": "{count} restricted activities that also concern other contacts stay with you.",
   "contacts.give.stops.quotes": "Open quote links and signing requests close.",
   "contacts.give.stops.consents": "Open consent requests close.",
   "contacts.give.stops.replies": "Replies that have not left yet are not sent.",

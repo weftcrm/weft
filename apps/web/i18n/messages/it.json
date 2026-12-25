@@ -992,6 +992,8 @@
   "contacts.give.nothing": "Non si ferma nulla.",
   "contacts.give.family": "Anche i familiari collegati",
   "contacts.give.family.unavailable": "I familiari collegati non possono passare a {person} con questo contatto.",
+  "contacts.give.stays.one": "Un'attività riservata che riguarda anche un altro contatto resta a te.",
+  "contacts.give.stays.many": "{count} attività riservate che riguardano anche altri contatti restano a te.",
   "contacts.give.stops.quotes": "I link ai preventivi e le richieste di firma ancora aperti si chiudono.",
   "contacts.give.stops.consents": "Le richieste di consenso ancora aperte si chiudono.",
   "contacts.give.stops.replies": "Le risposte non ancora partite non vengono inviate.",

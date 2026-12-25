@@ -66,6 +66,8 @@ export type NotificationEntry = BellEntry &
         readonly kind: "contact_received" | "contact_lost";
         /** Whether the person still reads the contact: the row never names it. */
         readonly canOpen: boolean;
+        /** Restricted activities that stay with who lost the contact, on another one. */
+        readonly stays: number;
         readonly actorName: string | null;
       }
     | { readonly kind: "mail_blocked" }
