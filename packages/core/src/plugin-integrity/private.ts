@@ -5,7 +5,9 @@ import {
   type CheckResult,
   checkManifest,
   checkManifestJson,
+  checkPersonExportFile,
   MAX_MANIFEST_BYTES,
+  PERSON_EXPORT_FILE,
   type PluginManifest,
   type SummaryLang,
   screenFile,
@@ -91,6 +93,10 @@ export interface VerifiedPrivatePackage {
   readonly codeBytes: Buffer | undefined;
   /** The files of the declared screens and personal documents, by digest. */
   readonly screenBytes: ReadonlyMap<string, Buffer>;
+  /** The text of the file that describes the export of a person. Null when the card names none. */
+  readonly personExport: string | null;
+  /** The card with that description in place, to read and compare it. Nobody stores it. */
+  readonly described: PluginManifest;
   readonly approval: SignedPrivateApproval;
   readonly consentDigest: string;
 }
@@ -531,6 +537,28 @@ export function verifyPrivatePluginPackage(
       screenBytes.set(computedDigests[path] as string, file(path) as Buffer);
   }
 
+  // The card and the package say the same of the file: a name without it, or the file without a
+  // name, would leave a description that nobody reads.
+  const named = manifest.data.personExportFile;
+  const present = inventory.filter(
+    (path) => path.split("/").at(-1)?.toLowerCase() === PERSON_EXPORT_FILE,
+  );
+  if (named ? present.join() !== PERSON_EXPORT_FILE : present.length > 0)
+    return { ok: false, answer: "private_package_invalid" };
+  let personExport: string | null = null;
+  let described = manifest;
+  if (named) {
+    if (named.digest !== computedDigests[PERSON_EXPORT_FILE])
+      return { ok: false, answer: "private_digest_mismatch" };
+    const read = checkPersonExportFile(
+      manifest,
+      Buffer.from(files[PERSON_EXPORT_FILE] as string, "base64"),
+    );
+    if (!read.ok) return { ok: false, answer: "manifest", refusal: read };
+    personExport = read.text;
+    described = read.manifest;
+  }
+
   // Private packages cannot impersonate compiled official plugins or ship tax-pack code.
   if (officialPlugin(manifest.id) !== undefined) {
     return { ok: false, answer: "private_identity_mismatch" };
@@ -596,6 +624,8 @@ export function verifyPrivatePluginPackage(
     codeDigest,
     codeBytes,
     screenBytes,
+    personExport,
+    described,
     approval: approvalCheck.approval,
     consentDigest,
   };
@@ -669,11 +699,11 @@ export function inspectPrivatePluginPackage(
       issuedAt: verified.approval.approval.issuedAt,
       expiresAt: verified.approval.approval.expiresAt,
       consentDigest: verified.consentDigest,
-      permissions: summarize(verified.manifest, locale),
+      permissions: summarize(verified.described, locale),
       ...(checked?.ok
-        ? { changedPermissions: summarize(verified.manifest, locale, checked.manifest) }
+        ? { changedPermissions: summarize(verified.described, locale, checked.manifest) }
         : {}),
-      ...(checked?.ok && erasureUpgrade(checked.manifest, verified.manifest) === "weaker"
+      ...(checked?.ok && erasureUpgrade(checked.manifest, verified.described) === "weaker"
         ? { erasureWeaker: true as const }
         : {}),
     },

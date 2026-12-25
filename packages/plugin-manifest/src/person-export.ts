@@ -2,6 +2,12 @@
 import { VIEW_CONTENT_SCHEMA } from "@weft/plugin-ui";
 import type { PluginManifest } from "./validate.ts";
 
+/** The only name that the file of the description can have, at the root of the package. */
+export const PERSON_EXPORT_FILE = "person-export.json";
+export const MAX_PERSON_EXPORT_BYTES = 256 * 1024;
+/** The same description with each shared word in its place. */
+export const MAX_PERSON_EXPORT_TEXT_BYTES = 1024 * 1024;
+
 /** A name or a reason, in both languages, as the person reads it. */
 export interface ExportText {
   readonly en: string;
@@ -55,8 +61,39 @@ const words = (maxLength: number) => {
     properties: { en: text, it: text },
   } as const;
 };
+const wordKey = {
+  type: "string",
+  minLength: 1,
+  maxLength: 32,
+  pattern: "^[a-z0-9][a-z0-9_-]*(?![\\s\\S])",
+} as const;
+type Words = ReturnType<typeof words>;
 
-export const personExportSchema = <R, P>(resource: R, path: P) =>
+/** The description in its own file: a key of `words` can stand wherever a text goes. */
+export const personExportFileSchema = <R, P>(resource: R, path: P) => {
+  const { properties, required, ...rest } = personExportSchema(resource, path, (maxLength) => ({
+    anyOf: [words(maxLength), wordKey],
+  }));
+  return {
+    ...rest,
+    required,
+    properties: {
+      ...properties,
+      words: {
+        type: "object",
+        maxProperties: 4096,
+        propertyNames: wordKey,
+        additionalProperties: words(400),
+      },
+    },
+  } as const;
+};
+
+export const personExportSchema = <R, P, W = Words>(
+  resource: R,
+  path: P,
+  said: (maxLength: number) => W = words as (maxLength: number) => W,
+) =>
   ({
     type: "object",
     additionalProperties: false,
@@ -72,9 +109,9 @@ export const personExportSchema = <R, P>(resource: R, path: P) =>
           required: ["resource", "title", "fields"],
           properties: {
             resource,
-            title: words(80),
+            title: said(80),
             owner: path,
-            kept: words(400),
+            kept: said(400),
             fields: {
               type: "array",
               maxItems: 128,
@@ -84,7 +121,7 @@ export const personExportSchema = <R, P>(resource: R, path: P) =>
                 required: ["path", "name"],
                 properties: {
                   path,
-                  name: words(80),
+                  name: said(80),
                   owner: path,
                   when: {
                     type: "object",
@@ -103,7 +140,7 @@ export const personExportSchema = <R, P>(resource: R, path: P) =>
                     type: "object",
                     maxProperties: 128,
                     propertyNames: { type: "string", minLength: 1, maxLength: 64 },
-                    additionalProperties: words(160),
+                    additionalProperties: said(160),
                   },
                 },
               },
@@ -119,8 +156,8 @@ export const personExportSchema = <R, P>(resource: R, path: P) =>
                   path,
                   as: { enum: ["technical", "staff", "other", "company"] },
                   owner: path,
-                  name: words(80),
-                  why: words(400),
+                  name: said(80),
+                  why: said(400),
                 },
               },
             },

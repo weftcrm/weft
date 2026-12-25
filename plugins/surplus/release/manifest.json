@@ -11,7 +11,12 @@
   "data": {
     "grants": [],
     "export": false,
-    "search": []
+    "search": [],
+    "touches": {
+      "reads": ["assistant"],
+      "writes": [],
+      "outside": ["https://api.surplusintelligence.ai"]
+    }
   },
   "actions": [],
   "ui": [],

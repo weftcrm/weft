@@ -582,6 +582,7 @@ export {
   verifyStoredManifestBinding,
   verifyStoredPrivateApproval,
 } from "./plugin-integrity/private.ts";
+export { releaseCard } from "./plugin-integrity/same-release.ts";
 export { sweepOfficialPluginStages } from "./plugin-integrity/stages.ts";
 export { archivedSheets, lineFlows, pluginFlow } from "./plugin-runner/flow.ts";
 export type { ImportFinding, ImportFindings } from "./plugin-runner/import-check.ts";

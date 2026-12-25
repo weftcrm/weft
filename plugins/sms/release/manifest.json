@@ -11,7 +11,12 @@
   "data": {
     "grants": [],
     "export": false,
-    "search": []
+    "search": [],
+    "touches": {
+      "reads": ["contacts", "refusals", "messages", "own"],
+      "writes": ["messages", "refusals", "own"],
+      "outside": ["https://gateway.seven.io"]
+    }
   },
   "actions": [],
   "ui": [],

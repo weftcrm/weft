@@ -39,6 +39,7 @@ import { type ManifestScreen, validScene } from "./screens.ts";
  */
 import { isSequenceTriggerFilter, type TemporalTrigger } from "./sequence.ts";
 import { renderCheckedSummary, type SummaryLang } from "./summary.ts";
+import type { ManifestTouches } from "./touches.ts";
 
 export type ConsentCopy = Readonly<
   Record<"question" | "explanation" | "decline" | "detail" | "yes" | "no", string>
@@ -226,6 +227,10 @@ export interface PluginManifest {
     readonly consentRequests?: Readonly<Record<string, ConsentRequest>>;
     readonly purposeErasure?: PurposeErasure;
     readonly personExport?: PersonExport;
+    /** The same description in a signed file of its own, for a card that has no room for it. */
+    readonly personExportFile?: { readonly file: string; readonly digest: string };
+    /** What the plugin says that it reads and writes. It gives no right. */
+    readonly touches?: ManifestTouches;
     readonly consentEvidence?: {
       readonly ai?: {
         readonly health: string;
@@ -1199,6 +1204,8 @@ function checkRules(manifest: PluginManifest): ManifestIssue | undefined {
       }
     }
   }
+  if (manifest.data.personExport && manifest.data.personExportFile)
+    return { code: "duplicate", path: "manifest.data.personExportFile" };
   const exported = personExportProblem(manifest, new Set(pluginRecordTypes(manifest)));
   if (exported)
     return { code: exported.endsWith(".kept") ? "required" : "reference", path: exported };

@@ -11,7 +11,17 @@
   "data": {
     "grants": [],
     "export": false,
-    "search": []
+    "search": [],
+    "touches": {
+      "reads": ["contacts", "activities", "after_sales", "own"],
+      "writes": ["activities", "after_sales", "own"],
+      "outside": [
+        "https://accounts.google.com",
+        "https://oauth2.googleapis.com",
+        "https://openidconnect.googleapis.com",
+        "https://www.googleapis.com"
+      ]
+    }
   },
   "actions": [],
   "ui": [],

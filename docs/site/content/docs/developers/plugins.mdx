@@ -1172,7 +1172,9 @@ grants. A file mismatch returns `integrity_mismatch`. S04 records the failed
 check and the host disables the active installation with its data intact.
 A local verification fault returns `integrity_unavailable` and leaves the
 installation as it was. A previous release card with intact files returns
-`release_mismatch` and can be removed and restored through retention. The
+`release_mismatch` and can be removed and restored through retention. A card
+that differs from the release only in `data.touches` is the same release: it
+stays as it was installed, because a new card forgets the keys of its connectors. The
 code runner still requires the S29 engineering environment.
 
 Installing a plugin that does not ship code enables the card. An official plugin that ships code stays disabled when it is installed, restored, or uploaded again while the barrier report is not `barrier_ready`, and an already enabled match is turned off. Use **Enable** in Settings, or resubmit the installed manifest, to re-enable a disabled plugin that does not ship code. The same steps re-enable a code plugin only after the report is `barrier_ready`. Signed private packages support in-place upgrades.
@@ -1989,6 +1991,27 @@ The state record of the withdrawal stays as its record, with the label `—` and
 
 While an erasure waits or runs, the person's declared records of that plugin and purpose cannot be read or written, and a new question, answer or declaration for that plugin and purpose waits. Other plugins, other purposes, the archive and sheets of the manual mode go on. A review stops nothing outside its own items: the person can answer a new Yes for new data. The owner of the company closes each item in review: erase now, or keep with a written reason. A merge that closes a historical declaration opens **Verifica necessaria** and erases only when the owner asks, because the person did not answer that card. Each plugin erases its own data: the owner's outcome names the other plugins that declare health purposes and hold data of that person. Any new card can add records or erase more. A card that erases less waits for the owner's acceptance at that moment and answers `erasure_review`. An acceptance is spent by the change it was given for and lasts one transaction. This covers a signed update, a return to the previous package, a reinstall from the catalogue of a retained plugin and a direct change in the database. The database checks every write of the installed card.
 
+### Say what the plugin reads, writes and talks to
+
+`data.touches` tells the owner what your code does, in the words of Weft. It is optional.
+
+```json
+"touches": {
+  "reads": ["contacts", "orders"],
+  "writes": ["own"],
+  "outside": ["https://api.example.com"]
+}
+```
+
+- **It only describes.** It gives no right to the plugin, the assistant or the runner, and takes none away. The rights are in `grants`, `actions` and `connectors`, and the page shows them apart.
+- `reads` and `writes` take `contacts`, `statuses`, `activities`, `consents`, `refusals`, `messages`, `sequences`, `attachments`, `notifications`, `products`, `prices`, `deals`, `quotes`, `orders`, `payments`, `after_sales`, `documents`, `assistant` and `own`, the records of the plugin itself.
+- `outside` takes an `https` origin without a path, or `chosen` for an address that the company sets.
+- Weft does not compare the lists of a private plugin with its code. The page and the consent say that its author states them.
+
+For the official plugins, a test compares the lists with the functions of the database, and another one compares the addresses with the source. They read text, so they cannot see a query built while it runs, the work of a trigger, whether a line ever runs, or an address that arrives in an answer.
+
+An older Weft refuses a card with this field.
+
 ### What a person receives of your records
 
 Declare in `data.personExport`, with `version: 1`, how the [export of a person](/docs/crm/contacts#personal-data-requests) shows each record type. Weft reads the card and runs none of your code, so the export also works while the plugin is off.
@@ -2024,6 +2047,41 @@ Declare in `data.personExport`, with `version: 1`, how the [export of a person](
 - **Never in the file:** the key and the label of a record, because they can hold names.
 
 A new card that hides a value that the installed one shows, or changes its owner or its condition, waits for the owner like a card that erases less, with the same answer `erasure_review`. Records of the company (`scope: "company"`) cannot be named here. An older Weft refuses a card with this section.
+
+#### A long description in its own file
+
+A card holds at most 128 KiB. When the description does not fit, put it in `person-export.json` at the root of the signed package. The card then holds only its name and its SHA-256 digest, in place of `personExport`:
+
+```json
+"personExportFile": { "file": "./person-export.json", "digest": "<64 hexadecimal characters>" }
+```
+
+The file has the form of `personExport`, plus `words`: texts that several places share. Where a text goes, write its key instead.
+
+```json
+{ "version": 1,
+  "words": { "width": { "en": "Width", "it": "Larghezza" } },
+  "records": [{
+    "resource": "bottega.bed",
+    "title": { "en": "Bed for two", "it": "Letto per due" },
+    "owner": "firstId",
+    "fields": [
+      { "path": "firstWidth", "name": "width", "unit": "cm" },
+      { "path": "secondWidth", "name": "width", "unit": "cm", "owner": "secondId" }
+    ],
+    "withheld": [
+      { "path": "firstId", "as": "technical" },
+      { "path": "secondId", "as": "technical" }
+    ] }] }
+```
+
+- **Limits:** 256 KiB for the file, 4096 shared words, and 1 MiB with every word in its place. The rules of a description in the card hold here too.
+- **The signatures** of the publisher and the reviewer cover the file. A wrong digest gives `private_digest_mismatch`. A file that is missing, that the card does not name, or that has this name in another folder gives `private_package_invalid`.
+- **Only a signed package** can have the file. A card without a package that names it gives `screens_unsigned`.
+- `weft plugin check manifest.json` also reads the file beside the card.
+- Moving the same description from the card to the file, or back, hides nothing and needs no review. A shorter one waits for the owner, as above.
+- Weft keeps the text with the package while the plugin is on, off or removed, so the export still has its words. It goes when the records of the plugin are erased, 30 days after the removal.
+- **If the text that Weft keeps is not the signed one**, the export names each type of record of that plugin, shows nothing of it, says that the description is damaged and goes to a review.
 
 Implement the SDK `RightsHandler` for each additional store. Handle a contact or a plugin person with a stable opaque ID. Include derived indexes and caches. On withdrawal, `eraseHealthData` distinguishes destructive cleanup from a purpose block. For `detach`, remove only the named person's participation and keep the shared record blocked until the adapter has safely separated it. Never return another person's fields. Register required stores with `rightsRegistry` and make each operation safe to replay. The adapter contract does not grant RPC or assistant access.
 

@@ -170,6 +170,7 @@ const SHIPPED = [
   "0160_collect_imported",
   "0161_receivables",
   "0162_site_key",
+  "0163_plugin_cards",
 ];
 
 const databases: TestDatabase[] = [];

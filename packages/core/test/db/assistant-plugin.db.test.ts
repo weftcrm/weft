@@ -19,7 +19,7 @@ import * as gate from "../../src/plugin-runner/gate.ts";
 import { approvedCode } from "../../src/plugin-runner/launcher-approval.ts";
 import { pluginMcpTools } from "../../src/plugin-runner/mcp-tools.ts";
 import * as supervisor from "../../src/plugin-runner/supervisor.ts";
-import { installPlugin } from "../../src/plugins.ts";
+import { installOfficialPlugin, installPlugin } from "../../src/plugins.ts";
 import { createTestDatabase, type TestDatabase } from "../../src/testing.ts";
 
 vi.mock("../../src/plugin-runner/gate.ts", { spy: true });
@@ -889,4 +889,47 @@ it("runs a package from before the upgrade on the first call of an assistant", a
     await rm(store, { recursive: true, force: true });
     await rm(directory, { recursive: true, force: true });
   }
+});
+
+it("finds the Sales card from before its lists, and no card with another right", async () => {
+  await installOfficialPlugin(f.business, f.company, f.web, "com.weft.tax-it");
+  await installOfficialPlugin(f.business, f.company, f.web, "com.weft.vendite");
+  const {
+    rows: [sales],
+  } = await f.admin.query(
+    "select id,manifest from weft.plugins where plugin_id='com.weft.vendite'",
+  );
+  expect(sales.manifest.data.touches).toBeDefined();
+  const found = (card: object) =>
+    withCompany(f.assistant, f.company, async (client) => {
+      await proveCredential(client, { kind: "assistant", token: f.token });
+      return (
+        await client.query("select weft.assistant_plugin_installation($1) as id", [
+          JSON.stringify(card),
+        ])
+      ).rows[0].id;
+    });
+  const run = async (card: object) =>
+    withCompany(f.assistant, f.company, async (client) => {
+      await proveCredential(client, { kind: "assistant", token: f.token });
+      return (
+        await client.query(
+          "select * from weft.assistant_plugin_read($1,$2,'sales.quotes.list',1,null,null)",
+          [sales.id, JSON.stringify(card)],
+        )
+      ).rows.length;
+    });
+  const { touches: _touches, ...data } = sales.manifest.data;
+  await f.admin.query("update weft.plugins set manifest=$2 where id=$1", [
+    sales.id,
+    JSON.stringify({ ...sales.manifest, data }),
+  ]);
+  const rows = await run({ ...sales.manifest, data });
+  expect(await found(sales.manifest)).toBe(sales.id);
+  expect(await run(sales.manifest)).toBe(rows);
+  const other = { ...sales.manifest, data: { ...sales.manifest.data, grants: [] } };
+  expect(await found(other)).toBeNull();
+  await expect(
+    run(other).then((count) => count || Promise.reject(Error("none"))),
+  ).rejects.toThrow();
 });
