@@ -84,6 +84,80 @@ for await (const line of lines) {
     process.stdout.write(JSON.stringify({ type: "done", token, result }) + "\n");
     break;
   }
+  // The host checks this tree, freezes it and builds the page. Nothing here is HTML.
+  if (input.operation === "workshop.plan@1") {
+    const { lang, width, pieces } = input.values;
+    const [title, intro, front, caption, piece, measure, total] =
+      lang === "it"
+        ? [
+            "Schema dei pannelli",
+            "Misure date dal cliente.",
+            "Vista frontale",
+            "Misure",
+            "Pannello",
+            "Larghezza",
+            "Totale",
+          ]
+        : [
+            "Panel plan",
+            "Measurements given by the customer.",
+            "Front view",
+            "Measurements",
+            "Panel",
+            "Width",
+            "Total",
+          ];
+    const boards = Array.from({ length: pieces }, (_, index) => index);
+    const span = pieces * 44 - 4;
+    const result = {
+      lang,
+      body: [
+        [
+          "article",
+          ["h1", title],
+          ["p", intro],
+          ["h2", front],
+          [
+            "figure",
+            [
+              "svg",
+              {
+                viewBox: [-4, -4, span + 8, 108],
+                "aria-label": `${front}: ${pieces} × ${width} cm`,
+              },
+              ...boards.map((n) => [
+                "g",
+                { transform: `translate(${n * 44} 0)` },
+                ["shape", { name: "board" }],
+                [
+                  "text",
+                  { class: "board-label", x: 20, y: 44, "text-anchor": "middle" },
+                  String(n + 1),
+                ],
+              ]),
+              ["path", { class: "measure", d: `M0 88H${span}M0 84V92M${span} 84V92` }],
+            ],
+            ["figcaption", `${total}: ${width * pieces} cm`],
+          ],
+          [
+            "table",
+            ["caption", caption],
+            ["thead", ["tr", ["th", { scope: "col" }, piece], ["th", { scope: "col" }, measure]]],
+            [
+              "tbody",
+              ...boards.map((n) => [
+                "tr",
+                ["th", { scope: "row" }, String(n + 1)],
+                ["td", `${width} cm`],
+              ]),
+            ],
+          ],
+        ],
+      ],
+    };
+    process.stdout.write(JSON.stringify({ type: "done", token, result }) + "\n");
+    break;
+  }
   // The owner imports the rates. This check gets the file and the last imported version, and names
   // only what the card declares: a field, a line of the file, a reason.
   if (input.operation === "workshop.check_rates@1") {

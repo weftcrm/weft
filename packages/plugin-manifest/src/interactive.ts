@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 
+import { documentName } from "./personal-documents.ts";
+
 /**
  * An interactive operation: a person asks for a result on one contact and waits for it.
  * Its input and output have a closed schema, so the host can check both without knowing
@@ -106,13 +108,17 @@ const recordTypes = (maxItems: number) =>
       pattern: "^(?!core\\.)[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+(?![\\s\\S])",
     },
   }) as const;
+
+/** An operation answers with values, or it hands over one personal document. Never both. */
 export const interactiveSchema = {
   type: "object",
   additionalProperties: false,
-  required: ["inputSchema", "outputSchema"],
+  required: ["inputSchema"],
   properties: {
     inputSchema: objectOf(level(1)),
     outputSchema: objectOf(level(1)),
+    document: documentName,
+    names: { const: true },
     purpose: {
       type: "string",
       minLength: 1,
@@ -146,7 +152,15 @@ export type InteractiveValue = InteractiveScalar | InteractiveObject | Interacti
 
 export interface InteractiveCard {
   readonly inputSchema: InteractiveObject;
-  readonly outputSchema: InteractiveObject;
+  /** Absent when the operation hands over a document. */
+  readonly outputSchema?: InteractiveObject;
+  /** The id of the personal document that this operation makes. It is saved with its writes. */
+  readonly document?: string;
+  /**
+   * Only beside `document`: the job starts with the names of the contact, of its branch and of the
+   * person who asks. The operation may not write records, so they stay inside the document.
+   */
+  readonly names?: true;
   /** The operation runs, and answers, only while the contact's consent for it is live. */
   readonly purpose?: string;
   /**

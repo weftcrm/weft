@@ -354,6 +354,13 @@ export interface InteractiveStart {
     /** The ids and versions of the proof and of its state. Another record can have the same key. */
     readonly evidence: unknown;
   } | null;
+  /** Only for an operation that makes a document and asks for them. Null when the person who asks
+   * may not read one of the three. */
+  readonly names?: {
+    readonly contact: string;
+    readonly site: string;
+    readonly operator: string;
+  } | null;
 }
 /** The start of an interactive operation, or null when the person has no right on the contact. */
 export async function interactiveStart(
@@ -890,8 +897,16 @@ export interface InteractiveCheck {
 export interface InteractiveJob {
   readonly read: Iterable<string>;
   readonly writes?: readonly PluginRecordWrite[];
+  /** The checked document of an operation that makes one. */
+  readonly document?: FrozenDocument;
   /** What the job was given when it started. A record may name it. */
-  readonly start?: InteractiveStart | undefined;
+  readonly start?: Omit<InteractiveStart, "names"> | undefined;
+}
+export interface FrozenDocument {
+  readonly id: string;
+  readonly template: string;
+  readonly lang: "en" | "it";
+  readonly content: string;
 }
 export type InteractiveCheckStatus =
   | "ready"
@@ -899,6 +914,7 @@ export type InteractiveCheckStatus =
   | "already_saved"
   | "key_reused"
   | "conflict"
+  | "document_limit"
   | "invalid"
   | "denied"
   | "consent_missing"
@@ -925,7 +941,7 @@ export async function checkInteractive(
   target: PluginContextTarget,
   token: string,
   check: InteractiveCheck,
-  { read, writes, start }: InteractiveJob = { read: [] },
+  { read, writes, document, start }: InteractiveJob = { read: [] },
   bounds?: PluginCallBounds,
 ): Promise<InteractiveCheckStatus> {
   const hash = tokenDigest(token);
@@ -957,11 +973,15 @@ export async function checkInteractive(
         if (live.status !== "ready") return live.status;
         if (start !== undefined) {
           const values = [hash, target.pluginId, target.targetId];
-          const now = await client.query<{ start: InteractiveStart | null }>(START, values);
+          const now = (await client.query<{ start: InteractiveStart | null }>(START, values))
+            .rows[0]?.start;
+          const { names, ...held } = now ?? {};
+          // The person lost the right to read one of the names that the document now holds.
+          if (names === null) throw new CommitRefusedError("denied");
           // The contact moved to another branch, or the consent holds with another proof or ended and
-          // came back. The same call can start again with what holds now.
-          if (!isDeepStrictEqual(now.rows[0]?.start, start))
-            throw new CommitRefusedError("timeout");
+          // came back, or a contact was merged or separated. The same call can start again with what
+          // holds now. A name may change: the document keeps the one it was made with.
+          if (!isDeepStrictEqual(held, start)) throw new CommitRefusedError("timeout");
         }
         for (const write of writes ?? []) {
           bounds?.signal?.throwIfAborted();
@@ -975,6 +995,22 @@ export async function checkInteractive(
                 : "denied",
           );
         }
+        if (!document) return live.status;
+        const saved = await client.query<{ status: string }>(
+          "select weft.personal_document_save($1,$2,$3,$4,$5,$6,$7) as status",
+          [
+            hash,
+            target.pluginId,
+            target.targetId,
+            document.id,
+            document.template,
+            document.lang,
+            document.content,
+          ],
+        );
+        const status = saved.rows[0]?.status;
+        if (status !== "saved")
+          throw new CommitRefusedError(status === "limit" ? "document_limit" : "denied");
         return live.status;
       },
       bounds,

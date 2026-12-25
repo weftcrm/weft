@@ -37,3 +37,4 @@ export {
   type ViewContent,
   type ViewSlot,
 } from "./view.ts";
+export { MARK, SPACE, VISIBLE } from "./view-characters.ts";

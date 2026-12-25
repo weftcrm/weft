@@ -2724,7 +2724,8 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0139_settings_import.sql",
     "packages/core/migrations/0141_older_plugin_entries.sql",
     "packages/core/migrations/0142_merged_contacts.sql",
-    "packages/core/migrations/0143_rights_people.sql",
+    "packages/core/migrations/0143_personal_documents.sql",
+    "packages/core/migrations/0144_rights_people.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -6906,6 +6907,10 @@ it("inventories personal stores and the reason for each exclusion", async () => 
     "weft.payment_events": "Quote export and contract review",
     "weft.person_appearance": "Staff accounts and authorization only",
     "weft.person_rights": "recovery references only",
+    "weft.personal_document_templates":
+      "Style, fonts and fixed drawings of a signed package, no person data",
+    "weft.personal_documents":
+      "Frozen pages deleted with the consent, on hold and on erasure. An export asks for a review.",
     "weft.pings": "Job scheduling and operational references",
     "weft.plugin_company_records": "Record erasure or plugin review",
     "weft.plugin_contexts": "Plugin transport and installation state, no core subject mapping",
@@ -7146,9 +7151,14 @@ it("exports merged rights by site and replays one held request before resolution
       .filter((e) => e.subject === survivor && e.operation !== 11)
       .map((e) => e.operation);
   expect(await decisions()).toEqual([5]);
-  await admin.query("delete from weft.person_rights where subject_id=$1 or operation>9", [
-    survivor,
-  ]);
+  // Everything from the first entry of this person on. The entries of other tests stay.
+  const forgetJournal = () =>
+    admin.query(
+      `delete from weft.person_rights j where j.company_id=$2 and j.ordinal>=
+        (select min(ordinal) from weft.person_rights where company_id=$2 and subject_id=$1)`,
+      [survivor, company],
+    );
+  await forgetJournal();
   // Simulate an older backup with a still-live original.
   await admin.query("alter table weft.private_assets disable trigger immutable_original");
   try {
@@ -7165,9 +7175,7 @@ it("exports merged rights by site and replays one held request before resolution
   expect(await openRights(business, company, owner)).toEqual([]);
   await replicateRights(migrator, company, replica);
   expect(await decisions()).toEqual([5, 1]);
-  await admin.query("delete from weft.person_rights where subject_id=$1 or operation>9", [
-    survivor,
-  ]);
+  await forgetJournal();
   await admin.query("alter table weft.contacts disable trigger rights_guard");
   try {
     await admin.query("update weft.contacts set erased_at=null,name='Survivor' where id=$1", [
@@ -8493,6 +8501,9 @@ it("records one consent answer and rejects stale links and declarations as evide
     "interactive_consent",
     // 0131: the same contact, inside the final check. No role of the application may call it.
     "interactive_live",
+    // The start of an interactive call: a consent that is not live, or that a decision
+    // holds back, only takes the proof away. The state itself is not in the answer.
+    "interactive_start",
     "internal_asset",
     "sheet_open_payload_before_purpose",
     "trace_original",

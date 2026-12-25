@@ -248,15 +248,17 @@ Weft remembers a key for thirty days, with the plugin, the contact, the person, 
 | `consent_missing` | 409 | There is no live consent for the declared purpose, or this person may not read it. |
 | `plugin_disabled`, `plugin_updated`, `plugin_invalid` | 409 | The plugin changed or cannot be verified. |
 | `conflict` | 409 | A record changed after the plugin read it. |
+| `document_limit` | 409 | The contact already has 20 [personal documents](#personal-documents). |
+| `names_hidden` | 403 | The document needs a [name](#names-in-the-document) that the role of this person hides. The plugin did not start. Somebody who can read the names of the contact, of the branch and of the people can make it. |
 | `key_reused` | 409 | This person used the key for another call. |
-| `failed`, `invalid_output` | 502 | The plugin started, and then stopped, answered outside its schema, or the server was too slow to finish the call. Nothing was saved. |
+| `failed`, `invalid_output` | 502 | The plugin started, and then stopped, answered outside its schema, or the server was too slow to finish the call. Nothing was saved. For a personal document, `problem` says what is wrong and where. |
 | `unavailable` | 503 | The runner is not installed or not approved, or it is closed until it proves that nothing of an earlier job is left. |
 
 After a lost connection, or any `5xx`, repeat a write with the same key. Do not make a new one.
 
 ### Write the handler
 
-The start frame has `input.operation`, `input.recordId` (the contact), `input.operatorId` (the person who asks), `input.siteId` (the branch of the contact), `input.mergedFrom` (the [contacts merged into it](#merged-contacts)) and `input.values`. An operation with a `purpose` also gets `input.proofId`: the key of the record that proves the live consent. A contact always has exactly one branch, so `siteId` is never empty. Weft gives these ids, so a record can say who made it, in which branch and on which consent. Never take them from the page. Call `records.list`, `records.read`, `records.series` and `records.write` as in any records job. Finish with `{ "type": "done", "token": "…", "result": { … } }`.
+The start frame has `input.operation`, `input.recordId` (the contact), `input.operatorId` (the person who asks), `input.siteId` (the branch of the contact), `input.mergedFrom` (the [contacts merged into it](#merged-contacts)) and `input.values`. An operation with a `purpose` also gets `input.proofId`: the key of the record that proves the live consent. A contact always has exactly one branch, so `siteId` is never empty. Weft gives these ids, so a record can say who made it, in which branch and on which consent. Never take them from the page. The names behind the ids are not in the frame, except for an operation that makes a [personal document](#names-in-the-document) and asks for them. Call `records.list`, `records.read`, `records.series` and `records.write` as in any records job. Finish with `{ "type": "done", "token": "…", "result": { … } }`.
 
 - The job sees only this plugin's records whose one person is that contact. A record shared with another person is absent from lists and reads as `missing`. A write to it is not saved, and the call answers `conflict`.
 - Weft keeps the ids of the records that the job read, also from catalogues. Before the answer leaves, it proves, at one moment, that the person and the consent still hold and that the operation may still read each one. If one is now shared, removed, replaced under the same key or of a type that the operation may not read, nothing is saved and there is no output. A value that changed is no reason to refuse.
@@ -303,6 +305,7 @@ People go first. After three people in a row, a waiting background job takes the
 
 ### Compatibility
 
+- `names` is optional and new with `0143_personal_documents`. A card without it gets the same start frame as before. An older Weft refuses a card with `names` as an unknown property.
 - `linked` is optional. A card without it reaches the same records as before, and its owner approves the same text. An older Weft refuses a card with `linked` as an unknown property.
 - The start frame has three new fields, `operatorId`, `siteId` and, with a `purpose`, `proofId`. A handler that reads only the fields it knows needs no change.
 - From `0137_linked_records`, an operation with a `purpose` answers `failed` when the proof of the consent, or its state, is replaced or changed during the job. Before, it was not compared.
@@ -637,6 +640,231 @@ The history keeps who, when, the kind and the version of the file, for 365 days.
 - A card with `imports` that is not in a signed private package is refused.
 - The import needs migration `0139_settings_import` and an isolated runner that is ready.
 - The [Docker installation](/docs/self-hosting/docker-compose) also installs a package with code when it declares `imports`, and runs the check there. Its other entries stay closed.
+
+## Personal documents
+
+A personal document is one finished page about one contact, for example a plan with drawings and a table that a person reads at home or prints. An [interactive operation](#interactive-operations) of your plugin hands over the content once. Weft checks it against the lists below, saves it as it is and never changes it: a correction is a new document. Your code does not run when somebody reads it.
+
+A person of the company opens it from the contact, on a page of its own, and can print it. [The page and the paper](#the-page-and-the-paper) says what you decide there and what Weft decides.
+
+Only a signed private package with code can make one. Declare the document next to `ui`, and name it in the operation in place of `outputSchema`:
+
+```json
+"personalDocuments": [
+  {
+    "id": "plan",
+    "title": { "en": "Panel plan", "it": "Schema dei pannelli" },
+    "style": "./documents/plan.css",
+    "drawings": "./documents/plan.json"
+  }
+]
+```
+
+```json
+"interactive": {
+  "inputSchema": { "type": "object", "additionalProperties": false, "properties": {} },
+  "document": "plan",
+  "purpose": "archive"
+}
+```
+
+- A card can declare up to 4 documents. An operation of the card must make each of them. The title has at most 60 characters: Weft shows it, so put nothing about a person in it.
+- `purpose` is required. The document needs a live consent when it is made, and lives as long as that consent.
+- The risk is `internal_write`, also when the operation writes no record. Declare `records.write` only if it does. Its writes and the document are saved together or not at all.
+- `fonts` can name up to 4 WOFF2 files, each with `family`, `weight`, `style` and `file`. Use fonts whose licence lets you distribute them.
+- Weft checks the style, the drawings and the fonts when the package is installed, and refuses the package if one of them breaks a rule. Check them before you sign, with `checkDocumentStyle` and `checkDocumentDrawings` of `@weft/plugin-manifest`.
+
+### Names in the document
+
+A document can name the person it is for, the branch and the person who made it. Add `"names": true` beside `document`, and the start frame has them:
+
+```json
+"names": { "contact": "Dana Reyes", "site": "Main street", "operator": "Sam Hall" }
+```
+
+- They are the names that the person who asks can read in Weft at that moment: the contact, the branch of the contact and their own. Weft reads them together with the right of that person and the live consent. Without one of the two, also while a withdrawal waits for a decision, there are no names, and the job does not start.
+- If the role of the person hides one of the three names, the call answers `names_hidden` before your plugin starts. You never get an empty name. If a name is hidden while the plugin works, nothing is saved and the call answers `permission_lost`.
+- Whoever may open the document later reads the names in it, also a person whose role hides them on the contact.
+- Only an operation with `document` can ask for them, and it may not declare `records.write`. Weft refuses the package otherwise. Your records and the answer to your page are the two ways out of a job, and this way neither of them can hold a name. Save the records of the visit with another operation, and read them in this one.
+- The permission summary tells the owner that the operation gets the three names.
+- Put them in the document and nowhere else. They stay there as they were, also when a name changes later or while your program works, and they go away with the document.
+- A name is a text that people typed. It can be long, so let it wrap. If it has a character that a document may not hold, the document is refused as any other.
+
+### The content
+
+The result of the operation is one JSON object. A node is a text, or a list with the element, its attributes and its children. You can leave the attributes out:
+
+```js
+const result = {
+  lang: "en",
+  shapes: { board: [["rect", { class: "board", width: 40, height: 80 }]] },
+  body: [
+    ["h1", "Panel plan"],
+    ["p", { class: "note" }, "Measurements given by the customer."],
+    [
+      "svg",
+      { viewBox: [0, 0, 84, 80], "aria-label": "Two panels, side by side" },
+      ["shape", { name: "board" }],
+      ["shape", { name: "board", transform: "translate(44 0)" }],
+    ],
+  ],
+};
+```
+
+Nothing in it is HTML: `<b>` in a text is shown as these three characters. One element, attribute or value outside the lists refuses the whole document, so nobody ever reads half of one.
+
+- `lang` is `en` or `it`, and is the language of the content.
+- `shapes` names the drawings that you repeat, and `clips` the outlines that cut a drawing. `["shape", { "name": … }]` draws one, and the attribute `clip` applies one. The file `drawings` of the package has the same two members, for the drawings that are the same in every document. A shape cannot draw another shape.
+- Start with an `h1` and do not skip a level. Describe each `svg` with `aria-label`, or set `aria-hidden` to `"true"` when it only decorates.
+- A link goes to an `id` of the same document or to a telephone number, `tel:`.
+- `vars` gives numbers, measures and colours to the style: `{ "vars": { "share": "40%" } }` becomes `--share` on that element. There is no `style` attribute, and colours belong to the style sheet.
+- Classes, ids, shapes, clips and variables cannot start with `weft`.
+
+```text title="Elements"
+page: a article b br caption dd div dl dt em figcaption figure footer h1 h2 h3 h4 header li nav ol p section small span strong sub sup svg table tbody td th thead tr ul
+drawing: circle ellipse g line path polygon polyline rect shape text tspan
+```
+
+```text title="Attributes"
+every page element: class id vars
+every drawing element: class clip transform vars
+a: href
+nav: aria-label
+svg: aria-hidden aria-label viewBox
+td: colspan rowspan
+th: colspan rowspan scope
+circle: cx cy r
+ellipse: cx cy rx ry
+line: x1 x2 y1 y2
+path: d
+polygon: points
+polyline: points
+rect: height rx ry width x y
+shape: name
+text: text-anchor x y
+tspan: dx dy x y
+```
+
+### The style
+
+Weft reads the style sheet with its own small grammar and writes it out again, so the browser sees only what Weft understood. Anything else refuses the package. Selectors have elements, classes, `*`, the combinators and the pseudo classes below. The only rule with `@` is `@media` with `screen`, `print`, `min-width` and `max-width`. There is no `url()`, `attr()`, counter, animation, `!important`, `:has()`, `position: fixed` or nested rule. `content` can only be `none`, because what a style adds is not in the copy that a person receives. So `::before` and `::after` draw nothing: write a `span` in the tree for a mark or a line. A property with fixed words cannot take a variable, and `repeat()` takes a number up to 24.
+
+```text title="Properties with fixed words"
+align-content: start end center stretch space-between space-around
+align-items: start end center stretch baseline
+align-self: start end center stretch baseline
+border-collapse: collapse separate
+box-sizing: border-box content-box
+break-after: auto avoid page
+break-before: auto avoid page
+break-inside: auto avoid
+content: none
+display: none block inline inline-block flex inline-flex grid inline-grid contents list-item table
+flex-direction: row column row-reverse column-reverse
+flex-wrap: nowrap wrap
+font-style: normal italic
+font-variant-numeric: normal tabular-nums lining-nums
+grid-auto-flow: row column
+justify-content: start end center space-between space-around space-evenly
+justify-items: start end center stretch
+justify-self: start end center stretch
+list-style: none disc decimal
+overflow: visible hidden auto
+overflow-wrap: normal anywhere break-word
+paint-order: normal stroke fill
+position: static relative absolute sticky
+stroke-linecap: butt round square
+stroke-linejoin: miter round bevel
+table-layout: auto fixed
+text-align: start end center left right justify
+text-transform: none uppercase capitalize
+text-wrap: wrap nowrap balance pretty
+vertical-align: baseline top middle bottom sub super
+visibility: visible hidden
+white-space: normal nowrap pre-line
+```
+
+```text title="Other parts of the style"
+whole numbers to 100: grid-column grid-row order z-index
+values: background background-color border border-block border-bottom border-color border-inline border-left border-radius border-right border-spacing border-style border-top border-width bottom box-shadow color column-gap fill fill-opacity flex flex-basis flex-grow flex-shrink font-family font-size font-weight gap grid-auto-columns grid-auto-rows grid-template-columns grid-template-rows height inset inset-block inset-inline left letter-spacing line-height margin margin-block margin-bottom margin-inline margin-left margin-right margin-top max-height max-width min-height min-width opacity outline outline-offset padding padding-block padding-bottom padding-inline padding-left padding-right padding-top right row-gap scroll-margin-top stroke stroke-dasharray stroke-opacity stroke-width text-decoration text-indent top transform transform-origin width
+functions: calc clamp fit-content hsl hsla max min minmax repeat rgb rgba rotate scale translate translatex translatey var
+units: % ch cm deg em fr mm pt px rem svh vh vw
+selectors: :first-child :focus-visible :last-child :not() :nth-child() :only-child ::after ::before
+```
+
+### The page and the paper
+
+- Weft builds each element of your tree inside a shadow root, below a bar of its own with **Back to the contact** and **Print**. Your style reaches the document and nothing else. A style for `header` or `*` does not touch the bar, and nothing that you place can cover it.
+- `["shape", …]` becomes a `g` with the elements of the shape inside. A style that selects the children of a drawing must count on that `g`.
+- Where your style says nothing, the text is dark on white, in the font of the system, 16 px with a line height of 1.5. Give sizes in `rem` or `em`, so that the text grows with the setting of the reader, and use `pt` only in `@media print`.
+- The paper is A4 with margins of 14 mm above and below and 12 mm at the sides. Weft sets the sheet: `@page` is not in the list. Backgrounds and colours are printed. Many people print in grey, so do not let a colour alone carry a meaning.
+- Use `break-inside: avoid` on what must stay on one sheet, and `break-before: page` where a new sheet starts.
+- The title of the page is always **Your document**, or **Il tuo documento** for a person who uses Weft in Italian. It is also the title on paper and the name of a saved PDF. The title of your card appears only in the contact and in the export.
+- A link to an `id` moves inside the page. The address does not change.
+- The export of a person's data holds each document as one HTML file, with your style and your fonts inside it. It opens without Weft and without a network.
+- The consent that lets your operation start must be the same one when Weft saves the document. If the person withdrew it and agreed again while your program worked, nothing is saved and the answer is `failed`. The same key can be sent again. If the person withdrew it and there is no consent, nothing is saved and the answer is `consent_missing`.
+
+Try each document at 320 px, with text at 200%, on paper in colour and in grey, and with the keyboard alone.
+
+### Limits and problems
+
+```text title="Limits"
+document: 256 KiB
+drawings of the package: 128 KiB
+style: 64 KiB
+fonts of one document: 128 KiB
+elements: 4000
+drawn: 12000
+depth: 16
+children: 1500
+shapes: 200
+repeated: 1000000
+text: 4000
+path: 32768
+style rules: 800
+style selectors: 1600
+style parts: 6
+style number: 10000
+```
+
+`elements` counts what you write, `drawn` counts the elements of a shape each time it is drawn and those of a clip each time it is applied, and `repeated` counts their characters in the same way. A shape that applies a clip costs both. Only the answer of an operation that makes a document can be larger than 64 KiB. Every other message of the plugin keeps its limit. A contact can have 20 documents. After that the call answers `document_limit`.
+
+When the call succeeds, `output` is `{ "document": "<id>" }`. When Weft refuses the content, the answer is `invalid_output` with a `problem`, and nothing is saved:
+
+```json
+{ "status": "invalid_output", "problem": { "code": "attribute", "path": "body[2][3]" } }
+```
+
+`path` gives positions in the list you sent, and never a part of the content.
+
+| Code | What to do |
+| --- | --- |
+| `too_large` | The document, its drawings or its style are larger than the limit. |
+| `too_many` | There are too many elements, shapes, rules or children, or large shapes or clips are used too often. |
+| `too_deep` | The elements are nested too deeply. |
+| `shape` | This is not the JSON shape of a document. Check the member names and types. |
+| `language` | `lang` must be `en` or `it`. |
+| `tag` | This element is not allowed here. |
+| `attribute` | The element has an attribute that is not in its list. |
+| `required` | The element lacks an attribute that it needs. |
+| `value` | The value of this attribute is not allowed. |
+| `text` | The text has a character that is not allowed, is empty or is too long. |
+| `heading` | Start with an `h1` and do not skip a heading level. No heading is empty. |
+| `label` | Describe the drawing with `aria-label`, or set `aria-hidden` when it only decorates. |
+| `reference` | This names an `id`, a shape or a clip that does not exist. |
+| `duplicate` | This name is already used. |
+| `selector` | The selector uses a part that is not in the list. |
+| `at_rule` | Only `@media` with screen, print, min-width and max-width is allowed. |
+| `property` | This property is not in the list. |
+| `style` | The value of this property is not allowed. |
+
+### How long it lives
+
+- When the person withdraws the consent, or an erasure of that purpose starts, Weft deletes the documents of that purpose in the same transaction. The request to erase a person deletes all of theirs. A copy restored from a backup does the same again when it reads the journal of rights.
+- A withdrawal while your operation runs saves nothing. After a withdrawal the document does not open any more, also for a person who had it in a list.
+- After two contacts are merged, the documents belong to the contact that remains.
+- Switching the plugin off or updating it changes no document: each keeps the style and the drawings it was made with. Removing the plugin hides them, and removing it with its data deletes them.
+- The person in charge of the contact opens its documents, with the right to read its notes, as for the records of the same purpose. No right to write is needed.
 
 ## Private assistant writes
 

@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
+  checkPersonalDocument,
   checkStoredManifest,
+  type DocumentProblem,
   type InteractiveCard,
   isPluginId,
   MAX_INTERACTIVE_INPUT_BYTES,
@@ -13,6 +15,8 @@ import type { PersonActor } from "../actions.ts";
 import { hasContact } from "../contacts.ts";
 import {
   checkInteractive,
+  type FrozenDocument,
+  interactiveStart,
   issuePluginContext,
   mayIssuePluginContext,
   PluginContextContendedError,
@@ -56,6 +60,8 @@ export type InteractiveAnswer =
   | { readonly status: "ok"; readonly output: Readonly<Record<string, unknown>> }
   /** This key was saved before. Weft keeps no answer: ask a read operation for the present state. */
   | { readonly status: "already_saved" }
+  /** The document broke a rule: where and which one, for the author. Never what it said. */
+  | { readonly status: "invalid_output"; readonly problem: DocumentProblem }
   | { readonly status: InteractiveRefusal };
 export type InteractiveRefusal =
   | "invalid"
@@ -70,6 +76,10 @@ export type InteractiveRefusal =
   | "failed"
   | "invalid_output"
   | "conflict"
+  /** The document needs a name that this person may not read. Nothing ran. */
+  | "names_hidden"
+  /** This contact has as many personal documents as Weft keeps. */
+  | "document_limit"
   | "key_reused"
   | "cancelled";
 
@@ -193,7 +203,7 @@ async function interactive(
     store,
     trust: options.trust !== undefined ? options.trust : await pluginTrustConfig(),
   };
-  const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, trusted);
+  const pkg = await loadPrivatePlugin(jobs, companyId, pluginId, null, { ...trusted, operation });
   if (!pkg) return refused("plugin_disabled");
   if (pkg.answer === "restore_review") return refused("permission_lost");
   if (pkg.answer !== "verified" || !pkg.digest) return refused("plugin_invalid");
@@ -217,6 +227,8 @@ async function interactive(
   const action = manifest.actions.find((a) => `${a.id}@${a.version}` === operation);
   const card: InteractiveCard | undefined = action?.interactive;
   if (!action || !card) return refused("invalid");
+  const { template } = pkg;
+  if ((card.document !== undefined) !== (template !== undefined)) return refused("plugin_invalid");
   const input = readInteractiveValue(request.input, card.inputSchema);
   const inputText = input && jsonWithin(input, MAX_INTERACTIVE_INPUT_BYTES);
   if (!input || inputText === undefined) return refused("invalid");
@@ -279,6 +291,16 @@ async function interactive(
   if (before === null || before.answer?.status === "permission_lost") return lost();
   if (before.answer) return before.answer;
   if (!(await mayUseOther())) return refused("permission_lost");
+  // Asked again at the start, because a right can go while the call waits.
+  if (
+    card.names &&
+    (
+      await withContext(business, target, (token) =>
+        interactiveStart(business, target, token, { signal, statementTimeoutMs: READ_MS }),
+      )
+    )?.names === null
+  )
+    return refused("names_hidden");
 
   let produced: { value: unknown } | undefined;
   const staged: PluginRecordWrite[] = [];
@@ -288,11 +310,13 @@ async function interactive(
     input,
     manifest,
     stored: pkg.manifest,
-    writes,
+    // A document needs a key like a write, but only the declared effect opens the records.
+    writes: action.effects.includes("records.write"),
     reads: card.reads ?? [],
     linked: card.linked ?? [],
     ...(card.purpose !== undefined && { purpose: card.purpose }),
     signal,
+    document: template !== undefined,
     started: () => started(true),
     result(value) {
       produced = { value };
@@ -325,6 +349,7 @@ async function interactive(
   signal.throwIfAborted();
   // Certain, also when the start was on its way: the launcher kept it from the plugin.
   if (outcome === "not_started") started(false);
+  if (work.hidden) return refused("names_hidden");
   if (outcome === null || outcome === "context_denied") return lost();
   if (outcome === "plugin_changed") return refused("plugin_updated");
   // The server was full or too slow, and nothing of the plugin ran.
@@ -333,10 +358,27 @@ async function interactive(
   // The runner could not start the plugin, or could not prove that it cleaned up after it.
   if (["runner_unavailable", "cleanup_failed", "barrier_unavailable"].includes(outcome))
     return unavailable({ code: outcome });
+  // The runner stops an answer larger than its frame before anybody can read it.
+  if (template && outcome === "size")
+    return { status: "invalid_output", problem: { code: "too_large", path: "document" } };
   if (outcome !== "complete") return refused("failed");
-  const output = produced && readInteractiveValue(produced.value, card.outputSchema);
-  const outputText = output && jsonWithin(output, MAX_INTERACTIVE_OUTPUT_BYTES);
-  if (!output || outputText === undefined) return refused("invalid_output");
+  let document: FrozenDocument | undefined;
+  let output: Readonly<Record<string, unknown>>;
+  if (template) {
+    const made = checkPersonalDocument(produced?.value, template.drawings);
+    if (!made.ok) return { status: "invalid_output", problem: made.problem };
+    const id = randomUUID();
+    const { lang } = made.value;
+    document = { id, template: JSON.stringify(template), lang, content: made.text };
+    // The page learns which document it is, and asks for it like anybody else.
+    output = { document: id };
+  } else {
+    const values =
+      produced && card.outputSchema && readInteractiveValue(produced.value, card.outputSchema);
+    if (!values || jsonWithin(values, MAX_INTERACTIVE_OUTPUT_BYTES) === undefined)
+      return refused("invalid_output");
+    output = values;
+  }
 
   // The call can have waited for its turn, and worked for seconds.
   if (!(await mayUseOther())) return refused("permission_lost");
@@ -346,7 +388,12 @@ async function interactive(
       target,
       token,
       check,
-      { read, start: work.start, ...(writes && { writes: staged }) },
+      {
+        read,
+        start: work.start,
+        ...(writes && { writes: staged }),
+        ...(document && { document }),
+      },
       { signal, statementTimeoutMs: COMMIT_MS },
     ),
   );

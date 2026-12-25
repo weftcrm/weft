@@ -460,6 +460,18 @@ export {
   resetToken,
 } from "./password-reset.ts";
 export {
+  DOCUMENT_BASE,
+  DOCUMENT_SHEET,
+  DOCUMENT_TITLE,
+  type DrawnDocument,
+  type DrawnNode,
+  openPersonalDocument,
+  type PersonalDocumentEntry,
+  personalDocumentCounts,
+  personalDocumentLive,
+  personalDocuments,
+} from "./personal-document.ts";
+export {
   issuePluginContext,
   listPluginRecords,
   PluginContextContendedError,

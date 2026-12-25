@@ -59,6 +59,8 @@ const LABELS = {
   "core.plugin.connector_changed": "vault.history",
   "core.plugin.write_enabled": "settings.plugins.write.enabled",
   "core.plugin.write_disabled": "settings.plugins.write.disabled",
+  "core.plugin.document.created": "history.action.documentCreated",
+  "core.plugin.document.printed": "history.action.documentPrinted",
   "core.plugin.record.applied": "history.action.pluginApplied",
   "core.plugin.record.reviewed": "history.action.pluginReviewed",
   "core.plugin.record.reversed": "history.action.pluginReversed",

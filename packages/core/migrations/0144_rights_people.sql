@@ -2,8 +2,8 @@
 -- An erasure takes the contacts merged into the person, and a restored copy can miss a merge or
 -- have one that was undone since. So the journal of the rights names the contacts: operation 10
 -- says which entry it completes, and one operation 11 for each contact follows it. A replay uses
--- these names and never the merges of the copy. Operation 9 is reserved: a reader that looks for
--- the entry before another one passes over it.
+-- these names and never the merges of the copy. A reader that looks for the entry before another
+-- one passes over 10 and 11, and over 9, the personal document that is gone.
 alter table weft.person_rights drop constraint person_rights_operation_check;
 alter table weft.person_rights add constraint person_rights_operation_check
   check (operation between 1 and 11);
@@ -254,6 +254,36 @@ begin
     execute replace(body,f.needle,f.replacement);
   end loop;
 end $patch$;
+
+-- The personal documents follow the same names. Operation 9 names each document that went, but the
+-- copy can hold one that the live database lost before, with the removal of its plugin. `exact` is
+-- the group of an erasure that is known already.
+drop function weft.personal_document_forget(uuid,uuid,text);
+create function weft.personal_document_forget(who uuid,p_installation uuid default null,p_purpose text default null,
+  exact uuid[] default null) returns void language plpgsql volatile set search_path='' as $$
+declare gone uuid; replay boolean:=current_setting('weft.rights_replay',true) is not distinct from 'on';
+  people uuid[]:=coalesce(weft.replay_people(who),exact,case when replay then array[who]
+    else array(select weft.consent_merge_tree(who))||who end);
+begin
+  for gone in delete from weft.personal_documents d where d.company_id=weft.require_company()
+      and d.contact=any(people)
+      and (p_installation is null or (d.installation=p_installation and d.purpose=p_purpose))
+      returning d.id loop
+    if not replay then perform weft.rights_append(9,gone); end if;
+  end loop;
+end $$;
+revoke all on function weft.personal_document_forget(uuid,uuid,text,uuid[]) from public;
+
+create or replace function weft.personal_document_purpose_end() returns trigger
+language plpgsql security definer set search_path='' as $$
+declare named jsonb:=to_jsonb(new)->'people';
+begin
+  if weft.current_company_id()=new.company_id then
+    perform weft.personal_document_forget((to_jsonb(new)->>tg_argv[0])::uuid,new.plugin,new.purpose,
+      case when jsonb_typeof(named)='array' then array(select jsonb_array_elements_text(named)::uuid) end);
+  end if;
+  return null;
+end $$;
 
 -- One entry of the journal, with the contacts that later entries name for it. Without names the
 -- entry reaches its own contact alone, and an erasure waits for the owner to check the merges.

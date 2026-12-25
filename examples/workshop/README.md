@@ -166,6 +166,14 @@ belongs to the contact of the call alone and names the person who asked, from
 `crypto.randomUUID()`, for each contact. If two pages save the same number, one
 gets `conflict` and asks again.
 
+## A personal document
+
+`withDocument` in `package.ts` adds `workshop.plan@1` and the files of `documents/`. The operation answers with a
+[personal document](../../docs/site/content/docs/developers/plugins.mdx): a plan of the panels with a drawing and a
+table, in the language that the page asks for. `plan.json` holds the one board that every plan repeats, and `plan.css`
+the style. Weft checks the three parts and saves the plan with the consent for `archive`. It then opens from the contact,
+under **Documents**, and prints on one A4 sheet. All values are invented.
+
 ## Choose a shelf, from a screen to a quote
 
 `shelf.json` holds what a second variant of the sample adds to `manifest.json`: a kind of line with

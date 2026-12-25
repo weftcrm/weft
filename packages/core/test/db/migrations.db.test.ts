@@ -150,7 +150,8 @@ const SHIPPED = [
   "0140_conversation_alerts",
   "0141_older_plugin_entries",
   "0142_merged_contacts",
-  "0143_rights_people",
+  "0143_personal_documents",
+  "0144_rights_people",
 ];
 
 const databases: TestDatabase[] = [];

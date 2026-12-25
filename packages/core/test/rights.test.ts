@@ -36,13 +36,14 @@ it("rejects extra text, missing entries, duplicates and a stale replica", () => 
   validateJournal([{ ...event, operation: 6 }], 1);
   validateJournal([{ ...event, operation: 7 }], 1);
   validateJournal([{ ...event, operation: 8 }], 1);
+  validateJournal([{ ...event, operation: 9 }], 1);
   validateJournal([{ ...event, operation: 10 }], 1);
   validateJournal([{ ...event, operation: 11 }], 1);
   const withText = { ...event, body: "not allowed" };
   for (const list of [[withText], [], [{ ...event, ordinal: 2 }], [event, event]])
     expect(() => validateJournal(list, 1)).toThrow();
   expect(() => validateJournal([event], 2)).toThrow();
-  expect(() => validateJournal([{ ...event, operation: 9 as 1 }], 1)).toThrow();
+  expect(() => validateJournal([{ ...event, operation: 12 as 1 }], 1)).toThrow();
 });
 
 it("reads the contacts that the journal names for an entry, and refuses names of nothing", () => {
