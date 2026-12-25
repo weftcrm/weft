@@ -320,6 +320,8 @@ The runtime pool checks every new connection. It refuses an unexpected or switch
 
 **Reason:** a send must not leave for an address the operator did not name, and the process must not start when it cannot build a reset link.
 
+**2026-12-25.** A line of the server has at most 4,096 bytes and an answer at most 100 lines. Beyond that the driver closes the connection, as for a server that stops answering: the mail was not sent or, after the final dot, the result is unknown and the mail is not sent again by itself. The lines that waited are dropped. **Reason:** a line that came early must not say that a mail was accepted.
+
 ## Public documentation lives in the repository and ships with each change
 
 **2026-12-09.** Every pull request that adds or changes something a user, an administrator or a plugin developer can see also adds or updates its page under `docs/site/content/docs/` and its line in `docs/site/content/llms.txt`. English is the source; the Italian translation comes later. Pages describe only what is merged on `main`. `docs/site/content/docs/agents/` is reserved for the pages for AI agents and external apps. Once MCP exists, every pull request that adds or changes an action also documents it there for agents (what the tool does, its inputs, the permissions it needs, whether it asks for confirmation) and keeps `llms.txt` current. The site build comes in its own pull request. See the [public documentation README](../docs/site/README.md) and [CONTRIBUTING](../CONTRIBUTING.md).
