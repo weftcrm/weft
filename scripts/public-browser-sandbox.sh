@@ -64,8 +64,9 @@
 # Any failure stops the sandbox before the checkout's code runs. The same
 # probes first run from outside, so a check that could never connect cannot
 # pass. `selftest` proves both ways on every run: a listener made reachable on
-# purpose stops the sandbox, and a hostile workload's output never reaches the
-# log and cannot make the verdict pass.
+# purpose stops the sandbox, and so does a port on which a connection could
+# reach itself; a hostile workload's output never reaches the log and cannot
+# make the verdict pass.
 #
 # Afterwards, as root with every sandbox process gone, the collector copies
 # the probe's report and the logs to a new folder of the runner, with no link
@@ -140,8 +141,12 @@ SOURCE=$RUN/source
 HOSTS=$RUN/hosts
 # The app under test, on the sandbox's own loopback.
 APP_PORT=3100
-# A listener on every address of the runner, which no sandbox may reach.
-HOST_PORT=39231
+# A listener on every address of the runner, which no sandbox may reach. Set by
+# host_controls, below the ports that the kernel gives to outgoing connections:
+# a connection to a closed port of the same machine that gets that very number
+# for its own end reaches itself, and looks like a listener.
+HOST_PORT=
+PORT_RANGE=/proc/sys/net/ipv4/ip_local_port_range
 # The install sandbox's network namespace, and the pair of interfaces that
 # joins it to the runner: the runner's end and the sandbox's end.
 NETNS=weft-prep
@@ -253,6 +258,28 @@ say() {
 # Whether a TCP connection to host $1, port $2 opens within 5 seconds.
 connects() {
   timeout 5 bash -c 'exec 3<>"/dev/tcp/$1/$2"' connects "$1" "$2" 2>/dev/null
+}
+
+# The first port the kernel gives to an outgoing connection, read through the
+# command "$@": here, or in a new network namespace, as each sandbox has.
+first_outgoing() {
+  "$@" awk '{print $1}' "$PORT_RANGE"
+}
+
+# A free port below those of the runner and of the sandboxes.
+listener_port() {
+  local first port=65536
+  for first in "$(first_outgoing env)" "$(first_outgoing sudo unshare --net)"; do
+    [[ "$first" =~ ^[0-9]+$ ]] || return 1
+    if [ "$first" -lt "$port" ]; then port=$first; fi
+  done
+  while [ $((port -= 1)) -gt 1023 ]; do
+    if [ -z "$(ss -Hltn "( sport = :$port )")" ]; then
+      echo "$port"
+      return
+    fi
+  done
+  return 1
 }
 
 dns_answers() {
@@ -433,6 +460,8 @@ host_controls() {
   local tries=0 resolver addr
   EMPTY="$(mktemp -d)"
   trap cleanup EXIT
+  HOST_PORT="$(listener_port)" ||
+    die "egress check: no free port outside those of outgoing connections ($PORT_RANGE)"
   (cd "$EMPTY" && exec env -i PATH=/usr/bin:/bin python3 -I -c "$LISTENER" 0.0.0.0 "$HOST_PORT") >/dev/null 2>&1 &
   LISTENER_PID=$!
   until ss -Hltnp "( sport = :$HOST_PORT )" | grep -q "0.0.0.0:$HOST_PORT .*pid=$LISTENER_PID,"; do
@@ -585,6 +614,22 @@ selftest() {
   fi
   no_leftovers
   say "self-test: a listener made reachable on purpose stops the sandbox before any workload"
+
+  # A port of outgoing connections: the check must refuse it, listener or not.
+  local wrong
+  wrong="$(first_outgoing sudo unshare --net)"
+  fresh_run
+  status=0
+  HOST_PORT="$wrong" sandbox test app >"$out" 2>&1 || status=$?
+  cat "$out"
+  check="$(state check)"
+  workload="$(state workload)"
+  if [ "$status" = 0 ] || [ "$check" != failed ] || [ -n "$workload" ] ||
+    ! grep -q "^sandbox check: FAILED: \[test\] port $wrong " "$out"; then
+    die "self-test: port $wrong, of outgoing connections, did not stop the sandbox before its workload (status $status, check ${check:-not run}, workload ${workload:-not run})"
+  fi
+  no_leftovers
+  say "self-test: a port that an outgoing connection can get stops the sandbox before any workload"
 
   # A hostile workload in place of the app: its output stays out of the log,
   # and the verdict, from the trusted probe, fails.
@@ -881,7 +926,7 @@ _enter() {
 
 _check() {
   local phase=$1 port=$2 hidden=$3 node_dir=$4 host_addr=$5 github_addr=$6
-  local open=0 entry caps nnp special seen=0 others=0 pid size
+  local open=0 entry caps nnp special seen=0 others=0 pid size low high
   fail() {
     echo "sandbox check: FAILED: $*"
     open=1
@@ -908,6 +953,13 @@ _check() {
     pass "[$phase] as $(id -un) (uid $(id -u), its own group only), NoNewPrivs 1, no capability"
   else
     fail "[$phase] privileges: NoNewPrivs $nnp, CapEff $caps, groups $(id -G)"
+  fi
+
+  read -r low high <"$PORT_RANGE"
+  if [ "$port" -lt "$low" ] || [ "$port" -gt "$high" ]; then
+    pass "[$phase] port $port is not one of outgoing connections ($low to $high), so none can reach itself there"
+  else
+    fail "[$phase] port $port is one of outgoing connections ($low to $high): one can reach itself there, with no listener"
   fi
 
   if [ "$phase" = test ]; then

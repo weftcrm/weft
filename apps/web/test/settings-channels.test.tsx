@@ -12,7 +12,25 @@ const state = vi.hoisted(() => ({
   manager: false,
   installed: true,
   publisher: "weft",
+  channels: [] as import("@weft/core").ConversationChannelRow[],
+  enrollments: [] as object[],
 }));
+const line = (
+  kind: "email" | "simulated" | "whatsapp_business" | "whatsapp_web",
+  lineKey: string,
+) => ({
+  id: lineKey,
+  kind,
+  lineKey,
+  label: lineKey,
+  active: true,
+});
+const KEY = "0123456789abcdef0123456789abcdef";
+const SIMULATED = [
+  line("email", "default"),
+  line("simulated", "sales"),
+  line("simulated", "support"),
+];
 
 vi.mock("next/headers", () => import("./fake-request"));
 vi.mock("../lib/database", () => ({ businessPool: () => ({}) }));
@@ -31,9 +49,7 @@ vi.mock("@weft/core", async (original) => ({
   ...(await original<typeof import("@weft/core")>()),
   readBundles: vi.fn(async () => []),
   bundlesOffer: vi.fn(() => state.manager),
-  listConversationChannels: async () => [
-    { id: "1", kind: "email", lineKey: "mail_1", label: "Mail", active: true },
-  ],
+  listConversationChannels: async () => state.channels,
   listConversationTemplates: async () => [],
   listConversationSequences: async () => [
     {
@@ -45,11 +61,11 @@ vi.mock("@weft/core", async (original) => ({
       stepCount: 1,
     },
   ],
-  listConversationEnrollments: async () => [],
+  listConversationEnrollments: async () => state.enrollments,
   readConversationWaitRule: async () => ({ unansweredMinutes: 10, enabled: true }),
   mailboxSettings: async () => ({ pending: 2, failed: 0, boxes: [] }),
   webLines: async () => [],
-  webReminders: async () => null,
+  webReminders: async () => ({ lines: {}, sites: [] }),
   readTeam: async () => [{ id: "marco", name: "Marco" }],
   readSites: async () => [{ id: "site", name: "Site" }],
   opposeMail: vi.fn(),
@@ -64,7 +80,14 @@ vi.mock("@weft/core", async (original) => ({
 }));
 
 beforeEach(() => {
-  Object.assign(state, { owner: false, manager: false, installed: true, publisher: "weft" });
+  Object.assign(state, {
+    owner: false,
+    manager: false,
+    installed: true,
+    publisher: "weft",
+    channels: [...SIMULATED, line("email", `mail_${KEY}`)],
+    enrollments: [],
+  });
 });
 
 const page = async (notice?: string) =>
@@ -92,6 +115,88 @@ it("shows each person the parts they may use", async () => {
   expect(bundlesOffer).toHaveBeenLastCalledWith([], "user", "read", ["roles"]);
   Object.assign(state, { owner: true, manager: false });
   expect(shown(await page())).toEqual([...OWNER_ONLY, ...MANAGERS, ...EVERYBODY]);
+});
+
+const SEQUENCES = [
+  "conversations-sequence-form",
+  "conversations-run-sequences",
+  "conversations-enroll-form",
+];
+
+it("hides the sequences while no active line reaches real people", async () => {
+  for (const owner of [true, false]) {
+    state.owner = owner;
+    state.channels = [...SIMULATED, line("email", `mail_${KEY}`)];
+    const rest = shown(await page()).filter((id) => !SEQUENCES.includes(id));
+    for (const [name, more] of Object.entries({
+      "only simulated lines": [],
+      "a line that came with old messages": [line("whatsapp_web", "sales")],
+      "an old line with a name like a real one": [line("whatsapp_web", "web_sales")],
+      "a real line that is off": [{ ...line("whatsapp_web", `web_${KEY}`), active: false }],
+    })) {
+      state.channels = [...SIMULATED, ...more];
+      const html = await page();
+      // The rest of the page stays, and the saved sequence has no name there.
+      expect(
+        shown(html).filter((id) => id !== "mail-simulate"),
+        name,
+      ).toEqual(rest.filter((id) => id !== "mail-simulate"));
+      expect(html, name).not.toContain("conversations-sequences");
+      expect(html, name).not.toContain("Visit");
+    }
+  }
+});
+
+it("shows the sequences again with the first real line of any kind", async () => {
+  state.owner = true;
+  for (const real of [
+    line("email", `mail_${KEY}`),
+    line("whatsapp_business", `wa_${KEY}`),
+    line("whatsapp_web", `web_${KEY}`),
+  ]) {
+    state.channels = [...SIMULATED, real];
+    const html = await page();
+    expect(shown(html), real.lineKey).toEqual(expect.arrayContaining(SEQUENCES));
+    expect(html, real.lineKey).toContain("Visit");
+  }
+});
+
+it("keeps the sequences while an enrollment runs or is paused, with the real line off", async () => {
+  state.channels = [...SIMULATED, { ...line("email", `mail_${KEY}`), active: false }];
+  const enrolled = (now: string) => ({
+    id: "enrollment",
+    sequenceName: "Visit",
+    contactName: "Anna",
+    state: now,
+    currentStep: 1,
+    totalSteps: 2,
+    lastError: null,
+    revision: "1",
+  });
+  for (const owner of [true, false]) {
+    state.owner = owner;
+    for (const [now, op] of [
+      ["active", "pause"],
+      ["paused", "resume"],
+    ] as const) {
+      state.enrollments = [enrolled("completed"), enrolled(now)];
+      const html = await page();
+      expect(html, now).toContain('data-testid="enrollment-enrollment"');
+      expect(html, now).toContain(`name="op" value="${op}"`);
+    }
+    for (const now of ["completed", "stopped_reply", "stopped_manual", "stopped_channel"]) {
+      state.enrollments = [enrolled(now)];
+      expect(await page(), now).not.toContain("conversations-sequences");
+    }
+  }
+});
+
+it("keeps the reminders of the appointments in both cases", async () => {
+  state.owner = true;
+  for (const more of [[], [line("whatsapp_web", `web_${KEY}`)]]) {
+    state.channels = [...SIMULATED, ...more];
+    expect(await page()).toContain('data-testid="web-reminder-site"');
+  }
 });
 
 it("does not exist without Conversations, or for another plugin with its name", async () => {
