@@ -11,6 +11,7 @@ import { MAX_INTERACTIVE_INPUT_BYTES, parseBoundedJson } from "@weft/plugin-mani
 import { sameOrigin } from "../../../../lib/access";
 import { authSettings } from "../../../../lib/auth";
 import { instanceCompanyId } from "../../../../lib/company";
+import { companyFont } from "../../../../lib/company-font";
 import { businessPool, pluginHostPool } from "../../../../lib/database";
 import { logEvent, logSettings } from "../../../../lib/log";
 import { ForbiddenError, requirePerson } from "../../../../lib/visitor";
@@ -93,15 +94,22 @@ export async function POST(
     const screen = "screen" in body ? screenOf(body.screen) : undefined;
     if (screen === null) return reply({ status: "invalid" });
     return reply(
-      await runInteractiveOperation(pool, host, company, person, {
-        pluginId: (await params).pluginId,
-        contactId,
-        operation,
-        input,
-        ...(key !== undefined && { key }),
-        ...(screen && { screen }),
-        signal: request.signal,
-      }),
+      await runInteractiveOperation(
+        pool,
+        host,
+        company,
+        person,
+        {
+          pluginId: (await params).pluginId,
+          contactId,
+          operation,
+          input,
+          ...(key !== undefined && { key }),
+          ...(screen && { screen }),
+          signal: request.signal,
+        },
+        { font: companyFont },
+      ),
     );
   } catch (error) {
     if (error instanceof ForbiddenError || (error as { code?: string } | null)?.code === "42501")

@@ -39,6 +39,7 @@ import { GET, POST } from "../../app/contacts/[id]/documents/[document]/route";
 import ContactPage from "../../app/contacts/[id]/page";
 import { POST as openLink } from "../../app/document/route";
 import { GET as exportPerson } from "../../app/records/export/route";
+import { companyFont } from "../../lib/company-font";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
 import { fakeRequest, resetFakeRequest } from "../fake-request";
 
@@ -202,7 +203,7 @@ beforeAll(async () => {
       key: randomUUID(),
       signal: new AbortController().signal,
     },
-    options,
+    { ...options, font: companyFont },
   );
   if (made.status !== "ok") throw new Error(JSON.stringify(made));
   document = String(made.output.document);
@@ -226,7 +227,7 @@ it("opens and prints the documents without the links, and has no control for one
   expect(await (await ask("open")).json()).toMatchObject({
     body: [["h1", {}, {}, ["Shelf plan"]]],
   });
-  expect((await ask("check")).status).toBe(204);
+  expect((await ask("check")).status).toBe(200);
   expect((await ask("print")).status).toBe(204);
 
   // Nobody can make a link or open one.

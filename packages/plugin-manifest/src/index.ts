@@ -112,6 +112,12 @@ export {
   type ManifestPersonalDocument,
 } from "./personal-documents.ts";
 export { readInteractiveValue, readMcpValue } from "./plain.ts";
+export {
+  type PluginTheme,
+  THEME_COLORS,
+  THEME_VARIABLES,
+  type ThemeColor,
+} from "./plugin-theme.ts";
 export { MANIFEST_FORMAT_VERSION, MANIFEST_SCHEMA } from "./schema.ts";
 export { MAX_SCREENS, type ManifestScreen, screenFile, screenFileProblem } from "./screens.ts";
 export {

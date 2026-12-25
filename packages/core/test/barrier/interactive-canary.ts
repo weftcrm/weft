@@ -56,7 +56,9 @@ export async function interactiveCanary(
       publishers: { bottega: [createPublicKey(publisher)] },
     }),
   );
-  const options = { store, trust, checkoutRoot: releaseRoot };
+  // The bytes of the font do not matter here: only the way of the document does.
+  const font = async () => Buffer.from("wOF2");
+  const options = { store, trust, checkoutRoot: releaseRoot, font };
   const sample = join(import.meta.dirname, "../../../../examples/workshop");
   const files = withDocument(workshopFiles(sample), sample);
   // A plan of about 180 KB, which no other answer of a plugin may reach.

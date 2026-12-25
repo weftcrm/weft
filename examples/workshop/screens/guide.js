@@ -38,12 +38,16 @@ const make = (name, attributes = {}, text = "") => {
   return node;
 };
 
-weft.opened.then(({ locale, colorScheme }) => {
+// The style follows the theme by itself. This tells the browser how to draw its own controls.
+weft.onTheme(({ mode }) => {
+  document.documentElement.style.colorScheme = mode;
+});
+
+weft.opened.then(({ locale }) => {
   const text = TEXT[locale];
   const say = (key, values = {}) =>
     text[key].replace(/\{(\w+)\}/g, (_, name) => String(values[name]));
   document.documentElement.lang = locale;
-  document.documentElement.dataset.scheme = colorScheme;
 
   const choice = { width: 60, pieces: 2 };
   const picture = document.createElementNS(SVG, "svg");

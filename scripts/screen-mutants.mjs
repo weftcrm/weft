@@ -20,6 +20,9 @@ const CATALOG = "packages/core/src/catalog-actions.ts";
 const PROPOSE = "apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/propose/route.ts";
 const QUOTE = "apps/web/app/vendite/quotes/new/";
 const DOCUMENT = "apps/web/app/plugins/[pluginId]/screens/[screen]/route.ts";
+const DRESS = "apps/web/lib/plugin-screen/dress.ts";
+const FONT = "apps/web/app/appearance/font/route.ts";
+const PAPER = "apps/web/lib/personal-document/page.ts";
 const CORE = "packages/core/src/";
 const PERSON = "packages/core/migrations/0135_interactive_person.sql";
 const GUIDE = "docs/site/content/docs/developers/plugins.mdx";
@@ -35,6 +38,11 @@ const db = ["packages/core", "db", "test/db/plugin-interactive.db.test.ts"];
 const offer = ["apps/web", "db", "test/db/quote-proposal.db.test.ts"];
 const lines = ["packages/core", "db", "test/db/checked-lines.db.test.ts"];
 const card = ["packages/plugin-manifest", "unit", "src/screens.test.ts"];
+const style = ["packages/plugin-manifest", "unit", "src/documents.test.ts"];
+const paper = ["apps/web", "engines", "test/screens/personal-document.engines.test.ts"];
+const fonts = ["apps/web", "db", "test/db/appearance.db.test.tsx"];
+const looks = (engine, title) => `look of a screen in ${engine}\\W+${title}`;
+const onPaper = (engine, title) => `document page in ${engine}\\W+${title}`;
 const inEngine = (engine, title) => `plugin screen in ${engine}\\W+${title}`;
 
 const NO_WEBRTC_GUARD = [
@@ -901,7 +909,13 @@ const rows = {
     "screens of the sample plugin",
   ],
   "unsigned-screens": [
-    [[CORE + "plugins.ts", 'if (manifest.screens) return answer("screens_unsigned");', ""]],
+    [
+      [
+        CORE + "plugins.ts",
+        "if (manifest.screens || manifest.personalDocuments)",
+        "if (manifest.personalDocuments)",
+      ],
+    ],
     db,
     "screens of the sample plugin",
   ],
@@ -1272,6 +1286,111 @@ const rows = {
     ],
     card,
     "screens",
+  ],
+  "theme-mode": [
+    [[DRESS, 'themes.mode === "system" ? (device', "true ? (device"]],
+    web,
+    looks("chromium", "is the one of the company"),
+  ],
+  "theme-device": [
+    [[DRESS, 'device.addEventListener("change", () => dress());', ""]],
+    web,
+    looks("webkit", "is the one of the company"),
+  ],
+  "theme-frozen": [
+    [[FRAME, "colors: Object.freeze(given.colors)", "colors: given.colors"]],
+    web,
+    looks("firefox", "is the one of the company"),
+  ],
+  "theme-follows": [
+    [[SCRIPT, "if (answer.reply.themes) dress(answer.reply.themes);", ""]],
+    web,
+    looks("chromium", "changes while the screen is open"),
+  ],
+  "theme-kept": [
+    [
+      [
+        SCRIPT,
+        "if (answer.reply.themes) dress(answer.reply.themes);",
+        "dress(answer.reply.themes ?? config.themes);",
+      ],
+    ],
+    web,
+    looks("chromium", "changes while the screen is open"),
+  ],
+  "theme-size": [
+    [
+      [
+        "examples/workshop/screens/guide.css",
+        "font-size: calc(100% * var(--weft-text-scale));",
+        "",
+      ],
+    ],
+    web,
+    "sample screen in chromium\\W+cuts no text",
+  ],
+  "theme-bar-row": [
+    [[DRESS, 'look.textScale > 1 ? "wrap" : "nowrap"', '"nowrap"']],
+    web,
+    "sample screen in chromium\\W+cuts no text",
+  ],
+  "theme-font-list": [
+    [[FONT, "FONTS.find((font) => font === asked)", "asked as (typeof FONTS)[number]"]],
+    fonts,
+    "gives the four fonts",
+  ],
+  "theme-font-person": [
+    [[FONT, "await requirePerson(request.headers);", ""]],
+    fonts,
+    "gives the four fonts",
+  ],
+  "theme-names": [
+    [
+      [
+        CARD + "document-style.ts",
+        "!customName.test(found) && !ofWeft.has(found)",
+        '!customName.test(found) && !found.startsWith("--weft-")',
+      ],
+    ],
+    style,
+    "reads the look of the company",
+  ],
+  "theme-set": [
+    [[CARD + "document-style.ts", "/^--(?!weft)[a-z]", "/^--[a-z]"]],
+    style,
+    "reads the look of the company",
+  ],
+  "theme-copy": [
+    [
+      [
+        CORE + "plugin-runner/interactive.ts",
+        "template: JSON.stringify(frozen)",
+        "template: JSON.stringify(template)",
+      ],
+    ],
+    db,
+    "keeps the look of the company",
+  ],
+  "theme-paper": [
+    [
+      [
+        CORE + "plugin-runner/interactive.ts",
+        '(await readAppearance(business, companyId, actor)).theme, "light")',
+        '(await readAppearance(business, companyId, actor)).theme, "dark")',
+      ],
+    ],
+    db,
+    "keeps the look of the company",
+  ],
+  "theme-white": [
+    [[PAPER, "main{color-scheme:light;", "main{"]],
+    paper,
+    onPaper("chromium", "keeps the look"),
+  ],
+  "theme-bar-font": [
+    [[PAPER, "if (face) document.fonts.add(face);", ""]],
+    paper,
+    onPaper("webkit", "keeps the look"),
   ],
 };
 

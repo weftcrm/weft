@@ -578,6 +578,7 @@ export {
   type ScreenAnswer,
   type ScreenRefusal,
 } from "./plugin-screen.ts";
+export { type PluginThemes, pluginTheme, pluginThemes } from "./plugin-theme.ts";
 export {
   changePlugin,
   installOfficialPlugin,
