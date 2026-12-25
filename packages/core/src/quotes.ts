@@ -17,6 +17,7 @@ import {
   QUOTE_CREATED_REF,
   QUOTE_LINE_ADDED_REF,
   QUOTE_LINE_KIND_REGISTERED_REF,
+  QUOTE_LINE_PRICED_REF,
   QUOTE_LINE_REMOVED_REF,
   QUOTE_REVISED_REF,
   QUOTE_RULE_CHANGED,
@@ -28,10 +29,15 @@ import { divRoundHalfUp } from "./tax.ts";
 const TEXT = /^[^\u0000-\u001F\u007F]{1,500}$/;
 // biome-ignore lint/suspicious/noControlCharactersInRegex: titles must not contain controls.
 const TITLE = /^[^\u0000-\u001F\u007F]{1,80}$/;
+// What a reader would not see: a free line says to the customer exactly what the staff reads.
+const UNSEEN = /[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}\u2800]/u;
+const MAX_MINOR = 999_999_999_999n;
 const KIND = /^(?!core\.)[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 export const VENDITE_PRODUCT_KIND = "vendite.product";
+/** Also the kind of a free line: a note with a price. */
+export const VENDITE_NOTE_KIND = "vendite.note";
 export const SALES_QUOTES_CAPABILITY = "sales.quotes";
 
 export class QuoteInputError extends Error {
@@ -98,6 +104,19 @@ export function lineRefusal(error: unknown): QuoteLineRefusedError | null {
   const cause = error instanceof ActionFailedError ? error.cause : error;
   const { code, detail } = Object(cause);
   return code === "P3941" ? new QuoteLineRefusedError(detail) : null;
+}
+
+/** A price of zero that nobody confirmed, or a free line with characters that nobody sees. */
+export class QuotePriceError extends QuoteInputError {
+  readonly problem: "zero" | "text";
+
+  constructor(problem: "zero" | "text") {
+    super(
+      problem === "zero" ? "a price of zero is confirmed" : "a free line has only visible text",
+    );
+    this.name = "QuotePriceError";
+    this.problem = problem;
+  }
 }
 
 /** The customer already has this quote: an open link, a sent letter, a started signature, an order. */
@@ -197,6 +216,23 @@ export interface QuoteLineInput {
   readonly quantity: unknown;
   readonly category?: unknown;
   readonly discountBps?: unknown;
+  /** With a price of the list, the price for this customer only. Without one, a free line. */
+  readonly own?: OwnPrice | undefined;
+  /** Free line only. */
+  readonly vatIncluded?: unknown;
+}
+
+/** A price that a person set, in minor units. Zero needs a confirmation. */
+export interface OwnPrice {
+  readonly minor: unknown;
+  readonly zeroConfirmed?: boolean;
+}
+
+function ownMinor({ minor, zeroConfirmed }: OwnPrice): string {
+  if (typeof minor !== "bigint" || minor < 0n || minor > MAX_MINOR)
+    throw new QuoteInputError("a price is zero or more minor units");
+  if (minor === 0n && zeroConfirmed !== true) throw new QuotePriceError("zero");
+  return minor.toString();
 }
 
 export function titleOf(value: unknown): string {
@@ -257,6 +293,7 @@ function itemRefOf(value: unknown): "price" | "text" {
 
 export function refusal(error: unknown): never {
   const cause = error instanceof ActionFailedError ? error.cause : error;
+  if (error instanceof QuotePriceError) throw error;
   if (cause instanceof QuoteSalesOffError || error instanceof QuoteSalesOffError) {
     throw new QuoteSalesOffError();
   }
@@ -338,10 +375,19 @@ export async function createQuote(
 }
 
 function lineInput(line: QuoteLineInput) {
+  const priceId = optionalUuid(line.priceId, "a price");
+  const body = bodyOf(line.body);
+  const free = line.own !== undefined && priceId === null;
+  if (free && typeof line.vatIncluded !== "boolean")
+    throw new QuoteInputError("a free line says if its price includes tax");
+  if (free && UNSEEN.test(body)) throw new QuotePriceError("text");
+  if (free && line.discountBps) throw new QuoteInputError("a free line has no discount");
   return {
+    ...(line.own ? { unitMinor: ownMinor(line.own) } : {}),
+    ...(free ? { vatIncluded: line.vatIncluded === true } : {}),
     kind: kindOf(line.kind),
-    priceId: optionalUuid(line.priceId, "a price"),
-    body: bodyOf(line.body),
+    priceId,
+    body,
     quantity: quantityOf(line.quantity),
     category: line.category ?? null,
     discountBps: discountOf(line.discountBps),
@@ -414,6 +460,38 @@ export async function previewCheckedQuoteLine(
     return await asViewer(pool, companyId, actor, async (client) => {
       const sql = "select weft.quote_line_offer($1, $2, $3::jsonb, $4, $5, $6, $7) as offer";
       return (await client.query(sql, values)).rows[0].offer;
+    });
+  } catch (error) {
+    refusal(error);
+  }
+}
+
+/**
+ * Sets the price of a line of a draft for this customer only, or the price of a free line. With no
+ * price the line goes back to the list price of the moment it was added.
+ */
+export async function priceQuoteLine(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: unknown,
+  line: { readonly id: unknown; readonly seenMinor: unknown; readonly own: OwnPrice | null },
+): Promise<void> {
+  try {
+    await requireSalesBarrier();
+    if (typeof line.seenMinor !== "string" || !/^\d{1,12}$/.test(line.seenMinor))
+      throw new QuoteInputError("the price on the page is required");
+    await performAction(pool, {
+      companyId,
+      actor,
+      via: "web",
+      action: QUOTE_LINE_PRICED_REF,
+      target: { kind: "quote", id: uuidOf(quoteId, "a quote") },
+      input: {
+        lineId: uuidOf(line.id, "a line"),
+        unitMinor: line.own && ownMinor(line.own),
+        seenMinor: line.seenMinor,
+      },
     });
   } catch (error) {
     refusal(error);
@@ -801,6 +879,27 @@ export async function readQuoteDocument(
       return null;
     throw error;
   }
+}
+
+/**
+ * By line: if the price is for this customer only, the list price beside it for who may read the
+ * price list, and if a plugin checks the price.
+ */
+export type QuoteLinePrices = Readonly<
+  Record<string, { readonly list: string | null; readonly own: boolean; readonly checked: boolean }>
+>;
+
+/** For the staff only. The documents, which the customer may get, never carry it. */
+export async function readQuoteLinePrices(
+  pool: pg.Pool,
+  companyId: string,
+  actor: PersonActor,
+  quoteId: string,
+): Promise<QuoteLinePrices> {
+  return asViewer(pool, companyId, actor, async (client) => {
+    const sql = "select weft.quote_line_prices($1) as prices";
+    return (await client.query<{ prices: QuoteLinePrices }>(sql, [quoteId])).rows[0]?.prices ?? {};
+  });
 }
 
 export async function listQuoteLines(

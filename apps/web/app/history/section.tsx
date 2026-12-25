@@ -9,6 +9,7 @@ import {
 import type { Translate } from "../../i18n/translate";
 import { actorLabel } from "../../lib/actor-label";
 import { errorKey } from "../../lib/forms";
+import { formatMinor } from "../../lib/money";
 import { Icon } from "../../ui/icon";
 import { Submit } from "../../ui/submit";
 import { undoHistoryAction } from "./actions";
@@ -21,6 +22,21 @@ function detailValue(t: Translate, field: ContactDetailField, value: string | nu
   if (field === "kind" && isContactKind(value)) return t(`contacts.kind.${value}`);
   if (field === "source" && isContactSource(value)) return t(`contacts.source.${value}`);
   return value;
+}
+
+type LinePrice = NonNullable<RecordHistory["rows"][number]["price"]>;
+
+/** The price a person set, with the one before it. */
+function priceText(t: Translate, locale: string, price: LinePrice): string {
+  const said = (minor: string | null, list: boolean) => {
+    if (minor === null) return t("history.price.hidden");
+    const amount = `${formatMinor(BigInt(minor), locale)} ${price.currency}`;
+    return list ? t("history.price.list", { amount }) : amount;
+  };
+  const to = said(price.to, price.toList);
+  if (price.from === null && !price.fromList)
+    return t("history.price.new", { line: price.text, to });
+  return t("history.price", { line: price.text, from: said(price.from, price.fromList), to });
 }
 
 export function HistorySection({
@@ -133,6 +149,11 @@ export function HistorySection({
                       </bdi>
                     </div>
                   ))}
+                  {fact.price ? (
+                    <div>
+                      <bdi>{priceText(t, locale, fact.price)}</bdi>
+                    </div>
+                  ) : null}
                   {fact.custom === undefined ? null : (
                     <>
                       {" "}

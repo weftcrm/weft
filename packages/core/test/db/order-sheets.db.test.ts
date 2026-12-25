@@ -269,8 +269,16 @@ interface Made {
   order: string;
   line: string;
 }
-/** An order with one shelf, an oak of 95 cm, and one line without checked data. */
-async function sold(right = "raw", who = contact, by = seller): Promise<Made> {
+/**
+ * An order with one shelf, an oak of 95 cm, and one line without checked data. `dress` changes the
+ * draft before the signature.
+ */
+async function sold(
+  right = "raw",
+  who = contact,
+  by = seller,
+  dress?: (quote: string) => Promise<unknown>,
+): Promise<Made> {
   const quote = await createQuote(business, company, by, who, "Mensole");
   const line = {
     kind: "workshop.shelf",
@@ -295,6 +303,7 @@ async function sold(right = "raw", who = contact, by = seller): Promise<Made> {
     body: "Consegna al piano",
     quantity: 1,
   });
+  await dress?.(quote);
   await accept(quote, by);
   const order = await createOrder(business, company, by, quote);
   const lines = (await readOrder(business, company, by, quote))?.document?.lines;
@@ -929,6 +938,69 @@ it("gives the plugin and the supplier nothing of the customer, the order, the pr
   const number = (await readOrder(business, company, seller, made.quote))?.number ?? "missing";
   for (const secret of [NAME, TAX_CODE, contact, made.quote, number, "Mensola", "20000", "notes"])
     expect(JSON.stringify([call, kept.shop, kept.answer]), secret).not.toContain(secret);
+});
+
+it("keeps a price that a person set and a free line away from the supplier, and asks for a new check after one more", async () => {
+  const FREE = "Ritiro del vecchio mobile";
+  const free = (minor: bigint) => ({
+    kind: "vendite.note",
+    priceId: null,
+    category: "standard",
+    body: FREE,
+    quantity: 3,
+    own: { minor },
+    vatIncluded: true,
+  });
+  const made = await sold("raw", contact, seller, async (quote) => {
+    await addQuoteLine(business, company, seller, quote, free(4_321n));
+    await addQuoteLine(business, company, seller, quote, {
+      kind: "vendite.product",
+      priceId: delivery,
+      category: "standard",
+      body: "Consegna scontata",
+      quantity: 1,
+      own: { minor: 2_468n },
+    });
+  });
+  await check(made);
+  await issue(made);
+  const first = await deliver(made);
+  const [sheet, supplied] = await evidence(made.quote);
+  // The staff reads every line of the order, without its money. The supplier reads one line only.
+  expect(sheet.evidence.shop.lines, "staff").toEqual(
+    [
+      [2, expect.any(String)],
+      [1, "Consegna al piano"],
+      [3, FREE],
+      [1, "Consegna scontata"],
+    ].map(([quantity, text]) => ({ line: expect.any(String), quantity, text })),
+  );
+  const contexts = calls.map((call) => (call.context as { lines: { id: string }[] }).lines);
+  expect(
+    contexts.map((lines) => lines.map((one) => one.id)),
+    "plugin",
+  ).toEqual([[made.line], [made.line]]);
+  // Without the random identifiers, which can hold the digits of an amount.
+  const words = (value: unknown) =>
+    JSON.stringify(value).replace(/[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|[0-9a-f]{64}/g, "");
+  const amounts = ["4321", "12963", "2468", "3000", "20000", "Minor", "discount", "list_minor"];
+  for (const secret of amounts)
+    expect(words([calls, sheet.evidence, supplied.evidence]), secret).not.toContain(secret);
+  for (const text of [FREE, "Consegna"])
+    expect(JSON.stringify([calls, supplied.evidence]), text).not.toContain(text);
+  // One more free line is another order: the shop looks again, and the supplier has nothing new.
+  const order = await reviseOrder(business, company, seller, made.quote, made.order, {
+    ...free(1_234n),
+    discountBps: 0,
+  });
+  expect((await view(made.quote))?.checks, "fallen").toMatchObject([{ current: false }]);
+  expect(await documents(made), "old").toMatchObject([{ current: false, open: false }]);
+  await check({ ...made, order });
+  await deliver({ ...made, order });
+  expect(await documents(made), "same content").toMatchObject([
+    { version: 2, same: 1, current: true },
+    { id: first.id, version: 1, current: false },
+  ]);
 });
 
 it("refuses a word, a unit or a side that the declaration does not have", async () => {

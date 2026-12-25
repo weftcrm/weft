@@ -638,6 +638,25 @@ it("denies every excluded action in admission and at the writer under either del
           "assistant_excluded",
         );
       }
+      // Nor may it set a price, even if a future grant exposes the functions to its login.
+      const add =
+        "weft.quote_line_add_priced(uuid,uuid,uuid,text,uuid,text,integer,text,integer,bigint,boolean)";
+      const price = "weft.quote_line_price(uuid,uuid,uuid,bigint,bigint)";
+      const held = await admin.query(
+        "select r, has_function_privilege('weft_assistant',r,'execute') as may from unnest($1::text[]) r",
+        [[add, price]],
+      );
+      if (!confirmed) expect(held.rows.map((row) => row.may)).toEqual([false, false]);
+      await admin.query(`grant execute on function ${add}, ${price} to ${role}`);
+      const ids = [randomUUID(), randomUUID(), randomUUID()];
+      for (const [sql, params] of [
+        [
+          "select weft.quote_line_add_priced($1,$2,$3,'vendite.note',null,'text',1,'standard',0,1,true)",
+          ids,
+        ],
+        ["select weft.quote_line_price($1,$2,$3,1,2)", ids],
+      ] as const)
+        await refuse(sql, [...params], "assistant_excluded");
       if (!confirmed)
         await admin.query(
           "grant execute on function weft.order_write(uuid,uuid,uuid,jsonb) to weft_assistant",
@@ -647,6 +666,12 @@ it("denies every excluded action in admission and at the writer under either del
         [randomUUID(), randomUUID(), randomUUID(), { discountBps: 100 }],
         "assistant_excluded",
       );
+      for (const own of [{ unitMinor: "1" }, { vatIncluded: true }])
+        await refuse(
+          "select weft.order_write($1,$2,$3,$4)",
+          [randomUUID(), randomUUID(), randomUUID(), { discountBps: 0, ...own }],
+          "assistant_excluded",
+        );
       // Even if a future grant exposes the browser preferences to the
       // assistant login, the SQL credential check must refuse both proofs.
       await admin.query(`grant execute on function weft.person_appearance_set(text,boolean),

@@ -15,10 +15,12 @@ import {
   type Quote,
   type QuoteDocument,
   type QuoteLineKind,
+  type QuoteLinePrices,
   type QuoteRule,
   quoteRule,
   quoteWritesOpen,
   readQuoteDocument,
+  readQuoteLinePrices,
 } from "@weft/core";
 import type pg from "pg";
 
@@ -32,11 +34,26 @@ function quoteFunctionMissing(error: unknown): boolean {
       error.message.includes("weft.quotes_for(") ||
       error.message.includes("weft.quote_lines_for(") ||
       error.message.includes("weft.quote_line_kinds_for(") ||
+      error.message.includes("weft.quote_line_prices(") ||
       error.message.includes("weft.quote_line_kind_register(") ||
       error.message.includes("weft.may_read_quotes(") ||
       error.message.includes("weft.may_create_quote(") ||
       error.message.includes("weft.quote_writes_open("))
   );
+}
+
+export async function linePricesWhenReady(
+  pool: pg.Pool,
+  companyId: string,
+  person: PersonActor,
+  quote: string,
+): Promise<QuoteLinePrices> {
+  try {
+    return await readQuoteLinePrices(pool, companyId, person, quote);
+  } catch (error) {
+    if (quoteFunctionMissing(error)) return {};
+    throw error;
+  }
 }
 
 export interface ContactQuoteBundle {

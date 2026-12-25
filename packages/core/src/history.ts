@@ -49,6 +49,18 @@ export interface RecordHistory {
     readonly custom?: { readonly label: string; readonly value: string | null };
     /** The corrected fields the viewer may read, old value and new one. */
     readonly details?: readonly ContactDetailChange[];
+    /**
+     * The price of a line that a person set, in minor units. `from` is null on a free line that was
+     * added. A list price is null for who may not read the price list.
+     */
+    readonly price?: {
+      readonly text: string;
+      readonly currency: string;
+      readonly from: string | null;
+      readonly fromList: boolean;
+      readonly to: string | null;
+      readonly toList: boolean;
+    };
     /** Who gave up the contact and who received it, as the viewer may name them. */
     readonly handover?: {
       readonly from: string | null;

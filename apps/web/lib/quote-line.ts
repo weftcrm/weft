@@ -16,6 +16,7 @@ const NOTICES = {
   plugin_damaged: "line_plugin_damaged",
   plugin_changed: "line_plugin_changed",
   altered: "line_altered",
+  list_price: "line_list_price",
   production: "line_production",
   order_changed: "line_order_changed",
   quote_changed: "line_quote_changed",

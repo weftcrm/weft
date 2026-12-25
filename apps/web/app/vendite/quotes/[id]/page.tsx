@@ -45,7 +45,7 @@ import {
   printQuoteAction,
   reviseQuoteAction,
 } from "../actions";
-import { quoteDraftWhenReady } from "../available";
+import { linePricesWhenReady, quoteDraftWhenReady } from "../available";
 import { Payments } from "../payments";
 import { ProductionNotice, ProductionParts } from "../production";
 import { QuoteLines, quoteLabel } from "../view";
@@ -71,6 +71,10 @@ const CODES = [
   "empty",
   "no_totals",
   "added",
+  "priced",
+  "price_zero",
+  "price_text",
+  "price_held",
   "proposed",
   "removed",
   "printed",
@@ -105,6 +109,7 @@ const CODES = [
   "line_article",
   "line_refused",
   "line_altered",
+  "line_list_price",
   "line_production",
   "line_order_changed",
   "line_quote_changed",
@@ -263,6 +268,7 @@ export default async function QuoteEditorPage({
     document.tax
       ? await priced(pool, companyId, person)
       : [];
+  const linePrices = await linePricesWhenReady(pool, companyId, person, quote.id);
   const production = await readOrderProduction(pool, companyId, person, quote.id);
   const history = await historyFor(person, "quote", quote.id, one(query?.historyAfter));
   const sheet =
@@ -303,6 +309,7 @@ export default async function QuoteEditorPage({
   const bad =
     code?.startsWith("order_") ||
     code?.startsWith("line_") ||
+    code?.startsWith("price_") ||
     code === "part_refused" ||
     code === "tax_required" ||
     code === "number_taken" ||
@@ -400,6 +407,7 @@ export default async function QuoteEditorPage({
           orderId={order.id}
           categories={order.categories ?? []}
           document={order.document}
+          linePrices={linePrices}
           kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
           prices={prices}
         />
@@ -482,6 +490,7 @@ export default async function QuoteEditorPage({
         quote={quote}
         locale={locale}
         document={document}
+        linePrices={linePrices}
         kinds={kinds.filter((kind) => kind.itemRef === "text" || prices.length > 0)}
         prices={prices}
       />
@@ -751,7 +760,7 @@ async function priced(
   pool: NonNullable<ReturnType<typeof businessPool>>,
   companyId: string,
   person: NonNullable<Awaited<ReturnType<typeof viewer>>>,
-): Promise<readonly { value: string; label: string }[]> {
+): Promise<readonly { value: string; label: string; vatIncluded: boolean }[]> {
   try {
     const [products, variants, lists, prices] = await Promise.all([
       listProducts(pool, companyId, person),
@@ -770,6 +779,7 @@ async function priced(
         {
           value: price.id,
           label: `${product.name} · ${variant.name} · ${list.name}`,
+          vatIncluded: list.vatIncluded,
         },
       ];
     });

@@ -1588,7 +1588,7 @@ Limits: private plugin packages are not in the archive, SMS, lead forms and cale
 - **The supplier waits everywhere.** The source, the preview, the issue, an open link and the list that an open page checks all ask `weft.production_waits`. The refusal has the position of the line and no name.
 - **The key of a proposal.** Only a part that the saved line left open counts as equal. A screen that now leaves open a part that was signed with a value still gets `different`, because that is another choice.
 - **The second choice.** A proposal with the same key that only fills open parts answers `completion` and opens the form of those parts, filled in. The choice travels in the address like the lines of a new proposal, so the page shows only what the card offers and the save checks it again. **Reason:** the plugin chooses, a person confirms, and the call itself writes nothing.
-- **A draft is completed in its own line.** `weft.quote_line_complete` is the one function that edits a saved line, and only the values and the words of one open part. **Reason:** a line that is removed and added again has another place and another history, so its key would find `different`. The line keeps its price also when the list has a new one, because it is not a new offer. A draft that the customer already has is refused, as for a new proposal.
+- **A draft is completed in its own line.** `weft.quote_line_complete` edits a saved line, and only the values and the words of one open part. **Reason:** a line that is removed and added again has another place and another history, so its key would find `different`. The line keeps its price also when the list has a new one, because it is not a new offer. A draft that the customer already has is refused, as for a new proposal.
 - **The name in the note** follows the order. A merge moves no order. The export of a person has it. The history has only the part. It is under `orderConfirmations` in the JSON file, beside the orders, and not in the readable copy, which leaves quotes and orders to that file. A contact with a quote stops the erasure of the whole person (`weft.person_blocked`, [0148](../packages/core/migrations/0148_person_erasure.sql)) before anything goes, so the note cannot stay behind alone.
 
 ## A plugin draws a full page in a frame that Weft does not trust
@@ -1953,3 +1953,22 @@ The description of an export can be a file of the signed package ([0163](../pack
 - **The notices have their own room.** The bell keeps 50 of them for each person, so a flood removes no other notice.
 - **A consent of the website opens no channel.** It is evidence of what the website said. The contact says so in words, because the word "consent" alone would be read as a permission.
 - **`landing` keeps only the known names.** An address can carry an email address or a name.
+
+## A line has the price that a person sets
+
+**2026-12-25.** The migration `line_price` adds a free line, with a price and no item of the price list, and a price for this customer only on a line of the price list.
+
+**Reason:** a shop sells a delivery, a removal or a special piece, and agrees on a price with one customer. Without these, people add false items to the price list or work out a percentage by hand.
+
+- **The columns say where a price comes from.** A line with money and no `price_id` is a free line. `quote_lines.list_minor` is filled only when a person set the price, and holds the list price of that moment. **Rejected:** a column with the name of the source, which could contradict the amounts.
+- **Old lines are not written.** The new columns are empty on them, and a test compares every total before and after the migration.
+- **One function works out a line.** `weft.line_money` is used when a line is added, when its price changes and when an order changes. A revision still copies the saved unit price. The print, the balance and **To collect** add up saved amounts.
+- **A free line is a note with money.** It keeps the kind `vendite.note`, so no card of a plugin changes. **Rejected:** a new kind, which each reader and each installed card would have to learn.
+- **A person says whether the price includes tax.** The tax rules that a quote saves have the rates and not this, because it belongs to a price list. The form starts from the price list, so that nobody gets it wrong by habit.
+- **The list price stays out of the document.** The print, the documents of plugins, the public page and the export for the person all read the document. `weft.quote_line_prices` gives the list price to the staff page only. The one of an order is a column of its revision.
+- **The list price needs the right to read the catalogue.** To read the lines of a quote is another right. Without the catalogue, `weft.quote_line_prices` and the history say that a price is for this customer or was the one of the list, and leave the amount empty. The way back to the list price is refused, and its undo is not offered. When that person types a price that is the same as the list price, the line stays a price for this customer. **Reason:** if the mark went away, it would tell the list price to who guesses it.
+- **A free line has no line discount.** The person writes the price that they want. The app and the database refuse a discount on it, on a quote and on an order.
+- **A checked line keeps the list price.** The plugin compares the price with the list each time, so another price would make the line fail later. The page says to use the discount.
+- **A new price edits the saved line.** With `weft.quote_line_complete`, `weft.quote_line_price` is the other function that does. A line that is removed and added again has another place and another history. It refuses a price when the page showed another one, and every price when the customer has the quote.
+- **An order has no change of price.** An order changes by adding and removing lines, so the price is given with the line.
+- **Agents** set no price and add no free line, as they give no discount. They read both. `weft.quote_line_add` keeps its arguments and its grants, and `weft.quote_line_add_priced` is another function that only the web app may call. **Reason:** a new version that finds the old arguments with a grant, before its migrations finish, refuses to start.
