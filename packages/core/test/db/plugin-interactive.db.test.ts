@@ -4688,6 +4688,7 @@ describe("screens of the sample plugin", () => {
       lines: {},
       people: 1,
       scene: JSON.parse(all["manifest.json"]).screens[0].scene,
+      consents: [],
     });
     expect(await read("other")).toEqual({ status: "missing" });
     // The runner opens only `.mjs` files, so no file of a screen can ever be its program.

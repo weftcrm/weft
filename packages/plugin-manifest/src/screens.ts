@@ -59,6 +59,18 @@ export function screensSchema<T>(operation: T) {
         },
         people: { type: "integer", minimum: 2, maximum: 2 },
         scene: interactiveObject,
+        consents: {
+          type: "array",
+          minItems: 1,
+          maxItems: 4,
+          uniqueItems: true,
+          items: {
+            type: "string",
+            minLength: 1,
+            maxLength: 64,
+            pattern: "^[a-z][a-z0-9_.-]*(?![\\s\\S])",
+          },
+        },
       },
     },
   } as const;
@@ -76,6 +88,8 @@ export interface ManifestScreen {
   readonly people?: 2;
   /** What the screen can show in a second window, which other people may see. */
   readonly scene?: InteractiveObject;
+  /** Purposes of `data.consentRequests` whose question the screen can ask the host to open. */
+  readonly consents?: readonly string[];
 }
 
 /** As in an operation, and every text comes from a list: a name has no field to enter. */

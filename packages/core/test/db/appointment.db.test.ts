@@ -2,6 +2,10 @@
 // A call or an appointment that is moved, cancelled or closed with an outcome, and the undo of
 // each change (0154), and one that passes to a colleague (0155), against a simulated WhatsApp gateway and a simulated Google Calendar.
 import { randomBytes, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import { createServer, type ServerResponse } from "node:http";
+import type { AddressInfo } from "node:net";
+import { gzipSync } from "node:zlib";
 import type pg from "pg";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { calendarTick } from "../../src/calendar.ts";
@@ -682,6 +686,9 @@ type Remote = {
   start: { dateTime: string };
   end: { dateTime: string };
 };
+/** The limits of `calendar.ts`: a page of events or one event, and every other answer of Google. */
+const PAGE_BYTES = 8 * 1024 * 1024;
+const REPLY_BYTES = 64 * 1024;
 const soon = (days: number, hour = "10:00") =>
   `${new Date(Date.now() + days * 86_400_000).toISOString().slice(0, 10)}T${hour}`;
 
@@ -864,6 +871,167 @@ describe("Google Calendar", () => {
     expect(own(first), "one event").not.toContain(soon(20).slice(0, 10));
     expect(await state(linked)).toEqual({ google: true });
     await sql("delete from weft.calendar_accounts");
+  });
+
+  it("takes an answer that is too long for no answer, and keeps appointments and busy hours", async () => {
+    const { calendar, send, born, connect } = google();
+    const remote = calendar("long");
+    born("long", "busy");
+    await sql("delete from weft.calendar_accounts");
+    const anna = await newContact("Calendar example");
+    await sql("update weft.contacts set assignee=$2 where id=$1", [anna, giulia.id]);
+    const id = await visit(anna, soon(10), "meeting", giulia);
+    await connect(giulia, "long");
+    expect(await calendarTick(jobs, COMPANY, send)).toBe(true);
+    const own = [...remote.keys()].find((key) => key !== "busy") ?? "";
+    const saved = async () => ({
+      account: (
+        await sql(
+          "select links,private_events,checkpoint,window_day,revoked,sealed from weft.calendar_accounts",
+        )
+      )[0],
+      appointment: (
+        await sql(
+          "select scheduled_at,scheduled_local,calendar_cancelled from weft.activities where id=$1",
+          [id],
+        )
+      )[0],
+      remote: structuredClone([...remote]),
+    });
+    const before = await saved();
+    expect(Object.keys(before.account.private_events), "one busy hour").toEqual(["busy"]);
+    expect(Object.keys(before.account.links)).toContain(own);
+
+    // A real server and a real `fetch`: what counts is how much is read, after the compression.
+    let answer: (response: ServerResponse) => void = (response) => response.end();
+    const server = createServer((_, response) => answer(response)).listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    type Where = (url: URL, method: string) => boolean;
+    const instead =
+      (where: Where): typeof fetch =>
+      (url, init) =>
+        where(new URL(String(url)), init?.method ?? "GET")
+          ? fetch(address, { signal: init?.signal ?? null })
+          : send(url, init);
+    /** Valid JSON of exactly this many bytes, small on the way. */
+    const padded = (body: unknown, bytes: number, status: number) => (response: ServerResponse) => {
+      const text = JSON.stringify(body);
+      // Only a refusal that was read as one can ask for a wait of 22 hours.
+      response.writeHead(status, { "content-encoding": "gzip", "retry-after": "80000" });
+      response.end(gzipSync(text + " ".repeat(bytes - Buffer.byteLength(text))));
+    };
+    let stopped: Promise<unknown> = Promise.resolve();
+    const endless = (status: number) => (response: ServerResponse) => {
+      const part = Buffer.alloc(65_536, 32);
+      const more = () => {
+        while (!response.destroyed && response.write(part));
+      };
+      stopped = once(response, "close");
+      response.writeHead(status).on("drain", more);
+      more();
+    };
+    const tick = async (transport: typeof fetch, full = false) => {
+      await sql("update weft.calendar_accounts set due=now()");
+      if (full) await sql("update weft.calendar_accounts set window_day=null");
+      expect(await calendarTick(jobs, COMPANY, transport)).toBe(true);
+      if (full)
+        await sql("update weft.calendar_accounts set window_day=$1 where window_day is null", [
+          before.account.window_day,
+        ]);
+      return (
+        await sql(
+          "select error_since is not null as failed,due between now()+interval '14 minutes' and now()+interval '7 hours' as later from weft.calendar_accounts",
+        )
+      )[0];
+    };
+    const list: Where = (url) => url.searchParams.has("fields");
+    const second: Where = (url) => url.searchParams.has("pageToken");
+    const token: Where = (url) => url.hostname === "oauth2.googleapis.com";
+    // Read as far as the limit and taken as whole, this page would leave no busy hour at all.
+    const empty = { items: [], nextSyncToken: "cut" };
+    const deleted = { items: [{ id: own, etag: "9", status: "cancelled" }], nextSyncToken: "cut" };
+    const reason = { error: { errors: [{ reason: "rateLimitExceeded" }] } };
+    const first: typeof fetch = async (url, init) =>
+      list(new URL(String(url)), "GET") && !second(new URL(String(url)), "GET")
+        ? Response.json({ ...deleted, nextSyncToken: undefined, nextPageToken: "two" })
+        : instead(second)(url, init);
+    try {
+      for (const [name, transport, reply, full] of [
+        ["an empty page", instead(list), padded(empty, PAGE_BYTES + 1, 200), true],
+        ["a page that deletes", instead(list), padded(deleted, PAGE_BYTES + 1, 200), false],
+        ["a page without an end", instead(list), endless(200), true],
+        ["the second page", first, padded(empty, PAGE_BYTES + 1, 200), true],
+        ["a refusal without an end", instead(list), endless(403), false],
+        ["a long refusal", instead(list), padded(reason, REPLY_BYTES + 1, 403), false],
+        ["a token without an end", instead(token), endless(200), false],
+        [
+          "a long invalid grant",
+          instead(token),
+          padded({ error: "invalid_grant" }, REPLY_BYTES + 1, 400),
+          false,
+        ],
+      ] as const) {
+        answer = reply;
+        expect(await tick(transport, full), name).toEqual({ failed: true, later: true });
+        const read = performance.now();
+        await stopped;
+        expect(performance.now() - read, `${name}: closed at once`).toBeLessThan(4000);
+        expect(await saved(), name).toEqual(before);
+      }
+
+      answer = padded(reason, REPLY_BYTES, 403);
+      expect(await tick(instead(list)), "a refusal").toEqual({ failed: true, later: false });
+
+      // The next answer of an honest length is taken, up to the last byte of the limit.
+      const titles = Array.from({ length: 250 }, (_, n) => ({
+        ...remote.get("busy"),
+        id: `${n}`.padStart(1024, "0"),
+        recurringEventId: "s".repeat(1024),
+        // Each of these takes twelve bytes when it is escaped.
+        summary: "😀".repeat(1024),
+      }));
+      const page = { items: titles, nextSyncToken: "honest" };
+      const escaped = JSON.stringify(page).replace(
+        /[^\x20-\x7e]/g,
+        (unit) => `\\u${unit.charCodeAt(0).toString(16)}`,
+      );
+      expect(Buffer.byteLength(escaped), "the largest page").toBeLessThan(PAGE_BYTES / 2);
+      answer = padded(page, PAGE_BYTES, 200);
+      expect(await tick(instead(list), true)).toEqual({ failed: false, later: true });
+      const { account } = await saved();
+      expect(account.checkpoint).toBe("honest");
+      expect(Object.keys(account.private_events)).toHaveLength(250);
+
+      // One event that is too long is an event that did not answer: its appointment stays.
+      const event: Where = (url, method) => url.pathname.endsWith(`/${own}`) && method === "GET";
+      answer = padded({ id: own, etag: "9", status: "cancelled" }, PAGE_BYTES + 1, 200);
+      const none: typeof fetch = async (url, init) =>
+        list(new URL(String(url)), "GET")
+          ? Response.json({ nextSyncToken: "later" })
+          : instead(event)(url, init);
+      expect(await tick(none)).toMatchObject({ failed: true });
+      const after = await saved();
+      expect(after.account.links[own]).toEqual(account.links[own]);
+      expect(after.appointment).toEqual(before.appointment);
+
+      // Nobody is connected by an answer about the person that is too long.
+      await sql("delete from weft.calendar_accounts");
+      const ctx = { business, companyId: COMPANY, actor: giulia };
+      const { ticket, url } = await calendarConsent(ctx);
+      const state = new URL(url).searchParams.get("state") ?? "";
+      const person: Where = (at) => at.hostname === "openidconnect.googleapis.com";
+      const complete = () => calendarComplete(ctx, ticket, state, "long", instead(person));
+      answer = padded({ sub: "long" }, REPLY_BYTES + 1, 200);
+      await expect(complete()).rejects.toThrow("The answer is too long");
+      expect(await sql("select from weft.calendar_accounts")).toHaveLength(0);
+      answer = padded({ sub: "long" }, REPLY_BYTES, 200);
+      expect(await complete()).toBe(true);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+      await sql("delete from weft.calendar_accounts");
+    }
   });
 });
 

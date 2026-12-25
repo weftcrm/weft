@@ -320,6 +320,10 @@ The runtime pool checks every new connection. It refuses an unexpected or switch
 
 **Reason:** a send must not leave for an address the operator did not name, and the process must not start when it cannot build a reset link.
 
+**2026-12-25.** A line of the server has at most 4,096 bytes and an answer at most 100 lines. Beyond that the driver closes the connection, as for a server that stops answering: the mail was not sent or, after the final dot, the result is unknown and the mail is not sent again by itself. The lines that waited are dropped. **Reason:** a line that came early must not say that a mail was accepted.
+
+**2026-12-25.** With STARTTLS, nothing that the server sent in clear counts after the handshake (RFC 3207, 4.2). The driver refuses a server that goes on in clear after its answer to STARTTLS, and asks again inside TLS what the server offers. This is the only mail connection that Weft opens: incoming mail arrives by HTTPS.
+
 ## Public documentation lives in the repository and ships with each change
 
 **2026-12-09.** Every pull request that adds or changes something a user, an administrator or a plugin developer can see also adds or updates its page under `docs/site/content/docs/` and its line in `docs/site/content/llms.txt`. English is the source; the Italian translation comes later. Pages describe only what is merged on `main`. `docs/site/content/docs/agents/` is reserved for the pages for AI agents and external apps. Once MCP exists, every pull request that adds or changes an action also documents it there for agents (what the tool does, its inputs, the permissions it needs, whether it asks for confirmation) and keeps `llms.txt` current. The site build comes in its own pull request. See the [public documentation README](../docs/site/README.md) and [CONTRIBUTING](../CONTRIBUTING.md).
@@ -1238,6 +1242,8 @@ The host requires agreement between extension, MIME type and file signature or p
 
 **Reason:** Consent is personal. Keeping links separate lets the same account reconnect without creating duplicate appointments.
 
+**2026-12-25.** Every answer of Google has a limit, written beside the code that reads it. An answer over the limit counts as no answer: the saved events, links and cursor stay, and the account tries again later. **Reason:** a calendar cut in half would delete appointments and offer busy hours as free.
+
 ## The host confirms plugin sheets
 
 **2026-12-23.** The [flow host](../packages/core/src/plugin-runner/flow.ts) gives the runner read-only quote data and rejects catalog or source reads above 500 records or 2 MiB each. Only a signed-in web user can confirm a sheet. The [tool catalogue](../packages/core/src/tools/catalogue.ts) excludes the flow endpoint from delegation.
@@ -1657,6 +1663,16 @@ The second window asks once a second, and the first one answers. **Reason:** a b
 To empty the window is to take its frame away. **Reason:** a message that asks the publisher's script to clear its drawing would trust it, and an old picture could flash when the next one uncovers it. A new frame starts blank, and it waits hidden, so the next scene does not wait for the server.
 
 A value outside the form empties the window too, and so does the loss of the second contact. A scene that the script made before it heard of that loss is thrown away: each one says whether the script knew. The browser checks the form with a small function of its own, and a unit test compares it with the check of the server on the same values.
+
+**2026-12-25.** A screen whose signed card has `consents` can ask Weft to open a consent question of its own plugin (`weft.askConsent`). Weft shows a card of its own above the frame, which is not drawn meanwhile, and the person answers on their own phone with the QR code that the contact page already had. The request, the rights and the words are those of the contact page: [the route](../apps/web/app/contacts/[id]/screens/[pluginId]/[screen]/consent/route.ts) adds none.
+
+The script hears `opened` before the page asks the server anything about the person. **Rejected:** the answers "not needed" and "unavailable" for this person. An operation with a `purpose` answers `consent_missing` without a yes, so "already answered" and then `consent_missing` would say No. A slower answer would say it too. The card says "This person has already answered" to the staff and not which answer, because a second person can be looking, and the way to change it is one press further. **Known limit:** a script can measure how long the card stayed open.
+
+`unavailable` depends only on the page: another window is open, the connection is lost, or the staff closed the card once for each question and person and two times more. **Reason:** a script that insists must not keep a card in front of a person until they say yes. A fixed three would stop a screen with two questions for two people before its last one. The tablet mode, the link by message and the cancellation stay on the contact page.
+
+**Known limit:** at another moment a publisher can draw a false card inside its own frame, and Weft cannot see it. It records nothing.
+
+Firefox gives the next page the `sessionStorage` as it was before `pagehide`, when the next page runs in another process. So the mark of an open screen stayed after an ordinary leave, and the next opening said that the screen had been interrupted. The mark now goes in `beforeunload`. When the page stays after all it comes back after 30 seconds, and not before, because the next page can take some seconds to come.
 
 The screen gets the theme of the company as a closed list of 23 colours, a corner, a font and a text size ([`plugin-theme.ts`](../packages/plugin-manifest/src/plugin-theme.ts)): as custom properties for the style and as an object for the script, with one name for both. The values are those of one mode, and the choice of the person decides which one. Before, the page asked only the device, so a person who had chosen dark got a light screen. The check of the rights carries the theme too, so an open screen follows it without another request. If it cannot be read, the page keeps what it has. **Reason:** a list that a publisher builds on can grow and never shrink, so it has the colours with a meaning and none of Weft's inner ones.
 

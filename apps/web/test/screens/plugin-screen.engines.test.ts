@@ -30,9 +30,11 @@ import {
 } from "@playwright/test";
 import {
   type AppearanceMode,
+  answerConsent,
   BUSINESS_ROLE,
   changePlugin,
   createContact,
+  createCustomRole,
   createOwner,
   createPerson,
   createPrivatePluginPackage,
@@ -56,7 +58,12 @@ import {
   withCompany,
 } from "@weft/core";
 import * as gate from "@weft/core/plugin-barrier";
-import { createTestDatabase, openFullSession, type TestDatabase } from "@weft/core/testing";
+import {
+  createTestDatabase,
+  openFullSession,
+  sampleConsentCard,
+  type TestDatabase,
+} from "@weft/core/testing";
 import type { PluginTheme } from "@weft/plugin-manifest";
 import { type CompanyTheme, DEFAULT_THEME, PRESETS } from "@weft/theme";
 import { NextRequest } from "next/server";
@@ -65,16 +72,32 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { withShelf, workshopFiles } from "../../../../examples/workshop/package";
 import { GET as fontRoute } from "../../app/appearance/font/route";
 import { POST as checkRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/check/route";
+import { POST as consentRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/consent/route";
 import { GET as pageRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/route";
 import { POST as secondRoute } from "../../app/contacts/[id]/screens/[pluginId]/[screen]/second/route";
 import { GET as frameRoute } from "../../app/plugins/[pluginId]/screens/[screen]/route";
 import { GET as sceneRoute } from "../../app/plugins/[pluginId]/screens/[screen]/scene/route";
 import { closeBusinessPool, closePluginHostPool, closeRuntimePool } from "../../lib/database";
+import { qrPath } from "../../lib/personal-document/link";
 import { GUARD, PROOF } from "../../lib/plugin-screen/frame";
 import { proxy } from "../../proxy";
 import { BROKEN, hostileScript, LINE, LINKS, MOVES, OPERATION, REQUESTS } from "./hostile-screen";
 import * as look from "./look";
 import { follow, rgb, worn } from "./look";
+
+/** The secrets of the consent requests, which nobody else but the QR code has. */
+const { secrets } = vi.hoisted(() => ({ secrets: [] as string[] }));
+vi.mock("@weft/core", async (original) => {
+  const core = await original<typeof import("@weft/core")>();
+  return {
+    ...core,
+    issueConsent: async (...given: Parameters<typeof core.issueConsent>) => {
+      const made = await core.issueConsent(...given);
+      if (made?.token) secrets.push(made.token);
+      return made;
+    },
+  };
+});
 
 const ENGINES = { chromium, firefox, webkit } as const;
 const GUIDE = join(
@@ -122,6 +145,8 @@ type Call = {
 const stage = {
   /** The network of the shop: every request fails while it is true. */
   offline: false,
+  /** How long the page of the contact takes to come, in milliseconds. */
+  slow: 0,
   /**
    * `true` is a frame with no policy and no guard, to prove that the test can see a leak.
    * "policy" is the policy alone, so the guard does not hide what the policy lets through.
@@ -145,6 +170,8 @@ const stage = {
   proposed: [] as { package: string; lines: unknown }[],
   /** The same for the list of contacts of the window. */
   list: async () => {},
+  /** The same for the card of a consent question, before the server looks at anything. */
+  consent: async (_body: string) => {},
   /** The keys of the fonts that the page asked for, and whether the server gives them. */
   fonts: [] as (string | null)[],
   font: true,
@@ -170,10 +197,12 @@ async function handle(request: NextRequest): Promise<Response> {
   const names = pathname.split("/").map(decodeURIComponent);
   const [, room, first = "", kind, third = "", fourth = "", last] = names;
   const verb = request.method;
-  if (room === "contacts" && kind === undefined)
+  if (room === "contacts" && kind === undefined) {
+    await new Promise((resolve) => setTimeout(resolve, stage.slow));
     return new Response(`<!doctype html><title>Contact</title><p id="contact">${NAME}`, {
       headers: { "content-type": "text/html" },
     });
+  }
   if (room === "contacts" && kind === "screens") {
     const context = { params: Promise.resolve({ id: first, pluginId: third, screen: fourth }) };
     if (verb === "POST" && last === "second") {
@@ -181,6 +210,10 @@ async function handle(request: NextRequest): Promise<Response> {
       const answer = await secondRoute(request, context);
       await list();
       return answer;
+    }
+    if (verb === "POST" && last === "consent") {
+      await stage.consent(await request.clone().text());
+      return consentRoute(request, context);
     }
     if (verb === "POST" && last === "check") {
       stage.checks++;
@@ -284,7 +317,13 @@ const cookie = (token: string) => ({
 });
 
 /** Installs the next version of the sample plugin, with this script and style or its own. */
-async function install(script?: string, people?: 2, style?: string, scene?: object | null) {
+async function install(
+  script?: string,
+  people?: 2,
+  style?: string,
+  scene?: object | null,
+  consents?: string[],
+) {
   // Every version has the shelf: an upgrade may not take a line kind away.
   const files = withShelf(WORKSHOP, workshopFiles(WORKSHOP));
   const card = JSON.parse(files["manifest.json"]);
@@ -292,6 +331,10 @@ async function install(script?: string, people?: 2, style?: string, scene?: obje
   if (people) card.screens[0].people = people;
   if (scene) card.screens[0].scene = scene;
   if (scene === null) delete card.screens[0].scene;
+  if (consents) card.screens[0].consents = consents;
+  // Every version has a second consent question too, whatever the screen asks for.
+  card.data.consentEvidence.purposes.push("suggestions");
+  Object.assign(card.data.consentRequests, sampleConsentCard().data.consentRequests);
   const raw = JSON.stringify(
     createPrivatePluginPackage({
       companyId: company,
@@ -474,6 +517,7 @@ afterAll(async () => {
 
 beforeEach(() => {
   Object.assign(stage, {
+    slow: 0,
     offline: false,
     bare: false,
     headersAlone: false,
@@ -487,6 +531,7 @@ beforeEach(() => {
     propose: async () => Response.json({ status: "unavailable" }),
     proposed: [],
     list: async () => {},
+    consent: async () => {},
     fonts: [],
     font: true,
   });
@@ -986,6 +1031,43 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     await page.reload();
     await open(page);
   }, 15_000);
+
+  it("opens again in the same tab after every ordinary way of leaving", async () => {
+    stage.answer = async () => Response.json({ status: "ok", attack: "nothing" });
+    const page = await context.newPage();
+    const contact = `${base}/contacts/${contactId}`;
+    await page.goto(contact);
+    const ways: Record<string, () => Promise<unknown>> = {
+      "the button": () => page.getByRole("link", { name: "Leave" }).first().click(),
+      "the button, with a slow page after it": () => {
+        stage.slow = 2_500;
+        return page.getByRole("link", { name: "Leave" }).first().click();
+      },
+      "another address": () => page.goto(contact),
+      "the way back": () => page.goBack(),
+      "a reload": () => page.reload(),
+    };
+    for (const [way, leave] of Object.entries(ways)) {
+      await page.goto(base + path);
+      await open(page);
+      await leave();
+      if (way !== "a reload") await page.locator("#contact").waitFor();
+      stage.slow = 0;
+      await page.goto(base + path);
+      await page.locator("#ended:not([hidden]), iframe").first().waitFor();
+      expect(await ended(page).isVisible(), way).toBe(false);
+      await open(page);
+    }
+    // The person stays on the page after all: a freeze later must still leave its mark.
+    const mark = () => page.evaluate(() => sessionStorage.getItem("weft.screen.mounted"));
+    await page.evaluate(() => void dispatchEvent(new Event("beforeunload")));
+    expect(await mark()).toBe(null);
+    await page.evaluate(() => {
+      const now = Date.now;
+      Date.now = () => now() + 31_000;
+    });
+    await expect.poll(mark, PATIENT).toBe(path);
+  }, 90_000);
 
   it("shows the name of the contact only after a press, and has it nowhere before", async () => {
     // A device that keeps nothing must fail on the safe side.
@@ -1924,7 +2006,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("plugin screen i
     const guide = (await readFile(GUIDE, "utf8")).split("\n## Plugin screens\n")[1] ?? "";
     const section = guide.split("\n## ")[0] ?? "";
     const examples = [...section.matchAll(/\n```js\n([\s\S]*?)\n```/g)].map(([, code]) => code);
-    expect(examples).toHaveLength(6);
+    expect(examples).toHaveLength(7);
     const key = randomUUID();
     const again = `const again = document.createElement("button");
 again.textContent = "Again";
@@ -1932,7 +2014,7 @@ again.addEventListener("click", async () => {
   result.textContent = "again " + (await proposeOnce("${key}", [${JSON.stringify(LINE)}])).status;
 });
 document.body.append(again);`;
-    await install([...examples, again].join("\n"), 2);
+    await install([...examples, again].join("\n"), 2, undefined, undefined, ["archive"]);
     const calls: Call[] = [];
     stage.answer = async (call) => {
       calls.push(call);
@@ -1958,6 +2040,10 @@ document.body.append(again);`;
     await inside(page).getByRole("button", { name: "Again" }).click();
     await inside(page).getByText("again unavailable").waitFor();
     expect(stage.proposed.at(-1)).toMatchObject({ key, open: false, lines: [LINE] });
+    await inside(page).getByRole("button", { name: "Ask for consent" }).click();
+    await page.getByText("Possiamo conservare le note del rilievo?").waitFor();
+    await page.locator("#consent-close").click();
+    await inside(page).getByText("opened").waitFor();
     // The person chooses the second contact, and the script asks about that one.
     await inside(page).getByRole("button", { name: "Second contact" }).click();
     await page.getByRole("button", { name: "Show names" }).click();
@@ -1968,7 +2054,7 @@ document.body.append(again);`;
     await inside(page).getByRole("button", { name: "Close" }).click();
     expect(await reason(page)).toMatch(/has closed/);
     expect(errors).toEqual([]);
-  }, 15_000);
+  }, 30_000);
 
   it("ends every call: with an answer, for a value that cannot be sent, and after the time", async () => {
     await install(`
@@ -2292,7 +2378,7 @@ const box = document.createElement("p");
 document.body.append(box);
 window.drawn = [];
 // Asked before the view is known: in the second window it has an answer and does not leave.
-window.early = Promise.all([weft.call("${OPERATION}", { width: 60, pieces: 1 }), weft.askSecond(), weft.propose([{}]), weft.propose([{}], { key: "${KEY}" }), weft.show({ model: "oak", width: 1 })]);
+window.early = Promise.all([weft.call("${OPERATION}", { width: 60, pieces: 1 }), weft.askSecond(), weft.propose([{}]), weft.propose([{}], { key: "${KEY}" }), weft.show({ model: "oak", width: 1 }), weft.askConsent("suggestions")]);
 weft.opened.then((facts) => { window.facts = facts; });
 weft.onScene((scene) => {
   drawn.push(scene);
@@ -2316,6 +2402,9 @@ const SCENE = {
 type Shown = { model?: unknown; width?: unknown; marks?: number[] } | null;
 interface Weft {
   show(scene: unknown): Promise<{ status: string }>;
+  askConsent(purpose: unknown, options?: unknown): Promise<{ status: string }>;
+  askSecond(): Promise<{ status: string }>;
+  propose(lines: unknown): Promise<{ status: string }>;
   close(): void;
 }
 
@@ -2443,7 +2532,7 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("second window i
       });
       // The script of the publisher finds no way to the first window, and nothing to ask.
       expect(inner.opener).toBeNull();
-      expect(inner.early).toEqual(Array(5).fill("invalid"));
+      expect(inner.early).toEqual(Array(6).fill("invalid"));
       // A proposal in the right form leaves the first window, and never this one: not even with a key.
       const offers = (at: Page) =>
         body(at).evaluate(
@@ -2778,6 +2867,410 @@ describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("second window i
     expect(await page.locator("#ended").isHidden()).toBe(true);
   }, 30_000);
 });
+
+describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])(
+  "consent question in %s",
+  (engine) => {
+    const QUESTION = "Possiamo usare le tue preferenze per consigliarti i corsi?";
+    let browser: Browser;
+    let context: BrowserContext;
+    let token: string;
+    let page: Page;
+
+    beforeAll(async () => {
+      browser = await ENGINES[engine].launch();
+      await install("window.ready = weft.opened;", 2, "body{margin:0}", null, ["suggestions"]);
+    }, 60_000);
+    afterAll(() => browser?.close(), 30_000);
+    beforeEach(async () => {
+      secrets.length = 0;
+      context = await browser.newContext({
+        locale: "en-GB",
+        viewport: { width: 1024, height: 768 },
+      });
+      context.setDefaultTimeout(15_000);
+      context.setDefaultNavigationTimeout(15_000);
+      token = await openFullSession(db, seller);
+      await context.addCookies([cookie(token)]);
+      page = await context.newPage();
+      return async () => {
+        await context.close();
+        for (const table of ["requests", "refusals", "receipts", "declarations"])
+          await admin.query(`delete from weft.consent_${table}`);
+        await admin.query(
+          "delete from weft.plugin_company_records where resource in ('workshop.proof','workshop.state')",
+        );
+      };
+    });
+
+    /** The rights, the question and the relatives are three requests, one after the other. */
+    const SLOWLY = { timeout: 15_000 };
+    const visit = async () => {
+      await page.goto(base + path);
+      await page.waitForFunction(() => document.getElementById("cover")?.hidden);
+    };
+    const body = () => page.locator("iframe").contentFrame().locator("body");
+    const card = () => page.locator("#consent");
+    const press = (name: string) => page.getByRole("button", { name, exact: true }).click();
+    /** What the script of the publisher gets from one function of `weft`. */
+    const weft = (name: keyof Weft, ...given: unknown[]) =>
+      body().evaluate(
+        async (_, [name, given]) => {
+          const { weft } = window as unknown as {
+            weft: Record<string, (...given: unknown[]) => Promise<{ status: string }>>;
+          };
+          return (await weft[name as string]?.(...(given as unknown[])))?.status;
+        },
+        [name, given] as const,
+      );
+    const requests = async () =>
+      (
+        await admin.query<{ subject: string; role: string; channel: string }>(
+          "select subject, role, channel from weft.consent_requests",
+        )
+      ).rows;
+    const code = async () => {
+      await page.locator("#consent-code").waitFor();
+      return page.locator("#consent-code path").getAttribute("d");
+    };
+    const ended = () => page.locator("#ended").isVisible();
+    /** The person answers on their own phone: only the code has the secret. */
+    const answers = async (choice: "yes" | "no") =>
+      expect(
+        await answerConsent(business, company, secrets.at(-1) ?? "", { choice }),
+      ).not.toBeNull();
+    async function seat() {
+      await press("Second contact");
+      await press("Show names");
+      await page.locator("#people label").filter({ hasText: LINKED }).click();
+      await press("Use this contact");
+      await page.getByText("Second contact open").waitFor();
+    }
+
+    it("opens Weft's card with a code for the phone, and says so before it knows anything", async () => {
+      await visit();
+      let release = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      stage.consent = () => held;
+      expect(await weft("askConsent", "suggestions")).toBe("opened");
+      await card().getByText("Opening the question…").waitFor();
+      // One card at a time, and nothing takes the page away under it.
+      expect(await weft("askConsent", "suggestions")).toBe("unavailable");
+      expect(await weft("askSecond")).toBe("cancelled");
+      const lines = [
+        { kind: "workshop.shelf", data: { model: "oak", width: 60, parts: [{ finish: "raw" }] } },
+      ];
+      expect(await weft("propose", lines)).toBe("busy");
+      expect(await weft("propose", lines, { key: KEY })).toBe("busy");
+      release();
+      await card().getByText(QUESTION).waitFor();
+      expect(await card().innerText()).toMatch(/For the open contact/);
+      // The frame is out of sight, and the card is above the whole place where it was.
+      expect(await page.locator("iframe").evaluate((f) => f.style.visibility)).toBe("hidden");
+      expect(await card().boundingBox()).toEqual(await page.locator("main").boundingBox());
+      // Nobody chose who answers, so nothing was made.
+      await press("Show QR code");
+      expect(await requests()).toEqual([]);
+      await page.getByLabel("Who answers").selectOption("self");
+      await press("Show QR code");
+      const first = await code();
+      expect(first).toBe(qrPath(`${base}/consent#${secrets[0]}`).path);
+      expect(await requests()).toEqual([{ subject: contactId, role: "self", channel: "qr" }]);
+      // A return covers the code and leaves it there.
+      await page.evaluate(() => void document.dispatchEvent(new Event("visibilitychange")));
+      await page.waitForFunction(() => document.getElementById("cover")?.hidden);
+      expect(await code()).toBe(first);
+      // A new code takes the place of the one before: one request, not two.
+      await press("Make a new code");
+      await page.getByLabel("Who answers").selectOption("self");
+      await press("Show QR code");
+      expect(await code()).toBe(qrPath(`${base}/consent#${secrets[1]}`).path);
+      expect(await requests()).toHaveLength(1);
+      expect(await body().evaluate(() => document.documentElement.textContent)).not.toMatch(
+        /Possiamo|consent#/,
+      );
+      await press("Close");
+      await card().waitFor({ state: "hidden" });
+      expect(await page.locator("iframe").isVisible()).toBe(true);
+      expect(await requests()).toHaveLength(1);
+      expect(await page.evaluate(() => document.getElementById("consent")?.innerHTML)).not.toMatch(
+        /Possiamo| d="M/,
+      );
+      // The session of the staff is still the same.
+      await follow(page);
+      expect(await ended()).toBe(false);
+    }, 60_000);
+
+    it("shows the same card for a yes and for a no, and never which one", async () => {
+      const seen: string[] = [];
+      for (const choice of ["yes", "no"] as const) {
+        await visit();
+        expect(await weft("askConsent", "suggestions")).toBe("opened");
+        if (choice === "no") {
+          // The yes of before. Changing it is one more press.
+          await press("Change the answer");
+        }
+        await page.getByLabel("Who answers").selectOption("self");
+        await press("Show QR code");
+        await code();
+        await answers(choice);
+        await press("Close");
+        expect(await weft("askConsent", "suggestions")).toBe("opened");
+        await card().getByText("This person has already answered.").waitFor();
+        expect(await page.locator("#consent-form").isVisible()).toBe(false);
+        seen.push(await card().evaluate((element) => element.outerHTML));
+      }
+      expect(seen[0]).toBe(seen[1]);
+      expect(seen[0]).not.toMatch(/consenso|refus|rifiut|\byes\b|\bno\b/i);
+    }, 60_000);
+
+    it("closes three times and then stays closed, until the screen opens again", async () => {
+      await install("window.ready = weft.opened;", undefined, "body{margin:0}", null, [
+        "suggestions",
+      ]);
+      try {
+        await visit();
+        for (let i = 0; i < 3; i++) {
+          expect(await weft("askConsent", "suggestions")).toBe("opened");
+          await press("Close");
+        }
+        expect(await weft("askConsent", "suggestions")).toBe("unavailable");
+        expect(await card().isVisible()).toBe(false);
+        await visit();
+        expect(await weft("askConsent", "suggestions")).toBe("opened");
+        // The script goes away, and the card stays until the person closes it.
+        await weft("close");
+        await card().getByText(QUESTION).waitFor();
+        await page.waitForTimeout(300);
+        expect(await ended()).toBe(false);
+        await press("Close");
+        await page.getByText("The screen has closed.").or(page.locator("#ended")).first().waitFor();
+        // Without the connection there is no card.
+        await visit();
+        stage.offline = true;
+        await follow(page);
+        await page.getByText("Connection lost").waitFor();
+        expect(await weft("askConsent", "suggestions")).toBe("unavailable");
+        stage.offline = false;
+      } finally {
+        await install("window.ready = weft.opened;", 2, "body{margin:0}", null, ["suggestions"]);
+      }
+    }, 60_000);
+
+    it("asks the second contact too, and only for a question that the card names", async () => {
+      await visit();
+      for (const [purpose, options] of [
+        ["other"],
+        ["toString"],
+        [7],
+        ["suggestions", "second"],
+        ["suggestions", { person: "third" }],
+        ["suggestions", null],
+      ])
+        expect(await weft("askConsent", purpose, options === undefined ? undefined : options)).toBe(
+          "invalid",
+        );
+      expect(await weft("askConsent", "suggestions", { person: "second" })).toBe("no_second");
+      await seat();
+      expect(await weft("askConsent", "suggestions", { person: "second" })).toBe("opened");
+      await card().getByText("For the second contact").waitFor();
+      await page.getByLabel("Who answers").selectOption("self");
+      await press("Show QR code");
+      await code();
+      expect(await requests()).toEqual([{ subject: secondId, role: "self", channel: "qr" }]);
+      // The card belongs to the person: it goes when the second place becomes empty.
+      try {
+        await admin.query("update weft.contacts set merged_into = $2 where id = $1", [
+          secondId,
+          contactId,
+        ]);
+        await follow(page);
+        await page.getByText("Second contact closed").waitFor();
+        await card().waitFor({ state: "hidden" });
+        expect(await ended()).toBe(false);
+      } finally {
+        await admin.query("update weft.contacts set merged_into = null where id = $1", [secondId]);
+      }
+    }, 60_000);
+
+    it("names a relative only for a minor, and forgets the name at the next press", async () => {
+      await visit();
+      expect(await weft("askConsent", "suggestions")).toBe("opened");
+      const markup = () => page.evaluate(() => document.documentElement.outerHTML);
+      await page.getByLabel("Who answers").selectOption("self");
+      expect(await markup()).not.toContain("Verdi");
+      // This person may not send the question to a guardian.
+      expect(await page.locator("#consent-role [value=guardian]").isDisabled()).toBe(true);
+      await page.getByLabel("Who answers").selectOption("parent");
+      const relative = page.getByLabel("Verified relative");
+      await expect.poll(() => relative.locator("option").allInnerTexts(), SLOWLY).toContain(LINKED);
+      await press("Show name");
+      await press("Shared screen");
+      await card().getByText(QUESTION).waitFor();
+      expect(await markup()).not.toContain("Verdi");
+      await page.getByLabel("Who answers").selectOption("parent");
+      await expect.poll(() => relative.locator("option").allInnerTexts(), SLOWLY).toContain(LINKED);
+      await relative.selectOption({ label: LINKED });
+      // An adult has no parent who answers.
+      await page.getByLabel("Date of birth of the minor").fill("1980-01-01");
+      await press("Show QR code");
+      await card().getByText("Weft could not make the code.").waitFor();
+      expect(await requests()).toEqual([]);
+      await page.getByLabel("Who answers").selectOption("parent");
+      await expect.poll(() => relative.locator("option").allInnerTexts(), SLOWLY).toContain(LINKED);
+      await relative.selectOption({ label: LINKED });
+      const year = new Date().getFullYear() - 10;
+      await page.getByLabel("Date of birth of the minor").fill(`${year}-01-01`);
+      await press("Show QR code");
+      await code();
+      expect(await requests()).toMatchObject([{ subject: contactId, role: "parent" }]);
+      expect(await markup()).not.toContain("Verdi");
+    }, 60_000);
+
+    it("waits for its turn, and an answer that comes late stays out of the page", async () => {
+      await visit();
+      await press("Second contact");
+      expect(await weft("askConsent", "suggestions")).toBe("unavailable");
+      await press("Cancel");
+      // The answer to a proposal can open another page.
+      let release = () => {};
+      const hold = () =>
+        new Promise<void>((resolve) => {
+          release = resolve;
+        });
+      let held = hold();
+      await page.route("**/propose", async (route) => {
+        await held;
+        await route.fulfill({ json: { status: "refused", text: "Not today" } });
+      });
+      const proposal = weft("propose", [
+        { kind: "workshop.shelf", data: { model: "oak", width: 60, parts: [{ finish: "raw" }] } },
+      ]);
+      await page.waitForRequest("**/propose");
+      expect(await weft("askConsent", "suggestions")).toBe("unavailable");
+      release();
+      expect(await proposal).toBe("refused");
+      held = hold();
+      stage.consent = () => held;
+      const answered = page.waitForResponse("**/consent");
+      expect(await weft("askConsent", "suggestions")).toBe("opened");
+      await press("Close");
+      release();
+      await (await answered).finished();
+      await page.waitForTimeout(300);
+      expect(await page.locator("#consent").evaluate((element) => element.innerHTML)).not.toContain(
+        QUESTION,
+      );
+      expect(await card().isVisible()).toBe(false);
+    }, 60_000);
+
+    it("ends when the script takes the keyboard from a date of birth, and not before", async () => {
+      await visit();
+      const steal = () =>
+        body().evaluate((element) => {
+          element.tabIndex = 0;
+          window.focus();
+          element.focus();
+        });
+      expect(await weft("askConsent", "suggestions")).toBe("opened");
+      await card().getByText(QUESTION).waitFor();
+      await steal();
+      await page.waitForTimeout(1_200);
+      expect(await ended()).toBe(false);
+      await page.getByLabel("Who answers").selectOption("parent");
+      await page.getByLabel("Date of birth of the minor").focus();
+      await steal().catch(() => {});
+      const taken = await page.evaluate(() => document.activeElement?.tagName === "IFRAME");
+      await page.waitForTimeout(1_200);
+      // Firefox leaves the keyboard where it is.
+      expect(await ended()).toBe(engine !== "firefox" || taken);
+    }, 60_000);
+
+    it("answers only its own page, for a question of this screen that this person may ask", async () => {
+      const digest = /"packageDigest":"([0-9a-f]{64})"/.exec(
+        await (await context.request.get(base + path)).text(),
+      )?.[1];
+      const good = { package: digest, purpose: "suggestions", person: "first" };
+      const ask = async (body: object, { origin = base, at = path } = {}) => {
+        const response = await fetch(`${base}${at}/consent`, {
+          method: "POST",
+          headers: {
+            origin,
+            "content-type": "application/json",
+            cookie: `weft.session_token=${cookie(token).value}`,
+          },
+          body: JSON.stringify(body),
+        });
+        return [response.status, await response.json()];
+      };
+      const issue = { role: "self", review: false };
+      expect(await ask(good)).toEqual([
+        200,
+        { status: "ok", question: QUESTION, guardian: false, answered: false },
+      ]);
+      expect(await ask({ ...good, purpose: "other" })).toEqual([200, { status: "missing" }]);
+      expect(await ask({ ...good, person: "second", second: contactId })).toEqual([
+        200,
+        { status: "missing" },
+      ]);
+      expect(await ask({ ...good, package: "0".repeat(64) })).toEqual([
+        200,
+        { status: "plugin_updated" },
+      ]);
+      expect(await ask(good, { origin: "https://elsewhere.example" })).toEqual([
+        403,
+        { status: "session" },
+      ]);
+      expect(await ask(good, { at: path.replace(contactId, randomUUID()) })).toEqual([
+        200,
+        { status: "permission_lost" },
+      ]);
+      for (const wrong of [
+        {},
+        { ...good, more: 1 },
+        { ...good, person: "third" },
+        { ...good, person: "second" },
+        { ...good, family: false },
+        { ...good, issue: { ...issue, channel: "tablet" } },
+        { ...good, issue: { role: "self" } },
+        { ...good, issue: { role: "parent", review: false } },
+        { ...good, issue: { ...issue, birth: "2020-01-01" } },
+      ])
+        expect(await ask(wrong), JSON.stringify(wrong)).toEqual([400, { status: "missing" }]);
+      // The person cannot say that a question was open when it had an answer.
+      expect(await ask({ ...good, issue: { ...issue, review: true } })).toEqual([
+        200,
+        { status: "ok" },
+      ]);
+      expect(await requests()).toEqual([]);
+      expect((await ask({ ...good, issue }))[1]).toHaveProperty("code");
+      expect(await requests()).toHaveLength(1);
+      // Someone who only reads the contact opens the screen, and asks nothing. With the notes this
+      // person even sees the question on the page of the contact, and still may not open it.
+      const [before] = await readRoles(business, company, owner).then((roles) =>
+        roles.filter(({ readyKey }) => readyKey === "sales"),
+      );
+      const reader = await createCustomRole(business, company, owner, {
+        name: `Reader ${randomUUID()}`,
+        required: false,
+        bundles: [
+          { resource: "contact", operation: "read", scope: "site", fields: ["name", "notes"] },
+        ],
+      });
+      await setPersonRoles(business, company, owner, seller, [reader]);
+      try {
+        token = await openFullSession(db, seller);
+        for (const more of [{}, { family: true }, { issue }])
+          expect(await ask({ ...good, ...more })).toEqual([200, { status: "ok" }]);
+        expect(await requests()).toHaveLength(1);
+      } finally {
+        await setPersonRoles(business, company, owner, seller, [before?.id ?? ""]);
+      }
+    }, 90_000);
+  },
+);
 
 describe.each(Object.keys(ENGINES) as (keyof typeof ENGINES)[])("sample screen in %s", (engine) => {
   it("cuts no text when the company changes to the largest size and the widest font", async () => {
