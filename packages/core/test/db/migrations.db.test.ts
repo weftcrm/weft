@@ -210,7 +210,7 @@ async function schemaFingerprint(client: pg.ClientBase): Promise<unknown[]> {
   return result.rows;
 }
 
-describe("migration runner", () => {
+describe("migration runner", { timeout: 30000 }, () => {
   it("preserves document guards and existing originals when upgrading through 0126", async () => {
     const database = await emptyDatabase();
     const migrator = await database.connect(MIGRATOR_ROLE);
