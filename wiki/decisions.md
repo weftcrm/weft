@@ -320,6 +320,10 @@ The runtime pool checks every new connection. It refuses an unexpected or switch
 
 **Reason:** a send must not leave for an address the operator did not name, and the process must not start when it cannot build a reset link.
 
+**2026-12-25.** A line of the server has at most 4,096 bytes and an answer at most 100 lines. Beyond that the driver closes the connection, as for a server that stops answering: the mail was not sent or, after the final dot, the result is unknown and the mail is not sent again by itself. The lines that waited are dropped. **Reason:** a line that came early must not say that a mail was accepted.
+
+**2026-12-25.** With STARTTLS, nothing that the server sent in clear counts after the handshake (RFC 3207, 4.2). The driver refuses a server that goes on in clear after its answer to STARTTLS, and asks again inside TLS what the server offers. This is the only mail connection that Weft opens: incoming mail arrives by HTTPS.
+
 ## Public documentation lives in the repository and ships with each change
 
 **2026-12-09.** Every pull request that adds or changes something a user, an administrator or a plugin developer can see also adds or updates its page under `docs/site/content/docs/` and its line in `docs/site/content/llms.txt`. English is the source; the Italian translation comes later. Pages describe only what is merged on `main`. `docs/site/content/docs/agents/` is reserved for the pages for AI agents and external apps. Once MCP exists, every pull request that adds or changes an action also documents it there for agents (what the tool does, its inputs, the permissions it needs, whether it asks for confirmation) and keeps `llms.txt` current. The site build comes in its own pull request. See the [public documentation README](../docs/site/README.md) and [CONTRIBUTING](../CONTRIBUTING.md).
@@ -1237,6 +1241,8 @@ The host requires agreement between extension, MIME type and file signature or p
 **2026-12-22.** The [callback](../apps/web/app/api/calendar/callback/route.ts) requires a signed-in person and a consent cookie. The [core](../packages/core/src/calendar.ts) checks the person-bound ticket, state and expiry before exchanging the code. It seals the refresh token for that person and calendar account. The [plugin](../plugins/google-calendar/src/sync.ts) tracks linked appointments separately from private events. [Migration 0106](../packages/core/migrations/0106_google_calendar.sql) clears the credential, cursor and private events on disconnect but retains the links.
 
 **Reason:** Consent is personal. Keeping links separate lets the same account reconnect without creating duplicate appointments.
+
+**2026-12-25.** Every answer of Google has a limit, written beside the code that reads it. An answer over the limit counts as no answer: the saved events, links and cursor stay, and the account tries again later. **Reason:** a calendar cut in half would delete appointments and offer busy hours as free.
 
 ## The host confirms plugin sheets
 
