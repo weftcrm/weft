@@ -66,6 +66,7 @@ export function SiteHoursForm({
     if (view.saved) return view.saved.receivers.filter((person) => here.includes(person));
     return here.length === 1 ? here : [];
   });
+  const [video, setVideo] = useState(view.saved?.video === true);
   const add = (row: SiteInterval) => {
     setRows([...rows, { ...row, key: next }]);
     setNext(next + 1);
@@ -119,7 +120,7 @@ export function SiteHoursForm({
         send({
           site: view.id,
           mark: view.mark,
-          data: { ...numbers, receivers, hours: rows.map(({ key: _, ...row }) => row) },
+          data: { ...numbers, receivers, video, hours: rows.map(({ key: _, ...row }) => row) },
         })
       }
     >
@@ -254,6 +255,17 @@ export function SiteHoursForm({
             {person.name ?? texts.hidden}
           </label>
         ))}
+      </fieldset>
+      <fieldset className="choices">
+        <label className="choices__option">
+          <input
+            type="checkbox"
+            checked={video}
+            onChange={(event) => setVideo(event.target.checked)}
+          />
+          {texts.video}
+        </label>
+        <p className="field__hint">{texts["video.hint"]}</p>
       </fieldset>
       <FormError text={problem === null ? undefined : texts[problem]} />
       {problem === "error.changed" ? (

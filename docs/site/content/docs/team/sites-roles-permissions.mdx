@@ -38,14 +38,15 @@ Every change is an action, done in the name of the person who made it, and recor
 
 ## Opening hours
 
-**Settings**, **Team**, **Opening hours** holds, for each site, when it is open and who receives its bookings. Weft uses it to work out which visits are free. Only a person who may change a site sees this part: with the ready roles, the owner. The free hours are not public yet: no website and no customer can read them.
+**Settings**, **Team**, **Opening hours** holds, for each site, when it is open and who receives its bookings. Weft uses it to work out which visits are free. Only a person who may change a site sees this part: with the ready roles, the owner. A [website](/docs/crm/website#show-the-free-visits) shows and books them only when the site has an active key.
 
 The usual case is the same hours from Monday to Saturday:
 
 1. Open the site and choose **Add hours** on Monday. Weft proposes 09:00 to 13:00. Choose it again for the afternoon, 15:00 to 19:00. Change the times if you need to.
 2. Choose **Same hours from Monday to Saturday**. Sunday stays as it is.
 3. Under **Who receives the bookings** choose one or more people of the site. When only one person works there, Weft has already chosen them.
-4. Choose **Save the hours**.
+4. If the website also offers a visit by video, choose **The website also offers a visit by video**. Weft makes no link for the call.
+5. Choose **Save the hours**.
 
 A day without hours is closed. Under **Special days** a date replaces the usual week for that day: a holiday closed, or different hours.
 
@@ -58,6 +59,7 @@ A day without hours is closed. Under **Special days** a date replaces the usual 
 
 A visit is free when at least one of the chosen people is free for all of it, pause included. These take a person's time:
 
+- visits booked from the website, from the moment of the booking, also one that [waits for a decision](/docs/crm/website#what-happens-to-a-booking);
 - calls, meetings, scheduled service visits and deliveries in Weft, at any site. Tasks take none. An appointment that is cancelled, or has an outcome, gives its hour back;
 - the events of their [Google Calendar](/docs/crm/google-calendar) that Weft reads, except the ones marked as free there.
 
@@ -71,7 +73,7 @@ New hours do not move or cancel an appointment. One outside the hours stays vali
 
 ## Website
 
-**Settings**, **Team**, **Website** holds, for each site, the key that lets its website send the requests of its contact form. Only a person who may change a site sees it. The key is shown once. It can be replaced and switched off, and it can only send requests: it is not a person, has no role and reads nothing. The line under the site gives the last use and the requests of today, and a notice says when requests wait or were refused. See [Contact form of a website](/docs/crm/website).
+**Settings**, **Team**, **Website** holds, for each site, the key that lets its website send the requests of its contact form, show the free visits and book one. Only a person who may change a site sees it. The key is shown once. It can be replaced and switched off, and it opens only these: it is not a person, has no role and reads no contact, no agenda and no name. The line under the site gives the last use, and the requests and the bookings of today. A notice says when requests wait, when requests or bookings were refused, and when a booking waits for a decision. See [Contact form and bookings of a website](/docs/crm/website).
 
 The history keeps for one year who made, replaced or switched a key and who follows the new contacts, never the key.
 

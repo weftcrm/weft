@@ -1562,7 +1562,7 @@ Limits: private plugin packages are not in the archive, SMS, lead forms and cale
 **2026-12-25.** The hours, the rules of a visit and the people who receive the bookings belong to the site. One reading answers which hours are free.
 
 - **Who receives the bookings is chosen, one or more.** No site had a default person, and all the people of a site would include who never sees a customer. An hour is free when one of them is free for the whole visit. **Reason:** two sellers can receive two customers at once.
-- **The answer is only hours.** `weft.site_free_hours` returns the instant and the local time, and no role may run it yet. A site without hours, an unknown site and a full day give the same empty answer. The reason is in `weft.site_hours_for`, for the people who may change the site.
+- **The answer is only hours.** `weft.site_free_hours` returns the instant and the local time, and no role may run it. A site without hours, an unknown site and a full day give the same empty answer. The reason is in `weft.site_hours_for`, for the people who may change the site.
 - **The permission of the site.** The action asks for the update of the name of a site, as adding one does, so no saved role had to change. A permission of its own can come when somebody asks for it.
 - **Length without a new column.** An appointment has no length in Weft. A meeting takes the length of a visit of its site, the rest takes the length that Google Calendar already gets, and a length changed in Google wins. **Reason:** two lengths for one appointment would disagree.
 - **A calendar that was never read hides its person.** Weft cannot know that person's events, and an hour offered wrongly costs more than one not offered. When a calendar stops working later, the last known events count, and the page says that one is late without the name.
@@ -1897,11 +1897,24 @@ The description of an export can be a file of the signed package ([0163](../pack
 - **The total says what it does not count.** It covers the orders of the person only. The notice depends on the role, on the shops and on the reviews that are open, and names no order and no shop.
 - **An order of Weft cannot be cancelled today**, so the list has no rule for it. A cancelled quote has no order.
 
+## A booking of a website holds its hour first
+
+**2026-12-25.** The website shows the free hours and books one ([migration](../packages/core/migrations/0165_site_booking.sql)).
+
+- **One reading decides.** `weft.site_free_visits` gives the hours and who is free. The page in Settings, the list for the website and the booking all read it, so an hour in the list cannot be refused for another rule.
+- **The hour is held before the contact is looked for.** The booking takes the lock of the team, reads again, and writes one row. Two visitors for one place cannot both have it, and neither the answer nor its time depends on who is in the contacts. **Rejected:** the contact and the appointment inside the answer, because the time of the search would tell.
+- **The contact and the appointment are one transaction of the worker.** A passing fault, such as a deadlock, leaves both for the next turn.
+- **A booking that cannot have its appointment keeps its hour.** The website already said yes to the visitor. A person decides, not a rule. **Rejected:** another free colleague chosen by Weft, because a contact would pass to somebody who may not see it.
+- **The answer gives the number of the booking, and a repeat gets the first answer again**, also after the shop moved or cancelled the visit. The website asks again because of the network, not to know the news. Telling the state of a visit to who holds the key would open the agenda.
+- **Two visits to come for a person, thirty bookings a day for a site.** Real customers seldom reach them, and a script that fills the agenda stops soon. They are fixed until a shop needs others.
+- **By video is a field of the appointment, not a title.** A person changes it with the same action that moves and cancels, so the undo and the history came with it. The digest of an appointment in the shop is the one of before, so older changes and merges can still be undone.
+- **The title is stored as one fixed word.** The worker has no language, so the pages translate it.
+
 ## The key of a website only leaves requests
 
 **2026-12-25.** The website of a site sends the requests of its contact form with a key ([migration](../packages/core/migrations/0162_site_key.sql)).
 
-- **The key is not a person.** It has no role and no session. It opens one function, which stores a request and answers from what this website sent before. **Rejected:** a technical person with a role, because a role can be widened by mistake.
+- **The key is not a person.** It has no role and no session. It opens the functions that store a request, read the free hours and [book one](#a-booking-of-a-website-holds-its-hour-first), and they answer from the hours and from what this website sent before. **Rejected:** a technical person with a role, because a role can be widened by mistake.
 - **The contact is found later, by the worker.** The answer and its time cannot tell that somebody is a customer, because nothing has looked yet. **Rejected:** the same answer after a search. The time of the search would tell.
 - **Only a hash of the key is stored**, without a salt: the key is 32 random bytes, so nobody can guess it. A replaced key stops at once, and a restore deletes every key, because a backup can hold a replaced one.
 - **Without a key the address does not exist.** The route calls the function of the proxy, so the answer is the one of an unknown address and cannot part from it. The body is read only after the key opens.

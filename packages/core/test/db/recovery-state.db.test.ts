@@ -781,7 +781,8 @@ const NOT_HOLDERS: Record<string, string> = {
   "the restore deletes or ends the row": `
     assistant_confirmation_steps.claimed calendar_accounts.person consent_requests.operator meta_forms.agent meta_forms.author
     meta_forms.authorized quote_signing_requests.salesperson web_keys.agent web_keys.author`,
-  "a fact of a signed or finished step": "meta_requests.authorized quote_signatures.salesperson",
+  "a fact of a signed or finished step":
+    "meta_requests.authorized quote_signatures.salesperson web_bookings.person",
   "carried as a list": "conversation_queues.operators",
 };
 it("knows every column that says who holds a row", async () => {

@@ -295,6 +295,14 @@ export const SITE_KEY_GRANTS = [
   "function weft.web_requests_for(p_contact uuid): EXECUTE",
 ];
 
+/** The free hours that a website reads, its bookings, and the decision about one that is stuck. */
+export const SITE_BOOKING_GRANTS = [
+  "function weft.contact_settle_booking(p_call uuid, p_contact uuid, p_booking uuid, p_assignee uuid): EXECUTE",
+  "function weft.web_ask(p_key bytea): EXECUTE",
+  "function weft.web_book(p_key bytea, p_number uuid, p_content bytea, p_details jsonb, p_start timestamp with time zone, p_video boolean): EXECUTE",
+  "function weft.web_slots(p_key bytea, p_from date, p_days integer): EXECUTE",
+];
+
 const READ_MIGRATIONS = [
   "table weft_meta.schema_migrations: SELECT",
   "function weft.current_company_id(): EXECUTE",
@@ -756,6 +764,7 @@ const WEB_ONLY = new Set([
   ...APPOINTMENT_GRANTS,
   ...SITE_HOURS_GRANTS,
   ...SITE_KEY_GRANTS,
+  ...SITE_BOOKING_GRANTS,
 ]);
 
 // These grants never accept a person proof.
@@ -1011,6 +1020,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     ...APPOINTMENT_GRANTS,
     ...SITE_HOURS_GRANTS,
     ...SITE_KEY_GRANTS,
+    ...SITE_BOOKING_GRANTS,
     ...(PLUGIN_GRANTS[BUSINESS_ROLE] ?? []),
   ]),
 });
@@ -1136,6 +1146,7 @@ export const READ_DEPENDENCIES = {
     "weft.sales_print_settings",
     "weft.site_booking",
     "weft.site_hours",
+    "weft.web_bookings",
     "weft.web_keys",
     "weft.web_requests",
     "weft.sites",

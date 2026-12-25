@@ -172,6 +172,7 @@ const SHIPPED = [
   "0162_site_key",
   "0163_plugin_cards",
   "0164_address_suggestions",
+  "0165_site_booking",
 ];
 
 const databases: TestDatabase[] = [];

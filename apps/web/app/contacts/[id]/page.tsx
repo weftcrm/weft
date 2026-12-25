@@ -118,6 +118,7 @@ import {
   RecordTabs,
 } from "./record-controls";
 import { Relations, typeLabel } from "./relations";
+import { StuckBookings } from "./site-request";
 
 export const dynamic = "force-dynamic";
 
@@ -851,6 +852,13 @@ export default async function ContactPage({
                 <Upcoming locale={locale} activities={firstActivities} now={now} back={back} />
               ) : null}
               <RecordAssistant key={contact.id} contact={contact.id} locale={locale} />
+              <StuckBookings
+                locale={locale}
+                contact={contact.id}
+                requests={siteRequests ?? []}
+                people={firstActivities?.canAdd ? firstActivities.assignees : []}
+                query={query}
+              />
               {contact.canNote ? (
                 <NoteForm locale={locale} contact={contact.id} back={back} />
               ) : null}

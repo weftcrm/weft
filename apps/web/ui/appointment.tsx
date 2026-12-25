@@ -13,6 +13,7 @@ import type { ReactNode } from "react";
 import type { Translate } from "../i18n/translate";
 import { agendaPath, type Desk, deskShop } from "../lib/desk";
 import { zoneName } from "../lib/zone";
+import { activityTitle } from "./activity-list";
 import {
   AppointmentColleague,
   AppointmentForm,
@@ -37,7 +38,7 @@ function Fields({
   row,
 }: {
   contact: string;
-  operation: "move" | "cancel" | "close" | "undo";
+  operation: "move" | "cancel" | "close" | "undo" | "video" | "shop";
   revision: string;
   appointment?: string;
   outcome?: string;
@@ -121,7 +122,7 @@ export function Appointment({
           <button
             type="submit"
             className="button"
-            aria-label={t("appointment.close", { outcome: label, title: entry.title })}
+            aria-label={t("appointment.close", { outcome: label, title: activityTitle(entry, t) })}
           >
             {label}
           </button>
@@ -147,7 +148,10 @@ export function Appointment({
       <div className="appointment__row">
         {buttons(inRow)}
         <AppointmentPanel row={entry.id}>
-          <summary className="button" aria-label={`${t("appointment.manage")} · ${entry.title}`}>
+          <summary
+            className="button"
+            aria-label={`${t("appointment.manage")} · ${activityTitle(entry, t)}`}
+          >
             {t("appointment.manage")}
           </summary>
           <div className="appointment__panel">
@@ -192,6 +196,14 @@ export function Appointment({
                 {(state.people?.length ?? 0) > 1 ? ` ${t("appointment.google.pass")}` : null}
               </p>
             ) : null}
+            {entry.video === undefined ? null : (
+              <AppointmentForm>
+                <Fields {...fields} operation={entry.video ? "shop" : "video"} />
+                <button type="submit" className="button">
+                  {t(entry.video ? "appointment.shop" : "appointment.video")}
+                </button>
+              </AppointmentForm>
+            )}
             <AppointmentForm>
               <Fields {...fields} operation="cancel" />
               <button type="submit" className="button">
@@ -209,7 +221,7 @@ export function colleagueOptions(people: readonly Colleague[], t: Translate) {
   return people.map(({ id, name }) => ({ value: id, label: name ?? t("contacts.hidden") }));
 }
 
-const DONE = ["move", "cancel", "close", "undo"] as const;
+const DONE = ["move", "cancel", "close", "undo", "video", "shop"] as const;
 const ERRORS = [
   "choice",
   "time",

@@ -13,7 +13,7 @@
 # MUTANT_SUITE is record-permission (the default), checked-lines, larger-card, record-series,
 # sheet-access, linked-records, older-entries, contact-handover, appointment,
 # shop-agenda, opening-hours, conversation-queue, contact-details, collect-imported,
-# receivables, site-key or address.
+# receivables, site-key, address or site-booking.
 
 set -uo pipefail
 
@@ -57,7 +57,7 @@ fi
 results="$(cd "$CORE" && node -e '
   import(`./test/db/${process.env.SUITE}.mutants.ts`).then((suite) => {
     const mutants =
-      suite.ADDRESS_MUTANTS ?? suite.KEY_MUTANTS ?? suite.RECEIVABLE_MUTANTS ?? suite.COLLECT_MUTANTS ?? suite.DETAILS_MUTANTS ?? suite.QUEUE_MUTANTS ?? suite.HOURS_MUTANTS ?? suite.SHOP_AGENDA_MUTANTS ?? suite.APPOINTMENT_MUTANTS ?? suite.HANDOVER_MUTANTS ?? suite.SHEET_MUTANTS ?? suite.CARD_MUTANTS ??
+      suite.BOOKING_MUTANTS ?? suite.ADDRESS_MUTANTS ?? suite.KEY_MUTANTS ?? suite.RECEIVABLE_MUTANTS ?? suite.COLLECT_MUTANTS ?? suite.DETAILS_MUTANTS ?? suite.QUEUE_MUTANTS ?? suite.HOURS_MUTANTS ?? suite.SHOP_AGENDA_MUTANTS ?? suite.APPOINTMENT_MUTANTS ?? suite.HANDOVER_MUTANTS ?? suite.SHEET_MUTANTS ?? suite.CARD_MUTANTS ??
       suite.LINE_MUTANTS ?? suite.RECORD_MUTANTS;
     const wanted = process.argv.slice(1);
     for (const name of wanted) if (!mutants[name]) throw Error(`unknown mutant ${name}`);

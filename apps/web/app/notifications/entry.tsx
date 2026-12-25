@@ -25,6 +25,15 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
         ? actorLabel(t, { ...entry, actorName: entry.actorName ?? null }, "assist.key")
         : null;
     let text: string;
+    if (entry.kind === "web_booking") {
+      const visit = new Intl.DateTimeFormat(when.resolvedOptions().locale, {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone: entry.zone,
+      });
+      text = t("notifications.web_booking", { time: visit.format(new Date(entry.at)) });
+      return { text, time, name: ` – ${text} – ${time}` };
+    }
     if (entry.kind === "ai_limit") text = t("ai.notice");
     else if (entry.kind === "ai_suspended")
       text = t("ai.suspended", { expected: entry.expected, received: entry.received ?? "—" });
@@ -77,9 +86,9 @@ function partsOf(entry: NotificationEntry, t: Translate, when: Intl.DateTimeForm
     entry.activity === "meeting" || entry.activity === "call"
       ? (`notifications.taskAssigned.${entry.activity}` as const)
       : "notifications.taskAssigned";
-  const text = t(passed, {
-    actor: actorLabel(t, entry, "notifications.someone"),
-  });
+  const text = entry.website
+    ? t("notifications.website_visit")
+    : t(passed, { actor: actorLabel(t, entry, "notifications.someone") });
   const time = when.format(new Date(entry.createdAt));
   return { text, time, name: ` – ${text} – ${time}` };
 }

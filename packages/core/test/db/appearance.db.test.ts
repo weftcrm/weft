@@ -34,6 +34,7 @@ import {
   QUOTE_JOBS_GRANTS,
   QUOTE_UPLOAD_GRANTS,
   ROOM_GRANTS,
+  SITE_BOOKING_GRANTS,
   SITE_HOURS_GRANTS,
   SITE_KEY_GRANTS,
 } from "../../src/grants.ts";
@@ -268,7 +269,8 @@ describe("rollout", () => {
               !ROOM_GRANTS.includes(grant) &&
               !APPOINTMENT_GRANTS.includes(grant) &&
               !SITE_HOURS_GRANTS.includes(grant) &&
-              !SITE_KEY_GRANTS.includes(grant),
+              !SITE_KEY_GRANTS.includes(grant) &&
+              !SITE_BOOKING_GRANTS.includes(grant),
           )
           .sort(),
       );
