@@ -209,6 +209,117 @@
   align-items: end;
   max-width: 460px;
 }
+/* The opening hours of a site: one line for each day, and one below the other on a phone. */
+.hours {
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--line-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+}
+.hours + .hours {
+  margin-top: var(--space-2);
+}
+.hours > summary {
+  cursor: pointer;
+}
+.hours > summary > strong {
+  flex: none;
+  max-width: 50%;
+}
+.hours > summary .team__detail {
+  margin: 0 0 0 var(--space-2);
+}
+.hours__week {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.hours__day {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr) auto;
+  gap: var(--space-2) var(--space-3);
+  align-items: start;
+  width: 100%;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line-default);
+}
+.hours__name,
+.hours__list > .team__detail {
+  margin: 0;
+  line-height: var(--control-height);
+}
+.hours__name::first-letter {
+  text-transform: uppercase;
+}
+.hours__list {
+  display: grid;
+  gap: var(--space-2);
+}
+.hours__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+.hours__row .field__input {
+  width: auto;
+}
+.hours__same {
+  grid-column: 2 / -1;
+  justify-self: start;
+}
+.hours__numbers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr));
+  gap: var(--space-3) var(--space-5);
+  width: 100%;
+}
+.hours legend {
+  padding: 0;
+}
+.hours .choices > .field__hint {
+  flex-basis: 100%;
+}
+@media (max-width: 40rem) {
+  .hours__week {
+    width: 100%;
+  }
+  .hours__day {
+    grid-template-columns: 6rem minmax(0, 1fr) auto;
+  }
+  .hours__list:has(.hours__row) {
+    grid-area: 2 / 1 / auto / -1;
+  }
+  .hours__day > .button {
+    grid-column: 3;
+  }
+  .hours__day > .hours__same {
+    grid-column: 1 / -1;
+  }
+  .hours__row {
+    width: 100%;
+  }
+  /* Two times and the cross stay on one line. A tap on the field opens the clock of the phone. */
+  .hours__row .field__input {
+    flex: 1 1 6rem;
+    min-width: 0;
+    padding-inline: var(--space-2);
+  }
+  .hours__row .field__input[type="date"] {
+    flex-basis: 9.5rem;
+  }
+  /* The hours of a special day go on a line of their own. */
+  .hours__row:has(.choices__option ~ .field__input) .choices__option {
+    flex: 1 0 calc(100% - 12rem);
+  }
+  .hours__row .field__input::-webkit-calendar-picker-indicator {
+    margin-inline-start: 0;
+  }
+}
 .team__filter {
   display: flex;
   flex-wrap: wrap;

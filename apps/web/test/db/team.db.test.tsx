@@ -31,7 +31,13 @@ import type pg from "pg";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as authPost } from "../../app/api/auth/[...all]/route";
-import { addPerson, addSite, setRoles, setSites } from "../../app/settings/actions";
+import {
+  addPerson,
+  addSite,
+  saveSiteHoursAction,
+  setRoles,
+  setSites,
+} from "../../app/settings/actions";
 import SettingsPage from "../../app/settings/page";
 import { POST as enrolForm } from "../../app/two-factor/enrol/route";
 import TwoFactorPage from "../../app/two-factor/page";
@@ -306,6 +312,44 @@ describe("team settings on the web", () => {
     ]);
   });
 
+  it("let the owner set the opening hours of a site, and tell the second of two changes that the data changed", async () => {
+    const { Milano: site = "" } = await sitesByName();
+    const before = await settings(full.marco as string);
+    expectHolds(before, "No free visit: the opening hours are missing.");
+    const { rows } = await admin.query<{ mark: string }>(
+      "select weft.site_hours_mark(null) as mark",
+    );
+    const mark = rows[0]?.mark ?? "";
+    const data = {
+      minutes: 60,
+      gap: 0,
+      notice: 0,
+      daysAhead: 30,
+      receivers: [await idOf(GIULIA.email)],
+      hours: [1, 2, 3, 4, 5, 6, 7].map((weekday) => ({
+        weekday,
+        day: null,
+        opens: "09:00",
+        closes: "13:00",
+      })),
+    };
+    const send = (change: object) => {
+      as(full.marco);
+      return saveSiteHoursAction(null, { site, mark, data: { ...data, ...change } });
+    };
+    expect(await send({ minutes: 1 })).toBe("error.number");
+    expect(await send({ hours: "all" })).toBe("error.date");
+    expect(await send({ hours: null })).toBe("error.failed");
+    await expectEnds(send({}), { redirect: "/settings?done=hours#team" });
+    expect(await send({ minutes: 30 })).toBe("error.changed");
+    const page = await settings(full.marco as string, { done: "hours" });
+    expectHolds(page, "The opening hours were saved.");
+    // The page reads the real clock, so the day and the hour change; the hours of the site do not.
+    expect(/First free visit: [^<]+\b(09|10|11|12):00\s[AP]M/.test(page), "first free visit").toBe(
+      true,
+    );
+  });
+
   it("show a salesperson the names of the team and no form, and refuse on the server every form she sends anyway", async () => {
     full.giulia = await fullSession(GIULIA);
     const page = await settings(full.giulia);
@@ -317,7 +361,13 @@ describe("team settings on the web", () => {
     expectLacks(page, "luca@bottega-esempio.example");
     expectLacks(page, "marco@bottega-esempio.example");
     expectHolds(page, "Roles: Not visible to you");
-    for (const form of ["Add the site", "Add the person", "Save the roles", "Save the sites"]) {
+    for (const form of [
+      "Add the site",
+      "Add the person",
+      "Save the roles",
+      "Save the sites",
+      "Opening hours",
+    ]) {
       expectLacks(page, form);
     }
 

@@ -240,6 +240,12 @@ export const ROOM_GRANTS = [
   "function weft.contacts_recent(p_limit integer): EXECUTE",
 ];
 
+/** The opening hours of the sites. The reading of the free hours has no grant. */
+export const SITE_HOURS_GRANTS = [
+  "function weft.site_hours_for(): EXECUTE",
+  "function weft.team_set_site_hours(p_call uuid, p_site uuid, p_mark text, p_data jsonb): EXECUTE",
+];
+
 const READ_MIGRATIONS = [
   "table weft_meta.schema_migrations: SELECT",
   "function weft.current_company_id(): EXECUTE",
@@ -694,6 +700,7 @@ const WEB_ONLY = new Set([
   ...WEB_PLUGINS,
   ...ROOM_GRANTS,
   ...APPOINTMENT_GRANTS,
+  ...SITE_HOURS_GRANTS,
 ]);
 
 // These grants never accept a person proof.
@@ -947,6 +954,7 @@ export const INTENDED_GRANTS: Readonly<Record<string, readonly string[]>> = Obje
     DIRECTORY_GRANT,
     ...ROOM_GRANTS,
     ...APPOINTMENT_GRANTS,
+    ...SITE_HOURS_GRANTS,
     ...(PLUGIN_GRANTS[BUSINESS_ROLE] ?? []),
   ]),
 });
@@ -994,10 +1002,12 @@ export const READ_DEPENDENCIES = {
   ],
   data: [
     "weft.activities",
+    "weft.after_sales",
     "weft.agenda_settings",
     "weft.audit_content",
     "weft.audit_facts",
     "weft.calendar_accounts",
+    "weft.calendar_history",
     "weft.company_themes",
     "weft.consent_receipts",
     "weft.consent_requests",
@@ -1065,6 +1075,8 @@ export const READ_DEPENDENCIES = {
     "weft.record_type_versions",
     "weft.record_types",
     "weft.sales_print_settings",
+    "weft.site_booking",
+    "weft.site_hours",
     "weft.sites",
     "weft.task_changes",
     "weft.tax_regime_checks",

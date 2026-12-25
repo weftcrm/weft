@@ -450,6 +450,7 @@ describe("action registry", () => {
       "core.role.second_factor_set@1",
       "core.sign_in.password_refused@1",
       "core.site.created@1",
+      "core.site.hours_set@1",
       "core.site.imported@1",
       "core.sms.test@1",
       "core.system.installed@1",

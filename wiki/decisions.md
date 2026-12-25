@@ -1551,6 +1551,21 @@ Limits: private plugin packages are not in the archive, SMS, lead forms and cale
 
 `plugin.reserved` types cannot be imported: the functions of [0128](../packages/core/migrations/0128_record_permission.sql) refuse them to a job of the owner, and no plugin needs it yet. The card refuses the combination, so nobody meets it later.
 
+## Opening hours and free hours
+
+**2026-12-25.** The hours, the rules of a visit and the people who receive the bookings belong to the site. One reading answers which hours are free.
+
+- **Who receives the bookings is chosen, one or more.** No site had a default person, and all the people of a site would include who never sees a customer. An hour is free when one of them is free for the whole visit. **Reason:** two sellers can receive two customers at once.
+- **The answer is only hours.** `weft.site_free_hours` returns the instant and the local time, and no role may run it yet. A site without hours, an unknown site and a full day give the same empty answer. The reason is in `weft.site_hours_for`, for the people who may change the site.
+- **The permission of the site.** The action asks for the update of the name of a site, as adding one does, so no saved role had to change. A permission of its own can come when somebody asks for it.
+- **Length without a new column.** An appointment has no length in Weft. A meeting takes the length of a visit of its site, the rest takes the length that Google Calendar already gets, and a length changed in Google wins. **Reason:** two lengths for one appointment would disagree.
+- **A calendar that was never read hides its person.** Weft cannot know that person's events, and an hour offered wrongly costs more than one not offered. When a calendar stops working later, the last known events count, and the page says that one is late without the name.
+- **Google events keep two more facts.** An all-day event now keeps its end, and an event marked as free says so. Before, a week of holiday took one day. The incremental sync does not send old events again, so the daily full read brings the two facts.
+- **At most 60 days ahead.** Google events are read for 90 days. Beyond them everybody would look free.
+- **The clock change is decided on the local time.** Each start is turned into an instant and back. One that comes back different does not exist, and one that comes twice is offered once.
+- **The mark of what was read.** The page sends the digest of the settings that it showed. The write compares it under the lock of the team, and refuses also when a chosen person no longer works at the site. The history keeps the settings before and after.
+- **New hours touch no appointment.** One outside the hours stays valid, because a person agreed on it.
+
 ## A part open for production
 
 **2026-12-25.** A row of a card can say `"is": "production"`. The customer signs with that part marked "to complete", and a person completes it on the order ([0153](../packages/core/migrations/0153_production_parts.sql)).

@@ -30,6 +30,7 @@ import {
   QUOTE_JOBS_GRANTS,
   QUOTE_UPLOAD_GRANTS,
   ROOM_GRANTS,
+  SITE_HOURS_GRANTS,
 } from "../../src/grants.ts";
 import {
   AppearanceInputError,
@@ -256,7 +257,8 @@ describe("rollout", () => {
               grant !== BULK_STATUS_GRANT &&
               grant !== DIRECTORY_GRANT &&
               !ROOM_GRANTS.includes(grant) &&
-              !APPOINTMENT_GRANTS.includes(grant),
+              !APPOINTMENT_GRANTS.includes(grant) &&
+              !SITE_HOURS_GRANTS.includes(grant),
           )
           .sort(),
       );
