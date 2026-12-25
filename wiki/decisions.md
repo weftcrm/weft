@@ -16,6 +16,22 @@ The receipt ID binds the proof to the recorded session. The format and SHA-256 d
 
 **Reason:** The core cannot erase purpose data it cannot name. Existing plugins may install without a declaration. Erase-promising cards stay refused until the declaration is complete.
 
+## The erasure of a whole person (0145_person_erasure)
+
+**2026-12-25.** [Migration 0145](../packages/core/migrations/0145_person_erasure.sql) makes the erasure of a person take the data of the plugins too. Before, any plugin record stopped the request, and the owner had no way to end it.
+
+- **The same engine.** The request queues one erasure of the purpose engine for each plugin with data of the person, with the purpose `*`: every purpose at once. The declarations, the review of each item and the replay are the ones of [0124](#purpose-erasure-0124_purpose_erasure). When purposes disagree about whose a type is, the owner decides.
+- **All or none.** The owner confirms how many merged contacts the person has. When nothing waits, one transaction removes the last links and erases every contact, the deepest first. Quotes, contracts, after-sales documents and answers given for somebody else stop the request before any plugin data goes.
+- **What waits is closed** until the owner decides. A removed plugin whose data waits stays past its retention, and the job goes on with the other plugins.
+- **A consent that somebody else gave** for the person, such as a parent for a child, waits with its proof and its receipt. The consent that the person gave alone goes at once.
+- **Personal documents** (0143) go at the request, for every merged contact and every purpose.
+- **What the owner keeps** with a written reason stays after the person, with its link, and can be erased later. The day to look at it again is only a reminder. A reason written after a withdrawal is carried over.
+- **Records of other people** that name the person lose the parts that the card gives to the person, and the ID in them becomes the nil one. A sheet of the person alone goes whole. A shared one goes on under a person who remains.
+- **Records of the company** are not searched. They belong to nobody, and the card says so.
+- **In a restored copy** a kept item waits for the owner again: the journal does not hold the decision, and the person is erased all the same.
+
+**Reason:** A person who asks for erasure asks it of the whole company, not of each plugin.
+
 ## The contacts of an erasure in the journal (0144_rights_people)
 
 **2026-12-24.** [Migration 0144](../packages/core/migrations/0144_rights_people.sql) closes a gap of the restore. The journal named only the contact of a withdrawal, and the replay looked for the others in the merges of the restored copy. That was wrong in both directions. A copy taken before a merge gave back the data of the absorbed contact. A copy taken before a separation erased a person who had left the merge and never withdrew, and the proof of their consent too.

@@ -3680,6 +3680,8 @@ describe("a personal document", () => {
     await admin.query("begin");
     try {
       await admin.query("select set_config('weft.company_id',$1,true)", [company]);
+      // The requests of the tests before wait for the owner, and hold the plugin until then.
+      await admin.query("delete from weft.purpose_erasures where company_id=$1", [company]);
       await admin.query("delete from weft.plugins where plugin_id=$1", [PLUGIN]);
       const left = await admin.query("select from weft.personal_documents where contact=$1", [id]);
       expect(left.rowCount).toBe(0);

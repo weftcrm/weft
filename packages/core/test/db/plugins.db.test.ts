@@ -2726,6 +2726,7 @@ async function makeReadyBarrierRoot(): Promise<string> {
     "packages/core/migrations/0142_merged_contacts.sql",
     "packages/core/migrations/0143_personal_documents.sql",
     "packages/core/migrations/0144_rights_people.sql",
+    "packages/core/migrations/0145_person_erasure.sql",
     "packages/core/src/plugin-context.ts",
     "packages/core/src/plugin-integrity/index.ts",
     "packages/core/src/plugin-integrity/private.ts",
@@ -4756,6 +4757,7 @@ it("imports immutable private assets and checks both sites, assignment, purpose 
     modules: ["asset"],
     erasure: false,
     calendar_copies: 0,
+    contacts: 1,
   });
   const issued = (await issueAssetLink(business, company, owner, id))?.split("#")[1];
   if (!issued) throw new Error("Missing owner download");
@@ -7127,10 +7129,11 @@ it("exports merged rights by site and replays one held request before resolution
     data: { merged: [], notes: [], channels: [] },
   });
   await setPersonSites(business, company, owner, owner.id, [a, b]);
-  for (let i = 0; i < 2; i++) expect(await request("erase")).toEqual({ review: true });
+  // The owner has not confirmed that this person has two contacts.
+  for (let i = 0; i < 2; i++) expect(await request("erase")).toMatchObject({ review: true });
   expect(await openRights(business, company, sales)).toEqual([]);
   expect(await openRights(business, company, owner)).toEqual([
-    { subject_id: survivor, modules: ["merge"], erasure: true, calendar_copies: 0 },
+    { subject_id: survivor, modules: [], erasure: true, calendar_copies: 0, contacts: 2 },
   ]);
   const migrator = db.pool(MIGRATOR_ROLE);
   let snapshot: Awaited<
@@ -7190,7 +7193,7 @@ it("exports merged rights by site and replays one held request before resolution
   await replayRights(migrator, company, replica, coreStores, new Map());
   await replayRights(migrator, company, replica, coreStores, new Map());
   expect(await openRights(business, company, owner)).toEqual([
-    { subject_id: survivor, modules: ["merge"], erasure: true, calendar_copies: 0 },
+    { subject_id: survivor, modules: [], erasure: true, calendar_copies: 0, contacts: 2 },
   ]);
   expect(await request("erase")).toEqual({ review: true });
   await replicateRights(migrator, company, replica);
@@ -7320,6 +7323,7 @@ it("erases calendar links and history without exposing private events or resurre
     erasure: true,
     modules: [],
     calendar_copies: 2,
+    contacts: 1,
   });
   expect(await personRights(business, company, owner, subject, "resolve")).toEqual({
     review: false,

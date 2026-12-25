@@ -152,6 +152,7 @@ const SHIPPED = [
   "0142_merged_contacts",
   "0143_personal_documents",
   "0144_rights_people",
+  "0145_person_erasure",
 ];
 
 const databases: TestDatabase[] = [];

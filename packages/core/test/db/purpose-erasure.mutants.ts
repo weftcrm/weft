@@ -45,7 +45,11 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "and weft.original_matches(a,new)",
     "and new.status='queued' and weft.original_matches(a,new)",
   ),
-  owner_review_scope: m("weft.original_waits(uuid)", "and e.purpose=a.consent_purpose", ""),
+  owner_review_scope: m(
+    "weft.original_waits(uuid)",
+    "and weft.purpose_is(e.purpose,a.consent_purpose)",
+    "",
+  ),
   owner_review_flag: m("weft.original_waits(uuid)", "and a.owner_uncertain", ""),
   owner_review_reason: m("weft.original_waits(uuid)", "and e.reason is not null", ""),
   owner_review_note: m("weft.original_waits(uuid)", "and e.note is null", ""),
@@ -62,10 +66,14 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   receipt_state_purpose: m(
     receiptCut,
-    "st.value->>(evidence#>>'{fields,purpose}')=p_purpose",
+    "weft.purpose_is(p_purpose,st.value->>(evidence#>>'{fields,purpose}'))",
     "true",
   ),
-  receipt_body_purpose: m(receiptCut, "ticket.body->>'purpose'=p_purpose", "true"),
+  receipt_body_purpose: m(
+    receiptCut,
+    "ticket.body->>'purpose'=st.value->>(evidence#>>'{fields,purpose}')",
+    "true",
+  ),
   receipt_session: m(receiptCut, "ticket.body->>'session'=r.id::text", "true"),
   receipt_person: m(receiptCut, "ticket.body->>'subject'=r.subject::text", "true"),
   receipt_responder: m(receiptCut, "ticket.body->>'responder'=r.responder::text", "true"),
@@ -84,7 +92,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   owner_link: m(queueOriginals, "set link_hash=null", "set link_hash=a.link_hash"),
   owner_subject: m(matchesOriginal, "and s.subject_id=any(weft.purpose_closes(e))", ""),
   owner_plugin: m(matchesOriginal, "a.history_plugin=e.plugin", "true"),
-  owner_use: m(queueOriginals, "and a.consent_purpose=new.purpose", ""),
+  owner_use: m(queueOriginals, "and weft.purpose_is(new.purpose,a.consent_purpose)", ""),
   owner_again: m(queueOriginals, "set outcome='pending'", "set outcome='kept'"),
   owner_pending: m("weft.original_waits(uuid)", "in ('pending','review')", "= 'review'"),
   owner_review: m("weft.original_waits(uuid)", "in ('pending','review')", "= 'pending'"),
@@ -336,7 +344,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   consent_pending: m(
     "weft.purpose_erasure_blocks(uuid,uuid,text)",
-    "where e.company_id=weft.current_company_id() and e.plugin=$2 and e.purpose=$3",
+    "where e.company_id=weft.current_company_id() and e.plugin=$2 and weft.purpose_is(e.purpose,$3)",
     "where e.company_id=weft.current_company_id() and false",
   ),
   read_person_block: m(
@@ -368,8 +376,8 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   other_plugins: m("weft.open_purpose_erasures()", "and p.id<>e.plugin", "and false"),
   item_owner: m(
     "weft.decide_purpose_item(uuid,text,text)",
-    "if e.status<>'review' or not weft.purpose_owner_scope(viewer, e.subject_id) then return false; end if;",
-    "if e.status<>'review' then return false; end if;",
+    "(e.status<>'review' and item.outcome<>'kept') or not weft.purpose_owner_scope(viewer, e.subject_id)",
+    "(e.status<>'review' and item.outcome<>'kept')",
   ),
   erasure_owner: m(
     "weft.decide_purpose_erasure(uuid,text,text)",
@@ -444,13 +452,13 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   batch: m(
     "weft.purpose_sweep(integer)",
-    "order by kind, id limit budget-n loop",
-    "order by kind, id loop",
+    ",false), kind, id limit budget-n loop",
+    ",false), kind, id loop",
   ),
   // Queued work of that person, plugin and purpose only.
   queued_other: m(
     "weft.purpose_collect(uuid)",
-    "and (t.contact_id=any(tree) or t.id=any(weft.web_covers(tree)))",
+    "and (t.contact_id=any(tree) or (t.id=any(weft.web_covers(tree)) and not weft.web_prior(m.id)))",
     "and true",
   ),
   automation_person: m(
@@ -476,7 +484,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   declared_yes_clear: m(
     "weft.purpose_finish(uuid)",
-    "where company_id=tenant and subject=any(tree) and plugin=e.plugin\n      and purpose=e.purpose and declared_yes_at is not null;",
+    "where company_id=tenant and subject=any(tree) and plugin=e.plugin\n      and weft.purpose_is(e.purpose,purpose) and declared_yes_at is not null;",
     "where false;",
   ),
   receipts_clear: m(
@@ -517,8 +525,8 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   whole_erasures: m(
     "weft.erase_subject_before_purpose(uuid)",
-    "delete from weft.purpose_erasures where company_id=tenant and subject_id=p_subject;",
-    "",
+    "delete from weft.purpose_erasures e where e.company_id=tenant and e.subject_id=p_subject\n",
+    "delete from weft.purpose_erasures e where false\n",
   ),
   whole_had_proof: m(
     "weft.erase_subject_before_purpose(uuid)",
@@ -673,7 +681,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   sheet_owner_purpose: m(
     "weft.sheet_value_whose(uuid,uuid[],text)",
-    " and c.purposes[1]=$3 then 'mine'",
+    " and weft.purpose_is($3,c.purposes[1]) then 'mine'",
     " then 'mine'",
   ),
   sheet_owner_people: m(
@@ -843,12 +851,12 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   closed_legacy_purpose: m(
     "weft.sheet_closed_fields(uuid)",
-    "\n          and e.purpose=coalesce(s.target->>'purpose', e.purpose)",
+    "\n          and weft.purpose_is(e.purpose,coalesce(s.target->>'purpose', e.purpose))",
     "",
   ),
   closed_legacy_any: m(
     "weft.sheet_closed_fields(uuid)",
-    "e.purpose=coalesce(s.target->>'purpose', e.purpose)",
+    "weft.purpose_is(e.purpose,coalesce(s.target->>'purpose', e.purpose))",
     "e.purpose=s.target->>'purpose'",
   ),
   // Found by review 4: each guard has its own test.
@@ -894,7 +902,7 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   stopped_purpose: m(
     "weft.purpose_stopped(uuid,text,uuid[],text)",
-    "\n      and (p_purpose is null or e.purpose=p_purpose)",
+    "\n      and (p_purpose is null or weft.purpose_is(e.purpose,p_purpose))",
     "",
   ),
   blocks_status: m(
@@ -939,8 +947,8 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
   ),
   retry_run: m(
     "weft.decide_purpose_item(uuid,text,text)",
-    "  retry := p_decision='erase' and item.kind",
-    "  retry := false and item.kind",
+    " and p_decision='erase' and item.kind in",
+    " and false and item.kind in",
   ),
   retry_wait: m(
     "weft.decide_purpose_item(uuid,text,text)",
@@ -1051,6 +1059,47 @@ export const MUTANTS: Readonly<Record<string, Mutant>> = {
     "",
   ),
   past_checked: m("weft.name_past_erasures()", ",'merge_check')", ")"),
+  // The erasure of a whole person.
+  person_confirm: m("weft.person_request(uuid,text)", "and cardinality(tree)=contacts ", ""),
+  person_blocked: m(
+    "weft.person_erase_run(uuid,boolean)",
+    "if not weft.person_blocked(tree) then",
+    "if true then",
+  ),
+  person_order: m(
+    "weft.person_erase_run(uuid,boolean)",
+    "order by d.depth desc,d.id",
+    "order by d.depth,d.id",
+  ),
+  person_names: m(
+    "weft.person_erase_run(uuid,boolean)",
+    "if cardinality(tree)>1 then",
+    "if false then",
+  ),
+  person_values: m("weft.without_people(text,uuid[])", "v := replace(", "v := v; perform replace("),
+  person_kept: m(
+    "weft.rights_kept(uuid,uuid)",
+    "where i.company_id",
+    "where false and i.company_id",
+  ),
+  person_job: m("weft.sweep_purpose_erasures()", "weft.person_erase_resume(root,false)", "false"),
+  person_decision: m(
+    "weft.decide_purpose_item(uuid,text,text)",
+    "if e.purpose='*' then perform weft.person_erase_resume",
+    "if false then perform weft.person_erase_resume",
+  ),
+  person_numbers: m(
+    "weft.forget_number_key()",
+    "if weft.purpose_engine_active() then",
+    "if false then",
+  ),
+  person_states_last: m(
+    "weft.purpose_sweep(integer)",
+    "order by coalesce(",
+    "order by not coalesce(",
+  ),
+  person_retention: m("weft.sweep_plugin_installations()", "and e.status<>'done')", "and false)"),
+  person_every_purpose: m("weft.purpose_is(text,text)", "mine='*' or ", ""),
 };
 
 export async function applyMutant(admin: pg.Client, name: string | undefined) {

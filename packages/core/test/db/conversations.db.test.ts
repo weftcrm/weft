@@ -3618,10 +3618,16 @@ describe("conversations on PostgreSQL (S83)", () => {
         ]),
       );
       expect(await request("erase")).toMatchObject({ review: true });
-      // Simulate the evidence provider completing its separate review.
-      await admin.query("delete from weft.record_subjects where kind='plugin' and subject_id=$1", [
-        contact,
-      ]);
+      const { decidePurposeItem } = await import("../../src/rights.ts");
+      // The owner decides what the plugin holds and does not declare.
+      const undecided = await admin.query<{ id: string }>(
+        `select i.id from weft.purpose_erasure_items i join weft.purpose_erasures e on e.id=i.erasure_id
+          where e.subject_id=$1 and e.purpose='*' and i.outcome='review'`,
+        [contact],
+      );
+      expect(undecided.rows.length).toBeGreaterThan(0);
+      for (const { id } of undecided.rows)
+        expect(await decidePurposeItem(business, COMPANY, owner, id, "erase", null)).toBe(true);
       expect(await request("resolve")).toMatchObject({ review: false });
       expect(
         (
