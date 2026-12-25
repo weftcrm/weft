@@ -28,6 +28,8 @@ The receipt ID binds the proof to the recorded session. The format and SHA-256 d
 - **Two files.** The JSON stays for whoever needs all the data. The text file is for the person. It has the plugin records, the links of the personal documents and who had the contact. The rest stays in the JSON, and the file says so.
 - **The link of a document** ([0145](../packages/core/migrations/0145_personal_document_links.sql)) shows when it was made, renewed and closed, and until when it opens the document. The address is not there: the database holds only its digest.
 - **Who had the contact** (0144, 0146) comes from the audit facts, so it goes back one year and the file says so. `weft.person_name_for` gives a name only when the owner may read it. Otherwise the file says "a person of the staff".
+- **Times are in the zone of the company**, as in the history of a record. `weft.person_request` gives it (`timeZone`), because the server can run in any zone. On a database one migration older the times are in UTC, and each one says so.
+- **No invisible character changes how the text file reads.** Controls and characters of direction in a value, a name or a title are taken out, and the file says it once. A name or a title stays on one line. The JSON keeps the exact value. Joiners stay, because emoji and some scripts need them.
 - **The rights are those of before.** The same function, the same owner and the same facts. The migration grants nothing new to `weft_business`.
 - **The limit of 1000 records.** Above it no record goes in the file and each type is named. **Reason:** a cut at 1000 would look like a complete answer.
 

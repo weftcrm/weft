@@ -831,6 +831,7 @@
   "rights.copy.title": "Readable copy of personal data",
   "rights.copy.scope": "This file holds the records that the plugins keep of this person, the personal documents with their links, and who had the contact. Contact details, notes, the content of the documents and the rest are in the file personal-data.json. Data of other people is not included.",
   "rights.copy.review": "The request is in review: somebody has to check it before the answer is complete.",
+  "rights.copy.cleaned": "Some invisible characters were taken out of this copy, because they can change how a text reads. The exact values are in the file personal-data.json.",
   "rights.copy.none": "The records of the plugins hold no data of this person.",
   "rights.copy.older": "The records of the plugins and who had the contact are not included, because the database still has an earlier version. Repeat the export after the update.",
   "rights.copy.empty": "No value to show.",

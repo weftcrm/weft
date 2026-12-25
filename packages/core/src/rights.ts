@@ -129,7 +129,7 @@ export async function personRights(
     const run = rightsRegistry(
       coreStores,
       Object.keys(row)
-        .filter((key) => key !== "review" && key !== "omitted")
+        .filter((key) => !["review", "omitted", "timeZone"].includes(key))
         .map((module) => ({
           module,
           async handle() {
@@ -150,6 +150,8 @@ export async function personRights(
       ...result,
       review: row.review !== false || result.review || omitted,
       ...(omitted && { omitted }),
+      // Of the company, for whoever writes the dates. An older database does not give it.
+      ...("timeZone" in row && { timeZone: row.timeZone as string }),
     };
   });
   return answer.then(prove).catch((error: unknown) => {

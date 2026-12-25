@@ -81,6 +81,7 @@ const card = () => {
               },
               { path: "width", name: said("Width", "Larghezza"), unit: "cm" },
               { path: "wish", name: said("Wish", "Desiderio") },
+              { path: "seen", name: said("Seen", "Visto"), kind: "date" },
               { path: "partnerWish", name: said("Wish", "Desiderio"), owner: "partner" },
               { path: "trials[].rug", name: said("Rug tried", "Tappeto provato") },
               { path: "trials[].vote", name: said("Vote", "Voto"), unit: "/10" },
@@ -142,6 +143,9 @@ async function shop(before?: RegExp) {
   expect(await installPlugin(business, company, owner, card())).toEqual({ answer: "installed" });
   const admin = await database.connect("admin");
   await admin.query("select set_config('weft.company_id',$1,false)", [company]);
+  await admin.query("update weft.companies set time_zone='America/New_York' where id=$1", [
+    company,
+  ]);
   await admin.query(
     `with r as (insert into weft.plugin_company_records(company_id,plugin,resource,record_key,label,value)
        select $1,id,$2,'fitting-1','Anna and Bruno',$3 from weft.plugins returning id)
@@ -158,6 +162,7 @@ async function shop(before?: RegExp) {
         room: "living",
         width: 160.5,
         wish: "Soft, for the winter",
+        seen: "2026-12-03T04:59:00Z",
         partnerWish: "Something blue",
         score: 41,
         trials: [
@@ -209,6 +214,8 @@ it("gives each person of a shared record a file with their part only", async () 
     "     Stanza: Soggiorno",
     "     Larghezza: 160,5 cm",
     "     Desiderio: Soft, for the winter",
+    // In the zone of the company, wherever the server is.
+    "     Visto: 2 dicembre 2026 alle ore 23:59 GMT-5",
     "  2. Tappeto provato: Red wool",
     "     Voto: 9 /10",
     "  Non incluso: Ordine in negozio. Ordina i tappeti del negozio e non descrive la persona.",
@@ -220,6 +227,7 @@ it("gives each person of a shared record a file with their part only", async () 
     review: true,
     data: { plugins: [{ title: "Prova del tappeto" }, { records: [] }] },
   });
+  expect(hers.json).not.toContain("timeZone");
   for (const file of [hers.text, hers.json])
     for (const other of ["Bruno", "Something blue", bruno, "Seller 7", "FORGOTTEN", "fitting-1"])
       expect(file).not.toContain(other);

@@ -157,7 +157,8 @@ begin
     or exists(select from weft.plugin_data where contact_id=any(visible))',''),
     ('person_request(uuid,text)','    ''consents'',weft.consent_export(visible),','    ''consents'',weft.consent_export(visible),
     ''plugins'',plugins->''types'',
-    ''holders'',weft.holder_export(visible,viewer),'),
+    ''holders'',weft.holder_export(visible,viewer),
+    ''timeZone'',(select time_zone from weft.companies where id=tenant),'),
     -- Until when the link of a document opens it, beside when it was made, renewed and closed.
     ('personal_document_export(uuid[])','''events'',coalesce(e.list,''[]'')','''events'',coalesce(e.list,''[]''),
         ''link'',(select l.expires_at from weft.personal_document_links l where l.company_id=d.company_id

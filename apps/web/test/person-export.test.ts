@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // The records of the plugins in the files that a person receives. Synthetic data only.
 import type { ExportedPluginType } from "@weft/core";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const rights = vi.hoisted(() => vi.fn());
 vi.mock("../lib/history", () => ({ historyContext: () => ({ pool: {}, companyId: "company" }) }));
@@ -113,6 +113,7 @@ const answer = (plugins: ExportedPluginType[] | null, review = true, held: objec
   rights.mockImplementation(async () =>
     structuredClone({
       review,
+      timeZone: "Europe/Rome",
       data: { contact: { name: "Anna" }, plugins, personalDocuments, ...held },
     }),
   );
@@ -209,6 +210,92 @@ describe("the plugin records in the export of a person", () => {
     expect(italian).not.toMatch(/Qk9EWQ|a_later_event/);
     const english = await (await get("en", "&format=txt")).text();
     expect(english).toMatch(/^ {2}October 1, 2026.*: from Giulia to Marco$/m);
+  });
+
+  /** One moment in a record, in a document with its link, and in a hand-over. */
+  const moment = (at: string) => {
+    const seen = { ...fitting, records: [{ company: [], groups: [[{ f: 1, v: at }]] }] };
+    const history = [
+      { event: "created", at },
+      { event: "link_made", at },
+    ];
+    return {
+      review: false,
+      data: {
+        contact: { name: "Anna" },
+        plugins: [seen],
+        personalDocuments: [{ title: "Plan", history, linkExpires: at }],
+        holders: [{ at, taken: false, from: "Giulia", to: "Marco" }],
+      },
+    };
+  };
+  it.each(["America/Los_Angeles", "Pacific/Auckland", "UTC"])(
+    "writes every time in the zone of the company when the server is in %s",
+    async (zone) => {
+      vi.stubEnv("TZ", zone);
+      expect(new Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(zone);
+      for (const [at, day] of [
+        ["2026-12-02T22:59:00Z", "2 dicembre 2026 alle ore 23:59 CET"],
+        ["2026-12-02T23:01:00Z", "3 dicembre 2026 alle ore 00:01 CET"],
+        ["2026-07-01T21:59:00Z", "1 luglio 2026 alle ore 23:59 CEST"],
+        ["2026-07-01T18:01:00-04:00", "2 luglio 2026 alle ore 00:01 CEST"],
+      ] as const) {
+        rights.mockResolvedValue({ ...moment(at), timeZone: "Europe/Rome" });
+        const text = await (await get("it", "&format=txt")).text();
+        expect(text.match(/\d+ \p{L}+ 2026.*?\d\d:\d\d \S+?(?=:|$)/gmu)).toEqual(
+          Array(5).fill(day),
+        );
+        const json = await (await get("it")).json();
+        expect(json.data.plugins[0].records[0][0][0].value).toBe(day);
+      }
+      // A database one version older does not know the zone.
+      rights.mockResolvedValue(moment("2026-12-02T23:01:00Z"));
+      expect(await (await get("it", "&format=txt")).text()).toContain("alle ore 23:01 UTC");
+    },
+  );
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("lets no value, name or title change how the text file reads", async () => {
+    const turned = [0x61c, 0x200e, 0x200f, 0x202a, 0x202b, 0x202c, 0x202d, 0x202e]
+      .concat([0x2066, 0x2067, 0x2068, 0x2069, 0x206a, 0x206f])
+      .concat([0, 7, 8, 0x0b, 0x0c, 0x1b, 0x1f, 0x7f, 0x80, 0x9b, 0x9f]);
+    const bad = `a${String.fromCodePoint(...turned)}b`;
+    const good = "Perché è così 👩‍👩‍👧 🏳️‍🌈 مرحبا שלום می‌خواهم";
+    const held = (name: string, note: string) => ({
+      review: false,
+      timeZone: "Europe/Rome",
+      data: {
+        contact: { name },
+        plugins: [{ ...fitting, records: [{ company: [], groups: [[{ f: 5, v: note }]] }] }],
+        personalDocuments: [{ title: name, history: [] }],
+        holders: [{ at: "2026-10-01T09:00:00Z", taken: false, from: name, to: name }],
+      },
+    });
+    rights.mockImplementation(async () => held(`${bad}\nX: y`, `${bad}\r\n${good}\tend`));
+    const text = await (await get("en", "&format=txt")).text();
+    expect(text).not.toMatch(/(?!\n)[\p{Cc}\p{Bidi_Control}\u206a-\u206f]/u);
+    const lines = text.split("\n");
+    expect(lines[1]).toBe("ab X: y");
+    expect(lines).toContain("  ab X: y");
+    expect(lines).toContain("  Note: ab");
+    expect(lines).toContain(`        ${good} end`);
+    expect(text).toMatch(/: from ab X: y to ab X: y$/m);
+    expect(text.split(en["rights.copy.cleaned"])).toHaveLength(2);
+    const { data } = await (await get("en")).json();
+    expect(data.plugins[0].records[0][0][0].value).toBe(`${bad}\r\n${good}\tend`);
+    expect([data.contact.name, data.holders[0].from]).toEqual(Array(2).fill(`${bad}\nX: y`));
+    // One of them alone is enough for the sentence, wherever it is, and nothing else is.
+    for (const [name, note] of [
+      ["Anna", bad],
+      [bad, "x"],
+    ] as const) {
+      rights.mockResolvedValue(held(name, note));
+      expect(await (await get("it", "&format=txt")).text()).toContain(it_["rights.copy.cleaned"]);
+    }
+    rights.mockResolvedValue(held(good, `${good}\n\tx`));
+    const clean = await (await get("en", "&format=txt")).text();
+    expect(clean).toContain(`Note: ${good}\n         x`);
+    expect(clean).not.toContain(en["rights.copy.cleaned"]);
   });
 
   it("answers nothing to whoever may not export the person", async () => {

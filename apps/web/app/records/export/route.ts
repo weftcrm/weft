@@ -22,13 +22,19 @@ export async function GET(request: Request) {
       : null;
   const headers = { "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff" };
   if (!result) return new Response(null, { status: 404, headers });
-  const { omitted, checking, ...data } = { omitted: false, checking: false, ...result };
+  const { omitted, checking, timeZone, ...data } = {
+    omitted: false,
+    checking: false,
+    // A database one version older does not say the zone, and each time in the file names its own.
+    timeZone: "UTC",
+    ...result,
+  };
   const locale = localeOf(request.headers);
   const t = translator(locale);
   const held = "data" in data ? (data.data as Record<string, unknown>) : {};
   const given = held.plugins as ExportedPluginType[] | null | undefined;
   const notices = [omitted && t("rights.omitted"), checking && t("rights.checking")];
-  const plugins = given ? readableTypes(given, locale, t) : null;
+  const plugins = given ? readableTypes(given, locale, timeZone, t) : null;
   if (query.get("format") === "txt") {
     const { name } = held.contact as { name: string };
     const notice = [result.review && t("rights.copy.review"), ...notices].filter(Boolean);
@@ -41,6 +47,7 @@ export async function GET(request: Request) {
       },
       notice.join("\n"),
       locale,
+      timeZone,
       t,
     );
     return new Response(text, {

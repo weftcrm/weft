@@ -16,7 +16,8 @@ export interface ReadableType {
   notes: string[];
 }
 
-function dated(value: string, locale: Locale): string {
+/** A time is written in the time zone of the company, which the text names. */
+function dated(value: string, locale: Locale, timeZone: string): string {
   const day = new Date(value);
   if (Number.isNaN(day.getTime())) return value;
   // A day without an hour is the same day everywhere.
@@ -30,16 +31,23 @@ function dated(value: string, locale: Locale): string {
           day: "numeric",
           hour: "2-digit",
           minute: "2-digit",
+          timeZone,
           timeZoneName: "short",
         },
   ).format(day);
 }
 
-function written(field: Field, value: Shown["v"], locale: Locale, t: Translate): string {
+function written(
+  field: Field,
+  value: Shown["v"],
+  locale: Locale,
+  timeZone: string,
+  t: Translate,
+): string {
   const code = field.values?.[String(value)];
   if (code) return code[locale];
   if (typeof value === "boolean") return t(value ? "rights.copy.yes" : "rights.copy.no");
-  if (field.kind === "date") return dated(String(value), locale);
+  if (field.kind === "date") return dated(String(value), locale, timeZone);
   const text =
     typeof value === "number"
       ? new Intl.NumberFormat(locale, { useGrouping: false, maximumFractionDigits: 20 }).format(
@@ -52,6 +60,7 @@ function written(field: Field, value: Shown["v"], locale: Locale, t: Translate):
 export function readableTypes(
   types: readonly ExportedPluginType[],
   locale: Locale,
+  timeZone: string,
   t: Translate,
 ): ReadableType[] {
   return types.map(({ plugin, type, entry, check, records }) => {
@@ -82,13 +91,21 @@ export function readableTypes(
         groups.map((group) =>
           group.flatMap(({ f, v }) => {
             const field = entry.fields[f];
-            return field ? [{ name: field.name[locale], value: written(field, v, locale, t) }] : [];
+            return field
+              ? [{ name: field.name[locale], value: written(field, v, locale, timeZone, t) }]
+              : [];
           }),
         ),
       ),
     };
   });
 }
+
+const BREAKS = /[\r\n\u0085\u2028\u2029]+/g;
+/** Characters that nobody sees and that can change how a text reads: controls and directions. */
+const HIDDEN = /(?![\t\n])[\p{Cc}\p{Bidi_Control}\u206a-\u206f]/gu;
+/** A name or a title stays on its line, so it cannot look like another part of the file. */
+const oneLine = (text: string) => text.replace(BREAKS, " ");
 
 /** A personal document of the export, or the word that it is being checked. */
 export interface HeldDocument {
@@ -97,7 +114,12 @@ export interface HeldDocument {
   linkExpires?: string;
 }
 
-function documentLines(documents: readonly HeldDocument[], locale: Locale, t: Translate) {
+function documentLines(
+  documents: readonly HeldDocument[],
+  locale: Locale,
+  timeZone: string,
+  t: Translate,
+) {
   if (documents.length === 0) return [];
   const lines = ["", t("rights.copy.documents")];
   for (const { title, history, linkExpires } of documents) {
@@ -105,12 +127,16 @@ function documentLines(documents: readonly HeldDocument[], locale: Locale, t: Tr
       lines.push(`  ${t("rights.copy.document.checked")}`);
       continue;
     }
-    lines.push(`  ${title}`);
+    lines.push(`  ${oneLine(title)}`);
     for (const { event, at } of history)
       if (isEvent(event))
-        lines.push(`    ${t(`rights.copy.document.${event}`, { date: dated(at, locale) })}`);
+        lines.push(
+          `    ${t(`rights.copy.document.${event}`, { date: dated(at, locale, timeZone) })}`,
+        );
     if (linkExpires)
-      lines.push(`    ${t("rights.copy.document.open", { date: dated(linkExpires, locale) })}`);
+      lines.push(
+        `    ${t("rights.copy.document.open", { date: dated(linkExpires, locale, timeZone) })}`,
+      );
   }
   return lines;
 }
@@ -118,7 +144,12 @@ const EVENTS = ["created", "print_asked", "link_made", "link_renewed", "link_clo
 const isEvent = (event: string): event is (typeof EVENTS)[number] =>
   (EVENTS as readonly string[]).includes(event);
 
-function holderLines(holders: readonly ExportedHolder[] | null, locale: Locale, t: Translate) {
+function holderLines(
+  holders: readonly ExportedHolder[] | null,
+  locale: Locale,
+  timeZone: string,
+  t: Translate,
+) {
   if (!holders) return [];
   const hidden = t("rights.copy.hidden");
   return [
@@ -127,9 +158,9 @@ function holderLines(holders: readonly ExportedHolder[] | null, locale: Locale, 
     ...holders.map(
       ({ at, taken, from, to }) =>
         `  ${t(taken ? "rights.copy.taken" : "rights.copy.given", {
-          date: dated(at, locale),
-          from: from ?? hidden,
-          to: to ?? hidden,
+          date: dated(at, locale, timeZone),
+          from: oneLine(from ?? hidden),
+          to: oneLine(to ?? hidden),
         })}`,
     ),
     ...(holders.length === 0 ? [`  ${t("rights.copy.holdersNone")}`] : []),
@@ -148,10 +179,11 @@ export function readableText(
   },
   notice: string,
   locale: Locale,
+  timeZone: string,
   t: Translate,
 ): string {
   const { types, documents, holders } = held;
-  const lines = [t("rights.copy.title"), name, "", t("rights.copy.scope")];
+  const lines = [t("rights.copy.title"), oneLine(name), "", t("rights.copy.scope")];
   if (notice) lines.push("", notice);
   lines.push("", t("rights.copy.records"));
   if (types === null) lines.push(`  ${t("rights.copy.older")}`);
@@ -165,11 +197,18 @@ export function readableText(
       for (const [index, group] of groups.entries())
         for (const [line, item] of group.entries())
           lines.push(
-            `  ${groups.length > 1 ? (line === 0 ? `${index + 1}. ` : "   ") : ""}${item.name}: ${item.value.replace(/[\r\n\u0085\u2028\u2029]+/g, "\n        ")}`,
+            `  ${groups.length > 1 ? (line === 0 ? `${index + 1}. ` : "   ") : ""}${item.name}: ${item.value.replace(BREAKS, "\n        ")}`,
           );
     }
     for (const note of notes) lines.push(`  ${note}`);
   }
-  lines.push(...documentLines(documents, locale, t), ...holderLines(holders, locale, t));
-  return `${lines.join("\n")}\n`;
+  lines.push(
+    ...documentLines(documents, locale, timeZone, t),
+    ...holderLines(holders, locale, timeZone, t),
+  );
+  const shown = lines.map((line) => line.replaceAll("\t", " ").replace(HIDDEN, ""));
+  // After the sentence that says what the file holds.
+  if (lines.some((line) => line.search(HIDDEN) >= 0))
+    shown.splice(4, 0, "", t("rights.copy.cleaned"));
+  return `${shown.join("\n")}\n`;
 }

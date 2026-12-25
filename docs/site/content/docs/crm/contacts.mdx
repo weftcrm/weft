@@ -426,6 +426,8 @@ Calendar exports include visible appointments, cancellation status, linked times
 
 Both files use the names and the units that each plugin declares, in the language of your page. Codes and IDs never appear. The records of a plugin that is off, or removed with its data still kept, are there too.
 
+Times in the text file are in the time zone of your company, and each one names it. Invisible characters that can change how a text reads, such as those that turn its direction, are not in the text file. The file says so when it had to take some out, and the JSON file keeps the exact values.
+
 A record can concern several people. The file then holds only the part of the person who asked. It never says who the others are, or how many.
 
 For each type of record, the file says what is not in it and why:
@@ -447,4 +449,4 @@ A supplier document can be about several people. An owner exports its link only 
 4. That owner opens the contact of the person who asked and chooses **Export personal data** again. The file is complete when the `notice` is gone. Links that were closed in the meantime are in the file too.
 5. Take away the site again if the owner needed it only for this.
 
-Weft has no page that assigns an existing contact to another person. If one of those contacts is assigned to a colleague, these steps do not remove the `notice`. Read the recipients in the orders sent to your suppliers and add them to the answer by hand.
+If one of those contacts is assigned to a colleague, these steps alone do not remove the `notice`. The owner who exports can first [give the contact to themselves](#give-a-contact-to-a-colleague), and give it back after the export. That stops some open links and requests, so read the dialog. Otherwise read the recipients in the orders sent to your suppliers and add them to the answer by hand.

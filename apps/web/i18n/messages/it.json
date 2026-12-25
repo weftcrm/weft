@@ -831,6 +831,7 @@
   "rights.copy.title": "Copia leggibile dei dati personali",
   "rights.copy.scope": "Questo file contiene i record che i plugin conservano di questa persona, i documenti personali con i loro link e chi ha avuto in carico il contatto. Recapiti, note, contenuto dei documenti e il resto sono nel file personal-data.json. I dati di altre persone non sono inclusi.",
   "rights.copy.review": "La richiesta è in verifica: qualcuno deve controllarla prima che la risposta sia completa.",
+  "rights.copy.cleaned": "Da questa copia sono stati tolti alcuni caratteri invisibili, perché possono cambiare come si legge un testo. I valori esatti sono nel file personal-data.json.",
   "rights.copy.none": "Nei record dei plugin non risultano dati di questa persona.",
   "rights.copy.older": "I record dei plugin e chi ha avuto in carico il contatto non sono inclusi, perché il database ha ancora una versione precedente. Ripeti l’esportazione dopo l’aggiornamento.",
   "rights.copy.empty": "Nessun valore da mostrare.",
